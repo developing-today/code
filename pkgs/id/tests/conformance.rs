@@ -21,14 +21,11 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "../crates/id-store/src/port_adapter.rs"]
-mod port_adapter;
-
 use std::collections::{BTreeMap, HashSet};
 
 use id_core::port::{CapabilityId, OperationRequest, Port, PortError, PortKind, negotiate};
-use port_adapter::{
-    AtomicScope, CommitAmbiguity, CommitOutcome, StoreProfile, TXN_MULTI_RECORD,
+use id_store::port_adapter::{
+    self, AtomicScope, CommitAmbiguity, CommitOutcome, StoreProfile, TXN_MULTI_RECORD,
     TXN_WHOLE_DATABASE, redb_profile, turso_profile,
 };
 use serde_json::{Value, json};
@@ -249,6 +246,7 @@ fn error_kind(error: &PortError) -> &'static str {
         PortError::UnsupportedCapability { .. } => "unsupported-capability",
         PortError::Conditional { .. } => "conditional",
         PortError::LimitExceeded { .. } => "limit-exceeded",
+        PortError::UnenforceableWritePolicy { .. } => "unenforceable-write-policy",
         PortError::VersionMismatch { .. } => "version-mismatch",
     }
 }
@@ -266,6 +264,19 @@ fn commit_observation(result: Result<CommitOutcome, PortError>) -> String {
         Ok(outcome) => outcome_name(outcome).to_string(),
         Err(error) => format!("refused:{}", error_kind(&error)),
     }
+}
+
+#[test]
+fn test_write_policy_refusal_is_distinct_from_an_unknown_commit() {
+    let refused = PortError::UnenforceableWritePolicy {
+        policy: "namespace-policy".to_owned(),
+        port: PortKind::RecordStore,
+    };
+    assert_eq!(
+        commit_observation(Err(refused)),
+        "refused:unenforceable-write-policy"
+    );
+    assert_eq!(commit_observation(Ok(CommitOutcome::Unknown)), "unknown");
 }
 
 fn get_observation(value: Option<Vec<u8>>) -> String {
@@ -446,6 +457,62 @@ fn run_script(profile: StoreProfile, vectors: &[Value]) -> Vec<String> {
     trace
 }
 
+// The native suite checks the browser row's routing metadata; the
+// TypeScript engine suite verifies the complete live browser descriptor.
+fn has_exact_active_report_roster(reports: &[Value]) -> bool {
+    let mut seen = HashSet::new();
+    reports.iter().all(|report| {
+        let Some(id) = report["resource_id"].as_str() else {
+            return false;
+        };
+        let supported = match id {
+            "redb" | "turso-libsql-http" => true,
+            "indexeddb" => {
+                report["scope"] == "browser"
+                    && report["contract_version"].as_u64()
+                        == Some(u64::from(id_core::port::PORT_CONTRACT_VERSION))
+            }
+            _ => false,
+        };
+        supported && report["status"] == "active" && seen.insert(id)
+    }) && seen.len() == 3
+}
+
+#[test]
+fn test_active_report_roster_rejects_duplicate_unknown_missing_or_misrouted_rows() {
+    let fixture = fixture();
+    let reports = fixture["capability_reports"].as_array().unwrap();
+    assert!(has_exact_active_report_roster(reports));
+    for index in 0..reports.len() {
+        let mut duplicate = reports.clone();
+        duplicate.push(reports[index].clone());
+        assert!(!has_exact_active_report_roster(&duplicate));
+
+        let mut missing = reports.clone();
+        missing.remove(index);
+        assert!(!has_exact_active_report_roster(&missing));
+
+        let mut inactive = reports.clone();
+        inactive[index]["status"] = json!("reserved");
+        assert!(!has_exact_active_report_roster(&inactive));
+    }
+
+    let mut unknown = reports.clone();
+    unknown[0]["resource_id"] = json!("unverified-adapter");
+    assert!(!has_exact_active_report_roster(&unknown));
+
+    let mut misrouted = reports.clone();
+    let browser_index = reports
+        .iter()
+        .position(|report| report["resource_id"] == "indexeddb")
+        .unwrap();
+    misrouted[browser_index]["scope"] = json!("local");
+    assert!(!has_exact_active_report_roster(&misrouted));
+    misrouted[browser_index]["scope"] = json!("browser");
+    misrouted[browser_index]["contract_version"] = json!(0);
+    assert!(!has_exact_active_report_roster(&misrouted));
+}
+
 #[test]
 fn capability_reports_match_the_declared_profiles() {
     let fixture = fixture();
@@ -455,12 +522,15 @@ fn capability_reports_match_the_declared_profiles() {
         u64::from(id_core::port::PORT_CONTRACT_VERSION)
     );
     let reports = fixture["capability_reports"].as_array().unwrap();
+    assert!(has_exact_active_report_roster(reports));
     let profiles = [redb_profile(), turso_profile()];
     let mut matched: HashSet<&str> = HashSet::new();
     for report in reports {
-        if report["status"] != json!("active") {
+        if report["resource_id"] == "indexeddb" {
+            // The TypeScript suite compares this exact report to the actual browser adapter.
             continue;
         }
+        assert_eq!(report["status"], "active");
         let resource_id = report["resource_id"].as_str().unwrap();
         let profile = profiles
             .iter()
@@ -484,28 +554,25 @@ fn capability_reports_match_the_declared_profiles() {
 }
 
 #[test]
-fn indexeddb_profile_is_reserved_and_claims_nothing() {
+fn indexeddb_has_an_active_report_and_explicit_vector_expectations() {
     let fixture = fixture();
-    let reports = fixture["capability_reports"].as_array().unwrap();
-    let reserved: Vec<&Value> = reports
+    let browser_reports: Vec<_> = fixture["capability_reports"]
+        .as_array()
+        .unwrap()
         .iter()
-        .filter(|report| report["status"] == json!("reserved"))
+        .filter(|report| report["resource_id"] == "indexeddb")
         .collect();
-    assert_eq!(reserved.len(), 1, "exactly one reserved profile");
-    let report = reserved[0];
-    assert_eq!(report["resource_id"], json!("indexeddb"));
-    // Reserved for its verdict (#10213): it advertises no
-    // capability and no guarantee until that verdict lands.
-    assert_eq!(report["required_capabilities"], json!([]));
-    assert_eq!(report["optional_capabilities"], json!([]));
-    let guarantees = report["guarantees"].as_object().unwrap();
-    assert!(
-        guarantees.values().all(|value| value == &json!(false)),
-        "a reserved profile claims no guarantees"
-    );
-    assert_eq!(report["atomic_scope"], Value::Null);
-    assert_eq!(report["commit_ambiguity"], Value::Null);
-    assert_eq!(report["retry_rule"], Value::Null);
+    assert_eq!(browser_reports.len(), 1);
+    assert_eq!(browser_reports[0]["status"], "active");
+    assert_eq!(browser_reports[0]["scope"], "browser");
+    for step in fixture["vectors"].as_array().unwrap() {
+        if let Some(by_profile) = step["expect"].as_object() {
+            assert!(
+                by_profile.get("indexeddb").is_some_and(Value::is_string),
+                "missing browser expectation for {step}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -536,7 +603,7 @@ fn declared_scope_agrees_with_commit_gate() {
 fn conformance_vectors_match_reference_model() {
     let fixture = fixture();
     let vectors = fixture["vectors"].as_array().unwrap();
-    assert!(!vectors.is_empty());
+    assert_ne!(*vectors, [] as [serde_json::Value; 0]);
     for profile in [redb_profile(), turso_profile()] {
         let resource_id = profile.descriptor().resource_id.clone();
         // Determinism: the same script against a fresh adapter and

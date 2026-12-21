@@ -53,6 +53,14 @@ What happens, in order:
    `turso_pending` reason until the backend is ready. A backend that
    cannot come up within its retry budget exits the broker with `3`, so
    a supervisor restarts it.
+4. Optional (BT-3, Phase 1): if `QUEUE_BROKER_TLS_CERT_FILE` and
+   `QUEUE_BROKER_TLS_KEY_FILE` name a `broker-server` leaf chain and
+   its on-host key, the TCP leg also presents TLS server
+   authentication. Plaintext clients keep working on the same port
+   (their accepts are logged); clients configured with
+   `REPO_QUEUE_TLS_TRUST_STORE` validate the leaf against their BT-2
+   trust store and fail closed. Setting exactly one of the pair is a
+   startup error, exit `3`.
 
 The process now blocks in the foreground. Leave it running and work from
 a second terminal for the next steps.
@@ -152,8 +160,9 @@ The secrets broker in this list behaves exactly as it does alone
   On a sandbox seat (`FLEET_LOCATION=sandbox`) the bind is **forced to
   `127.0.0.1:4800`** at the bind itself, whatever the environment says.
 - It is a resident Bitwarden Secrets Manager **cache**: at startup a
-  background thread runs a full refresh (`bws secret list`, then one
-  `bws secret get` per name, fetched 8-way parallel), then repeats on
+  background thread runs a full refresh (one `bws secret list` call
+  carrying the whole vault, installed atomically and, on later refreshes,
+  applied as a delta against the persisted watermark), then repeats on
   the TTL — `SECRETS_BROKER_TTL_S`, default `900` seconds, minimum `30`.
   An unparseable TTL falls back to 900 with a warning naming the value;
   a parsed TTL below 30 makes startup **refuse to run**, exit `2`,
@@ -186,11 +195,10 @@ refreshing, oldest_secret_age_seconds}`.
   cached name count; `oldest_secret_age_seconds` is the stalest value
   the broker can currently serve; reads are cache-first, with a
   read-through to Bitwarden on a miss.
-- HTTP `503` with `serving: false` (and `refresh_error` when a refresh
-  has failed): the process is alive and its `bws` leg is not — the
-  single most useful diagnosis this broker gives. Fix the refresh's
-  Bitwarden credential or `bws` availability, then watch
-  `last_refresh_unix` appear.
+- HTTP `503` with `serving: false` means the first successful refresh is
+  pending. Follow `refreshing` and `last_refresh_unix` on public health.
+  An authenticated secret read while unready can return a 503 with
+  `refresh_error` when a refresh has failed.
 - The client-side cross-check is `fleet secrets list`, which lists the
   broker cache's names and never falls back (see
   [Tutorial: resolve a secret](resolve-a-secret.md)).
@@ -236,8 +244,8 @@ What can go wrong, and the fix:
   which point the broker exits `3` and your supervisor (or you) restarts
   it.
 - A restarted secrets broker serves `503` longer than a refresh should
-  take: read `refresh_error` in the health body (Step 4) — the process
-  is honestly reporting a dead refresh leg, not hiding it.
+  take: check the readiness fields in Step 4 and the most recent refresh
+  failure in the broker logs or the authenticated not-loaded response.
 
 ## You are done when
 

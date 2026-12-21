@@ -69,8 +69,9 @@ if craneLib != null then
     # change dependency compilation: the manifests, the lockfile,
     # the crate sources and schema/ (atlas-core include_str!s the
     # stage DDL from schema/). The package layer additionally sees
-    # fixtures/: the test suite reads fixtures by relative path
-    # (atlas-core's eval tests open ../../fixtures/eval-smoke.json),
+    # fixtures/ and tests/: the test suite reads fixtures by relative path
+    # (atlas-core's eval tests open ../../fixtures/eval-smoke.json, and
+    # the github_comments_checkpoint test runs ../../tests/*.py),
     # so the check phase needs them in the tree — but a fixture edit
     # must not rebuild the dependency layer, so they stay out of
     # the deps tier. eval/, worker/ and the in-tree target/ are in
@@ -94,6 +95,13 @@ if craneLib != null then
         ./crates
         ./schema
         ./fixtures
+        # The github_comments_checkpoint test spawns python3 on
+        # tests/test_github_comments_checkpoint.py by relative path
+        # (crates/atlas-core/tests/github_comments_checkpoint.rs), so
+        # the package-root tests/ tree must be in this tier too —
+        # without it the check phase fails with python3 exiting 2 on
+        # the missing file (#19132).
+        ./tests
       ];
     };
 
@@ -130,8 +138,12 @@ if craneLib != null then
       # installCheck runs against the installed tree.
       doCheck = true;
 
-      # The atlas-core detection tests spawn git (code#10993).
-      nativeCheckInputs = [ git ];
+      # The atlas-core detection tests spawn git (code#10993), and the
+      # github_comments_checkpoint test spawns python3 (#19132).
+      nativeCheckInputs = [
+        git
+        python3
+      ];
 
       nativeInstallCheckInputs = [ python3 ];
       doInstallCheck = true;
@@ -146,8 +158,12 @@ else
 
     cargoLock.lockFile = ./Cargo.lock;
 
-    # The atlas-core detection tests spawn git (code#10993).
-    nativeCheckInputs = [ git ];
+    # The atlas-core detection tests spawn git (code#10993), and the
+    # github_comments_checkpoint test spawns python3 (#19132).
+    nativeCheckInputs = [
+      git
+      python3
+    ];
 
     env = ortLibEnv;
 

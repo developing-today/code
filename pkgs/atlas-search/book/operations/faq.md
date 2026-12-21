@@ -26,7 +26,7 @@ Because the D1 hot cache is not wired into the request path. The flag (only the 
 
 ### Is the corpus current?
 
-The corpus you can search is current as of its last publish — and the last **verified census is frozen at 2026-10-31: 18,325 sessions / 122,124 messages / 107,639 chunks** (#3125). The underlying store has since grown to a ~7.3 GB monolith with no verified recount, and ingestion is still manual and script-driven, so no newer count exists to quote and no consumer recounts on your behalf. A fresh census is an early programme deliverable; how one would be taken, and why the October numbers are the ones consumers still see, is in [Backup, restore and the census](backup-and-census.md). Treat any undated Atlas size claim — including one in an older chapter or design — as that October snapshot until a dated replacement exists.
+The November 23, 2026 read of the canonical laptop file counted **18,325 sessions, 122,115 messages and 107,439 chunks**. The dated October publish-source file still had **18,325 / 122,124 / 107,639** in a separate read that day. The serving generation and source watermark require a consumer-scoped check. See [Backup, restore and the census](backup-and-census.md).
 
 ### Can ID search Atlas today?
 
@@ -42,11 +42,11 @@ Because the service route failed or was disqualified, and the fallback is loud b
 
 ### A cached answer is wrong now. How do I clear it?
 
-Purge the one key. The Worker cache has no TTL (#6805), so waiting does nothing; `POST /v1/cache/purge` on the Worker (gated) with `{ "query": …, "k": … }` deletes exactly that entry, and the next search re-runs. Remember that `k` is part of the key — purge at the depth the answer was cached at. There is no bulk or prefix purge, by design. The inspect route (`GET /v1/cache/inspect`) proves an entry exists before you purge it; both routes are in [The Worker HTTP API](../reference/worker-api.md).
+Purge the one key. The Worker cache has no TTL on the unthreaded path the public routes take (#6805), so waiting does nothing there; `POST /v1/cache/purge` on the Worker (gated) with `{ "query": …, "k": … }` deletes exactly that entry, and the next search re-runs. Remember that `k` is part of the key — purge at the depth the answer was cached at. There is no bulk or prefix purge, by design. The inspect route (`GET /v1/cache/inspect`) proves an entry exists before you purge it; both routes are in [The Worker HTTP API](../reference/worker-api.md).
 
 ### Why are there two caches with opposite lifetimes?
 
-Because they protect different things. The service **temp store** holds one job's fused ranking — ceiling-gated snippets fetched for one client — so it is in memory, lives 10 minutes, and dies with the process: perishability is its security property. The Worker **Durable Object cache** holds whole hosted query answers so repeated agent queries never re-pay the multi-second laptop fan-out, so it persists indefinitely: retention is its cost property. They share the nickname "the Atlas cache" in older documents and nothing else — different machines, different stores, opposite reasons. [The service and the Worker](../concepts/service-and-worker.md) keeps them apart throughout.
+Because they protect different things. The service **temp store** holds one job's fused ranking — ceiling-gated snippets fetched for one client — so it is in memory, lives 10 minutes, and dies with the process: perishability is its security property. The Worker **Durable Object cache** holds whole hosted query answers so repeated agent queries never re-pay the multi-second laptop fan-out, so on the unthreaded path it persists indefinitely: retention is its cost property. (Entries filled under a threaded cache authorization are bounded instead — #10166; no public caller threads one yet.) They share the nickname "the Atlas cache" in older documents and nothing else — different machines, different stores, opposite reasons. [The service and the Worker](../concepts/service-and-worker.md) keeps them apart throughout.
 
 ### What happens to running searches when the service restarts?
 

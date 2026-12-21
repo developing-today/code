@@ -34,6 +34,52 @@ pub struct Recorded {
     pub outcome: Outcome,
 }
 
+/// How much of a [`GroupLog::record_pair`] was appended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PairAppend {
+    /// Both events were appended.
+    Both,
+    /// Only the first event was appended: it was refused, and a refused event is kept as the
+    /// author's record, as a single `record` keeps it. The second was dropped unrecorded.
+    FirstOnly,
+    /// Neither event was appended: the second was refused, so the pair was rolled back and the
+    /// first leaves no trace.
+    Neither,
+}
+
+/// Forms an event by `author` after `events`: it names the events' heads in its `after`, and its
+/// ID is the hash of the event with a placeholder ID. Each event names every event before it, so
+/// two events never serialize alike, and the ID is unique.
+fn form_event(events: &[Event], author: Key, group: Option<Hash>, body: Body) -> Result<Event> {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .ok();
+    let mut event = Event {
+        id: Hash::from_bytes([0; 32]),
+        author,
+        after: heads_of(events),
+        group,
+        at,
+        body,
+    };
+    event.id = Hash::digest(serde_json::to_vec(&event)?);
+    Ok(event)
+}
+
+/// The IDs in `events` that no event in `events` names in its `after`.
+fn heads_of(events: &[Event]) -> Vec<Hash> {
+    let named: BTreeSet<Hash> = events
+        .iter()
+        .flat_map(|event| event.after.iter().copied())
+        .collect();
+    events
+        .iter()
+        .map(|event| event.id)
+        .filter(|id| !named.contains(id))
+        .collect()
+}
+
 /// The events one node has recorded, read from and appended to a file.
 #[derive(Debug)]
 pub struct GroupLog {
@@ -124,16 +170,7 @@ impl GroupLog {
     /// Fails if the events cannot be folded, or the file cannot be written. Nothing is written when
     /// the fold fails.
     pub fn record(&mut self, author: Key, group: Option<Hash>, body: Body) -> Result<Recorded> {
-        let mut event = Event {
-            id: Hash::from_bytes([0; 32]),
-            author,
-            after: self.heads(),
-            group,
-            body,
-        };
-        // The ID is the hash of the event with a placeholder ID. Each event names every event before
-        // it, so two events never serialize alike, and the ID is unique.
-        event.id = Hash::digest(serde_json::to_vec(&event)?);
+        let event = form_event(&self.events, author, group, body)?;
         let id = event.id;
         let mut next = self.events.clone();
         next.push(event);
@@ -146,6 +183,72 @@ impl GroupLog {
         }
         self.events = next;
         Ok(Recorded { event: id, outcome })
+    }
+
+    /// Records two events as a pair gated on the second, for an action that is only worth
+    /// recording whole (a delegation's mode change and its grant, #14877). Both events are formed
+    /// in order — the second names the first in its `after` — and judged by one fold of the log
+    /// extended with both, which is exactly the judgment two sequential `record` calls would
+    /// reach, because the fold is a pure function of the event list.
+    ///
+    /// The appends follow the outcomes: both events are appended when both take effect; when the
+    /// second is refused, neither is appended, so the first leaves no trace; when the first is
+    /// refused, it alone is appended, as a single `record` keeps a refused event as the author's
+    /// record, and the second is dropped unrecorded. The returned outcomes are the trial fold's,
+    /// so the caller can report a refusal that was never recorded.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the events cannot be folded, or the file cannot be written. Nothing is written
+    /// when the fold fails.
+    pub(crate) fn record_pair(
+        &mut self,
+        author: Key,
+        group: Hash,
+        first: Body,
+        second: Body,
+    ) -> Result<(Recorded, Recorded, PairAppend)> {
+        let first = form_event(&self.events, author, Some(group), first)?;
+        let mut trial = self.events.clone();
+        trial.push(first.clone());
+        let second = form_event(&trial, author, Some(group), second)?;
+        trial.push(second.clone());
+        let projection = fold(&trial)?;
+        let first_outcome = projection
+            .outcome(&first.id)
+            .cloned()
+            .context("the fold did not decide the first event")?;
+        let second_outcome = projection
+            .outcome(&second.id)
+            .cloned()
+            .context("the fold did not decide the second event")?;
+        let first_id = first.id;
+        let second_id = second.id;
+        let appended = match (&first_outcome, &second_outcome) {
+            (Outcome::Applied, Outcome::Applied) => {
+                self.append(&first)?;
+                self.append(&second)?;
+                self.events = trial;
+                PairAppend::Both
+            }
+            (Outcome::Refused(_), _) => {
+                self.append(&first)?;
+                self.events.push(first);
+                PairAppend::FirstOnly
+            }
+            (Outcome::Applied, Outcome::Refused(_)) => PairAppend::Neither,
+        };
+        Ok((
+            Recorded {
+                event: first_id,
+                outcome: first_outcome,
+            },
+            Recorded {
+                event: second_id,
+                outcome: second_outcome,
+            },
+            appended,
+        ))
     }
 
     /// Records an event that was already formed elsewhere, keeping its
@@ -176,34 +279,57 @@ impl GroupLog {
         }))
     }
 
-    /// The IDs no event names in its `after`. A new event names these, so it comes after all of them.
-    fn heads(&self) -> Vec<Hash> {
-        let named: BTreeSet<Hash> = self
-            .events
-            .iter()
-            .flat_map(|event| event.after.iter().copied())
-            .collect();
-        self.events
-            .iter()
-            .map(|event| event.id)
-            .filter(|id| !named.contains(id))
-            .collect()
-    }
-
     /// Appends one event as a line, and syncs it to disk.
     fn append(&self, event: &Event) -> Result<()> {
-        let mut line = serde_json::to_string(event)?;
-        line.push('\n');
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .with_context(|| format!("open {}", self.path.display()))?;
-        file.write_all(line.as_bytes())
-            .with_context(|| format!("write {}", self.path.display()))?;
-        file.sync_data()
-            .with_context(|| format!("sync {}", self.path.display()))
+        append_with_parent_sync(&self.path, event, |dir| {
+            std::fs::File::open(dir)?.sync_all()
+        })
     }
+}
+
+/// [`GroupLog::append`] with the parent-directory sync step supplied by
+/// the caller, so a test can inject the post-create sync failure that
+/// must be reported instead of acknowledged as durable. Appends to an
+/// existing file are durable once the file data is synced, but a freshly
+/// created group log is a new directory entry: without a parent sync
+/// after creation, a crash can lose the whole log even though the append
+/// reported success — and [`GroupLog::open`] treats the missing file as
+/// an empty log, so the event would disappear (and later events name it
+/// in their `after`, which the fold then cannot place). The creation
+/// path therefore syncs the parent and propagates a failure, which also
+/// keeps the in-memory log unchanged (callers push only after this
+/// returns).
+fn append_with_parent_sync(
+    path: &Path,
+    event: &Event,
+    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<()> {
+    let mut line = serde_json::to_string(event)?;
+    line.push('\n');
+    let created = !path.exists();
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| format!("open {}", path.display()))?;
+    file.write_all(line.as_bytes())
+        .with_context(|| format!("write {}", path.display()))?;
+    file.sync_data()
+        .with_context(|| format!("sync {}", path.display()))?;
+    if created {
+        let dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        sync_parent(dir).with_context(|| {
+            format!(
+                "sync {} (after create; the new file at {} is not durable)",
+                dir.display(),
+                path.display()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// Parses an account key from its 64 hex characters.
@@ -229,8 +355,10 @@ pub fn hash_from_hex(text: &str) -> Result<Hash> {
 mod tests {
     use super::*;
     use crate::groups::actions::NewGroup;
-    use crate::groups::policy::{Policy, RemoveMode, RemoveModeKind, RemovePolicy, Template};
-    use crate::groups::{Create, MemberOp, Outcome, Refusal, Role};
+    use crate::groups::policy::{
+        Delegation, Policy, RemoveMode, RemoveModeKind, RemovePolicy, Template,
+    };
+    use crate::groups::{Create, Delegate, MemberOp, Outcome, Refusal, Role};
     use tempfile::TempDir;
 
     const OWNER: Key = [1; 32];
@@ -287,6 +415,73 @@ mod tests {
         assert_eq!(reopened.events(), log.events());
         let projection = reopened.projection().unwrap();
         assert!(projection.group(&created.event).is_some());
+    }
+
+    #[test]
+    fn test_a_refused_grant_rolls_back_its_mode_change() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let mut log = GroupLog::open(&path).unwrap();
+        let group = log
+            .create(
+                OWNER,
+                NewGroup::Normal {
+                    max: None,
+                    admins_on_create: false,
+                },
+            )
+            .unwrap()
+            .group;
+        log.add(OWNER, group, ANN, Role::Read).unwrap();
+        let before = log.events().len();
+
+        // A grant to oneself is refused by the fold (BadGrantee). With a mode change attached,
+        // the pair is atomic (#14877): neither event is recorded, and the mode is unchanged.
+        let refused = log
+            .delegate(
+                OWNER,
+                group,
+                Delegate {
+                    grantee: OWNER,
+                    scope: Role::Read,
+                    can_redelegate: false,
+                    expires_at: None,
+                },
+                Some(Delegation::KeepPrior),
+            )
+            .unwrap();
+        assert!(refused.mode_change.is_none());
+        assert_eq!(
+            refused.grant.unwrap().outcome,
+            Outcome::Refused(Refusal::BadGrantee)
+        );
+        assert_eq!(log.events().len(), before);
+        assert_eq!(
+            log.view(group).unwrap().policy.delegation_mode(),
+            Delegation::Cascade
+        );
+
+        // The same mode change with a grant that applies records both events.
+        let applied = log
+            .delegate(
+                OWNER,
+                group,
+                Delegate {
+                    grantee: ANN,
+                    scope: Role::Read,
+                    can_redelegate: false,
+                    expires_at: None,
+                },
+                Some(Delegation::KeepPrior),
+            )
+            .unwrap();
+        assert_eq!(applied.mode_change.unwrap().outcome, Outcome::Applied);
+        assert_eq!(applied.grant.unwrap().outcome, Outcome::Applied);
+        assert_eq!(log.events().len(), before + 2);
+        assert_eq!(
+            log.view(group).unwrap().policy.delegation_mode(),
+            Delegation::KeepPrior
+        );
     }
 
     #[test]
@@ -435,7 +630,7 @@ mod tests {
         // mid-append, before the event was ever acknowledged.
         std::fs::write(&path, "{\"id\":\"abc").unwrap();
         let log = GroupLog::open(&path).unwrap();
-        assert!(log.events().is_empty());
+        assert_eq!(log.events(), []);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
     }
 
@@ -490,5 +685,53 @@ mod tests {
         let roundtrip = GroupLog::open(&path).unwrap();
         assert_eq!(roundtrip.events().len(), 2);
         assert!(roundtrip.projection().unwrap().group(&first).is_some());
+    }
+
+    // Oracle (#16711): creating groups.jsonl is a new directory entry
+    // and needs a parent-directory sync after the file sync; appending
+    // to an existing log does not (the file-data sync already covers it).
+    #[test]
+    fn append_syncs_the_parent_only_when_it_creates_the_log() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let first = form_event(&[], OWNER, None, create_body()).unwrap();
+        let second = form_event(std::slice::from_ref(&first), OWNER, None, create_body()).unwrap();
+
+        let syncs = std::cell::Cell::new(0_u32);
+        append_with_parent_sync(&path, &first, |synced_dir| {
+            assert_eq!(synced_dir, dir.path());
+            assert!(path.exists(), "sync ran before the file was created");
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
+
+        append_with_parent_sync(&path, &second, |_| {
+            syncs.set(syncs.get() + 1);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(syncs.get(), 1, "append to an existing log must not re-sync");
+
+        assert_eq!(GroupLog::open(&path).unwrap().events().len(), 2);
+    }
+
+    // Oracle (#16711): a parent-directory sync failure on first creation
+    // is returned to the caller as an error, not acknowledged as a
+    // durable record.
+    #[test]
+    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let event = form_event(&[], OWNER, None, create_body()).unwrap();
+        let error = append_with_parent_sync(&path, &event, |_| {
+            Err(std::io::Error::other("injected directory sync failure"))
+        })
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("not durable"),
+            "creation sync failure must propagate, got {error:#}"
+        );
     }
 }

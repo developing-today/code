@@ -59,19 +59,27 @@ Prints all 16 kinds with their groups, seats, and enrolment notes as one JSON ob
 
 ```
 fleet agent enroll --kind K --name N [--groups a,b] [--dry-run] [--profile PATH]
+fleet agent enroll --kind K --name N --bootstrap TOKEN
+                     [--model-provider P] [--model-id M] [--model-variant V]
 ```
 
-| Flag        | Argument | Default                | Meaning                                                                                                                                                   |
-| ----------- | -------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--kind`    | `K`      | required               | One of the 16 kinds (see `kinds`). An unknown kind is a usage error listing all kinds, with "use generic for anything with a shell".                      |
-| `--name`    | `N`      | required               | The agent's name (its bridge mailbox name). The shared USAGE spells this `--name`; the domain help line abbreviates it as the enroll line's second value. |
-| `--groups`  | `a,b`    | kind's built-in groups | Additional bridge groups; adds to the kind's groups, never replaces them.                                                                                 |
-| `--dry-run` | —        | off                    | Probe nothing and register nothing.                                                                                                                       |
-| `--profile` | `PATH`   | default profile path   | Where to save the profile.                                                                                                                                |
+| Flag               | Argument | Default                | Meaning                                                                                                                                                                              |
+| ------------------ | -------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--kind`           | `K`      | required               | One of the 16 kinds (see `kinds`). An unknown kind is a usage error listing all kinds, with "use generic for anything with a shell".                                                 |
+| `--name`           | `N`      | required               | The agent's name (its bridge mailbox name). The shared USAGE spells this `--name`; the domain help line abbreviates it as the enroll line's second value.                            |
+| `--groups`         | `a,b`    | kind's built-in groups | Additional bridge groups; adds to the kind's groups, never replaces them.                                                                                                            |
+| `--dry-run`        | —        | off                    | Probe nothing and register nothing.                                                                                                                                                  |
+| `--profile`        | `PATH`   | default profile path   | Where to save the profile.                                                                                                                                                           |
+| `--bootstrap`      | `TOKEN`  | —                      | Provision from the owner's single-use bootstrap token instead of the shared fleet token (binary seats only; never with `--dry-run` — the exchange burns the token).                  |
+| `--model-provider` | `P`      | —                      | The lane's serving-model provider, recorded in the profile as its model stamp (#4919). Requires `--model-id`; re-enrolling without the model flags keeps a recorded stamp.           |
+| `--model-id`       | `M`      | —                      | The lane's serving model (or the `muse-lane` marker for a lane that cannot name a leaf). Requires `--model-provider`.                                                                |
+| `--model-variant`  | `V`      | —                      | The lane's effort variant. Requires `--model-provider` and `--model-id`. This is the effort producer: `next` stamps it on every queue claim, so completions carry a non-null effort. |
 
 ### Behaviour
 
 Registers an agent and saves its profile. Flow: the kind is validated; `--groups` adds to the kind's built-in groups; for a binary/http seat the bridge leg is probed in **Register** mode — `bridge hello` with the name and groups, which is what actually registers the mailbox; connector kinds instead get the "attach the connector" instruction and a fixed channel address. The four legs are probed (see `doctor`) and the saved profile records agent, kind, groups, and leg state.
+
+With `--bootstrap`, provisioning comes first: [`fleet bridge exchange`](bridge.md#fleet-bridge-exchange) trades the token — minted by the owner bound to this name, kind and groups — for the agent's own credentials, which land in the vault by name (`bridge.<agent>-fleet-token`, `bridge.<agent>-token`). The mint-bound groups replace the kind/`--groups` set (they are the truth a credentialed hello cannot change), the profile is saved early so the probe's hello resolves the new credential by its recorded name, and the profile records the credential **names** and the notes identity — never a value. For a `muse` seat whose mint carried a notes identity, enrolment also writes the wake hookup (the signal-poll detector under `~/hooks/scripts/` and the hook definition under `~/hooks/definitions/`, the hatch-personal `scripts/messages-hook/` pattern), so the agent is woken when a note lands. A refused exchange enrols nothing: no vault write, no profile, no hook.
 
 The JSON answer carries: the profile, `registered` (true only when not a dry run _and_ the bridge leg answered), the legs, the **rungs** map, and seat-specific next-step lines — for a binary seat the run loop (`fleet agent next --agent <name>`, do the task, run its `then` lines, repeat while the run has budget) and the `fleet shell` line ("runs where builds belong; never build in a limited sandbox"); for an http seat the token-by-name note and the reference-client commands; for central, the `fleet bridge send --to <address> [--command]` lines.
 
@@ -127,25 +135,26 @@ Probes all four legs in parallel and prints the legs, the rungs map, and the bui
 ## fleet agent next
 
 ```
-fleet agent next [--agent N] [--lane L] [--repo OWNER/NAME] [--low-water N] [--shortlist PATH] [--platform P] [--pool P] [--remaining-budget-minutes N] [--filter EXPR] [--queue Q] [--no-push] [--no-queue] [--no-shortlist] [--no-priority]
+fleet agent next [--agent N] [--lane L] [--repo OWNER/NAME] [--low-water N] [--shortlist PATH] [--platform P] [--pool P] [--remaining-budget-minutes N] [--filter EXPR] [--queue Q] [--model-provider P] [--model-id M] [--model-variant V] [--no-push] [--no-queue] [--no-shortlist] [--no-priority]
 ```
 
-| Flag                         | Argument     | Default                     | Meaning                                         |
-| ---------------------------- | ------------ | --------------------------- | ----------------------------------------------- |
-| `--agent`                    | `N`          | profile / `$FLEET_AGENT`    | Agent taking the work.                          |
-| `--lane`                     | `L`          | derived from the agent name | Queue lane for the queue rung's claim.          |
-| `--repo`                     | `OWNER/NAME` | `developing-today/code`     | Repo the priority/shortlist rungs draw from.    |
-| `--low-water`                | `N`          | `3`                         | Shortlist low-water mark for this call.         |
-| `--shortlist`                | `PATH`       | profile/state default       | Shortlist file path.                            |
-| `--platform`                 | `P`          | —                           | Carried into the queue claim.                   |
-| `--pool`                     | `P`          | —                           | Carried into the queue claim.                   |
-| `--remaining-budget-minutes` | `N`          | —                           | Carried into the queue claim.                   |
-| `--filter`                   | `EXPR`       | —                           | Carried into the queue claim.                   |
-| `--queue`                    | `Q`          | —                           | Queue name for the queue rung's claim.          |
-| `--no-push`                  | —            | off                         | Skip rung 1 (recorded as `skipped` in `tried`). |
-| `--no-queue`                 | —            | off                         | Skip rung 2.                                    |
-| `--no-shortlist`             | —            | off                         | Skip rung 3.                                    |
-| `--no-priority`              | —            | off                         | Skip rung 4.                                    |
+| Flag                                                  | Argument        | Default                     | Meaning                                                                                                                                                          |
+| ----------------------------------------------------- | --------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--agent`                                             | `N`             | profile / `$FLEET_AGENT`    | Agent taking the work.                                                                                                                                           |
+| `--lane`                                              | `L`             | derived from the agent name | Queue lane for the queue rung's claim.                                                                                                                           |
+| `--repo`                                              | `OWNER/NAME`    | `developing-today/code`     | Repo the priority/shortlist rungs draw from.                                                                                                                     |
+| `--low-water`                                         | `N`             | `3`                         | Shortlist low-water mark for this call.                                                                                                                          |
+| `--shortlist`                                         | `PATH`          | profile/state default       | Shortlist file path.                                                                                                                                             |
+| `--platform`                                          | `P`             | —                           | Carried into the queue claim.                                                                                                                                    |
+| `--pool`                                              | `P`             | —                           | Carried into the queue claim.                                                                                                                                    |
+| `--remaining-budget-minutes`                          | `N`             | —                           | Carried into the queue claim.                                                                                                                                    |
+| `--filter`                                            | `EXPR`          | —                           | Carried into the queue claim.                                                                                                                                    |
+| `--queue`                                             | `Q`             | —                           | Queue name for the queue rung's claim.                                                                                                                           |
+| `--model-provider` / `--model-id` / `--model-variant` | `P` / `M` / `V` | profile stamp               | The claim's model stamp (#4919). Explicit flags win as given; with none, the stamp recorded in the agent's profile at enrolment is carried into the claim whole. |
+| `--no-push`                                           | —               | off                         | Skip rung 1 (recorded as `skipped` in `tried`).                                                                                                                  |
+| `--no-queue`                                          | —               | off                         | Skip rung 2.                                                                                                                                                     |
+| `--no-shortlist`                                      | —               | off                         | Skip rung 3.                                                                                                                                                     |
+| `--no-priority`                                       | —               | off                         | Skip rung 4.                                                                                                                                                     |
 
 ### Behaviour
 
@@ -153,8 +162,8 @@ Tries four rungs **in order** and returns the first that yields work. A rung tha
 
 1. **Push** — a command addressed to this agent on the bridge (`bridge inbox --commands --take`). This rung outranks everything: a command a person (or central) pushed is work already chosen.
 2. **Queue** — a claim on the one fleet queue (`queue claim` with the agent's lane; the lane defaults from the agent name — known lane families are validated by the queue, and a lane registered to a shared queue worker is honoured). `next` claims with a **4-hour lease** (14400 s, overriding the queue's 45-minute default, which lapses mid-task) and the task's `then` lines name the lease deadline plus the `queue checkpoint` / `queue complete` commands with the claimed worker/lane. A broker refusal that is really a lane verdict (lane bound to another queue, registration did not land) is reported as rung `rejected`, distinct from `down`.
-3. **Shortlist** — the top of this host's local shortlist: entries are re-checked against GitHub before hand-out (an issue closed, assigned or owner-parked since listing is dropped with a named why), then handed out in rank order. **Refill switch:** if the list is at or below low-water with nobody refilling, `next` does not hand out a stale remnant — it returns rung **`refill`** instead, a purpose-switch task (`purpose: "refill-shortlist"`, target 8) whose instructions and `then` lines are the `shortlist fill` / `shortlist add` commands. One run refills; the marker it leaves keeps the rest working.
-4. **Priority** — the highest-priority open issue straight from GitHub. Label queries run soonest-first over the priority label family (`priority/critical`, then `priority/high`, … — the same ordering as the shortlist ranks); candidates are filtered (owner-parked labels — `user/owned`, `user/review`, `user/escalated` class — are kept out), and the winner is **reserved into the shortlist file** as it is handed out, so two seats on one host do not take the same issue.
+3. **Shortlist** — the top of this host's local shortlist: entries are re-checked against GitHub before hand-out (an issue closed, assigned or owner-parked since listing — or one that is a standing hard-stop issue or an epic/tracker container — is dropped with a named why), then handed out in rank order. **Refill switch:** if the list is at or below low-water with nobody refilling, `next` does not hand out a stale remnant — it returns rung **`refill`** instead, a purpose-switch task (`purpose: "refill-shortlist"`, target 8) whose instructions and `then` lines are the `shortlist fill` / `shortlist add` commands. One run refills; the marker it leaves keeps the rest working.
+4. **Priority** — the highest-priority open issue straight from GitHub. Label queries run soonest-first over the priority label family (`priority/critical`, then `priority/high`, … — the same ordering as the shortlist ranks); candidates are filtered (true holds — `held`, `user/owned`, `do-not-auto-edit` — are kept out, as are the standing hard-stop issues (#20592: the enumerated epic containers and owner-held/blocked issues no rung may serve) and containers that index other work — `kind/tracker`, `meta/epic`, any `epic/*` label (#20600); `user/escalated` and `status/blocked` candidates are handed out with decide-and-proceed instructions, and `user/review` is intake, not a stop), and the winner is **reserved into the shortlist file** as it is handed out, so two seats on one host do not take the same issue.
 
 ### Exit codes
 
@@ -184,7 +193,7 @@ fleet agent shortlist status [--low-water N]
 
 Reports the local list `next` draws on: a JSON file on this host, guarded by a lock file (stale after 30 s). Entries are `{repo, issue, title, rank, why, added_at}` plus handed-out records and an optional refill marker. `status` prints the list, its count, `low` (count ≤ low-water — so a list of exactly 3 is already low), and the refill state. Defaults: low-water **3**, target **8**.
 
-Ranks (lower is sooner): `expedite` → 0, `priority/critical` → 1, `now` → 2, `priority/high` → 3, `next` → 4, `priority/normal` → 5, anything else **unranked = 6**. Hand-out order is lowest rank, then oldest `added_at`, then lowest issue number.
+Ranks (lower is sooner): `expedite` → 0, `priority/critical` → 1, `now` → 2, `priority/high` → 3, `next-up` → 4, `next` → 5, `priority/normal` → 6, `priority/low` → 7, anything else **unranked = 8**. The legacy bands rank as their re-judged equivalents: `priority/very-high` → 3 (as high), `priority/medium` → 6 (as normal). Hand-out order — the one intake total order — is lowest rank, then lowest issue number (oldest first: a repo's numbers are issued in creation order).
 
 ### Exit codes
 
@@ -261,7 +270,7 @@ fleet agent shortlist add --issue N --title T [--repo R] [--rank N] [--why TEXT]
 | `--issue`     | `N`      | required                | Issue number to add.                                       |
 | `--title`     | `T`      | required                | Issue title recorded on the entry.                         |
 | `--repo`      | `R`      | `developing-today/code` | Repository the issue belongs to.                           |
-| `--rank`      | `N`      | `6` (unranked)          | Rank for hand-out order (see `status` for the rank table). |
+| `--rank`      | `N`      | `8` (unranked)          | Rank for hand-out order (see `status` for the rank table). |
 | `--why`       | `TEXT`   | —                       | Why this entry was listed.                                 |
 | `--shortlist` | `PATH`   | profile/state default   | Shortlist file path (shared shortlist flag).               |
 

@@ -2,19 +2,35 @@
 
 ## What is backed up, and how fresh it must be
 
-The fleet-queue Turso database (`fleet-queue-dezren39`, the queue
-broker's coordination store) is exported in full to the D1 database
-`fleet-queue-backup` in the fleet's Cloudflare account, daily at
-02:15 (plus up to 30 min randomized delay) by
-`fleet-queue-backup-export.timer` on the laptop.
+Keep the live queue and its backup copy distinct:
+
+- **Live queue database:** D1 `fleet-queue`
+  (`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`), the queue's current
+  source of truth. The former live Turso `fleet-queue` database is
+  retained only for the rollback window; it is not the active source
+  or backup input.
+- **Backup D1 database:** D1 `fleet-queue-backup`, a separate copy,
+  never the live queue plane.
+
+The laptop's `fleet-queue-backup-export-d1.timer` exports the live D1
+`fleet-queue` source into D1 `fleet-queue-backup` daily at 02:15 (plus
+up to 30 minutes randomized delay). The former Turso-to-D1 timer is
+retired and must remain disabled unless the queue is deliberately
+rolled back to Turso. On 2026-12-11 the D1 timer was enabled; its
+service completed successfully with 40 tables / 883,923 rows and
+read-back counts matching at 2026-12-11T08:17:13Z. The subsequent D1
+scratch restore drill passed on 2026-12-11 (39 tables / 912,498 rows
+from the prior export record). See the current export record and
+service journal for later runs; do not treat the earlier record as
+current forever.
 
 Freshness target: the D1 copy's `_fleet_queue_backup_meta` row
-(key `export`) is never more than 24 hours old. The unified
+(key `export`) should be no more than 24 hours old. The unified
 five-copy freshness readout that files an issue automatically when
 a copy misses its target is still outstanding on #8584; until it
-lands, a stale copy is spotted by the export service's own failure
-state (`systemctl --user status fleet-queue-backup-export.service`)
-and by reading the meta row:
+lands, check the active export service and timer journal
+(`systemctl --user status fleet-queue-backup-export-d1.service`) and
+read the meta row:
 
 ```sql
 SELECT value FROM _fleet_queue_backup_meta WHERE key = 'export';
@@ -26,19 +42,19 @@ From a checkout on the laptop (credentials are fetched by name at
 runtime; nothing else to configure):
 
 ```bash
-systemctl --user start fleet-queue-backup-export.service
+systemctl --user start fleet-queue-backup-export-d1.service
 ```
 
-or, without systemd, `systemd/run-export.sh`. A successful run ends
-with `read-back counts match`; anything else is a failed export and
-the previous D1 copy is left as it was (the import replaces table
-contents only as a whole verified dump — see below for what a
-partial failure means).
+or, without systemd, `systemd/run-export-d1.sh`. This is the live
+D1-to-D1 export; a successful run ends with `read-back counts match`.
+Anything else is a failed export and the previous D1 backup copy is
+left as it was (the import replaces table contents only as a whole
+verified dump — see below for what a partial failure means).
 
-Provisioning the D1 database the first time is an explicit act:
-`bin/export_to_d1.py --create` (with the three credential variables
-exported — see the module header). The scheduled wrapper never
-passes `--create`.
+Provisioning the backup D1 database the first time is an explicit act:
+`bin/export_d1_to_d1.py --create` (with the Cloudflare credentials
+exported — see the module header). The scheduled wrapper never passes
+`--create`.
 
 ## Restore: D1 copy back into a live Turso store
 
@@ -52,7 +68,7 @@ because a silently wrong coordination store double-claims work.
    name for a disaster; `fleet-queue-restore-drill` for a drill):
 
    ```bash
-   turso db create fleet-queue-restored
+   turso db create fleet-queue-restored --tursodb
    turso db show fleet-queue-restored   # note the URL
    turso db tokens create fleet-queue-restored  # a write token
    ```
@@ -104,6 +120,50 @@ because a silently wrong coordination store double-claims work.
    it. For a drill, destroy the scratch database instead:
    `turso db destroy fleet-queue-restore-drill`.
 
+## CF-3: the D1 plane as the backup source (#14943)
+
+The live queue plane is D1 `fleet-queue`; the daily export reads that
+source and writes the separate D1 backup `fleet-queue-backup`. The
+code is `bin/export_d1_to_d1.py`, wrapper
+`systemd/run-export-d1.sh`, and units
+`fleet-queue-backup-export-d1.service/.timer`. The former
+Turso-to-D1 timer is retired. Do not export the stale Turso queue into
+the backup: it would replace the current backup with an older task
+snapshot and a divergent events stream.
+
+The cutover is active on the laptop: the D1 timer is enabled, the
+Turso timer is disabled, and the 2026-12-11 scheduled export completed
+with read-back counts matching (40 tables / 883,923 rows, exported at
+2026-12-11T08:17:13Z). A scratch restore drill also passed on
+2026-12-11 against the prior backup record (39 tables / 912,498 rows).
+Check the latest wrapper record and meta row before relying on freshness;
+these dated counts are evidence of those runs, not a promise about later
+runs.
+
+Rollback is conditional on the queue itself being deliberately returned
+to the former live Turso store: disable the D1 export timer, then
+re-enable the Turso export timer only after confirming Turso is current
+and authoritative. The backup format is identical either way (same dump
+builder and meta table), so no data migration rides on the timer flip.
+Update `doc/fleet-schedule-registry.md` in the same pass as any timer
+change.
+
+**Restore drill against the D1 plane** (the CF-3 acceptance drill;
+also the disaster path if the live D1 plane is lost — restore into
+a fresh D1, verify, then point the hosted door at it):
+
+```bash
+CLOUDFLARE_API_TOKEN=<account token> \
+CLOUDFLARE_ACCOUNT_ID=<account id> \
+  python3 bin/restore_drill_d1.py \
+    --scratch-name fleet-queue-restore-drill --create-scratch --drop-scratch
+```
+
+It must end with `restored counts match the export record`. The
+drill restores from the backup copy (`fleet-queue-backup`), never
+from the live plane, and refuses to use the backup or live name as
+its scratch target.
+
 ## The D1 backup home (mesh class D, #13458)
 
 The D1 copy itself is backed up weekly (Sundays 03:40, plus up to
@@ -121,7 +181,7 @@ Provisioning the home the first time is an explicit act (the live
 leg of #13458):
 
 ```bash
-turso db create d1-backup-fleet-queue-backup
+turso db create d1-backup-fleet-queue-backup --tursodb
 turso db tokens create d1-backup-fleet-queue-backup  # a write token
 # store the token in Bitwarden as
 #   turso.d1-backup-fleet-queue-backup-rw-token

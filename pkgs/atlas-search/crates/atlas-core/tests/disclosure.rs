@@ -24,7 +24,8 @@ use atlas_core::types::{
     BranchHit, BranchPools, BranchQuery, ChunkDetail, MessageRow, NeighborRow,
 };
 use atlas_core::{
-    DisclosureContext, SearchMode, SearchOptions, run_get_chunk_with_context, run_search,
+    DisclosureContext, SearchMode, SearchOptions, Sensitivity, run_get_chunk_with_context,
+    run_search,
 };
 use atlas_proto::RawMode;
 use serde_json::Value as Json;
@@ -42,7 +43,7 @@ const CORPUS: [(i64, Option<&str>, &str, &str); 7] = [
         "s2",
     ),
     (6, None, "unlabeled scratch note", "s2"),
-    (7, Some("internal"), "mislabeled ops note", "s2"),
+    (7, Some("public"), "canonical public note", "s2"),
 ];
 
 struct LeakBackend;
@@ -100,6 +101,8 @@ impl SearchBackend for LeakBackend {
                 .collect(),
             vector: Vec::new(),
             candidate_models: Default::default(),
+            candidate_corpora: Default::default(),
+            corpus_watermark: None,
         })
     }
     fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
@@ -175,15 +178,18 @@ fn public_surface_filters_even_a_fully_cleared_caller() {
     // the destination is public — only shareable content may
     // cross, in ANY field of the envelope.
     let out = search(DisclosureContext::PublicSurface, "secret-bearing", |_| {});
-    assert_eq!(served_ids(&out), vec![1]);
+    assert_eq!(served_ids(&out), vec![1, 7]);
     let whole = out.to_string();
+    assert!(
+        whole.contains("canonical public note"),
+        "canonical shareable spelling must serve publicly: {whole}"
+    );
     for leaked in [
         "personal project journal",
         "local-only homelab runbook",
         "SECRET production API key",
         "personal-life diary entry",
         "unlabeled scratch note",
-        "mislabeled ops note",
     ] {
         assert!(
             !whole.contains(leaked),
@@ -207,13 +213,13 @@ fn fleet_internal_withholds_secret_bearing_from_a_cleared_caller() {
     // content needs the dedicated secret path, which an
     // ordinary search is not.
     let out = search(DisclosureContext::FleetInternal, "secret-bearing", |_| {});
-    assert_eq!(served_ids(&out), vec![1, 2, 3]);
+    assert_eq!(served_ids(&out), vec![1, 2, 3, 7]);
 }
 
 #[test]
 fn hosted_context_narrows_a_wider_grant() {
     let out = search(DisclosureContext::HostedPerUser, "secret-bearing", |_| {});
-    assert_eq!(served_ids(&out), vec![1, 2]);
+    assert_eq!(served_ids(&out), vec![1, 2, 7]);
 }
 
 #[test]
@@ -221,7 +227,7 @@ fn context_never_widens_a_narrower_grant() {
     // The intersection is symmetric: the widest context with a
     // personal grant still serves only personal-and-below.
     let out = search(DisclosureContext::LocalOwner, "personal", |_| {});
-    assert_eq!(served_ids(&out), vec![1, 2]);
+    assert_eq!(served_ids(&out), vec![1, 2, 7]);
 }
 
 #[test]
@@ -243,17 +249,19 @@ fn excluded_content_is_ineligible_in_every_context() {
 
 #[test]
 fn missing_and_unknown_labels_fail_closed_to_secret_bearing() {
-    // Chunks 6 (no label) and 7 (non-ladder label) classify as
-    // secret-bearing: servable only where secret-bearing is.
+    // Chunk 6 (no label) classifies as secret-bearing: servable
+    // only where secret-bearing is. Chunk 7 carries the
+    // canonical `public` spelling and dual-reads as shareable
+    // (#13506 stage 2), so it serves wherever shareable does.
     let owner = search(DisclosureContext::LocalOwner, "secret-bearing", |_| {});
     assert!(served_ids(&owner).contains(&6));
     assert!(served_ids(&owner).contains(&7));
     let public = search(DisclosureContext::PublicSurface, "secret-bearing", |_| {});
     assert!(!served_ids(&public).contains(&6));
-    assert!(!served_ids(&public).contains(&7));
+    assert!(served_ids(&public).contains(&7));
     let fleet = search(DisclosureContext::FleetInternal, "secret-bearing", |_| {});
     assert!(!served_ids(&fleet).contains(&6));
-    assert!(!served_ids(&fleet).contains(&7));
+    assert!(served_ids(&fleet).contains(&7));
 }
 
 #[test]
@@ -265,7 +273,7 @@ fn unstated_context_defaults_to_public_surface() {
     o.k = 10;
     let out =
         run_search(&LeakBackend, &FakeEmbedder, &filters("secret-bearing"), &o).expect("search");
-    assert_eq!(served_ids(&out), vec![1]);
+    assert_eq!(served_ids(&out), vec![1, 7]);
 }
 
 #[test]
@@ -297,7 +305,7 @@ fn raw_branch_rows_are_filtered() {
     let out = search(DisclosureContext::PublicSurface, "secret-bearing", |o| {
         o.parameters.raw_mode = RawMode::Branches
     });
-    assert_eq!(served_ids(&out), vec![1]);
+    assert_eq!(served_ids(&out), vec![1, 7]);
     assert!(!out.to_string().contains("SECRET production API key"));
     assert!(!out.to_string().contains("personal-life diary entry"));
 }
@@ -339,26 +347,56 @@ fn get_chunk_gates_on_context_and_never_serves_excluded() {
     // Excluded: not found even for the owner — and the error is
     // the same shape as a missing chunk, so the lookup cannot
     // confirm the content exists.
-    let err = run_get_chunk_with_context(&LeakBackend, 5, 0, DisclosureContext::LocalOwner)
-        .expect_err("excluded chunk must not be served");
+    let err = run_get_chunk_with_context(
+        &LeakBackend,
+        5,
+        0,
+        DisclosureContext::LocalOwner,
+        Sensitivity::Sensitive,
+    )
+    .expect_err("excluded chunk must not be served");
     assert_eq!(err.to_string(), "chunk 5 not found");
     // Secret-bearing: served to the owner, withheld publicly.
-    let owner = run_get_chunk_with_context(&LeakBackend, 4, 0, DisclosureContext::LocalOwner)
-        .expect("owner get-chunk");
+    let owner = run_get_chunk_with_context(
+        &LeakBackend,
+        4,
+        0,
+        DisclosureContext::LocalOwner,
+        Sensitivity::Sensitive,
+    )
+    .expect("owner get-chunk");
     assert_eq!(owner["text"], "SECRET production API key");
-    let err = run_get_chunk_with_context(&LeakBackend, 4, 0, DisclosureContext::PublicSurface)
-        .expect_err("secret chunk must not cross to a public surface");
+    let err = run_get_chunk_with_context(
+        &LeakBackend,
+        4,
+        0,
+        DisclosureContext::PublicSurface,
+        Sensitivity::Sensitive,
+    )
+    .expect_err("secret chunk must not cross to a public surface");
     assert_eq!(err.to_string(), "chunk 4 not found");
-    // Shareable crosses everywhere.
-    let public = run_get_chunk_with_context(&LeakBackend, 1, 0, DisclosureContext::PublicSurface)
-        .expect("public get-chunk");
+    // Public crosses everywhere.
+    let public = run_get_chunk_with_context(
+        &LeakBackend,
+        1,
+        0,
+        DisclosureContext::PublicSurface,
+        Sensitivity::Sensitive,
+    )
+    .expect("public get-chunk");
     assert_eq!(public["text"], "shareable deployment notes");
 }
 
 #[test]
 fn get_chunk_neighbors_are_filtered() {
-    let out = run_get_chunk_with_context(&LeakBackend, 1, 2, DisclosureContext::FleetInternal)
-        .expect("get-chunk");
+    let out = run_get_chunk_with_context(
+        &LeakBackend,
+        1,
+        2,
+        DisclosureContext::FleetInternal,
+        Sensitivity::Sensitive,
+    )
+    .expect("get-chunk");
     let after = out["context"]["after"].as_array().expect("after");
     assert_eq!(after.len(), 1);
     assert_eq!(after[0]["chunk_id"], 2);
@@ -515,6 +553,8 @@ impl SearchBackend for SpanBackend {
                 .collect(),
             vector: Vec::new(),
             candidate_models: Default::default(),
+            candidate_corpora: Default::default(),
+            corpus_watermark: None,
         })
     }
     fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
@@ -692,5 +732,97 @@ fn unlocatable_sibling_span_withholds_the_whole_payload() {
             .unwrap_or("")
             .contains("could not be span-filtered")),
         "notes record the payload withholding: {out}"
+    );
+}
+
+/// Records the ceiling pair a get-chunk occurrence lookup receives:
+/// the tier fan-out ceiling and the full caller Sensitivity
+/// ceiling. The oracle is the intersection rule (#12404): the
+/// occurrence lookup must be gated by the SAME effective ceiling
+/// as the chunk itself, not by the destination context's standalone
+/// ceiling.
+struct OccurrenceCeilingProbe {
+    seen: std::sync::Mutex<Option<(atlas_core::shards::TierCeiling, Sensitivity)>>,
+}
+
+impl SearchBackend for OccurrenceCeilingProbe {
+    fn name(&self) -> &'static str {
+        "probe"
+    }
+    fn vec_table(&self) -> &str {
+        "vec_chunks"
+    }
+    fn notes(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn branch_pools(&self, _q: &BranchQuery, _f: &Filters) -> Result<BranchPools> {
+        Ok(BranchPools::default())
+    }
+    fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
+        Ok(ids.iter().map(|&id| detail(id)).collect())
+    }
+    fn neighbors(&self, _m: &str, _i: i64, _n: i64) -> Result<Vec<NeighborRow>> {
+        Ok(Vec::new())
+    }
+    fn occurrences(
+        &self,
+        _canonical_hash: &str,
+        tier_ceiling: atlas_core::shards::TierCeiling,
+        caller_ceiling: Sensitivity,
+    ) -> Result<Vec<atlas_core::occurrences::ChunkOccurrence>> {
+        *self.seen.lock().unwrap() = Some((tier_ceiling, caller_ceiling));
+        Ok(Vec::new())
+    }
+    fn message(&self, _m: &str) -> Result<Option<MessageRow>> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn get_chunk_occurrence_lookup_uses_the_effective_ceiling() {
+    use atlas_core::shards::{Tier, TierCeiling};
+
+    // A personal grant under fleet-internal (ceiling local-only):
+    // the intersection is personal. The occurrence lookup must ask
+    // for the INTERNAL tier (personal maps there) and the personal
+    // row ceiling — not the secret tier the bare LocalOwner context
+    // used to request (P1: a personal-capped caller on a
+    // secret-tier service received secret-tier source locators, or,
+    // on a personal-only service, every get-chunk failed).
+    let probe = OccurrenceCeilingProbe {
+        seen: std::sync::Mutex::new(None),
+    };
+    run_get_chunk_with_context(
+        &probe,
+        2,
+        0,
+        DisclosureContext::FleetInternal,
+        Sensitivity::Internal,
+    )
+    .expect("personal chunk under fleet-internal");
+    assert_eq!(
+        *probe.seen.lock().unwrap(),
+        Some((TierCeiling(Tier::Internal), Sensitivity::Internal)),
+        "occurrence lookup gated by grant ∩ context (personal ∩ local-only = personal)"
+    );
+
+    // A secret grant under public-surface: the intersection is
+    // shareable, so the lookup asks for the PUBLIC tier and the
+    // shareable row ceiling.
+    let probe = OccurrenceCeilingProbe {
+        seen: std::sync::Mutex::new(None),
+    };
+    run_get_chunk_with_context(
+        &probe,
+        1,
+        0,
+        DisclosureContext::PublicSurface,
+        Sensitivity::Sensitive,
+    )
+    .expect("shareable chunk on a public surface");
+    assert_eq!(
+        *probe.seen.lock().unwrap(),
+        Some((TierCeiling(Tier::Public), Sensitivity::Public)),
+        "occurrence lookup gated by grant ∩ context (secret ∩ shareable = shareable)"
     );
 }

@@ -4,10 +4,20 @@
   stateVersion,
   pkgs,
   system,
+  hostName ? null,
   ...
 }:
 let
   opencodeServerPort = 13420;
+  mcpxAtlasSurfaceBindings = builtins.fromJSON (builtins.readFile ./mcpx-atlas-surfaces.json);
+  # Keep the live shared-gate surface until all four caller credentials and
+  # policy entries are ready on the Worker. The shared manifest owns this
+  # switch so every caller and daemon changes generation together. Activation
+  # and rollback order: doc/agents/atlas-mcp-surface-isolation.md.
+  atlasSurfaceIsolationEnabled = import ./atlas-surface-isolation-enabled.nix {
+    inherit (mcpxAtlasSurfaceBindings) enabled;
+    inherit hostName;
+  };
   # Local proxy ports, each defined ONCE. Each value flows to the systemd
   # user service that binds it, to the shell session (<NAME>_PROXY_PORT),
   # and — for the proxies opencode talks to — into opencode.jsonc's
@@ -35,9 +45,10 @@ let
   # proxies had no consumers left; their lets, units, session
   # variables, bin programs and guard rows were removed in one
   # change. Both ports are free.
-  # opencodeRouteProxyPort (18750) retired 2026-11-04
-  # (opencode#1153): OpenClaw repointed to the server facade
-  # (127.0.0.1:13420/v1); the port is free.
+  # Route proxy (#1822): the deployed OpenCode config still routes
+  # opencode-route/* through this door. Keep the audited loopback port
+  # outside the process so systemd holds it across service restarts.
+  opencodeRouteProxyPort = 18750;
   # antigravityDirectProxyPort (18751) retired 2026-11-04 (opencode#1414):
   # the in-fork native provider replaced the door; the port is free.
   # Atlas search service port (code#5350 step 5, #5355): the fleet
@@ -51,6 +62,7 @@ let
   # guard (.github/scripts/check-proxy-port-fallbacks.sh), and
   # the live listener table on 2026-11-04.
   atlasSearchPort = 18760;
+  routeProxy = pkgs.callPackage ../../pkgs/deploy/route-proxy.nix { };
   # The atlas-search package (pkgs/atlas-search), built with the
   # toolchain pinned by its own rust-toolchain.toml (channel
   # 1.99.1) through the fleet's rust-overlay lock — the pkgs/id
@@ -115,10 +127,6 @@ let
   # Vendored from nixpkgs master; see the header in that file for why. Provides
   # `agy_acp_server`, which t3code's AcpRegistryDriver can drive.
   antigravity-acp = pkgs.callPackage ../../pkgs/antigravity-acp { };
-  # The hub build ships the language_server binary the retired
-  # (2026-10-30) antigravity-ls proxy drove. Same
-  # derivation as the system one, so the store path is shared, not rebuilt.
-  antigravity-hub = pkgs.callPackage ../../pkgs/antigravity-hub { };
   # 2.1.293; nixpkgs is on 2.1.234. Must match the system `claude` so t3's
   # claudeAgent driver and the shell CLI are the same build.
   claude-code = pkgs.callPackage ../../pkgs/claude-code { };
@@ -134,7 +142,7 @@ let
   t3code = pkgs.callPackage ../../pkgs/t3code-desktop { };
   # Desktop Commander MCP: the local half of OpenAI's "Remote Desktop
   # Commander" plugin. See pkgs/desktop-commander for the packaging; the
-  # desktop-commander-remote unit below keeps the device agent online.
+  # bridge unit below runs it for the self-hosted endpoint.
   desktop-commander = pkgs.callPackage ../../pkgs/desktop-commander { };
   # supergateway: the stdio <-> streamable-HTTP bridge that fronts the
   # packaged Desktop Commander for the self-hosted endpoint (#13404).
@@ -301,6 +309,8 @@ let
         claude-code
         latestCli.codex
         pkgs.antigravity-cli
+        # GitHub MCP stdio server for the mcpx failover pool (#8017).
+        pkgs.github-mcp-server
         pkgs.git
         pkgs.openssh
       ]
@@ -315,6 +325,67 @@ let
   # writeText results are the same store path.)
   mcpxSettings = import ./mcpx-settings.nix;
   mcpxConfigRendered = pkgs.writeText "mcpx-config.json" (builtins.toJSON mcpxSettings);
+  mcpxAtlasSurfaceSettings =
+    surface:
+    import ./mcpx-atlas-surface-settings.nix {
+      baseSettings = mcpxSettings;
+      binding = mcpxAtlasSurfaceBindings.${surface};
+    };
+  mcpxAtlasMuseServer = pkgs.writeText "mcpx-atlas-muse-server.json" (
+    builtins.toJSON (
+      import ./mcpx-atlas-muse-server.nix {
+        command = "${mcpx}/bin/mcpx";
+        config = "${mcpxAtlasSurfaceConfig "muse"}";
+      }
+    )
+  );
+  mcpxAtlasSurfaceConfig =
+    surface:
+    pkgs.writeText "mcpx-atlas-${surface}-config.json" (
+      builtins.toJSON (mcpxAtlasSurfaceSettings surface)
+    );
+  mcpxAtlasSurfaceEnvFile = surface: "/home/user/.config/mcpx/atlas-${surface}.env";
+  mcpxAtlasSurfaceMaterializer =
+    surface:
+    let
+      binding = mcpxAtlasSurfaceBindings.${surface};
+      envFile = mcpxAtlasSurfaceEnvFile surface;
+    in
+    pkgs.writeShellScript "mcpx-atlas-${surface}-env" ''
+      set -eu
+      umask 077
+      directory="/home/user/.config/mcpx"
+      mkdir -p "$directory"
+      env_file="${envFile}"
+      temporary="$env_file.tmp.$$"
+      trap 'rm -f "$temporary"' EXIT
+      {
+        printf '${binding.token_env}='
+        "${fleetPkgs.fleet}/bin/fleet" secrets get '${binding.secret_name}'
+        printf '\n'
+      } > "$temporary"
+      chmod 0600 "$temporary"
+      mv "$temporary" "$env_file"
+      trap - EXIT
+    '';
+  mcpxAtlasSurfaceService = surface: {
+    Unit = {
+      Description = "mcpx Atlas ${surface} identity daemon";
+      After = [ "network-online.target" ];
+      Wants = [ "network-online.target" ];
+    };
+    Service = {
+      Type = "notify";
+      NotifyAccess = "all";
+      ExecStartPre = "${mcpxAtlasSurfaceMaterializer surface}";
+      ExecStart = "${mcpx}/bin/mcpx daemon --config ${mcpxAtlasSurfaceConfig surface}";
+      Environment = lib.mapAttrsToList (name: value: "${name}=${value}") mcpxEnvironment;
+      EnvironmentFile = "-%h/.config/mcpx/atlas-${surface}.env";
+      Restart = "always";
+      RestartSec = 3;
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
   # The deploy key for the handover in home.activation.mcpxDeploy
   # below: a switch that changes the daemon, its configuration or its
   # environment hands the running daemon over, so the key covers
@@ -562,9 +633,18 @@ in
     # };
     activitywatch = {
       enable = true;
-      package = inputs.nixpkgs-unstable.legacyPackages.${pkgs.system}.activitywatch;
+      package = inputs.nixpkgs-unstable.legacyPackages.${pkgs.stdenv.hostPlatform.system}.activitywatch;
     };
   };
+  # #18542: the OpenCode 2 client's own settings (theme, diffs, session)
+  # are read from the GLOBAL client config, not the project directory, so
+  # the repo's .opencode/cli.json is installed at ~/.config/opencode/
+  # cli.json on every fleet host running the V2 client. The source is the
+  # repo file itself, so the two can never drift apart.
+  xdg.configFile."opencode/cli.json" = {
+    source = ../../.opencode/cli.json;
+  };
+
   # Every opencode on this machine is the 2.x fork (CLI and server), whose
   # canonical config keys are the v2 `plugins` / `agents`: the v1 `plugin` /
   # `agent` spellings are decoded as legacy and migrated in memory (the
@@ -701,6 +781,8 @@ in
         "ANTIGRAVITY_ACP_BIN=${antigravity-acp}/bin/agy_acp_server"
         "MUSE_BIN=${muse-code}/bin/muse"
         "PI_BIN=${pi-coding-agent}/bin/pi"
+        "MUSE_MCPX_DAEMON_ENDPOINT=${mcpxAtlasSurfaceBindings.muse.endpoint}"
+        "MUSE_MCPX_BINDING_ENABLED=${if atlasSurfaceIsolationEnabled then "1" else "0"}"
       ];
     };
     Install.WantedBy = [ "default.target" ];
@@ -710,8 +792,8 @@ in
   #
   # Running it by hand leaves a long-lived process that rewrites opencode's
   # config (plugin -> plugins) behind your back; as a unit it is at least
-  # visible and restartable. The normalize path-unit above repairs the config
-  # either way.
+  # visible and restartable. The normalizer is not automatic yet: no path unit
+  # watches the config until the switched generation is verified to carry v2.
   #
   # Bound to loopback deliberately. OpenChamber warns
   # "OPENCHAMBER_UI_PASSWORD is not set / browser UI is unsecured" -- the
@@ -838,16 +920,37 @@ in
   # variable, bin/muse-proxy.mjs, its start script and its test
   # were removed in the same change. The port is free.
 
-  # Route proxy retired 2026-11-04 (opencode#1153): the door's
-  # only live consumer, OpenClaw's opencode-route provider, was
-  # repointed to the OpenCode server facade (127.0.0.1:13420/v1)
-  # and verified live (four-part proof on opencode#1146: all five
-  # route ids answered through the direct path, a workhorse turn
-  # completed with this unit stopped and :18750 refusing
-  # connections). Demotion lives in the fork (routes.settings
-  # .demotion + ledger counts, opencode#1151), so nothing of the
-  # door's behaviour is lost. bin/opencode-route-proxy.mjs, its
-  # start script and test were removed in the same change.
+  # Restore the route-proxy runtime required by the current deployed
+  # OpenCode config (#5610, #1822). The socket owns :18750; Node adopts
+  # its fd 3 via LISTEN_FDS/LISTEN_PID and keeps the same listener when
+  # systemd restarts the service. The executable is the packaged source
+  # used by the deploy registry, not a mutable checkout path.
+  systemd.user.services.opencode-route-proxy = {
+    Unit = {
+      Description = "OpenCode route proxy (socket-activated)";
+      Wants = [ "network-online.target" ];
+      After = [
+        "network-online.target"
+        "opencode-route-proxy.socket"
+      ];
+      Requires = [ "opencode-route-proxy.socket" ];
+    };
+    Service = {
+      ExecStart = "${routeProxy}/bin/opencode-route-proxy";
+      Restart = "on-failure";
+      RestartSec = 3;
+    };
+    Install.WantedBy = [ "default.target" ];
+  };
+
+  systemd.user.sockets.opencode-route-proxy = {
+    Unit.Description = "OpenCode route proxy listener (#1822)";
+    Socket = {
+      ListenStream = "127.0.0.1:${toString opencodeRouteProxyPort}";
+      Service = "opencode-route-proxy.service";
+    };
+    Install.WantedBy = [ "sockets.target" ];
+  };
 
   # Atlas search service (code#5350 step 5, #5355): the Atlas
   # service — one resident Snowflake
@@ -916,6 +1019,7 @@ in
       # configured default — its rewrites must not dirty the repo tree.
       Environment = [
         "OPENCODE_CONFIG_PATH=%h/.local/state/opencode/opencode-runtime.jsonc"
+        "SYNC_MODELS_POLICY_PATH=%h/code/bin/sync-models.policy.json"
       ];
       # #883: run sync-models from the checkout ($HOME/code/bin), not via
       # a ${../../bin} store copy — the home layer is sourced from the
@@ -936,12 +1040,76 @@ in
 
   systemd.user.timers.sync-models = {
     Unit = {
-      Description = "Periodically sync AI models for OpenCode providers";
+      Description = "Retired: periodic in-place OpenCode model sync";
     };
     Timer = {
       OnCalendar = "daily";
       Persistent = true;
       RandomizedDelaySec = "1h";
+    };
+    # The provider-catalog-sync timer owns recurring catalog updates now.
+    # Keep the unit available for explicit manual sync-models runs, but do
+    # not reinstall the conflicting daily writer.
+    Install.WantedBy = [ ];
+  };
+
+  systemd.user.services.provider-catalog-sync = {
+    Unit = {
+      Description = "Reviewable provider catalog sync from a clean checkout";
+      After = [ "network-online.target" ];
+    };
+    Service = {
+      Type = "oneshot";
+      Environment = [
+        "GIT_TERMINAL_PROMPT=0"
+        "GH_PROMPT_DISABLED=1"
+      ];
+      ExecStart = toString (
+        pkgs.writeShellScript "provider-catalog-sync-run" ''
+          # Command line contract: this service accepts no arguments.
+          if [ "$#" -ne 0 ]; then
+            echo "provider-catalog-sync: this service accepts no arguments" >&2
+            exit 2
+          fi
+          set -euo pipefail
+          export PATH="/run/current-system/sw/bin:$HOME/.local/bin:$PATH"
+          repo="$HOME/.local/share/provider-catalog-sync"
+          if [ ! -d "$repo/.git" ]; then
+            if [ -e "$repo" ]; then
+              echo "provider-catalog-sync: refusing non-checkout path $repo" >&2
+              exit 1
+            fi
+            install -d -m 700 "$(dirname "$repo")"
+            clone_tmp="$(mktemp -d "''${repo}.clone.XXXXXX")"
+            trap 'rm -rf -- "$clone_tmp"' EXIT
+            git clone --filter=blob:none --single-branch --branch main \
+              https://github.com/developing-today/code.git "$clone_tmp"
+            mv -- "$clone_tmp" "$repo"
+            trap - EXIT
+          fi
+          origin="$(git -C "$repo" remote get-url origin)"
+          if [ "$origin" != "https://github.com/developing-today/code.git" ]; then
+            echo "provider-catalog-sync: unexpected origin in $repo: $origin" >&2
+            exit 1
+          fi
+          git -C "$repo" fetch --prune origin main
+          git -C "$repo" checkout --quiet main
+          git -C "$repo" reset --hard --quiet origin/main
+          git -C "$repo" clean -fdx
+          exec ${pkgs.nodejs}/bin/node "$repo/bin/provider-catalog-sync.mjs" \
+            --apply --open-pr --repo "$repo"
+        ''
+      );
+    };
+  };
+
+  systemd.user.timers.provider-catalog-sync = {
+    Unit = {
+      Description = "Run the reviewable provider catalog sync every six hours";
+    };
+    Timer = {
+      OnBootSec = "2min";
+      OnUnitActiveSec = "6h";
     };
     Install.WantedBy = [ "timers.target" ];
   };
@@ -993,19 +1161,23 @@ in
     };
     Service = {
       Type = "oneshot";
-      # The revalidator lands in observe-only mode (C3,
-      # doc/fleet/agent-events-turso.md): it logs would-releases
-      # without mutating tasks. Flip it live by writing "enabled" to
-      # ~/.config/queue-broker/revalidator-mode once the first daily
-      # observe cycle has been reviewed on #6803.
+      # The revalidator landed in observe-only mode (C3,
+      # doc/fleet/agent-events-turso.md): it logged would-releases
+      # without mutating tasks. #16006 activates it by default:
+      # the scheduled sweep now releases satisfied broker-condition
+      # parks (task_terminal, task_status, event_seen) to queued,
+      # while person_answer parks still wait for the person's
+      # /wake. To run a non-mutating observe cycle instead, write
+      # "observe" to ~/.config/queue-broker/revalidator-mode;
+      # "enabled" (or no file at all) keeps the live default.
       ExecStart = toString (
         pkgs.writeShellScript "fleet-queue-sweeper" ''
           token="$(cat "$HOME/.config/queue-broker/token")"
-          mode="observe"
+          obs=false
           if [ -f "$HOME/.config/queue-broker/revalidator-mode" ]; then
             mode="$(cat "$HOME/.config/queue-broker/revalidator-mode")"
+            if [ "$mode" = "observe" ]; then obs=true; fi
           fi
-          if [ "$mode" = "enabled" ]; then obs=false; else obs=true; fi
           ${pkgs.curl}/bin/curl -fsS -X POST "http://100.99.113.103:4801/sweep" \
             -H "X-Agent-Token: $token" -H "Content-Type: application/json" \
             -d '{"prune":true,"keep_days":30}'
@@ -1029,62 +1201,17 @@ in
     Install.WantedBy = [ "timers.target" ];
   };
 
-  # Desktop Commander's Remote Device: the local half of OpenAI's "Remote
-  # Desktop Commander" plugin. The hosted Remote MCP at
-  # mcp.desktopcommander.app forwards tool calls to this process, which drives
-  # the local Desktop Commander MCP server under the user's own permissions.
-  # Installing the plugin itself is a ChatGPT/Codex action and cannot be done
-  # by a NixOS unit; what this unit buys is that the device is online whenever
-  # the user session is, rather than living in a stray terminal.
-  #
-  # FIRST RUN IS INTERACTIVE. `remote` starts an OAuth device flow and prints a
-  # verification URL and code, so the unit only pairs unattended once a session
-  # has been stored. Watch it with:
-  #   journalctl --user -u desktop-commander-remote -f
-  # and approve at mcp.desktopcommander.app. The session is saved to
-  # ~/.desktop-commander-device/device.json (0600) and reused on restart.
-  #
-  # PATH matters for the same reason it does in t3code below: a systemd user
-  # unit does not inherit the login shell's PATH, and Desktop Commander exists
-  # to run arbitrary user commands, so it needs the real one. Sourcing the
-  # profiles is deliberately broader than a makeBinPath list -- a curated set
-  # would silently hide most of what the remote shell is meant to reach. The
-  # agent's own ripgrep is already on its wrapped PATH from the derivation.
-  systemd.user.services.desktop-commander-remote = {
-    Unit = {
-      Description = "Desktop Commander Remote MCP device agent";
-      Documentation = "https://mcp.desktopcommander.app";
-      After = [ "network-online.target" ];
-      Wants = [ "network-online.target" ];
-    };
-    Service = {
-      ExecStart = toString (
-        pkgs.writeShellScript "desktop-commander-remote-start" ''
-          export PATH="/run/current-system/sw/bin:/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:$PATH"
-          exec ${desktop-commander}/bin/desktop-commander remote
-        ''
-      );
-      # The device reconnects after a network blip on its own, so only a crash
-      # or a revoked authorization should take the unit down: on-failure, with
-      # a slow restart so a failing OAuth flow cannot spin.
-      Restart = "on-failure";
-      RestartSec = 15;
-    };
-    Install.WantedBy = [ "default.target" ];
-  };
-
   # Self-hosted Desktop Commander endpoint (#13404): the local half of
   # commander.security.cab. supergateway wraps the packaged Desktop
   # Commander (stdio) as a streamable-HTTP MCP server on
   # 127.0.0.1:8931/mcp; the sandbox-link Cloudflare Tunnel carries it to
   # the bridge door (commander-link.security.cab, Access service-token
-  # only), where the desktop-commander Worker picks it up. This unit
-  # replaces nothing: the vendor device agent above stays until the
-  # self-hosted endpoint is verified and is stood down separately.
+  # only), where the desktop-commander Worker picks it up. This is the only
+  # Desktop Commander unit: the vendor device agent (desktop-commander-remote)
+  # was stood down once the self-hosted endpoint soaked.
   #
-  # PATH matters for the same reason it does in
-  # desktop-commander-remote above: the wrapped server exists to run
-  # arbitrary user commands, so it needs the real user PATH.
+  # PATH matters because the wrapped server exists to run arbitrary user
+  # commands, so it needs the real user PATH.
   systemd.user.services.desktop-commander-bridge = {
     Unit = {
       Description = "Desktop Commander local MCP bridge (stdio to streamable HTTP, 127.0.0.1:8931)";
@@ -1093,10 +1220,10 @@ in
     };
     Service = {
       ExecStart = toString (
-        pkgs.writeShellScript "desktop-commander-bridge-start" 
+        pkgs.writeShellScript "desktop-commander-bridge-start" ''
           export PATH="/run/current-system/sw/bin:/run/wrappers/bin:/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:$PATH"
           exec ${supergateway}/bin/supergateway --stdio ${desktop-commander}/bin/desktop-commander --outputTransport streamableHttp --streamableHttpPath /mcp --port 8931 --host 127.0.0.1 --stateful --healthEndpoint /healthz --logFormat json
-        
+        ''
       );
       Restart = "on-failure";
       RestartSec = 5;
@@ -1128,17 +1255,42 @@ in
   # for single-file merges (home/root).
   imports = [ inputs.openchamber.homeManagerModules.openchamber ];
 
-  services.openchamber = {
-    enable = true;
-    # uiPasswordFile (the browser-UI password the old serve script
-    # read from ~/.config/openchamber/ui-password) is a per-user
-    # absolute path, so it is set in home/user, not in this shared
-    # file. (The CLOUDFLARE_* exports the old script also made are
-    # not lost with it: those values live in the systemd user
-    # manager's environment, via the hand-maintained
-    # ~/.config/environment.d/50-cloudflare.conf, and every user unit
-    # inherits them — the mcpx daemon receives them the same way.)
-  };
+  # Stable deploy entrypoint (code#14187): for the laptop user, the
+  # generated unit's ExecStart is force-overridden to
+  # %h/.local/state/openchamber/start by
+  # nixos/home/stable-entrypoints.nix (wired in
+  # nixos/hosts/default.nix), and Home Manager activation keeps that
+  # link pointing at this module's start wrapper, so the launch
+  # semantics below are unchanged. A deploy app may repoint the link
+  # and restart the service; it must not write the unit file. The
+  # contract: nixos/home/stable-entrypoints.nix and
+  # doc/fleet/services.md; the consumer is dezren39/darwin-nix#1393.
+  services.openchamber = lib.mkMerge [
+    {
+      enable = true;
+      # uiPasswordFile (the browser-UI password the old serve script
+      # read from ~/.config/openchamber/ui-password) is a per-user
+      # absolute path, so it is set in home/user, not in this shared
+      # file. (The CLOUDFLARE_* exports the old script also made are
+      # not lost with it: those values live in the systemd user
+      # manager's environment, via the hand-maintained
+      # ~/.config/environment.d/50-cloudflare.conf, and every user unit
+      # inherits them — the mcpx daemon receives them the same way.)
+    }
+    (lib.mkIf atlasSurfaceIsolationEnabled {
+      # The Atlas identity is process-bound. OpenChamber cannot share the
+      # standing OpenCode process when it needs a separate identity, so this
+      # staged mode lets it manage a separate OpenCode process with its own
+      # daemon endpoint and fail-closed session pin.
+      opencode.attach = false;
+      environment = {
+        OPENCODE_BINARY = "${opencodeWrapped}/bin/opencode";
+        OPENCODE_CONFIG = "%h/.local/state/opencode/opencode-runtime.jsonc";
+        MCPX_DAEMON_ENDPOINT = mcpxAtlasSurfaceBindings.openchamber.endpoint;
+        MCPX_PLUGIN_PINNED_ENDPOINT = "1";
+      };
+    })
+  ];
 
   services.opencode = {
     # enable comes from the cascade (mkDefault at each layer).
@@ -1165,6 +1317,10 @@ in
       # intel source to the nix build until the fork iterates
       # candidates; remove then.
       AGY_BIN = "/run/current-system/sw/bin/agy";
+    }
+    // lib.optionalAttrs atlasSurfaceIsolationEnabled {
+      MCPX_DAEMON_ENDPOINT = mcpxAtlasSurfaceBindings.opencode.endpoint;
+      MCPX_PLUGIN_PINNED_ENDPOINT = "1";
     };
   };
 
@@ -1208,7 +1364,13 @@ in
   # Helper-only unit changes must not interrupt the server (#10639).
   # Home Manager still reloads the unit; the activation below owns build
   # changes explicitly, using only the serving package's store path as key.
-  systemd.user.services.opencode.Unit."X-RestartIfChanged" = false;
+  systemd.user.services.opencode.Unit = {
+    "X-RestartIfChanged" = false;
+  }
+  // lib.optionalAttrs atlasSurfaceIsolationEnabled {
+    After = [ "mcpx-atlas-opencode.service" ];
+    Wants = [ "mcpx-atlas-opencode.service" ];
+  };
   # The package launcher forwards TERM from the systemd main process to the
   # serving child. With the default control-group kill mode, systemd also
   # signals that child directly, so one stop becomes two TERM deliveries and
@@ -1239,11 +1401,16 @@ in
         set -eu
         umask 077
         mkdir -p "$HOME/.local/state/opencode"
-        printf 'DEEPSEEK_API_KEY=%s\n' "$(cat /run/secrets/agent-auth/deepseek-api-key)" >> "$HOME/.local/state/opencode/mistral-api-key.env"
+        env_file="$HOME/.local/state/opencode/mistral-api-key.env"
+        tmp_file="$(mktemp "$HOME/.local/state/opencode/.mistral-api-key.env.XXXXXX")"
+        trap 'rm -f "$tmp_file"' EXIT
+        printf 'DEEPSEEK_API_KEY=%s\n' "$(cat /run/secrets/agent-auth/deepseek-api-key)" > "$tmp_file"
         agy_client_secret="$("${fleetPkgs.fleet}/bin/fleet" secrets get google.antigravity-oauth-client-secret 2>/dev/null || true)"
         if [ -n "$agy_client_secret" ]; then
-          printf 'ANTIGRAVITY_OAUTH_CLIENT_SECRET=%s\n' "$agy_client_secret" >> "$HOME/.local/state/opencode/mistral-api-key.env"
+          printf 'ANTIGRAVITY_OAUTH_CLIENT_SECRET=%s\n' "$agy_client_secret" >> "$tmp_file"
         fi
+        mv -f "$tmp_file" "$env_file"
+        trap - EXIT
       ''
     );
     # Let ExecStartPre run when the file is absent; systemd reads it again
@@ -1254,18 +1421,15 @@ in
   services.mcpx = {
     # enable comes from the cascade (mkDefault at each layer).
     #
-    # package: deliberately unset. There is one mcpx — the
-    # cascade's (the fork's build, via the module wrapper's
-    # mkDefault) — and this config takes that one (Drew's ruling,
-    # 2026-11-03; code#5027). The former pin to this repo's own
-    # pkgs/mcpx build made two mcpx builds coexist and collided
-    # with the fork package's bin/mcpx in the home profile.
-    #
-    # addPackageToProfile: off. The profile's bin/mcpx comes from
-    # exactly one provider — the opencode package's bundled
-    # symlink. The module also adding cfg.package to home.packages
-    # would put a second mcpx entry in the profile (Drew's ruling,
-    # 2026-11-03; code#5027).
+    # Use the same source and test-disabled derivation already in the
+    # system package set. The mcpx Go/e2e suite runs in CI; running its
+    # 30-minute process tests during every NixOS switch has repeatedly
+    # blocked activation. This changes build checks only, not runtime
+    # code or the profile's binary provider.
+    package = mcpx;
+    # Keep the single profile provider selected in code#5027:
+    # OpenCode's bundled symlink supplies bin/mcpx; this service's
+    # package is executed directly and is not added to home.packages.
     addPackageToProfile = false;
     # The daemon's environment, unchanged from the hand-rolled unit
     # (mcpxEnvironment above).
@@ -1286,12 +1450,24 @@ in
 
   # Consumer refinements on the module's mcpx unit: the parts of the
   # hand-rolled unit the module does not express. (Description,
-  # ExecStart, Restart = always and the 20 s stop window are the
-  # module's own.)
+  # Restart = always and the 20 s stop window are the module's own.
+  # ExecStart and ExecReload are the stable entrypoint's, code#14187:
+  # for the laptop user, nixos/home/stable-entrypoints.nix
+  # force-overrides both to %h/.local/state/mcpx/bin/mcpx — ExecStart
+  # with this daemon's rendered --config, ExecReload with `reload` —
+  # and activation keeps that link pointing at the daemon's package.
+  # The ExecReload definition below is the fallback for configs
+  # without the entrypoint module. Contract:
+  # nixos/home/stable-entrypoints.nix and doc/fleet/services.md;
+  # consumer dezren39/darwin-nix#1393.)
   systemd.user.services.mcpx = {
     Unit = {
-      After = [ "network-online.target" ];
+      After = [
+        "network-online.target"
+        "mcpx.socket"
+      ];
       Wants = [ "network-online.target" ];
+      Requires = [ "mcpx.socket" ];
       # A switch must not restart the daemon: that would end every
       # pooled MCP child. mcpxDeploy below hands a changed daemon
       # over instead.
@@ -1305,18 +1481,67 @@ in
     };
   };
 
+  # Surface-specific Atlas daemons are staged behind the same flag as their
+  # callers. Each config inherits the general server catalog but replaces the
+  # Atlas bearer expansion and listener port; each process receives only its
+  # matching token from the Fleet secret broker.
+  systemd.user.services.mcpx-atlas-opencode = lib.mkIf atlasSurfaceIsolationEnabled (
+    mcpxAtlasSurfaceService "opencode"
+  );
+  systemd.user.services.mcpx-atlas-openchamber = lib.mkIf atlasSurfaceIsolationEnabled (
+    mcpxAtlasSurfaceService "openchamber"
+  );
+  systemd.user.services.mcpx-atlas-openclaw = lib.mkIf atlasSurfaceIsolationEnabled (
+    mcpxAtlasSurfaceService "openclaw"
+  );
+  systemd.user.services.mcpx-atlas-muse = lib.mkIf atlasSurfaceIsolationEnabled (
+    mcpxAtlasSurfaceService "muse"
+  );
+
+  systemd.user.services.openchamber.Unit = lib.mkIf atlasSurfaceIsolationEnabled {
+    After = [ "mcpx-atlas-openchamber.service" ];
+    Requires = [ "mcpx-atlas-openchamber.service" ];
+  };
+
+  # Keep mcpx's loopback TCP listener in systemd across service restarts.
+  # The Unix socket remains daemon-owned; LISTEN_FDS supplies only the
+  # configured TCP endpoint (127.0.0.1:34005) to the Go listener.
+  systemd.user.sockets.mcpx = {
+    Unit.Description = "mcpx daemon TCP listener (socket-activated)";
+    Socket = {
+      ListenStream = "127.0.0.1:34005";
+      Service = "mcpx.service";
+    };
+    Install.WantedBy = [ "sockets.target" ];
+  };
+
   # A switch that changes mcpx, its start command or its environment hands the
   # running daemon over, with the MCP children and the listener passed along.
   # The successor is started through the unit's start command, so it runs with
   # the new environment. Unchanged mcpx is left alone. Falls back to a plain
   # start when no daemon is running.
+  home.activation.museAtlasMcp = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
+    ${pkgs.python3}/bin/python3 ${../../scripts/muse/atlas-mcp-settings.py} \
+      --settings "$HOME/.config/muse/settings.json" \
+      --server-json ${mcpxAtlasMuseServer} \
+      --mode ${if atlasSurfaceIsolationEnabled then "enable" else "disable"}
+  '';
+
   home.activation.mcpxDeploy = lib.hm.dag.entryAfter [ "reloadSystemd" ] ''
     state="''${XDG_STATE_HOME:-$HOME/.local/state}/mcpx/deployed"
     key='${mcpxKey}'
     if [ "$(cat "$state" 2>/dev/null)" != "$key" ]; then
       if ${pkgs.systemd}/bin/systemctl --user is-system-running --quiet 2>/dev/null; then
         if ${pkgs.systemd}/bin/systemctl --user is-active --quiet mcpx.service; then
-          run ${mcpx}/bin/mcpx upgrade || run ${pkgs.systemd}/bin/systemctl --user restart mcpx.service
+          if ${pkgs.systemd}/bin/systemctl --user is-enabled --quiet mcpx.socket; then
+            # An in-app upgrade inherits the old listener but not
+            # systemd's LISTEN_FDS marker. Start the socket first and
+            # restart through systemd so the successor receives fd 3.
+            run ${pkgs.systemd}/bin/systemctl --user start mcpx.socket
+            run ${pkgs.systemd}/bin/systemctl --user restart mcpx.service
+          else
+            run ${mcpx}/bin/mcpx upgrade || run ${pkgs.systemd}/bin/systemctl --user restart mcpx.service
+          fi
         else
           run ${pkgs.systemd}/bin/systemctl --user start mcpx.service || true
         fi
@@ -1365,12 +1590,34 @@ in
       Description = "T3 Code headless server (Tailscale Serve)";
       Documentation = "https://t3.codes";
       # Tailscale runs as a system service; this only needs the network up.
-      After = [ "network-online.target" ];
-      Wants = [ "network-online.target" ];
+      After = [
+        "network-online.target"
+      ]
+      ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-muse.service" ];
+      Wants = [
+        "network-online.target"
+      ]
+      ++ lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-muse.service" ];
+      Requires = lib.optionals atlasSurfaceIsolationEnabled [ "mcpx-atlas-muse.service" ];
     };
     Service = {
       # `serve` rather than `start`: start opens a browser, which is meaningless
       # for a background unit.
+      ExecStartPre = [
+        "${pkgs.writeShellScript "t3code-seed-atlas-muse" ''
+          export MUSE_MCPX_DAEMON_ENDPOINT=${mcpxAtlasSurfaceBindings.muse.endpoint}
+          export MUSE_MCPX_BINDING_ENABLED=${if atlasSurfaceIsolationEnabled then "1" else "0"}
+          export PATH=${
+            lib.makeBinPath [
+              pkgs.python3
+              pkgs.coreutils
+            ]
+          }
+          ${pkgs.writeShellScript "t3code-seed-providers-atlas" (
+            builtins.readFile ../../pkgs/t3code-seed-providers/seed.sh
+          )}
+        ''}"
+      ];
       ExecStart = "${latestCli.t3}/bin/t3 serve --tailscale-serve --tailscale-serve-port 8443 --no-browser";
       Restart = "on-failure";
       RestartSec = 5;
@@ -1845,6 +2092,8 @@ in
         # carries the newest agy on PATH ahead of the system profile
         # copy; both resolve to the same overlaid package.
         antigravity-cli
+        # GitHub MCP server used by the mcpx failover pool (#8017).
+        github-mcp-server
         libnotify
         # On-screen keyboard (wvkbd-mobintl) for touch use over the
         # Sunshine/Moonlight stream: launched only while a stream is

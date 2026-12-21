@@ -1,0 +1,66 @@
+=== ISSUE 13506 ===
+TITLE: Rename sensitivity ladder identifiers in code to canonical public/internal/private/sensitive (aliases/migration, not a blind swap)
+STATE: open  ID: 6564670032
+LABELS: kind/refactor, status/needs-triage, priority/normal, queue/queued, epic/atlas-maintenance, primary-parent/atlas-maintenance, stray-work
+ASSIGNEES: 
+BODY:
+# Rename the sensitivity ladder identifiers in code to the canonical ladder (public < internal < private < sensitive)
+
+## Why
+
+The sensitivity ladder's canonical names were corrected on 2026-11-23. The classes are:
+
+**`public < internal < private < sensitive`**
+
+The old names are retired. They map onto the canonical rungs in order:
+
+| Retired name (code today) | Canonical name |
+|---|---|
+| `shareable` | `public` |
+| `personal` | `internal` |
+| `local-only` | `private` |
+| `secret-bearing` | `sensitive` |
+
+Note: the retired `local-only` never meant "stored on the local laptop"; it was a rung name only.
+
+## Scope of this issue: the CODE rename (not the prose sweep)
+
+A companion prose sweep (living docs + the atlas/fleet/id books) is being done separately by Lane OA11 and will link its PR here. This issue owns the identifier rename in code, which must NOT be done as a blind search-and-replace, per the persisted-value caveat below.
+
+## Code-surface inventory (measured 2026-11-23, `git grep -iE 'shareable|local-only|secret-bearing'` on main)
+
+- `pkgs/atlas-search` (excluding its book): 33 files, ~379 lines. Includes the Rust `Sensitivity` enum (`Shareable / Personal / LocalOnly / SecretBearing`), the `SENS_ORDER` ordering in atlas-core, serde spellings, the `--max-sensitivity` CLI surface, service per-identity ceiling caps, disclosure-context ceilings, and the Worker/MCP pinned ceiling strings.
+- `pkgs/id` (excluding its book): ~19 files, ~51 lines. (The id book's `local-only` occurrences are the ordinary English "runs only locally / not deployed" sense, not the ladder — not part of this rename.)
+- `pkgs/fleet` (excluding its book): ~13 files, ~62 lines, including the `fleet search` `--max-sensitivity` pass-through and `docs/verbs.md`.
+- `pkgs/mcpx`: ~6 code files, ~7 lines. (The mcpx book has zero ladder occurrences; its docs' `shareable`/`local-only` hits are ordinary prose and an upstream MCP spec identifier — not part of this rename.)
+- Elsewhere: `pkgs/note-submission` (src + tests), `pm-stack/aggregator` (`server.ts`, `views.ts`, `views.test.ts`), `pkgs/gh-fleet/default.nix`, `nixos/home/atlas-backup.sh`, `nixos/home/laptop-repo-keeper.test.sh`.
+
+## Persisted-serde caveat — stored values need alias/migration handling, never a blind swap
+
+The retired strings are not just identifiers; they are stored and exchanged values:
+
+- Scheme-1.0 `sensitivity` column labels in Atlas staging databases, and the published `chunks` / `session_labels` sensitivity labels in the corpus databases (at the frozen census: 100,060 `personal`, 6,941 `local-only`, 638 `secret-bearing` chunk labels).
+- Per-identity ceiling configuration (e.g. the service's named client caps) and user config carrying ceiling values.
+- CLI values: `--max-sensitivity` accepted spellings and its `personal` default, on `atlas-search`, `fleet search`, and related verbs; segment-file sensitivity names accepted by `atlas-stage`.
+- Wire/JSON values: search envelope fields such as `max_sensitivity` and per-hit `sensitivity`, and the MCP tool description strings that quote the ceiling verbatim.
+
+A rename therefore needs a compatibility design before any swap: serde aliases (accept old, emit new) or an explicit data migration for stored labels, a dual-accept window for CLI/config values, and a decided cutover for emitted JSON. Renaming the Rust enum variants and their serde spellings in one step would make existing databases, configs, and scripts unreadable.
+
+## Open question — one ladder or two (decision still owed; do not decide inside the rename PR)
+
+The docs currently present the corpus tiers (`public` / `internal` / `secret`) and the four-rung ceiling ladder as "two namings, one ladder" (see the atlas book glossary), with the working correspondence `shareable -> public`, `personal + local-only -> internal`, `secret-bearing -> secret`. After this rename, the ceiling ladder (`public < internal < private < sensitive`) will share the names `public` and `internal` with the tier vocabulary. Whether the end state is one unified ladder or two distinct vocabularies that happen to share two rung names is a deliberate decision that is still owed by the design owner. This issue records the question; the rename must not silently settle it.
+
+## Acceptance shape (for whoever implements)
+
+- [ ] Compatibility design recorded (aliases vs migration, per surface above).
+- [ ] Code identifiers, enum variants, and CLI spellings renamed with the compatibility layer in place.
+- [ ] Stored-label migration or alias-read verified against a copy of a staging + publish database.
+- [ ] Books/reference updated to the new literal spellings in the same change (they currently document the legacy spellings as the code's values).
+
+
+--- COMMENTS (last 4) ---
+2026-11-29T12:48:05Z dezren39: agent-note:v1 lane: 0647-L06 kind: claim  Lane 0647-L06 (Xaltha seat) claims the next stage of this rename. Queue leg is down this run (repo-queue broker tunnel EAGAIN, doctor-verified after two init-ensure passes), so t
+2026-11-29T13:51:41Z dezren39: agent-note:v1 lane: 0647-L06 kind: outcome  ## Stage 3 tooling landed  PR https://github.com/developing-today/code/pull/16772 MERGED 2026-11-29T13:23:41Z (merge commit 00fdeeade, head 608e01f6b): `atlas_core::label_migra
+2026-11-29T14:25:09Z developing-today-fleet[bot]: Executor verdict for fleet-command run 46266680500 (dispatched against ref `xaltha/13506-stage3-label-migration`, Felix fix lane, 2026-11-29): the run FAILED AT TARGET CHECKOUT — the atlas-core test/build command **never
+2026-11-29T15:04:39Z dezren39: ## Census note — CEN-C13, 2026-11-29  Full body + comments re-read firsthand for the 2026-11-29 census. (Re-delivered: the original posting pass was lost to GitHub's addComment secondary rate limit; labels below were app
+--- BLOCKED_BY ---

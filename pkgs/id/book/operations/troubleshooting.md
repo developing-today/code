@@ -18,7 +18,11 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Cause.** Two locks, both by design. The blob store is a single-opener redb database: one process holds `.iroh-store/` at a time. While a serve runs, the data directory also holds the serve lock `.iroh-serve.lock`, and the REPL reads that lock at startup to decide its mode — lock present means Remote mode, proxied to the serve. A node directory given to `id walk` is likewise held by one process at a time; `walk serve` holding it is the recorded reason another walk command against the same directory reports it held rather than waiting.
 
-**Fix.** Find and stop the process that owns the directory, then start again. Run the second node in a second data directory (`--data-dir <DIR>` or `--new [<NAME>]`) when two nodes are wanted at once. One naming trap while checking: the lock is `.iroh-serve.lock`. A module comment in `serve.rs` spells it `.id-serve-lock`; no file with that name exists, and looking for it finds nothing and proves nothing (disagreement CLI-5). **Unverified:** the surveys record no stale-lock recovery path — no code that detects a lock left by a dead process and clears it, and no documented manual removal procedure. If a lock file remains after its process is confirmed dead, this book records the gap rather than prescribing a deletion.
+**Fix.** Find and stop the process that owns the directory, then start again. Run the second node in a second data directory (`--data-dir <DIR>` or `--new [<NAME>]`) when two nodes are wanted at once. One naming trap while checking: the lock is `.iroh-serve.lock`. A module comment in `serve.rs` spells it `.id-serve-lock`; no file with that name exists, and looking for it finds nothing and proves nothing (disagreement CLI-5).
+
+**A lock left by a dead process.** On Unix the CLI detects and clears a stale serve lock automatically (#3040, #2384): `get_serve_info` (the read path the REPL uses for its mode decision) and `publish_serve_lock_reclaiming_stale_locked` (the `id serve` start path) both probe the recorded `pid` with `is_process_alive` in `pkgs/id/crates/id-cli/src/commands/serve/process.rs` and remove the lock when the probe says the owner is dead. On Linux the probe compares the recorded process start time when both the recorded and current values are available, so a `pid` reused by an unrelated process is treated as dead; where either value is missing it falls back to the existence probe (`kill(pid, 0)`, with EPERM read as alive). On non-Unix platforms `is_process_alive` reports every `pid` alive, so nothing is reclaimed automatically. A lock that is not valid `ServeInfo` JSON is not reclaimed either: the read path ignores it, and the start path cannot parse it, so the no-clobber publish fails. Removal and publication share the stable `.iroh-serve.lock.guard` sidecar lock, so a cleanup cannot unlink a replacement lock published in the meantime; the guard file itself is deliberately permanent and is not stale state. A regression pins the start-path reclaim (`startup_reclaims_a_dead_process_lock_before_no_clobber_publish` in `serve.rs`).
+
+**Manual removal** is the fallback when automatic reclaim cannot run: a non-Unix platform, a lock that is not valid `ServeInfo` JSON, or a copied lock whose recorded `pid` names an unrelated live process. Stop or prevent concurrent serve starts, confirm that no process owns this data directory (the recorded `pid` is not the owner), then delete only `.iroh-serve.lock` and leave `.iroh-serve.lock.guard` in place. Do not delete the lock while a serve owns the directory: the owner still holds the store, and a second serve would then fail on the store's single-opener lock instead.
 
 ## The gossip topic is not the one in `--help` (CLI-6)
 
@@ -34,7 +38,7 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Cause.** The web UI is the optional `id-web` crate behind the root `web` feature. The Nix package `id-web` (the default package) is built with `web + sandbox + ssh + world`; the package `id-lib` is built with `sandbox + world` only — no web, no ssh. On an `id-lib` build the serve web flags parse and then fail at runtime with that error. Before the runtime guard existed, `--web` on such a build was silently accepted and served nothing; the loud failure is the fixed behaviour.
 
-**Fix.** Run a build with the `web` feature — the `id-web` package, or a Cargo build with `--features web`. Do not read the error as a configuration fault in the flags themselves. The same build-shape logic explains two neighbours: `--server-config <FILE>` on a build without the `world` feature fails at startup naming the missing feature, and `--world-module <FILE>` on a build without the `sandbox` feature fails the same way.
+**Fix.** Run a build with the `web` feature — the `id-web` package, or a Cargo build with `--features web`. Do not read the error as a configuration fault in the flags themselves. The same build-shape logic explains two neighbours: `--server-config <FILE>` on a build without `world-state` fails at startup naming the missing feature, and `--world-module <FILE>` on a build without `sandbox-exec` fails the same way.
 
 ## `--web-listen` combined with `--bind` or `--port` (#2145)
 
@@ -52,13 +56,13 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Fix.** None in the CLI today. Do not retry, do not regenerate the ticket as a remedy for the stub message, and do not script membership on top of `group join`. Groups are created and managed with the other verbs in [Groups, documents, claims and keys](../reference/cli-groups-identity.md); admission by invitation is recorded there as unimplemented.
 
-## World commands and `match-audit` vanish, or world bails at runtime (CLI-10)
+## World-state and sandbox-execution feature gates (CLI-10)
 
-**Symptom.** One of two shapes, on the same class of reduced build. Either `id match-audit …` and the world subcommands `dev`, `measure`, `replay` and `verify` are absent — clap answers `unrecognized subcommand` and they do not appear in `--help` — or `id world …` shows its full help tree and then every invocation fails with `this build has no world support`.
+**Symptom.** On a build without `world-state`, `id world --help` still shows the command tree, but invocation reports `this build has no world-state support`. On a `world-state`-only build, journal/rendering commands work; program execution commands and `id match-audit` remain visible but report that execution is unavailable.
 
-**Cause.** The feature gates are inconsistent, and both shapes are the code working as written (disagreement CLI-10). `match-audit` and those four world subcommands sit behind the `sandbox` feature in the parser itself: no `sandbox`, no variant, no help entry. The rest of `world` is not parser-gated: the command tree exists in every build, and a build without the `world` feature defers the failure to a runtime bail in the binary's dispatch. A `--no-default-features` build shows both shapes at once. The default build (`sandbox + world`) has all of them, and lacks only the web UI and world SSH serving, which are separate features. Note that `id walk` is gated by nothing and works in every build.
+**Cause.** The default profile explicitly enables `world-state` and `sandbox-exec`. `sandbox-exec` depends on `world-state`. The first feature keeps durable state and its CLI surfaces; the second enables Wasmtime/native compilation and execution. Commands stay visible in reduced builds so clap parse errors remain distinct from unavailable capabilities. `world` and `sandbox` are compatibility aliases. The default build has both features and lacks only the web UI and world SSH serving, which are separate features. `id walk` remains available in every build.
 
-**Fix.** Identify the build before debugging the command: absence from `--help` means the feature was off at compile time, and no flag at run time adds it. Use the default build, or the Nix `id-web` package (`web + sandbox + ssh + world`), for the full surface. The feature table is in [The id command line](../reference/cli.md).
+**Fix.** Identify the build before debugging the command. If state operations are needed, build with `world-state`; for program execution, add `sandbox-exec` (the default profile enables both). Use the default build or the Nix `id-web` package for the full surface. The feature table is in [The id command line](../reference/cli.md).
 
 ## REPL: `cat file | head -5` does not pipe (CLI-7)
 
@@ -82,14 +86,14 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Cause.** The file given to `--server-config <FILE>` is loaded at startup and a malformed file fails fast, before the node serves anything. An empty file is valid; every table in the format is optional. Two documented keys are easy to miss because the module's own doc comment under-lists them: the `[budgets]` table implements five keys, including `app_inbound_bytes_per_second` and `per_peer_burst_bytes_per_minute`, where the doc comment names three (disagreement WEB-14).
 
-**Fix.** Correct the TOML at the position the parse error names, and check any budget behaviour against the key list in [Configuration and environment](../reference/configuration.md) rather than the module doc comment. A missing feature is a different startup error with a different fix: on a build without the `world` feature, `--server-config` fails naming the feature, not the file.
+**Fix.** Correct the TOML at the position the parse error names, and check any budget behaviour against the key list in [Configuration and environment](../reference/configuration.md) rather than the module doc comment. A missing `world-state` feature is a different startup error with a different fix: `--server-config` names the feature, not the file.
 
 ## Quick checks before filing anything
 
-| Check | What it settles |
-|---|---|
-| `id --version` prints two lines | The binary is a current-source build, and the second line names the defaults source in force. |
-| `id walk --help` exists | The binary is not one of the old store builds (CLI-4). |
-| The data directory holds `.iroh-serve.lock` | A serve owns that directory now, or a lock outlived its process (unverified case, above). |
-| `id world journal check <DIR>` exits `0` | That world's journal is valid and readable by this binary. |
-| Exit code is `2` | The command line itself was rejected; fix the flags before investigating the node. |
+| Check                                       | What it settles                                                                               |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `id --version` prints two lines             | The binary is a current-source build, and the second line names the defaults source in force. |
+| `id walk --help` exists                     | The binary is not one of the old store builds (CLI-4).                                        |
+| The data directory holds `.iroh-serve.lock` | A serve owns that directory now, or a lock outlived its process (unverified case, above).     |
+| `id world journal check <DIR>` exits `0`    | That world's journal is valid and readable by this binary.                                    |
+| Exit code is `2`                            | The command line itself was rejected; fix the flags before investigating the node.            |

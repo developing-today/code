@@ -5,11 +5,8 @@
 // are labelled "inferred" at the row, never in fine print only.
 
 import type { BurnBucket, PoolAnalytics, QuotaAnalytics } from "./analytics-store.ts";
+import { esc } from "./esc.ts";
 import { fmtDuration, tokenRatios, type WowDelta } from "./quota-analytics.ts";
-
-function esc(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
 
 const whenFmt = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago",
@@ -318,8 +315,8 @@ export function analyticsSectionHtml(a: QuotaAnalytics, display: (n: string) => 
   if (!a.dbAvailable) {
     return (
       `<h2 id="analytics">Analytics &amp; projection</h2>` +
-      `<div class="card"><strong>Analytics unavailable</strong> — the OpenCode route ledger could not be read on this host right now. ` +
-      `Pool state above still comes from the quota gatherer. <span class="muted">Source: route_attempt ledger (opencode.db), read-only.</span></div>`
+      `<div class="card"><strong>Analytics unavailable</strong> — the OpenCode route ledger could not be read from the OpenCode server right now (it may still be loading after a restart). ` +
+      `Pool state above still comes from the quota gatherer. <span class="muted">Source: route_attempt ledger via the OpenCode server, read-only.</span></div>`
     );
   }
   const totals = a.totals;

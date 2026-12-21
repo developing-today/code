@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """fleet-fetch.py — deterministic repo snapshot fetcher (Phase B part 1).
 
+This scheduled helper accepts no command-line arguments.
+
 For each fleet repo: pull current state via `gh api` and upsert a row
 into agent_repo_snapshots in the fleet-queue Turso DB. One events row
 per run (worker_id 'fleet-fetcher', kind 'snapshot_refresh') plus
@@ -26,6 +28,7 @@ the event now always lands in the fleet-queue events table.
 Cutover: doc/fleet/agent-events-turso.md in developing-today/code.
 """
 
+import argparse
 import json
 import os
 import subprocess
@@ -68,7 +71,7 @@ def jb(obj):
     return q(json.dumps(obj)) + "::jsonb"
 
 
-EVENTS_TURSO_URL = "https://fleet-queue-dezren39.aws-us-east-1.turso.io"
+EVENTS_TURSO_URL = "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
 
 
 def events_sink():
@@ -108,6 +111,8 @@ def turso_pipeline(statements):
         headers={
             "Authorization": f"Bearer {queue_token()}",
             "Content-Type": "application/json",
+            # Cloudflare (d1-gateway) refuses the default Python-urllib agent.
+            "User-Agent": "fleet-d1-client/1",
         },
     )
     with urllib.request.urlopen(req, timeout=60) as resp:
@@ -278,7 +283,14 @@ def snapshot_statements(repo, snap, started):
     return stmts
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Refresh Fleet repo snapshots for the scheduled timer.",
+        allow_abbrev=False,
+        add_help=False,
+    )
+    parser.parse_args(argv)
+
     from concurrent.futures import ThreadPoolExecutor
 
     started = now_iso()

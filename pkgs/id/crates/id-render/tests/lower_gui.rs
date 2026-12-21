@@ -175,7 +175,10 @@ fn asset_override_applies_with_per_state_assets_decision_5853_s2_2() {
     }
     assert_eq!(report.applied.len(), 1);
     assert_eq!(report.applied[0].kind, "asset");
-    assert!(report.fallbacks.is_empty());
+    assert_eq!(
+        report.fallbacks,
+        [] as [id_render::lower_gui::ExercisedFallback; 0]
+    );
 }
 
 #[test]
@@ -303,7 +306,10 @@ fn missing_asset_exercises_the_standard_fallback_decision_5853_s2_4() {
     }
     assert_eq!(report.fallbacks.len(), 1);
     assert!(report.fallbacks[0].warning.contains("assets/gone"));
-    assert!(report.applied.is_empty());
+    assert_eq!(
+        report.applied,
+        [] as [id_render::lower_gui::AppliedOverride; 0]
+    );
 }
 
 #[test]
@@ -401,4 +407,48 @@ fn lower_gui_rejects_a_non_gui_composed_document() {
     input.target = "web".to_string();
     let errors = lower_gui(&doc, &input, &GuiData::default()).expect_err("web target must fail");
     assert!(errors[0].message.contains("not \"gui\""), "{}", errors[0]);
+}
+
+#[test]
+fn preference_override_requires_interactive_states() {
+    let doc = parse_and_validate(
+        r#"<document version="1"><page title="Options"><settings title="Display">
+            <preference kind="toggle" label="Grid" bind="grid"></preference>
+        </settings></page></document>"#,
+    )
+    .unwrap();
+    let path = "document/page[0]/settings[0]/preference[0]";
+    let mut preference = el(path, "preference", vec![]);
+    preference.presentation = Some("grid-preview".to_string());
+    let page = el(
+        "document/page[0]",
+        "page",
+        vec![ComposedNode::Element(el(
+            "document/page[0]/settings[0]",
+            "settings",
+            vec![ComposedNode::Element(preference)],
+        ))],
+    );
+    let composed = ComposedDocument {
+        target: "gui".to_string(),
+        root: el("document", "document", vec![ComposedNode::Element(page)]),
+        report: CompositionReport::default(),
+    };
+    let mut data = GuiData {
+        overrides: vec![asset_def("grid-preview", "assets/grid", &["default"])],
+        available_assets: vec!["assets/grid".to_string()],
+        ..GuiData::default()
+    };
+    let errors = lower_gui(&doc, &composed, &data).expect_err("default-only is incomplete");
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].message.contains(path));
+    for state in ["hover", "focus", "active", "disabled"] {
+        assert!(errors[0].message.contains(state), "missing {state}");
+    }
+
+    data.overrides = vec![asset_def("grid-preview", "assets/grid", ALL_BUTTON_STATES)];
+    let (_, report) = lower_gui(&doc, &composed, &data).expect("complete state set is usable");
+    assert_eq!(report.applied.len(), 1);
+    assert_eq!(report.applied[0].element_path, path);
+    assert!(report.fallbacks.is_empty());
 }

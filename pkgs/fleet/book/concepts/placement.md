@@ -40,7 +40,7 @@ owners: {…}, surfaces: […]}`. Each surface entry carries:
 | `selection_priority`     | Tier-1 sort key; code default 50. Shipped: 10 everywhere except `org-run` at 20. Lower sorts first.                                                                |
 | `public_targets_only`    | Only `fleet-forks` (true): eligibility does a live repo read and requires `"private": false`.                                                                      |
 | `budget`                 | Blacksmith: `{free_minutes_monthly, paid_cap_minutes, rate_note}`. Codespace: `{core_hours_monthly, note}`.                                                        |
-| `max_live`               | Only `codespace-overflow`: 3. Printed in the capacity summary; **never enforced** (source behaviour).                                                              |
+| `max_live`               | Only `codespace-overflow`: 3. **Advisory**: printed in the capacity summary, never enforced (the surface only reuses existing codespaces).                         |
 
 The seven shipped surfaces: `fleet-personal` (github-actions, dezren39/fleet,
 App dispatch, active), `fleet-org` (github-actions, developing-today/fleet,
@@ -75,7 +75,7 @@ From the registry's `owners` table:
 So the working summary is caps of 40/20/20, and a macOS cap of 5 for every
 owner. An owner missing from the table, or a missing cap field, yields cap 0
 — zero free slots, unusable in Tier 1. `plan` and `private_minutes_monthly`
-are registry documentation only; the placement code never reads them, and
+are **advisory** registry documentation; the placement code never reads them, and
 GitHub private-repo minute billing is not modelled in the cascade.
 
 For a macOS job the effective cap is `min(concurrent_jobs_cap,
@@ -133,7 +133,7 @@ with `status=queued` — the run lists themselves are never enumerated. Tier-1
 load per owner is `running + queued`, summed across its host repos. Failures
 are soft but never silent: no token, a non-200, a transport error, or a
 200 whose body lacks a valid `total_count` makes that repo/status read
-*missing* rather than zero, adds a `load_read_errors` entry (surfaced in
+_missing_ rather than zero, adds a `load_read_errors` entry (surfaced in
 the dispatch output when non-empty), and is recorded in the owner's load
 coverage. Coverage is one of `measured` (every required read returned a
 count), `partial` (some did), `unknown` (none did), or `simulated` (an
@@ -243,20 +243,23 @@ signs the result's recursive path closure with the key (written to a 0600
 temp file) and copies it to the upload URL — the shared Fleet R2 cache. The
 endpoint is secret-configured, never hardcoded in the workflow.
 
-Two workflow-contract facts placement users hit: placement never sends the
-workflow's `timeout_minutes` input, so **all dispatches run under the
-60-minute default** (the workflow validates 5–120); and the `dispatch_id`
-input is a _fresh_ correlation id minted per dispatch, not the session
-handle, despite the workflow describing it as one.
+Two workflow-contract facts placement users hit: placement sends the
+workflow's `timeout_minutes` input only when the dispatch passes
+`--timeout-minutes N` (5–120, the range the workflow validates), so
+**without the flag a dispatch runs under the workflow's 60-minute
+default**; the value is stored with the job, so a coordinator-queued
+session re-dispatches with it. The `dispatch_id` input carries the
+placement session handle (`fp_…`), so the run's display title names the
+session that dispatched it.
 
 ## Sessions: `fp_` handles and portable references
 
 A dispatched job gets a session handle: `fp_` plus 16 random bytes from
 `/dev/urandom`, hex-encoded — `fp_` plus 32 lowercase hex characters, 128
-bits. Records live in the local store at `$FLEET_PLACE_STATE/sessions.json`,
-default `~/.local/state/fleet-place/sessions.json` — a labelled stopgap with
-the reference implementation's path and record shape, so records migrate
-when the designed queue-backend table lands. The store is guarded by a lock
+bits. The local store at `$FLEET_PLACE_STATE/sessions.json` defaults to
+`~/.local/state/fleet-place/sessions.json`. Dispatch commits locally and then
+mirrors the record to the queue broker’s `placement_sessions` table. The
+placement decision uses the local session history. The store is guarded by a lock
 directory (waiters poll every 50 ms up to 15 s; a lock older than 120 s is
 stale and is broken) and written by rename of a temp file, with keys
 recursively sorted.
@@ -265,16 +268,22 @@ A record carries the job, the surface (null in the queued case), the runner
 repo, the decision reasoning, the run id and URL, the state
 (`queued|dispatched|running|succeeded|failed|cancelled`), `submitted_by`,
 timestamps, and — when the run is known — the **portable id**
-`OWNER/REPO#RUN_ID` (for example `developing-today/fleet#45146933211`). One
-recorded-field caveat, stated as the source behaves: `actor` is hardcoded
-to `developing-today[bot] (GitHub App dispatch)` even for surfaces that
-dispatch as the user.
+`OWNER/REPO#RUN_ID` (for example `developing-today/fleet#45146933211`). The
+recorded `actor` follows the chosen surface's auth route:
+`developing-today[bot] (GitHub App dispatch)` for App surfaces,
+`user token (dispatch_as: user)` for `dispatch_as: user` surfaces
+(fleet-org, fleet-forks, Blacksmith), `user gh CLI credentials
+(codespace)` for codespaces, `laptop handoff (no remote dispatch)` for
+the laptop, and `none (no surface dispatched)` when every tier was
+exhausted.
 
-`fleet queue session status|result|list` reads the store: `status` refreshes
+An `fp_` lookup for status, result or follow-up selects the newer copy by
+`updated_at` across the local store and the broker mirror. Status and result
+can seed the local store from that record. The session verbs then work as follows: `status` refreshes
 the record from GitHub and prints its state, surface, and run URL; `result`
 adds `terminal` (true exactly for `succeeded|failed|cancelled`) and, when
 not terminal, the note "not terminal yet — reconnect with the same handle";
-`list` prints stored records newest first without refreshing (`--mine`
+`list` combines local records with up to 200 from the mirror, then prints them newest first without refreshing GitHub (`--mine`
 filters to the current `USER@hostname`). Anywhere a handle is accepted, the
 portable `OWNER/REPO#RUN_ID` is accepted too and is resolved **directly
 against GitHub without the local store** — the repo must be a registered

@@ -17,7 +17,7 @@ import {
   type RangeParams,
   type SyncKey,
 } from "../src/range.ts";
-import { blake3 } from "../src/blake3.ts";
+import { blake3 } from "../../../hosted-primitives/src/blake3.ts";
 import { bytesToHex } from "../src/ed25519.ts";
 
 /** Deterministic PRNG (mulberry32) so the sets are reproducible. */
@@ -67,12 +67,7 @@ test("two parties learn exactly the symmetric difference", () => {
     const a = base.filter(() => rand() < 0.8);
     const b = base.filter(() => rand() < 0.8);
     const truth = symdiff(a, b);
-    const sim = simulateExchange(
-      new RangeParty(a),
-      DEFAULT_RANGE_PARAMS,
-      new RangeParty(b),
-      DEFAULT_RANGE_PARAMS,
-    );
+    const sim = simulateExchange(new RangeParty(a), DEFAULT_RANGE_PARAMS, new RangeParty(b), DEFAULT_RANGE_PARAMS);
     assert.deepEqual(sim.learnedA, truth, `trial ${trial}: A's learned set`);
     assert.deepEqual(sim.learnedB, truth, `trial ${trial}: B's learned set`);
   }
@@ -91,12 +86,7 @@ test("different local K and T still converge", () => {
 
 test("identical sets learn nothing and end on skips", () => {
   const set = makeSet("same", 30);
-  const sim = simulateExchange(
-    new RangeParty(set),
-    DEFAULT_RANGE_PARAMS,
-    new RangeParty(set),
-    DEFAULT_RANGE_PARAMS,
-  );
+  const sim = simulateExchange(new RangeParty(set), DEFAULT_RANGE_PARAMS, new RangeParty(set), DEFAULT_RANGE_PARAMS);
   assert.equal(sim.learnedA.size, 0);
   assert.equal(sim.learnedB.size, 0);
   assert.equal(sim.flights, 2);
@@ -106,12 +96,7 @@ test("reconciliation cost is sublinear in the set size", () => {
   // The #2276 bound: 100 events over 4 authors reconcile in under
   // 6,400 frame bytes when the sets are identical.
   const set = makeSet("cost", 100);
-  const sim = simulateExchange(
-    new RangeParty(set),
-    DEFAULT_RANGE_PARAMS,
-    new RangeParty(set),
-    DEFAULT_RANGE_PARAMS,
-  );
+  const sim = simulateExchange(new RangeParty(set), DEFAULT_RANGE_PARAMS, new RangeParty(set), DEFAULT_RANGE_PARAMS);
   assert.ok(sim.bytesA + sim.bytesB < 6400, `cost ${sim.bytesA + sim.bytesB}`);
 });
 
@@ -135,9 +120,7 @@ test("frames round-trip and bounds are checked", () => {
     ]),
   );
   // A bound longer than a key is refused.
-  assert.throws(() =>
-    checkBounds([{ upper: new Uint8Array(73), mode: { t: "skip" } }]),
-  );
+  assert.throws(() => checkBounds([{ upper: new Uint8Array(73), mode: { t: "skip" } }]));
 });
 
 test("malformed frames are refused", () => {
@@ -165,4 +148,23 @@ test("key bytes are author || seq_be64 || id", () => {
   assert.equal(bytes[32 + 6], 0x01);
   assert.equal(bytes[32 + 7], 0x02);
   assert.equal(bytesToHex(bytes.subarray(40)), "bb".repeat(32));
+});
+
+test("large >128KiB frames round-trip without spread-argument stack overflow", () => {
+  const ids: string[] = [];
+  for (let i = 0; i < 5000; i++) {
+    ids.push(i.toString(16).padStart(64, "0"));
+  }
+  const flight = [{ upper: null, mode: { t: "ids" as const, ids, reply: true } }];
+  const frames = frameFlight(flight, DEFAULT_RANGE_PARAMS.frameBudget);
+  assert.equal(frames.length, 1);
+  assert.ok(frames[0].length > 160_000);
+  const decoded = decodeFlight(frames);
+  assert.equal(decoded.length, 1);
+  assert.equal(decoded[0].mode.t, "ids");
+  if (decoded[0].mode.t === "ids") {
+    assert.equal(decoded[0].mode.ids.length, 5000);
+    assert.equal(decoded[0].mode.ids[0], ids[0]);
+    assert.equal(decoded[0].mode.ids[4999], ids[4999]);
+  }
 });

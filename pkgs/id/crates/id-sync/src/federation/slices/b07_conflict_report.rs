@@ -183,8 +183,10 @@ impl VersionHeader {
         }
         let (parent_bytes, body) = rest.split_at(parent_bytes);
         let parents: Vec<EventId> = parent_bytes
-            .chunks_exact(32)
-            .map(|chunk| chunk.try_into().unwrap_or([0; 32]))
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .map(|chunk| *chunk)
             .collect();
         if parents.windows(2).any(|pair| pair[0] >= pair[1]) {
             return None;
@@ -631,6 +633,17 @@ impl ConflictStore {
         self.reports.retain(|_, stored| {
             stored.status == ReportStatus::Open || stored.report.expires_at > now
         });
+        before - self.reports.len()
+    }
+
+    /// Drop the named reports outright, whatever their status.
+    /// Returns how many were dropped. The persisted node uses this
+    /// on open to honour the expiry tombstones its index carries:
+    /// replay rebuilds every report the version log implies, and a
+    /// report the node already expired must not come back.
+    pub fn drop_reports(&mut self, ids: &BTreeSet<ReportId>) -> usize {
+        let before = self.reports.len();
+        self.reports.retain(|id, _| !ids.contains(id));
         before - self.reports.len()
     }
 

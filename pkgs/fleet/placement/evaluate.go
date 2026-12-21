@@ -13,6 +13,10 @@ import (
 type Answers struct {
 	// Task identifies the dispatch (e.g. "queue task 14492 / issue #4986").
 	Task string `json:"task"`
+	// Machine and MachineView are supplied by a dispatch path that consumes
+	// the machine registry reader. Legacy callers may omit both fields.
+	Machine     string `json:"machine,omitempty"`
+	MachineView string `json:"machine_view,omitempty"`
 
 	// Q1: purely mechanical, no judgement, scriptable end-to-end.
 	Q1Mechanical bool `json:"q1_mechanical"`
@@ -73,6 +77,8 @@ type Record struct {
 	ExceptionID   string    `json:"exception_id,omitempty"`
 	PoolReadAt    string    `json:"pool_read_at"`
 	Supervision   string    `json:"supervision"`
+	Machine       string    `json:"machine,omitempty"`
+	MachineView   string    `json:"machine_view,omitempty"`
 	Task          string    `json:"task,omitempty"`
 	GuardR2       []string  `json:"guard_r2_excluded_options,omitempty"`
 	B4Relied      bool      `json:"b4_unknown_read_relied_on,omitempty"`
@@ -175,6 +181,13 @@ func buildRecord(p *Policy, a Answers, ruleID, optionID string, excluded []strin
 		Task:          a.Task,
 		PolicyVersion: p.Version.String(),
 		EvaluatedAt:   now.UTC(),
+	}
+	if a.Machine != "" || a.MachineView != "" {
+		if a.Machine == "" || a.MachineView == "" {
+			return Record{}, fmt.Errorf("machine placement requires both machine and machine_view")
+		}
+		rec.Machine = a.Machine
+		rec.MachineView = a.MachineView
 	}
 	if ruleID == "exception" {
 		rec.ExceptionID = a.ExceptionID

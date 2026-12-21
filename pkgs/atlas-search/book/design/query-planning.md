@@ -14,9 +14,9 @@ query → classifier → conditional transforms → routed retrieval → fuse �
 ```
 
 - **Classifier first, and fast.** A lightweight classifier reads the raw query (plus conversation context where the surface supplies it) and assigns a query class, an intent, and the signals the later stages need. Its budget is **under 10 milliseconds**: it is a small, local decision — heuristics and a small model, never a hosted call and never a large language model round-trip on the critical path. A planner whose first stage costs more than the retrieval it optimises has inverted its purpose.
-- **Transforms are conditional.** Each transform below runs only when the classifier's output calls for it (see *Adaptive selection*). The default path for a simple, self-contained query is no transform at all.
+- **Transforms are conditional.** Each transform below runs only when the classifier's output calls for it (see _Adaptive selection_). The default path for a simple, self-contained query is no transform at all.
 - **Retrieval is routed.** The (possibly transformed) query is sent to the branches and shards its route selects — not broadcast everywhere by default.
-- **Fuse and rerank are not the planner's job.** Fusion is reciprocal rank fusion over the branch pools, as today; reranking is a separate stage with its own design ([Design: the reranking stage](reranking.md)). The planner decides *what to retrieve and how to ask*; it does not reorder the final ranking, and conflating the two makes both unmeasurable.
+- **Fuse and rerank are not the planner's job.** Fusion is reciprocal rank fusion over the branch pools, as today; reranking is a separate stage with its own design ([Design: the reranking stage](reranking.md)). The planner decides _what to retrieve and how to ask_; it does not reorder the final ranking, and conflating the two makes both unmeasurable.
 
 Every stage emits its decision into the query trace — the class assigned, the transforms applied, the routes taken, the filters extracted — so that any result can be explained after the fact and every strategy can be evaluated per class (below).
 
@@ -24,7 +24,7 @@ Every stage emits its decision into the query trace — the class assigned, the 
 
 ### Conversational rewriting
 
-A follow-up query is rewritten into a self-contained query using the conversation history: pronouns and ellipses are resolved, and the topic established by earlier turns is carried into the rewrite. "What did it cost?" after a discussion of one named system becomes a query naming that system. The rewrite replaces the query for retrieval; the original text is retained in the trace, and the rewrite is a transform of the *query*, never of the corpus. This component is first-wave (see *Minimum viable planner*) because agent surfaces are conversational by default — a planner that cannot handle a follow-up fails the most common agent query shape there is.
+A follow-up query is rewritten into a self-contained query using the conversation history: pronouns and ellipses are resolved, and the topic established by earlier turns is carried into the rewrite. "What did it cost?" after a discussion of one named system becomes a query naming that system. The rewrite replaces the query for retrieval; the original text is retained in the trace, and the rewrite is a transform of the _query_, never of the corpus. This component is first-wave (see _Minimum viable planner_) because agent surfaces are conversational by default — a planner that cannot handle a follow-up fails the most common agent query shape there is.
 
 ### Expansion
 
@@ -36,7 +36,7 @@ The query is restated as several distinct queries — different phrasings, diffe
 
 ### HyDE, gated to underspecified queries
 
-HyDE (hypothetical document embeddings) generates a short hypothetical document that *would* answer the query, embeds that document, and retrieves by its vector — document-to-document similarity instead of question-to-document similarity. It is powerful exactly where the query is too short or too vague to embed well, and wasteful or actively misleading where the query is already specific (a generated answer to a precise factual question invents details the corpus never claimed). The design therefore **gates HyDE to underspecified queries**: the classifier must judge the query underspecified — few content terms, no named entity, no filterable structure — before HyDE may run. It never runs by default, and its gate is part of what its evaluation slice must prove.
+HyDE (hypothetical document embeddings) generates a short hypothetical document that _would_ answer the query, embeds that document, and retrieves by its vector — document-to-document similarity instead of question-to-document similarity. It is powerful exactly where the query is too short or too vague to embed well, and wasteful or actively misleading where the query is already specific (a generated answer to a precise factual question invents details the corpus never claimed). The design therefore **gates HyDE to underspecified queries**: the classifier must judge the query underspecified — few content terms, no named entity, no filterable structure — before HyDE may run. It never runs by default, and its gate is part of what its evaluation slice must prove.
 
 ### Decomposition
 
@@ -50,7 +50,7 @@ The query is generalised one level — from the specific incident to the class o
 
 The classifier's route decides where retrieval happens:
 
-- **By source and corpus** — a query about code goes to the code shards, a memory-recall query to the memory corpora, a statistics question to the statistics source. Routing is a recall *and* a cost decision: shards outside the route are not scanned.
+- **By source and corpus** — a query about code goes to the code shards, a memory-recall query to the memory corpora, a statistics question to the statistics source. Routing is a recall _and_ a cost decision: shards outside the route are not scanned.
 - **By intent** — an exact-fact lookup, an error investigation, and a conceptual question demand different branch weights, pool depths, and transforms. The route carries those choices; the branches themselves stay generic.
 - **By sensitivity tier** — routing respects the caller's ceiling as a hard boundary, exactly as retrieval does today: filters and ceilings are applied inside the branch queries, before ranking. The planner may narrow a route below the caller's ceiling (a public-surface answer routes only to public material — the lowest rung, spelled `shareable` in code); it may never widen one. The planner is not a place where tier discipline can leak — it inherits the ceiling from the request and can only intersect with it.
 
@@ -84,6 +84,20 @@ A planner evaluated only on an overall mean will be adopted on evidence that doe
 - Retrieval effects and ranking effects are read separately, with the harness's metrics in their causal order: Recall@100 and Recall@1000 gate retrieval (did the planner's query find more of the relevant material?), and nDCG@10 and MRR@10 judge the resulting ranking. See [Tutorial: run the golden set and read a gate](../tutorials/run-an-evaluation.md) for how those numbers are read.
 - Each strategy ships on its slice's result, under the programme's standing rule: a change ships on eval result, not on completion. A strategy with no slice that proves it does not ship, however elegant its design.
 - The classifier itself is evaluated as a component: its class and underspecification judgements against judged examples, with its latency measured against the 10 ms budget. A misclassification is not a neutral event — it selects the wrong strategy — so classifier accuracy bounds everything downstream of it.
+
+### First-wave executable acceptance oracles
+
+Before a strategy is measured on a corpus, its control decisions can be checked with a small, synthetic fixture set. These cases specify the planner contract; they are not relevance examples and must not be added to the golden corpus.
+
+| Fixture              | Input                                                                                                           | Required decision                                                                                                             | Oracle                                                                                                              |
+| -------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `self_contained`     | `"Which release introduced the cache limit?"` with no conversation context                                      | Use the raw query; do not rewrite, expand, or decompose it.                                                                   | The trace contains the same raw-query identity, an empty transform list, and one selected route.                    |
+| `follow_up`          | Prior turn: `"Compare the release notes for Vega and Lyra."`; current turn: `"What changed in the second one?"` | Rewrite the reference to `Lyra`, preserving the question's intent.                                                            | The rewritten query names `Lyra`; the trace retains both the original query identity and the rewrite identity.      |
+| `filterable_request` | `"Show design notes for Vega after 2025-01-01"`                                                                 | Extract the project and lower date bound using the existing filter contract; leave the lexical query available for retrieval. | The route receives the exact structured filters, and the trace records which filters were extracted.                |
+| `tier_ceiling`       | The same query under a caller whose ceiling excludes restricted material                                        | Keep every selected source and route within the caller's ceiling.                                                             | The planner output never contains a route above the supplied ceiling, even when context or a transform requests it. |
+| `degenerate_rewrite` | A follow-up whose rewrite drops its only named entity                                                           | Discard the rewrite for that branch and retrieve with the raw query.                                                          | The selected branch input is the raw-query identity; the trace records the rejected transform and fallback.         |
+
+The oracle is exact comparison of the planner's typed decision and trace against these fixture expectations, with a fixed classifier version and no hosted call. It checks routing, filters, fallback and traceability independently of retrieval quality. Corpus evaluation remains a separate gate: compare baseline and candidate on the same eligible revisions, report the targeted class separately, and use the retrieval and ranking metrics above. The classifier's measured latency must remain below 10 ms; a fixture pass alone does not establish that budget or justify shipping a strategy.
 
 ## Minimum viable planner, and the second wave
 

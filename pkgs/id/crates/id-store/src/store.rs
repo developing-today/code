@@ -45,13 +45,23 @@
 //! # }
 //! ```
 
+use std::pin::Pin;
+
 use anyhow::Result;
+use bytes::Bytes;
+use futures_lite::{Stream, StreamExt as _};
 use iroh_base::SecretKey;
 use iroh_blobs::{
-    api::Store,
+    BlobFormat, Hash,
+    api::{
+        Store, TempTag,
+        blobs::{AddPathOptions, BlobReader, BlobStatus, Blobs, EncodedItem, ImportMode},
+    },
+    protocol::{ChunkRanges, ChunkRangesExt as _},
     store::{fs::FsStore, mem::MemStore},
 };
 use tokio::fs as afs;
+use tokio::io::{AsyncRead, AsyncReadExt as _};
 
 /// Directory name for persistent blob storage.
 ///
@@ -92,6 +102,15 @@ pub const STORE_PATH: &str = ".iroh-store";
 /// # Ok(())
 /// # }
 /// ```
+#[cfg(not(unix))]
+pub async fn load_or_create_keypair(_path: &str) -> Result<SecretKey> {
+    anyhow::bail!(
+        "private key custody is only enforced on Unix (owner-only 0600 files); \
+         refusing to load or create a key file on this platform"
+    )
+}
+
+#[cfg(unix)]
 pub async fn load_or_create_keypair(path: &str) -> Result<SecretKey> {
     match afs::read(path).await {
         Ok(bytes) => {
@@ -103,7 +122,7 @@ pub async fn load_or_create_keypair(path: &str) -> Result<SecretKey> {
                     read_key_after_creation_race(path).await?
                 }
             };
-            restrict_key_permissions(path).await;
+            restrict_key_permissions(path).await?;
             Ok(SecretKey::from(bytes))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -117,7 +136,7 @@ pub async fn load_or_create_keypair(path: &str) -> Result<SecretKey> {
                         .is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) =>
                 {
                     let bytes = read_key_after_creation_race(path).await?;
-                    restrict_key_permissions(path).await;
+                    restrict_key_permissions(path).await?;
                     Ok(SecretKey::from(bytes))
                 }
                 Err(e) => Err(e),
@@ -164,7 +183,7 @@ pub async fn write_private_file(path: &str, data: &[u8]) -> Result<()> {
 
 /// Write a complete private temporary file, then publish it without replacing
 /// a key another first-run process may have created in the meantime.
-fn write_private_file_sync(
+pub(crate) fn write_private_file_sync(
     path: &std::path::Path,
     data: &[u8],
     write: impl FnOnce(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
@@ -217,23 +236,28 @@ fn write_private_file_sync(
 /// Tighten an existing key file that is group- or world-accessible.
 ///
 /// Keys written by older versions used the process umask (typically `0644`).
-/// Best effort: failure is logged, not fatal.
-async fn restrict_key_permissions(path: &str) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        if let Ok(meta) = afs::metadata(path).await
-            && meta.permissions().mode() & 0o077 != 0
-        {
-            tracing::warn!("tightening permissions on private key file {path} to 0600");
-            if let Err(e) = afs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await
-            {
-                tracing::warn!("could not tighten permissions on {path}: {e}");
-            }
-        }
+/// Failure refuses the key: a key we cannot make owner-only is not used.
+#[cfg(unix)]
+async fn restrict_key_permissions(path: &str) -> Result<()> {
+    restrict_key_permissions_with(path, |path, mode| std::fs::set_permissions(path, mode)).await
+}
+
+#[cfg(unix)]
+async fn restrict_key_permissions_with(
+    path: &str,
+    set_permissions: impl FnOnce(&str, std::fs::Permissions) -> std::io::Result<()>,
+) -> Result<()> {
+    use anyhow::Context as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    let meta = afs::metadata(path)
+        .await
+        .with_context(|| format!("could not read metadata of private key file {path}"))?;
+    if meta.permissions().mode() & 0o077 != 0 {
+        tracing::warn!("tightening permissions on private key file {path} to 0600");
+        set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("could not tighten permissions on private key file {path}"))?;
     }
-    #[cfg(not(unix))]
-    let _ = path;
+    Ok(())
 }
 
 /// Wrapper enum for persistent vs ephemeral blob stores.
@@ -334,6 +358,211 @@ impl StoreType {
         }
         Ok(())
     }
+
+    /// Streams a file on disk into the store without buffering it in memory,
+    /// returning a [`TempTag`] guard protecting the blob from GC.
+    pub async fn add_path_temp(
+        &self,
+        path: impl AsRef<std::path::Path>,
+        mode: ImportMode,
+    ) -> Result<TempTag> {
+        let store = self.as_store();
+        add_path_temp(store.blobs(), path, mode).await
+    }
+
+    /// Streams an async reader into the store in bounded chunks, returning a
+    /// [`TempTag`] guard protecting the blob from GC.
+    pub async fn add_reader_temp<R>(&self, reader: R) -> Result<TempTag>
+    where
+        R: AsyncRead + Send + Sync + Unpin + 'static,
+    {
+        let store = self.as_store();
+        add_reader_temp(store.blobs(), reader).await
+    }
+
+    /// Returns the byte size of `hash` if a complete blob exists, or `None`.
+    pub async fn blob_size(&self, hash: Hash) -> Result<Option<u64>> {
+        let store = self.as_store();
+        blob_size(store.blobs(), hash).await
+    }
+
+    /// Opens an async reader for `hash` together with its total byte size,
+    /// or `None` when the blob is absent or incomplete.
+    pub async fn open_reader(&self, hash: Hash) -> Result<Option<(u64, BlobReader)>> {
+        let store = self.as_store();
+        open_blob_reader(store.blobs(), hash).await
+    }
+
+    /// Exports a Bao-verified stream of byte range `[start, end_exclusive)`.
+    pub fn export_bao_range_stream(
+        &self,
+        hash: Hash,
+        start: u64,
+        end_exclusive: u64,
+    ) -> Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send + 'static>> {
+        let store = self.as_store();
+        export_bao_range_stream(store.blobs(), hash, start, end_exclusive)
+    }
+}
+
+/// Chunk size used when streaming an `AsyncRead` into `Blobs::add_stream`.
+const STREAM_READ_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Streams a file on disk into `blobs` via [`Blobs::add_path_with_opts`],
+/// returning a [`TempTag`] guard without buffering the file in RAM.
+pub async fn add_path_temp(
+    blobs: &Blobs,
+    path: impl AsRef<std::path::Path>,
+    mode: ImportMode,
+) -> Result<TempTag> {
+    let abs = std::path::absolute(path)?;
+    Ok(blobs
+        .add_path_with_opts(AddPathOptions {
+            path: abs,
+            format: BlobFormat::Raw,
+            mode,
+        })
+        .temp_tag()
+        .await?)
+}
+
+fn reader_byte_stream<R>(
+    reader: R,
+) -> impl Stream<Item = std::io::Result<Bytes>> + Send + Sync + 'static
+where
+    R: AsyncRead + Send + Sync + Unpin + 'static,
+{
+    futures_lite::stream::unfold(
+        Some((reader, vec![0u8; STREAM_READ_CHUNK_BYTES])),
+        |state| async move {
+            let (mut reader, mut buf) = state?;
+            loop {
+                match reader.read(&mut buf).await {
+                    Ok(0) => return None,
+                    Ok(n) => {
+                        let chunk = Bytes::copy_from_slice(&buf[..n]);
+                        return Some((Ok(chunk), Some((reader, buf))));
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(err) => return Some((Err(err), None)),
+                }
+            }
+        },
+    )
+}
+
+/// Streams any [`AsyncRead`] source into `blobs` in bounded chunks via
+/// [`Blobs::add_stream`], returning a [`TempTag`] guard without buffering
+/// the payload in RAM.
+pub async fn add_reader_temp<R>(blobs: &Blobs, reader: R) -> Result<TempTag>
+where
+    R: AsyncRead + Send + Sync + Unpin + 'static,
+{
+    Ok(blobs
+        .add_stream(reader_byte_stream(reader))
+        .await
+        .temp_tag()
+        .await?)
+}
+
+/// Streams any [`AsyncRead`] source into `blobs` in bounded chunks via
+/// [`Blobs::add_stream`], returning its [`Hash`] with a persistent `auto-*` tag.
+pub async fn add_reader_persistent<R>(blobs: &Blobs, reader: R) -> Result<Hash>
+where
+    R: AsyncRead + Send + Sync + Unpin + 'static,
+{
+    Ok(blobs.add_stream(reader_byte_stream(reader)).await.await?.hash)
+}
+
+/// Returns the byte length of `hash` when complete in `blobs`, or `None` when
+/// missing or partial.
+pub async fn blob_size(blobs: &Blobs, hash: Hash) -> Result<Option<u64>> {
+    match blobs.status(hash).await? {
+        BlobStatus::Complete { size } => Ok(Some(size)),
+        BlobStatus::NotFound | BlobStatus::Partial { .. } => Ok(None),
+    }
+}
+
+/// Opens a [`BlobReader`] together with the blob's complete byte length, or
+/// `None` if the blob is absent or incomplete.
+pub async fn open_blob_reader(blobs: &Blobs, hash: Hash) -> Result<Option<(u64, BlobReader)>> {
+    let Some(size) = blob_size(blobs, hash).await? else {
+        return Ok(None);
+    };
+    Ok(Some((size, blobs.reader(hash))))
+}
+
+/// Streams the Bao-verified byte slice `[start, end_exclusive)` of `hash`
+/// directly from `blobs`.
+///
+/// Only the Bao subtree covering `[start, end_exclusive)` is requested and
+/// verified chunk-by-chunk (`16 KiB` Bao chunk groups). Any leaf chunk extending
+/// past the requested byte bounds is clipped zero-copy via [`Bytes::slice`].
+/// If `start >= end_exclusive`, returns an immediately empty stream.
+pub fn export_bao_range_stream(
+    blobs: &Blobs,
+    hash: Hash,
+    start: u64,
+    end_exclusive: u64,
+) -> Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send + 'static>> {
+    if start >= end_exclusive {
+        return Box::pin(futures_lite::stream::empty());
+    }
+    let ranges = if start == 0 && end_exclusive == u64::MAX {
+        ChunkRanges::all()
+    } else {
+        ChunkRanges::bytes(start..end_exclusive)
+    };
+    let bao_stream = blobs.export_bao(hash, ranges).stream();
+    let stream = futures_lite::stream::unfold(
+        (bao_stream, false),
+        move |(mut bao_stream, mut errored)| async move {
+            if errored {
+                return None;
+            }
+            loop {
+                match bao_stream.next().await {
+                    Some(EncodedItem::Leaf(leaf)) => {
+                        let leaf_start = leaf.offset;
+                        let leaf_end = leaf_start.saturating_add(leaf.data.len() as u64);
+                        if leaf_end <= start || leaf_start >= end_exclusive {
+                            continue;
+                        }
+                        let clip_start =
+                            usize::try_from(start.saturating_sub(leaf_start)).unwrap_or(usize::MAX);
+                        let clip_end =
+                            usize::try_from(end_exclusive.min(leaf_end).saturating_sub(leaf_start))
+                                .unwrap_or(leaf.data.len());
+                        if clip_start >= clip_end {
+                            continue;
+                        }
+                        let slice = leaf.data.slice(clip_start..clip_end);
+                        return Some((Ok(slice), (bao_stream, errored)));
+                    }
+                    Some(EncodedItem::Parent(_) | EncodedItem::Size(_)) => continue,
+                    Some(EncodedItem::Done) => return None,
+                    Some(EncodedItem::Error(cause)) => {
+                        errored = true;
+                        return Some((
+                            Err(std::io::Error::other(cause.to_string())),
+                            (bao_stream, errored),
+                        ));
+                    }
+                    None => {
+                        errored = true;
+                        return Some((
+                            Err(std::io::Error::new(
+                                std::io::ErrorKind::UnexpectedEof,
+                                "bao stream ended before completion",
+                            )),
+                            (bao_stream, errored),
+                        ));
+                    }
+                }
+            }
+        },
+    );
+    Box::pin(stream)
 }
 
 /// Opens a blob store, either persistent or ephemeral.
@@ -375,9 +604,17 @@ pub async fn open_store(ephemeral: bool) -> Result<StoreType> {
     if ephemeral {
         Ok(StoreType::Ephemeral(MemStore::new()))
     } else {
-        let store = FsStore::load(STORE_PATH).await?;
-        Ok(StoreType::Persistent(store))
+        open_store_at(STORE_PATH).await
     }
+}
+
+/// Opens a persistent redb-backed blob store at `path`.
+///
+/// Useful for isolated staging directories or dedicated persistent stores so
+/// large streams spill to disk instead of buffering in memory.
+pub async fn open_store_at(path: impl AsRef<std::path::Path>) -> Result<StoreType> {
+    let store = FsStore::load(path).await?;
+    Ok(StoreType::Persistent(store))
 }
 
 #[cfg(test)]
@@ -658,6 +895,42 @@ mod tests {
         assert_eq!(mode, 0o600);
     }
 
+    #[cfg(not(unix))]
+    #[tokio::test]
+    async fn test_non_unix_key_custody_refuses_the_key() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("key");
+        assert!(
+            load_or_create_keypair(path.to_str().unwrap())
+                .await
+                .is_err()
+        );
+        assert!(
+            !path.exists(),
+            "no key file may be written without enforced custody"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_key_tightening_failure_refuses_the_key() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("key");
+        let key = SecretKey::generate();
+        std::fs::write(&path, key.to_bytes()).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let result = restrict_key_permissions_with(path.to_str().unwrap(), |_, _| {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        })
+        .await;
+        assert!(
+            result.is_err(),
+            "a key that cannot be made owner-only must be refused"
+        );
+    }
+
     #[tokio::test]
     async fn test_concurrent_key_creation_preserves_one_identity() {
         let dir = TempDir::new().unwrap();
@@ -671,5 +944,52 @@ mod tests {
         assert_eq!(first.public(), second.public());
         let on_disk = load_or_create_keypair(&path).await.unwrap();
         assert_eq!(first.public(), on_disk.public());
+    }
+
+    #[tokio::test]
+    async fn test_open_store_at_streaming_helpers_and_bao_ranges() {
+        // Oracle: FsStore streamed round-trip matches input bytes, `Hash::new(&payload)`, and `&payload[16_300..17_000]`.
+        let dir = TempDir::new().unwrap();
+        let store = open_store_at(dir.path().join("blobs")).await.unwrap();
+
+        // 50,000-byte payload spanning multiple 16 KiB Bao chunk groups.
+        let payload: Vec<u8> = (0..50_000usize)
+            .map(|i| ((i.wrapping_mul(37)) ^ (i >> 4)) as u8)
+            .collect();
+        let expected_hash = Hash::new(&payload);
+
+        // Stream via AsyncRead helper.
+        let tag = store.add_reader_temp(std::io::Cursor::new(payload.clone())).await.unwrap();
+        assert_eq!(tag.hash(), expected_hash);
+        assert_eq!(store.blob_size(expected_hash).await.unwrap(), Some(50_000));
+
+        // Open reader reports exact size.
+        let (size, mut reader) = store.open_reader(expected_hash).await.unwrap().unwrap();
+        assert_eq!(size, 50_000);
+        let mut round_trip = Vec::new();
+        reader.read_to_end(&mut round_trip).await.unwrap();
+        assert_eq!(round_trip, payload);
+
+        // Bao-verified slice straddling 16 KiB chunk group boundary (16384).
+        let mut stream = store.export_bao_range_stream(expected_hash, 16_300, 17_000);
+        let mut sliced = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            sliced.extend_from_slice(&chunk.unwrap());
+        }
+        assert_eq!(sliced, payload[16_300..17_000]);
+
+        // Empty range yields zero items cleanly without error.
+        let mut empty_rng = store.export_bao_range_stream(expected_hash, 100, 100);
+        assert!(empty_rng.next().await.is_none());
+
+        // Add path temp helper.
+        let src_path = dir.path().join("input.bin");
+        std::fs::write(&src_path, &payload).unwrap();
+        let path_tag = store.add_path_temp(&src_path, ImportMode::Copy).await.unwrap();
+        assert_eq!(path_tag.hash(), expected_hash);
+
+        drop(tag);
+        drop(path_tag);
+        store.shutdown().await.unwrap();
     }
 }

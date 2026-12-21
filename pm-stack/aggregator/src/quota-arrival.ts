@@ -46,19 +46,23 @@
 // Pure functions over plain values — no I/O, no clock reads except
 // through arguments (the quota-anomaly.ts discipline). The live
 // wiring (gatherer tick -> quota-predictions.jsonl + the Turso
-// mirror under source "quota-prediction", design §1) is a follow-up
-// slice; this module is the record contract that wiring writes.
+// mirror under source "quota-prediction", design §1) lives in
+// scripts/gather-quota.ts and writes exactly the records
+// deriveArrivalRecords builds here.
 import type { AnomalyFinding } from "./quota-anomaly.ts";
 import { renderPredictionRange } from "./quota-downtime.ts";
+import type { ForecastLedgerRow } from "./quota-forecast.ts";
 
 /** Methodology version for the arrival kind (design §6; the
  * c4-methodology-log.jsonl entry of the same name): every record
  * this module emits names it, so a score is always attributable
- * to the method that produced it. c4-meth:3 (#13536) dates
+ * to the method that produced it. c4-meth:4 (#13357) checks the
+ * §4 day form before the calendar form and renders mixed spans
+ * compound; c4-meth:3 (#13536) dates
  * far-out calendar bounds; c4-meth:2 (#13408) unified the stored
  * rendering on the one shared §4 formatter; c4-meth:1 records
  * rendered with this module's own duration/day-only copy. */
-export const ARRIVAL_METHODOLOGY_VERSION = "c4-meth:3";
+export const ARRIVAL_METHODOLOGY_VERSION = "c4-meth:4";
 
 /** Ledger source the live wiring mirrors arrival records under
  * (design §1) — distinct from S1's "quota-forecast"; C4 records
@@ -181,6 +185,13 @@ function subjectKey(subject: ArrivalSubject): string {
   return subject.planOrModel ? `${clean(subject.pool)}:${clean(subject.planOrModel)}` : clean(subject.pool);
 }
 
+/** The supersedes-chain key for one arrival subject — the gatherer
+ * keys its previous-record map by this, the same spelling the
+ * record id embeds. */
+export function arrivalSubjectKey(pool: string, planOrModel?: string): string {
+  return subjectKey(planOrModel ? { pool, planOrModel } : { pool });
+}
+
 function makeRecord(
   input: ArrivalBuildInput,
   issuedMs: number,
@@ -235,7 +246,10 @@ export function buildArrivalRecords(input: ArrivalBuildInput): ArrivalPrediction
       const earliest = last + minI;
       const latest = last + maxI;
       records.push(
-        makeRecord(input, issuedMs, "detector_history",
+        makeRecord(
+          input,
+          issuedMs,
+          "detector_history",
           `${instants.length} plan-change arrivals recorded for ${input.subject.pool} between ${iso(instants[0])} and ${iso(last)}; ${intervals.length} intervals, shortest ${dur(minI)}, longest ${dur(maxI)}`,
           {
             inputs: {
@@ -252,16 +266,15 @@ export function buildArrivalRecords(input: ArrivalBuildInput): ArrivalPrediction
             },
             state: "predicted",
             state_reason: undefined,
-          }),
+          },
+        ),
       );
     } else if (intervals.length >= 2) {
       reasons.push(
         `detector_history: ${intervals.length} intervals between ${instants.length} arrivals are all identical (${dur(minI)}) — no measured spread, so a range cannot be bounded`,
       );
     } else {
-      reasons.push(
-        "detector_history: one interval between 2 arrivals — a sample of one, no spread measurable",
-      );
+      reasons.push("detector_history: one interval between 2 arrivals — a sample of one, no spread measurable");
     }
   } else {
     reasons.push(
@@ -277,7 +290,9 @@ export function buildArrivalRecords(input: ArrivalBuildInput): ArrivalPrediction
     const anchorMs = Date.parse(cad.lastArrivalAt);
     if (!Number.isFinite(anchorMs)) {
       evidenceSeen = true;
-      reasons.push(`vendor_cadence: the cadence recorded in ${cad.recordedIn} anchors on an unparseable instant (${cad.lastArrivalAt})`);
+      reasons.push(
+        `vendor_cadence: the cadence recorded in ${cad.recordedIn} anchors on an unparseable instant (${cad.lastArrivalAt})`,
+      );
     } else if (cad.periodMs <= 0) {
       evidenceSeen = true;
       reasons.push(`vendor_cadence: the cadence recorded in ${cad.recordedIn} has no positive period`);
@@ -293,7 +308,10 @@ export function buildArrivalRecords(input: ArrivalBuildInput): ArrivalPrediction
       const earliest = anchorMs + k * cad.periodMs - cad.spreadMs;
       const latest = anchorMs + k * cad.periodMs + cad.spreadMs;
       records.push(
-        makeRecord(input, issuedMs, "vendor_cadence",
+        makeRecord(
+          input,
+          issuedMs,
+          "vendor_cadence",
           `cadence recorded in ${cad.recordedIn}: period ${dur(cad.periodMs)}, spread ±${dur(cad.spreadMs)}, anchored on the arrival at ${cad.lastArrivalAt} (${cad.samples} arrivals behind it); occurrence ${k} projected`,
           {
             inputs: {
@@ -310,7 +328,8 @@ export function buildArrivalRecords(input: ArrivalBuildInput): ArrivalPrediction
             },
             state: "predicted",
             state_reason: undefined,
-          }),
+          },
+        ),
       );
     }
   }
@@ -406,4 +425,67 @@ export function scoreArrivalPrediction(rec: ArrivalPredictionRecord, realizedAt:
     leadTimeMs: hit ? rMs - Date.parse(rec.issued_at) : null,
     realizedAt,
   };
+}
+
+/**
+ * The live-wiring derivation (design §1): one issuance for every
+ * watched pool — the records buildArrivalRecords returns for that
+ * pool's subject, chained onto the pool's previous record via
+ * supersedes (the gatherer reads the chain tail from the
+ * prediction log; a pool with no previous record starts its chain
+ * with supersedes null). Vendor cadences are passed per pool from
+ * wherever they are recorded; a pool with no recorded cadence gets
+ * null, so its record honestly publishes the no_basis /
+ * insufficient_history state instead of a guess. Duplicate pools
+ * derive once. Order is first-seen pool order, so the appended log
+ * is deterministic for a given tick.
+ */
+export function deriveArrivalRecords(args: {
+  pools: readonly string[];
+  detectorFindings: readonly AnomalyFinding[];
+  vendorCadences?: ReadonlyMap<string, RecordedVendorCadence>;
+  issuedAt: string;
+  previous: ReadonlyMap<string, string>;
+}): ArrivalPredictionRecord[] {
+  const records: ArrivalPredictionRecord[] = [];
+  const seen = new Set<string>();
+  for (const pool of args.pools) {
+    if (!pool || seen.has(pool)) continue;
+    seen.add(pool);
+    records.push(
+      ...buildArrivalRecords({
+        subject: { pool },
+        issuedAt: args.issuedAt,
+        detectorFindings: args.detectorFindings,
+        vendorCadence: args.vendorCadences?.get(pool) ?? null,
+        supersedes: args.previous.get(arrivalSubjectKey(pool)) ?? null,
+      }),
+    );
+  }
+  return records;
+}
+
+/**
+ * The ledger mirror (design §1): one row per record under the
+ * C4 source "quota-prediction" (PREDICTION_LEDGER_SOURCE), beside
+ * the S1 forecast rows in agent_quota_records, payload = the
+ * record verbatim so the accuracy scoring (§3) joins predictions
+ * to outcomes in one place. plan carries the watched plan/model
+ * when the subject names one; resets carries the predicted window
+ * end (the latest bound), mirroring the downtime rows' resets
+ * convention; null on honesty records, which publish no range.
+ */
+export function buildArrivalLedgerRows(
+  records: readonly ArrivalPredictionRecord[],
+  tickAt: string,
+): ForecastLedgerRow[] {
+  return records.map((r) => ({
+    id: r.id,
+    source: PREDICTION_LEDGER_SOURCE,
+    ts: tickAt,
+    plan: r.subject.plan_or_model ?? null,
+    weeklyPercent: null,
+    resets: r.prediction?.latest ?? null,
+    payload: { ...r },
+  }));
 }

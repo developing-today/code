@@ -179,7 +179,7 @@ fn empty_match_is_one_completed_page() {
     let page = pager
         .first_page(&scope(), &query, &snapshot, 5, None)
         .unwrap();
-    assert!(page.rows().is_empty());
+    assert_eq!(page.rows(), [] as [QueryRow; 0]);
     assert!(!page.truncated());
     assert_eq!(page.terminal(), Some(TerminalReason::Completed));
     assert!(page.next_cursor().is_none());
@@ -342,7 +342,23 @@ fn cancellation_is_an_observable_terminal_page() {
     let page = pager
         .first_page(&scope(), &query, &snapshot, 3, Some(&flag))
         .unwrap();
-    assert!(page.rows().is_empty());
+    assert_eq!(page.rows(), [] as [QueryRow; 0]);
+    assert_eq!(page.terminal(), Some(TerminalReason::Cancelled));
+    assert!(page.truncated());
+    assert!(page.next_cursor().is_none());
+}
+
+#[test]
+fn cancellation_is_reported_when_no_row_matches() {
+    let snapshot = snapshot_of(&[(vec![Some(b"a".to_vec())], vec![1])]);
+    let pager = CursorPager::new(KEY);
+    let query = ArrayQuery::new(addr(vec![Some(b"zzz".to_vec())]));
+    let flag = CancelFlag::new();
+    flag.cancel();
+    let page = pager
+        .first_page(&scope(), &query, &snapshot, 5, Some(&flag))
+        .unwrap();
+    assert_eq!(page.rows(), [] as [QueryRow; 0]);
     assert_eq!(page.terminal(), Some(TerminalReason::Cancelled));
     assert!(page.truncated());
     assert!(page.next_cursor().is_none());

@@ -15,7 +15,7 @@ deprecates the feature in favour of tool parameters or configuration. mcpx decla
 roots, and relays a roots request to the originating host when that host declared roots; otherwise it uses its configured
 fallback (ROOT-01/04). opencode declares roots in both versions and answers with one root, its directory.
 
-Status column: ROOT-01/03/04 were refreshed at `2a93f3f64`; other rows retain the **mcpx @ 05c78b2** snapshot. Legend and citation conventions: [../README.md](../README.md).
+Status column: ROOT-01/03/04 were refreshed at `2a93f3f64`; other rows retain the **mcpx @ 05c78b2** snapshot. Legend and citation conventions: [../README.md](../).
 
 | ID      | Difference                                                             | Labels                                                                       | Where it exists                                                                           | mcpx @ 05c78b2                                                                                                                  | Value        | Effort   | Risk |
 | ------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------ | -------- | ---- |

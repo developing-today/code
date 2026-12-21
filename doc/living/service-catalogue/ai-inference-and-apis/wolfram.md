@@ -1,0 +1,10 @@
+# Wolfram (Wolfram|Alpha / Wolfram Language)
+
+- **Org:** Wolfram Research, Inc.
+- **Group:** ai-inference-and-apis
+- **What it is:** The Wolfram|Alpha computational knowledge engine — it computes answers from a curated knowledgebase and symbolic algorithms (built on the Wolfram Language / Mathematica) instead of retrieving web pages — plus APIs including a dedicated LLM API that returns results formatted for language models.
+- **Offerings:** Consumer: Basic free with sign-in; Pro $9.99/mo or $60/yr (step-by-step solutions, uploads, more compute); Pro Premium $12/mo or $99/yr. APIs: Full Results, LLM API, Simple, Short Answers, Spoken Results and more, with paid commercial/standard plans and custom enterprise/on-prem licensing (commercial per-call rates not published; contact sales). Wolfram AI Access (LLM features inside Wolfram products): Basic included free with active Mathematica/Wolfram|One plans; Pro $25/mo or $240/yr; Research $125/mo or $1,200/yr.
+- **Free / trial / eval:** Free non-commercial developer account: up to 2,000 Wolfram|Alpha API calls per month at no cost (verified on products.wolframalpha.com/api). The consumer website/apps are free for personal non-commercial use with ads. Commercial API use requires a paid plan.
+- **Value today:** High — nothing else in the catalogue computes like this: exact math, units, chemistry, curated factual data with derivations, and the LLM API makes it a trustworthy tool-call backend for agents that must not hallucinate arithmetic. 2,000 free calls/month is generous for evaluation and personal projects. Low value as a general search or chat product — that is not what it is for, and consumer Pro pricing is aimed at students/educators.
+- **Watch / caveats:** The free API tier is non-commercial only. Commercial API pricing is opaque (quote-based), which makes production budgeting hard. Wolfram Language/Mathematica licensing (e.g. Wolfram|One) is a separate, pricier product line from the API.
+- **Sources:** https://products.wolframalpha.com/api ; https://fourweekmba.com/wolfram-alpha-business-model/ ; https://www.wolfram.com/ai-access/index.php.en?source=footer

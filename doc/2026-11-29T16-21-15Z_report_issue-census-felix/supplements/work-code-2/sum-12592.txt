@@ -1,0 +1,27 @@
+=== ISSUE 12592 ===
+TITLE: impl(fleet-hosted): direct-Turso Metadata read path — scoped read-only tenancy tokens, prudence conformance
+STATE: open  ID: 6543588382
+LABELS: kind/feature, priority/normal, queue/queued, app/pm-stack, epic/pm-stack, primary-parent/pm-stack, stray-work
+ASSIGNEES: 
+BODY:
+Design: doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition §3.3 (component C of epic #9078, design issue #9081). Parent: #9081.
+
+## Scope
+
+The direct-Turso Metadata read path — component C's prudence rules made concrete (component G #9085 owns the program-wide statement and supersedes if it rules differently):
+
+- Scoped, expiring, READ-ONLY Turso tokens for the metadata DB, minted by the tenancy plane (component E's model) for bulk query consumers (collector, component A dashboard).
+- Conformance checks: a read token cannot write, cannot reach the queue DB, cannot cross tenants, and expires; the stamp path never accepts one.
+
+## Acceptance
+
+- A bulk consumer runs its query load direct against the metadata DB under a minted token.
+- Write attempts, queue-DB access, and post-expiry use with the same token are each refused, demonstrated.
+
+
+--- COMMENTS (last 4) ---
+2026-11-27T03:23:56Z developing-today-fleet[bot]: <!-- decision:v1 -->  **Decided:** Use the libSQL wire permission claim `a: "ro"` for direct-read tokens; “read-only” is the semantic/API label, not the self-hosted JWT enum value. **Why:** The libsql-server v0.24.32 sou
+2026-11-27T04:32:04Z developing-today-fleet[bot]: Server-enforcement evidence for the wire-claim decision (PR #15791, head 7a48bc383fa):  - sqld v0.24.32 JWT: claim a deserializes as Permission (ro/rw/roa). Minting a:"read-only" is rejected server-side as JwtInvalid; mi
+2026-11-27T05:17:49Z developing-today-fleet[bot]: <!-- agent-note:v1 state=slice-merged task=24440 -->\n**Slice merged (lane oc-code-01, task 24440)**\n\nPR #15791 merged 2026-11-27T05:16:51Z as 207bca138b31d8a5923b655407329e1eda7bc263 (mergeable_state clean, no require
+2026-11-27T10:54:42Z developing-today-fleet[bot]: Ratification recorded (Archer, 2026-11-27 ~04:54 CST): Drew reviewed the landing of PR #15791 and answered "all good, move on."  The conform choice stands as landed: the direct-read harness mints `a: "ro"` per sqld's ro/
+--- BLOCKED_BY ---

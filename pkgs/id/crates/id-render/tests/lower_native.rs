@@ -156,7 +156,10 @@ fn lower_emits_os_standard_controls_from_decision_5852_s2() {
         find(&mac.root, "form").expect("form").control,
         "grouped form layout"
     );
-    assert!(mac_report.element_defaults.is_empty());
+    assert_eq!(
+        mac_report.element_defaults,
+        [] as [id_render::lower_native::NativeElementDefault; 0]
+    );
 
     let (windows, _) = lower_native(&doc, &composed("windows", vec![])).expect("windows lowers");
     assert_eq!(
@@ -266,7 +269,10 @@ fn mapped_assertions_record_platform_renderings_decision_5852_s3() {
     )
     .expect("lowering succeeds");
     assert_eq!(report.mapped.len(), 4);
-    assert!(report.defaulted.is_empty());
+    assert_eq!(
+        report.defaulted,
+        [] as [id_render::lower_native::DefaultedNativeAssertion; 0]
+    );
     let rendering = |property: &str| {
         report
             .mapped
@@ -399,7 +405,10 @@ fn raw_css_winner_is_a_platform_default_on_native_decision_5852_a3() {
         theme_value: None,
     };
     let (_, report) = lower_native(&doc, &composed("mac", vec![raw])).expect("lowering succeeds");
-    assert!(report.mapped.is_empty());
+    assert_eq!(
+        report.mapped,
+        [] as [id_render::lower_native::MappedNativeAssertion; 0]
+    );
     assert_eq!(report.defaulted.len(), 1);
     assert!(
         report.defaulted[0].warning.contains("rebeccapurple"),
@@ -434,4 +443,87 @@ fn lower_native_rejects_a_non_native_composed_document() {
     let doc = parse_and_validate(EXAMPLE).expect("example validates");
     let errors = lower_native(&doc, &composed("web", vec![])).expect_err("web target must fail");
     assert!(errors[0].message.contains("not a native"), "{}", errors[0]);
+}
+
+#[test]
+fn native_control_names_include_authored_phrasing_in_source_order() {
+    let doc = parse_and_validate(
+        r#"<document version="1">
+        <page title="Account">
+            <button action="open">Open <text><strong>world</strong></text> view</button>
+            <link to="/guide"><code>Guide</code></link>
+        </page>
+    </document>"#,
+    )
+    .expect("semantic source validates");
+    for platform in ["mac", "windows", "gnome"] {
+        let target = id_render::compose::TargetSpec {
+            name: platform.to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: Default::default(),
+        };
+        let composed = id_render::compose::compose(&doc, &target, &Default::default())
+            .expect("native composition succeeds");
+        let (artefact, _) = lower_native(&doc, &composed).expect("native lowering succeeds");
+        let page = &artefact.a11y.children[0];
+        let (button, link) = (&page.children[0], &page.children[1]);
+        assert_eq!(page.name, "Account");
+        assert_eq!(button.role, "button");
+        assert_eq!(button.name, "Open world view");
+        assert_eq!(button.children[0].kind, "text");
+        assert_eq!(link.role, "link");
+        assert_eq!(link.name, "Guide");
+        assert_eq!(link.children[0].kind, "code");
+    }
+}
+
+#[test]
+fn native_heading_name_keeps_inline_words_in_order() {
+    let doc = parse_and_validate(
+        r#"<document version="1"><page title="Developer guide">
+            <heading level="2">Open <code>config.toml</code> <text><emphasis>first</emphasis></text></heading>
+        </page></document>"#,
+    )
+    .expect("semantic source validates");
+    for platform in ["mac", "windows", "gnome"] {
+        let target = id_render::compose::TargetSpec {
+            name: platform.to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: Default::default(),
+        };
+        let composed = id_render::compose::compose(&doc, &target, &Default::default())
+            .expect("native composition succeeds");
+        let (artefact, _) = lower_native(&doc, &composed).expect("native lowering succeeds");
+        let heading = &artefact.a11y.children[0].children[0];
+        assert_eq!(heading.role, "heading");
+        assert_eq!(heading.name, "Open config.toml first", "{platform}");
+    }
+}
+
+#[test]
+fn native_images_use_authored_alt_not_the_source_location() {
+    let doc = parse_and_validate(
+        r#"<document version="1">
+        <page title="Report">
+            <image src="chart.png" alt="May sales chart"></image>
+            <image src="border.png" alt=""></image>
+        </page>
+    </document>"#,
+    )
+    .expect("semantic source validates");
+    for platform in ["mac", "windows", "gnome"] {
+        let target = id_render::compose::TargetSpec {
+            name: platform.to_owned(),
+            form_factor: "desktop".to_owned(),
+            capabilities: Default::default(),
+        };
+        let composed = id_render::compose::compose(&doc, &target, &Default::default())
+            .expect("native composition succeeds");
+        let (artefact, _) = lower_native(&doc, &composed).expect("native lowering succeeds");
+        let page = &artefact.a11y.children[0];
+        assert_eq!(page.children[0].role, "img");
+        assert_eq!(page.children[0].name, "May sales chart");
+        assert_eq!(page.children[1].role, "img");
+        assert_eq!(page.children[1].name, "");
+    }
 }

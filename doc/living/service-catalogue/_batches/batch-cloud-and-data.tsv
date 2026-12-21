@@ -1,0 +1,9 @@
+GCP	cloud-and-data	ai-inference-and-apis	$300 credit for 90 days (new customers) + always-free tier (e2-micro VM, BigQuery 1 TB queries/mo, Cloud Run 2M requests/mo); Google AI Ultra 20x adds $100/mo in stacking Cloud credits	High
+Azure	cloud-and-data	ai-inference-and-apis	$200 credit for first 30 days + 12 months of free amounts on 20+ popular services + 55+ always-free services	Mixed
+AWS	cloud-and-data	ai-inference-and-apis	New accounts (since 2025-07-15): $100 credit + up to $100 more via onboarding, Free plan closes after 6 months; legacy accounts keep 12-month free tier; 30+ always-free services (Lambda 1M requests/mo)	Mixed
+Cloudflare	cloud-and-data	app-platforms,ai-inference-and-apis	Workers Free 100K requests/day; Pages Free 500 builds/mo, unlimited bandwidth; D1 5M rows read/day + 5 GB; R2 10 GB-month + zero egress; KV and Queues free daily allowances	High
+Turso	cloud-and-data	app-platforms	Free plan, no card: 100 databases, 5 GB storage, 500M rows read/mo, 10M rows written/mo, 3 GB syncs	High
+ClickHouse	cloud-and-data		No permanent free tier; 30-day trial with $300 credits; open-source server free to self-host (Apache 2.0)	Mixed
+MotherDuck	cloud-and-data		Lite free forever: 3 users, 10 GB storage, 10 hrs Pulse compute/mo; Business 7-day trial; DuckDB itself free (MIT)	Mixed
+Sentry	cloud-and-data	agents-and-devtools	Developer plan free forever (1 user): 5K errors/mo, 5M spans, 50 replays, 5 GB logs, 30-day lookback; 14-day trial of paid features	Mixed
+PostHog	cloud-and-data	agents-and-devtools	Free forever, no card: 1M events/mo, 5K web recordings, 1M flag requests, 100K exceptions, resets monthly; startups up to $50K credits	High

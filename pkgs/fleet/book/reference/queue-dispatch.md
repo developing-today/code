@@ -40,16 +40,33 @@ Known discrepancy: the help line says `[--ref REF]`; the placement module's froz
 Exit codes: 0 decision printed (dry run) or dispatched · 2 usage / unknown surface / bad flag value (this family's errors are exit 2).
 
 ```text
-$ fleet queue dispatch --repo developing-today/code --command 'nix build .#fleet' --json
-{"surface": "fleet-org", "provider": "github", "platform": "linux", "dry_run": true, "reason": "owner capacity available; sticky threshold not reached"}
-$ fleet queue dispatch --repo developing-today/code --command 'nix build .#fleet' --dispatch
-fp_9f2c41aa07b34d5e8c01aa22334455
+$ fleet queue dispatch --repo developing-today/code --command 'nix build .#fleet' --json | jq -r .mode
+dry-run (no session written; pass --dispatch to submit)
+$ fleet queue dispatch --repo developing-today/code --command 'nix build .#fleet' --dispatch --json | jq -r .handle
+fp_d0a842c9bd33aa2999f5a12393397ab9
 ```
+
+## fleet queue session inspect
+
+```text
+usage: repo-queue session inspect HANDLE [--json]
+```
+
+| Argument/flag | Meaning                                                                              |
+| ------------- | ------------------------------------------------------------------------------------ |
+| `HANDLE`      | Required stored `fp_...` session handle; portable run references are not resolved.   |
+| `--json`      | Accepted for explicit machine-readable output (the inspect envelope is always JSON). |
+
+**Behaviour.** Reads the local session store and best-effort broker mirror, selecting the newer record by `updated_at` (broker wins ties). If the selected session has a `claim_handle`, reads the coordinator's claim-status endpoint and returns the full raw response. Output contains `session`, `coordinator`, and named nullable `local_read_error`, `session_read_error` (mirror), and `coordinator_read_error` fields. A missing session or absent claim handle is represented by null. This is strictly diagnostic: it does not refresh or expire sessions, resolve GitHub state, dispatch a granted claim, confirm/release/settle a claim, or write the local store/mirror. Malformed/unreadable local store data is reported rather than silently treated as empty.
+
+Help is available as `session inspect --help`; unknown flags, extra positionals, and a missing handle are usage errors before reads.
+
+Exit codes: 0 diagnostic returned · 2 usage error.
 
 ## fleet queue session status
 
 ```text
-usage: repo-queue session <status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--mine] [--json] [--registry PATH]
+usage: repo-queue session <inspect|status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--mine] [--json] [--registry PATH]
 ```
 
 | Flag                    | Argument                                                  | Default                           | Meaning                                                                                                   |
@@ -59,7 +76,7 @@ usage: repo-queue session <status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--min
 | `--json`                | boolean                                                   | off                               | Print the record as JSON instead of the one-line text form.                                               |
 | `--registry`            | file path                                                 | resolution order (see `surfaces`) | Placement registry file.                                                                                  |
 
-**Behaviour.** Session records are a labeled **STOPGAP**: a local JSON store at `~/.local/state/fleet-place/sessions.json` (same path/shape as the reference implementation, so records migrate when the designed placement-sessions table lands). The store is lock-guarded on write. `session status <handle>` refreshes the record from GitHub and prints `<handle>: state=<state> surface=<id> run=<url>` (or the record as JSON with `--json`).
+**Behaviour.** Dispatch commits the session locally, then mirrors it to the queue broker on a best-effort basis. For an `fp_` handle, status selects the newer local or broker record by `updated_at` (the broker wins ties). A broker record can seed an empty local store on a second seat. Status then refreshes the provider state and prints the handle, state, surface and run URL. A failed mirror read leaves the local path available.
 
 Help: a help flag after the subcommand prints the session usage and exits 0 — `session status --help` asks for help; it does not look up a session named `--help` (#13175). The flags documented here come from source.
 
@@ -73,7 +90,7 @@ fp_d0a842c9bd33aa2999f5a12393397ab9: state=running surface="fleet-org" run=https
 ## fleet queue session result
 
 ```text
-usage: repo-queue session <status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--mine] [--json] [--registry PATH]
+usage: repo-queue session <inspect|status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--mine] [--json] [--registry PATH]
 ```
 
 | Flag                    | Argument                                                  | Default                           | Meaning                                                     |
@@ -98,7 +115,7 @@ not terminal yet — reconnect with the same handle
 ## fleet queue session list
 
 ```text
-usage: repo-queue session <status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--mine] [--json] [--registry PATH]
+usage: repo-queue session <inspect|status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--mine] [--json] [--registry PATH]
 ```
 
 | Flag         | Argument  | Default                           | Meaning                                                           |
@@ -107,7 +124,7 @@ usage: repo-queue session <status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--min
 | `--json`     | boolean   | off                               | Print `{"sessions": […]}` instead of one status line per session. |
 | `--registry` | file path | resolution order (see `surfaces`) | Placement registry file.                                          |
 
-**Behaviour.** Lists all session records in the local store, newest first. Text form is one status line per session, or `no sessions`; `--json` gives `{"sessions": […]}`. Group-level behaviour: `session` with no subcommand prints the usage and returns 2; `session --help` prints usage and returns 0; an unknown subcommand dies exit 2.
+**Behaviour.** Combines the local store with up to 200 broker records, deduplicates by handle and sorts by creation time, newest first. A failed broker read leaves the local records available. Listing shows the recorded state without polling GitHub. Text form is one status line per session, or `no sessions`; `--json` gives `{"sessions": […]}`. Group-level behaviour: `session` with no subcommand prints the usage and returns 2; `session --help` prints usage and returns 0; an unknown subcommand dies exit 2.
 
 Exit codes: 0 ok · 2 usage / unknown subcommand.
 
@@ -119,14 +136,14 @@ fp_d0a842c9bd33aa2999f5a12393397ab9: state=running surface="fleet-org" run=https
 ## fleet queue surfaces
 
 ```text
-usage: repo-queue surfaces [--registry PATH]
+usage: repo-queue surfaces [--json] [--registry PATH]
 ```
 
 | Flag         | Argument  | Default                          | Meaning                 |
 | ------------ | --------- | -------------------------------- | ----------------------- |
 | `--registry` | file path | resolution order (see Behaviour) | Registry file to print. |
 
-**Behaviour.** Prints the resolved placement registry verbatim as pretty JSON, exit 0. `surfaces --help` prints a short usage instead of the registry. Registry resolution order: `--registry <path>` or env `FLEET_PLACE_REGISTRY` → a home copy → the source-tree relative path → the registry **embedded in the binary**. Registry shape (version 2): `{comment, version, laptop: {busy, busy_source, note}, owners: {<owner>: {concurrent_jobs_cap, concurrent_macos_cap, plan, private_minutes_monthly}}, surfaces: […]}`.
+**Behaviour.** Prints the resolved placement registry as pretty JSON, exit 0. The optional `--json` flag selects the same output. `surfaces --help` prints a short usage instead of the registry. Registry resolution order: `--registry <path>` or env `FLEET_PLACE_REGISTRY` → a home copy → the source-tree relative path → the registry **embedded in the binary**. Registry shape (version 2): `{comment, version, laptop: {busy, busy_source, note}, owners: {<owner>: {concurrent_jobs_cap, concurrent_macos_cap, plan, private_minutes_monthly}}, surfaces: […]}`.
 
 The shipped surfaces: `fleet-personal` (github-actions, dezren39/fleet, App installation, active), `fleet-org` (github-actions, developing-today/fleet, user-token dispatch, active; also the Blacksmith host), `fleet-forks` (github-actions, developing-today-forks/fleet, **public targets only**, active), `org-run` (standby, retained for manual use; placement prefers fleet-org), `fleet-org-blacksmith` (kind `blacksmith`, Linux-only fallback; budget 3000 free min/mo, paid cap 0 — paid overage disabled unless a dispatch explicitly supplies `--allow-paid-blacksmith`), `codespace-overflow` (kind `codespace`, status `pending-scope`, max 3 live, 180 core-hours/mo budget; uses existing codespaces only, never creates them), `laptop` (kind `laptop`, `handoff-only` — a placement record only; this adapter never runs shell commands on the laptop). Targets accept exact `owner/repo`, `owner/*`, or `*`. `sticky_queue_threshold: 2` and `selection_priority` (10 for the active runners, 20 for org-run) drive the cascade.
 

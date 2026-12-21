@@ -27,10 +27,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
+pub mod actions_exec;
 mod commands_lifecycle;
 mod commands_query;
 mod fallback_stack;
 mod mode_report;
+pub(crate) mod placement_emit;
+mod replica;
 mod support;
 mod transport;
 mod verify_disposition;
@@ -42,6 +45,63 @@ pub(crate) use self::mode_report::*;
 pub(crate) use self::support::*;
 pub(crate) use self::transport::*;
 pub(crate) use self::verify_disposition::*;
+
+const PLACEMENT_LOAD_USAGE: &str = "usage: repo-queue placement-load [--json]\n\nRead the broker's fleet-wide placement coordinator load. Read-only; requires the queue broker.";
+
+fn read_placement_load(
+    call: impl FnOnce(&str, &Value, Duration) -> Result<Value, String>,
+) -> Result<Value, String> {
+    call("/placement-load", &json!({}), Duration::from_secs(5))
+}
+
+fn cmd_placement_load(args: &[String]) -> i32 {
+    if args.iter().any(|arg| is_help_arg(arg)) {
+        println!("{PLACEMENT_LOAD_USAGE}");
+        return 0;
+    }
+    if args.iter().any(|arg| arg != "--json")
+        || args.iter().filter(|arg| *arg == "--json").count() > 1
+    {
+        eprint(&format!("{PLACEMENT_LOAD_USAGE}\n"));
+        return 2;
+    }
+    match read_placement_load(broker_roundtrip_bounded) {
+        Ok(response) if response.get("ok").and_then(Value::as_bool) == Some(true) => {
+            if args.iter().any(|arg| arg == "--json") {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&response)
+                        .unwrap_or_else(|_| response.to_string())
+                );
+            } else if let Some(owners) = response.get("owners") {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(owners).unwrap_or_else(|_| owners.to_string())
+                );
+            } else {
+                eprintln!("repo-queue: broker placement-load response omitted owners");
+                return 1;
+            }
+            0
+        }
+        Ok(response) => {
+            eprint(&format!(
+                "repo-queue: broker placement-load refused: {}\n",
+                response
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown broker error")
+            ));
+            1
+        }
+        Err(error) => {
+            eprint(&format!(
+                "repo-queue: broker unavailable for placement-load: {error}\n"
+            ));
+            3
+        }
+    }
+}
 
 pub fn run(args: &[String]) -> i32 {
     // Bare `repo-queue --help` prints the top-level usage (#10838).
@@ -63,6 +123,10 @@ pub fn run(args: &[String]) -> i32 {
     match sub {
         "validate" => cmd_validate(rest),
         "enqueue" => cmd_enqueue(rest),
+        "meta" => cmd_meta(rest),
+        "staleness" => cmd_staleness(rest),
+        "lane-share" => cmd_lane_share(rest),
+        "needs-user" => cmd_needs_user(rest),
         "list" => cmd_list(rest),
         "claim" => cmd_claim(rest),
         "release" => cmd_release(rest),
@@ -71,20 +135,27 @@ pub fn run(args: &[String]) -> i32 {
         "heartbeat" => cmd_heartbeat(rest),
         "checkpoint" => cmd_checkpoint(rest),
         "park" => cmd_park(rest),
+        "reprioritize" => cmd_reprioritize(rest),
+        "resume-update" => cmd_resume_update(rest),
+        "manual-only-update" => cmd_manual_only_update(rest),
         "wake" => cmd_wake(rest),
         "block" => cmd_block(rest),
         "unblock" => cmd_unblock(rest),
         "dep-recheck" => cmd_dep_recheck(rest),
         "quarantine-recheck" => cmd_quarantine_recheck(rest),
+        "time-recheck" => cmd_time_recheck(rest),
         "repair" => cmd_repair(rest),
         "cancel" => cmd_cancel(rest),
         "revive" => cmd_revive(rest),
         "fail" => cmd_fail(rest),
         "complete" => cmd_complete(rest),
+        "resolution-backfill" => cmd_resolution_backfill(rest),
         "verify-disposition" => cmd_verify_disposition(rest),
         "timeline" => cmd_timeline("timeline", rest),
         "history" => cmd_timeline("history", rest),
         "show" => cmd_show(rest),
+        "note" => cmd_note(rest),
+        "link" => cmd_link(rest),
         "models" => cmd_models(rest),
         "health" => cmd_health(rest),
         "signal" => cmd_signal(rest),
@@ -92,6 +163,7 @@ pub fn run(args: &[String]) -> i32 {
         "dispatch" => crate::placement::cmd_dispatch(rest),
         "session" => crate::placement::cmd_session(rest),
         "surfaces" => crate::placement::cmd_surfaces(rest),
+        "placement-load" => cmd_placement_load(rest),
         "outbox" => cmd_outbox(rest),
         "stack" => cmd_stack(rest),
         _ => {
@@ -148,10 +220,56 @@ pub fn guard_rows(limit: i64) -> Result<Vec<Value>, String> {
     Ok(rows)
 }
 
+/// #14716 (1c): the broker's live overlay selection view for one
+/// host — the offers fresh at the broker's clock, parsed back into
+/// the overlay's own shape. Best-effort by design, on the bounded
+/// roundtrip (#13146): any failure — no route, a non-ok envelope,
+/// a malformed entry — is `None`, and the caller falls back to
+/// deciding without the overlay rather than failing its own verb.
+/// Library-shaped: never prints, never exits.
+pub fn overlay_view(
+    host_id: &str,
+    budget: Duration,
+) -> Option<Vec<crate::live_overlay::OfferLiveness>> {
+    let resp = broker_roundtrip_bounded("/overlay", &json!({"host": host_id}), budget).ok()?;
+    if resp.get("ok").and_then(|o| o.as_bool()) != Some(true) {
+        return None;
+    }
+    let offers = resp.get("offers")?.as_array()?;
+    offers
+        .iter()
+        .map(|entry| crate::live_overlay::OfferLiveness::from_wire(entry).ok())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn meta_without_subcommand_is_usage_error_not_panic_18249() {
+        // Oracle (#18249): bare `fleet queue meta` used to panic at
+        // commands_query.rs (`&rest[1..]` on an empty rest, exit 101).
+        // It must print usage and return the usage-error code 2;
+        // `meta --help` prints usage and returns 0. Neither may reach
+        // a broker call.
+        assert_eq!(cmd_meta(&[]), 2);
+        assert_eq!(cmd_meta(&["--help".to_string()]), 0);
+    }
+
+    #[test]
+    fn list_marks_manual_only_rows_9178() {
+        let cells = list_row_cells(&json!({
+            "id": 7,
+            "priority": 10,
+            "status": "queued",
+            "manual_only": true,
+            "created_at": "2026-11-25T00:00:00Z",
+            "title": "manual item",
+        }));
+        assert_eq!(cells[2], "queued (manual-only)");
+    }
 
     #[test]
     fn execution_lane_split_7598() {
@@ -220,6 +338,72 @@ mod tests {
     }
 
     #[test]
+    fn timeline_surfaces_staleness_autocomplete_14268() {
+        // #14268: a claim-time staleness retirement writes exactly
+        // one event, `staleness_autocomplete`, and no `claimed`
+        // event. While the history kind lists omitted it, four
+        // retired tasks read as "zero history events, no result"
+        // through every client surface and were misdiagnosed as
+        // silent completions. Both surfaces that assemble a task's
+        // history query the kind now.
+        let src = include_str!("client/commands_query.rs");
+        let timeline_seg = src
+            .split("fn cmd_timeline(")
+            .nth(1)
+            .and_then(|s| s.split("let resp = call(").next())
+            .unwrap_or("");
+        assert!(
+            timeline_seg.contains("\"staleness_autocomplete\""),
+            "cmd_timeline queries staleness_autocomplete so retirements are visible"
+        );
+        let show_seg = src
+            .split("fn cmd_show(")
+            .nth(1)
+            .and_then(|s| s.split("fn cmd_timeline(").next())
+            .unwrap_or("");
+        assert!(
+            show_seg.contains("\"staleness_autocomplete\""),
+            "cmd_show queries staleness_autocomplete so retirements are visible"
+        );
+    }
+
+    #[test]
+    fn show_and_timeline_surface_suspect_completions_14268() {
+        // #14268 ask 2: the broker stamps a suspect completion and
+        // writes a suspect_completion event, but that only surfaces
+        // if the read paths query the kind — the same blind-spot
+        // shape as #6985 and the staleness_autocomplete half of
+        // #14292. Both per-task surfaces must ask for it.
+        let src = [
+            include_str!("client/transport.rs"),
+            include_str!("client/support.rs"),
+            include_str!("client/commands_query.rs"),
+            include_str!("client/commands_lifecycle.rs"),
+            include_str!("client/fallback_stack.rs"),
+            include_str!("client.rs"),
+        ]
+        .concat();
+        let show = src
+            .split("fn cmd_show(")
+            .nth(1)
+            .and_then(|s| s.split("fn cmd_timeline(").next())
+            .unwrap_or("");
+        assert!(
+            show.contains("\"suspect_completion\""),
+            "cmd_show queries suspect_completion so a suspect completion is visible in a task's history"
+        );
+        let timeline = src
+            .split("fn cmd_timeline(")
+            .nth(1)
+            .and_then(|s| s.split("let resp = call(").next())
+            .unwrap_or("");
+        assert!(
+            timeline.contains("\"suspect_completion\""),
+            "cmd_timeline queries suspect_completion so a suspect completion is visible on the timeline"
+        );
+    }
+
+    #[test]
     fn collapse_timeline_9046_drops_only_duplicate_writes() {
         // #9046 oracle: same (kind, session, leaf, trigger) inside
         // 120 s = one record written by two surfaces; a changed
@@ -243,6 +427,55 @@ mod tests {
         ]);
         let ids: Vec<i64> = out.iter().map(|e| e.id).collect();
         assert_eq!(ids, vec![1, 3, 4]);
+    }
+
+    #[test]
+    fn fold_task_events_16383_keeps_only_history_kinds_in_id_order() {
+        // #16383 oracle: the batched show/timeline read folds one
+        // unfiltered /events-list page client-side — history kinds
+        // survive (with timeline_event's normalization:
+        // lane_session_bound reads as session_bound), every other
+        // recorded kind stays out, and the result is in event-id
+        // order regardless of page order.
+        let rows = vec![
+            json!({"id": 3, "kind": "heartbeat", "detail": {}, "created_at": "2026-11-28T00:00:03Z"}),
+            json!({"id": 2, "kind": "lane_session_bound", "detail": {"session_id": "ses_a"}, "created_at": "2026-11-28T00:00:02Z"}),
+            json!({"id": 1, "kind": "claimed", "detail": {"session_id": "ses_a"}, "created_at": "2026-11-28T00:00:01Z"}),
+            json!({"id": 4, "kind": "note_added", "detail": {}, "created_at": "2026-11-28T00:00:04Z"}),
+        ];
+        let out = fold_task_events(&rows, &["claimed", "lane_session_bound", "session_bound"]);
+        let kinds: Vec<&str> = out.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, vec!["claimed", "session_bound"]);
+        let ids: Vec<i64> = out.iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![1, 2]);
+    }
+
+    #[test]
+    fn show_and_timeline_batch_events_list_16383() {
+        // #16383: show and timeline assemble a task's history
+        // through the batched fetch_task_events (one unfiltered
+        // /events-list call + the client-side fold) instead of
+        // looping one call per kind; the per-kind loop survives
+        // only inside fetch_task_events as its saturation fallback.
+        let src = include_str!("client/commands_query.rs");
+        let show = src
+            .split("fn cmd_show(")
+            .nth(1)
+            .and_then(|s| s.split("fn cmd_timeline(").next())
+            .unwrap_or("");
+        assert!(
+            show.contains("fetch_task_events(task_id, &history_kinds)"),
+            "cmd_show reads its history through the batched fetch"
+        );
+        let timeline = src
+            .split("fn cmd_timeline(")
+            .nth(1)
+            .and_then(|s| s.split("pub(super) fn rollup_event(").next())
+            .unwrap_or("");
+        assert!(
+            timeline.contains("fetch_task_events(task_id, &timeline_kinds)"),
+            "cmd_timeline reads its history through the batched fetch"
+        );
     }
 
     #[test]
@@ -284,6 +517,7 @@ mod tests {
                     "lease-seconds",
                     "lane",
                     "task",
+                    "tasks",
                     "count",
                     "from-session",
                     "platform",
@@ -295,8 +529,9 @@ mod tests {
                     "pool",
                     "launched-by",
                     "remaining-budget-minutes",
+                    "manual-override",
                 ],
-                &["handoff", "bind"],
+                &["handoff", "bind", "take-over"],
             )
         };
         // Bare: no arguments at all — the probing shape.
@@ -327,6 +562,7 @@ mod tests {
             .is_none()
         );
         assert!(bare_claim_refusal(&mk(&["--task", "123"]), &None).is_none());
+        assert!(bare_claim_refusal(&mk(&["--tasks", "123,124"]), &None).is_none());
         assert!(bare_claim_refusal(&mk(&["--filter", "repo = code"]), &None).is_none());
         assert!(
             bare_claim_refusal(
@@ -336,6 +572,15 @@ mod tests {
             .is_none()
         );
         assert!(bare_claim_refusal(&mk(&["--handoff"]), &None).is_none());
+        // #19313: a directed claim that carries a manual override is
+        // still claim intent, not a bare claim.
+        assert!(
+            bare_claim_refusal(
+                &mk(&["--task", "123", "--manual-override", "verified"]),
+                &None
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -352,6 +597,36 @@ mod tests {
         assert_eq!(re.ev.session_id.as_deref(), Some("ses_a1"));
         let no_task = json!({"id": 8, "kind": "model_stamp", "detail": "{}", "created_at": "2026-11-14T17:13:09Z"});
         assert!(rollup_event(&no_task).is_none());
+    }
+
+    #[test]
+    fn events_list_rows_reads_the_broker_envelope() {
+        // #16904 item 3 oracle: the broker's verb_events_list
+        // envelope — {"ok": true, "row": {"rows": [...],
+        // "task_id": ...}} — is the only shape cmd_models may
+        // read. A flat {"events": [...]} body is not a broker
+        // shape (it was the stale read that made `fleet queue
+        // models` report every broker as not serving the
+        // cross-task read), and an error envelope from an older
+        // broker that hard-requires task_id must stay None so
+        // cmd_models keeps its not-served exit.
+        let resp = json!({
+            "ok": true,
+            "row": {"rows": [
+                {"id": 7, "task_id": 42, "kind": "model_stamp", "detail": "{}", "created_at": "2026-11-14T17:13:09Z"},
+                {"id": 8, "task_id": 43, "kind": "completed", "detail": "{}", "created_at": "2026-11-14T17:14:09Z"},
+            ], "task_id": null},
+        });
+        let rows = events_list_rows(&resp).expect("broker envelope parses");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].get("task_id").and_then(|v| v.as_i64()), Some(42));
+
+        let flat = json!({"events": [{"id": 7, "task_id": 42}]});
+        assert!(events_list_rows(&flat).is_none());
+        let err = json!({"ok": false, "error": "task_id is required"});
+        assert!(events_list_rows(&err).is_none());
+        let no_rows = json!({"ok": true, "row": {"task_id": null}});
+        assert!(events_list_rows(&no_rows).is_none());
     }
 
     #[test]
@@ -414,6 +689,52 @@ mod tests {
     fn iso_utc_formats_the_store_shape() {
         assert_eq!(iso_utc(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso_utc(1_794_676_389), "2026-11-14T17:13:09Z");
+    }
+
+    #[test]
+    fn timeline_interleaves_notes_into_one_story_14170_q4() {
+        // #14170 Q4 oracle: notes and events render as one
+        // chronological story; each keeps its own order, and a
+        // same-second tie puts the event first.
+        let ev = |id: i64, us: i64| TimelineEvent {
+            id,
+            kind: "claimed".to_string(),
+            session_id: None,
+            provider: None,
+            model: None,
+            variant: None,
+            trigger: None,
+            created_at: format!("e{id}"),
+            created_us: us,
+        };
+        let note = |id: i64, us: i64| TimelineNote {
+            id,
+            author: "w".to_string(),
+            author_kind: "agent".to_string(),
+            session_id: None,
+            provider: None,
+            model: None,
+            variant: None,
+            body: format!("n{id}\nsecond line"),
+            created_at: format!("n{id}"),
+            created_us: us,
+            edited_at: None,
+            deleted_at: None,
+        };
+        let events = [ev(1, 10), ev(2, 20), ev(3, 40)];
+        let notes = [note(7, 5), note(8, 20), note(9, 30), note(10, 50)];
+        let story: Vec<String> = interleave_notes(&events, &notes)
+            .iter()
+            .map(|e| match e {
+                TimelineEntry::Event(ev) => ev.created_at.clone(),
+                TimelineEntry::Note(n) => n.created_at.clone(),
+            })
+            .collect();
+        assert_eq!(story, ["n7", "e1", "e2", "n8", "n9", "e3", "n10"]);
+        let line = format_timeline_note(&note(7, 5));
+        assert!(line.starts_with("n7  note #7  by w"), "{line}");
+        assert!(line.ends_with("\n    n7\n    second line"), "{line}");
+        assert!(interleave_notes(&[], &[]).is_empty());
     }
 
     #[test]
@@ -552,6 +873,50 @@ mod tests {
     }
 
     #[test]
+    fn profile_model_stamp_reads_the_enrolled_record() {
+        // #16904 oracle: the claim stamp of last resort is the
+        // profile's recorded model (#14843) — provider and id
+        // together, variant optional, exactly as enrolment writes
+        // it. A record naming only one half stamps nothing, and a
+        // profile with no model (the common enrolment) stamps
+        // nothing rather than inventing a leaf.
+        let full = json!({
+            "name": "felix", "kind": "muse",
+            "model": {"provider": "anthropic", "id": "claude-opus-4-1", "variant": "high"},
+        });
+        assert_eq!(
+            profile_model_stamp(&full),
+            Some((
+                "anthropic".to_string(),
+                "claude-opus-4-1".to_string(),
+                Some("high".to_string()),
+            ))
+        );
+        let no_variant = json!({
+            "name": "w", "kind": "opencode",
+            "model": {"provider": "opencode-route", "id": "workhorse"},
+        });
+        assert_eq!(
+            profile_model_stamp(&no_variant),
+            Some(("opencode-route".to_string(), "workhorse".to_string(), None))
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"provider": "anthropic"}})),
+            None
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"id": "claude-opus-4-1"}})),
+            None
+        );
+        assert_eq!(
+            profile_model_stamp(&json!({"model": {"provider": "  ", "id": "x"}})),
+            None
+        );
+        assert_eq!(profile_model_stamp(&json!({"name": "felix"})), None);
+        assert_eq!(profile_model_stamp(&json!({})), None);
+    }
+
+    #[test]
     fn b64_encode_matches_the_standard_alphabet() {
         // The server's Basic auth is the only consumer; vectors
         // are the RFC 4648 canonical set.
@@ -580,12 +945,83 @@ mod tests {
         assert_eq!(batch_count_flag(Some(1)), Ok(1));
         assert_eq!(batch_count_flag(Some(2)), Ok(2));
         assert_eq!(
-            batch_count_flag(Some(crate::turso_queue::BATCH_CLAIM_MAX)),
-            Ok(crate::turso_queue::BATCH_CLAIM_MAX)
+            batch_count_flag(Some(crate::BATCH_CLAIM_MAX)),
+            Ok(crate::BATCH_CLAIM_MAX)
         );
         assert!(batch_count_flag(Some(0)).is_err());
         assert!(batch_count_flag(Some(-3)).is_err());
-        assert!(batch_count_flag(Some(crate::turso_queue::BATCH_CLAIM_MAX + 1)).is_err());
+        assert!(batch_count_flag(Some(crate::BATCH_CLAIM_MAX + 1)).is_err());
+    }
+
+    #[test]
+    fn repeated_task_flag_accumulates_for_batch_by_id_9178() {
+        // #9178 §3 (ported from PR #16396): --task repeats to name
+        // a batch. Oracle: every occurrence is kept (repeated and
+        // comma-joined forms read alike), while any other repeated
+        // flag stays a usage error.
+        let argv = |words: &[&str]| words.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let args = parse_args_inner_multi(
+            &argv(&["--task", "11", "--task", "22"]),
+            &["task"],
+            &[],
+            &["task"],
+        )
+        .unwrap();
+        assert_eq!(args.get_list("task"), vec!["11", "22"]);
+        assert_eq!(args.get("task").as_deref(), Some("11,22"));
+        let args = parse_args_inner_multi(
+            &argv(&["--task", "11,22", "--task", "33"]),
+            &["task"],
+            &[],
+            &["task"],
+        )
+        .unwrap();
+        assert_eq!(args.get_list("task"), vec!["11", "22", "33"]);
+        let single =
+            parse_args_inner_multi(&argv(&["--task", "11"]), &["task"], &[], &["task"]).unwrap();
+        assert_eq!(single.get_i64("task"), Some(11));
+        // A repeated non-repeatable flag is still rejected.
+        assert!(
+            parse_args_inner_multi(
+                &argv(&["--worker", "a", "--worker", "b"]),
+                &["worker"],
+                &[],
+                &[]
+            )
+            .is_err()
+        );
+        // A repeatable boolean is still a duplicate-flag error.
+        assert!(
+            parse_args_inner_multi(
+                &argv(&["--bind", "--bind"]),
+                &["task"],
+                &["bind"],
+                &["bind"],
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn task_ids_flag_parses_the_named_batch_9178() {
+        // #9178 §3 oracle: --tasks names the batch explicitly —
+        // a comma-separated list of positive ids, whitespace
+        // tolerated; an absent flag is no batch; anything else
+        // is a usage error, never a silent pick.
+        assert_eq!(parse_task_ids_flag(None), Ok(vec![]));
+        assert_eq!(
+            parse_task_ids_flag(Some("12,34".to_string())),
+            Ok(vec![12, 34])
+        );
+        assert_eq!(
+            parse_task_ids_flag(Some(" 7 , 8 ,9".to_string())),
+            Ok(vec![7, 8, 9])
+        );
+        assert!(parse_task_ids_flag(Some("".to_string())).is_err());
+        assert!(parse_task_ids_flag(Some("0".to_string())).is_err());
+        assert!(parse_task_ids_flag(Some("-3".to_string())).is_err());
+        assert!(parse_task_ids_flag(Some("12,x".to_string())).is_err());
+        assert!(parse_task_ids_flag(Some("12,".to_string())).is_err());
     }
 
     #[test]
@@ -800,6 +1236,40 @@ mod tests {
     }
 
     #[test]
+    fn served_lifecycle_verbs_report_normal_cloud() {
+        // #8581 acceptance remainder: every task-row lifecycle
+        // verb whose served path prints the broker's row carries
+        // the contract mode line — a broker-served verb on a
+        // healthy store reports normal/cloud under its own CLI
+        // verb name (claim/heartbeat/checkpoint wire their legs
+        // explicitly and are covered above).
+        for verb in [
+            "release",
+            "lane",
+            "bind",
+            "park",
+            "wake",
+            "block",
+            "unblock",
+            "dep-recheck",
+            "quarantine-recheck",
+            "time-recheck",
+            "cancel",
+            "revive",
+            "fail",
+            "complete",
+        ] {
+            let row = served_row(json!({"id": 7, "status": "claimed"}), verb);
+            assert_eq!(
+                row["mode_line"],
+                json!({"verb": verb, "mode": "normal", "route": "cloud"}),
+                "served_row for {verb}"
+            );
+            assert_eq!(row["id"], json!(7));
+        }
+    }
+
+    #[test]
     fn guard_decision_holds_only_live_or_contested_others() {
         let live_other = json!({"state": "live", "worker": "lane-b"});
         assert_eq!(
@@ -976,6 +1446,27 @@ mod tests {
         let truncated = b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n[]";
         let error = finish_direct_response(truncated).unwrap_err();
         assert!(error.contains("response truncated"), "{error}");
+    }
+
+    #[test]
+    fn finish_direct_response_http_errors_are_errs_not_dies() {
+        // #17074 oracle: the recorded laptop-down error shape — a
+        // native leg answering HTTP 500 with the broker's own error
+        // text — must come back as an Err carrying that text, so
+        // broker_roundtrip can fall through to the hosted door
+        // instead of the process dying inside the native leg.
+        let body = "{\"error\":\"broker: TimeoutError: timed out\"}";
+        let response = format!(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let error = finish_direct_response(response.as_bytes()).unwrap_err();
+        assert_eq!(error, "broker: TimeoutError: timed out");
+
+        let unauthorized = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\n{}";
+        let error = finish_direct_response(unauthorized).unwrap_err();
+        assert!(error.contains("rejected the client token"), "{error}");
     }
 
     #[test]
@@ -1248,6 +1739,58 @@ mod tests {
     }
 
     #[test]
+    fn no_claim_diagnostic_names_contention_26841() {
+        // #26841 oracle: a pick that ran out of its race budget says
+        // it lost to other claimers (not that the stream is empty),
+        // even when queue counts ride the same envelope; claim_output
+        // carries race_losses and outcome onto {task: null}.
+        let resp = json!({
+            "row": Value::Null,
+            "race_losses": 32,
+            "outcome": "contention_exhausted",
+            "queued": 5,
+            "at_cap_queued": 0,
+            "queued_not_yet_due": 0,
+            "parked_due": 0,
+        });
+        let line = no_claim_diagnostic(&resp).expect("contention yields a diagnostic");
+        assert!(line.contains("lost 32 races"), "{line}");
+        assert!(line.contains("claimable tasks remain"), "{line}");
+        let (out, code) = claim_output(&resp);
+        assert_eq!(code, NO_CLAIM_EXIT);
+        assert!(out["task"].is_null());
+        assert_eq!(out["race_losses"], 32);
+        assert_eq!(out["outcome"], "contention_exhausted");
+        // An ordinary empty pick keeps the count-based line.
+        let quiet = json!({"row": Value::Null, "race_losses": 0, "queued": 0});
+        let line = no_claim_diagnostic(&quiet).expect("counts yield a diagnostic");
+        assert!(!line.contains("races"), "{line}");
+    }
+
+    #[test]
+    fn claim_session_identity_precedence() {
+        // Oracle: explicit flag (unchanged) > nonblank Fleet >
+        // nonblank OpenCode > absent, for every combination below.
+        for explicit in [None, Some(""), Some("ses_explicit")] {
+            for fleet in [None, Some(" \t"), Some(" ses_fleet ")] {
+                for opencode in [None, Some("\n"), Some(" ses_opencode ")] {
+                    let expected = match (explicit, fleet, opencode) {
+                        (Some(id), _, _) => Some(id),
+                        (_, Some(" ses_fleet "), _) => Some("ses_fleet"),
+                        (_, _, Some(" ses_opencode ")) => Some("ses_opencode"),
+                        _ => None,
+                    };
+                    assert_eq!(
+                        resolve_claim_session_id(explicit, fleet, opencode),
+                        expected,
+                        "explicit={explicit:?}, fleet={fleet:?}, opencode={opencode:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn claim_bind_path_requires_explicit_bind_single_claim_and_session() {
         // #5757-A oracle: /claim-flow is chosen ONLY for an
         // explicit --bind with a session to bind, a single claim,
@@ -1482,14 +2025,13 @@ mod tests {
         // the same outcome class, distinct from unavailable —
         // and a denial is never retried under another identity.
         let at_transport = Err((3, "session proxy: unauthorized token".to_string()));
-        let (rec, code) =
-            exact_task_status("repo-health", 7, at_transport, "2026-11-23T12:05:00Z");
+        let (rec, code) = exact_task_status("repo-health", 7, at_transport, "2026-11-23T12:05:00Z");
         assert_eq!(code, 3);
         assert_eq!(rec["result"], json!("unknown"));
         assert_eq!(rec["detail"], json!("denied"));
-        let by_envelope = Ok(json!({"ok": false, "error": "permission denied for this queue", "exit": 4}));
-        let (rec, code) =
-            exact_task_status("repo-health", 7, by_envelope, "2026-11-23T12:05:00Z");
+        let by_envelope =
+            Ok(json!({"ok": false, "error": "permission denied for this queue", "exit": 4}));
+        let (rec, code) = exact_task_status("repo-health", 7, by_envelope, "2026-11-23T12:05:00Z");
         assert_eq!(code, 4);
         assert_eq!(rec["result"], json!("unknown"));
         assert_eq!(rec["detail"], json!("denied"));
@@ -2419,6 +2961,28 @@ esac
     }
 
     #[test]
+    fn completion_telemetry_route_claim_model_is_the_pool_not_the_model() {
+        // A transfer-stamped claim through the route provider: its
+        // claim_model holds the route id (the pool), never a serving
+        // leaf, so the session's leaf supplies the model — and with
+        // no session record the model is an honest null rather than
+        // the route alias.
+        let claim = json!({"claim_provider": "opencode-route", "claim_model": "workhorse"});
+        let session = json!({"data": {
+            "model": {"providerID": "opencode-route", "id": "workhorse"},
+            "route_usage": {"lastServing": {
+                "providerID": "anthropic", "modelID": "claude-opus-4-1", "variant": "medium"
+            }},
+        }});
+        let derived = derive_completion_telemetry(&claim, Some(&session));
+        assert_eq!(derived["model"], json!("claude-opus-4-1"));
+        assert_eq!(derived["effort"], json!("medium"));
+        assert_eq!(derived["pool"], json!("workhorse"));
+        let derived = derive_completion_telemetry(&claim, None);
+        assert_eq!(derived["model"], Value::Null);
+    }
+
+    #[test]
     fn completion_telemetry_always_carries_all_four_keys() {
         let derived = derive_completion_telemetry(&json!({}), None);
         for field in TELEMETRY_FIELDS {
@@ -2806,5 +3370,26 @@ esac
         assert_eq!(extra_positional(&[], 1), None);
         assert_eq!(extra_positional(&["a".into()], 1), None);
         assert_eq!(extra_positional(&["a".into(), "b".into()], 1), Some("b"));
+    }
+
+    #[test]
+    fn placement_load_reads_broker_view_through_read_only_verb() {
+        let response = read_placement_load(|path, body, budget| {
+            assert_eq!(path, "/placement-load");
+            assert_eq!(body, &json!({}));
+            assert_eq!(budget, Duration::from_secs(5));
+            Ok(json!({"ok": true, "owners": [{"owner": "developing-today", "cap": 20, "gh_running": 3, "claims_active": 1}]}))
+        }).unwrap();
+        assert_eq!(response["owners"][0]["gh_running"], 3);
+    }
+
+    #[test]
+    fn placement_load_propagates_broker_unavailable() {
+        let error = read_placement_load(|path, _, _| {
+            assert_eq!(path, "/placement-load");
+            Err("broker unavailable".to_string())
+        })
+        .unwrap_err();
+        assert_eq!(error, "broker unavailable");
     }
 }

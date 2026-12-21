@@ -8,23 +8,323 @@
 //! Integration tests link the normal build — one instance — so the suite
 //! sits here, unchanged in what it checks.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Debug;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 
 use futures_lite::{Stream, StreamExt};
 use p2panda_core::{AnyOperation, Hash, SeqNum, SigningKey, VerifyingKey};
 use p2panda_store::logs::{LogEntry, LogStore};
 use p2panda_store::topics::TopicStore;
 
-use id::event_store::EventStore;
+use base64::Engine as _;
+use id::event_store::{EventStore, TenantEventStore};
 use id_core::waiting::{AuthorKey, WaitingLimits};
 use id_store::chain::{ChainExt, Event, sign};
 use id_store::event_types::{
     Block, BlockKind, BlockList, BlockLookup, BlockLookupFailure, Ingest, StoreError,
 };
-use id_store::store_traits::{ChainLog, LogEntries, SharedEventStore, TraitStoreError};
+use id_store::store_traits::{
+    ChainLog, EventStoreBackend, LogEntries, SharedEventStore, TraitStoreError,
+};
+use id_store::turso::{PipelineTransport, TursoError};
+use rusqlite::types::Value as SqlValue;
+use serde_json::{Value as Json, json};
+
+#[derive(Clone, Debug)]
+struct SqliteEndpoint(Arc<Mutex<rusqlite::Connection>>);
+
+impl SqliteEndpoint {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(
+            rusqlite::Connection::open_in_memory().unwrap(),
+        )))
+    }
+}
+
+impl PipelineTransport for SqliteEndpoint {
+    fn pipeline(&self, body: &[u8]) -> Result<Vec<u8>, TursoError> {
+        let request: Json =
+            serde_json::from_slice(body).map_err(|err| TursoError::Protocol(err.to_string()))?;
+        let db = self.0.lock().unwrap();
+        let mut results = Vec::new();
+        for request in request["requests"].as_array().unwrap() {
+            if request["type"] == "close" {
+                if !db.is_autocommit() {
+                    db.execute_batch("ROLLBACK")
+                        .map_err(|err| TursoError::Sql {
+                            message: err.to_string(),
+                            code: None,
+                        })?;
+                }
+                results.push(json!({"type":"ok","response":{"type":"close"}}));
+                continue;
+            }
+            let statement = &request["stmt"];
+            let args: Vec<SqlValue> = statement["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|arg| match arg["type"].as_str().unwrap() {
+                    "text" => SqlValue::Text(arg["value"].as_str().unwrap().to_owned()),
+                    "blob" => SqlValue::Blob(
+                        base64::engine::general_purpose::STANDARD
+                            .decode(arg["value"].as_str().unwrap())
+                            .unwrap(),
+                    ),
+                    "integer" => SqlValue::Integer(arg["value"].as_str().unwrap().parse().unwrap()),
+                    other => unreachable!("unexpected SQLite test argument {other}"),
+                })
+                .collect();
+            let mut prepared = db
+                .prepare(statement["sql"].as_str().unwrap())
+                .map_err(sql_error)?;
+            let columns: Vec<String> = prepared
+                .column_names()
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            let mut rows = Vec::new();
+            let affected = if columns.is_empty() {
+                prepared
+                    .execute(rusqlite::params_from_iter(args))
+                    .map_err(sql_error)?
+            } else {
+                let mut query = prepared
+                    .query(rusqlite::params_from_iter(args))
+                    .map_err(sql_error)?;
+                while let Some(row) = query.next().map_err(sql_error)? {
+                    let values: Vec<Json> = (0..columns.len())
+                        .map(|index| match row.get::<_, SqlValue>(index).unwrap() {
+                            SqlValue::Blob(bytes) => json!({"type":"blob","value":base64::engine::general_purpose::STANDARD.encode(bytes)}),
+                            SqlValue::Text(text) => json!({"type":"text","value":text}),
+                            other => unreachable!("unexpected SQLite test result {other:?}"),
+                        })
+                        .collect();
+                    rows.push(values);
+                }
+                0
+            };
+            results.push(json!({"type":"ok","response":{"type":"execute","result":{
+                "cols":columns.iter().map(|name| json!({"name":name})).collect::<Vec<_>>(),
+                "rows":rows,"affected_row_count":affected,"last_insert_rowid":null
+            }}}));
+        }
+        serde_json::to_vec(&json!({"baton":"store-traits-test","results":results}))
+            .map_err(|err| TursoError::Protocol(err.to_string()))
+    }
+}
+
+fn sql_error(error: rusqlite::Error) -> TursoError {
+    TursoError::Sql {
+        message: error.to_string(),
+        code: None,
+    }
+}
+
+fn same<T: Debug + PartialEq>(
+    native: Result<T, StoreError>,
+    tenant: Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    assert_eq!(format!("{native:?}"), format!("{tenant:?}"));
+    native
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[derive(Debug)]
+struct BothBackends {
+    native: EventStore,
+    tenant: TenantEventStore<SqliteEndpoint>,
+}
+
+impl BothBackends {
+    fn open(storage: &tempfile::TempDir) -> Self {
+        let limits = WaitingLimits::default();
+        Self {
+            native: EventStore::open(storage.path(), limits, 0).unwrap(),
+            tenant: TenantEventStore::open_tenant(SqliteEndpoint::new(), limits, 0).unwrap(),
+        }
+    }
+
+    fn add_block(&self, block: &Block) {
+        same(self.native.add_block(block), self.tenant.add_block(block)).unwrap();
+    }
+}
+
+impl EventStoreBackend for BothBackends {
+    fn ingest_with_body(
+        &mut self,
+        bytes: &[u8],
+        body: Option<&[u8]>,
+        now_ms: u64,
+    ) -> Result<Ingest, StoreError> {
+        same(
+            <EventStore as EventStoreBackend>::ingest_with_body(
+                &mut self.native,
+                bytes,
+                body,
+                now_ms,
+            ),
+            <TenantEventStore<SqliteEndpoint> as EventStoreBackend>::ingest_with_body(
+                &mut self.tenant,
+                bytes,
+                body,
+                now_ms,
+            ),
+        )
+    }
+    fn ingest_batch(&mut self, batch: &[Vec<u8>], now_ms: u64) -> Result<Vec<Ingest>, StoreError> {
+        same(
+            <EventStore as EventStoreBackend>::ingest_batch(&mut self.native, batch, now_ms),
+            <TenantEventStore<SqliteEndpoint> as EventStoreBackend>::ingest_batch(
+                &mut self.tenant,
+                batch,
+                now_ms,
+            ),
+        )
+    }
+    fn ingest_events(
+        &mut self,
+        events: Vec<Event>,
+        now_ms: u64,
+    ) -> Result<Vec<Ingest>, StoreError> {
+        same(
+            <EventStore as EventStoreBackend>::ingest_events(
+                &mut self.native,
+                events.clone(),
+                now_ms,
+            ),
+            <TenantEventStore<SqliteEndpoint> as EventStoreBackend>::ingest_events(
+                &mut self.tenant,
+                events,
+                now_ms,
+            ),
+        )
+    }
+    fn ingest_events_with_bodies(
+        &mut self,
+        events: Vec<(Event, Option<Vec<u8>>)>,
+        now_ms: u64,
+    ) -> Result<Vec<Ingest>, StoreError> {
+        same(
+            <EventStore as EventStoreBackend>::ingest_events_with_bodies(
+                &mut self.native,
+                events.clone(),
+                now_ms,
+            ),
+            <TenantEventStore<SqliteEndpoint> as EventStoreBackend>::ingest_events_with_bodies(
+                &mut self.tenant,
+                events,
+                now_ms,
+            ),
+        )
+    }
+    fn stored_body(&self, id: &Hash) -> Result<Option<Vec<u8>>, StoreError> {
+        same(
+            <EventStore as EventStoreBackend>::stored_body(&self.native, id),
+            <TenantEventStore<SqliteEndpoint> as EventStoreBackend>::stored_body(&self.tenant, id),
+        )
+    }
+    fn sync_entries(&self) -> Result<Vec<(id_store::range::Key, id_store::range::Id)>, StoreError> {
+        same(
+            <EventStore as EventStoreBackend>::sync_entries(&self.native),
+            <TenantEventStore<SqliteEndpoint> as EventStoreBackend>::sync_entries(&self.tenant),
+        )
+    }
+    fn sync_bytes(&self, id: &id_store::range::Id) -> Result<Option<Vec<u8>>, StoreError> {
+        same(
+            <EventStore as EventStoreBackend>::sync_bytes(&self.native, id),
+            <TenantEventStore<SqliteEndpoint> as EventStoreBackend>::sync_bytes(&self.tenant, id),
+        )
+    }
+    fn check_invariants(&self) -> Result<(), StoreError> {
+        same(
+            EventStoreBackend::check_invariants(&self.native),
+            EventStoreBackend::check_invariants(&self.tenant),
+        )
+    }
+    fn event(&self, author: &AuthorKey, seq: SeqNum) -> Result<Option<Event>, StoreError> {
+        same(
+            <EventStore as EventStoreBackend>::event(&self.native, author, seq),
+            <TenantEventStore<SqliteEndpoint> as EventStoreBackend>::event(
+                &self.tenant,
+                author,
+                seq,
+            ),
+        )
+    }
+    fn applied_events(
+        &self,
+        author: &AuthorKey,
+        after: Option<SeqNum>,
+        until: Option<SeqNum>,
+        limit: usize,
+    ) -> Result<Vec<Event>, StoreError> {
+        same(
+            <EventStore as EventStoreBackend>::applied_events(
+                &self.native,
+                author,
+                after,
+                until,
+                limit,
+            ),
+            <TenantEventStore<SqliteEndpoint> as EventStoreBackend>::applied_events(
+                &self.tenant,
+                author,
+                after,
+                until,
+                limit,
+            ),
+        )
+    }
+    fn group_members(&self, group: &Hash) -> Result<Vec<(AuthorKey, SeqNum)>, StoreError> {
+        same(
+            <EventStore as EventStoreBackend>::group_members(&self.native, group),
+            <TenantEventStore<SqliteEndpoint> as EventStoreBackend>::group_members(
+                &self.tenant,
+                group,
+            ),
+        )
+    }
+    fn chain(
+        &self,
+        author: &AuthorKey,
+    ) -> Result<Option<id_store::event_types::Chain>, StoreError> {
+        same(
+            <EventStore as EventStoreBackend>::chain(&self.native, author),
+            <TenantEventStore<SqliteEndpoint> as EventStoreBackend>::chain(&self.tenant, author),
+        )
+    }
+    fn is_blocked_at(
+        &self,
+        kind: BlockKind,
+        value: &[u8],
+        now_ms: u64,
+    ) -> Result<bool, StoreError> {
+        same(
+            EventStoreBackend::is_blocked_at(&self.native, kind, value, now_ms),
+            EventStoreBackend::is_blocked_at(&self.tenant, kind, value, now_ms),
+        )
+    }
+    fn tag_claims(&self) -> Result<Vec<id_store::tag_claims::Claim>, StoreError> {
+        same(
+            EventStoreBackend::tag_claims(&self.native),
+            EventStoreBackend::tag_claims(&self.tenant),
+        )
+    }
+    fn event_by_id(&self, id: &Hash) -> Result<Option<Event>, StoreError> {
+        same(
+            <EventStore as EventStoreBackend>::event_by_id(&self.native, id),
+            <TenantEventStore<SqliteEndpoint> as EventStoreBackend>::event_by_id(&self.tenant, id),
+        )
+    }
+}
 
 /// One `[[package]]` entry of the lock: its name and the names it
 /// depends on. Dependency entries are `"name"`, `"name version"` or
@@ -147,16 +447,24 @@ fn manifest_package_name(manifest: &str) -> Option<String> {
     None
 }
 
-/// The shipped default build has no SQLite, with `LogSync` wired in. p2panda-sync's store
-/// dependency defaults to SQLite, so the vendored copy turns that default off
-/// (`vendor/README.md`).
+/// The shipped default build has no SQLite from the p2panda store path, with `LogSync`
+/// wired in. p2panda-sync's store dependency defaults to SQLite (via `sqlx`), so the
+/// vendored copy turns that default off (`vendor/README.md`).
+///
+/// Decision record (#20562, adjudicating #19709): the facade deliberately ships one
+/// SQLite dependency of its own — `rusqlite` (bundled) for the durable board receipt
+/// adapter in `src/boards/receipts.rs` (PR #19737), where each accepted board record
+/// and its first receipt commit in a single transaction. That shipped `rusqlite` /
+/// `libsqlite3-sys` pair is the one deliberate exception below; `sqlx` and `sqlite`
+/// remain banned in every shipped manifest and in the active graph.
 ///
 /// Cargo.lock records optional dependencies even when they are inactive, so its raw package
 /// edges cannot prove what ships. Keep checking for unexpected SQLite-family edges (allowing
 /// p2panda-store's optional `sqlx` edge), then ask Cargo for the shipped default-feature graph.
-/// The root manifest must still declare SQLite names only as dev-dependencies. This catches
-/// a shipped SQLite path, a root manifest regression, a missing p2panda-sync package, or the
-/// vendored line losing its `default-features = false`.
+/// The root manifest may declare only the board-receipt pair outside dev-dependencies;
+/// `id-store` and `id-events` may declare SQLite names only as dev-dependencies. This catches
+/// a shipped `sqlx` path, a root manifest regression beyond the receipt exception, a missing
+/// p2panda-sync package, or the vendored line losing its `default-features = false`.
 #[test]
 fn test_the_lock_has_no_sqlite_with_logsync_wired() {
     const SQLITE: [&str; 4] = ["sqlx", "sqlite", "rusqlite", "libsqlite3-sys"];
@@ -173,9 +481,16 @@ fn test_the_lock_has_no_sqlite_with_logsync_wired() {
 
     let manifest = std::fs::read_to_string(format!("{root_dir}/Cargo.toml")).unwrap();
     let root = manifest_package_name(&manifest).unwrap();
-    // This package may declare SQLite names only as dev-dependencies.
+    // The facade's one deliberate shipped SQLite exception is the board receipt
+    // adapter's `rusqlite` (bundled, #19709 / decision record #20562); its
+    // `libsqlite3-sys` backend rides with it. Every other SQLite name — above
+    // all `sqlx`, the p2panda store path — stays dev-dependencies-only here.
+    const ROOT_SHIPPED_OK: [&str; 2] = ["rusqlite", "libsqlite3-sys"];
     let shipped = manifest_dep_names(&manifest, false);
     for name in SQLITE {
+        if ROOT_SHIPPED_OK.contains(&name) {
+            continue;
+        }
         assert!(
             !shipped.iter().any(|declared| declared.as_str() == name),
             "Cargo.toml declares {name} outside dev-dependencies: SQLite is back in the \
@@ -196,6 +511,22 @@ fn test_the_lock_has_no_sqlite_with_logsync_wired() {
              the shipped build (see vendor/README.md)"
         );
     }
+    // The shared tenant-backend regression fixture lives in id-events, where
+    // SQLite is permitted only as a dev-dependency. Its lockfile edge is not a
+    // shipped dependency; cargo tree below verifies the facade's active graph.
+    let events_manifest =
+        std::fs::read_to_string(format!("{root_dir}/crates/id-events/Cargo.toml")).unwrap();
+    let events = manifest_package_name(&events_manifest).unwrap();
+    let events_shipped = manifest_dep_names(&events_manifest, false);
+    for name in SQLITE {
+        assert!(
+            !events_shipped
+                .iter()
+                .any(|declared| declared.as_str() == name),
+            "{events}/Cargo.toml declares {name} outside dev-dependencies: SQLite is back in \
+             the shipped build (see vendor/README.md)"
+        );
+    }
     // Cargo.lock includes optional dependency edges. p2panda-store declares optional `sqlx`,
     // which is inactive in the shipped default-feature graph checked below.
     for (name, deps) in &packages {
@@ -205,6 +536,7 @@ fn test_the_lock_has_no_sqlite_with_logsync_wired() {
                     SQLITE.contains(&name.as_str())
                         || name == &root
                         || name == &own
+                        || name == &events
                         || (name == "p2panda-store" && dep == "sqlx")
                         // Cargo.lock records sqlx-sqlite's optional backend edge even
                         // when it is inactive; cargo tree below checks the shipped graph.
@@ -246,8 +578,10 @@ fn test_the_lock_has_no_sqlite_with_logsync_wired() {
         .lines()
         .filter_map(|line| line.split_whitespace().next())
     {
+        // The board-receipt pair (ROOT_SHIPPED_OK above) is deliberately active
+        // in this graph; any other SQLite-family package is a regression.
         assert!(
-            !SQLITE.contains(&package),
+            !SQLITE.contains(&package) || ROOT_SHIPPED_OK.contains(&package),
             "{package} is active in the shipped default-feature graph (see vendor/README.md)"
         );
     }
@@ -298,6 +632,7 @@ fn event(
         rotation: None,
         chat: None,
         anchor: None,
+        thread: None,
     };
     sign(signer, seq, backlink, body, ext).unwrap()
 }
@@ -312,13 +647,13 @@ fn chain_of(signer: &SigningKey, count: SeqNum, group: Option<Hash>) -> Vec<Even
     events
 }
 
-fn open() -> (tempfile::TempDir, SharedEventStore<EventStore>) {
+fn open() -> (tempfile::TempDir, SharedEventStore<BothBackends>) {
     let dir = tempfile::tempdir().unwrap();
-    let store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+    let store = BothBackends::open(&dir);
     (dir, SharedEventStore::new(store))
 }
 
-fn ingest_all(store: &SharedEventStore<EventStore>, events: &[Event]) {
+fn ingest_all<S: EventStoreBackend>(store: &SharedEventStore<S>, events: &[Event]) {
     for event in events {
         let outcome = store.ingest(&event.bytes, None, 0).unwrap();
         assert_eq!(
@@ -353,8 +688,8 @@ where
     entries
 }
 
-async fn entries_of(
-    store: &SharedEventStore<EventStore>,
+async fn entries_of<S: EventStoreBackend>(
+    store: &SharedEventStore<S>,
     who: &VerifyingKey,
     after: Option<SeqNum>,
     until: Option<SeqNum>,
@@ -536,6 +871,59 @@ async fn test_log_entries_stream_each_position_once_in_order() {
     assert_eq!(entries_of(&store, &who, Some(1), Some(3)).await.len(), 2);
 }
 
+/// Counts wake-ups, so a test can see whether a poll asked to be woken.
+struct CountingWaker(std::sync::atomic::AtomicUsize);
+
+impl std::task::Wake for CountingWaker {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// `LogEntries` reads the store synchronously, so `poll_next` must never return
+/// `Pending`: a `Pending` without a registered waker would hang the sync session
+/// that drains it (#25892). Polling by hand, with no executor, shows every step
+/// is ready, across page boundaries, and that the end stays ended.
+#[test]
+fn test_log_entries_never_poll_pending() {
+    let (_dir, store) = open();
+    let alice = key(7);
+    let who = author_of(&alice);
+    let events = chain_of(&alice, 5, None);
+    ingest_all(&store, &events);
+
+    let counter = Arc::new(CountingWaker(std::sync::atomic::AtomicUsize::new(0)));
+    let waker = std::task::Waker::from(counter.clone());
+    let mut context = std::task::Context::from_waker(&waker);
+    // A page of two makes the stream fetch three pages.
+    let mut stream = std::pin::pin!(LogEntries::new(store, *who.as_bytes(), None, None, 2));
+
+    let mut streamed = Vec::new();
+    loop {
+        match stream.as_mut().poll_next(&mut context) {
+            std::task::Poll::Ready(Some(entry)) => streamed.push(entry.unwrap()),
+            std::task::Poll::Ready(None) => break,
+            std::task::Poll::Pending => panic!("LogEntries returned Pending"),
+        }
+        assert!(streamed.len() <= events.len(), "the stream did not end");
+    }
+    assert_eq!(streamed.len(), events.len());
+    for (entry, event) in streamed.iter().zip(&events) {
+        assert_is_event(entry, event);
+    }
+    for _ in 0..2 {
+        assert!(matches!(
+            stream.as_mut().poll_next(&mut context),
+            std::task::Poll::Ready(None)
+        ));
+    }
+    assert_eq!(
+        counter.0.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "a stream that is always ready has nothing to wake"
+    );
+}
+
 #[tokio::test]
 async fn test_a_log_longer_than_one_page_is_streamed_whole() {
     let (_dir, store) = open();
@@ -580,6 +968,90 @@ async fn test_a_topic_resolves_to_the_authors_applied_in_it() {
         BTreeMap::from([(who_carol, vec![ChainLog])])
     );
     assert!(store.resolve(&group(3)).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_shared_hosted_topic_fixture_matches_native_topic_store_across_a_fork() {
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/tenant-d1-topic-author.json"
+    ))
+    .unwrap();
+    let topic = group(4);
+    let other_topic = group(5);
+    assert_eq!(fixture["topic_hex"], hex(topic.as_bytes()));
+    assert_eq!(fixture["other_topic_hex"], hex(other_topic.as_bytes()));
+
+    let event_bytes = |name: &str| -> Vec<u8> {
+        fixture["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["name"] == name)
+            .unwrap_or_else(|| panic!("shared fixture is missing {name}"))["bytes_hex"]
+            .as_str()
+            .unwrap()
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect()
+    };
+    let resolve_fixture_authors = |field: &str| -> BTreeMap<VerifyingKey, Vec<ChainLog>> {
+        fixture["expected"][field]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|author| {
+                let bytes: Vec<u8> = author
+                    .as_str()
+                    .unwrap()
+                    .as_bytes()
+                    .chunks_exact(2)
+                    .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+                    .collect();
+                let bytes: [u8; 32] = bytes.try_into().unwrap();
+                (VerifyingKey::from_bytes(&bytes).unwrap(), vec![ChainLog])
+            })
+            .collect()
+    };
+
+    let (_dir, store) = open();
+    for name in [
+        "alice0",
+        "alice_topic1",
+        "alice_topic2",
+        "bob_topic0",
+        "carol_other0",
+    ] {
+        assert!(matches!(
+            store.ingest(&event_bytes(name), None, 0).unwrap(),
+            Ingest::Accepted { .. }
+        ));
+    }
+    assert_eq!(
+        store.resolve(&topic).await.unwrap(),
+        resolve_fixture_authors("topic_before_fork")
+    );
+    assert_eq!(
+        store.resolve(&other_topic).await.unwrap(),
+        resolve_fixture_authors("other_topic_before_fork")
+    );
+
+    let alice = key(41);
+    assert_eq!(
+        store.ingest(&event_bytes("alice_rival1"), None, 0).unwrap(),
+        Ingest::Fork {
+            author: *author_of(&alice).as_bytes(),
+            seq: 1,
+        }
+    );
+    assert_eq!(
+        store.resolve(&topic).await.unwrap(),
+        resolve_fixture_authors("topic_after_fork")
+    );
+    assert_eq!(
+        store.resolve(&other_topic).await.unwrap(),
+        resolve_fixture_authors("other_topic_after_fork")
+    );
 }
 
 #[tokio::test]
@@ -644,6 +1116,8 @@ async fn test_after_a_fork_only_the_applied_prefix_is_visible() {
 }
 
 #[tokio::test]
+// Oracle: the shared tenant D1 contract fixture lists every unsupported operation and its exact
+// native error variant and reason.
 async fn test_the_methods_outside_the_sync_path_refuse_with_a_reason() {
     let (_dir, store) = open();
     let who = author_of(&key(12));
@@ -654,26 +1128,67 @@ async fn test_the_methods_outside_the_sync_path_refuse_with_a_reason() {
         store.get_latest_entry_tx(&who, &ChainLog).await.unwrap(),
         None
     );
-    assert!(matches!(
-        store.prune_entries_tx(&who, &ChainLog, &0).await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
-    assert!(matches!(
-        store.associate_tx(&topic, &who, &ChainLog).await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
-    assert!(matches!(
-        store.remove_tx(&topic, &who, &ChainLog).await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
-    assert!(matches!(
-        store.resolve_topics(&who, &ChainLog).await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
-    assert!(matches!(
-        store.topics().await,
-        Err(TraitStoreError::Unsupported(_))
-    ));
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/tenant-d1-topic-author.json"
+    ))
+    .unwrap();
+    let contract = &fixture["unsupported_trait_contract"];
+    assert_eq!(
+        contract["schema"].as_str().unwrap(),
+        "tenant-d1-store-traits-unsupported/v1"
+    );
+    let operations = contract["operations"].as_array().unwrap();
+    assert_eq!(
+        operations.len(),
+        5,
+        "matrix covers every unsupported trait method"
+    );
+
+    for operation in operations {
+        assert_eq!(
+            operation["native_result"].as_str().unwrap(),
+            "TraitStoreError::Unsupported"
+        );
+        assert_eq!(
+            operation["hosted_code"].as_str().unwrap(),
+            "STORE_OPERATION_UNSUPPORTED"
+        );
+        let method = operation["operation"].as_str().unwrap();
+        let expected_reason = operation["reason"].as_str().unwrap();
+        let result = match method {
+            "prune_entries_tx" => Some(
+                store
+                    .prune_entries_tx(&who, &ChainLog, &0)
+                    .await
+                    .map(|_| ()),
+            ),
+            "associate_tx" => Some(
+                store
+                    .associate_tx(&topic, &who, &ChainLog)
+                    .await
+                    .map(|_| ()),
+            ),
+            "remove_tx" => Some(store.remove_tx(&topic, &who, &ChainLog).await.map(|_| ())),
+            "resolve_topics" => Some(store.resolve_topics(&who, &ChainLog).await.map(|_| ())),
+            "topics" => Some(store.topics().await.map(|_| ())),
+            _ => None,
+        };
+        assert!(
+            result.is_some(),
+            "unsupported-operation matrix has unknown native method {method}"
+        );
+        let result = result.expect("known native method checked above");
+        let error = result.expect_err("unsupported trait operation must refuse");
+        assert!(
+            matches!(&error, TraitStoreError::Unsupported(_)),
+            "{method} returns the typed unsupported variant"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("not implemented: {expected_reason}"),
+            "{method} preserves its reason from the shared contract"
+        );
+    }
 }
 
 #[tokio::test]
@@ -722,16 +1237,14 @@ async fn test_a_poisoned_lock_is_reported_not_unwrapped() {
 #[allow(clippy::panic)]
 fn test_shared_store_block_lookup_distinguishes_blocked_unblocked_and_unavailable() {
     let dir = tempfile::tempdir().unwrap();
-    let backend = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
-    backend
-        .add_block(&Block {
-            kind: BlockKind::PeerKey,
-            value: vec![7u8; 32],
-            added_at_ms: 1_000,
-            reason: "test block".to_owned(),
-            expires_at_ms: None,
-        })
-        .unwrap();
+    let backend = BothBackends::open(&dir);
+    backend.add_block(&Block {
+        kind: BlockKind::PeerKey,
+        value: vec![7u8; 32],
+        added_at_ms: 1_000,
+        reason: "test block".to_owned(),
+        expires_at_ms: None,
+    });
     let store = SharedEventStore::new(backend);
     let list: &dyn BlockList = &store;
     assert_eq!(

@@ -20,17 +20,21 @@ counts. The "fleet gh: no cache daemon answered … resolving in-process"
 stderr notice means every daemon probe failed — treat it as a bug to fix,
 not background noise.
 
+Each UP line also ends with the daemon's mint health (#26144):
+`mint=ok`, `mint=failing`, `mint=untested` (nothing minted yet), or
+`mint=dead` (three or more mints failed in a row and none succeeded in the
+last five minutes). A dead mint path means the daemon answers status but can
+never mint, typically because it was spawned under a rotated-out egress-proxy
+credential. `init-ensure.sh` treats `mint=dead` as down and respawns the daemon
+on the current session's env.
+
 ## The rule
 
 **A local cache daemon runs at all times on any host that runs
 `fleet gh`.** The verb is `fleet gh cache-serve` (default bind
 127.0.0.1:4802; `--bind` / `FLEET_GH_CACHE_BIND` to change). The cache is
 memory-only: a restart is a cold cache, never a stale one, so keeping it
-alive is cheap and safe. On Muse sandboxes, `~/tools/init-ensure.sh`
-keeps it running in the same ensure pattern as the session proxy and the
-sandbox-local secrets broker (pgrep/port gate, `setsid nohup` spawn,
-best-effort) — if `fleet gh` is slow on a sandbox, run `init-ensure.sh`
-and check `fleet gh cache-status` before anything else. Note the secrets
+alive is cheap and safe. On Muse sandboxes, `~/tools/init-ensure.sh` keeps it running (leg added 2026-11-24, code#14099 — before that the leg did not exist and this paragraph described a fiction) in the same ensure pattern as the session proxy and the sandbox-local secrets broker (pgrep/port gate, flock, `setsid nohup` spawn from the test-exec'd fleet binary, best-effort; log `~/logs/gh-cache-daemon.log`) — if `fleet gh` is slow on a sandbox, run `init-ensure.sh` and check `fleet gh cache-status` before anything else. On the laptop the daemon is a supervised systemd user unit, `fleet-gh-cache.service` (`~/.config/systemd/user/`, `Restart=on-failure`), not a session child. Note the secrets
 broker must also be alive: the daemon mints through the same secrets
 chain, and a dead broker makes even the daemon's first resolutions slow.
 

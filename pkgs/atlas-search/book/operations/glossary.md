@@ -34,7 +34,7 @@ A vector side store holding chunks beyond the main corpus file: in the local bac
 
 ### Durable Object cache
 
-The Worker's live cache: one Cloudflare **Durable Object** (the `QueryCache` class) per distinct cache key, each holding exactly one SQLite row — the normalized query, its embedding, the verbatim result, and bookkeeping (timestamps, embed/search milliseconds, hit count). The whole check-and-fill runs inside the object, so concurrent misses for one key serialize and the laptop fan-out executes once. Entries move absent → embedded → complete, with the embedding persisted before the search runs. The cache **retains entries indefinitely** — no TTL, no eviction in v1 (#6805); the only deletion is an explicit per-key purge. This is not the service temp store, which is in memory and lives 10 minutes.
+The Worker's live cache: one Cloudflare **Durable Object** (the `QueryCache` class) per distinct cache key, each holding exactly one SQLite row — the normalized query, its embedding, the verbatim result, and bookkeeping (timestamps, embed/search milliseconds, hit count). The whole check-and-fill runs inside the object, so concurrent misses for one key serialize and the laptop fan-out executes once. Entries move absent → embedded → complete, with the embedding persisted before the search runs. The cache **retains entries indefinitely** on the unthreaded path — no TTL, no eviction in v1 (#6805); the only deletion is an explicit per-key purge. Entries filled under a threaded cache authorization (tenant plus policy epoch, #10166) are bounded instead: they serve only while the object's control record admits them, are stored only when admitted and at most 256 KiB, and are deleted by an idle alarm after 7 days. This is not the service temp store, which is in memory and lives 10 minutes.
 
 ### executeSearch
 
@@ -94,7 +94,7 @@ One unit of work's staging database, registered in the staging registry: a queue
 
 ### sweep
 
-Two related uses, kept apart by context. The **source sweep** is the periodic ingest pass over candidate sources — candidate filtering, guardrails, headroom checks, locking, and run reporting — whose machinery is the `atlas-sweep` binary; the standing *recurring runner* for it (#7969) is unbuilt, which is why ingest today is still manual. The **note promotion sweep** (`tools/note_promotion_sweep.py`) is a different, smaller tool: it moves agent notes to their new homes on next touch, leaving pointer stubs behind. When an Atlas chapter says "the sweep" about ingest, it means the first.
+Two related uses, kept apart by context. The **source sweep** is the periodic ingest pass over candidate sources — candidate filtering, guardrails, headroom checks, locking, and run reporting — whose machinery is the `atlas-sweep` binary; the standing _recurring runner_ for it (#7969) is unbuilt, which is why ingest today is still manual. The **note promotion sweep** (`tools/note_promotion_sweep.py`) is a different, smaller tool: it moves agent notes to their new homes on next touch, leaving pointer stubs behind. When an Atlas chapter says "the sweep" about ingest, it means the first.
 
 ### tombstone
 

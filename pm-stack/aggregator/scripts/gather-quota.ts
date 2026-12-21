@@ -4,30 +4,23 @@
 // timer, units in pm-stack/systemd/, installed by install.sh) beside
 // the aggregator and the snapshot store.
 //
-// THE SINGLE SOURCE (Drew's order, 2026-11-05, #6125): every quota
-// reading in this tick comes from ONE producer — the opencode fork's
-// quota subcommand, `opencode quota --json`, whose per-provider quota
-// functions live in the providers that own the credentials
-// (developing-today-forks/opencode#1718). The gatherer invokes the
-// subcommand; it never fetches a provider itself. What the tick does
-// around that single read:
+// THE SINGLE SOURCE (Drew's order, 2026-11-05, #6125): quota readings
+// come from OpenCode-owned provider code. The configured listing and
+// ordinary asks use `opencode quota --json`; OpenDesign prefers the
+// server's provider-only quota endpoint when the deployed server and
+// its credential support it. The CLI result remains the compatibility
+// fallback during rollout. The gatherer never fetches a provider API
+// itself. What the tick does around those OpenCode reads:
 //
 //   1. The OpenDesign session keeper (src/opendesign-renewal.ts,
-//      Drew's 2026-11-05 provider browser-auth auto-renewal rule):
-//      OpenDesign's quota function rides on a Better Auth session in
-//      a managed credential store (the one credential in the system
-//      that is a browser session rather than a token). Before the
-//      subcommand runs each tick, the keeper reads the stored
-//      session (authenticated reads slide its expiry), records the
-//      horizon in opendesign-renewal.json beside quota-current.json,
-//      re-captures the cookie from the standing laptop Helium over
-//      CDP when the stored session fails or its horizon runs low
-//      (validating the candidate before it is stored), and raises an
-//      alert in that state file while days remain when renewal
-//      cannot complete. The keeper maintains a CREDENTIAL; it is not
-//      a quota source. Fail-soft: a keeper error never fails the tick.
-//      (Its credential-store accessors live in the OpenChamber lib
-//      the store was born in — store plumbing, not a reading path.)
+//      Drew's 2026-11-05 provider browser-auth auto-renewal rule) runs
+//      only when the provider-only OpenCode server answer is unavailable,
+//      to maintain the legacy credential needed by the CLI rollout
+//      fallback. It renews the managed Better Auth session, records its
+//      horizon in opendesign-renewal.json, and alerts while days remain
+//      if renewal cannot complete. It is never a quota source; a keeper
+//      error never fails the tick. Once the server answers, the
+//      OpenChamber managed-store keeper is skipped entirely.
 //   1b. The Meta session keeper (src/meta-renewal.ts, same rule,
 //      Drew's Meta answer meta-auth-keeper-6120): the provider owns
 //      the credential — the keeper captures the dev.meta.ai session
@@ -47,7 +40,10 @@
 //      pools are live are always fetched when named, the same
 //      discipline the gatherer's out-of-band asks kept before the
 //      rewire. An explicit-ask result replaces a listing result for
-//      the same provider + credential. The subcommand exits non-zero
+//      the same provider + credential. When available, the OpenDesign
+//      provider-only server answer replaces its CLI result; unavailable
+//      auth, route or credential leaves the CLI result as fallback. The
+//      subcommand exits non-zero
 //      when a requested provider produced no successful result; that
 //      is a per-provider failure, not a tick failure — stdout still
 //      carries the results, and only an unparseable/empty stdout
@@ -112,6 +108,15 @@
 //     stands). Fail-soft on the same terms: a detector failure
 //     never fails the tick, and a lost/corrupt state file simply
 //     re-baselines (no alert storm).
+//   - quota-forecast-alert-state.json beside quota-current.json —
+//     the C4.5 forecast push alerts (#13261, design §1/§8): the
+//     tick reads the C4 prediction log (quota-predictions.jsonl),
+//     evaluates the newest record per subject via
+//     src/quota-forecast-alerts.ts, and posts each NEW alertable
+//     prediction to the alerts ledger (AlertsStore.postIncident,
+//     source "quota-prediction", key = the record id). The state
+//     holds the fired record ids so repeat ticks do not re-alert.
+//     Fail-soft like the anomaly detectors.
 //
 // Fail-soft contract: if the subcommand cannot be run or its output
 // cannot be parsed, the tick writes a heartbeat carrying the error
@@ -150,7 +155,6 @@
 //      turso.fleet-platform-rw-token).
 import { execFile } from "node:child_process";
 import { access, appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { QuotaCurrentEntry, QuotaCurrentFile, QuotaGatherHeartbeat, SnapshotRecord } from "../src/model.ts";
@@ -177,13 +181,30 @@ import {
 } from "../src/quota-gather-map.ts";
 import { SnapshotStore, isSnapshotRecord, snapshotKey } from "../src/snapshots.ts";
 import { safeProviderReason } from "../src/credential-lifecycle.ts";
+import { fleetPlatformUrl } from "../src/decision-events-sync.ts";
 import { renewOpenDesignSession, type OpenDesignCredentialLike } from "../src/opendesign-renewal.ts";
+import { fetchOpenCodeProviderQuota, shouldRunOpenDesignRenewal } from "../src/opencode-provider-quota.ts";
 import { ensureLibDependencies } from "../src/lib-deps.ts";
 import { loadOpenChamberLib, resolveLibDir as resolveOpenChamberLib } from "../src/openchamber-lib.ts";
 import { readProviderAuthAlerts } from "../src/provider-auth-alerts.ts";
 import { projectPoolState } from "../src/pool-state.ts";
 import { buildForecastLedgerRows, buildQuotaForecast, type QuotaForecastFile } from "../src/quota-forecast.ts";
 import { buildDowntimeLedgerRows, deriveDowntimeWindowRecords } from "../src/quota-downtime.ts";
+import {
+  buildResetDurationLedgerRows,
+  deriveResetDurationRecords,
+  resetDurationSubjectKey,
+  resetObservationsFor,
+} from "../src/quota-reset-duration.ts";
+import {
+  buildPoolExhaustionLedgerRows,
+  derivePoolExhaustionRecords,
+  poolExhaustionSubjectKey,
+  type PoolExhaustionCalibration,
+} from "../src/quota-pool-exhaustion.ts";
+import { arrivalSubjectKey, buildArrivalLedgerRows, deriveArrivalRecords } from "../src/quota-arrival.ts";
+import type { AnomalyFinding } from "../src/quota-anomaly.ts";
+import { buildDayTypeShadowRecords, dayTypeShadowSubjectKey } from "../src/quota-daytype-adjustment.ts";
 import { buildShadowPlacement } from "../src/quota-shadow-placement.ts";
 import {
   anomalyIncidentInput,
@@ -192,12 +213,21 @@ import {
   runAnomalyTick,
   type AnomalyStateFile,
 } from "../src/quota-anomaly.ts";
+import {
+  emptyForecastAlertState,
+  evaluateForecastAlerts,
+  forecastAlertIncidentInput,
+  isForecastAlertState,
+  parseForecastAlertLog,
+} from "../src/quota-forecast-alerts.ts";
+import { sectionPoolIdsFromConfig } from "../src/aa.ts";
 import { renewMetaSession } from "../src/meta-renewal.ts";
 import { classEnabled, getAlertsStore } from "../src/alerts.ts";
 import { sendPush, type PushTarget } from "../src/push.ts";
+import { requireHome } from "../src/home.ts";
 
 const PKG = join(dirname(fileURLToPath(import.meta.url)), "..");
-const HOME = homedir();
+const HOME = requireHome("the gather-quota paths");
 const HIDDEN = join(HOME, "workspace/goals/keep-the-four-repos-healthy/hidden_files");
 
 /** Candidate checkouts for the OpenDesign keeper's managed credential
@@ -237,11 +267,22 @@ const shadowPlacementPath =
   process.env.QUOTA_SHADOW_PLACEMENT_PATH ?? join(dirname(currentPath), "quota-shadow-placement.json");
 const shadowPlacementHistoryPath =
   process.env.QUOTA_SHADOW_PLACEMENT_HISTORY_PATH ?? join(dirname(currentPath), "quota-shadow-placement-history.jsonl");
+// #13259: the C4.3 day-type shadow records (design §5 earn-in),
+// beside quota-current.json like the other shadow products —
+// append-only JSONL, deliberately NOT the C4 prediction log:
+// shadow records are not the published forecast.
+const daytypeShadowPath =
+  process.env.QUOTA_DAYTYPE_SHADOW_PATH ?? join(dirname(currentPath), "quota-daytype-shadow.jsonl");
 // #12699: the Stage-3 anomaly detectors' state + history, beside
 // quota-current.json in the quota-watchdog shape (design D6).
 const anomalyStatePath = process.env.QUOTA_ANOMALY_STATE_PATH ?? join(dirname(currentPath), "quota-anomaly-state.json");
 const anomalyHistoryPath =
   process.env.QUOTA_ANOMALY_HISTORY_PATH ?? join(dirname(currentPath), "quota-anomaly-history.jsonl");
+// #13261 (C4.5): the forecast-alert tick state, beside the anomaly
+// state — the fired prediction record ids that suppress repeat
+// ticks (record-keyed dedupe, design §8).
+const forecastAlertStatePath =
+  process.env.QUOTA_FORECAST_ALERT_STATE_PATH ?? join(dirname(currentPath), "quota-forecast-alert-state.json");
 /** Strict millisecond parse for boot-time env (#2835 env-number contract):
  * digits only, 1..2^31-1, else fail naming the variable and the value
  * instead of coercing NaN/negative/huge values into a fetch deadline. */
@@ -697,6 +738,31 @@ function parseSubcommandResults(stdout: string, label: string): QuotaProviderRes
 }
 
 /**
+ * Prefer the provider-only OpenCode server surface for OpenDesign when
+ * the deployed server has it and holds the session-cookie credential.
+ * Missing auth, an older server, or an unbound credential returns null
+ * so the existing quota subcommand remains the rollout fallback.
+ */
+async function fetchServerOpenDesignQuota(): Promise<QuotaProviderResult | null> {
+  const authPath = process.env.OPENCODE_AUTH_FILE ?? join(HOME, ".local/state/opencode/service-prod.json");
+  let auth: { username?: unknown; password?: unknown };
+  try {
+    auth = JSON.parse(await readFile(authPath, "utf8")) as { username?: unknown; password?: unknown };
+  } catch {
+    return null;
+  }
+  if (typeof auth.password !== "string" || auth.password.length === 0) return null;
+  return fetchOpenCodeProviderQuota({
+    baseUrl: process.env.OPENCODE_URL ?? "http://127.0.0.1:13420",
+    auth: {
+      username: typeof auth.username === "string" && auth.username.length > 0 ? auth.username : "opencode",
+      password: auth.password,
+    },
+    providerId: "opendesign",
+  });
+}
+
+/**
  * THE tick's only quota read: the subcommand's configured listing,
  * plus the explicit ask for the route-disabled live pools
  * (EXPLICIT_ASK_PROVIDERS). Explicit results replace listing results
@@ -704,7 +770,10 @@ function parseSubcommandResults(stdout: string, label: string): QuotaProviderRes
  * run per provider id, mapped through the unchanged quota-gather-map
  * contract.
  */
-async function collectRuns(tickAt: string): Promise<ProviderRun[]> {
+async function collectRuns(
+  tickAt: string,
+  serverOpenDesign: { result: QuotaProviderResult | null; ms: number },
+): Promise<ProviderRun[]> {
   const listingT0 = Date.now();
   const listingStdout = await execSubcommand(subcommandArgv([]));
   const listing = parseSubcommandResults(listingStdout, "listing");
@@ -751,6 +820,14 @@ async function collectRuns(tickAt: string): Promise<ProviderRun[]> {
     // Both ok: the listing group stands — it is the canonical,
     // credential-keyed enumeration; the ask exists to rescue a
     // missing or errored listing group, not to override a good one.
+  }
+  // Once present, OpenCode's provider-only result outranks both CLI
+  // reads: the server uses its bound session-cookie credential itself.
+  // A missing route/auth/credential returns null above and leaves the
+  // established subcommand result as the compatibility fallback.
+  if (serverOpenDesign.result) {
+    byProvider.set("opendesign", { results: [serverOpenDesign.result], ms: serverOpenDesign.ms });
+    console.log("quota-gatherer: opendesign quota answered by OpenCode provider API");
   }
 
   const runs: ProviderRun[] = [];
@@ -840,7 +917,7 @@ async function collectRuns(tickAt: string): Promise<ProviderRun[]> {
 }
 
 const TURSO_TOKEN_NAME = "turso.fleet-platform-rw-token";
-const TURSO_URL = "https://fleet-platform-dezren39.aws-us-east-1.turso.io";
+const TURSO_URL = fleetPlatformUrl();
 
 function sqlString(v: string): string {
   return `'${v.replace(/'/g, "''")}'`;
@@ -1057,22 +1134,99 @@ async function runAnomalyDetectors(args: {
   }
 }
 
+/**
+ * The C4.5 forecast push alerts (#13261, component of #9572; C4
+ * design §1/§8), run beside the tick after the forecast + downtime
+ * publish. All selectivity/dedupe logic is
+ * src/quota-forecast-alerts.ts (pure); this wrapper does the
+ * prediction-log read, the workhorse join, the state-file IO and
+ * the alerts-ledger posts. Fail-soft throughout like
+ * runAnomalyDetectors: any failure is logged and the tick still
+ * succeeds; a missing or corrupt state file re-baselines from
+ * empty (the live predictions re-fire once — bounded to the
+ * newest per subject by the log reader, never the whole log).
+ * No alerts store (Turso unavailable) = the state still advances
+ * and the skip is logged, the meta-keeper posture.
+ */
+async function runForecastAlerts(args: { entries: QuotaCurrentEntry[]; tickAt: string }): Promise<void> {
+  try {
+    let state = emptyForecastAlertState();
+    try {
+      const raw: unknown = JSON.parse(await readFile(forecastAlertStatePath, "utf8"));
+      if (isForecastAlertState(raw)) state = raw;
+      else console.log("quota-gatherer: forecast-alert state file unreadable as a v1 state — re-baselining");
+    } catch {
+      // No state file yet (or unreadable): re-baseline from empty.
+    }
+    // The C4 prediction log holds every tick's appended records;
+    // the reader takes the newest per (kind, subject), so a fresh
+    // or re-baselined state fires the live predictions, never the
+    // log's superseded history.
+    const logText = await readFile(predictionsPath, "utf8").catch(() => "");
+    const records = parseForecastAlertLog(logText);
+    // The workhorse pool set joins the deployed OpenCode config's
+    // workhorse route section to this tick's pool ids (aa.ts
+    // sectionPoolIdsFromConfig) — the alert module names no roster
+    // of its own. An unreadable config yields no membership: pool
+    // walls stay silent while downtime windows still fire.
+    const poolIds = [...new Set(args.entries.flatMap((e) => [e.providerId, e.serviceId]))];
+    const configText = await readFile(
+      process.env.OPENCODE_CONFIG_PATH ?? join(HOME, ".local/state/opencode/opencode-runtime.jsonc"),
+      "utf8",
+    ).catch(() => "");
+    const workhorsePools = new Set(sectionPoolIdsFromConfig(configText, poolIds).workhorse ?? []);
+    const result = evaluateForecastAlerts({ records, state, workhorsePools, now: new Date(args.tickAt) });
+    if (result.findings.length) {
+      const store = await getAlertsStore();
+      if (!store) {
+        console.log(
+          `quota-gatherer: forecast alerts: ${result.findings.length} finding(s); no alerts store — no ledger post`,
+        );
+      } else {
+        for (const f of result.findings) {
+          try {
+            await store.postIncident(forecastAlertIncidentInput(f), { ...f.detail });
+          } catch (err) {
+            console.log(
+              `quota-gatherer: forecast alerts: ledger post failed-soft for ${f.key}: ${safeProviderReason(err instanceof Error ? err.message : String(err))}`,
+            );
+          }
+        }
+      }
+    }
+    await writeAtomic(forecastAlertStatePath, JSON.stringify(result.state, null, 2) + "\n");
+    const unevaluable = result.evaluations.filter((e) => e.state === "unevaluable").length;
+    console.log(
+      `quota-gatherer: forecast alerts: ${result.findings.length} new finding(s), ${result.evaluations.length} evaluations (${unevaluable} unevaluable)`,
+    );
+  } catch (err) {
+    console.error(
+      `quota-gatherer: forecast alerts failed-soft: ${safeProviderReason(err instanceof Error ? err.message : String(err))}`,
+    );
+  }
+}
+
 export async function main(): Promise<number> {
   const started = Date.now();
   const tickAt = new Date(started).toISOString();
 
-  // The OpenDesign keeper runs first: a session renewed this tick is
-  // the one the subcommand's OpenDesign read uses.
-  await runOpenDesignRenewal(tickAt);
+  // The provider-only server answer is authoritative when available.
+  // Only when it is unavailable do we maintain the legacy managed
+  // credential that the CLI compatibility fallback still needs.
+  const serverT0 = Date.now();
+  const serverOpenDesign = await fetchServerOpenDesignQuota().catch(() => null);
+  const serverOpenDesignRead = { result: serverOpenDesign, ms: Date.now() - serverT0 };
+  if (shouldRunOpenDesignRenewal(serverOpenDesign)) await runOpenDesignRenewal(tickAt);
+  else console.log("quota-gatherer: opendesign managed-store keeper skipped — OpenCode server answered");
   await runMetaRenewal(tickAt);
 
   // The single source: every reading this tick comes from the
-  // opencode quota subcommand. A failure to run it, or output that
-  // cannot be parsed, fails the tick loudly and the previous
-  // quota-current.json stands.
+  // opencode quota subcommand or the provider-only OpenCode answer. A
+  // failure to run the subcommand, or output that cannot be parsed,
+  // fails the tick loudly and the previous quota-current.json stands.
   let runs: ProviderRun[];
   try {
-    runs = await collectRuns(tickAt);
+    runs = await collectRuns(tickAt, serverOpenDesignRead);
   } catch (err) {
     return failTick(
       tickAt,
@@ -1213,17 +1367,6 @@ export async function main(): Promise<number> {
     providers: entries,
     providerAuth,
   };
-  await writeAtomic(currentPath, JSON.stringify(file, null, 2) + "\n");
-  await writeHeartbeat(heartbeat);
-
-  // #1338: project this tick's readings into the babysitter's
-  // pool-state.json (src/pool-state.ts). Fail-soft, after the file:
-  // quota-current.json is already written, and a missing feed reads
-  // as "unread" on the claimant side, never as a false all-clear.
-  await writeAtomic(poolStatePath, JSON.stringify(projectPoolState(file), null, 2) + "\n").catch((err) =>
-    console.error(`quota-gatherer: pool-state write failed (${err}); babysitter pool state stays unread this tick`),
-  );
-
   // Snapshot records: append only what moved, to the aggregator's
   // store directly (or the writers' outbox when explicitly routed).
   const lastAppended = await readState();
@@ -1237,24 +1380,62 @@ export async function main(): Promise<number> {
     seen.add(k);
     return true;
   });
-  if (fresh.length) {
-    if (outboxPath) {
-      await mkdir(dirname(outboxPath), { recursive: true });
-      await appendFile(outboxPath, fresh.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
-    } else {
-      await new SnapshotStore(snapshotsDir).append(fresh);
+  try {
+    if (fresh.length) {
+      if (outboxPath) {
+        await mkdir(dirname(outboxPath), { recursive: true });
+        await appendFile(outboxPath, fresh.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+      } else {
+        await new SnapshotStore(snapshotsDir).append(fresh);
+      }
+      for (const [k, v] of appended) lastAppended.set(k, v);
+      await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
+        console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
+      );
     }
-    for (const [k, v] of appended) lastAppended.set(k, v);
-    await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
-      console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
+
+    if (!fresh.length && claudeMemoryDirty) {
+      await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
+        console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
+      );
+    }
+  } catch (err) {
+    // Snapshot history is part of a successful tick's observable
+    // result, not a fail-soft side sink. Publish the freshly collected
+    // quota rows with a failed heartbeat and stop before downstream
+    // projections can report this tick as successful.
+    const detail = safeProviderReason(err instanceof Error ? err.message : String(err));
+    const failedHeartbeat: QuotaGatherHeartbeat = {
+      ...heartbeat,
+      ok: false,
+      durationMs: Date.now() - started,
+      error: `snapshot persistence failed: ${detail}`,
+    };
+    file.heartbeat = failedHeartbeat;
+    await writeAtomic(currentPath, JSON.stringify(file, null, 2) + "\n").catch((writeErr) =>
+      console.error(
+        `quota-gatherer: failed to publish quota-current failure heartbeat: ${safeProviderReason(writeErr instanceof Error ? writeErr.message : String(writeErr))}`,
+      ),
     );
+    await writeHeartbeat(failedHeartbeat).catch((writeErr) =>
+      console.error(
+        `quota-gatherer: failed to publish standalone failure heartbeat: ${safeProviderReason(writeErr instanceof Error ? writeErr.message : String(writeErr))}`,
+      ),
+    );
+    console.error(`quota-gatherer: ${failedHeartbeat.error}`);
+    return 1;
   }
 
-  if (!fresh.length && claudeMemoryDirty) {
-    await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
-      console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
-    );
-  }
+  await writeAtomic(currentPath, JSON.stringify(file, null, 2) + "\n");
+  await writeHeartbeat(heartbeat);
+
+  // #1338: project this tick's readings into the babysitter's
+  // pool-state.json (src/pool-state.ts). Fail-soft, after the current
+  // and heartbeat files are written; a missing feed reads as "unread"
+  // on the claimant side, never as a false all-clear.
+  await writeAtomic(poolStatePath, JSON.stringify(projectPoolState(file), null, 2) + "\n").catch((err) =>
+    console.error(`quota-gatherer: pool-state write failed (${err}); babysitter pool state stays unread this tick`),
+  );
 
   // Turso: the same readings land in agent_quota_records on the
   // same tick (Drew's regular-basis rule). Fail-soft, after the file.
@@ -1270,9 +1451,11 @@ export async function main(): Promise<number> {
   // previous forecast stands and ages, exactly as a failed tick
   // leaves the previous quota-current.json standing.
   let forecast: QuotaForecastFile | null = null;
+  let history: SnapshotRecord[] = [];
   try {
     const stored = await new SnapshotStore(snapshotsDir).readAll().catch((): SnapshotRecord[] => []);
-    forecast = buildQuotaForecast(file, [...stored, ...fresh], new Date(tickAt));
+    history = [...stored, ...fresh];
+    forecast = buildQuotaForecast(file, history, new Date(tickAt));
     await writeAtomic(forecastPath, JSON.stringify(forecast, null, 2) + "\n");
     const forecastRows = buildForecastLedgerRows(forecast, tickAt);
     await writeTursoForecastRecords(forecastRows, tickAt);
@@ -1329,6 +1512,117 @@ export async function main(): Promise<number> {
     }
   }
 
+  // C4.2 (#13258, C4 design §1/§7): the reset-duration prediction
+  // records — derived by src/quota-reset-duration.ts for each walled
+  // or near-wall pool window from the forecast product and the
+  // snapshot history's resetsAt cadence, appended to the same C4
+  // prediction log and mirrored into the Turso ledger under source
+  // "quota-prediction". Advisory only; fail-soft like the downtime
+  // block. Honesty states (no_basis, insufficient_history) publish
+  // as records, never as invented ranges.
+  if (forecast) {
+    try {
+      const previous = new Map<string, string>();
+      const existing = await readFile(predictionsPath, "utf8").catch(() => "");
+      for (const line of existing.split("\n").slice(-500)) {
+        if (!line.trim()) continue;
+        try {
+          const parsed = JSON.parse(line) as {
+            kind?: string;
+            id?: string;
+            subject?: { pool?: string; window?: string };
+          };
+          if (parsed.kind === "reset_duration" && parsed.id && parsed.subject?.pool && parsed.subject.window) {
+            previous.set(resetDurationSubjectKey(parsed.subject.pool, parsed.subject.window), parsed.id);
+          }
+        } catch {
+          // A torn last line is not fatal.
+        }
+      }
+      const records = deriveResetDurationRecords(forecast, resetObservationsFor(forecast, history), previous);
+      if (records.length) {
+        await mkdir(dirname(predictionsPath), { recursive: true });
+        await appendFile(predictionsPath, records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+        await writeTursoForecastRecords(buildResetDurationLedgerRows(records, tickAt), tickAt);
+      }
+      console.log(
+        `quota-gatherer: reset-duration predictions ${records.map((r) => r.state).join(",") || "none"} -> ${predictionsPath}`,
+      );
+    } catch (err) {
+      console.error(
+        `quota-gatherer: reset-duration failed-soft: ${safeProviderReason(err instanceof Error ? err.message : String(err))}`,
+      );
+    }
+  }
+
+  // C4.5 (#13261, component of #9572; C4 design §1/§2): the
+  // pool_exhaustion prediction records — derived by
+  // src/quota-pool-exhaustion.ts for each walled or near-wall
+  // (projected to wall before its reset) pool window, ranged by
+  // the S2 accuracy calibration in
+  // quota-exhaustion-calibration.json beside the forecast
+  // product (missing/torn file = empty calibration, so every
+  // subject honestly publishes insufficient_history until the S2
+  // live-scoring feed populates it). Appended to the same C4
+  // prediction log and mirrored into the Turso ledger under
+  // source "quota-prediction". Advisory only; fail-soft like the
+  // downtime block. The forecast push alerts below already read
+  // this log, so a predicted workhorse full-wall posts once and
+  // repeat ticks suppress via the alert-state dedupe.
+  if (forecast) {
+    try {
+      const previous = new Map<string, string>();
+      const existing = await readFile(predictionsPath, "utf8").catch(() => "");
+      for (const line of existing.split("\n").slice(-500)) {
+        if (!line.trim()) continue;
+        try {
+          const parsed = JSON.parse(line) as {
+            kind?: string;
+            id?: string;
+            subject?: { pool?: string; window?: string };
+          };
+          if (parsed.kind === "pool_exhaustion" && parsed.id && parsed.subject?.pool && parsed.subject.window) {
+            previous.set(poolExhaustionSubjectKey(parsed.subject.pool, parsed.subject.window), parsed.id);
+          }
+        } catch {
+          // A torn last line is not fatal.
+        }
+      }
+      const calibrationRaw = await readFile(
+        join(dirname(predictionsPath), "quota-exhaustion-calibration.json"),
+        "utf8",
+      ).catch(() => "{}");
+      let calibration: PoolExhaustionCalibration = new Map();
+      try {
+        const parsed = JSON.parse(calibrationRaw) as Record<
+          string,
+          {
+            window?: { count: number; lowerMin: number; upperMin: number; cell: string } | null;
+            pool?: { count: number; lowerMin: number; upperMin: number; cell: string } | null;
+          }
+        >;
+        calibration = new Map(
+          Object.entries(parsed).map(([k, v]) => [k, { window: v.window ?? null, pool: v.pool ?? null }]),
+        );
+      } catch {
+        // A torn calibration file is an empty calibration: honesty states.
+      }
+      const records = derivePoolExhaustionRecords(forecast, calibration, previous);
+      if (records.length) {
+        await mkdir(dirname(predictionsPath), { recursive: true });
+        await appendFile(predictionsPath, records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+        await writeTursoForecastRecords(buildPoolExhaustionLedgerRows(records, tickAt), tickAt);
+      }
+      console.log(
+        `quota-gatherer: pool-exhaustion predictions ${records.map((r) => r.state).join(",") || "none"} -> ${predictionsPath}`,
+      );
+    } catch (err) {
+      console.error(
+        `quota-gatherer: pool-exhaustion failed-soft: ${safeProviderReason(err instanceof Error ? err.message : String(err))}`,
+      );
+    }
+  }
+
   // Stage-3 S3 (#12697, design D3): the shadow placement record —
   // the forecast-informed ordering logged beside the live ordering
   // as a per-decision diff record (src/quota-shadow-placement.ts),
@@ -1353,11 +1647,132 @@ export async function main(): Promise<number> {
     );
   }
 
+  // C4.3 (#13259 criterion 2, component of #9572; C4 design §5):
+  // the day-type + spike-day SHADOW records — this tick's v1
+  // forecast adjusted by the admitted day-type cells' measured
+  // ratios, plus the explicit spike-day verdict — appended to
+  // quota-daytype-shadow.jsonl beside the forecast product.
+  // SHADOW ONLY (design §5 earn-in): no live path reads them and
+  // the published forecast is never modified; they accumulate
+  // for the criterion-3 S2-harness comparison. Fail-soft like
+  // the shadow placement write; a null forecast (the forecast
+  // block above failed) derives nothing. The supersedes chain
+  // reads the file's tail for the last shadow record per
+  // subject; a missing or torn file just starts the chain over.
+  if (forecast) {
+    try {
+      const stored = await new SnapshotStore(snapshotsDir).readAll().catch((): SnapshotRecord[] => []);
+      const previous = new Map<string, string>();
+      const existing = await readFile(daytypeShadowPath, "utf8").catch(() => "");
+      for (const line of existing.split("\n").slice(-2000)) {
+        if (!line.trim()) continue;
+        try {
+          const parsed = JSON.parse(line) as {
+            kind?: string;
+            id?: string;
+            subject?: { pool?: string; serviceId?: string; window?: string };
+          };
+          if (
+            parsed.kind === "daytype_shadow" &&
+            parsed.id &&
+            parsed.subject?.pool &&
+            parsed.subject?.serviceId &&
+            parsed.subject?.window
+          ) {
+            previous.set(
+              dayTypeShadowSubjectKey(parsed.subject.pool, parsed.subject.serviceId, parsed.subject.window),
+              parsed.id,
+            );
+          }
+        } catch {
+          // A torn last line is not fatal.
+        }
+      }
+      const records = buildDayTypeShadowRecords(forecast, [...stored, ...fresh], previous, new Date(tickAt));
+      if (records.length) {
+        await mkdir(dirname(daytypeShadowPath), { recursive: true });
+        await appendFile(daytypeShadowPath, records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+      }
+      console.log(
+        `quota-gatherer: daytype shadow ${records.filter((r) => r.state === "shadow").length} adjusted / ${records.filter((r) => r.state === "adjustment_unavailable").length} adjustment_unavailable -> ${daytypeShadowPath}`,
+      );
+    } catch (err) {
+      console.error(
+        `quota-gatherer: daytype shadow failed-soft: ${safeProviderReason(err instanceof Error ? err.message : String(err))}`,
+      );
+    }
+  }
+
+  // C4.5 (#13261, component of #9572; C4 design §1/§8): the
+  // forecast push alerts over this tick's prediction log (the
+  // downtime records appended above, plus the C4.1/C4.2 producers'
+  // records as they publish). Fail-soft inside runForecastAlerts;
+  // the tick's own result never depends on it.
+  await runForecastAlerts({ entries, tickAt });
+
   // Stage-3 S5 (#12699, design D6): the anomaly detectors beside
   // the tick (burn spike / schema drift / plan change). Fail-soft
   // inside runAnomalyDetectors; the tick's own result never
   // depends on it.
   await runAnomalyDetectors({ entries, fresh, tickAt });
+
+  // C4.4 (#13260, component of #9572; C4 design §1/§7): the
+  // model_plan_arrival prediction records — derived by
+  // src/quota-arrival.ts per watched pool from the S5 plan-change
+  // findings in the anomaly history (this tick's included: the
+  // detectors above run first), appended to the same C4
+  // prediction log and mirrored into the Turso ledger under
+  // source "quota-prediction". No vendor cadence is recorded
+  // anywhere yet, so pools without detector history honestly
+  // publish their no_basis / insufficient_history record — the
+  // expected common state, never a speculative date. Advisory
+  // only; fail-soft like the downtime block. The supersedes
+  // link reads the log's tail for the last arrival record per
+  // pool; a missing or torn log just starts the chain over.
+  try {
+    const previous = new Map<string, string>();
+    const existing = await readFile(predictionsPath, "utf8").catch(() => "");
+    for (const line of existing.split("\n").slice(-500)) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line) as {
+          kind?: string;
+          id?: string;
+          subject?: { pool?: string; plan_or_model?: string };
+        };
+        if (parsed.kind === "model_plan_arrival" && parsed.id && parsed.subject?.pool) {
+          previous.set(arrivalSubjectKey(parsed.subject.pool, parsed.subject.plan_or_model), parsed.id);
+        }
+      } catch {
+        // A torn last line is not fatal.
+      }
+    }
+    const findings: AnomalyFinding[] = [];
+    const historyText = await readFile(anomalyHistoryPath, "utf8").catch(() => "");
+    for (const line of historyText.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line) as AnomalyFinding & { kind?: string };
+        if (parsed.detector && parsed.at) findings.push(parsed);
+      } catch {
+        // A torn line carries no finding.
+      }
+    }
+    const pools = [...new Set(entries.map((e) => e.providerId).filter((p): p is string => Boolean(p)))];
+    const records = deriveArrivalRecords({ pools, detectorFindings: findings, issuedAt: tickAt, previous });
+    if (records.length) {
+      await mkdir(dirname(predictionsPath), { recursive: true });
+      await appendFile(predictionsPath, records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+      await writeTursoForecastRecords(buildArrivalLedgerRows(records, tickAt), tickAt);
+    }
+    console.log(
+      `quota-gatherer: arrival predictions ${records.map((r) => `${r.subject.pool}:${r.state}`).join(",") || "none"} -> ${predictionsPath}`,
+    );
+  } catch (err) {
+    console.error(
+      `quota-gatherer: arrival failed-soft: ${safeProviderReason(err instanceof Error ? err.message : String(err))}`,
+    );
+  }
 
   const okCount = runs.filter((r) => r.state === "ok").length;
   console.log(

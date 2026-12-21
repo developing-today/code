@@ -192,6 +192,21 @@ func probeTimeout() time.Duration {
 	return clientSettings().Duration("daemon.probeTimeout")
 }
 
+// isDaemonSocketName reports whether name matches one of the daemon socket
+// naming conventions produced by internal/daemon/paths.go (daemon.sock,
+// daemon-<hash>.sock, d-<hash>.sock, mcpx-<hash>.sock). Stdio supervisor
+// sockets (sup-<hash>.sock) and unrelated .sock files live in the same state
+// directory and must not be dialed or counted as sibling daemons.
+func isDaemonSocketName(name string) bool {
+	if !strings.HasSuffix(name, ".sock") {
+		return false
+	}
+	return name == "daemon.sock" ||
+		strings.HasPrefix(name, "daemon-") ||
+		strings.HasPrefix(name, "d-") ||
+		strings.HasPrefix(name, "mcpx-")
+}
+
 // siblingSockets lists other daemons in the same state directory.
 func siblingSockets(paths daemon.Paths) []string {
 	dir := filepath.Dir(paths.Socket)
@@ -202,7 +217,7 @@ func siblingSockets(paths daemon.Paths) []string {
 	var out []string
 	for _, e := range entries {
 		name := e.Name()
-		if !strings.HasSuffix(name, ".sock") || filepath.Join(dir, name) == paths.Socket {
+		if !isDaemonSocketName(name) || filepath.Join(dir, name) == paths.Socket {
 			continue
 		}
 		// Only count one that is actually listening; a stale socket file
@@ -246,6 +261,20 @@ func (a *App) inlineDaemon(ctx context.Context) (*Client, error) {
 	cfg, err := config.Load(a.ConfigPath)
 	if err != nil {
 		return nil, fmt.Errorf("inline mode needs a configuration: %w", err)
+	}
+	// Inline mode is a one-shot frontend: the in-process daemon lives
+	// exactly as long as the command, so its servers spawn directly.
+	// Supervised children would outlive the command in the shared
+	// state directory — leftover sup-*.sock sockets and children were
+	// half of what forced #11343 to pause the supervised default —
+	// and supervision's value (a child surviving its frontend) needs
+	// a frontend that comes back. A real daemon start supervises
+	// this same config.
+	for _, s := range cfg.MCPServers {
+		if s.Mcpx != nil {
+			off := false
+			s.Mcpx.Supervised = &off
+		}
 	}
 	config.ApplyPoolSettings(cfg, a.Settings())
 	// A private socket in a private directory, so two inline runs in the
@@ -294,15 +323,25 @@ func (a *App) inlineDaemon(ctx context.Context) (*Client, error) {
 		return paths.Socket, nil
 	})
 	deadline := time.Now().Add(a.Settings().Duration("daemon.inlineStartTimeout"))
+	poll := a.Settings().Duration("daemon.inlineStartPoll")
+	probes := 0
 	for time.Now().Before(deadline) {
+		probes++
 		if inlineDaemonPing(c, ctx) {
 			return c, nil
+		}
+		// Bound the last wait to the remaining start budget: a poll
+		// interval longer than the time left must not sleep past the
+		// deadline (#13595).
+		wait := poll
+		if remaining := time.Until(deadline); wait > remaining {
+			wait = remaining
 		}
 		select {
 		case <-ctx.Done():
 			a.inlineStop()
 			return nil, ctx.Err()
-		case <-time.After(a.Settings().Duration("daemon.inlineStartPoll")):
+		case <-time.After(wait):
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -310,7 +349,7 @@ func (a *App) inlineDaemon(ctx context.Context) (*Client, error) {
 		return nil, err
 	}
 	a.inlineStop()
-	return nil, fmt.Errorf("the in-process daemon did not answer")
+	return nil, fmt.Errorf("the in-process daemon did not answer after %d readiness probes", probes)
 }
 
 // inProcessTransport carries HTTP requests to a handler hosted in this

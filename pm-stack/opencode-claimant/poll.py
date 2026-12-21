@@ -58,20 +58,33 @@ Prints one JSON object:
                                               # session-cap-5016)
     "cap": 36,
     "concurrency_cap": 36,
-    "cap_room": int | null                   # CAP - active claimant
+     "cap_room": int | null,                  # CAP - active claimant
                                               # roots; null when count
                                               # unknown
+     "pilot_cap_comparison": {
+       "proposed_cap": 4,
+       "observed_active_claimant_roots": int | null,
+       "available_slots": int | null,
+       "over_cap_by": int | null
+     }                                        # advisory only (#1658)
   }
 
 Read-only by construction: claimed rows come from the queue-broker's
 `/list` endpoint with `rich: true` (the same broker the repo-queue
 binary fronts; the binary's list verb prints a human table, so the
 JSON rows the classifiers read only exist on this route — #7325),
-lane-ledger rows from a SELECT via the turso-exec helper (#5508;
+lane-ledger rows from a SELECT via the D1 gateway Hrana API (#5508;
 the broker's /lane route assigns and is never used as a read), and
 session state from GETs to the laptop OpenCode server. The claimant treats a null cap_room as NO
 launch room: an unreadable session list or active set must never
 become a launch decision.
+
+The reads themselves are independent, so main() runs them
+concurrently (#13135): the session list, the active set and every
+queue's row reads overlap, and the ledger read starts the moment
+the queue reads land. Each read is bounded at its transport (the
+*_READ_TIMEOUT_S constants) and a read slower than SLOW_READ_MS
+leaves a recorded slow-read note (see _timed_read).
 
 The pure classification functions (is_candidate, is_active_root,
 count_active_roots, count_active_claimant_roots, is_scheduled_session,
@@ -80,7 +93,6 @@ test_poll.py pins; claimant.py counts through the same functions so
 the two entry points cannot diverge in shape.
 """
 
-import ast
 import base64
 import json
 import http.client
@@ -94,6 +106,7 @@ import time
 import urllib.request
 import urllib.error
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -124,6 +137,8 @@ QUEUES = [
 ]
 CAP = 36
 CONCURRENCY_CAP = CAP
+# #1658 measurement only: never used for operational launch decisions.
+PILOT_PROPOSED_CAP = 4
 # A root session counts toward the cap only while it is active: no
 # terminal marker and recent activity. GET /api/session returns every
 # finished-but-unarchived session forever (50 roots at the #3026 gate
@@ -182,14 +197,29 @@ BROKER_TOKEN_FILE = HOME_DIR / ".config" / "queue-broker" / "token"
 # could only ever under-report candidates, never invent one.
 LIST_LIMIT = 500
 
-# Read-only lane-ledger read for the #5508 stale-binding check: the
-# turso-exec helper (the same credential-free read path pr-diff-review
-# uses for agent_repo_snapshots) runs a SELECT against the fleet-queue
-# database. The broker's own /lane route ASSIGNS a lane — it is a
-# write, and poll.py is read-only by construction, so the ledger is
-# never read through it (Codex finding on PR #7059).
-TURSO_EXEC = HOME_DIR / "tools" / "turso-exec.py"
-LEDGER_DB = "fleet-queue"
+# Per-read timeouts (#13135): every external read below is bounded at
+# its transport, so one slow backend degrades the poll — fail-closed
+# None/[] plus the recorded notes — instead of silently eating the
+# claimant's gate budget. The values are the historical ones; the
+# broker's 30s is pinned by test_poll_transport.py.
+SERVER_READ_TIMEOUT_S = 15  # one OpenCode server GET (one session page)
+BROKER_READ_TIMEOUT_S = 30  # one queue-broker /list POST
+LEDGER_READ_TIMEOUT_S = 60  # the D1-gateway ledger SELECT
+# A read slower than this earns a recorded slow-read note (stderr +
+# slow_reads()) even when it succeeds: the degradation signal must be
+# visible in the claimant fire log before a read gets anywhere near
+# its timeout, not only after it fails.
+SLOW_READ_MS = 5000
+
+# Read-only lane-ledger read for the #5508 stale-binding check. The
+# native queue now lives behind the D1 gateway's Hrana-compatible API;
+# use its per-database token, not the legacy Turso hostname or the
+# broker's /lane route (which assigns a lane and is a write).
+LEDGER_D1_URL = "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
+LEDGER_D1_URL_ENV = "FLEET_QUEUE_D1_URL"
+LEDGER_TOKEN_NAME = "turso.fleet-queue-rw-token"
+LEDGER_TOKEN_ENV = "FLEET_QUEUE_D1_TOKEN"
+FLEET_CMD = HOME_DIR / "tools" / "fleet"
 
 OPENCODE_URL = os.environ.get("OPENCODE_URL", "http://127.0.0.1:13420")
 AUTH_FILE = os.environ.get(
@@ -274,16 +304,83 @@ def _poll_phase(name):
         _poll_timeout(30)
 
 
+def _ledger_url():
+    """Resolve the production D1 route or a loopback-only test endpoint."""
+    url = os.environ.get(LEDGER_D1_URL_ENV, LEDGER_D1_URL).rstrip("/")
+    parsed = urllib.parse.urlsplit(url)
+    production = (
+        parsed.scheme == "https"
+        and parsed.hostname == "d1-gateway.developing-today.workers.dev"
+        and parsed.port in (None, 443)
+        and parsed.path == "/db/fleet-queue"
+    )
+    loopback_test = (
+        parsed.scheme == "http"
+        and parsed.hostname in ("127.0.0.1", "localhost", "::1")
+        and parsed.port is not None
+        and parsed.path == "/db/fleet-queue"
+    )
+    if (
+        not (production or loopback_test)
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("invalid fleet-queue D1 gateway URL")
+    return url
+
+
+def _ledger_token():
+    """Resolve the D1 gateway's per-database token without logging it."""
+    token = os.environ.get(LEDGER_TOKEN_ENV, "").strip()
+    if token:
+        return token
+    result = subprocess.run(
+        [str(FLEET_CMD), "secrets", "get", LEDGER_TOKEN_NAME],
+        capture_output=True,
+        text=True,
+        timeout=_poll_timeout(LEDGER_READ_TIMEOUT_S),
+    )
+    if result.returncode != 0:
+        raise RuntimeError("could not resolve the fleet-queue D1 credential")
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    token = lines[-1] if lines else ""
+    if not token:
+        raise RuntimeError("empty fleet-queue D1 credential")
+    return token
+
+
+def _ledger_value(cell):
+    if not isinstance(cell, dict):
+        raise ValueError("invalid Hrana cell")
+    kind = cell.get("type")
+    value = cell.get("value")
+    if kind == "null" or value is None:
+        return None
+    if kind == "integer":
+        return int(value)
+    if kind == "float":
+        return float(value)
+    if kind in ("text", "blob"):
+        return value
+    raise ValueError("unknown Hrana cell type")
+
+
+class _NoLedgerRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def fetch_ledger_bindings(task_ids):
     """task id -> lane-ledger dict for the given tasks, read-only.
 
-    One SELECT against repo_task_lane_ledger via the turso-exec
-    helper (see TURSO_EXEC above). Returns {} when no task has a
-    ledger row, and None when the read fails in any way — transport,
-    non-200, unparseable output, a row of the wrong shape: the
-    claimant fails closed on an unreadable ledger rather than launch
-    a task it cannot prove unbound. Ids are coerced to int before
-    they reach the SQL text; anything uncoercible is skipped."""
+    One SELECT against repo_task_lane_ledger through the D1 gateway's
+    Hrana pipeline. Returns {} when no task has a ledger row, and None
+    when the read fails in any way — token, transport, HTTP, or malformed
+    response: the claimant fails closed rather than launch a task it
+    cannot prove unbound. Ids are coerced to int before they reach SQL;
+    anything uncoercible is skipped."""
     ids = []
     for task_id in task_ids or []:
         try:
@@ -296,40 +393,57 @@ def fetch_ledger_bindings(task_ids):
         "select task_id, session_id, assigned_lane, executed_lane, "
         "updated_at from repo_task_lane_ledger where task_id in ("
         + ",".join(str(i) for i in sorted(set(ids)))
-        + ");\n"
+        + ");"
     )
     try:
-        with tempfile.NamedTemporaryFile("w", suffix=".sql", delete=False) as f:
-            f.write(sql)
-            sql_path = f.name
-        try:
-            result = subprocess.run(
-                [sys.executable, str(TURSO_EXEC), LEDGER_DB, sql_path],
-                capture_output=True,
-                text=True,
-                timeout=_poll_timeout(60),
-            )
-        finally:
-            os.unlink(sql_path)
-        if result.returncode != 0:
-            return None
-        line = next(
-            (ln for ln in result.stdout.splitlines() if "rows=" in ln),
-            None,
-        )
-        if line is None or not line.startswith("[0] ok"):
-            return None
-        raw_rows = ast.literal_eval(line.split("rows=", 1)[1])
-        bindings = {}
-        for raw in raw_rows:
-            cells = [c.get("value") for c in raw]
-            task_id = int(cells[0])
-            bindings[task_id] = {
-                "session_id": cells[1],
-                "assigned_lane": cells[2],
-                "executed_lane": cells[3],
-                "updated_at": cells[4],
+        body = json.dumps(
+            {
+                "requests": [
+                    {"type": "execute", "stmt": {"sql": sql, "args": []}},
+                    {"type": "close"},
+                ]
             }
+        ).encode()
+        request = urllib.request.Request(
+            _ledger_url() + "/v2/pipeline",
+            data=body,
+            headers={
+                "Authorization": f"Bearer {_ledger_token()}",
+                "Content-Type": "application/json",
+                "User-Agent": "fleet-d1-client/1",
+            },
+        )
+        opener = urllib.request.build_opener(_NoLedgerRedirect())
+        with opener.open(
+            request, timeout=_poll_timeout(LEDGER_READ_TIMEOUT_S)
+        ) as response:
+            payload = json.load(response)
+        results = payload.get("results") if isinstance(payload, dict) else None
+        if not isinstance(results, list) or not results:
+            return None
+        first = results[0]
+        if not isinstance(first, dict) or first.get("type") != "ok":
+            return None
+        result = first.get("response", {}).get("result")
+        if not isinstance(result, dict):
+            return None
+        columns = [column.get("name") for column in result.get("cols", [])]
+        expected = [
+            "task_id",
+            "session_id",
+            "assigned_lane",
+            "executed_lane",
+            "updated_at",
+        ]
+        if columns != expected:
+            return None
+        bindings = {}
+        for raw in result.get("rows", []):
+            if not isinstance(raw, list) or len(raw) != len(expected):
+                return None
+            cells = [_ledger_value(cell) for cell in raw]
+            task_id = int(cells[0])
+            bindings[task_id] = dict(zip(expected[1:], cells[1:]))
         return bindings
     except Exception:
         return None
@@ -573,6 +687,113 @@ def summarize_cap(sessions, active_ids, now_ms):
     return len(roots), active, max(0, CAP - active)
 
 
+def summarize_queue_bound_roots(
+    sessions,
+    active_ids,
+    now_ms,
+    per_queue,
+    read_errors,
+    binding_gaps=(),
+):
+    """Advisory set census from existing snapshots; never a launch/compliance gate.
+
+    Counts are distinct known-bound active claimant roots, not proof of which
+    queue spawned a session. Conflicting queues are not attributed. Any evidence
+    gap makes exact counts unknown; lower bounds remain explicitly labelled.
+    No slots are calculated, even for a complete snapshot.
+    """
+    gaps = list(binding_gaps)
+    bindings = {}
+    for queue, (claimed, handed_off, _shaped) in per_queue.items():
+        if read_errors.get(queue):
+            gaps.append(
+                {
+                    "reason": "unreadable_queue",
+                    "queue": queue,
+                    "errors": read_errors[queue],
+                }
+            )
+        for row in claimed + handed_off:
+            if not isinstance(row, dict):
+                gaps.append({"reason": "malformed_binding", "queue": queue})
+                continue
+            progress = row.get("progress")
+            evidence = {"queue": queue, "task_id": row.get("id")}
+            if not isinstance(progress, dict):
+                gaps.append({"reason": "malformed_binding", **evidence})
+                continue
+            sid = progress.get("session_id")
+            if sid is not None and (not isinstance(sid, str) or not sid.strip()):
+                gaps.append({"reason": "malformed_binding", **evidence})
+                continue
+            # Record all bindings to detect conflicting attribution, including
+            # rows on another execution lane; only opencode bindings count.
+            if sid:
+                bindings.setdefault(sid, {}).setdefault(queue, set()).add(
+                    progress.get("lane") == "opencode"
+                )
+            elif progress.get("lane") == "opencode":
+                gaps.append({"reason": "missing_binding", **evidence})
+
+    if sessions is None:
+        gaps.append({"reason": "unreadable_sessions"})
+    if active_ids is None:
+        gaps.append({"reason": "unreadable_active_ids"})
+    by_id = {}
+    for session in sessions or []:
+        sid = session.get("id") if isinstance(session, dict) else None
+        if not isinstance(sid, str) or not sid:
+            gaps.append({"reason": "malformed_session_details"})
+            continue
+        if sid in by_id and session != by_id[sid]:
+            gaps.append({"reason": "ambiguous_session_details", "session_id": sid})
+            by_id[sid] = None
+        elif sid not in by_id:
+            by_id[sid] = session
+    for sid in sorted(set(bindings) | set(active_ids or [])):
+        if sid not in by_id:
+            gaps.append({"reason": "missing_session_details", "session_id": sid})
+
+    known = {queue: set() for queue in per_queue}
+    for sid, session in by_id.items():
+        if session is None or not is_claimant_root_session(session):
+            continue
+        state = _active_root_state(session, now_ms, active_ids)
+        if state is None:
+            gaps.append({"reason": "unknown_activity", "session_id": sid})
+            continue
+        if not state:
+            continue
+        queues = bindings.get(sid, {})
+        if len(queues) > 1:
+            gaps.append(
+                {
+                    "reason": "ambiguous_binding",
+                    "session_id": sid,
+                    "queues": sorted(queues),
+                }
+            )
+        elif not queues or not any(next(iter(queues.values()))):
+            gaps.append({"reason": "missing_binding", "session_id": sid})
+        elif active_ids is not None:
+            known[next(iter(queues))].add(sid)
+    complete = not gaps
+    return {
+        "status": "advisory_complete" if complete else "incomplete",
+        "not_compliance_proof": True,
+        "binding_source": "claimed_and_handed_off_progress.session_id",
+        "queues": {
+            queue: {
+                "known_bound_active_roots": len(ids),
+                "active_session_ids": sorted(ids),
+                "active_roots": len(ids) if complete else None,
+            }
+            for queue, ids in known.items()
+        },
+        "evidence_gaps": gaps,
+    }
+
+
 def _server_get(path, *, include_envelope=False, raise_http_errors=False):
     """GET a JSON document from the OpenCode server, or None on any
     failure (missing auth file, server down, non-JSON body)."""
@@ -588,7 +809,9 @@ def _server_get(path, *, include_envelope=False, raise_http_errors=False):
     token = base64.b64encode(f"opencode:{credential}".encode()).decode()
     req.add_header("Authorization", f"Basic {token}")
     try:
-        with urllib.request.urlopen(req, timeout=_poll_timeout(15)) as res:
+        with urllib.request.urlopen(
+            req, timeout=_poll_timeout(SERVER_READ_TIMEOUT_S)
+        ) as res:
             data = json.loads(res.read() or "null")
     except urllib.error.HTTPError:
         if raise_http_errors:
@@ -684,7 +907,9 @@ def _broker_post(path, body):
     if url.startswith("unix://"):
         # Same HTTP API/auth as TCP, but the URL suffix is a literal socket
         # path, not an HTTP base URL. Never append /list to that filename.
-        conn = _UnixHTTPConnection(url[len("unix://") :], timeout=_poll_timeout(30))
+        conn = _UnixHTTPConnection(
+            url[len("unix://") :], timeout=_poll_timeout(BROKER_READ_TIMEOUT_S)
+        )
         try:
             conn.request("POST", path, body=payload, headers=headers)
             with conn.getresponse() as res:
@@ -707,11 +932,47 @@ def _broker_post(path, body):
             headers=headers,
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=_poll_timeout(30)) as res:
+        with urllib.request.urlopen(
+            req, timeout=_poll_timeout(BROKER_READ_TIMEOUT_S)
+        ) as res:
             data = json.loads(res.read() or "null")
     if isinstance(data, dict) and data.get("ok") is False:
         raise RuntimeError(f"broker {path} failed: {str(data.get('error'))[:200]}")
     return data
+
+
+# Slow-read notes from the most recent poll cycle (#13135): one
+# {"read", "elapsed_ms"} dict per external read that took at least
+# SLOW_READ_MS, in completion order. A slow read still returns its
+# normal result — the note is the recorded degradation signal (also
+# printed to stderr, where the claimant fire log shows it), so a
+# backend drifting toward its timeout is visible polls before it
+# starts failing closed.
+_SLOW_READS = []
+
+
+def slow_reads():
+    """Slow-read notes recorded by the latest poll cycle; empty when
+    every read finished inside SLOW_READ_MS."""
+    return list(_SLOW_READS)
+
+
+def _timed_read(name, fn, *args):
+    """Run one external read, recording a slow-read note when it takes
+    at least SLOW_READ_MS. The result — and any exception — is exactly
+    fn's own: timing never changes a read's fail-closed semantics."""
+    start = time.monotonic()
+    try:
+        return fn(*args)
+    finally:
+        elapsed_ms = int((time.monotonic() - start) * 1000)
+        if elapsed_ms >= SLOW_READ_MS:
+            _SLOW_READS.append({"read": name, "elapsed_ms": elapsed_ms})
+            print(
+                f"Note: slow read {name} took {elapsed_ms}ms "
+                f"(slow-read threshold {SLOW_READ_MS}ms)",
+                file=sys.stderr,
+            )
 
 
 # Read failures from the most recent poll cycle, keyed (queue, status)
@@ -722,6 +983,9 @@ def _broker_post(path, body):
 # failure is RECORDED here so main() can publish read_ok per queue and
 # a consumer never has to mistake an unread queue for an empty one.
 _READ_ERRORS = {}
+# Advisory-only raw-shape evidence: normalization must not hide malformed
+# bindings, and recording these must not change operational read_ok/candidates.
+_BINDING_GAPS = []
 
 
 def queue_read_errors(queue):
@@ -766,11 +1030,23 @@ def _fetch_rows(queue, status):
     rows = []
     for row in data:
         if not isinstance(row, dict):
+            _BINDING_GAPS.append(
+                {"reason": "malformed_binding", "queue": queue, "status": status}
+            )
             continue
         # Only rows of the requested status are claimant business;
         # when the row carries a status, anything else is skipped.
         if row.get("status") not in (None, status):
             continue
+        if row.get("progress") is not None and not isinstance(row["progress"], dict):
+            _BINDING_GAPS.append(
+                {
+                    "reason": "malformed_binding",
+                    "queue": queue,
+                    "status": status,
+                    "task_id": row.get("id"),
+                }
+            )
         rows.append(normalize_row(row))
     return rows
 
@@ -857,6 +1133,9 @@ def normalize_row(row):
 
 def _candidate_entry(row, queue):
     prog = row.get("progress") or {}
+    packet = row.get("packet")
+    if not isinstance(packet, dict):
+        packet = {}
     issue = prog.get("issue_number") or prog.get("issue") or ""
     return {
         "id": row.get("id"),
@@ -871,7 +1150,9 @@ def _candidate_entry(row, queue):
         "session_id": None,
         "issue": issue,
         "issue_number": prog.get("issue_number"),
-        "packet": row.get("packet") or {},
+        "packet": packet,
+        "resume_session_id": row.get("resume_session_id")
+        or packet.get("resume_session_id"),
         "attempts": row.get("attempts", 0),
         "max_attempts": row.get("max_attempts", 5),
         "title": row.get("title"),
@@ -981,35 +1262,69 @@ def main():
     )
     _poll_phase("session_census")
     now_ms = int(time.time() * 1000)
-    # Sessions first: stuck-bound classification (#4758) needs the
-    # session list and the server's active set, and the cap summary
-    # below reuses the same two reads.
-    sessions = fetch_sessions()
-    _poll_phase("active_sessions")
-    active_ids = fetch_active_ids() if sessions is not None else None
+    _READ_ERRORS.clear()
+    _BINDING_GAPS.clear()
+    _SLOW_READS.clear()
+    # #13135: the poll's external reads are independent — the session
+    # list, the server's active set, and every queue's claimed and
+    # handed_off rows — so they run concurrently instead of strictly
+    # sequentially; the poll's wall time becomes the slowest single
+    # read (each bounded at its transport by _poll_timeout, which
+    # caps the named *_READ_TIMEOUT_S at the remaining poll budget)
+    # rather than the sum of all of them. The lane-ledger read still
+    # waits: it needs the candidate-shaped task ids from every queue.
+    # It runs the moment the queue reads land, overlapping any session
+    # read still in flight. Results are consumed in the original
+    # QUEUES order, so the printed JSON is unchanged in shape and
+    # ordering. The _poll_phase markers fire in consumption order in
+    # this parallel flow (broker reads, then ledger, then the session
+    # census), not submission order.
+    with ThreadPoolExecutor(max_workers=2 + 2 * len(QUEUES)) as pool:
+        sessions_f = pool.submit(_timed_read, "session list", fetch_sessions)
+        active_f = pool.submit(_timed_read, "active session ids", fetch_active_ids)
+        row_futures = {
+            q: (
+                pool.submit(
+                    _timed_read, f"queue {q} claimed rows", fetch_claimed_rows, q
+                ),
+                pool.submit(
+                    _timed_read,
+                    f"queue {q} handed_off rows",
+                    fetch_handed_off_rows,
+                    q,
+                ),
+            )
+            for q in QUEUES
+        }
+        # Fetch every queue's rows first so the lane ledger is read
+        # ONCE for the whole poll (#5508): candidate-shaped rows from
+        # claimed and handed_off rows alike are decided against the
+        # same ledger snapshot.
+        _poll_phase("broker_reads")
+        per_queue = {}
+        shaped_ids = []
+        for q in QUEUES:
+            rows = row_futures[q][0].result()
+            handed_off_rows = row_futures[q][1].result()
+            shaped = get_candidates(rows) + get_handed_off_candidates(handed_off_rows)
+            per_queue[q] = (rows, handed_off_rows, shaped)
+            shaped_ids.extend(r.get("id") for r in shaped)
+        _poll_phase("ledger_read")
+        bindings = _timed_read("ledger bindings", fetch_ledger_bindings, shaped_ids)
+        _poll_phase("snapshot")
+        sessions = sessions_f.result()
+        _poll_phase("active_sessions")
+        # The active set is only meaningful alongside the session
+        # list; when the list is unreadable the original code never
+        # fetched it, and the cap fails closed either way.
+        active_ids = active_f.result() if sessions is not None else None
     session_by_id = {}
     if sessions:
         for s in sessions:
             if isinstance(s, dict) and s.get("id"):
                 session_by_id[s["id"]] = s
-    _READ_ERRORS.clear()
     out = {"queues": {}, "candidates": [], "stuck_bound": [], "stale_binding": []}
-    # Fetch every queue's rows first so the lane ledger is read ONCE
-    # for the whole poll (#5508): candidate-shaped rows from claimed
-    # and handed_off rows alike are decided against the same ledger
-    # snapshot.
-    _poll_phase("broker_reads")
-    per_queue = {}
-    shaped_ids = []
-    for q in QUEUES:
-        rows = fetch_claimed_rows(q)
-        handed_off_rows = fetch_handed_off_rows(q)
-        shaped = get_candidates(rows) + get_handed_off_candidates(handed_off_rows)
-        per_queue[q] = (rows, handed_off_rows, shaped)
-        shaped_ids.extend(r.get("id") for r in shaped)
-    _poll_phase("ledger_read")
-    bindings = fetch_ledger_bindings(shaped_ids)
-    _poll_phase("snapshot")
+
     out["ledger_readable"] = bindings is not None
     for q in QUEUES:
         rows, handed_off_rows, shaped = per_queue[q]
@@ -1055,6 +1370,29 @@ def main():
     out["cap"] = CAP
     out["concurrency_cap"] = CAP
     out["cap_room"] = room
+    # Advisory #1658 comparison reuses the operational census, not a
+    # separate read. Non-scheduled active claimant roots are a proxy,
+    # NOT verified queue-specific spawns. This does not change CAP,
+    # cap_room, candidate discovery or any launch decision. Unknown
+    # counts stay unknown rather than manufacturing advisory room.
+    out["pilot_cap_comparison"] = {
+        "proposed_cap": PILOT_PROPOSED_CAP,
+        "observed_active_claimant_roots": active,
+        "available_slots": (
+            max(0, PILOT_PROPOSED_CAP - active) if active is not None else None
+        ),
+        "over_cap_by": (
+            max(0, active - PILOT_PROPOSED_CAP) if active is not None else None
+        ),
+    }
+    out["queue_bound_active_claimant_roots"] = summarize_queue_bound_roots(
+        sessions,
+        active_ids,
+        now_ms,
+        per_queue,
+        {q: out["queues"][q]["read_errors"] for q in QUEUES},
+        sorted(_BINDING_GAPS, key=lambda gap: (gap["queue"], gap["status"])),
+    )
     print(json.dumps(out, indent=1))
     return 0
 

@@ -16,17 +16,21 @@
 //   noteTask   -> POST /checkpoint {task_id, worker, stage, progress}
 //                 (progress merge — the broker-era task note; there is
 //                 no last_error column write anymore)
-//   cancelTask -> POST /cancel     {task_id, worker, reason}
+//   cancelTask -> POST /cancel     {task_id, worker, reason, resolution, substatus}
 //   assignLane -> POST /lane       {task_id, worker}
 import type { Packet } from "./packet.ts";
 import { REPO_QUEUES } from "./config.ts";
-import { outboundTimeout } from "./fetchTimeout.ts";
+import { OUTBOUND_FETCH_TIMEOUT_MS, outboundTimeout } from "./fetchTimeout.ts";
 
 export class QueueError extends Error {
   status = 502;
   constructor(
     message: string,
     readonly httpStatus?: number,
+    /** The request may have committed even though its response was lost. */
+    readonly outcomeUnknown = false,
+    /** HTTP status received from the broker, distinct from its payload/error status. */
+    readonly upstreamStatus?: number,
   ) {
     super(message);
   }
@@ -62,6 +66,19 @@ function isTaskRow(v: unknown): v is TaskRow {
   return typeof v === "object" && v !== null && !Array.isArray(v) && typeof (v as { id?: unknown }).id === "number";
 }
 
+/** A rich row is proof that this dispatch's claim committed only when
+ * the live status and the session id both match the request we just made. */
+function claimBelongsToSession(row: TaskRow | null, sessionId: string): row is TaskRow {
+  if (row?.status !== "claimed") return false;
+  const progress = row.progress;
+  return (
+    typeof progress === "object" &&
+    progress !== null &&
+    !Array.isArray(progress) &&
+    (progress as Record<string, unknown>).session_id === sessionId
+  );
+}
+
 interface BrokerEnvelope {
   ok?: unknown;
   row?: unknown;
@@ -73,6 +90,12 @@ interface BrokerEnvelope {
 
 export const DISPATCH_WORKER = "dispatch-opencode";
 
+// claim-flow performs three broker writes (claim, lane, bind) before it
+// answers. Give that bounded composite route more time than a read or a
+// single write; if the response still gets lost, claimTask reconciles by
+// task + session before launch compensation can cancel a committed claim.
+const CLAIM_FLOW_TIMEOUT_MS = 30_000;
+
 export class QueueClient {
   constructor(
     private brokerUrl: string,
@@ -82,8 +105,13 @@ export class QueueClient {
   /** One broker round trip. Throws QueueError on a transport failure,
    * a non-OK HTTP status, a non-JSON body, or an {ok: false} envelope
    * (the broker's verb refusals carry their message in ). */
-  private async call(path: string, body: Record<string, unknown>): Promise<BrokerEnvelope> {
+  private async call(
+    path: string,
+    body: Record<string, unknown>,
+    timeoutMs = OUTBOUND_FETCH_TIMEOUT_MS,
+  ): Promise<BrokerEnvelope> {
     let res: Response;
+    let text: string;
     try {
       res = await fetch(`${this.brokerUrl}${path}`, {
         method: "POST",
@@ -92,12 +120,16 @@ export class QueueClient {
           "Content-Type": "application/json",
         },
         body: JSON.stringify(body),
-        signal: outboundTimeout(),
+        signal: outboundTimeout(timeoutMs),
       });
+      text = await res.text();
     } catch (e) {
-      throw new QueueError(`queue broker ${path} unreachable: ${e instanceof Error ? e.message : String(e)}`);
+      throw new QueueError(
+        `queue broker ${path} unreachable: ${e instanceof Error ? e.message : String(e)}`,
+        undefined,
+        true,
+      );
     }
-    const text = await res.text();
     let parsed: unknown = null;
     if (text.trim()) {
       try {
@@ -106,11 +138,18 @@ export class QueueClient {
         throw new QueueError(
           `queue broker ${path} returned a non-JSON body (HTTP ${res.status}): ${text.slice(0, 300)}`,
           res.status,
+          false,
+          res.status,
         );
       }
     }
     if (!res.ok) {
-      throw new QueueError(`queue broker ${path} failed (HTTP ${res.status}): ${text.slice(0, 300)}`, res.status);
+      throw new QueueError(
+        `queue broker ${path} failed (HTTP ${res.status}): ${text.slice(0, 300)}`,
+        res.status,
+        false,
+        res.status,
+      );
     }
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
       throw new QueueError(`queue broker ${path} returned an unexpected shape: expected an envelope object`);
@@ -178,14 +217,23 @@ export class QueueClient {
    * the claim, and a launch whose session is not bound must back out
    * through the caller's failure compensation. */
   async claimTask(task: TaskRow, sessionId: string, launchedBy: string, leaseSeconds: number): Promise<TaskRow> {
-    const env = await this.call("/claim-flow", {
+    const body = {
       task_id: task.id,
       worker: DISPATCH_WORKER,
       queue: task.queue,
       session_id: sessionId,
       launched_by: launchedBy,
       lease_seconds: leaseSeconds,
-    });
+    };
+    let env: BrokerEnvelope;
+    try {
+      env = await this.call("/claim-flow", body, CLAIM_FLOW_TIMEOUT_MS);
+    } catch (e) {
+      if (e instanceof QueueError && e.outcomeUnknown) {
+        return await this.reconcileClaimFlow(task.id, sessionId, launchedBy, e);
+      }
+      throw e;
+    }
     const row = this.envelopeRow(env, "/claim-flow");
     if (!row) throw new ClaimLostError(task.id, "queued");
     const partial = env.claim_flow_partial;
@@ -202,6 +250,39 @@ export class QueueClient {
     return row;
   }
 
+  /** A lost /claim-flow response is ambiguous: Turso may have committed
+   * the claim and session bind before the dispatch timeout fired. Read the
+   * exact task, and recover only when its live claim names this session.
+   * Reapplying the lane/bind state writes for the same session completes a
+   * flow that timed out between steps; a different or still-queued claim keeps
+   * the original error and follows normal launch compensation. */
+  private async reconcileClaimFlow(
+    taskId: number,
+    sessionId: string,
+    launchedBy: string,
+    originalError: QueueError,
+  ): Promise<TaskRow> {
+    let row: TaskRow | null;
+    try {
+      row = await this.getTask(taskId);
+    } catch {
+      throw originalError;
+    }
+    if (!claimBelongsToSession(row, sessionId)) throw originalError;
+
+    await this.assignLane(taskId);
+    await this.call("/bind", {
+      task_id: taskId,
+      worker: DISPATCH_WORKER,
+      session_id: sessionId,
+      launched_by: launchedBy,
+    });
+
+    const confirmed = await this.getTask(taskId);
+    if (!claimBelongsToSession(confirmed, sessionId)) throw originalError;
+    return confirmed;
+  }
+
   /** One task by id via the broker's rich list. A failed lookup is
    * not a missing task: null is reserved for a successful empty
    * result, so a transient broker failure throws QueueError instead
@@ -212,46 +293,25 @@ export class QueueClient {
     return rows[0] ?? null;
   }
 
-  /** Session -> task lookup (issue #5555): the dispatch-launched task
-   * bound to sessionId, or null. Two bindings are checked, live
-   * first: the current progress.session_id, and — when that binding
-   * has been cleared — the durable progress.session_cleared.session_id
-   * record the queue leaves on the task row when it clears a binding
-   * on park / lease expiry. The cleared record is what keeps the
-   * session route repo gate attached to a session after its task
-   * unbinds. The broker has no by-session filter, so this scans the
-   * rich list by status (live statuses first); a lookup failure
-   * throws QueueError — this lookup backs the repo gate on
-   * GET /v1/sessions/:id, and a transient broker failure must fail
-   * closed (the route answers 502), never read as no task, so no
-   * gate. */
+  /** Session -> task lookup (#5555, bounded in #21696): one broker
+   * /list call with the exact session_id filter (live
+   * progress.session_id or cleared progress.session_cleared.session_id),
+   * instead of scanning every status/page (worst case 320 calls).
+   * Live binding wins over cleared. Fails closed: a broker refusal
+   * throws, and rows that do not match the session mean an old broker
+   * ignored the filter, which also throws rather than reading as
+   * "no task, so no repo gate". */
   async findTaskBySessionId(sessionId: string): Promise<TaskRow | null> {
-    const live = await this.scanBySessionField("session_id", sessionId);
-    if (live) return live;
-    return this.scanBySessionField("session_cleared", sessionId);
-  }
-
-  private async scanBySessionField(
-    field: "session_id" | "session_cleared",
-    sessionId: string,
-  ): Promise<TaskRow | null> {
-    const STATUSES = ["claimed", "parked", "handed_off", "queued", "blocked", "done", "cancelled", "failed"];
-    const PAGE = 1000;
-    const MAX_PAGES = 20;
-    for (const status of STATUSES) {
-      for (let page = 0; page < MAX_PAGES; page++) {
-        const env = await this.call("/list", { status, rich: true, limit: PAGE, offset: page * PAGE });
-        const rows = this.envelopeRows(env, "/list");
-        for (const row of rows) {
-          const progress = row.progress as Record<string, unknown> | undefined;
-          const holder =
-            field === "session_id" ? progress : (progress?.session_cleared as Record<string, unknown> | undefined);
-          if (holder && holder.session_id === sessionId) return row;
-        }
-        if (rows.length < PAGE) break;
-      }
+    const env = await this.call("/list", { session_id: sessionId, rich: true, limit: 100 });
+    const rows = this.envelopeRows(env, "/list");
+    const live = (row: TaskRow) => (row.progress as Record<string, unknown> | undefined)?.session_id === sessionId;
+    const cleared = (row: TaskRow) =>
+      ((row.progress as Record<string, unknown> | undefined)?.session_cleared as Record<string, unknown> | undefined)
+        ?.session_id === sessionId;
+    if (rows.some((row) => !live(row) && !cleared(row))) {
+      throw new QueueError("broker ignored the session_id list filter (#21696)");
     }
-    return null;
+    return rows.find(live) ?? rows.find(cleared) ?? null;
   }
 
   /** Pre-enqueue dedupe-key lookup (issue #4661): the row, if any,
@@ -291,8 +351,40 @@ export class QueueClient {
     return row;
   }
 
+  /** Record one OpenClaw origination mapping (#16909 R2b, #2072
+   * req 5): the broker's /origination-record verb from R2a (PR
+   * #17001). Callers invoke this best-effort at the launch commit
+   * point, only when the caller supplied an origin context id —
+   * recording is idempotent on the broker side (first write wins),
+   * and a failure here must never reject a launch, so callers guard
+   * the call and surface it as a warning. `startedAt` is optional;
+   * the broker stamps its own clock when it is omitted. */
+  async recordOrigination(input: {
+    openclawContextId: string;
+    opencodeSessionId: string;
+    worker: string;
+    startedAt?: string;
+  }): Promise<void> {
+    const body: Record<string, unknown> = {
+      openclaw_context_id: input.openclawContextId,
+      opencode_session_id: input.opencodeSessionId,
+      worker: input.worker,
+    };
+    if (input.startedAt !== undefined) body.started_at = input.startedAt;
+    await this.call("/origination-record", body);
+  }
+
   async cancelTask(id: number, reason: string, worker = "dispatch"): Promise<void> {
-    await this.call("/cancel", { task_id: id, worker, reason });
+    // A failed dispatch closes its generated tracking issue as not planned,
+    // so the queue attempt is rejected as an agent decision too. The broker
+    // requires a structured terminal resolution for every cancellation.
+    await this.call("/cancel", {
+      task_id: id,
+      worker,
+      reason,
+      resolution: "wontfix",
+      substatus: "decided_by_agent",
+    });
   }
 
   /** Record the execution-lane assignment for a claimed task (the

@@ -39,15 +39,15 @@ describe("promptCompletionTransition (#10035 S6)", () => {
   });
 
   test("fires on running -> failed with the notify opt-in", () => {
-    expect(
-      promptCompletionTransition(record({ status: "running" }), record({ status: "failed", error: "boom" })),
-    ).toBe(true);
+    expect(promptCompletionTransition(record({ status: "running" }), record({ status: "failed", error: "boom" }))).toBe(
+      true,
+    );
   });
 
   test("never fires without the per-submission opt-in", () => {
-    expect(
-      promptCompletionTransition(record({ notify: false }), record({ status: "answered", notify: false })),
-    ).toBe(false);
+    expect(promptCompletionTransition(record({ notify: false }), record({ status: "answered", notify: false }))).toBe(
+      false,
+    );
   });
 
   test("never re-fires for a re-patch of a terminal record", () => {
@@ -108,9 +108,10 @@ describe("notifyPromptCompletion (#10035 S6)", () => {
         sub("https://push.example/gone", { prompt: true }),
         sub("https://push.example/err", { prompt: true }),
         sub("https://push.example/off", { prompt: false }),
-        // A pre-class subscription: only "incident" defaults on for
-        // old rows, so this one is not eligible until it opts in.
-        sub("https://push.example/legacy", { incident: true }),
+        // An opted-out subscription: the stored explicit false wins.
+        // (A pre-class row with no stored prompt choice would take the
+        // reviewed default under the #13940 backfill and be eligible.)
+        sub("https://push.example/legacy", { incident: true, prompt: false }),
       ],
       logSend: async (entry: { class: string; objectRef: string; outcome: string }) => {
         sends.push(entry);
@@ -128,12 +129,7 @@ describe("notifyPromptCompletion (#10035 S6)", () => {
       if (target.endpoint.endsWith("/gone")) return { ok: false, gone: true, status: 410, error: "gone" };
       return { ok: false, gone: false, status: 500, error: "vendor error" };
     };
-    const summary = await notifyPromptCompletion(
-      store,
-      record({ status: "answered", answer: "done" }),
-      ORIGIN,
-      send,
-    );
+    const summary = await notifyPromptCompletion(store, record({ status: "answered", answer: "done" }), ORIGIN, send);
     expect(summary).toEqual({ subscriptions: 5, eligible: 3, sent: 1, gone: 1, errors: 1 });
     expect(sends).toEqual([
       { class: "prompt", objectRef: "prompt:abc", outcome: "sent" },

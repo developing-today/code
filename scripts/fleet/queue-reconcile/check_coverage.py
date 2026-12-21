@@ -20,7 +20,10 @@ Two halves, deliberately split:
   owns the Turso connection. It is read-only and safe to run any time.
 - **The import** is done here, through the sanctioned CLI enqueue path,
   so packets are validated and dedupe-keyed exactly like every other
-  task. The dedupe key makes a re-run idempotent by construction.
+  task. The dedupe key makes a re-run idempotent by construction; when
+  the canonical key belongs only to a completed task, a terminal-dedupe
+  response is retried with a deterministic dispatch suffix so the still-
+  uncovered issue receives a new live task.
 
 Default is observe-only: the run reports what it *would* import and
 writes nothing. Pass `--import` to actually enqueue.
@@ -55,13 +58,12 @@ November 2026, when the warden's live job vanished in an environment
 recovery and ready PRs sat unmerged for days. So this reconciliation
 also diffs the repo's ready (non-draft) PRs against live queue tasks:
 the broker `/coverage` call carries the PR numbers and answers which
-of them a LIVE task names (the warden's `pr` dedupe key or the
-merge-watch key — done/cancelled tasks are not coverage, same rule
-as issues). In `--import` mode, any ready PR older than 6 hours with
-no live task naming it gets one `pr_shepherd` packet under the
-warden's own dedupe key, so the warden and this fallback dedupe onto
-a single live task whichever files first. A PR already receiving a
-merge-watch packet this run is not double-filed. Fixtures carry the
+of them a LIVE task names. Merge-watch and ready-PR shepherd packets
+use the same canonical key, `repo-health:v1:pr:<repo>:pr:<n>`, so the
+warden and reconciliation dedupe onto one live task whichever files
+first. In `--import` mode, any ready PR older than 6 hours with no
+live task naming it gets one `pr_shepherd` packet under that key. A PR
+already receiving a merge-watch packet this run is not double-filed. Fixtures carry the
 broker's PR answer as `"uncovered_pulls": [{"number": n}]` inside
 each repo's coverage object; a fixture without it treats every PR as
 uncovered (the pre-#12280 fixture semantics).
@@ -69,8 +71,8 @@ uncovered (the pre-#12280 fixture semantics).
 Verdict coverage (#12233 F2b, decision record on the issue): an open
 `effort/l` or `effort/m` issue whose newest agent note records a
 triage verdict with a valid resume condition
-(`resume=<slice_landed|dependency_closed>:<number>`) is parked by
-that verdict — the note is the park record for the triage
+(`resume=<slice_landed|dependency_closed|owner_decision>:<number>`)
+is parked by that verdict — the note is the park record for the triage
 disposition — so the broker calling it uncovered does not get it
 re-enqueued for triage. The lane-guard `coverage` check
 (`pm-stack/lane-guard/lane_guard.py`) applies the same rules to a
@@ -83,9 +85,18 @@ The coverage is released when the verdict stops parking the issue:
 the resume condition is evaluated against live state (a closed
 dependency, a merged slice), and a label, commit or body change
 after the verdict ends it — the same freshness rule the lane
-guard applies. A verdict that cannot be read (a failed comments
+guard applies. An owner-gated issue (#18499: its only remaining
+step is the owner's ratification, pick or park) parks on
+`resume=owner_decision:<its own number>`. Nothing outside the issue
+fulfils that condition, so only the freshness rules release it: a
+human comment, or a label, commit or body change after the verdict. A verdict that cannot be read (a failed comments
 fetch) is never treated as absent: the issue is skipped from the
 import, reported as an error, and the run exits 3.
+
+Standing bot dashboards: an issue a bot keeps open and rewrites
+itself (STANDING_BOT_ISSUES, matched on author and title; today
+Renovate's Dependency Dashboard) is reported as standing coverage and
+never imported for triage, because no verdict on it can last.
 
 Exit codes: 0 = run completed (uncovered may be > 0 in observe mode),
 2 = configuration/usage error, 3 = a fetch or broker call failed (the
@@ -95,6 +106,7 @@ report names which; a failure never masquerades as "0 uncovered").
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -103,7 +115,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # The four pilot queues and the repo each one covers. A repo outside this
@@ -126,10 +138,28 @@ class FetchError(RuntimeError):
     """A GitHub or broker call failed; the run must not report success."""
 
 
+_NOW_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+
 def now_iso(override: str | None = None) -> str:
-    if override:
-        return override
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """Strict UTC ISO-8601 run timestamp, never future (#23928).
+
+    The stamp names the report file and dates every packet, so a
+    garbage/future override must fail closed, not flow through.
+    """
+    if override is None:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if not _NOW_RE.match(override):
+        raise FetchError(f"--now is not a UTC ISO-8601 timestamp: {override!r:.80}")
+    try:
+        parsed = datetime.strptime(override, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError as exc:
+        raise FetchError(f"--now is not a valid timestamp: {override!r:.80}") from exc
+    if parsed > datetime.now(timezone.utc) + timedelta(minutes=5):
+        raise FetchError(f"--now is in the future: {override}")
+    return override
 
 
 # ---------------------------------------------------------------------------
@@ -151,7 +181,7 @@ def fetch_open_issues(repo: str, gh: str = "gh") -> list[dict]:
         f"repos/{repo}/issues?state=open&per_page=100",
         "--jq",
         '.[] | select(has("pull_request") | not) | '
-        "{number, title, labels: [.labels[].name]}",
+        "{number, title, author: .user.login, labels: [.labels[].name]}",
     ]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
@@ -232,9 +262,9 @@ def pr_issue_numbers(pr: dict) -> set[int]:
     return numbers
 
 
-def build_pr_coverage(prs: list[dict]) -> dict[int, dict]:
-    """issue number -> the open PR covering it (first PR wins)."""
-    coverage: dict[int, dict] = {}
+def build_pr_coverage(prs: list[dict]) -> dict[int, list[dict]]:
+    """Issue number -> all open PRs covering it, in PR enumeration order."""
+    coverage: dict[int, list[dict]] = {}
     for pr in prs:
         info = {
             "number": pr["number"],
@@ -242,7 +272,7 @@ def build_pr_coverage(prs: list[dict]) -> dict[int, dict]:
             "branch": ((pr.get("head") or {}).get("ref") or ""),
         }
         for n in pr_issue_numbers(pr):
-            coverage.setdefault(n, info)
+            coverage.setdefault(n, []).append(info)
     return coverage
 
 
@@ -256,13 +286,24 @@ def build_pr_coverage(prs: list[dict]) -> dict[int, dict]:
 # or effort/m issue whose newest agent note is a triage verdict with
 # a recorded verdict token and a valid resume condition is covered.
 VERDICT_EFFORT_LABELS = frozenset({"effort/l", "effort/m"})
-RESUME_KINDS = frozenset({"slice_landed", "dependency_closed"})
+RESUME_KINDS = frozenset({"slice_landed", "dependency_closed", "owner_decision"})
+# #18499: the owner's decision on the issue itself. Its target must be
+# the parked issue, and no live state fulfils it: the owner acts on
+# the issue (comments, relabels, edits), which the freshness rules
+# already treat as the end of the verdict.
+OWNER_DECISION = "owner_decision"
 NON_VERDICTS = frozenset({"none", "unknown", "untriaged", "needs_triage"})
 
 _RESUME_VALUE_RE = re.compile(r"([A-Za-z][A-Za-z_ -]*?)\s*(?::|#|\s)\s*#?(\d+)\b")
 _AGENT_NOTE_MARKER = re.compile(r"agent-note[:-]v1|\*\*Agent note\*\*", re.IGNORECASE)
 _NOTE_STATE_RE = re.compile(r"\bstate\s*[:=]\s*([A-Za-z_-]+)", re.IGNORECASE)
-_NOTE_VERDICT_RE = re.compile(r"\bverdict\s*[:=]\s*([A-Za-z0-9][\w -]*)", re.IGNORECASE)
+# Same value rule as lane_guard._VERDICT_RE: the value stays on its
+# line, and a word followed by `=` or `:` ends it, so `verdict=none
+# resume=...` reads as `none` (a non-verdict), never `none_resume`.
+_NOTE_VERDICT_RE = re.compile(
+    r"\bverdict[ \t]*[:=][ \t]*([A-Za-z0-9][\w-]*(?:[ \t]+(?![\w-]+\s*[:=])[\w-]+)*)",
+    re.IGNORECASE,
+)
 _NOTE_RESUME_RE = re.compile(r"\bresume\s*[:=]\s*([^\n;]+)", re.IGNORECASE)
 
 
@@ -306,6 +347,27 @@ def parse_resume_condition(value) -> str | None:
     return f"{kind}:{m.group(2)}"
 
 
+# Standing bot-maintained issues (#24 triage, 2026-12-02): an issue a
+# bot keeps open on purpose and rewrites itself, such as Renovate's
+# Dependency Dashboard. It has no fix to land and no verdict that
+# lasts (each dashboard refresh is a body edit, which the freshness
+# rule reads as news), so importing it for triage only repeats the
+# same verdict. It is reported as standing coverage instead. Matched
+# on the exact author and title pair; the lane guard's `coverage`
+# check applies the same rule.
+STANDING_BOT_ISSUES = frozenset({("renovate[bot]", "Dependency Dashboard")})
+
+
+def is_standing_bot_issue(issue: dict) -> bool:
+    """True for an issue a bot keeps open as a standing dashboard."""
+    author = issue.get("author")
+    if isinstance(author, dict):
+        author = author.get("login")
+    if author is None:
+        author = (issue.get("user") or {}).get("login")
+    return (str(author or ""), str(issue.get("title") or "")) in STANDING_BOT_ISSUES
+
+
 def verdict_coverage(issue: dict) -> dict | None:
     """{"verdict", "resume"} when the issue's recorded verdict parks
     it under F2b, else None. The issue dict carries `labels`,
@@ -321,42 +383,11 @@ def verdict_coverage(issue: dict) -> dict | None:
     )
     if not resume:
         return None
+    kind, _, target = resume.partition(":")
+    if kind == OWNER_DECISION and str(issue.get("number") or target) != target:
+        # An owner decision parks only the issue that waits on it.
+        return None
     return {"verdict": verdict, "resume": resume}
-
-
-def verdict_from_comments(comments: list) -> dict:
-    """{"verdict", "resume_condition"} read from the newest agent
-    note, or {} when that note is not a recorded triage verdict.
-
-    Mirrors the lane-guard freshness rule: the scan stops at the
-    newest non-bot comment — a human comment or a newer agent note
-    of any other state means the verdict is no longer the newest
-    signal, so it does not cover.
-    """
-    for c in reversed(comments or []):
-        body = c.get("body") or ""
-        if not _AGENT_NOTE_MARKER.search(body):
-            user = c.get("user") or {}
-            if user.get("type") == "Bot":
-                continue  # bots (CI, sweepers) are not news
-            return {}
-        head = body[:600]
-        m_state = _NOTE_STATE_RE.search(head)
-        m_verdict = _NOTE_VERDICT_RE.search(head)
-        if (
-            not m_state
-            or m_state.group(1).lower().replace("-", "_") != "triaged"
-            or not m_verdict
-        ):
-            return {}
-        out = {"verdict": _norm_token(m_verdict.group(1))}
-        m_resume = _NOTE_RESUME_RE.search(head)
-        if m_resume:
-            resume = parse_resume_condition(m_resume.group(1))
-            if resume:
-                out["resume_condition"] = resume
-        return out
-    return {}
 
 
 def verdict_from_comments(comments: list) -> dict:
@@ -396,14 +427,6 @@ def verdict_from_comments(comments: list) -> dict:
             out["verdict_at"] = c["created_at"]
         return out
     return {}
-
-
-def _parse_ts(value) -> datetime | None:
-    """An ISO-8601 timestamp, or None when it cannot be read."""
-    try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except (ValueError, TypeError):
-        return None
 
 
 # Timeline event -> the kind of issue change it proves, kept in step
@@ -534,8 +557,12 @@ def fetch_issue_verdict(repo: str, number: int, gh: str = "gh") -> dict:
 
 def resume_fulfilled(resume: str, state: str | None) -> bool | None:
     """True/False when `state` settles the resume condition, None
-    when the state is unknown or unrecognised."""
+    when the state is unknown or unrecognised. An owner decision is
+    never fulfilled by live state: only the freshness rules (a human
+    comment, a label, commit or body change) release it."""
     kind, _, _ = resume.partition(":")
+    if kind == OWNER_DECISION:
+        return False
     if kind == "dependency_closed":
         if state == "closed":
             return True
@@ -605,7 +632,10 @@ def resolve_resume(
     to target state (`"closed"` / `"open"` for a dependency,
     `"merged"` / `"open"` / `"closed"` for a slice); with no map the
     target is read live. A resume condition absent from the map is
-    unknown, never assumed fulfilled."""
+    unknown, never assumed fulfilled. An owner decision needs no
+    lookup: it is never fulfilled by live state."""
+    if resume.partition(":")[0] == OWNER_DECISION:
+        return False
     if states is not None:
         if resume not in states:
             return None
@@ -656,6 +686,19 @@ def broker_coverage(
 # ---------------------------------------------------------------------------
 
 
+# The verdict-note form a triage lane records when the issue stays
+# open (#12233 F2b). Coverage parks an effort/m or effort/l issue only
+# on a note in this form; a free-text triage comment does not park it,
+# so the next pass imports the issue for triage again (on 2026-12-02 a
+# run of plan indexes and blocked designs was re-triaged within hours
+# for this reason). The packet's acceptance carries this template.
+VERDICT_NOTE_TEMPLATE = (
+    "<!-- agent-note:v1 state=triaged task=<task-id> "
+    "resume=<slice_landed|dependency_closed|owner_decision>:<number> "
+    "verdict=<token> -->"
+)
+
+
 def triage_packet(repo: str, issue: dict, checked_at: str) -> dict:
     number = issue["number"]
     title = issue.get("title") or f"issue {number}"
@@ -694,6 +737,10 @@ def triage_packet(repo: str, issue: dict, checked_at: str) -> dict:
                 "Issue triaged per the standing triage doctrine: annotate, validate, and "
                 "either fix it in a small edit (merge with a closing keyword) or return it "
                 "to the queue for real work",
+                "If the issue stays open, start the verdict comment with this line so "
+                "coverage parks it (#12233 F2b; a free-text comment is re-imported on the "
+                f"next pass): {VERDICT_NOTE_TEMPLATE}. owner_decision names this issue "
+                "itself; the issue needs an effort/m or effort/l label.",
             ],
             "tests": [
                 "Triage verdict recorded on the issue; if a small fix, the merged PR "
@@ -741,12 +788,17 @@ def merge_watch_packet(repo: str, issue: dict, pr: dict, checked_at: str) -> dic
             "note if main has superseded it."
         ),
         "priority": 30,
-        "dedupe_key": f"repo-health:v1:merge-watch:{repo}:pr:{pr_number}",
+        # Share the warden's canonical key so all shepherd paths dedupe
+        # onto one live task per PR and the broker's coverage matcher sees it.
+        "dedupe_key": f"repo-health:v1:pr:{repo}:pr:{pr_number}",
         "payload": {
             "schema": "repo-task/v1",
             "kind": "pr_shepherd",
             "repo": repo,
             "queue": None,  # filled by the caller with the pilot queue
+            "prs": [
+                {"number": pr_number, "url": pr_url, "title": pr.get("title") or ""}
+            ],
             "issue": {
                 "number": number,
                 "url": issue_url,
@@ -795,7 +847,7 @@ def merge_watch_packet(repo: str, issue: dict, pr: dict, checked_at: str) -> dic
                 "coverage reconciliation (#4951)."
             ),
             "timebox_minutes": 45,
-            "max_attempts": 4,
+            "max_attempts": 1000,
             "context_refs": [issue_url, pr_url],
             "dedupe": {
                 "checked_at": checked_at,
@@ -930,6 +982,8 @@ def ready_shepherd_candidates(
     fail-closed rule as the fetch paths.
     """
     now = _parse_ts(checked_at)
+    if now is None or now.utcoffset() is None:
+        return []
     candidates: list[dict] = []
     for pr in pulls:
         number = pr.get("number")
@@ -942,11 +996,82 @@ def ready_shepherd_candidates(
         created = pr.get("created_at")
         if not created:
             continue
-        age = now - _parse_ts(created)
+        created_at = _parse_ts(created)
+        if created_at is None or created_at.utcoffset() is None:
+            continue
+        age = now - created_at
         if age.total_seconds() < SHEPHERD_MIN_AGE_HOURS * 3600:
             continue
         candidates.append(pr)
     return candidates
+
+
+def _enqueue_response(stdout: str) -> dict:
+    """Read the broker row JSON after the CLI's human status lines."""
+    start = stdout.find("{")
+    if start < 0:
+        return {}
+    try:
+        response = json.loads(stdout[start:])
+    except json.JSONDecodeError:
+        return {}
+    return response if isinstance(response, dict) else {}
+
+
+_TERMINAL_TASK_STATUSES = {"done", "failed", "cancelled"}
+_LIVE_TASK_STATUSES = {"queued", "claimed", "parked", "blocked", "handed_off"}
+
+
+def _is_live_task_response(response: dict) -> bool:
+    """Coverage requires the CLI's returned live task row, not exit 0 alone."""
+    task_id = response.get("id")
+    status = response.get("status")
+    return (
+        type(task_id) is int
+        and task_id > 0
+        and isinstance(status, str)
+        and status in _LIVE_TASK_STATUSES
+    )
+
+
+def _is_terminal_dedupe_response(response: dict) -> bool:
+    """Recognize both broker metadata and the CLI's returned terminal row."""
+    dedupe_match = response.get("dedupe_match")
+    status = response.get("status")
+    return (
+        isinstance(dedupe_match, dict)
+        and dedupe_match.get("rule") == "dedupe_key_terminal"
+    ) or (isinstance(status, str) and status in _TERMINAL_TASK_STATUSES)
+
+
+def _terminal_retry_key(packet: dict) -> str | None:
+    """Give a previously completed packet one new, deterministic key.
+
+    Coverage imports are keyed canonically per issue/PR. A completed row
+    still owns that key but is not live coverage; the queue explicitly
+    instructs producers to suffix the key for a later dispatch. Using the
+    packet's checked_at timestamp makes two workers in the same pass
+    dedupe together while allowing a later reconciliation pass to requeue
+    the still-open item.
+    """
+    key = packet.get("dedupe_key")
+    payload = packet.get("payload") or {}
+    subject = payload.get("issue") or payload.get("pr") or {}
+    repo = payload.get("repo")
+    number = subject.get("number")
+    dedupe = payload.get("dedupe") or {}
+    checked_at = dedupe.get("checked_at") or subject.get("state_checked_at")
+    if (
+        not isinstance(key, str)
+        or ":dispatch:" in key
+        or not isinstance(repo, str)
+        or not isinstance(number, int)
+        or not isinstance(checked_at, str)
+    ):
+        return None
+    seed = f"{key}:{repo}:{number}:{checked_at}".encode("utf-8")
+    suffix = hashlib.sha256(seed).hexdigest()[:8]
+    return f"{key}:dispatch:{suffix}"
 
 
 def enqueue_packet(
@@ -964,40 +1089,89 @@ def enqueue_packet(
     file is unique per enqueue: an ad-hoc run overlapping the scheduled
     one must never overwrite or delete the other's packet.
     """
-    payload = packet["payload"]
-    repo_slug = payload["repo"].replace("/", "-")
-    # Issue packets key the temp file on the issue; PR packets
-    # (merge-watch, shepherd) key it on the PR.
-    number = (payload.get("issue") or payload["pr"])["number"]
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f"coverage-{repo_slug}-{number}-",
-        suffix=".json",
-        dir=os.environ.get("TMPDIR") or None,
-    )
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w") as fh:
-            json.dump(packet, fh)
-        env = os.environ.copy()
-        env["REPO_QUEUE_BROKER_URL"] = broker_url
-        env["REPO_QUEUE_TOKEN_FILE"] = str(token_file)
+
+    def run_once(candidate: dict) -> subprocess.CompletedProcess:
+        payload = candidate["payload"]
+        repo_slug = payload["repo"].replace("/", "-")
+        # Issue packets key the temp file on the issue; PR packets
+        # (merge-watch, shepherd) key it on the PR.
+        number = (payload.get("issue") or payload["pr"])["number"]
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f"coverage-{repo_slug}-{number}-",
+            suffix=".json",
+            dir=os.environ.get("TMPDIR") or None,
+        )
+        tmp = Path(tmp_name)
         try:
-            out = subprocess.run(
+            with os.fdopen(fd, "w") as fh:
+                json.dump(candidate, fh)
+            env = os.environ.copy()
+            env["REPO_QUEUE_BROKER_URL"] = broker_url
+            env["REPO_QUEUE_TOKEN_FILE"] = str(token_file)
+            return subprocess.run(
                 [fleet, "queue", "enqueue", str(tmp), "--queue", queue],
                 capture_output=True,
                 text=True,
                 timeout=120,
                 env=env,
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            # A launch failure or timeout is an enqueue failure, not a
-            # reason to abandon the remaining issues and the report.
-            return False, f"could not run enqueue: {exc}"
-    finally:
-        tmp.unlink(missing_ok=True)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    try:
+        out = run_once(packet)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        # A launch failure or timeout is an enqueue failure, not a
+        # reason to abandon the remaining issues and the report.
+        return False, f"could not run enqueue: {exc}"
     if out.returncode != 0:
         return False, (out.stderr or out.stdout).strip()[:300]
-    return True, out.stdout.strip()[:300]
+
+    response = _enqueue_response(out.stdout)
+    if not _is_terminal_dedupe_response(response):
+        if not _is_live_task_response(response):
+            return (
+                False,
+                f"enqueue returned no live task acknowledgement: {out.stdout.strip()[:240]}",
+            )
+        return True, out.stdout.strip()[:300]
+
+    retry_key = _terminal_retry_key(packet)
+    if retry_key is None:
+        return False, (
+            "terminal dedupe hit, but packet has no safe dispatch suffix: "
+            f"{out.stdout.strip()[:240]}"
+        )
+    retry_payload = {
+        **packet["payload"],
+        "dedupe_override": (
+            "Coverage reconciliation retried this still-open item after its previous "
+            "queue task reached a terminal state."
+        ),
+    }
+    retry_packet = {
+        **packet,
+        "dedupe_key": retry_key,
+        "payload": retry_payload,
+    }
+    try:
+        retry = run_once(retry_packet)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"terminal dedupe retry could not run: {exc}"
+    if retry.returncode != 0:
+        return False, (retry.stderr or retry.stdout).strip()[:300]
+    retry_response = _enqueue_response(retry.stdout)
+    if _is_terminal_dedupe_response(retry_response):
+        return False, (
+            "dispatch-suffixed terminal dedupe retry was not filed: "
+            f"{retry.stdout.strip()[:240]}"
+        )
+    if not _is_live_task_response(retry_response):
+        return False, (
+            "dispatch-suffixed retry returned no live task acknowledgement: "
+            f"{retry.stdout.strip()[:240]}"
+        )
+    return True, retry.stdout.strip()[:300]
 
 
 # ---------------------------------------------------------------------------
@@ -1038,12 +1212,14 @@ def render_report(
     total_unread = sum(len(r.get("verdict_unread_issues", [])) for r in results)
     total_fulfilled = sum(len(r.get("resume_fulfilled_issues", [])) for r in results)
     total_stale = sum(len(r.get("stale_issues", [])) for r in results)
+    total_standing = sum(r.get("standing_covered", 0) for r in results)
     lines += [
         "",
         f"**Total uncovered: {total_uncovered}** · imported this run: {total_imported}",
         f"Open-PR covered (#4951): {total_pr} · merge-watch imported this run: {total_watch}",
         f"Ready-PR shepherd candidates (#12280): {total_shepherd} · shepherd imported this run: {total_shepherd_imported}",
         f"Verdict covered (#12233 F2b): {total_verdict}",
+        f"Standing bot dashboards (never imported): {total_standing}",
         f"Verdict unread (fetch failed — skipped from import): {total_unread} "
         f"· resume condition fulfilled (due for re-triage): {total_fulfilled} "
         f"· verdict stale (changed after the verdict): {total_stale}",
@@ -1096,11 +1272,11 @@ def render_report(
             "",
         ]
         for r, i in pr_any:
-            pr = i.get("pr") or {}
-            lines.append(
-                f"- {r['repo']}#{i['number']} — PR #{pr.get('number')} "
-                f"({pr.get('branch') or 'branch unknown'})"
-            )
+            for pr in i.get("prs", []):
+                lines.append(
+                    f"- {r['repo']}#{i['number']} — PR #{pr.get('number')} "
+                    f"({pr.get('branch') or 'branch unknown'})"
+                )
         lines.append("")
     verdict_any = [(r, i) for r in results for i in r.get("verdict_covered_issues", [])]
     if verdict_any:
@@ -1113,6 +1289,15 @@ def render_report(
                 f"- {r['repo']}#{i['number']} — verdict {i.get('verdict')} "
                 f"(resume {i.get('resume')})"
             )
+        lines.append("")
+    standing_any = [(r, i) for r in results for i in r.get("standing_issues", [])]
+    if standing_any:
+        lines += [
+            "## Standing bot dashboards — kept open by their bot, no triage packet",
+            "",
+        ]
+        for r, i in standing_any:
+            lines.append(f"- {r['repo']}#{i['number']} — {i.get('title', '')}")
         lines.append("")
     uncovered_any = [(r, i) for r in results for i in r.get("uncovered_issues", [])]
     if uncovered_any:
@@ -1157,7 +1342,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fixture", default=None)
     args = ap.parse_args(argv)
 
-    checked_at = now_iso(args.now)
+    try:
+        checked_at = now_iso(args.now)
+    except FetchError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     do_import = bool(args.do_import)
     mode_name = "import" if do_import else "observe"
 
@@ -1170,12 +1359,30 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: no pilot queue covers {sorted(unknown)}", file=sys.stderr)
             return 2
 
+    # Fixture presence is decided by the flag, never truthiness
+    # (#23928): an empty/non-object fixture must fail closed here,
+    # not fall through to live mode (token read + network).
     fixture = None
-    if args.fixture:
-        fixture = json.loads(Path(args.fixture).read_text())
+    if args.fixture is not None:
+        try:
+            fixture = json.loads(Path(args.fixture).read_text())
+        except (OSError, ValueError) as exc:
+            print(f"error: cannot load fixture {args.fixture}: {exc}", file=sys.stderr)
+            return 2
+        if (
+            not isinstance(fixture, dict)
+            or not isinstance(fixture.get("issues"), dict)
+            or not isinstance(fixture.get("coverage"), dict)
+        ):
+            print(
+                "error: fixture must be a JSON object with 'issues' and "
+                "'coverage' objects",
+                file=sys.stderr,
+            )
+            return 2
 
     token = ""
-    if not fixture:
+    if fixture is None:
         try:
             token = Path(args.token_file).read_text().strip()
         except OSError as exc:
@@ -1197,10 +1404,12 @@ def main(argv: list[str] | None = None) -> int:
     # for a slice), so the resume-fulfilment check runs offline. An
     # absent map is an empty map (unknown, never fulfilled), never a
     # live lookup: fixtures must not touch the network.
-    resume_states = (fixture.get("resume_targets") or {}) if fixture else None
+    resume_states = (
+        (fixture.get("resume_targets") or {}) if fixture is not None else None
+    )
     for queue, repo in selected:
         try:
-            if fixture:
+            if fixture is not None:
                 issues = fixture["issues"][repo]
                 cov = fixture["coverage"][repo]
                 pulls = (fixture.get("pulls") or {}).get(repo, [])
@@ -1218,7 +1427,7 @@ def main(argv: list[str] | None = None) -> int:
         # unknown: it is skipped from the import below, never
         # treated as verdict-free.
         verdict_read_failed: set[int] = set()
-        if not fixture:
+        if fixture is None:
             # #12233 F2b: the broker diff cannot see verdicts. For
             # the effort issues it calls uncovered, read the recorded
             # verdict from the issue's comments and merge it into the
@@ -1242,8 +1451,19 @@ def main(argv: list[str] | None = None) -> int:
         pr_coverage = build_pr_coverage(pulls)
         broker_uncovered = cov.get("uncovered_issues", [])
         uncovered = [i for i in broker_uncovered if i["number"] not in pr_coverage]
+
+        # Standing bot dashboards (STANDING_BOT_ISSUES) are reported,
+        # never imported for triage.
+        issue_by_number = {i["number"]: i for i in issues}
+        standing = [
+            {**i, "title": issue_by_number.get(i["number"], i).get("title", "")}
+            for i in uncovered
+            if is_standing_bot_issue(issue_by_number.get(i["number"], i))
+        ]
+        standing_numbers = {i["number"] for i in standing}
+        uncovered = [i for i in uncovered if i["number"] not in standing_numbers]
         pr_covered = [
-            {**i, "pr": pr_coverage[i["number"]]}
+            {**i, "prs": pr_coverage[i["number"]]}
             for i in broker_uncovered
             if i["number"] in pr_coverage
         ]
@@ -1303,23 +1523,24 @@ def main(argv: list[str] | None = None) -> int:
         watch_imported = 0
         if do_import and pr_covered:
             for issue in pr_covered:
-                packet = merge_watch_packet(repo, issue, issue["pr"], checked_at)
-                ok, detail = enqueue_packet(
-                    packet, queue, args.fleet, args.broker_url, args.token_file
-                )
-                if ok:
-                    watch_imported += 1
-                else:
-                    errors.append(
-                        f"merge-watch enqueue failed for {repo}#{issue['number']}: {detail}"
+                for pr in issue["prs"]:
+                    packet = merge_watch_packet(repo, issue, pr, checked_at)
+                    ok, detail = enqueue_packet(
+                        packet, queue, args.fleet, args.broker_url, args.token_file
                     )
+                    if ok:
+                        watch_imported += 1
+                    else:
+                        errors.append(
+                            f"merge-watch enqueue failed for {repo}#{pr['number']}: {detail}"
+                        )
 
         # #12280: ready PRs older than 6h with no live task naming
         # them get a warden-keyed shepherd packet. The broker's PR
         # diff is the authority on "live task naming it"; a live-mode
         # answer without a PR section means the broker predates the
         # PR half — an error, never a licence to file blind.
-        if fixture:
+        if fixture is not None:
             fixture_uncovered = cov.get("uncovered_pulls")
             uncovered_pull_numbers = (
                 {p["number"] for p in fixture_uncovered}
@@ -1342,7 +1563,7 @@ def main(argv: list[str] | None = None) -> int:
             ready_shepherd_candidates(
                 pulls,
                 uncovered_pull_numbers,
-                {i["pr"]["number"] for i in pr_covered},
+                {pr["number"] for i in pr_covered for pr in i["prs"]},
                 checked_at,
             )
             if pr_diff_known
@@ -1370,6 +1591,8 @@ def main(argv: list[str] | None = None) -> int:
                 "covered": cov.get("covered", 0),
                 "pr_covered": len(pr_covered),
                 "pr_covered_issues": pr_covered,
+                "standing_covered": len(standing),
+                "standing_issues": standing,
                 "verdict_covered": len(verdict_covered),
                 "verdict_covered_issues": verdict_covered,
                 "verdict_unread": len(verdict_unread),

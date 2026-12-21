@@ -33,7 +33,48 @@ pub const REFILL_FRESH_SECS: u64 = 30 * 60;
 /// How long a handed-out issue is kept from being handed out again here.
 pub const HANDED_TTL_SECS: u64 = 2 * 60 * 60;
 /// The rank of an entry no label ranked.
-pub const RANK_UNRANKED: u64 = 6;
+pub const RANK_UNRANKED: u64 = 8;
+
+/// The intake total order (#16863): one ordering for every intake
+/// path — the priority rung's label queries (`next::candidates`),
+/// the sort of what they collect, and this list's hand-out
+/// ([`Shortlist::take`]) all use it, so "next" means the same thing
+/// however an agent arrived.
+///
+/// First key: the label rank below (lower is sooner) — the full
+/// ratified band set in band order (`doc/agents/priority-model.md`):
+/// expedite, critical, high, next-up/next, normal, low. The
+/// singleton labels are intake vocabulary, not bands: `now` keeps
+/// the seat it has always had between critical and high, and
+/// `next-up`/`next` sit between high and normal, next-up first
+/// (it names the queue profile's 25 band; `next` is the plainer
+/// gate label).
+///
+/// Legacy bands are not bands, and they are never silently
+/// unranked: `priority/very-high` ranks as its re-judged equivalent
+/// high, and `priority/medium` as normal — the treatment the
+/// priority model prescribes per issue, applied here mechanically
+/// so a legacy-labelled issue stays visible to intake until a
+/// person re-judges its label.
+///
+/// Second key: the issue number, ascending. Within a rank, oldest
+/// first — a repo's numbers are issued in creation order, which is
+/// why the label queries ask GitHub for `sort=created` ascending:
+/// the three paths agree because they are the same order.
+pub const LABEL_RANKS: [(&str, u64); 10] = [
+    ("expedite", 0),
+    ("priority/critical", 1),
+    ("now", 2),
+    ("priority/high", 3),
+    // Legacy, not a band: ranks as high, its re-judged equivalent.
+    ("priority/very-high", 3),
+    ("next-up", 4),
+    ("next", 5),
+    ("priority/normal", 6),
+    // Legacy, not a band: ranks as normal, its re-judged equivalent.
+    ("priority/medium", 6),
+    ("priority/low", 7),
+];
 
 const LOCK_STALE_SECS: u64 = 30;
 const LOCK_TRIES: u32 = 100;
@@ -72,20 +113,15 @@ pub struct Shortlist {
     pub handed: Vec<Handed>,
 }
 
-/// The rank a set of labels gives an issue. Lower is sooner.
+/// The rank a set of labels gives an issue: the best (lowest) rank
+/// in [`LABEL_RANKS`] among its labels, or [`RANK_UNRANKED`] when no
+/// label ranks. Lower is sooner.
 pub fn rank_of(labels: &[String]) -> u64 {
-    const ORDER: [&str; 6] = [
-        "expedite",
-        "priority/critical",
-        "now",
-        "priority/high",
-        "next",
-        "priority/normal",
-    ];
-    ORDER
+    LABEL_RANKS
         .iter()
-        .position(|l| labels.iter().any(|have| have == l))
-        .map(|p| p as u64)
+        .filter(|(label, _)| labels.iter().any(|have| have == label))
+        .map(|(_, rank)| *rank)
+        .min()
         .unwrap_or(RANK_UNRANKED)
 }
 
@@ -220,13 +256,20 @@ impl Shortlist {
         true
     }
 
-    /// Hand out the soonest entry: lowest rank, then oldest.
+    /// Hand out the soonest entry, by the intake total order (see
+    /// [`LABEL_RANKS`]): lowest rank, then lowest issue number. An
+    /// entry handed out here within the window is never handed out
+    /// again, even when a stale row for it is still listed: a
+    /// priority reservation removes its row (see
+    /// [`Shortlist::reserve_from`]), but a row written before that,
+    /// or restored from an old file, must not resurrect the issue.
     pub fn take(&mut self, to: &str, now: u64) -> Option<Entry> {
         let index = self
             .entries
             .iter()
             .enumerate()
-            .min_by_key(|(_, e)| (e.rank, e.added_at, e.issue))
+            .filter(|(_, e)| !self.recently_handed(&e.repo, e.issue))
+            .min_by_key(|(_, e)| (e.rank, e.issue))
             .map(|(i, _)| i)?;
         let entry = self.entries.remove(index);
         self.handed.push(Handed {
@@ -236,6 +279,27 @@ impl Shortlist {
             at: now,
         });
         Some(entry)
+    }
+
+    /// Record a priority hand-out: the first of `found` not handed
+    /// out here within the window. The hand-out is total: any
+    /// shortlist row for the same repo/issue is removed in the same
+    /// step, so a later [`Shortlist::take`] cannot hand the issue
+    /// out a second time (#14651).
+    pub fn reserve_from(&mut self, to: &str, now: u64, found: &[Entry]) -> Option<Entry> {
+        let pick = found
+            .iter()
+            .find(|e| !self.recently_handed(&e.repo, e.issue))
+            .cloned()?;
+        self.entries
+            .retain(|e| !(e.repo == pick.repo && e.issue == pick.issue));
+        self.handed.push(Handed {
+            repo: pick.repo.clone(),
+            issue: pick.issue,
+            to: to.to_string(),
+            at: now,
+        });
+        Some(pick)
     }
 
     pub fn is_low(&self, low_water: u64) -> bool {
@@ -390,21 +454,7 @@ pub fn update<T>(path: &Path, now: u64, change: impl FnOnce(&mut Shortlist) -> T
 /// outside the lock would let two runs at the same moment both pick
 /// the same issue.
 pub fn reserve(path: &Path, now: u64, to: &str, found: &[Entry]) -> R<Option<Entry>> {
-    update(path, now, |list| {
-        let pick = found
-            .iter()
-            .find(|e| !list.recently_handed(&e.repo, e.issue))
-            .cloned();
-        if let Some(entry) = &pick {
-            list.handed.push(Handed {
-                repo: entry.repo.clone(),
-                issue: entry.issue,
-                to: to.to_string(),
-                at: now,
-            });
-        }
-        pick
-    })
+    update(path, now, |list| list.reserve_from(to, now, found))
 }
 
 // ---- the verbs ----

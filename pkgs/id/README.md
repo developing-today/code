@@ -1,6 +1,6 @@
 # id
 
-A peer-to-peer file sharing CLI built with [Iroh](https://iroh.computer). Store, retrieve, and share files across a decentralized network with optional collaborative web editing.
+A peer-to-peer collaboration platform built with [Iroh](https://iroh.computer). Its file core stores, retrieves and shares files across a decentralized network; the same binary also ships the layers above it — signed event logs addressed as `id://` records, multiplayer worlds, the directory, groups and group encryption, the currency registry, and an optional collaborative web UI. The `id` Rust facade re-exports the workspace API at historical `id::` paths; the command layer lives in `id-cli`.
 
 ## The book
 
@@ -15,13 +15,15 @@ package's front door.
 
 ## Features
 
+- [Roc application libraries](packages/README.md) — look up a function, generate an editable app and build it for the browser, Linux terminal or ID world host. The [app development guide](book/development/app-development.md#build-an-editable-app-with-the-roc-kit) walks through the first save and restore.
+- [Native portable graphs](scripts/graph/README.md#native-graph-in-the-main-id-binary) — evaluate app proposals, query connected links and share selected records and verified content with `id graph`.
 - **P2P File Sharing**: Store and retrieve files using content-addressed hashes over the Iroh network
 - **Named Tags**: Reference files by human-readable names instead of hashes
 - **Metadata Tags**: Attach arbitrary key-value metadata to files with binary-safe keys/values and structured search syntax
 - **Remote Operations**: Run commands against remote peers by node ID
 - **Collaborative Editor**: Real-time multi-user text editing via WebSocket (web UI)
 - **Interactive REPL**: Shell-like interface with pipes, subshells, and heredocs
-- **Peer Discovery**: Automatic local network peer discovery
+- **Peer Discovery**: Gossip-based wide-area discovery and mDNS local discovery (both on by default), with opt-in mainline DHT address lookup and publishing
 - **Content Modes**: Smart rendering for text, markdown, images, video, audio, and PDF
 - **Themes**: Terminal-inspired UI themes (sneak, arch, mech)
 
@@ -32,11 +34,11 @@ package's front door.
 ```bash
 nix develop   # Enter dev shell with all tools
 
-# Library-only build (no web dependencies)
+# Lib variant (no web dependencies)
 just build-lib
 just serve-lib
 
-# Full build with web UI (requires Bun)
+# Web variant (requires Bun)
 just build
 just serve
 ```
@@ -44,16 +46,57 @@ just serve
 ### With Cargo
 
 ```bash
-# Default build: sandbox and world included, no web UI
-# (--no-default-features would also remove sandbox and world)
+# Lib variant (no web UI): world state and sandbox execution are defaults
+# (--no-default-features also removes those capabilities; it is not the web switch)
 cargo build
 cargo run -- serve
 
-# With web UI (build assets first)
+# Web variant (build assets first)
 cd web && bun install && bun run build && cd ..
 cargo build --features web
 cargo run --features web -- serve --web
 ```
+
+The lib/web split is the `web` feature. The default build enables
+`world-state` and `sandbox-exec`; the former carries journal/replay/rendering,
+and the latter adds program compilation and execution. `--no-default-features`
+turns both off (the legacy `world` and `sandbox` feature names remain aliases).
+
+## Five-minute path
+
+Phase 12 exit criterion 1 (#12595): from an empty directory to a
+running world a friend can join in under 5 minutes, one command per
+step. `pkgs/id/scripts/five-minute-path.sh` runs the path and prints
+the elapsed time; run it from anywhere — it creates its own run
+directory, clones the repo, builds `id`, serves a world, mints an
+invite, and has a second node join it:
+
+```bash
+pkgs/id/scripts/five-minute-path.sh
+# ... per-step output ...
+# RESULT verdict=PASS elapsed_s=123 budget_s=300 world=five-minute steps=clone=12 build=80 serve=3 invite=1 join=2 records=1 run_dir=/tmp/tmp.XXXXXX
+```
+
+The steps, one command each (the script runs exactly these):
+
+```bash
+git clone --depth 1 https://github.com/developing-today/code.git five-minute-path
+cargo build --profile bootstrap -p id   # in five-minute-path/pkgs/id (disposable, unoptimized CLI; defaults keep `world-state` and `sandbox-exec` enabled)
+id serve --world --world-name five-minute --data-dir host --iroh-port 17001 --no-relay --no-gossip --no-mdns
+id --data-dir host id                                # the host's node id
+id world invite <node> --name friend --world five-minute --addr 127.0.0.1:17001 --no-relay
+id world join <node> --capability <cap> --world five-minute --addr 127.0.0.1:17001 --no-relay --command-mode --json
+id world records <node> --capability <cap> --world five-minute --addr 127.0.0.1:17001 --no-relay
+```
+
+The admin token is a fresh random value passed only through
+`ID_WORLD_ADMIN_TOKEN`; the guest capability travels via
+`ID_WORLD_CAPABILITY`. All traffic is direct loopback, so no relay,
+DHT, gossip, or mDNS is involved. `--dry-run` prints the steps without
+running them; `--id-bin PATH` skips the clone and build steps (reported
+as skipped in the `RESULT` line). The script exits 0 only when the
+path completes under the 300-second budget. The timed result is
+recorded on #12595, where the Phase 12 exit audit (#12231) can cite it.
 
 ## Usage
 
@@ -240,40 +283,55 @@ it is — a valid world capability, minted by the host's admin with
 
 ## CLI Commands
 
-| Command        | Aliases                        | Description                                             |
-| -------------- | ------------------------------ | ------------------------------------------------------- |
-| `serve`        |                                | Start server for peer requests                          |
-| `publish`      |                                | Publish a program (world) on the running `id serve`     |
-| `unpublish`    |                                | Remove a dynamic publication from the running serve     |
-| `publications` |                                | List the running serve node's dynamic publications      |
-| `repl`         | `shell`                        | Interactive REPL with pipes and subshells               |
-| `put`          | `in`, `add`, `store`, `import` | Store files in blob store                               |
-| `put-hash`     |                                | Store content by hash only (no named tag)               |
-| `send`         |                                | Copy a file from one server to another                  |
-| `get`          |                                | Retrieve files by name or hash                          |
-| `get-hash`     |                                | Retrieve file by hash with explicit output path         |
-| `cat`          | `output`, `out`                | Output file content to stdout                           |
-| `show`         | `view`                         | Find file by pattern and output content                 |
-| `peek`         |                                | Preview with configurable head/tail lines               |
-| `find`         |                                | Find files by query, optionally output content          |
-| `search`       |                                | Search files and list all matches                       |
-| `list`         |                                | List all stored files                                   |
-| `tag`          | `label`, `link`                | Manage metadata tags on files                           |
-| `migrate-tags` | `migrate`                      | Add name/file auto-tags to existing files               |
-| `id`           |                                | Print local node public ID                              |
-| `key`          |                                | Export or import a passphrase-wrapped identity key      |
-| `keyset`       |                                | Show or change the identity's admin and device keys    |
-| `peers`        |                                | Discover and list known peers                           |
-| `world`        |                                | Mint invites for, and join, multiplayer worlds          |
-| `gallery`      |                                | Administer a program gallery directory                  |
-| `match-audit`  |                                | Export and verify signed match-audit v0 logs            |
-| `walk`         |                                | The #9106 walking skeleton, driven by hand              |
-| `group`        |                                | Groups: create, policy, add, remove, roles, join        |
-| `delegate`     |                                | Grant a delegate a scope in a group                     |
-| `revoke`       |                                | Revoke a delegation by its grant event ID               |
-| `doc`          |                                | Publish documents; list events/frontier/history         |
-| `claim`        |                                | Tag claims on any subject (set, clear, search)          |
-| `writer-sets`  |                                | Writer sets in the event store (show, expand, discover) |
+| Command         | Aliases                        | Description                                             |
+| --------------- | ------------------------------ | ------------------------------------------------------- |
+| `serve`         |                                | Start server for peer requests                          |
+| `publish`       |                                | Publish a program (world) on the running `id serve`     |
+| `unpublish`     |                                | Remove a dynamic publication from the running serve     |
+| `publications`  |                                | List the running serve node's dynamic publications      |
+| `repl`          | `shell`                        | Interactive REPL with pipes and subshells               |
+| `put`           | `in`, `add`, `store`, `import` | Store files in blob store                               |
+| `put-hash`      |                                | Store content by hash only (no named tag)               |
+| `send`          |                                | Copy a file from one server to another                  |
+| `get`           |                                | Retrieve files by name or hash                          |
+| `get-hash`      |                                | Retrieve file by hash with explicit output path         |
+| `cat`           | `output`, `out`                | Output file content to stdout                           |
+| `show`          | `view`                         | Find file by pattern and output content                 |
+| `peek`          |                                | Preview with configurable head/tail lines               |
+| `find`          |                                | Find files by query, optionally output content          |
+| `search`        |                                | Search files and list all matches                       |
+| `list`          |                                | List all stored files                                   |
+| `tag`           | `label`, `link`                | Manage metadata tags on files                           |
+| `migrate-tags`  | `migrate`                      | Add name/file auto-tags to existing files               |
+| `id`            |                                | Print local node public ID                              |
+| `key`           |                                | Export or import a passphrase-wrapped identity key      |
+| `keyset`        |                                | Show or change the identity's admin and device keys     |
+| `setup`         |                                | Create a native ID: key, recovery codes, genesis        |
+| `peers`         |                                | Discover and list known peers                           |
+| `world`         |                                | Mint invites for, and join, multiplayer worlds          |
+| `join`          |                                | Join a world from one `id://ticket` invitation          |
+| `share`         |                                | Mint a signed-release `id://ticket` for a named world   |
+| `gallery`       |                                | Administer a program gallery directory                  |
+| `registry`      |                                | Browse, search and show worlds in registry lists        |
+| `shell-listing` |                                | Publish, inspect and attest signed shell listings       |
+| `petname`       |                                | List the petnames one owner gave, read-only             |
+| `login`         |                                | Login bindings, challenge proofs and key unlock         |
+| `match-audit`   |                                | Export and verify signed match-audit v0 logs            |
+| `moderation`    |                                | Sign, inspect and resolve moderation labels             |
+| `walk`          |                                | The #9106 walking skeleton, driven by hand              |
+| `host`          |                                | Host mode: run a data root of worlds and operate it     |
+| `mcp`           |                                | Serve ID's general MCP gateway over stdio               |
+| `group`         |                                | Groups: create, policy, add, remove, roles, join        |
+| `delegate`      |                                | Grant a delegate a scope in a group                     |
+| `revoke`        |                                | Revoke a delegation by its grant event ID               |
+| `doc`           |                                | Publish documents; list events/frontier/history         |
+| `claim`         |                                | Tag claims on any subject (set, clear, search)          |
+| `compact`       |                                | Reclaim live-class event bytes (one retention pass)     |
+| `graph`         |                                | Evaluate app plans, query and share portable graph collections |
+| `nav`           |                                | Navigate the typed object graph (links, threads, paths) |
+| `talk`          |                                | Talk pages: post on and list an object's discussion     |
+| `hosted`        |                                | Push to and pull from a hosted instance over the bridge |
+| `writer-sets`   |                                | Writer sets in the event store (show, expand, discover) |
 
 ### Tag Subcommands
 
@@ -343,15 +401,18 @@ This provides: Rust 1.99.1, clippy, rustfmt, cargo-llvm-cov, cargo-audit, cargo-
 
 ```bash
 just test              # All fast tests (Rust + TypeScript unit + typecheck)
-just test-rust         # Rust tests only (~408 unit + ~93 integration)
-just test-unit         # Unit tests only (fast, ~408 tests)
-just test-integration  # Integration tests only (~93 tests)
-just test-web-unit     # TypeScript unit tests (~304 assertions)
-just test-e2e          # Playwright E2E (chromium + firefox, 276 tests)
-just test-nix          # nix flake check (27 checks — runs everything)
+just test-rust         # Rust tests only (unit + integration)
+just test-unit         # Unit tests only (fast)
+just test-integration  # Integration tests only
+just test-web-unit     # TypeScript unit tests
+just test-e2e          # Playwright E2E (chromium + firefox)
+just test-nix          # nix flake check (all checks — runs everything)
 just ci                # Full CI check suite
 just check             # Fix + CI (run before committing)
 ```
+
+Test totals are not stated here: a count is a measurement of one run on one
+date, and the book's building chapter records counts that way or not at all.
 
 See [`doc/testing-architecture`](../../doc/2026-03-29T00-00-00Z_reference_testing_architecture/2026-03-29T00-00-00Z_reference_testing_architecture.md) for the complete testing reference: 6 test layers, browser coverage matrix, environment comparison, and when to add tests where.
 
@@ -360,7 +421,7 @@ See [`doc/testing-architecture`](../../doc/2026-03-29T00-00-00Z_reference_testin
 ```bash
 just build-nix                  # Build web variant (nix build)
 just build-nix-lib              # Build lib variant (nix build .#id-lib)
-just test-nix                   # All 27 CI checks in sandbox (nix flake check)
+just test-nix                   # All CI checks in sandbox (nix flake check)
 just test-nixos-playwright-e2e  # Full Playwright in 4 NixOS VMs
 ```
 
@@ -401,24 +462,24 @@ web/                     # TypeScript frontend
 │                        # world surface
 └── dist/                # Built assets (embedded in binary)
 
-e2e/                     # Playwright E2E tests (138 tests × 2 browsers = 276)
-├── tests/autosave.spec.ts        # 7 autosave tests
-├── tests/basic.spec.ts           # 20 UI fundamental tests
-├── tests/editor-features.spec.ts # 47 editor feature tests
-├── tests/file-operations.spec.ts # 20 file/tag operation tests
-├── tests/navigation.spec.ts      # 17 navigation + SPA tests
-├── tests/websocket.spec.ts       # 22 WS + collaboration tests
-├── tests/world-surface.spec.ts   # 5 world surface tests
+e2e/                     # Playwright E2E tests
+├── tests/autosave.spec.ts        # autosave
+├── tests/basic.spec.ts           # UI fundamentals
+├── tests/editor-features.spec.ts # editor features
+├── tests/file-operations.spec.ts # file/tag operations
+├── tests/navigation.spec.ts      # navigation + SPA
+├── tests/websocket.spec.ts       # WebSocket + collaboration
+├── tests/world-surface.spec.ts   # world surface
 └── playwright.config.ts          # 3-mode config: local / nix sandbox / VM test
 
 nix/tests/                   # NixOS VM integration tests
-├── serve-test.nix           # HTTP API test (curl, ~15 assertions)
-├── e2e-test.nix             # Chromium --dump-dom DOM test (~10 assertions)
+├── serve-test.nix           # HTTP API test (curl)
+├── e2e-test.nix             # Chromium --dump-dom DOM test
 ├── integration-test.nix     # Full cli_integration suite including serve_tests
-└── playwright-e2e-test.nix  # 4-VM full Playwright (276 interactive tests)
+└── playwright-e2e-test.nix  # 4-VM full Playwright
 
 tests/
-└── cli_integration.rs   # ~93 integration tests
+└── cli_integration.rs   # Integration tests
 ```
 
 ## Documentation
@@ -426,7 +487,7 @@ tests/
 - [ARCHITECTURE.md](ARCHITECTURE.md) — System architecture and design decisions
 - [WEB.md](WEB.md) — Web interface documentation
 - [web/README.md](web/README.md) — Wire protocol and frontend details
-- [docs/](docs/) — Feature documentation (chronological)
+- [docs/](docs/) — Design-record archive (symlink to the repo-root `doc/` archive)
 - [AGENTS.md](AGENTS.md) — AI agent development guidelines
 
 ### ID program

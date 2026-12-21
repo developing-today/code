@@ -58,7 +58,24 @@
 //! - [`MatchKind::Prefix`]: Name/hash starts with query (good)
 //! - [`MatchKind::Contains`]: Name/hash contains query anywhere (okay)
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    net::SocketAddr,
+    path::Path,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+pub mod ranked;
+
+use id_core::admission_gate::{
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
+};
+use id_core::signed_envelope::{Envelope as SignedEnvelope, EnvelopeError};
+use id_store::admission::{
+    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
+    LifecycleRejection, OperationId, PipelineOutcome, QueuedOperation, Reauthorizer,
+};
 
 use anyhow::{Context, Result};
 use futures_lite::StreamExt;
@@ -74,8 +91,72 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::Semaphore, task::JoinSet};
 
 use crate::fileops::{FileOpError, FileOps};
+use id_core::abuse::{ABUSE_COUNTER_RETENTION_MS, AbuseEvaluator};
 use id_core::access::AccessPolicy;
 use id_core::discovery::{PeerAnnouncement, PeerDiscovery};
+
+fn abuse_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+
+fn abuse_counters_response(
+    abuse: Option<&Arc<std::sync::Mutex<AbuseEvaluator>>>,
+    now_ms: u64,
+) -> MetaResponse {
+    // No evaluator attached means no world traffic is recorded: answer the
+    // empty report, not an error, so `id peers --abuse` against a plain serve
+    // succeeds.
+    let Some(abuse) = abuse else {
+        return MetaResponse::AbuseCounters {
+            rows: Vec::new(),
+            policy: None,
+        };
+    };
+
+    // Prune and copy under the lock, then release it before sorting/building
+    // rows so reporting does not block frame charges on the evaluator.
+    let (mut snapshot, authorized) = {
+        let Ok(mut guard) = abuse.lock() else {
+            return MetaResponse::Error {
+                message: "abuse counters are unavailable: the evaluator lock is poisoned"
+                    .to_owned(),
+            };
+        };
+        guard.prune_counters(now_ms, ABUSE_COUNTER_RETENTION_MS);
+        (
+            guard.counters().copied_directional(),
+            guard.policy().authorized,
+        )
+    };
+    snapshot.sort_by(|a, b| a.0.cmp(&b.0));
+    let rows = snapshot
+        .into_iter()
+        .map(|((local, remote), counters)| AbuseCountersRow {
+            local,
+            remote,
+            inbound_frames: counters.inbound.frames,
+            inbound_bytes: counters.inbound.bytes,
+            outbound_frames: counters.outbound.frames,
+            outbound_bytes: counters.outbound.bytes,
+            unattributed_frames: counters.unattributed.frames,
+            unattributed_bytes: counters.unattributed.bytes,
+        })
+        .collect();
+    MetaResponse::AbuseCounters {
+        rows,
+        policy: Some(AbusePolicyView {
+            frames_per_sec: authorized.frames_per_sec,
+            frame_burst: authorized.frame_burst,
+            bytes_per_sec: authorized.bytes_per_sec,
+            byte_burst: authorized.byte_burst,
+        }),
+    }
+}
 
 /// Archive references are reserved for FileOps-generated metadata. Protocol
 /// peers may neither create nor change them through the general tag API.
@@ -86,13 +167,174 @@ fn is_reserved_archive_reference_key(key: &[u8]) -> bool {
     )
 }
 
+/// Signing domain of the meta-protocol admission carrier (P-ING-03,
+/// issue #10192): the payload is the postcard encoding of a
+/// [`MetaRequest`].
+pub const META_PROTOCOL_DOMAIN: &str = "id/sync/meta";
+
+/// Meta-protocol request ingress routed through the fixed admission
+/// pipeline (P-ING-03, issue #10192).
+///
+/// The carrier gate enforces domain separation, postcard decoding of
+/// [`MetaRequest`], and refusal of reserved archive-reference tag
+/// mutations (`archive.rename`, `archive.replace`, `archive.owner`)
+/// before any prepare hook runs or any ledger entry is written.
+pub struct MetaProtocolAdmission {
+    pipeline: AdmissionPipeline,
+}
+
+impl fmt::Debug for MetaProtocolAdmission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MetaProtocolAdmission")
+            .finish_non_exhaustive()
+    }
+}
+
+impl MetaProtocolAdmission {
+    /// Builds an admission adapter over a ready pipeline whose gate
+    /// policy admits [`META_PROTOCOL_DOMAIN`].
+    #[must_use]
+    pub fn new(pipeline: AdmissionPipeline) -> Self {
+        Self { pipeline }
+    }
+
+    /// Builds a durable adapter persisting its operation ledger at
+    /// `dir/admission-ledger` and outbox journal at `dir/admission-outbox`.
+    #[must_use]
+    pub fn durable(
+        dir: impl AsRef<Path>,
+        gate: AdmissionGate,
+        reauthorizer: Arc<dyn Reauthorizer>,
+    ) -> Self {
+        let dir = dir.as_ref();
+        let pipeline = AdmissionPipeline::new(
+            gate,
+            reauthorizer,
+            Arc::new(FileOperationLedger::new(dir.join("admission-ledger"))),
+            Arc::new(FileOutboxJournal::new(dir.join("admission-outbox"))),
+        );
+        Self::new(pipeline)
+    }
+
+    /// The underlying pipeline, for hook registration and outbox retry.
+    #[must_use]
+    pub fn pipeline(&self) -> &AdmissionPipeline {
+        &self.pipeline
+    }
+
+    /// Admits one signed [`MetaRequest`] carrier through the fixed
+    /// pipeline and runs `commit` only after all admission stages pass.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LifecycleRejection`] naming the stage that refused.
+    pub fn admit_request<T>(
+        &self,
+        operation_id: OperationId,
+        carrier: &SignedEnvelope,
+        context: &AdmissionContext,
+        commit: impl FnOnce(&MetaRequest) -> Result<T, String>,
+    ) -> Result<MetaProtocolAdmissionOutcome<T>, LifecycleRejection> {
+        let request = check_meta_carrier(carrier)?;
+        let mut slot: Option<T> = None;
+        let outcome = self
+            .pipeline
+            .run(operation_id, carrier, context, |_commit| {
+                let committed = commit(&request)?;
+                slot = Some(committed);
+                Ok(())
+            })?;
+        match outcome {
+            PipelineOutcome::Committed {
+                receipt,
+                annotations,
+                pending_outbox,
+                follow_ups,
+                policy_epoch,
+            } => match slot {
+                Some(result) => Ok(MetaProtocolAdmissionOutcome::Committed {
+                    receipt,
+                    annotations,
+                    pending_outbox,
+                    follow_ups,
+                    policy_epoch,
+                    request,
+                    result,
+                }),
+                None => Err(LifecycleRejection::CommitFailed {
+                    problem: "the commit step did not record its meta-protocol outcome".to_owned(),
+                }),
+            },
+            PipelineOutcome::AlreadyCommitted { receipt } => {
+                Ok(MetaProtocolAdmissionOutcome::AlreadyCommitted { receipt })
+            }
+        }
+    }
+}
+
+/// Outcome of one pipeline-backed meta-protocol request admission.
+#[derive(Debug)]
+pub enum MetaProtocolAdmissionOutcome<T> {
+    /// The request committed in this run.
+    Committed {
+        /// The fixed-gate receipt.
+        receipt: AdmissionReceipt,
+        /// Prepare-phase annotations in deterministic hook order.
+        annotations: Vec<Annotation>,
+        /// Outbox hooks whose delivery is pending retry.
+        pending_outbox: Vec<HookId>,
+        /// Follow-up operations requested by hooks during this run.
+        follow_ups: Vec<QueuedOperation>,
+        /// The policy epoch reauthorization judged at commit.
+        policy_epoch: u64,
+        /// The decoded meta request.
+        request: MetaRequest,
+        /// The caller's commit-step result.
+        result: T,
+    },
+    /// The operation was already committed earlier; no hook or commit ran.
+    AlreadyCommitted {
+        /// The original admission's receipt.
+        receipt: AdmissionReceipt,
+    },
+}
+
+fn check_meta_carrier(carrier: &SignedEnvelope) -> Result<MetaRequest, LifecycleRejection> {
+    if carrier.body.domain != META_PROTOCOL_DOMAIN {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "domain",
+                problem: "is not the meta-protocol carrier domain",
+            },
+        )));
+    }
+    let request: MetaRequest = postcard::from_bytes(&carrier.payload).map_err(|_| {
+        LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+            field: "payload",
+            problem: "is not a decodable postcard MetaRequest payload",
+        }))
+    })?;
+    match &request {
+        MetaRequest::SetTag { key, .. } | MetaRequest::DelTag { key, .. }
+            if is_reserved_archive_reference_key(key) =>
+        {
+            return Err(LifecycleRejection::Gate(AdmissionRejection::Policy {
+                problem: "reserved archive reference tag key cannot be mutated via meta protocol"
+                    .to_owned(),
+            }));
+        }
+        _ => {}
+    }
+    Ok(request)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod archive_reference_behavior_tests {
     use std::sync::Arc;
 
     use id_core::access::AccessPolicy;
-    use id_store::tags::TagStore;
+    use id_store::tags::{Tag, TagStore};
     use iroh::endpoint::{Endpoint, RelayMode, presets};
     use iroh_base::SecretKey;
     use iroh_blobs::{Hash, api::Store, store::mem::MemStore};
@@ -245,11 +487,11 @@ mod archive_reference_behavior_tests {
                 .unwrap()
                 .is_none()
         );
-        assert!(
+        assert_eq!(
             tags.get_tags(&tags.global, b"my-file.archive.124")
                 .await
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            [] as [Tag; 0]
         );
         endpoint.close().await;
     }
@@ -694,6 +936,24 @@ pub enum MetaRequest {
     /// (#2147), with live addresses. OPERATOR-ONLY, like
     /// [`MetaRequest::Publish`]: the live set is operator state.
     ListPublications,
+    /// Register complete content by hash, archiving a different destination.
+    /// No mutable staging filename is consulted or cleaned up (#20214).
+    /// Appended to preserve all existing postcard request discriminants.
+    PutReplacing {
+        /// Destination name.
+        filename: String,
+        /// Exact uploaded content to install.
+        hash: Hash,
+    },
+    /// Read a bounded first or last window, or only the count.
+    FindWindow {
+        /// Substring of the filename or hash.
+        query: String,
+        /// Prefer name matches on ties.
+        prefer_name: bool,
+        /// Selection from the ranked list.
+        window: ranked::FindWindow,
+    },
 }
 
 impl MetaRequest {
@@ -702,6 +962,7 @@ impl MetaRequest {
         matches!(
             self,
             Self::Put { .. }
+                | Self::PutReplacing { .. }
                 | Self::Delete { .. }
                 | Self::Rename { .. }
                 | Self::Copy { .. }
@@ -990,6 +1251,13 @@ pub enum MetaResponse {
     Publications {
         /// The live publications, with live addresses.
         items: Vec<WirePublicationStatus>,
+    },
+    /// Response to [`MetaRequest::FindWindow`].
+    FindWindow {
+        /// Count before the requested limit.
+        total: u64,
+        /// Requested rows, empty for a count.
+        matches: Vec<FindMatch>,
     },
 }
 
@@ -1293,6 +1561,14 @@ impl MetaProtocol {
                     message: e.to_string(),
                 },
             },
+            MetaRequest::PutReplacing { filename, hash } => {
+                match ops.put_replacing(&filename, hash).await {
+                    Ok(()) => MetaResponse::Put { success: true },
+                    Err(e) => MetaResponse::Error {
+                        message: e.to_string(),
+                    },
+                }
+            }
             MetaRequest::Get { filename } => {
                 get_file_lookup(self.store.tags().get(&filename).await)
             }
@@ -1344,6 +1620,33 @@ impl MetaProtocol {
                     message: e.to_string(),
                 },
             },
+            MetaRequest::FindWindow {
+                query,
+                prefer_name,
+                window,
+            } => {
+                let result = async {
+                    let mut ranked =
+                        ranked::RankedFind::new(&query, prefer_name, Some(window), &[])?;
+                    let mut list = self
+                        .store
+                        .tags()
+                        .list()
+                        .await
+                        .context("starting blob tag listing")?;
+                    while let Some(item) = list.next().await {
+                        ranked.push(item.context("reading blob tag listing")?)?;
+                    }
+                    Ok::<_, anyhow::Error>(ranked.finish())
+                }
+                .await;
+                match result {
+                    Ok((total, matches)) => MetaResponse::FindWindow { total, matches },
+                    Err(e) => MetaResponse::Error {
+                        message: format!("failed to search file tags: {e:#}"),
+                    },
+                }
+            }
             MetaRequest::Find { query, prefer_name } => {
                 match self.find(&query, prefer_name).await {
                     Ok(matches) => MetaResponse::Find { matches },
@@ -1490,54 +1793,7 @@ impl MetaProtocol {
                 open_writes: self.access.is_open(),
             },
             MetaRequest::AbuseCounters => {
-                // No evaluator attached means no world traffic is recorded:
-                // answer the empty report, not an error, so
-                // `id peers --abuse` against a plain serve succeeds.
-                let Some(abuse) = &self.abuse else {
-                    return MetaResponse::AbuseCounters {
-                        rows: Vec::new(),
-                        policy: None,
-                    };
-                };
-                // Copy the counters and the policy out under the lock, then
-                // release it before sorting and building rows: that work
-                // must not block world frame charges on the evaluator.
-                let (mut snapshot, authorized) = {
-                    let Ok(guard) = abuse.lock() else {
-                        return MetaResponse::Error {
-                            message:
-                                "abuse counters are unavailable: the evaluator lock is poisoned"
-                                    .to_owned(),
-                        };
-                    };
-                    (
-                        guard.counters().copied_directional(),
-                        guard.policy().authorized,
-                    )
-                };
-                snapshot.sort_by(|a, b| a.0.cmp(&b.0));
-                let rows = snapshot
-                    .into_iter()
-                    .map(|((local, remote), counters)| AbuseCountersRow {
-                        local,
-                        remote,
-                        inbound_frames: counters.inbound.frames,
-                        inbound_bytes: counters.inbound.bytes,
-                        outbound_frames: counters.outbound.frames,
-                        outbound_bytes: counters.outbound.bytes,
-                        unattributed_frames: counters.unattributed.frames,
-                        unattributed_bytes: counters.unattributed.bytes,
-                    })
-                    .collect();
-                MetaResponse::AbuseCounters {
-                    rows,
-                    policy: Some(AbusePolicyView {
-                        frames_per_sec: authorized.frames_per_sec,
-                        frame_burst: authorized.frame_burst,
-                        bytes_per_sec: authorized.bytes_per_sec,
-                        byte_burst: authorized.byte_burst,
-                    }),
-                }
+                abuse_counters_response(self.abuse.as_ref(), abuse_now_ms())
             }
         }
     }
@@ -1562,39 +1818,12 @@ impl MetaProtocol {
         E: std::fmt::Display,
     {
         let mut list = list.context("starting blob tag listing")?;
-        let mut matches = Vec::new();
-        let query_lower = query.to_lowercase();
+        let mut ranked = ranked::RankedFind::new(query, prefer_name, None, &[])?;
         while let Some(item) = list.next().await {
             let item = item.map_err(|e| anyhow::anyhow!("reading blob tag listing: {e}"))?;
-            let name = String::from_utf8_lossy(item.name.as_ref()).into_owned();
-            let hash_str = item.hash.to_string();
-            if let Some(kind) = match_kind(&name.to_lowercase(), &query_lower) {
-                matches.push(FindMatch {
-                    hash: item.hash,
-                    name,
-                    kind,
-                    is_hash_match: false,
-                });
-            } else if let Some(kind) = match_kind(&hash_str, &query_lower) {
-                matches.push(FindMatch {
-                    hash: item.hash,
-                    name,
-                    kind,
-                    is_hash_match: true,
-                });
-            }
+            ranked.push(item)?;
         }
-        // Best kind first; ties prefer name matches (`prefer_name`) or hash matches.
-        matches.sort_by(|a, b| {
-            a.kind.cmp(&b.kind).then_with(|| {
-                if prefer_name {
-                    a.is_hash_match.cmp(&b.is_hash_match)
-                } else {
-                    b.is_hash_match.cmp(&a.is_hash_match)
-                }
-            })
-        });
-        Ok(matches)
+        Ok(ranked.finish().1)
     }
 
     pub async fn accept_connection(
@@ -2000,7 +2229,7 @@ mod tests {
         >::new()))
         .await
         .unwrap();
-        assert!(empty.is_empty());
+        assert_eq!(empty, [] as [ListEntry; 0]);
 
         let hash = Hash::from_bytes([2; 32]);
         let info = TagInfo {
@@ -2290,7 +2519,7 @@ mod tests {
         let bytes = postcard::to_allocvec(&resp).unwrap();
         let decoded: MetaResponse = postcard::from_bytes(&bytes).unwrap();
         match decoded {
-            MetaResponse::ListPeers { peers } => assert!(peers.is_empty()),
+            MetaResponse::ListPeers { peers } => assert_eq!(peers, [] as [PeerAnnouncement; 0]),
             _ => panic!("Wrong variant"),
         }
     }
@@ -2396,10 +2625,44 @@ mod tests {
         let decoded: MetaResponse = postcard::from_bytes(&bytes).unwrap();
         match decoded {
             MetaResponse::AbuseCounters { rows, policy } => {
-                assert!(rows.is_empty());
+                assert_eq!(rows, [] as [AbuseCountersRow; 0]);
                 assert!(policy.is_none());
             }
             _ => panic!("Wrong variant"),
+        }
+    }
+
+    #[test]
+    fn abuse_counters_response_prunes_expired_rows_and_keeps_fresh_rows() {
+        let mut evaluator = AbuseEvaluator::new(id_core::abuse::AbusePolicy::default(), [1; 32]);
+        let now_ms = ABUSE_COUNTER_RETENTION_MS + 10_000;
+        let expired_endpoint = [11; 32];
+        let fresh_endpoint = [22; 32];
+        evaluator
+            .check_frame_and_bytes(expired_endpoint, true, 1, 10)
+            .unwrap();
+        evaluator
+            .check_frame_and_bytes(fresh_endpoint, true, 1, now_ms - 1)
+            .unwrap();
+        let abuse = Arc::new(std::sync::Mutex::new(evaluator));
+
+        match abuse_counters_response(Some(&abuse), now_ms) {
+            MetaResponse::AbuseCounters { rows, policy } => {
+                assert_eq!(rows.len(), 1, "expired counter rows must be pruned");
+                assert_eq!(rows[0].remote, fresh_endpoint);
+                assert_eq!(rows[0].unattributed_frames, 1);
+                assert_eq!(rows[0].unattributed_bytes, 1);
+                assert!(policy.is_some());
+            }
+            other => panic!("expected abuse counters, got {other:?}"),
+        }
+
+        match abuse_counters_response(None, now_ms) {
+            MetaResponse::AbuseCounters { rows, policy } => {
+                assert!(rows.is_empty());
+                assert!(policy.is_none());
+            }
+            other => panic!("expected empty abuse counters, got {other:?}"),
         }
     }
 
@@ -2491,6 +2754,21 @@ mod tests {
                 },
                 15,
             ),
+            (
+                MetaRequest::PutReplacing {
+                    filename: s.clone(),
+                    hash: h,
+                },
+                19,
+            ),
+            (
+                MetaRequest::FindWindow {
+                    query: s.clone(),
+                    prefer_name: false,
+                    window: ranked::FindWindow::Count,
+                },
+                20,
+            ),
         ];
         for (req, idx) in &requests {
             let bytes = postcard::to_allocvec(req).unwrap();
@@ -2542,6 +2820,13 @@ mod tests {
                     replaced: false,
                 },
                 16,
+            ),
+            (
+                MetaResponse::FindWindow {
+                    total: 0,
+                    matches: vec![],
+                },
+                20,
             ),
         ];
         for (resp, idx) in &responses {
@@ -2600,6 +2885,11 @@ mod tests {
                 prefer_name: true,
             },
             MetaRequest::GetTags { subject: None },
+            MetaRequest::FindWindow {
+                query: s.clone(),
+                prefer_name: false,
+                window: ranked::FindWindow::Last(1),
+            },
             MetaRequest::SearchTags { query: s },
             MetaRequest::ListPeers,
             MetaRequest::Whoami,
@@ -2637,7 +2927,7 @@ mod publication_control_tests {
 
     use super::{
         MetaProtocol, MetaRequest, MetaResponse, PublicationControl, PublicationControlHandle,
-        PublicationOp, PublicationOutcome, WirePlacement, WirePublication,
+        PublicationOp, PublicationOutcome, WirePlacement, WirePublication, WirePublicationStatus,
     };
 
     struct FakeControl;
@@ -2755,7 +3045,9 @@ mod publication_control_tests {
             .handle(&client, MetaRequest::ListPublications)
             .await;
         match resp {
-            MetaResponse::Publications { items } => assert!(items.is_empty()),
+            MetaResponse::Publications { items } => {
+                assert_eq!(items, [] as [WirePublicationStatus; 0])
+            }
             other => panic!("expected Publications for the local operator, got {other:?}"),
         }
         // A different key is not the operator, even with open writes.
@@ -2795,7 +3087,9 @@ mod publication_control_tests {
             .handle(&operator, MetaRequest::ListPublications)
             .await;
         match resp {
-            MetaResponse::Publications { items } => assert!(items.is_empty()),
+            MetaResponse::Publications { items } => {
+                assert_eq!(items, [] as [WirePublicationStatus; 0])
+            }
             other => panic!("expected Publications, got {other:?}"),
         }
     }

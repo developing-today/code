@@ -29,29 +29,78 @@ import {
   DIRECT_READ_SECTIONS,
   type DirectClasses,
   directClasses,
+  ALLOWANCES,
   directRead,
+  type GitHubMemory,
+  githubMemory,
   type Outward,
+  type QueueWait,
+  QUIET_MOST_MS,
   READ_FROM,
 } from "./direct.ts";
+import {
+  type KV,
+  type EdgeOptions,
+  type Acted,
+  LAST_WINS,
+  type MachineHost,
+  SECTIONS,
+  WATCHED,
+  SYNC_LIMIT,
+  SIGNATURE,
+  SYNC_REFUSALS,
+  HOST_QUIET_MS,
+  TREE_DIVERGED_MS,
+  ACT_LIMIT,
+  HELD_MAX,
+  WATCHING_MS,
+  SILENT_MS,
+  OWN_CLOCK_MS,
+  LIVE_MS,
+  OWN_TIME_EVERY_MS,
+  REFUSED_FOR_MS,
+  LIMITED_FOR_MS,
+  REFUSED_READ,
+  OUTWARD_KEPT,
+  SELF_CHECK_EVERY_MS,
+  SELF_CHECK_AGAIN_MS,
+  KEY_FETCH_EVERY_MS,
+  ACT_ID,
+  ICONS,
+  next,
+  kvStore,
+  HandOver,
+  type Mirror,
+  Mirrors,
+  withMachine,
+} from "./edge-shared.ts";
+import { ConfigStore, ownerChanged, settingsRevSaid } from "./config-store.ts";
+import { ActsLog } from "./acts-log.ts";
+import { HeldStore } from "./held.ts";
+import { MachineStore } from "./machines.ts";
+import { Builds } from "./release.ts";
+import { Relays } from "./relays.ts";
+import { Wake } from "./wake.ts";
+import { healthRoutes } from "./route-state.ts";
+import { type WorkerCheckSet } from "./worker-checks.ts";
+import { type QueueTransport } from "./queue-transport.ts";
+export { type EdgeOptions, type KV, LIVE_MS, next, SILENT_MS } from "./edge-shared.ts";
+export { ownerSettingsRecord } from "./config-store.ts";
 import { Devices, KeyedLimiter, Limiter } from "../../src/devices.ts";
 import { type Act, DOC_NAMES, type DocName, Docs, fingerprint, Stamped } from "../../src/docs.ts";
 import {
-  type AndroidRelease,
-  androidRelease,
-  APK_LIMIT,
-  type ApkReport,
   apkReport,
   type EdgeConfig,
   edgeConfig,
-  HELD_FOR_MS,
-  type Held,
   HOLDABLE,
-  keyId,
+  type MachineCandidate,
   type MachineReport,
   type MachinesAnswer,
+  machineCanDo,
   machineReport,
-  type PublicKey,
-  publicKey,
+  selectMachine,
+  STALE_ACT_ERROR,
+  staleAct,
   subjectOf,
   SYNC_SKEW_MS,
   type SyncRequest,
@@ -69,212 +118,71 @@ import {
   json,
   manifest,
   type Phones,
-  SECURITY,
   sameSiteWrite,
 } from "../../src/http.ts";
 import { plain } from "../../src/plain.ts";
+import { DEFAULT_OPTIONS, type FilingOptions, optionArgs, waiting } from "../../src/filing.ts";
 import type { Later } from "../../src/plan.ts";
+import type { Filed } from "../../src/work.ts";
 import { platformRead } from "../../src/reads.ts";
 import { Notifier, WATCHED as NOTIFIED } from "../../src/notify.ts";
+import {
+  embedQuestions,
+  type ExistingQuestionSet,
+  QuotaPageStore,
+  renderQuotaPage,
+  ResetFlow,
+} from "../../src/quota-page.ts";
 import { contact, Push } from "../../src/push.ts";
-import type { Store } from "../../src/store.ts";
+import {
+  OWNER_CHANGEABLE,
+  type OwnerChangeableName,
+  type OwnerSettings,
+  platformSettings,
+  settingsDifferences,
+  ownerSettingChange,
+  settingsInForce,
+  settingsThatDiffer,
+} from "../../src/settings.ts";
+import { timed, unread } from "../../src/timed.ts";
+import { ACT_MS } from "./timings.ts";
+import appFiles from "../../public/files.json";
+import { decisionPage } from "./decision-pages.ts";
+import { createD1LedgerQuery, createLedgerQuery, LEDGER_PAGE_PATHS, ledgerPage } from "./ledger-pages.ts";
+import { DNS_PAGE_PATHS, dnsPage } from "./dns-pages.ts";
 
-/** The edge's own storage: small values by key. */
-export interface KV {
-  get(key: string): Promise<unknown>;
-  put(key: string, value: unknown): Promise<void>;
-  delete(key: string): Promise<void>;
-}
-
-/** How long each section may go unreported before the app says the
- * state is old: the host's own interval for it, and room for a sync. */
-const SECTIONS: Record<string, number> = {
-  board: 30_000,
-  sessions: 45_000,
-  census: 120_000,
-  asks: 45_000,
-  questionCount: 45_000,
-  questions: 45_000,
-  prs: 90_000,
-  priorities: 180_000,
-  agents: 75_000,
-  services: 45_000,
-  more: 2 * 60 * 60_000,
-};
-/** Sections the notifier and a phone's widget are built from. */
-const WATCHED = ["board", "asks", "census", "sessions", "questionCount", "services"];
-/** One stored value holds at most this many characters of a section. */
-const CHUNK = 600_000;
-const SYNC_LIMIT = 8 * 1024 * 1024;
-/** A report's signature: 64 bytes, as unpadded base64url. */
-const SIGNATURE = /^[A-Za-z0-9_-]{86}$/;
-/** Reports from one address that may fail their checks in a minute
- * before that address is refused unread. The host's own never fail. */
-const SYNC_REFUSALS = 20;
-/** The Android build is kept in pieces of this many bytes. */
-const APK_CHUNK = 512 * 1024;
-/** The most pieces a build that may be carried can take. */
-const APK_PIECES = Math.ceil(APK_LIMIT / APK_CHUNK);
-/** A build that could not be kept is asked for again no sooner than this. */
-const APK_RETRY_MS = 10 * 60_000;
-/** With no report for this long, the laptop is not there to ask. */
-const HOST_QUIET_MS = 60_000;
-/** The GitHub release whose address always holds the app's newest build. */
-const RELEASE_TAG = "pm-console-android";
-/** GitHub is asked what that release holds no more often than this, */
-const RELEASE_EVERY_MS = 10 * 60_000;
-/** this soon again when it could not be asked, */
-const RELEASE_RETRY_MS = 60_000;
-/** and is given this long to answer, and this long to send the build. */
-const RELEASE_ASK_MS = 8_000;
-const RELEASE_FETCH_MS = 25_000;
-
-interface ApkMeta {
-  sha256: string;
-  size: number;
-  at: number;
-}
-const ACT_LIMIT = 256 * 1024;
-const HELD_MAX = 100;
-const ACTS_KEPT = 30;
-const AUDIT_KEPT = 300;
-/** "Someone is looking" lasts this long after the last read of a document. */
-const WATCHING_MS = 90_000;
-/** The host is reported silent after this long without a sync. */
-export const SILENT_MS = 10 * 60_000;
-/** With nobody looking, what the edge reads itself and tells the owner
- * about is read again this often. */
-const OWN_CLOCK_MS = 60_000;
-/** How long that read is waited for before the owner is told what there is. */
-const CLOCK_WAIT_MS = 20_000;
-/** A wake that did not get its work done is tried again this soon. */
-const ALARM_RETRY_MS = 60_000;
-/** A copy read here that has not changed has its time written down
- * again no more often than this. */
-const OWN_TIME_EVERY_MS = 5 * 60_000;
-/** An action or a section this side's token was refused for is left
- * to a machine for this long before this side tries it again. */
-const REFUSED_FOR_MS = 60 * 60_000;
-/** The same, when it was turned away for calling too often: that
- * passes by itself, and soon. */
-const LIMITED_FOR_MS = 5 * 60_000;
-/** What a section says while this side's token is refused for it and
- * no machine has sent its copy yet. */
-const REFUSED_READ = "Cloudflare was turned away when it read this, and no machine has reported it yet";
-/** How many of this side's own calls are remembered, to tell what an
- * action that failed had got done. */
-const OUTWARD_KEPT = 200;
-/** How often the self-check may run again. */
-const SELF_CHECK_EVERY_MS = 60 * 60_000;
-/** A check in which something could not be read is made again this
- * soon: what stopped it (one request too many, a moment's outage) has
- * usually passed, and a failure should not stand for an hour. */
-const SELF_CHECK_AGAIN_MS = 5 * 60_000;
-const KEY_FETCH_EVERY_MS = 30_000;
-const STATIC: Record<string, string> = {
-  "app.js": "text/javascript; charset=utf-8",
-  "outbox.js": "text/javascript; charset=utf-8",
-  "app.css": "text/css; charset=utf-8",
-  "icon.svg": "image/svg+xml",
-  "sw.js": "text/javascript; charset=utf-8",
-};
-const ACT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-/** How many actions done here under a name are remembered, for how
- * long, and how much of each answer is kept with it. A device offline
- * for longer than this that sends again is answered as if for the
- * first time; the names are its own, so nobody else can collide. */
-const ACTED_KEPT = 300;
-const ACTED_FOR_MS = 7 * 24 * 60 * 60_000;
-const ACTED_BODY_CHARS = 4000;
-
-/** An action done here under the name the device sent it with. */
-interface Acted {
-  at: number;
-  kind: string;
-  /** "given": handed to a machine under this name. Nothing was done
-   * here, and only the machine knows what became of it. */
-  state: "running" | "done" | "given";
-  status?: number;
-  body?: Record<string, unknown>;
-}
-const ICONS = /^\/icons\/(icon-192|icon-512|icon-maskable-512|apple-touch-icon)\.png$/;
-
-interface Mirror {
-  at: number;
-  hash: string;
-  data: unknown;
-  /** Read by this side itself, not reported by a machine. */
-  own: boolean;
-  /** How many stored pieces hold it. */
-  chunks: number;
-  /** The time the stored record of it says. */
-  written: number;
-}
-
-/** What the stateless part of the Worker must do with a request this
- * part has checked: serve a file of the app, or pass the request to the
- * host. Anything else is an ordinary response. */
-export function next(what: "asset" | "relay" | "key", detail: Record<string, unknown>): Response {
-  return new Response(JSON.stringify(detail), {
-    status: 200,
-    headers: { "content-type": "application/json", "x-pm-next": what },
-  });
-}
-
-const kvStore = (kv: KV, key: string): Store => ({
-  read: async () => ((await kv.get(key)) as string | undefined) ?? null,
-  write: (text) => kv.put(key, text),
-});
-
-export interface EdgeOptions {
-  kv: KV;
-  now?: () => number;
-  /** Reaches the sign-in issuer's keys and the push services. */
-  fetchImpl?: typeof fetch;
-  /** What the edge does itself: the switch, the two tokens, and the
-   * fetch its own reads and writes use. */
-  direct?: {
-    enabled: boolean;
-    githubToken?: string;
-    queueToken?: string;
-    fetchImpl?: typeof fetch;
-    /** Where GitHub's API and the queue store are, when a local run
-     * puts stand-ins in their place. */
-    githubApi?: string;
-    queueDb?: string;
-  };
-  /** Ask to be woken at a time: to read again what the owner is told
-   * about, and to notice a machine gone quiet. */
-  setAlarm?: (at: number) => Promise<void>;
-  /** Work that may finish after the answer has gone. */
-  later?: (work: Promise<unknown>) => void;
-  /** How often the object's own clock wakes to read again what the
-   * owner is told about, in milliseconds. A local run shortens it so
-   * a smoke run can watch an alarm fire; where this is deployed it
-   * is left unset and the minute stands. */
-  ownClockMs?: number;
-}
-
-/** An action this side tried and its token was refused for, with
- * nothing done: to be done by a machine instead. */
-class HandOver extends Error {}
+/** The app's files and what each is served as: public/files.json is the
+ * one list of them, and this Worker's build ships exactly those. */
+const STATIC: Record<string, string> = Object.fromEntries(appFiles.files.map((f) => [f.path, f.type]));
 
 export class Edge {
   private kv: KV;
   private now: () => number;
   private fetchImpl: typeof fetch;
   private direct?: EdgeOptions["direct"];
+  private decisionEvents?: EdgeOptions["decisionEvents"];
+  private ledgerPages?: EdgeOptions["ledgerPages"];
+  private dnsPages?: EdgeOptions["dnsPages"];
+  private transport?: EdgeOptions["transport"];
   /** The console's own classes, wired for the edge and kept for as long
    * as the settings they were made for stand. */
   private kept: (DirectClasses & { cfg: EdgeConfig; table: Record<string, Action>; recalled: boolean }) | null = null;
   /** Sections read here that have been shown since this object started:
    * the first look shows the copy kept from before, and reads behind it. */
   private shown = new Set<string>();
-  /** When what the owner is told about was last read by the clock. */
-  private clockAt = 0;
   /** This side's latest calls of GitHub and the queue store, numbered. */
   private outward: (Outward & { n: number })[] = [];
   private outwardN = 0;
+  /** What this side remembers of GitHub between calls: its answers by
+   * address, asked for again by their tags, when it said to ask again,
+   * and how many of its answers were "not modified". All of it in the
+   * object's storage: its memory does not last from one read of a list
+   * to the next. */
+  private github: GitHubMemory;
+  /** When this object started. Cloudflare puts an idle one away within
+   * seconds and starts another: health says this, so that how long one
+   * lasts can be seen from outside. */
+  private woke: number;
   /** Actions this side's token was turned away for, and until when
    * they are left to a machine. */
   private refused = new Map<string, number>();
@@ -282,8 +190,10 @@ export class Edge {
    * they are a machine's to read, as they were before this side read
    * anything. */
   private unread = new Map<string, number>();
-  /** Names of actions this object is doing right now. */
-  private doing = new Set<string>();
+  /** For each thing a taken action is about, the doing of it: a newer
+   * action about the same thing waits for it to end. */
+  private busy = new Map<string, Promise<void>>();
+  private busyIds = new Map<string, string | null>();
   /** Both of those have been read back from storage. They are kept
    * there because this object is put away when idle: one that forgot
    * them would claim each section again on every start, and a machine,
@@ -296,49 +206,122 @@ export class Edge {
   /** The last self-check: one direct read of each kind, and how it went. */
   private selfCheckResult: { at: number; kinds: Record<string, { ok: boolean; error?: string }> } | null = null;
   private setAlarm: (at: number) => Promise<void>;
-  private cfg: EdgeConfig | null | undefined;
-  private mirrors = new Map<string, Mirror | null>();
-  private held: Held[] | null = null;
-  private ownActs: Act[] | null = null;
-  private hostActs: Act[] = [];
+  private getAlarm: () => Promise<number | null>;
+  private sockets: NonNullable<EdgeOptions["sockets"]> | null;
+  private mirrors: Mirrors;
+  /** The stores the Edge's clusters live in (#16255, slice 22),
+   * built at the end of the constructor. */
+  private configStore: ConfigStore;
+  private machines: MachineStore;
+  private heldStore: HeldStore;
+  private relays: Relays;
+  private wake: Wake;
+  private acts: ActsLog;
+  /** When a document was last read. The app reads while it is open
+   * (every 20 s), far more often than an object lasts once idle, so a
+   * new object would always say nobody is looking unless this is kept
+   * in storage and read back. Stored under "docAt", write-through. */
   private lastDocAt = 0;
+  private docAtRead = false;
+  /** When the host's key was last asked for. Strangers trigger the
+   * fetch, gated to 30 s; without storage the gate lasts only as long
+   * as the object answering, so every new object would ask again.
+   * Stored under "keyFetch", write-through. */
   private lastKeyFetch = 0;
+  private keyFetchRead = false;
   private hostSeen: number | null = null;
   private hostSeq: number | null = null;
+  /** When each enrolled second machine last reported, by its key id:
+   * the in-memory side of `mhost:<kid>`, read back in ready() so a new
+   * object knows. The first machine's time stays in hostSeen. */
+  private machineSeen = new Map<string, number>();
+  /** Each enrolled machine's name as its latest report states it,
+   * keyed by its key id: a report's sections are re-read before the
+   * report's own `mhost:<kid>` record is written, so the name a
+   * machine's sessions are shown under is kept here too (#13491). */
+  private machineNames = new Map<string, string>();
   /** For each section, the content the host last said it has and when
    * it read it: a copy with that content is current as of that read. */
   private confirmed: Record<string, { hash: string; at: number; error: string | null }> = {};
   private sure = 0;
   private unsure = 0;
   private hostVersion: string | null = null;
+  private hostTree: string | null = null;
+  /** The full tree of the console code this Worker itself runs, as
+   * stamped at release; null when the deploy did not stamp it, and
+   * then no machine's tree is ever compared (#13833). */
+  private ownTree: string | null = null;
+  /** When the first machine's tree first differed from this Worker's
+   * own; null while the two match or either is unknown. Kept in the
+   * "host" record, as the tree itself is. */
+  private hostTreeDivergedSince: number | null = null;
   /** What the machine that reports says of itself: its name and what
    * it can do. Null until one has said, or from a console older than
    * the saying. */
   private machine: MachineReport | null = null;
-  private latestApk: ApkMeta | null | undefined;
-  private keptApk: (ApkMeta & { chunks: number }) | null | undefined;
-  /** The build that could not be kept when it was last sent, and when. */
-  private apkFailed: { sha256: string; at: number } | null = null;
-  /** What GitHub last said of the released build, when, whether it
-   * could be asked at all, and if not, why. */
-  private released: { at: number; asked: boolean; found: AndroidRelease | null; trouble: string | null } | null = null;
+  /** The revision of the owner's changed settings the machine that
+   * reports last said it runs with; null from a console older than the
+   * saying (#14957). */
+  private hostSettingsRev: number | null = null;
+  /** The Android build: the newest released, and the copy kept here. */
+  private builds: Builds;
+  /** Reports refused per address. Memory only, by decision: a flood
+   * keeps the object in memory while it lasts, which is when the
+   * limiter matters; across objects each new one starts counting
+   * afresh, and the host's own reports never fail these checks. */
   private syncRefused: KeyedLimiter;
   readonly docs: Docs;
   readonly push: Push;
+  /** Phone link/attempt limiters. Memory only, by the same decision:
+   * they blunt a burst against the object answering, and a new object
+   * starting over does not let a burst through to anything but
+   * another in-memory count. */
   readonly phones: Phones;
   private notifier: Notifier;
   private table: Record<string, Action>;
+  private quotaStore = new QuotaPageStore();
+  private quotaQuestions: ExistingQuestionSet[] = [];
+  private quotaFlow: ResetFlow | null = null;
 
   constructor(options: EdgeOptions) {
     this.kv = options.kv;
     this.now = options.now ?? Date.now;
+    this.github = githubMemory(options.kv, { now: this.now });
+    this.woke = this.now();
     this.fetchImpl = plain(options.fetchImpl ?? fetch) as typeof fetch;
+    this.builds = new Builds(this.kv, this.now, this.fetchImpl);
+    this.mirrors = new Mirrors(
+      this.kv,
+      () => this.ready(),
+      () => this.confirmed,
+    );
+    this.acts = new ActsLog(this.kv, this.now, () => this.docs);
     this.direct = options.direct;
+    this.decisionEvents = options.decisionEvents;
+    this.transport = options.transport;
+    this.ledgerPages = options.ledgerPages;
+    this.dnsPages = options.dnsPages;
+    if (options.quota?.enabled && options.quota.envelope) {
+      try {
+        this.quotaStore.applySuccess(options.quota.envelope);
+      } catch {
+        this.quotaStore.applyFailure("invalid quota envelope");
+      }
+    }
+    this.quotaQuestions = options.quota?.questions ?? [];
+    this.quotaFlow = new ResetFlow(
+      options.quota?.dispatchReset ??
+        (async () => {
+          throw new Error("no pool-steward reset dispatch is configured on this edge");
+        }),
+    );
+    this.sockets = options.sockets ?? null;
     const setAlarm = options.setAlarm ?? (async () => {});
     this.setAlarm = async (at) => {
       this.alarmFor = at;
       await setAlarm(at);
     };
+    this.getAlarm = options.getAlarm ?? (async () => null);
     this.later = options.later ?? (() => {});
     this.ownClockMs = options.ownClockMs ?? OWN_CLOCK_MS;
     this.syncRefused = new KeyedLimiter(SYNC_REFUSALS, 60_000, this.now);
@@ -353,11 +336,15 @@ export class Edge {
               // the copy a machine last reported.
               const cfg = await this.config();
               if (this.owns(name, cfg)) return this.readOwn(name, cfg);
-              const m = await this.mirror(name);
+              const m = await this.mirrors.mirror(name);
               // Left to a machine because this side was turned away for
               // it: said, with this side's last copy if it has one,
               // until a machine's comes.
               const away = this.unread.has(name);
+              // Sessions are every reporting machine's own (#13491):
+              // the shared copy is the first machine's, and each
+              // enrolled machine's own copy joins it, by machine.
+              if (name === "sessions") return this.sessionsStamped(m, away);
               if (!m) throw new Error(away ? REFUSED_READ : "the laptop has not reported this yet");
               if (m.own && away) return new Stamped(m.data, m.at, REFUSED_READ);
               // With the laptop's own word on whether it could still read it.
@@ -368,10 +355,12 @@ export class Edge {
       ),
       this.now,
     );
+    // A document that has changed is said to whoever is connected.
+    this.docs.onChange = (docs) => this.wake.changed(docs);
     this.push = new Push(
       kvStore(this.kv, "push"),
       // The contact a push service is given: the project's page.
-      () => contact(this.cfg?.repo ?? "developing-today/code"),
+      () => contact(platformSettings().repo),
       (url, init) => this.fetchImpl(url, init as RequestInit),
       this.now,
     );
@@ -382,6 +371,8 @@ export class Edge {
       refused: new Limiter(60, 60_000, this.now),
     };
     this.notifier = new Notifier(this.docs, this.push, kvStore(this.kv, "seen"), this.now);
+    this.ownTree =
+      typeof options.ownTree === "string" && /^[0-9a-f]{40}$/.test(options.ownTree) ? options.ownTree : null;
     this.table = {
       ...ownActions(this.push, devices),
       // What this side was turned away for is tried here again now, not
@@ -392,11 +383,51 @@ export class Edge {
           const tried = [...this.refusedKinds(), ...this.refusedReads().map((name) => `read.${name}`)];
           this.refused.clear();
           this.unread.clear();
+          // The owner's word outweighs GitHub's "not before": if it is
+          // still turned away, the first call says so again.
+          await this.github.free();
           await this.saveAway();
+          // What is held and this side can do is done on its next wake,
+          // which the scheduling after this action sets for at once.
+          this.heldStore.allowDrainNow();
           return { tried };
         },
         touch: [],
         audit: () => ({}),
+      },
+      // The owner changes one of the settings the owner may change, or
+      // puts it back to main's (#14956). Done here and only here: no
+      // machine is in this path, and the host has no such action, so a
+      // request this side is not sure is the owner's cannot do it
+      // anywhere. What is kept in the log is the name, never the value.
+      "settings.set": {
+        run: async (a, by) => {
+          const change = ownerSettingChange(a.name, a.value);
+          if ("error" in change) throw new OpError(400, change.error);
+          await this.configStore.settingsBase(a.baseRev);
+          const kept =
+            change.name === "promptLabel"
+              ? await this.setOwnerSetting(this.configStore.changedBy(by), "promptLabel", change.value)
+              : await this.setOwnerSetting(this.configStore.changedBy(by), "needsRepos", change.value);
+          return { rev: kept.rev };
+        },
+        touch: [],
+        audit: (a) => ({ name: a.name }),
+      },
+      "settings.clear": {
+        run: async (a, by) => {
+          if (a.name !== undefined && !(OWNER_CHANGEABLE as readonly unknown[]).includes(a.name)) {
+            throw new OpError(400, `name: one of ${OWNER_CHANGEABLE.join(", ")}, or none for all of them`);
+          }
+          await this.configStore.settingsBase(a.baseRev);
+          const kept = await this.clearOwnerSetting(
+            this.configStore.changedBy(by),
+            a.name as OwnerChangeableName | undefined,
+          );
+          return { rev: kept?.rev ?? 0 };
+        },
+        touch: [],
+        audit: (a) => ({ name: a.name ?? null }),
       },
       // Something waiting for a machine is taken back by the owner
       // before one has it. (One a machine was already handed may still
@@ -404,13 +435,17 @@ export class Edge {
       "held.drop": {
         run: async (a) => {
           await this.ready();
-          const held = await this.heldList();
+          const held = await this.heldStore.heldList();
           const at = held.findIndex((h) => h.id === a.id);
           if (at < 0) {
-            throw new OpError(404, "That is no longer waiting: a machine took it, or it was taken back already.");
+            throw new OpError(
+              404,
+              "That is no longer waiting: it was done or is being done, or was taken back already.",
+            );
           }
           const [gone] = held.splice(at, 1);
-          await this.saveHeld();
+          await this.heldStore.saveHeld();
+          await this.heldStore.unhand([gone.id]);
           // Under its name it is over. A device that never heard it was
           // kept offers it again: it is told it was taken back, and it
           // is neither kept again nor handed to a machine.
@@ -421,8 +456,8 @@ export class Edge {
             status: 410,
             body: { error: "This was taken back before a machine took it." },
           } satisfies Acted);
-          await this.actedIndex(gone.id);
-          await this.logAct({
+          await this.acts.actedIndex(gone.id);
+          await this.acts.log({
             id: gone.id,
             kind: gone.kind,
             at: gone.at,
@@ -436,218 +471,218 @@ export class Edge {
         audit: (a) => ({ id: a.id }),
       },
     };
-  }
-
-  // ---- the Android build -------------------------------------------------
-
-  /** Where the release with the fixed address keeps a file. */
-  private releaseUrl(cfg: EdgeConfig, file: string): string {
-    return `https://github.com/${cfg.repo}/releases/download/${RELEASE_TAG}/${file}`;
-  }
-
-  /** The newest build GitHub Actions has released, by its own
-   * description, or null when none is published. GitHub is not asked on
-   * every request; when it cannot be asked, what was last known stands. */
-  private async androidRelease(cfg: EdgeConfig): Promise<AndroidRelease | null> {
-    const now = this.now();
-    const known = this.released;
-    if (known && now - known.at < (known.asked ? RELEASE_EVERY_MS : RELEASE_RETRY_MS)) return known.found;
-    try {
-      const res = await this.fetchImpl(this.releaseUrl(cfg, "version.json"), {
-        redirect: "follow",
-        signal: AbortSignal.timeout(RELEASE_ASK_MS),
-      });
-      if (res.status === 404) this.released = { at: now, asked: true, found: null, trouble: null };
-      else if (res.ok) this.released = { at: now, asked: true, found: androidRelease(await res.json()), trouble: null };
-      else throw new Error(`GitHub answered ${res.status}`);
-    } catch (error) {
-      // Why it could not be asked is kept, and health says it: "none
-      // published" and "could not ask" are different things, and for a
-      // day the second looked like the first.
-      const e = error as Error;
-      const trouble = `${e.name && e.name !== "Error" ? `${e.name}: ` : ""}${e.message}`.slice(0, 160);
-      this.released = { at: now, asked: false, found: known?.found ?? null, trouble };
-    }
-    return this.released.found;
-  }
-
-  /** What is said of the released build: its name, its code and when it
-   * was built. Null when none is published, or before the host has said
-   * which repository this is. */
-  private async releaseSaid(cfg: EdgeConfig | null): Promise<{ name: string; code: number; built: string } | null> {
-    const release = cfg ? await this.androidRelease(cfg) : null;
-    return release && { name: release.name, code: release.code, built: release.built };
-  }
-
-  /** The released build, as a download, or null if it did not arrive as
-   * its description says (GitHub out of reach, or the description read
-   * while a new build was being put up). */
-  private async serveRelease(cfg: EdgeConfig, release: AndroidRelease): Promise<Response | null> {
-    try {
-      const res = await this.fetchImpl(this.releaseUrl(cfg, "pm-console.apk"), {
-        redirect: "follow",
-        signal: AbortSignal.timeout(RELEASE_FETCH_MS),
-      });
-      if (!res.ok) return null;
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-      const sha256 = [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
-      if (bytes.byteLength !== release.size || sha256 !== release.sha256) {
-        // The description is out of step with the file: read it again
-        // next time instead of trusting it for ten minutes.
-        this.released = null;
-        return null;
-      }
-      return new Response(bytes, {
-        headers: {
-          "Content-Type": "application/vnd.android.package-archive",
-          "Content-Disposition": 'attachment; filename="pm-console.apk"',
-          "Cache-Control": "no-store",
-          "X-Build": release.name,
-          ...SECURITY,
-        },
-      });
-    } catch {
-      return null;
-    }
-  }
-
-  /** What the app is told of the copy kept here. */
-  private async apkState(): Promise<{ at: number; current: boolean } | null> {
-    const kept = await this.apkKept();
-    if (!kept) return null;
-    const latest = await this.apkLatest();
-    return { at: kept.at, current: !latest || latest.sha256 === kept.sha256 };
-  }
-
-  /** The build the host last said it has. */
-  private async apkLatest(): Promise<ApkMeta | null> {
-    if (this.latestApk === undefined)
-      this.latestApk = ((await this.kv.get("apk:latest")) as ApkMeta | undefined) ?? null;
-    return this.latestApk;
-  }
-
-  /** The build a copy of which is kept here. */
-  private async apkKept(): Promise<(ApkMeta & { chunks: number }) | null> {
-    if (this.keptApk === undefined) {
-      this.keptApk = ((await this.kv.get("apk")) as (ApkMeta & { chunks: number }) | undefined) ?? null;
-    }
-    return this.keptApk;
-  }
-
-  /** Take in a build the host sent, if it is what the host says it is. */
-  private async keepApk(build: ApkReport): Promise<void> {
-    const bytes = Uint8Array.from(atob(build.data ?? ""), (c) => c.charCodeAt(0));
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-    const sha256 = [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
-    if (bytes.byteLength !== build.size || sha256 !== build.sha256)
-      throw new Error("the build sent is not the build described");
-    // The record of the copy kept so far goes first. Its pieces are about
-    // to be written over, and a write that stops half-way must not leave
-    // pieces of two builds under a record that describes one of them.
-    // With no record there is no copy: nothing is handed out, and the
-    // build is asked for again.
-    if (await this.apkKept()) {
-      this.keptApk = null;
-      await this.kv.delete("apk");
-    }
-    const chunks = Math.ceil(bytes.byteLength / APK_CHUNK);
-    for (let i = 0; i < chunks; i++) await this.kv.put(`apk:${i}`, bytes.slice(i * APK_CHUNK, (i + 1) * APK_CHUNK));
-    // Pieces left by a larger build, whether or not its record survived.
-    for (let i = chunks; i < APK_PIECES; i++) await this.kv.delete(`apk:${i}`);
-    this.keptApk = { sha256, size: build.size, at: build.at, chunks };
-    await this.kv.put("apk", this.keptApk);
-  }
-
-  /** The kept build, as a download. */
-  private async serveApk(kept: ApkMeta & { chunks: number }): Promise<Response> {
-    const bytes = new Uint8Array(kept.size);
-    let at = 0;
-    for (let i = 0; i < kept.chunks; i++) {
-      const part = (await this.kv.get(`apk:${i}`)) as Uint8Array | undefined;
-      if (!part) return json({ error: "the copy of the Android build kept here is incomplete" }, 503);
-      bytes.set(part, at);
-      at += part.byteLength;
-    }
-    return new Response(bytes, {
-      headers: {
-        "Content-Type": "application/vnd.android.package-archive",
-        "Content-Disposition": 'attachment; filename="pm-console.apk"',
-        "Cache-Control": "no-store",
-        "X-Build-At": String(kept.at),
-        ...SECURITY,
+    // The five stores, each fed with what only the Edge has — most of
+    // it as closures, so a store asks at the time it acts.
+    this.relays = new Relays({
+      kv: this.kv,
+      now: () => this.now(),
+      busy: this.busy,
+      logAct: (act) => this.acts.log(act),
+      keep: (mark, went, at) => this.heldStore.keep(mark, went, at),
+    });
+    this.configStore = new ConfigStore({
+      kv: this.kv,
+      now: () => this.now(),
+      audit: (entry) => this.acts.audit(entry),
+      onSettingsKept: () => this.showEdge(),
+    });
+    this.machines = new MachineStore({
+      kv: this.kv,
+      now: () => this.now(),
+      direct: this.direct,
+      transport: this.transport,
+      fetchImpl: this.fetchImpl,
+      audit: (entry) => this.acts.audit(entry),
+      config: () => this.config(),
+      mine: (cfg) => this.mine(cfg),
+      ready: () => this.ready(),
+      schedule: (cfg) => this.wake.schedule(cfg),
+      onFirstMachineRemoved: () => {
+        this.hostSeen = null;
+        this.hostSeq = null;
+        this.hostVersion = null;
+        this.machine = null;
+        this.hostSettingsRev = null;
+      },
+      onMachineRemoved: async (kid) => {
+        this.machineSeen.delete(kid);
+        this.machineNames.delete(kid);
+        // A removed machine's own sessions copy goes with it (#13491):
+        // sessions are that machine's live state, not the app's shared
+        // state, so they stop being shown as its.
+        await this.mirrors.forget(`sessions:${kid}`);
+        await this.docs.reread(["sessions"]);
       },
     });
+    this.heldStore = new HeldStore(
+      {
+        kv: this.kv,
+        now: () => this.now(),
+        busy: this.busy,
+        busyIds: this.busyIds,
+        doing: this.acts.doing,
+        ready: () => this.ready(),
+        config: () => this.config(),
+        primary: (cfg) => this.primary(cfg),
+        mine: (cfg) => this.mine(cfg),
+        does: (kind) => this.does(kind),
+        readyAt: (kind) => this.heldReadyAt(kind),
+        logAct: (act) => this.acts.log(act),
+        audit: (entry) => this.acts.audit(entry),
+        actedIndex: (id) => this.acts.actedIndex(id),
+        onHeldSaved: () => this.showEdge(),
+        once: (id, kind, work) => this.acts.once(id, kind, work),
+        directAct: (kind, args, by, via, id) => this.directAct(kind, args, by, via, id),
+        knownMachines: () => this.knownMachines(),
+        schedule: (cfg) => this.wake.schedule(cfg),
+        reread: (names, cfg) => this.reread(names, cfg),
+        take: (sections) => this.take(sections),
+        acceptHostActs: async (acts) => {
+          this.acts.noteHostActs(acts);
+          await this.acts.show();
+        },
+      },
+      this.relays,
+    );
+    this.wake = new Wake(
+      {
+        kv: this.kv,
+        now: () => this.now(),
+        push: this.push,
+        phones: this.phones,
+        docs: this.docs,
+        sockets: this.sockets,
+        hostSeen: () => this.hostSeen,
+        config: () => this.config(),
+        ready: () => this.ready(),
+        primary: (cfg) => this.primary(cfg),
+        owned: (cfg) => this.owned(cfg),
+        ownedTold: (cfg) => this.ownedTold(cfg),
+        refusedReads: () => this.refusedReads(),
+        unread: this.unread,
+        mine: (cfg) => this.mine(cfg),
+        tell: (cfg) => this.tell(cfg),
+        lastQueueTransport: () => this.machines.lastQueueTransport(),
+        heldDue: (cfg) => this.heldStore.heldDue(cfg),
+        expireHeld: (now) => this.heldStore.expireHeld(now),
+        saveHeld: () => this.heldStore.saveHeld(),
+        drainHeld: (cfg) => this.heldStore.drainHeld(cfg),
+      },
+      this.setAlarm,
+      this.ownClockMs,
+    );
   }
 
   // ---- what is kept ------------------------------------------------------
 
+  // What this side goes by is the ConfigStore's (see config-store.ts).
+
   private async config(): Promise<EdgeConfig | null> {
-    if (this.cfg === undefined) this.cfg = edgeConfig(await this.kv.get("cfg"));
-    return this.cfg;
+    return this.configStore.config();
   }
 
-  private async mirror(name: string): Promise<Mirror | null> {
-    const cached = this.mirrors.get(name);
-    if (cached !== undefined) return cached;
-    await this.ready();
-    const meta = (await this.kv.get(`m:${name}`)) as
-      | { at: number; hash: string; chunks: number; own?: boolean }
-      | undefined;
-    let found: Mirror | null = null;
-    if (meta) {
-      const parts: string[] = [];
-      for (let i = 0; i < meta.chunks; i++) parts.push(String((await this.kv.get(`m:${name}:${i}`)) ?? ""));
-      try {
-        const own = meta.own === true;
-        // As current as the host last said it was, which may be later
-        // than when the copy itself was sent. A copy read here is as
-        // current as that read, whatever a machine says of its own.
-        const told = !own && this.confirmed[name]?.hash === meta.hash ? this.confirmed[name].at : 0;
-        found = {
-          at: Math.max(meta.at, told),
-          hash: meta.hash,
-          data: JSON.parse(parts.join("")),
-          own,
-          chunks: meta.chunks,
-          written: meta.at,
-        };
-      } catch {
-        found = null; // a copy that cannot be read is no copy: the host is asked for it again
-      }
+  async setOwnerSetting<N extends OwnerChangeableName>(
+    by: string,
+    name: N,
+    value: OwnerSettings["values"][N] & {},
+  ): Promise<OwnerSettings> {
+    return this.configStore.setOwnerSetting(by, name, value);
+  }
+
+  async clearOwnerSetting(by: string, name?: OwnerChangeableName): Promise<OwnerSettings | null> {
+    return this.configStore.clearOwnerSetting(by, name);
+  }
+
+  /** Woken: the waking is the Wake's (see wake.ts). */
+  async alarm(): Promise<void> {
+    return this.wake.alarm();
+  }
+
+  /** The last worker checks a machine sent (see machines.ts). */
+  async lastWorkerChecks(): Promise<WorkerCheckSet | null> {
+    return this.machines.lastWorkerChecks();
+  }
+
+  /** The last queue transport a machine probed (see machines.ts). */
+  async lastQueueTransport(): Promise<QueueTransport | null> {
+    return this.machines.lastQueueTransport();
+  }
+
+  /** The sessions section, across machines (#13491): the first
+   * machine's copy is the shared one; every enrolled machine's own
+   * copy (`sessions:<kid>`, kept by `take`) joins it. Each entry is
+   * tagged with the name of the machine it runs on, and `machines`
+   * says how much each machine carries, so the screen can show the
+   * sessions by machine. With no enrolled machine's copy kept, the
+   * shared copy is served exactly as it was reported. */
+  private async sessionsStamped(shared: Mirror | null, away: boolean): Promise<Stamped> {
+    const parts: { name: string; at: number; data: unknown }[] = [];
+    if (shared && !shared.own) {
+      parts.push({ name: this.machine?.name ?? "A machine", at: shared.at, data: shared.data });
     }
-    this.mirrors.set(name, found);
-    return found;
+    for (const enrolled of ((await this.kv.get("machines:index")) as string[] | undefined) ?? []) {
+      const copy = await this.mirrors.mirror(`sessions:${enrolled}`);
+      if (!copy) continue;
+      const kept = (await this.kv.get(`mhost:${enrolled}`)) as MachineHost | undefined;
+      parts.push({
+        name: this.machineNames.get(enrolled) ?? machineReport(kept?.machine)?.name ?? "A machine",
+        at: copy.at,
+        data: copy.data,
+      });
+    }
+    if (parts.length === 0) {
+      if (!shared) throw new Error(away ? REFUSED_READ : "the laptop has not reported this yet");
+      if (shared.own && away) return new Stamped(shared.data, shared.at, REFUSED_READ);
+      return new Stamped(shared.data, shared.at, this.confirmed["sessions"]?.error ?? null);
+    }
+    // One machine reporting: its copy is served exactly as it was
+    // reported — the by-machine shape appears only when a second
+    // machine's sessions join it.
+    if (parts.length === 1) {
+      return new Stamped(parts[0].data, parts[0].at, this.confirmed["sessions"]?.error ?? null);
+    }
+    const moving: Record<string, unknown>[] = [];
+    const waiting: Record<string, unknown>[] = [];
+    const machines: { name: string; moving: number; waiting: number }[] = [];
+    for (const part of parts) {
+      const said = (part.data ?? {}) as { moving?: unknown; waiting?: unknown };
+      const mv = Array.isArray(said.moving) ? said.moving : [];
+      const wt = Array.isArray(said.waiting) ? said.waiting : [];
+      for (const entry of mv)
+        if (entry && typeof entry === "object")
+          moving.push({ ...(entry as Record<string, unknown>), machine: part.name });
+      for (const entry of wt)
+        if (entry && typeof entry === "object")
+          waiting.push({ ...(entry as Record<string, unknown>), machine: part.name });
+      machines.push({ name: part.name, moving: mv.length, waiting: wt.length });
+    }
+    moving.sort((a, b) => String(b.last ?? "").localeCompare(String(a.last ?? "")));
+    machines.sort((a, b) => a.name.localeCompare(b.name));
+    return new Stamped(
+      { moving, waiting, machines },
+      Math.max(...parts.map((p) => p.at)),
+      this.confirmed["sessions"]?.error ?? null,
+    );
   }
 
-  /** Keep a copy of a section. `own` says this side read it itself. */
-  private async putMirror(section: SyncSection, own = false): Promise<void> {
-    const text = JSON.stringify(section.data);
-    const chunks = Math.max(1, Math.ceil(text.length / CHUNK));
-    const before = (await this.kv.get(`m:${section.name}`)) as { chunks: number } | undefined;
-    for (let i = 0; i < chunks; i++)
-      await this.kv.put(`m:${section.name}:${i}`, text.slice(i * CHUNK, (i + 1) * CHUNK));
-    for (let i = chunks; i < (before?.chunks ?? 0); i++) await this.kv.delete(`m:${section.name}:${i}`);
-    await this.kv.put(`m:${section.name}`, {
-      at: section.at,
-      hash: section.hash,
-      chunks,
-      ...(own ? { own: true } : {}),
-    });
-    this.mirrors.set(section.name, {
-      at: section.at,
-      hash: section.hash,
-      data: section.data,
-      own,
-      chunks,
-      written: section.at,
-    });
-  }
-
-  /** Sections from the host, taken in; returns the names that changed. */
-  private async take(sections: unknown): Promise<string[]> {
+  /** Sections from the host, taken in; returns the names that changed.
+   * `from` says which machine reported them, when the caller knows:
+   * a machine's sessions are kept as that machine's own copy
+   * (`sessions:<kid>`), never in the shared copy, so two machines'
+   * sessions are both kept and shown by machine (#13491). Reports
+   * whose machine is unknown (the relayed-action answer) keep the
+   * shared copies, as before. */
+  private async take(
+    sections: unknown,
+    from?: { kid: string; first: boolean; name?: string | null },
+  ): Promise<string[]> {
     const names: string[] = [];
     if (!Array.isArray(sections)) return names;
+    // The reporter's name as this report states it, kept in memory:
+    // the sections are re-read below, before the report's own record
+    // (`mhost:<kid>`) is written, so the name a machine's sections are
+    // shown under cannot wait for that record.
+    if (from && !from.first && from.name) this.machineNames.set(from.kid, from.name);
     const cfg = await this.config();
     for (const raw of sections as SyncSection[]) {
       if (!raw || typeof raw.name !== "string" || !Object.hasOwn(SECTIONS, raw.name)) continue;
@@ -655,26 +690,56 @@ export class Edge {
       // What this side reads itself is not taken from a machine: two
       // sources for one section would take turns being shown.
       if (this.owns(raw.name, cfg)) continue;
-      const have = await this.mirror(raw.name);
+      const keptAs = raw.name === "sessions" && from && !from.first ? `sessions:${from.kid}` : raw.name;
+      const have = await this.mirrors.mirror(keptAs);
       // An older read never replaces a newer one. (A copy this side read
       // itself, while it could, gives way to the machine's whenever it
       // comes: this side is no longer reading it.)
       if (have && !have.own && have.at > raw.at) continue;
-      await this.putMirror({ name: raw.name, at: Math.min(raw.at, this.now()), hash: raw.hash, data: raw.data });
+      // Unchanged content is not written again: the host sends every
+      // section it holds with each report, and a write per report per
+      // section is the steady-state write load. The time is still taken
+      // as current through `confirmed` (see `mirror`), not stored.
+      if (have && !have.own && have.hash === raw.hash) continue;
+      await this.mirrors.putMirror({
+        name: keptAs,
+        at: Math.min(raw.at, this.now()),
+        hash: raw.hash,
+        data: raw.data,
+      });
       names.push(raw.name);
     }
     if (names.length > 0) await this.docs.reread(names);
     return names;
   }
 
-  private async heldList(): Promise<Held[]> {
-    if (this.held === null) this.held = ((await this.kv.get("held")) as Held[] | undefined) ?? [];
-    return this.held;
+  /** When this side may next try one of its kind: not while it is
+   * turned away for the kind, nor before the time GitHub gave. (Every
+   * kind is kept to GitHub's time, though one or two ask only the queue
+   * store: tried sooner, the rest would only be turned away again.) */
+  private async heldReadyAt(kind: string): Promise<number> {
+    this.refusedKinds();
+    return Math.max(this.refused.get(kind) ?? 0, (await this.github.quiet()).core?.until ?? 0);
   }
 
-  private async saveHeld(): Promise<void> {
-    await this.kv.put("held", this.held ?? []);
-    await this.showEdge();
+  /** When a machine's running other console code than this Worker's
+   * began, carried over its reports: the first report whose tree
+   * differs starts it, a change to another differing tree does not
+   * restart it (it has run other code throughout), and a report of
+   * this Worker's own tree — or of no tree, or with this Worker's
+   * tree unknown — clears it (#13833). */
+  private divergedSince(tree: string | null, since: number | null, now: number): number | null {
+    if (this.ownTree === null || tree === null || tree === this.ownTree) return null;
+    return since ?? now;
+  }
+
+  /** How long a machine has run other code than this Worker's, in
+   * milliseconds, once that has lasted long enough to say on the
+   * Machines screen; null before then, and while nothing is kept. */
+  private treeDivergedFor(since: number | null): number | null {
+    if (since === null) return null;
+    const forMs = this.now() - since;
+    return forMs >= TREE_DIVERGED_MS ? forMs : null;
   }
 
   /** The platform's own part, each machine that reports, and what is
@@ -685,6 +750,51 @@ export class Edge {
     const primary = this.primary(cfg);
     const refused = this.refusedKinds();
     const seen = this.hostSeen || null;
+    const told = await this.configStore.toldConfig();
+    const owner = await this.configStore.ownerSettings();
+    const differs = told === null ? [] : settingsDifferences(told).filter((d) => !ownerChanged(owner, d.name));
+    // Every machine that reports: the first, whose key this side learned
+    // through the tunnel, then each the owner enrolled under its own key.
+    // An enrolled machine that never reported yet shows with seen null.
+    const primaryDivergedFor = this.treeDivergedFor(this.hostTreeDivergedSince);
+    const machines: MachinesAnswer["machines"] =
+      seen === null
+        ? []
+        : [
+            {
+              name: this.machine?.name ?? "A machine",
+              kid: ((await this.kv.get("key")) as { kid: string } | undefined)?.kid,
+              seen,
+              quiet: this.now() - seen >= HOST_QUIET_MS,
+              version: this.hostVersion,
+              tree: this.hostTree,
+              ...(primaryDivergedFor !== null ? { treeDivergedFor: primaryDivergedFor } : {}),
+              actions: this.machine?.actions ?? [],
+              sections: this.machine?.sections ?? [],
+              ...(differs.length > 0 ? { differs } : {}),
+              settingsRev: this.hostSettingsRev,
+            },
+          ];
+    for (const enrolled of ((await this.kv.get("machines:index")) as string[] | undefined) ?? []) {
+      const kept = (await this.kv.get(`mhost:${enrolled}`)) as MachineHost | undefined;
+      const said = machineReport(kept?.machine);
+      const at = kept?.seen ?? null;
+      const divergedFor = this.treeDivergedFor(kept?.treeDivergedSince ?? null);
+      machines.push({
+        name: said?.name ?? "A machine",
+        kid: enrolled,
+        enrolled: true,
+        seen: at,
+        quiet: at === null || this.now() - at >= HOST_QUIET_MS,
+        version: kept?.version ?? null,
+        tree: kept?.tree ?? null,
+        ...(divergedFor !== null ? { treeDivergedFor: divergedFor } : {}),
+        actions: said?.actions ?? [],
+        sections: said?.sections ?? [],
+        ...(differs.length > 0 ? { differs } : {}),
+        settingsRev: kept?.settingsRev ?? null,
+      });
+    }
     return {
       served: "edge",
       platform: {
@@ -694,72 +804,35 @@ export class Edge {
         // less what it was turned away for and a machine does for the hour.
         actions: [
           ...Object.keys(this.table).sort(),
-          ...(primary ? (DIRECT_ACTIONS as readonly string[]).filter((kind) => !refused.includes(kind)) : []),
+          ...(primary ? this.kinds().filter((kind) => !refused.includes(kind)) : []),
         ],
         sections: primary ? this.owned(cfg) : [],
         refused: [...refused, ...this.refusedReads().map((name) => `read.${name}`)],
+        // Which settings are in force, from where, since when, with
+        // their values: this answer is the owner's alone.
+        settings: settingsInForce(told, owner),
+        settingsRev: owner?.rev ?? 0,
       },
-      // One machine can report today: the one whose key this side holds.
-      machines:
-        seen === null
-          ? []
-          : [
-              {
-                name: this.machine?.name ?? "A machine",
-                seen,
-                quiet: this.now() - seen >= HOST_QUIET_MS,
-                version: this.hostVersion,
-                actions: this.machine?.actions ?? [],
-                sections: this.machine?.sections ?? [],
-              },
-            ],
-      held: [...(await this.heldList())],
+      machines,
+      held: await this.heldStore.heldSaid(cfg),
     };
   }
 
   /** What the app is told of this side, beside its state: how much is
-   * waiting for a machine, and whether this side does the core itself. */
+   * waiting to be done, and whether this side does the core itself. */
   private async showEdge(): Promise<void> {
-    this.docs.extra("edge", { held: (this.held ?? []).length, primary: this.primary(await this.config()) });
-  }
-
-  /** What the owner did lately: this side's own record (what it ran or
-   * is holding) together with the host's, newest first. */
-  private async showActs(): Promise<void> {
-    if (this.ownActs === null) this.ownActs = ((await this.kv.get("acts")) as Act[] | undefined) ?? [];
-    const merged = [...this.ownActs, ...this.hostActs.filter((h) => !this.ownActs?.some((o) => o.id === h.id))];
-    merged.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-    this.docs.restoreActs(merged);
-  }
-
-  private async logAct(act: Act): Promise<void> {
-    if (this.ownActs === null) this.ownActs = ((await this.kv.get("acts")) as Act[] | undefined) ?? [];
-    this.ownActs = [act, ...this.ownActs.filter((a) => a.id !== act.id)].slice(0, ACTS_KEPT);
-    await this.kv.put("acts", this.ownActs);
-    await this.showActs();
-  }
-
-  private async dropAct(id: string): Promise<void> {
-    if (this.ownActs === null) this.ownActs = ((await this.kv.get("acts")) as Act[] | undefined) ?? [];
-    this.ownActs = this.ownActs.filter((a) => a.id !== id);
-    await this.kv.put("acts", this.ownActs);
-    await this.showActs();
-  }
-
-  private async audit(entry: Record<string, unknown>): Promise<void> {
-    const log = ((await this.kv.get("audit")) as Record<string, unknown>[] | undefined) ?? [];
-    log.push(entry);
-    await this.kv.put("audit", log.slice(-AUDIT_KEPT));
+    this.docs.extra("edge", { held: this.heldStore.heldCount(), primary: this.primary(await this.config()) });
   }
 
   private async ready(): Promise<void> {
     // After a restart: the held count and the record of what was done
     // are read back before the first document is built.
-    if (this.held === null) {
-      await this.heldList();
+    if (!this.heldStore.heldLoaded()) {
+      await this.heldStore.heldList();
       await this.showEdge();
     }
-    if (this.ownActs === null) await this.showActs();
+    if (!this.heldStore.takenLoaded()) await this.heldStore.recoverTaken();
+    await this.acts.ensureShown();
     if (this.hostSeen === null) {
       const host = (await this.kv.get("host")) as
         | {
@@ -767,14 +840,27 @@ export class Edge {
             seq: number;
             confirmed?: Record<string, { hash: string; at: number; error: string | null }>;
             version?: string | null;
+            tree?: string | null;
+            treeDivergedSince?: number | null;
             machine?: unknown;
+            settingsRev?: number | null;
           }
         | undefined;
       this.hostSeen = host?.seen ?? 0;
       this.hostSeq = host?.seq ?? 0;
       this.confirmed = host?.confirmed ?? {};
       this.hostVersion = host?.version ?? null;
+      this.hostTree = typeof host?.tree === "string" && /^[0-9a-f]{40}$/.test(host.tree) ? host.tree : null;
+      this.hostTreeDivergedSince = typeof host?.treeDivergedSince === "number" ? host.treeDivergedSince : null;
       this.machine = machineReport(host?.machine);
+      this.hostSettingsRev = settingsRevSaid(host?.settingsRev);
+      // When each enrolled second machine last reported, so a new object
+      // knows one is there without waiting for its next report.
+      for (const kid of ((await this.kv.get("machines:index")) as string[] | undefined) ?? []) {
+        const kept = (await this.kv.get(`mhost:${kid}`)) as MachineHost | undefined;
+        if (typeof kept?.seen === "number") this.machineSeen.set(kid, kept.seen);
+        else this.machineSeen.delete(kid);
+      }
     }
     if (!this.awayRead) {
       this.awayRead = true;
@@ -782,17 +868,41 @@ export class Edge {
         | { kinds?: Record<string, unknown>; reads?: Record<string, unknown> }
         | undefined;
       const now = this.now();
-      // Only what still stands, and never for longer than it could
-      // have been set for.
+      // Only what still stands, and nothing further off than it could
+      // have been set for (the longest is GitHub's own wait): a time
+      // like that is not one this side wrote, and is not believed at
+      // all. (Cut down to the longest instead, as it once was, it was
+      // cut down afresh by every object that started, each from its
+      // own now, and never came.)
       const still = (from: Record<string, unknown> | undefined, into: Map<string, number>) => {
         for (const [name, until] of Object.entries(from ?? {})) {
-          if (typeof until === "number" && until > now && !into.has(name)) {
-            into.set(name, Math.min(until, now + REFUSED_FOR_MS));
+          if (typeof until === "number" && until > now && until <= now + QUIET_MOST_MS && !into.has(name)) {
+            into.set(name, until);
           }
         }
       };
       still(kept?.kinds, this.refused);
       still(kept?.reads, this.unread);
+    }
+    if (!this.docAtRead) {
+      this.docAtRead = true;
+      try {
+        const at = (await this.kv.get("docAt")) as number | undefined;
+        const now = this.now();
+        if (typeof at === "number" && at > 0 && at <= now) this.lastDocAt = at;
+      } catch {
+        // Unread storage is no storage: nobody is looking until a read.
+      }
+    }
+    if (!this.keyFetchRead) {
+      this.keyFetchRead = true;
+      try {
+        const at = (await this.kv.get("keyFetch")) as number | undefined;
+        const now = this.now();
+        if (typeof at === "number" && at > 0 && at <= now) this.lastKeyFetch = at;
+      } catch {
+        // Unread storage is no storage: the next stranger fetches.
+      }
     }
   }
 
@@ -804,23 +914,51 @@ export class Edge {
 
   // ---- doing the core here ------------------------------------------------
 
-  /** The switch is on and both tokens are here. */
+  /** Whether this side holds the PM bridge credential and the bridge
+   * binding (#14373): the two together make the bridge this side's. */
+  private bridgeReady(): boolean {
+    return Boolean(this.direct?.bridgeToken) && Boolean(this.direct?.bridgeFetch);
+  }
+
+  /** Whether this side holds where the decision-events Worker is and
+   * the secret its reads take (#13491): the two together make the
+   * Questions discovery section this side's. */
+  private decisionEventsReady(): boolean {
+    return Boolean(this.direct?.decisionEvents?.url) && Boolean(this.direct?.decisionEvents?.secret);
+  }
+
+  /** The kinds this side does itself when it does the core. The
+   * composer's kinds — a message, its broaden, its offer (#14375) —
+   * are this side's only with the bridge held (bridgeReady): without
+   * it each stays a machine's, as message.send was before the bridge
+   * path existed, and is held for one like any other. */
+  private kinds(): readonly string[] {
+    const base = this.direct?.kinds ?? DIRECT_ACTIONS;
+    if (!this.bridgeReady()) return base;
+    const composer = ["message.send", "message.broaden", "message.offer"].filter((k) => !base.includes(k));
+    return composer.length ? [...base, ...composer] : base;
+  }
+
+  /** A kind this side does itself when it does the core; any other is
+   * a machine's whenever one comes. */
+  private does(kind: string): boolean {
+    return this.kinds().includes(kind);
+  }
+
+  /** The switch is on and queue plus one complete GitHub credential is here. */
   private directCapable(): boolean {
-    return this.direct?.enabled === true && Boolean(this.direct.githubToken) && Boolean(this.direct.queueToken);
+    const githubReady =
+      Boolean(this.direct?.githubToken) ||
+      Boolean(this.direct?.githubAppId && this.direct.githubAppPrivateKey && this.direct.githubAppInstallationId);
+    return this.direct?.enabled === true && githubReady && Boolean(this.direct.queueToken);
   }
 
-  /** The config carries what this side needs to do the core: a config
-   * stored or reported before that existed has these empty, and the
-   * edge serves the app from the mirror without acting itself. */
-  private directConfigReady(cfg: EdgeConfig | null): boolean {
-    return cfg !== null && cfg.queueDbUrl !== "" && cfg.queueTokenName !== "" && cfg.promptLabel !== "";
-  }
-
-  /** This side does the core itself: it has the switch, the tokens, and
-   * has been told where things are. Whether a machine is reporting
-   * makes no difference to this. */
+  /** This side does the core itself: it has the switch and the tokens,
+   * and a machine has said who may sign in. Where things are it knows
+   * by itself (src/settings.ts). Whether a machine is reporting makes
+   * no difference to this. */
   private primary(cfg: EdgeConfig | null): boolean {
-    return this.directCapable() && this.directConfigReady(cfg);
+    return this.directCapable() && cfg !== null;
   }
 
   /** A section this side reads itself. */
@@ -836,7 +974,26 @@ export class Edge {
   private owned(cfg: EdgeConfig | null): string[] {
     if (!this.primary(cfg)) return [];
     const refused = this.refusedReads();
-    return DIRECT_READ_SECTIONS.filter((name) => !refused.includes(name));
+    return DIRECT_READ_SECTIONS.filter(
+      (name) =>
+        !refused.includes(name) &&
+        // What is labelled as needing the owner is read repository by
+        // repository: a machine that has not said which they are (one
+        // from before it did) goes on reporting the list itself. Read
+        // from no repositories it would be an empty list, and whole.
+        (name !== "census" || (cfg?.needsRepos.length ?? 0) > 0) &&
+        // The agents list is the bridge's: read here only while this
+        // side holds the PM bridge credential (#14373). Without it a
+        // machine goes on reporting the list, as it did before.
+        (name !== "agents" || this.bridgeReady()) &&
+        // The pipeline count is the bridge's the same way (#14377).
+        (name !== "pipeline" || this.bridgeReady()) &&
+        // The Questions discovery section is the decision-events
+        // Worker's: read here only while this side holds where it is
+        // and the secret its reads take (#13491). Without them a
+        // machine goes on reporting the section, as it did before.
+        (name !== "questionSets" || this.decisionEventsReady()),
+    );
   }
 
   /** Sections this side's token was turned away for, and still is. */
@@ -856,20 +1013,35 @@ export class Edge {
     if (this.kept?.cfg !== cfg) {
       const made = directClasses(cfg, {
         githubToken: this.direct?.githubToken,
+        githubAppId: this.direct?.githubAppId,
+        githubAppPrivateKey: this.direct?.githubAppPrivateKey,
+        githubAppInstallationId: this.direct?.githubAppInstallationId,
         queueToken: this.direct?.queueToken,
+        bridgeToken: this.direct?.bridgeToken,
+        bridgeFetch: this.direct?.bridgeFetch as never,
+        decisionEvents: this.direct?.decisionEvents,
         githubApi: this.direct?.githubApi,
         queueDb: this.direct?.queueDb,
         fetchImpl: this.direct?.fetchImpl as never,
         now: this.now,
+        github: this.github,
+        shelf: {
+          get: async (key) => ((await this.kv.get(`trend:${key}`)) as string | undefined) ?? null,
+          put: (key, text) => this.kv.put(`trend:${key}`, text),
+        },
         seen: (call) => {
           this.outward.push({ ...call, n: ++this.outwardN });
           if (this.outward.length > OUTWARD_KEPT) this.outward.splice(0, this.outward.length - OUTWARD_KEPT);
         },
       });
+      // The Platform screen's round of Worker checks (#13494 step
+      // 3) is this object's own store: the classes read it from here
+      // rather than asking this Worker from outside.
+      made.ops.workerChecksSource = async () => this.machines.lastWorkerChecks();
       this.kept = {
         ...made,
         cfg,
-        table: actions(made.ops, made.work, this.push, this.phones.devices, made.plan),
+        table: actions(made.ops, made.work, this.push, this.phones.devices, made.plan, made.queueEnqueue),
         recalled: false,
       };
     }
@@ -884,7 +1056,7 @@ export class Edge {
   private async readOwn(name: string, cfg: EdgeConfig | null): Promise<unknown> {
     const mine = this.mine(cfg);
     if (!mine) throw new Error("this cannot be read from here right now");
-    const before = await this.mirror(name);
+    const before = await this.mirrors.mirror(name);
     // The prompts kept from before say what each thread held: one that
     // has not changed since is not fetched again after a restart.
     if (name === "asks" && before && this.kept && !this.kept.recalled) {
@@ -898,7 +1070,7 @@ export class Edge {
     const from = this.outwardN;
     let data: unknown;
     try {
-      data = await directRead(name, mine.ops, mine.work);
+      data = await directRead(name, mine.ops, mine.work, mine.questionSets);
     } catch (error) {
       // This side's token may not read this. For the next hour (or, if
       // it was only calling too often, a few minutes) it is a machine's
@@ -909,7 +1081,7 @@ export class Edge {
       this.unread.set(name, this.now() + away);
       await this.saveAway().catch((failed) => console.error(`pm-edge: keeping what was refused: ${failed.message}`));
       console.error(`pm-edge: reading ${name} was refused here; left to a machine`);
-      const theirs = await this.mirror(name);
+      const theirs = await this.mirrors.mirror(name);
       if (!theirs || theirs.own) throw error;
       return new Stamped(theirs.data, theirs.at, this.confirmed[name]?.error ?? null);
     }
@@ -924,7 +1096,7 @@ export class Edge {
   private async keepOwn(name: string, data: unknown): Promise<void> {
     const now = this.now();
     const hash = fingerprint(data);
-    const before = await this.mirror(name);
+    const before = await this.mirrors.mirror(name);
     if (before?.own && before.hash === hash) {
       before.at = now;
       before.data = data;
@@ -933,7 +1105,7 @@ export class Edge {
       await this.kv.put(`m:${name}`, { at: now, hash, chunks: before.chunks, own: true });
       return;
     }
-    await this.putMirror({ name, at: now, hash, data }, true);
+    await this.mirrors.putMirror({ name, at: now, hash, data }, true);
   }
 
   /** What this side reads itself that the owner is told about. */
@@ -944,15 +1116,26 @@ export class Edge {
   /** Whether this side's token was turned away in a call since number
    * `from` (of these services only, if any are named), and if so for
    * how long what was being done is left to a machine: an hour when it
-   * may not do the thing (401, 403), a few minutes when it was only
-   * calling too often. Calls made at the same time by something else
-   * are counted too: that can only hand a machine something this side
-   * could have done, never keep from it what this side cannot. */
+   * may not do the thing (401, 403), and a few minutes when it was
+   * only calling too often. A section read from named services is
+   * left until the time GitHub gave for asking again, where it gave a
+   * further one: nothing would be read before then, and claiming the
+   * section back every few minutes only to give it up again would have
+   * a machine stop and start sending its copy. Calls made at the same
+   * time by something else are counted too: that can only hand a
+   * machine something this side could have done, never keep from it
+   * what this side cannot. Which is why an action (no services named)
+   * is only ever left for the few minutes: one that failed for a
+   * reason of its own, beside a call held back for the hour, is not
+   * then a machine's for the hour. */
   private away(from: number, to?: Outward["to"][]): number | null {
     const mine = this.outward.filter((call) => call.n > from && (to === undefined || to.includes(call.to)));
     if (mine.some((call) => (call.status === 401 || call.status === 403) && !call.limited)) return REFUSED_FOR_MS;
-    if (mine.some((call) => call.limited)) return LIMITED_FOR_MS;
-    return null;
+    const limited = mine.filter((call) => call.limited);
+    if (limited.length === 0) return null;
+    if (to === undefined) return LIMITED_FOR_MS;
+    const until = Math.max(0, ...limited.map((call) => call.until ?? 0));
+    return Math.min(QUIET_MOST_MS, Math.max(LIMITED_FOR_MS, until - this.now()));
   }
 
   /** Whether something was written since call number `from`, or may
@@ -982,9 +1165,41 @@ export class Edge {
     if (mine.length > 0) await this.docs.reread(mine);
   }
 
-  /** A machine reported within the minute, so it can be asked. */
+  /** A machine reported within the minute, so it can be asked: the
+   * first machine, or any the owner enrolled. */
   private machineThere(): boolean {
-    return this.now() - (this.hostSeen ?? 0) < HOST_QUIET_MS;
+    const now = this.now();
+    if (now - (this.hostSeen ?? 0) < HOST_QUIET_MS) return true;
+    for (const at of this.machineSeen.values()) if (now - at < HOST_QUIET_MS) return true;
+    return false;
+  }
+
+  /** The machines the edge knows for choosing who does an action
+   * (#13492 slice 2): the one that reports, under the name and with
+   * the kinds it last said, connected while it reports lately. An
+   * empty list when none has said what it can do — a console older
+   * than the saying reports and is known only as a machine that
+   * reports — and the caller then keeps its older behaviour: what it
+   * cannot know a machine cannot do, it does not refuse for it. */
+  private async knownMachines(): Promise<MachineCandidate[]> {
+    await this.ready();
+    const machines: MachineCandidate[] = [];
+    for (const key of await this.machines.machineKeys()) {
+      const first = await this.machines.isFirstKey(key.kid);
+      const host = first ? null : ((await this.kv.get(`mhost:${key.kid}`)) as MachineHost | undefined);
+      const said = first ? this.machine : machineReport(host?.machine);
+      if (!said) continue;
+      // Reporting proves presence, not a reachable address. Only the
+      // tunnel-learned first key has an authenticated relay path today.
+      const seen = first ? this.hostSeen : host?.seen;
+      machines.push({
+        kid: key.kid,
+        name: said.name,
+        actions: said.actions,
+        connected: first && seen != null && this.now() - seen < HOST_QUIET_MS,
+      });
+    }
+    return machines;
   }
 
   /** Tell the owner what changed. What this side reads itself is
@@ -1015,8 +1230,20 @@ export class Edge {
     }
     const kinds: Record<string, { ok: boolean; error?: string }> = {};
     for (const name of DIRECT_READ_SECTIONS) {
+      // The agents section is the bridge's: with no PM bridge
+      // credential held there is no path here to prove, and the
+      // section is a machine's, as it was before (#14373). The
+      // pipeline count is the bridge's the same way (#14377). Every
+      // other section is checked even while it is a machine's for
+      // being refused: the check is how this side finds it can read
+      // the section itself again.
+      if ((name === "agents" || name === "pipeline") && !this.bridgeReady()) continue;
+      // The Questions discovery section is the decision-events
+      // Worker's the same way (#13491): with no source held there is
+      // no path here to prove, and the section is a machine's.
+      if (name === "questionSets" && !this.decisionEventsReady()) continue;
       try {
-        await directRead(name, direct.ops, direct.work);
+        await directRead(name, direct.ops, direct.work, direct.questionSets);
         kinds[name] = { ok: true };
       } catch (error) {
         kinds[name] = { ok: false, error: (error as Error).message.slice(0, 200) };
@@ -1037,13 +1264,23 @@ export class Edge {
     if (!Number.isSafeInteger(issue) || issue <= 0) {
       throw new Error("the issue could not be read from its task");
     }
-    const held = await this.heldList();
+    const held = await this.heldStore.heldList();
     if (held.length >= HELD_MAX) {
       return { code: 1, stdout: "", stderr: "too much is already waiting for a machine" };
     }
     const at = new Date(this.now()).toISOString();
-    held.push({ id: crypto.randomUUID(), kind: later.kind, args: later.args, who: by, at });
-    await this.saveHeld();
+    // For the machine that says it can do it, when one is known (#13492 slice 2).
+    const known = await this.knownMachines();
+    const picked = known.length > 0 ? selectMachine(known, later.kind) : null;
+    held.push({
+      id: crypto.randomUUID(),
+      kind: later.kind,
+      args: later.args,
+      who: by,
+      at,
+      ...(picked !== null && picked.state !== "none" ? { for: picked.machine.name, forKid: picked.machine.kid } : {}),
+    });
+    await this.heldStore.saveHeld();
     return { code: 0, stdout: "", stderr: "" };
   }
 
@@ -1063,23 +1300,49 @@ export class Edge {
     if (!direct) throw new Error("this cannot be done from here right now");
     const action = direct.table[kind];
     const base = { at: new Date(this.now()).toISOString(), who: by, via, action: kind, args: action.audit(args) };
-    await this.audit({ ...base, phase: "start" });
+    await this.acts.audit({ ...base, phase: "start" });
     // On the record under the name it was sent with, so the device that
     // sent it can find how it came out.
     const entry = { id: id ?? crypto.randomUUID(), kind, at: base.at, by, note: "" };
+    /** A task is filed here, through the queue's own enqueue verb,
+     * straight into the queue's store. One that cannot be (the store did
+     * not answer, or the work is the native broker's to judge) is held
+     * for a machine, which files it when one is back: a filed issue is
+     * never left without its task, and the answer says which it was. */
+    const fileOrHold = async (packet: unknown, later: Later, wait?: QueueWait): Promise<Filed> => {
+      let queued: Filed;
+      try {
+        queued = await direct.queueEnqueue(packet, wait);
+      } catch {
+        // A store that cannot be reached is the same as one that refused.
+        queued = { code: 1, stdout: "", stderr: "queue store unreachable" };
+      }
+      if (queued.code === 0) return queued;
+      // Said to the owner in plain words; the filer's own are for the log.
+      console.error(`pm-edge: a task is held for a machine: ${queued.stderr.slice(0, 300)}`);
+      const why = /requires (the )?native/.test(queued.stderr)
+        ? "this one is the queue broker's to file"
+        : "the queue's store did not answer";
+      const held = await this.holdLater(later, by);
+      return held.code === 0 ? { ...held, held: why } : held;
+    };
     /** The task of a prompt: the packet carries the issue's number, and
-     * the text is the owner's own. */
-    const prompt = (packet: unknown) =>
-      this.holdLater(
+     * the text is the owner's own. Held for a machine, it carries what
+     * he chose, so it is filed as he asked. */
+    const prompt = (packet: unknown, intent?: string, options: FilingOptions = DEFAULT_OPTIONS) =>
+      fileOrHold(
+        packet,
         {
           kind: "prompt.enqueue",
           args: {
             issue: Number((packet as { payload?: { issue?: { number?: unknown } } })?.payload?.issue?.number),
             text: String(args.text ?? ""),
             at: new Date(this.now()).toISOString(),
+            ...(intent !== undefined && intent !== "task" ? { intent } : {}),
+            ...optionArgs(options, direct.ops.cfg.repo),
           },
         },
-        by,
+        options.blockers.length ? waiting(options.blockers, direct.ops.cfg.repo, new Date(this.now())) : undefined,
       );
     const from = this.outwardN;
     try {
@@ -1087,10 +1350,10 @@ export class Edge {
       if (kind === "ask.send") result = await direct.work.ask(args, prompt);
       else if (kind === "ask.reply") result = await direct.work.askReply(args, prompt);
       else if (kind === "intake.send")
-        result = await direct.plan.intake(args, (_packet, later) => this.holdLater(later, by));
+        result = await direct.plan.intake(args, (packet, later) => fileOrHold(packet, later));
       else result = await action.run(args);
-      await this.audit({ ...base, phase: "done", ok: true });
-      await this.logAct({ ...entry, status: "done" });
+      await this.acts.audit({ ...base, phase: "done", ok: true });
+      await this.acts.log({ ...entry, status: "done" });
       await this.reread(action.touch, cfg);
       if (action.touch.some((n) => WATCHED.includes(n))) await this.tell(cfg).catch(() => {});
       return json({ ok: true, result });
@@ -1102,25 +1365,16 @@ export class Edge {
         // minutes, if it was only calling too often).
         this.refused.set(kind, this.now() + away);
         await this.saveAway().catch((failed) => console.error(`pm-edge: keeping what was refused: ${failed.message}`));
-        await this.audit({ ...base, phase: "done", ok: false, error: "refused here; left to a machine" });
+        await this.acts.audit({ ...base, phase: "done", ok: false, error: "refused here; left to a machine" });
         throw new HandOver((error as Error).message);
       }
-      await this.audit({ ...base, phase: "done", ok: false, error: (error as Error).message });
-      await this.logAct({ ...entry, status: "failed", note: (error as Error).message.slice(0, 200) });
+      await this.acts.audit({ ...base, phase: "done", ok: false, error: (error as Error).message });
+      await this.acts.log({ ...entry, status: "failed", note: (error as Error).message.slice(0, 200) });
       throw error;
     }
   }
 
   // ---- the host's report -------------------------------------------------
-
-  /** The host's public key, given by the stateless part after it asked
-   * the host through the tunnel. */
-  private async enroll(req: Request): Promise<Response> {
-    const key = publicKey(((await req.json().catch(() => null)) as { key?: unknown } | null)?.key);
-    if (!key) return json({ error: "not a key" }, 400);
-    await this.kv.put("key", { kid: await keyId(key), jwk: key });
-    return json({ ok: true });
-  }
 
   private async sync(req: Request): Promise<Response> {
     // The laptop cannot sign in, so this path is open to anyone, and a
@@ -1142,15 +1396,36 @@ export class Edge {
     if (kid === "" || !SIGNATURE.test(signature)) {
       return refuse({ error: "this is not signed with the host's key" }, 401);
     }
-    const key = (await this.kv.get("key")) as { kid: string; jwk: PublicKey } | undefined;
+    const key = await this.machines.machineKey(kid);
     const now = this.now();
-    if (!key || key.kid !== kid) {
+    // A removed machine stays removed: its reports are refused, and its
+    // key is never learned again through the tunnel.
+    if (!key && (await this.kv.get(`revoked:${kid}`))) {
+      return refuse({ error: "that machine was removed" }, 410);
+    }
+    if (!key) {
       // A key this side has not seen: ask the host for its key, but not
-      // on every stranger's request. Nothing has been read yet.
+      // on every stranger's request. Nothing has been read yet. The
+      // gate is kept in storage: without it every new object would ask
+      // again, since objects last seconds and the gate is thirty.
+      if (!this.keyFetchRead) {
+        this.keyFetchRead = true;
+        try {
+          const at = (await this.kv.get("keyFetch")) as number | undefined;
+          if (typeof at === "number" && at > 0 && at <= now) this.lastKeyFetch = at;
+        } catch {
+          // Unread storage is no storage.
+        }
+      }
       if (req.headers.get("x-pm-key-fetched") === "1" || now - this.lastKeyFetch < KEY_FETCH_EVERY_MS) {
         return refuse({ error: "this is not signed with the host's key" }, 401);
       }
       this.lastKeyFetch = now;
+      try {
+        await this.kv.put("keyFetch", now);
+      } catch (failed) {
+        console.error(`pm-edge: keeping key fetch: ${(failed as Error).message}`);
+      }
       // The report is sent again once the key is known, from a second
       // copy of the same upload. This copy has to be read to its end
       // first: in the Worker runtime the two share one stream, and a
@@ -1177,14 +1452,20 @@ export class Edge {
     if (msg?.v !== 1 || typeof msg.at !== "number") return json({ error: "not a sync this side understands" }, 400);
     if (Math.abs(msg.at - now) > SYNC_SKEW_MS) return json({ error: "clock", now }, 409);
     await this.ready();
-    const last = this.hostSeq ?? 0;
+    // Each machine's reports must move forward: the replay line is per
+    // machine, so two machines reporting in turn never trip each other.
+    const first = await this.machines.isFirstKey(kid);
+    const kept = first ? null : (((await this.kv.get(`mhost:${kid}`)) as MachineHost | undefined) ?? null);
+    const last = first ? (this.hostSeq ?? 0) : (kept?.seq ?? 0);
     if (msg.at <= last) return json({ error: "replay", last }, 409);
-    const cfg = edgeConfig(msg.config);
-    if (!cfg) return json({ error: "config: not one this side can use" }, 400);
-    if (JSON.stringify(cfg) !== JSON.stringify(await this.config())) {
-      await this.kv.put("cfg", cfg);
-      this.cfg = cfg;
-      // New settings may be what lets this side do the core itself.
+    const says = edgeConfig(msg.config);
+    if (!says) return json({ error: "config: not one this side can use" }, 400);
+    if (JSON.stringify(says) !== JSON.stringify(await this.configStore.toldConfig())) {
+      // Kept as told: what is gone by is worked out from it (config()),
+      // and where the machine differs is said from it.
+      await this.kv.put("cfg", says);
+      this.configStore.acceptTold(says);
+      // Who may sign in, or the list of repositories, may have changed.
       await this.showEdge();
     }
     const settings = await this.config();
@@ -1200,13 +1481,17 @@ export class Edge {
       told.push({ name, healthChanged: (this.confirmed[name]?.error ?? null) !== error });
       this.confirmed[name] = { hash: theirs.hash, at: Math.min(theirs.at, now), error };
     }
-    const changed = await this.take(msg.sections);
+    const changed = await this.take(msg.sections, {
+      kid,
+      first,
+      name: machineReport(msg.machine)?.name ?? null,
+    });
     await this.phones.devices.mergeLinks(msg.phones);
     // A section that has not changed is not sent again: the copy here is
     // as current as the host says, and as healthy.
     const fresher: string[] = [];
     for (const { name, healthChanged } of told) {
-      const copy = await this.mirror(name);
+      const copy = await this.mirrors.mirror(name);
       if (!copy || copy.hash !== this.confirmed[name].hash) continue;
       if (this.confirmed[name].at > copy.at || healthChanged) {
         copy.at = Math.max(copy.at, this.confirmed[name].at);
@@ -1215,24 +1500,39 @@ export class Edge {
     }
     if (fresher.length > 0) await this.docs.reread(fresher);
     if (Array.isArray((msg as { acts?: unknown }).acts)) {
-      this.hostActs = ((msg as { acts?: Act[] }).acts ?? []).slice(0, ACTS_KEPT);
-      await this.showActs();
+      this.acts.noteHostActs((msg as { acts?: Act[] }).acts ?? []);
+      await this.acts.show();
     }
 
     // What became of the held actions the host was given.
-    const held = await this.heldList();
+    const held = await this.heldStore.heldList();
     let settled = false;
     const did: string[] = [];
     for (const ack of Array.isArray(msg.acks) ? msg.acks : []) {
       const at = held.findIndex((h) => h.id === ack?.id);
       if (at < 0) continue;
+      // A signature from another enrolled key cannot settle this work.
+      // Old unbound records belonged to the original tunnel machine.
+      if (held[at].forKid ? held[at].forKid !== kid : !first) continue;
       const [done] = held.splice(at, 1);
+      // Keep a terminal answer when the held row leaves: otherwise a
+      // phone retry can choose another machine and execute it twice.
+      await this.kv.put(`a:${done.id}`, {
+        at: now,
+        kind: done.kind,
+        state: "done",
+        status: ack.ok ? 200 : 503,
+        body: ack.ok ? { ok: true, result: null } : { error: String(ack.error ?? "the machine could not do it") },
+        forKid: kid,
+        for: done.for,
+      } satisfies Acted);
+      await this.acts.actedIndex(done.id);
       settled = true;
       if (ack.ok) {
-        await this.dropAct(done.id); // the host's own record shows it done
+        await this.acts.drop(done.id); // the host's own record shows it done
         did.push(done.kind);
       } else {
-        await this.logAct({
+        await this.acts.log({
           id: done.id,
           kind: done.kind,
           at: done.at,
@@ -1243,19 +1543,9 @@ export class Edge {
       }
     }
     // What has waited too long is dropped, and said to have been.
-    for (const old of held.filter((h) => now - Date.parse(h.at) > HELD_FOR_MS)) {
-      held.splice(held.indexOf(old), 1);
-      settled = true;
-      await this.logAct({
-        id: old.id,
-        kind: old.kind,
-        at: old.at,
-        by: old.who,
-        status: "failed",
-        note: "Not sent: the laptop was out of reach for more than a day.",
-      });
-    }
-    if (settled) await this.saveHeld();
+    if (await this.heldStore.expireHeld(now)) settled = true;
+    if (settled) await this.heldStore.saveHeld();
+    await this.heldStore.pruneHanded();
     // What a machine has just done late changed things this side reads
     // itself: they are read again, so the next document shows it.
     if (did.length > 0) {
@@ -1270,18 +1560,42 @@ export class Edge {
     const wasSilent = (await this.kv.get("silent")) === true;
     // One value, written once a report: when the host last reported, the
     // time its report carried (which the next must exceed), and how
-    // current it says each section is.
-    this.hostSeen = now;
-    this.hostSeq = msg.at;
-    this.hostVersion = typeof msg.version === "string" && /^[0-9a-f]{7,40}$/.test(msg.version) ? msg.version : null;
-    this.machine = machineReport(msg.machine);
-    await this.kv.put("host", {
-      seen: now,
-      seq: msg.at,
-      confirmed: this.confirmed,
-      version: this.hostVersion,
-      machine: this.machine,
-    });
+    // current it says each section is. A second machine's time is kept
+    // under its own key, so the two never trip each other's replay line.
+    const version = typeof msg.version === "string" && /^[0-9a-f]{7,40}$/.test(msg.version) ? msg.version : null;
+    const tree = typeof msg.tree === "string" && /^[0-9a-f]{40}$/.test(msg.tree) ? msg.tree : null;
+    const said = machineReport(msg.machine);
+    const settingsRev = settingsRevSaid(msg.settingsRev);
+    if (first) {
+      this.hostSeen = now;
+      this.hostSeq = msg.at;
+      this.hostVersion = version;
+      this.hostTree = tree;
+      this.hostTreeDivergedSince = this.divergedSince(tree, this.hostTreeDivergedSince, now);
+      this.machine = said;
+      this.hostSettingsRev = settingsRev;
+      await this.kv.put("host", {
+        seen: now,
+        seq: msg.at,
+        confirmed: this.confirmed,
+        version: this.hostVersion,
+        tree: this.hostTree,
+        treeDivergedSince: this.hostTreeDivergedSince,
+        machine: this.machine,
+        settingsRev: this.hostSettingsRev,
+      });
+    } else {
+      this.machineSeen.set(kid, now);
+      await this.kv.put(`mhost:${kid}`, {
+        seen: now,
+        seq: msg.at,
+        version,
+        tree,
+        treeDivergedSince: this.divergedSince(tree, kept?.treeDivergedSince ?? null, now),
+        machine: said,
+        settingsRev,
+      } satisfies MachineHost);
+    }
     if (wasSilent) {
       try {
         const delivery = await this.push.send("trouble", {
@@ -1295,7 +1609,7 @@ export class Edge {
         // Keep the transition pending so the next host report can retry it.
       }
     }
-    await this.schedule(settings);
+    await this.wake.schedule(settings);
     // Something the owner is told about changed, or a unit's failing is
     // being timed: that clock only moves when the laptop's fresh word on
     // its units is looked at, and a unit that stays failed reads the
@@ -1307,119 +1621,112 @@ export class Edge {
     // The Android build: what the host has now, and the build itself
     // when the host sent it because this side asked.
     const build = apkReport(msg.apk);
-    if (
-      JSON.stringify(build && { sha256: build.sha256, size: build.size, at: build.at }) !==
-      JSON.stringify(await this.apkLatest())
-    ) {
-      this.latestApk = build && { sha256: build.sha256, size: build.size, at: build.at };
-      if (this.latestApk) await this.kv.put("apk:latest", this.latestApk);
-      else await this.kv.delete("apk:latest");
-    }
-    if (build?.data) {
-      await this.keepApk(build).catch((error) => {
-        // Not kept (it did not match its description, or could not be
-        // stored). It is not asked for again at once: a build that
-        // fails every time would otherwise be sent with every report.
-        this.apkFailed = { sha256: build.sha256, at: now };
-        console.error(`pm-edge: apk: ${(error as Error).message}`);
-      });
-    }
 
     // What the host has and this side has lost (its storage was reset).
     const want: string[] = [];
-    const kept = await this.apkKept();
-    const failedLately =
-      this.apkFailed?.sha256 === this.latestApk?.sha256 && now - (this.apkFailed?.at ?? 0) < APK_RETRY_MS;
-    if (this.latestApk && kept?.sha256 !== this.latestApk.sha256 && !failedLately) want.push("apk");
+    if (await this.builds.noteBuild(build, now)) want.push("apk");
     for (const name of Object.keys(SECTIONS)) {
       if (typeof msg.have?.[name]?.hash !== "string" || this.owns(name, settings)) continue;
       // Also wanted: a section this side used to read itself and no
       // longer does. Its copy here is this side's own, and the machine,
       // which thinks it sent its own long ago, would not send it again.
-      const copy = await this.mirror(name);
+      const copy = await this.mirrors.mirror(name);
       if (!copy || copy.own) want.push(name);
     }
+    const watching = now - this.lastDocAt < WATCHING_MS;
+    const notify = await this.wake.someoneToTell();
+    const phones = await this.phones.devices.links();
+    const handed = await this.heldStore.handedList();
+    // What the machine is handed: everything held, less anything about
+    // a thing this side is doing something about right now (it would
+    // be done out of turn). Chosen and marked as handed with nothing
+    // waited for in between, so that this side cannot take one of them
+    // for itself meanwhile; and written down before the answer goes.
+    const mine = new Set(
+      this.heldStore
+        .takenItems()
+        .map((t) => subjectOf(t.kind, t.args))
+        .filter((about): about is string => about !== null),
+    );
+    for (const about of new Set(held.map((h) => subjectOf(h.kind, h.args)).filter((s): s is string => s !== null))) {
+      if ((await this.relays.outstandingRelays(about)).length > 0) mine.add(about);
+    }
+    const commands = held.filter((h) => {
+      const about = subjectOf(h.kind, h.args);
+      const skip = () => {
+        // A newer command on another key must not overtake this one.
+        if (about !== null) mine.add(about);
+        return false;
+      };
+      // What waits for a machine goes only to one that says it can do
+      // it (#13492 slice 2): a machine is never handed a kind it did
+      // not declare, nor one that is held for another machine by
+      // name. A machine that has not said what it can do (an older
+      // console, `this.machine` null) is handed what waits as before,
+      // bar what is held for a named machine: it cannot be shown to
+      // be that one.
+      // Use THIS signed report, never the first machine's capabilities.
+      // Key-bound work survives a rename or an older report with no name.
+      // Name-only records predate multi-key routing and belong to the
+      // original tunnel key, not any new machine claiming the same name.
+      if (h.forKid !== undefined ? h.forKid !== kid : h.for !== undefined && !first) return skip();
+      if (said !== null && !machineCanDo(said, h.kind)) return skip();
+      return about === null || !mine.has(about);
+    });
+    let marked = false;
+    let bound = false;
+    for (const command of commands) {
+      // Bind before delivery: even unassigned legacy work is never
+      // broadcast again to another signer after an answer is lost.
+      if (command.forKid === undefined) {
+        command.forKid = kid;
+        command.for = said?.name ?? command.for;
+        bound = true;
+      }
+      if (!handed.has(command.id)) {
+        handed.add(command.id);
+        marked = true;
+      }
+    }
+    // Persist the key independently of the held queue. A device retry
+    // must not choose a different machine after delivery (or after ACK).
+    for (const command of [...commands]) {
+      const previous = (await this.kv.get(`a:${command.id}`)) as Acted | undefined;
+      if (previous?.state === "done") {
+        commands.splice(commands.indexOf(command), 1);
+        const at = held.findIndex((h) => h.id === command.id);
+        if (at >= 0) held.splice(at, 1);
+        bound = true;
+        continue;
+      }
+      await this.kv.put(`a:${command.id}`, {
+        at: this.now(),
+        kind: command.kind,
+        state: "given",
+        relays: Math.max(1, previous?.relays ?? 0),
+        forKid: kid,
+        for: command.for,
+      } satisfies Acted);
+      await this.acts.actedIndex(command.id);
+    }
+    if (bound) await this.heldStore.saveHeld();
+    if (marked) await this.heldStore.saveHanded();
+    // The settings the owner changed, for the machine to run with: once
+    // the owner has changed any, every answer says them, so a machine
+    // that missed one answer has them from the next (#14957).
+    const owner = await this.configStore.ownerSettings();
     const answer: SyncResponse = {
       ok: true,
-      watching: now - this.lastDocAt < WATCHING_MS,
-      notify: await this.someoneToTell(),
+      watching,
+      notify,
       want,
-      commands: held,
-      phones: await this.phones.devices.links(),
+      commands,
+      phones,
       // What this side reads itself, and so need not be sent.
       owns: this.owned(settings),
+      ...(owner ? { settings: { rev: owner.rev, values: owner.values } } : {}),
     };
     return json(answer);
-  }
-
-  /** A device takes notifications, or a phone is linked. */
-  private async someoneToTell(): Promise<boolean> {
-    return (await this.push.status()).devices > 0 || (await this.phones.devices.list()).length > 0;
-  }
-
-  /** Ask to be woken next: to notice a machine gone quiet, and, while
-   * this side does the core itself and there is someone to tell, to
-   * read again what the owner is told about. */
-  private async schedule(cfg: EdgeConfig | null): Promise<void> {
-    const now = this.now();
-    const wakes: number[] = [];
-    if (this.hostSeen && (await this.kv.get("silent")) !== true) {
-      // When the check would be due; or, if it was and the owner could
-      // not be told, soon again.
-      wakes.push(Math.max(this.hostSeen + SILENT_MS + 1000, now + ALARM_RETRY_MS));
-    }
-    if (await this.clockWanted(cfg)) wakes.push(Math.max(now + 1000, this.clockAt + this.ownClockMs));
-    // Something the owner is told about that this side was turned away
-    // for is tried again when its time is up; with nobody looking and
-    // no machine reporting, only a wake would notice that it is.
-    if (this.primary(cfg) && (await this.push.status()).devices > 0) {
-      for (const name of this.refusedReads()) {
-        if (NOTIFIED.includes(name)) wakes.push(Math.max(now + 1000, (this.unread.get(name) ?? now) + 1000));
-      }
-    }
-    if (wakes.length > 0) await this.setAlarm(Math.min(...wakes));
-  }
-
-  /** This side reads something the owner is told about, and a device
-   * is there to be told: it has to wake by itself to read it. */
-  private async clockWanted(cfg: EdgeConfig | null): Promise<boolean> {
-    return this.ownedTold(cfg).length > 0 && (await this.push.status()).devices > 0;
-  }
-
-  /** Woken. Two things are looked at, each when it is due. A machine
-   * that has not reported for ten minutes: the owner is told once. And,
-   * while this side does the core itself and someone is there to tell:
-   * what it reads is read again, and the owner told of what changed.
-   * That is what makes notifications need no machine. */
-  async alarm(): Promise<void> {
-    await this.ready();
-    const cfg = await this.config();
-    const now = this.now();
-    if (this.hostSeen && now - this.hostSeen >= SILENT_MS && (await this.kv.get("silent")) !== true) {
-      try {
-        const delivery = await this.push.send("trouble", {
-          title: "The laptop has gone quiet",
-          body: this.primary(cfg)
-            ? "It has not reported for ten minutes. Cloudflare carries on with the board, your prompts, pull requests and the plan; what needs the laptop waits for it."
-            : "It has not reported for ten minutes. The app still opens; what you do is held until it is back.",
-          url: "/console/",
-          tag: "host",
-        });
-        if (delivery.failed === 0) await this.kv.put("silent", true);
-      } catch {
-        // Leave the transition pending so a later alarm can retry it.
-      }
-    }
-    if (now - this.clockAt >= this.ownClockMs && (await this.clockWanted(cfg))) {
-      this.clockAt = now;
-      // Read again what is stale, and wait for it: this wake is the
-      // only thing looking. Twice, because the first look of an object
-      // that has just started shows the copy kept from before, and it
-      // is the second that reads.
-      for (let look = 0; look < 2; look++) await this.docs.current(this.ownedTold(cfg), CLOCK_WAIT_MS);
-      await this.tell(cfg).catch((error) => console.error(`pm-edge: notify: ${(error as Error).message}`));
-    }
-    await this.schedule(cfg);
   }
 
   // ---- requests ----------------------------------------------------------
@@ -1432,10 +1739,19 @@ export class Edge {
     // From the stateless part of this Worker only: it never passes a
     // request from outside to a path under /internal/.
     if (path.startsWith("/internal/")) {
+      if (path === "/internal/routes" && method === "GET") {
+        return json({ ok: true, routes: await this.configStore.routes() });
+      }
       if (method !== "POST") return json({ error: "not found" }, 404);
-      if (path === "/internal/key") return this.enroll(req);
-      if (path === "/internal/hold") return this.hold(req);
-      if (path === "/internal/relayed") return this.relayed(req);
+      if (path === "/internal/key") return this.machines.enroll(req);
+      if (path === "/internal/hold") return this.heldStore.hold(req);
+      if (path === "/internal/relayed") return this.heldStore.relayed(req);
+      if (path === "/internal/route") return this.configStore.routeFlip(req);
+      if (path === "/internal/deploy-route-flip") return this.configStore.deployRouteFlip(req);
+      if (path === "/internal/route-read-failure") return this.configStore.routeReadFailure(req);
+      if (path === "/internal/route-hosted-success") return this.configStore.routeHostedSuccess(req);
+      if (path === "/internal/worker-checks") return this.machines.workerChecksStore(req);
+      if (path === "/internal/queue-transport-probe") return this.machines.queueTransportProbe();
       return json({ error: "not found" }, 404);
     }
 
@@ -1443,18 +1759,23 @@ export class Edge {
     // Public: nothing here says anything about the fleet.
     if (path === `${BASE}/health` && method === "GET") {
       await this.ready();
+      const told = await this.configStore.toldConfig();
+      const owner = await this.configStore.ownerSettings();
       // The self-check runs when the capability is there: one direct
       // read of each kind, and how it went. Nothing here is a secret.
       await this.maybeSelfCheck(cfg);
+      const [said, quiet] = [await this.github.said(), await this.github.quiet()];
       return json({
         ok: true,
         edge: true,
         configured: cfg !== null,
         directEnabled: this.direct?.enabled === true,
-        githubTokenConfigured: Boolean(this.direct?.githubToken),
+        githubTokenConfigured:
+          Boolean(this.direct?.githubToken) ||
+          Boolean(this.direct?.githubAppId && this.direct.githubAppPrivateKey && this.direct.githubAppInstallationId),
         queueTokenConfigured: Boolean(this.direct?.queueToken),
         // This side does the core itself: the switch and the tokens are
-        // here, and it has been told where things are. `directReady` is
+        // here, and a machine has said who may sign in. `directReady` is
         // the same thing under the name it had when this side acted
         // only while the laptop was away.
         primary: this.primary(cfg),
@@ -1464,20 +1785,92 @@ export class Edge {
         // it could not read as `read.<section>`.
         refused: [...this.refusedKinds(), ...this.refusedReads().map((name) => `read.${name}`)],
         selfCheck: this.selfCheckResult,
+        // What GitHub answered this side since `since`, how many of
+        // those were "not modified" (which cost nothing of the hour's
+        // allowance), how many answers are kept to ask by, and until
+        // when GitHub said not to ask, if it has: for searches, which
+        // it counts apart by the minute, and for everything else.
+        github: {
+          answers: said.answers,
+          unchanged: said.unchanged,
+          since: said.since,
+          kept: said.kept,
+          quiet: Object.fromEntries(
+            ALLOWANCES.map((allowance) => {
+              const until = quiet[allowance]?.until ?? 0;
+              return [allowance, until > this.now() ? until : null];
+            }),
+          ),
+        },
+        // When this object started (Cloudflare starts another whenever
+        // one has been put away).
+        woke: this.woke,
+        // Its own clock: whether it wakes itself each minute to read
+        // what the owner is told about (it does while it does the core
+        // itself and a device takes notifications), and when it has
+        // next asked to be woken, for that or to notice a machine gone
+        // quiet. Notifications with no machine depend on this, and it
+        // is how that is seen to be alive from outside.
+        clock: { wanted: await this.wake.clockWanted(cfg), next: await this.getAlarm().catch(() => null) },
+        // How many things the owner did are waiting to be done, by who
+        // each waits for: either side, whichever can first; a machine
+        // only; or a machine that was given it or may have got it.
+        // Counts, and nothing of what they are.
+        held: await this.heldStore.heldCounts(cfg),
+        // Per-surface route state (#14944, CF-4): each surface's
+        // declared tier, the tier actually serving it, and any
+        // automatic fall — the front door's flips are visible here,
+        // never a silent setting. Empty until a surface is flipped.
+        routes: healthRoutes(await this.configStore.routes()),
+        // The edge's own checks of the platform's Workers (#15793):
+        // the last round it ran by service binding — each Worker it
+        // checks, answering or not, the commit it named, when it was
+        // asked. Null until the first scheduled round has run.
+        workerChecks: await this.machines.lastWorkerChecks(),
+        // The queue transport's health as this side's own probe
+        // stated it (#13503 slice 2): the verdict this side tells
+        // the owner about itself. Null until the first scheduled
+        // probe has run.
+        queueTransport: await this.machines.lastQueueTransport(),
         hostSeen: this.hostSeen || null,
-        // The commit the host's console is running, as it last said.
+        // The commit and full tree of the host's active console release,
+        // as last reported. The tree is validated as a full Git object ID.
         hostVersion: this.hostVersion,
+        hostTree: this.hostTree,
+        // How many copies of the app are connected to be told of
+        // changes as they happen.
+        listening: this.wake.listening(),
+        // In which of the platform's own settings (the repository's:
+        // src/settings.ts) the machine said it runs with others, by
+        // name and never by value; null while no machine has said any.
+        // A machine on other code than this, or with an environment of
+        // its own, shows here. This side goes by its own all the same.
+        // A setting the owner changed is left out: whether a machine runs
+        // with the owner's change is said by the revision it has taken
+        // (#14957), not as a difference from main.
+        machineSettingsDiffer:
+          told === null ? null : settingsThatDiffer(told).filter((name) => !ownerChanged(owner, name)),
+        // Which source each of the platform's settings is in force from
+        // (the owner's change, a machine's word, or the repository's),
+        // and since when for an owner's change: by name and source,
+        // never by value or by whom. The values are on the owner's
+        // Machines screen (#14955).
+        settingsInForce: settingsInForce(told, owner).map(({ name, source, since }) => ({
+          name,
+          source,
+          since,
+        })),
         // The copy of the Android build kept here: when it was built,
         // and whether it is the host's newest. Null if there is none.
-        androidBuild: await this.apkState(),
+        androidBuild: await this.builds.apkState(),
         // The newest build of the app GitHub has released, as last read
         // here (within ten minutes): what a download is, when there is
         // one. The release is public; this is how its arrival here is
         // checked from outside. Null when none is published.
-        androidRelease: await this.releaseSaid(cfg),
+        androidRelease: await this.builds.releaseSaid(cfg),
         // Why GitHub could not be asked, the last time it was tried;
         // null when it answered (also when it answered "none").
-        androidReleaseTrouble: this.released?.trouble ?? null,
+        androidReleaseTrouble: this.builds.releaseTrouble,
         // Since this object last started: requests it answered as the
         // owner's, and requests it left to the host to judge.
         answered: this.sure,
@@ -1487,13 +1880,18 @@ export class Edge {
     if (path === "/manifest.webmanifest" && method === "GET") return manifest();
     if (ICONS.test(path) && (method === "GET" || method === "HEAD")) return next("asset", { path, type: "image/png" });
     if (path === `${BASE}/edge/sync` && method === "POST") return this.sync(req);
+    // A second machine enrolls with the owner's code and its public key.
+    // The code is the approval (the owner minted it on the Machines
+    // screen); the machine cannot sign in, so this path carries its own
+    // check instead of the sign-in, like the sync and the phone's link.
+    if (path === `${BASE}/edge/enroll` && method === "POST") return this.machines.enrollMachine(req);
     // Before the host's first report this side knows no owner: it stays
     // out of the way, and the host answers as it did before.
     if (cfg === null) return next("relay", { mode: "page" });
     if (path === "/.well-known/assetlinks.json" && method === "GET") return json(assetLinks(cfg));
     // Not behind the sign-in, and checked here instead: a linked phone.
     if (path === `${BASE}/device/link` && method === "POST") {
-      return deviceLink(req, this.phones, (entry) => this.audit(entry));
+      return deviceLink(req, this.phones, (entry) => this.acts.audit(entry));
     }
     if (path === `${BASE}/device/summary` && method === "GET") return deviceSummary(req, this.docs, this.phones);
 
@@ -1512,6 +1910,39 @@ export class Edge {
       return next("relay", { mode: "page" });
     }
     const by = who.email ?? who.certName ?? who.sub ?? who.via;
+    if (this.decisionEvents && (path === "/decisions" || path.startsWith("/decisions/"))) {
+      const response = await decisionPage(req, {
+        secret: this.decisionEvents.secret,
+        read: (upstream) => this.decisionEvents!.fetch(upstream),
+        now: this.now,
+      });
+      if (response) return response;
+    }
+    // Hosted ledger surfaces (#14968, CF-5b), when the flag is on: the
+    // owner is verified (above), so this side answers from the
+    // fleet-platform ledger itself. Off, or for any other path, the
+    // request goes on exactly as it did before.
+    if (this.ledgerPages && LEDGER_PAGE_PATHS.has(path)) {
+      const response = await ledgerPage(req, {
+        query:
+          this.ledgerPages.store === "d1"
+            ? createD1LedgerQuery(this.ledgerPages.db)
+            : createLedgerQuery(this.fetchImpl, this.ledgerPages.url, this.ledgerPages.token),
+        now: () => this.now(),
+      });
+      if (response) return response;
+    }
+    // Hosted /dns (#14968 slice 2), when its own flag is on: the owner
+    // is verified (above), so this side answers from the #902 register
+    // snapshot in the same D1 database. Off, or for any other path,
+    // the request goes on exactly as it did before.
+    if (this.dnsPages && DNS_PAGE_PATHS.has(path)) {
+      const response = await dnsPage(req, {
+        query: createD1LedgerQuery(this.dnsPages.db),
+        now: () => this.now(),
+      });
+      if (response) return response;
+    }
     const ours = path === BASE || path.startsWith(`${BASE}/`);
     if (!ours) {
       // The front door is the app; every other page is the host's.
@@ -1530,8 +1961,8 @@ export class Edge {
     if (method === "GET" && rest === "pm-console.apk") {
       // A build GitHub Actions has released comes first: it is the
       // newest there is, and getting it needs nothing of the laptop.
-      const release = await this.androidRelease(cfg);
-      const released = release ? await this.serveRelease(cfg, release) : null;
+      const release = await this.builds.androidRelease(cfg);
+      const released = release ? await this.builds.serveRelease(cfg, release) : null;
       if (released) return released;
       // Otherwise the newest build is the laptop's. The copy here is
       // served when it is that build, or when the laptop is not there
@@ -1539,10 +1970,10 @@ export class Edge {
       // has to be read back first, or it would look as if it never had
       // been.
       await this.ready();
-      const kept = await this.apkKept();
-      const latest = await this.apkLatest();
+      const kept = await this.builds.apkKept();
+      const latest = await this.builds.apkLatest();
       const quiet = this.now() - (this.hostSeen ?? 0) >= HOST_QUIET_MS;
-      if (kept && (kept.sha256 === latest?.sha256 || quiet)) return this.serveApk(kept);
+      if (kept && (kept.sha256 === latest?.sha256 || quiet)) return this.builds.serveApk(kept);
     }
     if (!rest.startsWith("api/")) return next("relay", { mode: "live" });
 
@@ -1558,21 +1989,26 @@ export class Edge {
             // There is a build to hand out if the laptop has one or a
             // copy is kept here; `androidBuild` says of the copy when it
             // was built and whether it is the laptop's newest.
-            androidApp: cfg.androidApp || (await this.apkKept()) !== null,
-            androidBuild: await this.apkState(),
+            androidApp: cfg.androidApp || (await this.builds.apkKept()) !== null,
+            androidBuild: await this.builds.apkState(),
             androidPackage: cfg.androidPackage,
             edge: true,
           });
         }
         if (seg.length === 2 && seg[0] === "doc" && DOC_NAMES.includes(seg[1] as DocName)) {
           this.lastDocAt = this.now();
+          try {
+            await this.kv.put("docAt", this.lastDocAt);
+          } catch (failed) {
+            console.error(`pm-edge: keeping doc read: ${(failed as Error).message}`);
+          }
           const res = docResponse(req, await this.docs.doc(seg[1] as DocName));
           // What the document started reading behind this answer (the
           // sections this side reads itself, when they have gone stale)
           // is given the time to finish.
           this.later(this.docs.settled(this.owned(cfg)));
           // The clock that tells the owner of changes starts itself.
-          if (this.alarmFor <= this.now()) await this.schedule(cfg);
+          if (this.alarmFor <= this.now()) await this.wake.schedule(cfg);
           // When the host last reported, beside the document rather than
           // in it: it changes with every report and the content does not.
           const headers = new Headers(res.headers);
@@ -1582,19 +2018,62 @@ export class Edge {
         if (seg.length === 1 && seg[0] === "android") {
           // Where a download would come from: the build GitHub released,
           // if there is one, and the copy of the laptop's build kept here.
-          return json({ release: await this.releaseSaid(cfg), copy: await this.apkState() });
+          return json({ release: await this.builds.releaseSaid(cfg), copy: await this.builds.apkState() });
         }
         if (seg.length === 1 && seg[0] === "push") return json(await this.push.status());
+        if (seg.length === 1 && seg[0] === "quota") {
+          if (!this.quotaStore.good) return json({ error: "quota page data has not been reported yet" }, 503);
+          return new Response(
+            renderQuotaPage(this.quotaStore.good, {
+              questions: embedQuestions(this.quotaQuestions),
+              resets: this.quotaFlow?.records ?? [],
+            }),
+            { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
+          );
+        }
         if (seg.length === 1 && seg[0] === "devices") return json(await this.phones.devices.list());
         if (seg.length === 1 && seg[0] === "machines") return json(await this.machinesSaid(cfg));
-        // What needs only GitHub and the queue store is read here, by
-        // the code a machine would read it with.
+        if (seg.length === 1 && seg[0] === "events") {
+          // The app asking to be told when something changes: a
+          // connection the platform holds. Only the owner gets here.
+          if ((req.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
+            return json({ error: "this is where the app connects to be told of changes (a WebSocket)" }, 426);
+          }
+          if (!this.sockets) return json({ error: "no live connections here" }, 404);
+          const res = this.sockets.accept(req);
+          // Someone is there to tell: this side wakes by itself to read.
+          this.docs.keepAlive();
+          await this.wake.schedule(cfg);
+          return res;
+        }
+        // What needs only GitHub, the queue store and the bridge is
+        // read here, by the code a machine would read it with. The
+        // bridge's own reads (the message log, the unified
+        // pipeline and directory, #14374, the offers list,
+        // #14375, and the enroll-token state, #14376) are
+        // attempted only while
+        // this side holds the bridge credential: without it they are
+        // a machine's to read, and the request goes to the host
+        // below as it did before.
         const mine = this.mine(cfg);
-        if (mine) {
+        const bridgeRead =
+          seg.length === 1 &&
+          (seg[0] === "messages" ||
+            seg[0] === "pipeline" ||
+            seg[0] === "directory" ||
+            seg[0] === "offers" ||
+            seg[0] === "enroll-tokens");
+        if (mine && !(bridgeRead && !this.bridgeReady())) {
           const from = this.outwardN;
           let read: unknown;
           try {
-            read = await platformRead(seg, url.searchParams, mine.ops, mine.plan);
+            read = await platformRead(seg, url.searchParams, mine.ops, mine.plan, mine.trends);
+            // Somebody looks at Trends: for a day after, its history is
+            // read on by this side's own clock (see `alarm`).
+            if (seg.length === 1 && seg[0] === "trends") {
+              await this.wake.noteTrendsSeen();
+              await this.wake.schedule(cfg);
+            }
           } catch (error) {
             // Refused here: a machine has its own way in, and a read may
             // be asked twice. Anything else is said as it is; so is this,
@@ -1616,11 +2095,34 @@ export class Edge {
         // Everything else is read from the host as it is now.
         return next("relay", { mode: "live" });
       }
+      if (method === "DELETE" && seg.length === 2 && seg[0] === "machines") {
+        // The owner removes a machine on the Machines screen (#13492).
+        if (!sameSiteWrite(req)) return json({ error: "this request did not come from the console" }, 403);
+        return this.machines.removeMachine(seg[1], by);
+      }
       if (method !== "POST") return json({ error: "method not allowed" }, 405);
       if (!sameSiteWrite(req)) return json({ error: "this request did not come from the console" }, 403);
+      if (seg.length === 2 && seg[0] === "machines" && seg[1] === "enroll-code") {
+        // The owner mints an enrollment code for a second machine (#13492).
+        return this.machines.mintEnrollCode(by);
+      }
+      if (seg.length === 1 && seg[0] === "route") {
+        // The owner's route flip (#14944, CF-4): the operator surface
+        // for the same flip the deploy pipeline makes on the internal
+        // channel (/internal/route). The owner is verified above and
+        // the write is same-site, as for every action; the flip itself
+        // — what counts as a surface and a tier, and what is refused —
+        // is routeFlip's, shared with the internal channel so the two
+        // can never disagree. A flip changes declared state only: it
+        // is what /console/health says, and undoing it is flipping
+        // back. It is never relayed to a machine: route state is this
+        // side's own, rebuildable front-door data.
+        if (Number(req.headers.get("content-length") ?? "0") > ACT_LIMIT) return json({ error: "too large" }, 413);
+        return this.configStore.routeFlip(req);
+      }
       if (!(seg.length === 1 && seg[0] === "act")) return next("relay", { mode: "live" });
       if (Number(req.headers.get("content-length") ?? "0") > ACT_LIMIT) return json({ error: "too large" }, 413);
-      let body: { kind?: unknown; args?: unknown; id?: unknown };
+      let body: { kind?: unknown; args?: unknown; id?: unknown; at?: unknown; sent?: unknown; sure?: unknown };
       try {
         const text = await req.text();
         if (text.length > ACT_LIMIT) return json({ error: "too large" }, 413);
@@ -1637,6 +2139,16 @@ export class Edge {
       // The name the device gave this, if it gave one: whatever does
       // it, here or on a machine, does it once under that name.
       const id = typeof body.id === "string" && ACT_ID.test(body.id) ? body.id : null;
+      // Something that may have changed is not done unasked once it is
+      // more than ten minutes old, by whoever sends it (#13501). One
+      // this side has met under its name before is answered as it was:
+      // its answer may only have been lost on the way back.
+      if (
+        staleAct(kind, body, this.now()) &&
+        (id === null || (((await this.kv.get(`a:${id}`)) as Acted | undefined) ?? null) === null)
+      ) {
+        return json({ error: STALE_ACT_ERROR, stale: true }, 409);
+      }
       if (!Object.hasOwn(this.table, kind)) {
         // One this side does itself: it runs here, through the
         // console's own classes, and is never sent to a machine, so no
@@ -1649,37 +2161,269 @@ export class Edge {
         // whose answer was lost while the choice changed (this side was
         // turned away for an hour, say) would be done once on each side.
         const before = id === null ? null : (((await this.kv.get(`a:${id}`)) as Acted | undefined) ?? null);
+        if (before?.state === "done") return json({ ...before.body, again: true }, before.status ?? 200);
         const given = before?.state === "given";
         const here =
-          before !== null
-            ? !given
-            : (DIRECT_ACTIONS as readonly string[]).includes(kind) &&
-              this.primary(cfg) &&
-              !this.refusedKinds().includes(kind);
+          before !== null ? !given : this.does(kind) && this.primary(cfg) && !this.refusedKinds().includes(kind);
         if (here) {
-          try {
-            return await this.once(id, kind, () =>
-              this.directAct(kind, args as Record<string, unknown>, by, who.via, id),
-            );
-          } catch (error) {
-            // Refused here before anything was done: a machine's, below.
-            if (!(error instanceof HandOver)) throw error;
+          // An older action held for a machine about the same thing
+          // comes first. One already handed to a machine may be being
+          // done there: the newer waits behind it instead. One never
+          // handed out never reached a machine, so the edge does it
+          // itself first, under its name; a kind where the last one
+          // wins is dropped as replaced by the newer instead.
+          const about = subjectOf(kind, args as Record<string, unknown>);
+          if (about !== null) {
+            const newer = { id: id ?? crypto.randomUUID(), kind, args, who: by };
+            // Each turn waits out one thing being done here about the
+            // same thing, or settles the oldest of what is held about
+            // it; then it looks again, since either may have changed
+            // what is waiting. (There cannot be more turns than this.)
+            let clear = false;
+            let releaseSubject: (() => void) | null = null;
+            for (let turn = 0; turn < 4 * HELD_MAX; turn++) {
+              const held = await this.heldStore.heldList();
+              const handed = await this.heldStore.handedList();
+              // From here to the choice nothing is waited for.
+              // Something older about the same thing may be being done
+              // here right now (what was held, on this side's own wake):
+              // this one waits for it to end, so that the two are done
+              // in the order the owner did them.
+              const doing = this.busy.get(about);
+              if (doing) {
+                if (this.busyIds.get(about) === id) {
+                  return json({ error: "This is still being done.", running: true }, 409);
+                }
+                await doing;
+                continue;
+              }
+              // An action already sent to the host is still being done
+              // there until its answer, lost-asking notice or deadline.
+              // It is not in `held` while that asking is outstanding.
+              const relaying = await this.relays.outstandingRelays(about);
+              if (relaying.some((mark) => mark.id !== id)) return this.heldStore.keep(newer);
+              const older = held.filter((h) => h.id !== id && subjectOf(h.kind, h.args) === about);
+              if (older.length === 0) {
+                // Admission and beginRelay share this lock: no older
+                // asking can appear between the final check and the
+                // direct action's storage awaits and commit.
+                const admission = await this.relays.withRelayWrite(about, async () => {
+                  const doingNow = this.busy.get(about);
+                  if (doingNow) return { doing: doingNow, sameName: this.busyIds.get(about) === id };
+                  const active = await this.relays.readOutstandingRelays(about);
+                  if (active.some((mark) => mark.id !== id)) return { blocked: true as const };
+                  let over!: () => void;
+                  const doing = new Promise<void>((resolve) => {
+                    over = resolve;
+                  });
+                  this.busy.set(about, doing);
+                  this.busyIds.set(about, id);
+                  return {
+                    release: () => {
+                      if (this.busy.get(about) === doing) {
+                        this.busy.delete(about);
+                        this.busyIds.delete(about);
+                      }
+                      over();
+                    },
+                  };
+                });
+                if ("doing" in admission) {
+                  if (admission.sameName) return json({ error: "This is still being done.", running: true }, 409);
+                  await admission.doing;
+                  continue;
+                }
+                if ("blocked" in admission) return this.heldStore.keep(newer);
+                releaseSubject = admission.release;
+                clear = true;
+                break;
+              }
+              // One a machine has, or may have, may be being done
+              // there: the newer waits behind it.
+              if (older.some((h) => withMachine(h, handed))) return this.heldStore.keep(newer);
+              // One that only a machine can do is a machine's whenever
+              // one comes: the newer waits behind it too.
+              if (older.some((h) => !this.does(h.kind))) return this.heldStore.keep(newer);
+              const old = older[0];
+              // One of the same kind where the last one wins is dropped
+              // as replaced by this. (Only by its own kind: a comment
+              // about an issue does not replace its rank.)
+              if (LAST_WINS.has(old.kind) && old.kind === kind) {
+                await this.heldStore.replaceHeld(old, kind);
+                continue;
+              }
+              // Refused here too: the newer waits behind the older. (If
+              // it was not this side's to take after all, the next look
+              // finds why: being done here, or a machine's.)
+              if ((await this.heldStore.doHeld(old)) === "back") return this.heldStore.keep(newer);
+            }
+            if (!clear) return this.heldStore.keep(newer);
+            try {
+              return await this.acts.once(id, kind, () =>
+                this.directAct(kind, args as Record<string, unknown>, by, who.via, id),
+              );
+            } catch (error) {
+              // Refused here before anything was done: a machine's, below.
+              if (!(error instanceof HandOver)) throw error;
+            } finally {
+              releaseSubject?.();
+            }
+          } else {
+            try {
+              return await this.acts.once(id, kind, () =>
+                this.directAct(kind, args as Record<string, unknown>, by, who.via, id),
+              );
+            } catch (error) {
+              if (!(error instanceof HandOver)) throw error;
+            }
           }
         }
+        // Route it to a machine that says it can do it (#13492
+        // slice 2), when the machines that report have said what
+        // they can do. None declaring the kind: answered at once
+        // that none can, and not relayed blind. One declaring it but
+        // not connected (no address the edge can reach): what may be
+        // done late is kept for that machine by name instead of being
+        // sent toward it. A name already given to a machine keeps to
+        // that machine, as before. No machine having said what it can
+        // do (an older console): relayed as before.
+        // Promote expired askings before an early stale-machine hold.
+        // Otherwise the newer row can enter the queue ahead of older
+        // work whose relay deadline has already passed.
+        const about = subjectOf(kind, args as Record<string, unknown>);
+        if (about !== null) await this.relays.outstandingRelays(about);
+        const known = await this.knownMachines();
+        const previous = id === null ? undefined : ((await this.kv.get(`a:${id}`)) as Acted | undefined);
+        let target = previous?.forKid ? known.find((m) => m.kid === previous.forKid) : undefined;
+        if (!target && previous?.forKid && (await this.machines.isFirstKey(previous.forKid)) && this.machine === null) {
+          // An older report still has the same trusted tunnel identity.
+          target = {
+            kid: previous.forKid,
+            name: previous.for ?? "A machine",
+            actions: [],
+            connected: this.hostSeen != null && this.now() - this.hostSeen < HOST_QUIET_MS,
+          };
+        }
+        // A report older than a minute does not mean the tunnel is
+        // down, but only the tunnel can be asked blind: once another
+        // machine is known, the edge holds for the bound machine's
+        // next report instead (#13492 slice 2). A bound key that is
+        // gone at all stays held: it may have been removed.
+        const firstKid = ((await this.kv.get("key")) as { kid?: string } | undefined)?.kid;
+        const soleTunnel = firstKid !== undefined && known.length > 0 && known.every((m) => m.kid === firstKid);
+        if (previous?.forKid && (!target || !target.connected) && !soleTunnel) {
+          return this.heldStore.keep(
+            { id: id ?? undefined, kind, args, who: by, forKid: previous.forKid, for: previous.for },
+            (previous.relays ?? 1) > 0 ? "unknown" : "nowhere",
+          );
+        }
+        if (!given && known.length > 0) {
+          const selection = selectMachine(known, kind);
+          if (selection.state === "none") {
+            return json(
+              {
+                error: `No connected machine says it can do ${kind}, so it was not sent anywhere.`,
+                noneCapable: true,
+                kind,
+              },
+              503,
+            );
+          }
+          target = selection.machine;
+          // The lone tunnel machine is relayed optimistically even
+          // when its last report is older than a minute, as before:
+          // quiet is not unreachable on the tunnel, and a tunnel with
+          // nothing behind it reports unreached, which keeps the
+          // action then. Once another machine is known, a stale
+          // machine waits for its next report (#13492 slice 2).
+          if (selection.state === "held" && !soleTunnel) {
+            // keep() also answers non-holdable actions without a blind relay.
+            return this.heldStore.keep({ id: id ?? undefined, kind, args, who: by }, "nowhere", undefined, target);
+          }
+        }
+        // Legacy reports have no capability declaration. Preserve their
+        // tunnel path, but still attach its stable key to any asking.
+        const relayKid = target?.kid ?? ((await this.kv.get("key")) as { kid?: string } | undefined)?.kid;
+        const relayFor = { forKid: relayKid, for: target?.name ?? previous?.for };
         // Written down as a machine's before it goes anywhere.
         if (id !== null && !given) {
-          await this.kv.put(`a:${id}`, { at: this.now(), kind, state: "given" } satisfies Acted);
-          await this.actedIndex(id);
+          await this.kv.put(`a:${id}`, {
+            at: this.now(),
+            kind,
+            state: "given",
+            relays: 0,
+            ...relayFor,
+          } satisfies Acted);
+          await this.acts.actedIndex(id);
         }
         // What may be done late goes behind anything already waiting
         // for a machine that is about the same thing. Sent straight to
         // a machine that has just come back, it would be done before
         // the older one, which would undo it when its turn came.
-        if (HOLDABLE.has(kind)) {
-          const about = subjectOf(kind, args as Record<string, unknown>);
-          if (about !== null && (await this.heldList()).some((h) => subjectOf(h.kind, h.args) === about)) {
-            return this.keep({ id: id ?? crypto.randomUUID(), kind, args, who: by });
+        if (about !== null) {
+          const relaying = await this.relays.outstandingRelays(about);
+          if (relaying.some((mark) => mark.id !== id)) {
+            return this.heldStore.keep({ id: id ?? crypto.randomUUID(), kind, args, who: by });
           }
+        }
+        if (HOLDABLE.has(kind)) {
+          // A retry under the same name is the same action, not a later
+          // one: it goes back to the host, which sorts out whether it
+          // already did it, instead of waiting behind itself.
+          const held = await this.heldStore.heldList();
+          if (about !== null && held.some((h) => h.id !== id && subjectOf(h.kind, h.args) === about)) {
+            // A name that was a machine's before this arrival set off
+            // toward one already: it may be there now, and is kept as
+            // that machine's. (One already waiting here is kept once,
+            // as it is.)
+            return this.heldStore.keep(
+              { id: id ?? crypto.randomUUID(), kind, args, who: by },
+              given ? "unknown" : "nowhere",
+            );
+          }
+        }
+        if (id !== null) {
+          await this.ready();
+          const handed = await this.heldStore.handedList();
+          const record = ((await this.kv.get(`a:${id}`)) as Acted | undefined) ?? null;
+          // From here to the choice nothing is waited for.
+          // This side took the name to do itself a moment ago: it is
+          // not sent to a machine as well.
+          if (this.heldStore.takenItems().some((t) => t.id === id)) return this.heldStore.takenSaid(id);
+          // Offered again while it waits here, having reached no
+          // machine: it goes on waiting as it is, for this side or for
+          // a machine's next report, whichever is first. Sent toward
+          // the host now, it would be on its way there while this side
+          // may be taking it for its own.
+          const waiting = this.heldStore.heldItems().find((h) => h.id === id);
+          if (waiting && !withMachine(waiting, handed)) {
+            const waits = (await this.heldStore.heldWaits(cfg)).get(id) ?? "machine";
+            return json({ ok: true, held: true, result: null, again: true, waits });
+          }
+          // It sets off toward a machine, and that is counted under its
+          // name before it goes (a record from before the counting is
+          // taken to have set off once already).
+          const relays = (record?.state === "given" ? (record.relays ?? 1) : 0) + 1;
+          await this.kv.put(`a:${id}`, { at: this.now(), kind, state: "given", relays, ...relayFor } satisfies Acted);
+          await this.acts.actedIndex(id);
+        }
+        const relayId = id ?? crypto.randomUUID();
+        const relayToken = crypto.randomUUID();
+        if (about !== null) {
+          const began = await this.relays.beginRelay(
+            {
+              token: relayToken,
+              id: relayId,
+              kind,
+              args: args as Record<string, unknown>,
+              who: by,
+              at: new Date(this.now()).toISOString(),
+              until: this.now() + ACT_MS,
+              ...relayFor,
+            },
+            about,
+          );
+          if (!began) return this.heldStore.keep({ id: relayId, kind, args, who: by }, "unknown");
         }
         // The host's to do. The stateless part relays it, and if the
         // host cannot be reached comes back to have it held.
@@ -1690,96 +2434,22 @@ export class Edge {
         // it a second time.
         return next("relay", {
           mode: "act",
-          id: id ?? crypto.randomUUID(),
+          ...relayFor,
+          id: relayId,
+          relayToken,
+          // Whether the name is the device's (it may be offered again)
+          // or one given here for this one asking.
+          named: id !== null,
           kind,
           args,
           who: by,
           holdable: HOLDABLE.has(kind),
         });
       }
-      return await this.once(id, kind, () => this.own(kind, args as Record<string, unknown>, by, who.via, id));
+      return await this.acts.once(id, kind, () => this.own(kind, args as Record<string, unknown>, by, who.via, id));
     } catch (error) {
-      return this.failed(error, `${method} ${path}`);
+      return this.acts.failed(error, `${method} ${path}`);
     }
-  }
-
-  /** What a thrown error is answered with. */
-  private failed(error: unknown, what: string): Response {
-    if (error instanceof OpError) return json({ error: error.message }, error.status);
-    console.error(`pm-edge: ${what}: ${(error as Error).message}`);
-    return json({ error: "the edge could not do that" }, 500);
-  }
-
-  /** Do something once under the name the device sent it with. A device
-   * that is offline keeps what the owner did and sends it when it is
-   * connected again, and sends it again if it never heard back: the
-   * second arrival is answered from what was written down, not done
-   * again. With no name it is simply done. `work` may hand the action
-   * over to a machine (HandOver): then nothing was done here, nothing
-   * is written down, and the machine keeps its own record under the
-   * same name. */
-  private async once(id: string | null, kind: string, work: () => Promise<Response>): Promise<Response> {
-    if (id === null) return work();
-    // Taken for doing here and now, before anything is waited for: of
-    // two arrivals under one name, only one can take it.
-    if (this.doing.has(id)) return json({ error: "This is still being done.", running: true }, 409);
-    this.doing.add(id);
-    const key = `a:${id}`;
-    try {
-      const before = ((await this.kv.get(key)) as Acted | undefined) ?? null;
-      if (before?.state === "done") return json({ ...before.body, again: true }, before.status ?? 200);
-      if (before?.state === "running") {
-        // Started, and not by this object (it would hold the name):
-        // one that was put away before it ended. Whether it happened
-        // is not known, and doing it again could do it twice.
-        const body = { error: "Cloudflare restarted while doing this; check whether it happened before trying again." };
-        await this.kv.put(key, { at: this.now(), kind, state: "done", status: 502, body } satisfies Acted);
-        return json({ ...body, again: true }, 502);
-      }
-      await this.kv.put(key, { at: this.now(), kind, state: "running" } satisfies Acted);
-      await this.actedIndex(id);
-      let res: Response;
-      try {
-        res = await work();
-      } catch (error) {
-        if (error instanceof HandOver) {
-          await this.kv.delete(key);
-          throw error;
-        }
-        res = this.failed(error, `${kind} (${id})`);
-      }
-      const body = (await res
-        .clone()
-        .json()
-        .catch(() => null)) as Record<string, unknown> | null;
-      const small = body !== null && JSON.stringify(body).length <= ACTED_BODY_CHARS;
-      await this.kv.put(key, {
-        at: this.now(),
-        kind,
-        state: "done",
-        status: res.status,
-        // An answer too long to keep is kept as how it went, without what it said.
-        body: small ? body : res.ok ? { ok: true, result: null } : { error: "it could not be done" },
-      } satisfies Acted);
-      return res;
-    } finally {
-      this.doing.delete(id);
-    }
-  }
-
-  /** Note a name as used, and forget the ones that are too old or too many. */
-  private async actedIndex(id: string): Promise<void> {
-    const now = this.now();
-    // Once in the list, however often it is noted (a name given to a
-    // machine after this side was turned away is noted twice).
-    const index = (((await this.kv.get("acted")) as { id: string; at: number }[] | undefined) ?? []).filter(
-      (entry) => entry.id !== id,
-    );
-    index.push({ id, at: now });
-    const keep = index.filter((entry) => now - entry.at < ACTED_FOR_MS).slice(-ACTED_KEPT);
-    const kept = new Set(keep.map((entry) => entry.id));
-    for (const entry of index) if (!kept.has(entry.id)) await this.kv.delete(`a:${entry.id}`);
-    await this.kv.put("acted", keep);
   }
 
   /** An action this side runs itself, recorded before and after. */
@@ -1792,105 +2462,24 @@ export class Edge {
   ): Promise<Response> {
     const action = this.table[kind];
     const base = { at: new Date(this.now()).toISOString(), who: by, via, action: kind, args: action.audit(args) };
-    await this.audit({ ...base, phase: "start" });
+    await this.acts.audit({ ...base, phase: "start" });
     const entry = { id: id ?? crypto.randomUUID(), kind, at: base.at, by, note: "" };
     try {
-      const result = await action.run(args);
-      await this.audit({ ...base, phase: "done", ok: true });
-      await this.logAct({ ...entry, status: "done" });
+      const result = await action.run(args, by);
+      await this.acts.audit({ ...base, phase: "done", ok: true });
+      await this.acts.log({ ...entry, status: "done" });
       const cfg = await this.config();
       // A device has just subscribed: take stock now, so that it is told
       // of what changes from here on and not of what was already there.
       if (kind === "push.on") await this.tell(cfg).catch(() => {});
       // Who there is to tell may have changed, and with it whether this
       // side needs waking to read.
-      await this.schedule(cfg).catch(() => {});
+      await this.wake.schedule(cfg).catch(() => {});
       return json({ ok: true, result });
     } catch (error) {
-      await this.audit({ ...base, phase: "done", ok: false, error: (error as Error).message });
-      await this.logAct({ ...entry, status: "failed", note: (error as Error).message.slice(0, 200) });
+      await this.acts.audit({ ...base, phase: "done", ok: false, error: (error as Error).message });
+      await this.acts.log({ ...entry, status: "failed", note: (error as Error).message.slice(0, 200) });
       throw error;
     }
-  }
-
-  /** The host could not be reached: keep the action for it, if it is one
-   * that may be done late. */
-  private async hold(req: Request): Promise<Response> {
-    return this.keep(
-      (await req.json().catch(() => null)) as {
-        id?: unknown;
-        kind?: unknown;
-        args?: unknown;
-        who?: unknown;
-      } | null,
-    );
-  }
-
-  /** Keep an action for a machine, at the back of what already waits. */
-  private async keep(body: { id?: unknown; kind?: unknown; args?: unknown; who?: unknown } | null): Promise<Response> {
-    const kind = typeof body?.kind === "string" ? body.kind : "";
-    const args = body?.args;
-    if (!HOLDABLE.has(kind) || args === null || typeof args !== "object" || Array.isArray(args)) {
-      return json(
-        // No answer is not "not done": the laptop may have got it and its
-        // answer been lost. Nothing is kept to do later, and it says so.
-        {
-          error:
-            "The laptop did not answer, and this is not something to do late, so it is not kept. Check whether it happened before trying again.",
-        },
-        503,
-      );
-    }
-    await this.ready();
-    const held = await this.heldList();
-    // Offered again under a name that is already waiting (the device
-    // never heard that it was kept): it is kept once.
-    if (typeof body?.id === "string" && held.some((h) => h.id === body.id)) {
-      return json({ ok: true, held: true, result: null, again: true });
-    }
-    if (held.length >= HELD_MAX) {
-      return json({ error: "The laptop cannot be reached, and too much is already waiting for it." }, 503);
-    }
-    const item: Held = {
-      // The name it was relayed under, so the host can tell it has seen it.
-      id: typeof body?.id === "string" && ACT_ID.test(body.id) ? body.id : crypto.randomUUID(),
-      kind,
-      args: args as Record<string, unknown>,
-      who: String(body?.who ?? "owner"),
-      at: new Date(this.now()).toISOString(),
-    };
-    held.push(item);
-    await this.saveHeld();
-    await this.audit({ at: item.at, who: item.who, via: "edge", action: kind, phase: "held", id: item.id });
-    await this.logAct({
-      id: item.id,
-      kind,
-      at: item.at,
-      by: item.who,
-      status: "running",
-      note: "Held: the laptop cannot be reached. It will be sent when it is back.",
-    });
-    return json({ ok: true, held: true, result: null });
-  }
-
-  /** After the host did a relayed action: the sections it read again and
-   * its record of what was done, so the next document already shows it. */
-  private async relayed(req: Request): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as { sections?: unknown; acts?: unknown } | null;
-    await this.ready();
-    // What the machine read again after doing this, and this side reads
-    // itself, is not taken from it. That it was sent says its source
-    // has just changed, so it is read again here: first, so that one
-    // this side turns out to be refused for is taken from this answer.
-    const sent = (Array.isArray(body?.sections) ? body.sections : [])
-      .map((section) => (section as { name?: unknown } | null)?.name)
-      .filter((name): name is string => typeof name === "string");
-    await this.reread(sent, await this.config());
-    const changed = await this.take(body?.sections);
-    if (Array.isArray(body?.acts)) {
-      this.hostActs = (body.acts as Act[]).slice(0, ACTS_KEPT);
-      await this.showActs();
-    }
-    return json({ ok: true, changed });
   }
 }

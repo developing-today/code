@@ -1,0 +1,17 @@
+Kaggle	cloud-and-data	ai-inference-and-apis	~30 GPU-hours/week free (T4 x2) plus ~20 TPU-hours/week; no card, phone verification required	High
+Google Colab	cloud-and-data	ai-inference-and-apis	Free T4 GPU; usage limits unpublished and dynamic; 12h max runtime	Mixed
+Lightning AI	cloud-and-data	ai-inference-and-apis	Free CPU Studio plus up to 30 starter credits (~50 interruptible GPU hours), one-time grant	High
+Cerebras Inference	ai-inference-and-apis		One-time $5 credit after adding a verified payment method, expires in 30 days; no standing free tier	Mixed
+SambaNova Cloud	ai-inference-and-apis		Free with no card while no payment method linked: 20 requests/day and 200K tokens/day per model	Mixed
+NVIDIA NIM (build.nvidia.com)	ai-inference-and-apis	model-labs	100+ models free to prototype, rate-limited (~40 RPM typical), no credit card; credits system removed Sep 2025	High
+DeepInfra	ai-inference-and-apis		None found - card or prepay required (older guides claim a $5 signup credit, UNVERIFIED)	Mixed
+Clerk	app-platforms	dev-infrastructure	Free up to 50,000 monthly retained users per app, unlimited applications, no credit card	High
+Convex	app-platforms	cloud-and-data	Free: 1M function calls/month, 0.5 GB database storage, 20 GB-hours action compute, 1 GB file storage	High
+Upstash	cloud-and-data		Free per product: Redis 500K commands/month, QStash 1,000 messages/day, Vector 10K queries/day	High
+Qdrant Cloud	cloud-and-data	ai-inference-and-apis	Free-forever cluster (1 GB RAM, 4 GB disk) plus free cloud inference with selected models; no card	High
+Langfuse	dev-infrastructure	ai-inference-and-apis	Cloud Hobby free: 50K units/month; self-hosted MIT edition free with no usage limits	High
+Tavily	ai-inference-and-apis		1,000 API credits/month free, no card; startups can apply for 100,000 free credits	High
+Linkup	ai-inference-and-apis		$20 credit at signup with a work email, topped back up to $20 monthly (~4,000 standard searches)	High
+Google for Startups Cloud Program	cloud-and-data		Start tier $2,000 in credits; Scale up to $200K, AI-first up to $350K over two years (institutional funding required)	Mixed
+Microsoft for Startups	cloud-and-data	ai-inference-and-apis	Azure Startup credits staged up to $150K total; up to $5K after business verification; no investor required to start	High
+Ideogram	model-labs	ai-inference-and-apis	Weekly free credits (docs say 30/week, pricing page has shown 10), social sign-in only, free images are public	Mixed

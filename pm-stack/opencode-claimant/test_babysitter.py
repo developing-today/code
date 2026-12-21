@@ -35,6 +35,7 @@ no babysitter.py and no babysitter round in the claimant fire
 
 import importlib.util
 import json
+from datetime import datetime, timezone
 import subprocess
 import tempfile
 import unittest
@@ -188,6 +189,26 @@ class TestVerdicts(unittest.TestCase):
         self.assertEqual(v["verdict"], "stalled")
         self.assertEqual(v["task_id"], 101)
 
+    def test_bound_progressing_session_carries_full_binding(self):
+        # #2140 criterion 2 (via #1656 AC1): the round output
+        # identifies queue-spawned sessions with their task/issue
+        # binding - not just the task id. Oracle: build_bindings'
+        # binding shape, carried through public_binding.
+        s = session("ses_a", updated=NOW - 1 * MIN)
+        bound = binding(repo="developing-today/code")
+        record, _ = round_of([s], active_ids={"ses_a"}, bindings={"ses_a": bound})
+        v = record["verdicts"]["ses_a"]
+        self.assertEqual(v["verdict"], "progressing")
+        self.assertEqual(
+            v["binding"],
+            {
+                "task_id": 101,
+                "queue": "repo-health-code-pilot",
+                "issue_number": 4242,
+                "repo": "developing-today/code",
+            },
+        )
+
     def test_error_stopped_bound_session_is_retryable_with_binding(self):
         s = session("ses_a", idle=NOW, outcome="error")
         bound = binding(repo="developing-today/code")
@@ -198,6 +219,29 @@ class TestVerdicts(unittest.TestCase):
         self.assertTrue(v["retryable"])
         self.assertEqual(v["binding"]["task_id"], 101)
         self.assertEqual(v["binding"]["repo"], "developing-today/code")
+
+    def test_error_outcome_with_unreadable_activity_is_unclassified(self):
+        # #16214 (#16066 design part 4): fail closed - a bound
+        # session with a stored error outcome whose activity is
+        # unreadable (active_ids is None) must not be verdicted
+        # error-stopped; it is named unclassified instead.
+        s = session("ses_a", idle=NOW, outcome="error")
+        bound = binding(repo="developing-today/code")
+        record, _ = round_of([s], bindings={"ses_a": bound}, active_ids=None)
+        self.assertNotIn("ses_a", record["verdicts"])
+        self.assertEqual([u["session_id"] for u in record["unclassified"]], ["ses_a"])
+
+    def test_active_session_with_error_outcome_progresses(self):
+        # #16214: the same stored error outcome on a session that
+        # IS in the readable active set is a resumed session, not
+        # a terminal one - membership overrides the stored marker.
+        s = session(
+            "ses_a", updated=NOW - 1 * MIN, idle=NOW - 60 * MIN, outcome="error"
+        )
+        bound = binding(repo="developing-today/code")
+        record, _ = round_of([s], bindings={"ses_a": bound}, active_ids={"ses_a"})
+        v = record["verdicts"]["ses_a"]
+        self.assertEqual(v["verdict"], "progressing")
 
     def test_blocked_reason_explains_silence(self):
         s = session("ses_a", updated=NOW - 25 * MIN)
@@ -370,13 +414,16 @@ class TestBabysitterStep(unittest.TestCase):
             (state_dir / "pool-state.json").write_text(
                 json.dumps(
                     {
+                        "generatedAt": datetime.fromtimestamp(
+                            NOW / 1000, timezone.utc
+                        ).isoformat(),
                         "pools": {
                             "opencode-route": {
                                 "walled": True,
                                 "percent": 100.0,
                                 "state": "ok",
                             }
-                        }
+                        },
                     }
                 )
             )
@@ -392,6 +439,88 @@ class TestBabysitterStep(unittest.TestCase):
             )
             self.assertEqual(rec2["pool_state"], "read")
             self.assertEqual(rec2["verdicts"]["ses_a"]["verdict"], "walled")
+
+
+class TestPoolStateFreshness(unittest.TestCase):
+    """Oracle: gatherer's inclusive 20-minute freshness / 60-second skew
+    contract. Unknown or stale evidence cannot assert a current wall."""
+
+    def test_timestamp_boundary_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            # Generated ages span both boundaries, including exact limits.
+            for age_ms in [-60_001, 20 * MIN + 1, *range(-120_000, 1_320_001, 1_000)]:
+                fresh = -60_000 <= age_ms <= 20 * MIN
+                with self.subTest(age_ms=age_ms):
+                    stamp = datetime.fromtimestamp(
+                        (NOW - age_ms) / 1000, timezone.utc
+                    ).isoformat()
+                    (state_dir / "pool-state.json").write_text(
+                        json.dumps(
+                            {
+                                "generatedAt": stamp,
+                                "pools": {
+                                    "opencode-route": {"walled": True, "percent": 100}
+                                },
+                            }
+                        )
+                    )
+                    rec = babysitter.babysitter_step(
+                        "shadow",
+                        sessions=[session("ses_a", updated=NOW - 25 * MIN)],
+                        active_ids=set(),
+                        bindings={},
+                        state_dir=state_dir,
+                        now_ms=NOW,
+                    )
+                    self.assertEqual(rec["pool_state"], "read" if fresh else "stale")
+                    self.assertEqual(rec["verdicts"]["ses_a"]["pool_walled"], fresh)
+                    self.assertEqual(
+                        rec["verdicts"]["ses_a"]["verdict"],
+                        "walled" if fresh else "stalled",
+                    )
+                    self.assertEqual(
+                        rec["pools"]["opencode-route"]["percent"],
+                        100 if fresh else None,
+                    )
+            self.assertFalse((state_dir / "babysitter-state.json").exists())
+            self.assertFalse((state_dir / "babysitter-rounds.jsonl").exists())
+
+    def test_invalid_timestamp_cannot_assert_wall(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            for stamp in (None, "garbled", "2023-11-14T22:13:20", 123, True):
+                with self.subTest(stamp=stamp):
+                    (state_dir / "pool-state.json").write_text(
+                        json.dumps(
+                            {
+                                "generatedAt": stamp,
+                                "pools": {
+                                    "opencode-route": {"walled": True, "percent": 100}
+                                },
+                            }
+                        )
+                    )
+                    rec = babysitter.babysitter_step(
+                        "shadow",
+                        sessions=[],
+                        active_ids=set(),
+                        bindings={},
+                        state_dir=state_dir,
+                        now_ms=NOW,
+                    )
+                    self.assertEqual((rec["pools"], rec["pool_state"]), ({}, "unread"))
+
+    def test_writer_z_timestamp_and_missing_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            data = {"generatedAt": "2023-11-14T22:13:20.000Z", "pools": {}}
+            (state_dir / "pool-state.json").write_text(json.dumps(data))
+            with patch.object(babysitter.time, "time", return_value=NOW / 1000):
+                self.assertEqual(babysitter.read_pool_state(state_dir), ({}, "read"))
+                del data["generatedAt"]
+                (state_dir / "pool-state.json").write_text(json.dumps(data))
+                self.assertEqual(babysitter.read_pool_state(state_dir), ({}, "unread"))
 
 
 class TestFireWiring(unittest.TestCase):

@@ -11,20 +11,42 @@
 mod deletion;
 
 // The slice is intentionally not crate-root wired until the 9110-02
-// integration work. This shim supplies the module path used by the source
+// integration work. These shims supply the module paths used by the source
 // when the model includes it directly.
 mod canonical_cbor {
     pub use id_core::canonical_cbor::*;
 }
 
+mod hex {
+    pub use id_core::hex::*;
+}
+
 use p2panda_core::SigningKey;
 
-use deletion::{DeletionAction, DeletionState, DeletionStateMachine, TransitionOutcome};
+use deletion::{
+    DeletionAction, DeletionState, DeletionStateMachine, TransitionOutcome, sign_request_delivery,
+};
 
 const OBJECT: [u8; 32] = [9; 32];
 
 fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
+}
+
+fn reasoned_request(
+    request_id: u64,
+    reason: &str,
+    delivered_to: Vec<[u8; 32]>,
+    delivery_key: &SigningKey,
+) -> DeletionAction {
+    let delivery_signature =
+        sign_request_delivery(OBJECT, request_id, reason, &delivered_to, delivery_key).unwrap();
+    DeletionAction::RequestReasoned {
+        request_id,
+        reason: reason.to_owned(),
+        delivered_to,
+        delivery_signature,
+    }
 }
 
 #[test]
@@ -103,6 +125,159 @@ fn state_machine_keeps_request_queue_hide_and_true_delete_distinct() {
 }
 
 #[test]
+fn reasoned_request_delivers_and_grant_produces_a_policy_delete() {
+    let delivery = key(10);
+    let requester = key(5);
+    let author = key(6);
+    let admin = key(7);
+    let owner = key(8);
+    let outsider = key(9);
+    let mut machine =
+        DeletionStateMachine::with_delivery_authority(OBJECT, &delivery.verifying_key());
+    let authorities = vec![
+        *author.verifying_key().as_bytes(),
+        *admin.verifying_key().as_bytes(),
+        *owner.verifying_key().as_bytes(),
+    ];
+
+    assert_eq!(
+        machine
+            .apply(
+                "alice",
+                reasoned_request(11, "spam tag on my photo", authorities.clone(), &delivery),
+                &requester,
+            )
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+    // Delivery record: reason + authority holders retained.
+    assert_eq!(machine.deliveries().len(), 1);
+    assert_eq!(machine.deliveries()[0].request_id, 11);
+    assert_eq!(machine.deliveries()[0].reason, "spam tag on my photo");
+    assert_eq!(machine.deliveries()[0].delivered_to, authorities);
+    assert_eq!(machine.evidence()[0].action, "delete_requested");
+    assert_eq!(machine.evidence()[0].rationale, "spam tag on my photo");
+
+    machine
+        .apply(
+            "moderator",
+            DeletionAction::Queue {
+                request_id: 11,
+                ticket_id: 50,
+            },
+            &requester,
+        )
+        .unwrap();
+    // A grant for a different request is refused.
+    assert!(
+        machine
+            .apply(
+                &deletion::authenticated_actor_id(&outsider.verifying_key()),
+                DeletionAction::Grant {
+                    request_id: 12,
+                    policy_id: "spam-v1".to_owned(),
+                },
+                &outsider,
+            )
+            .is_err()
+    );
+
+    assert_eq!(
+        machine
+            .apply(
+                &deletion::authenticated_actor_id(&admin.verifying_key()),
+                DeletionAction::Grant {
+                    request_id: 11,
+                    policy_id: "spam-v1".to_owned(),
+                },
+                &admin,
+            )
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+    assert!(matches!(
+        machine.state(),
+        DeletionState::TrueDeletedOnThisServer { .. }
+    ));
+    let grant = machine
+        .evidence()
+        .iter()
+        .find(|e| e.action == "delete_request_granted")
+        .expect("grant evidence recorded");
+    assert!(grant.rationale.contains("policy=spam-v1"));
+    for evidence in machine.evidence() {
+        evidence.verify().unwrap();
+    }
+}
+
+#[test]
+fn decline_is_recorded_with_no_delete_and_a_new_request_may_follow() {
+    let delivery = key(8);
+    let requester = key(6);
+    let owner = key(7);
+    let mut machine =
+        DeletionStateMachine::with_delivery_authority(OBJECT, &delivery.verifying_key());
+    machine
+        .apply(
+            "bob",
+            reasoned_request(
+                21,
+                "please remove",
+                vec![*owner.verifying_key().as_bytes()],
+                &delivery,
+            ),
+            &requester,
+        )
+        .unwrap();
+
+    assert_eq!(
+        machine
+            .apply(
+                &deletion::authenticated_actor_id(&owner.verifying_key()),
+                DeletionAction::Decline {
+                    request_id: 21,
+                    reason: "evidence is the audit trail".to_owned(),
+                },
+                &owner,
+            )
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+    assert!(matches!(
+        machine.state(),
+        DeletionState::DeleteDeclined { request_id: 21 }
+    ));
+    let decline = machine
+        .evidence()
+        .iter()
+        .find(|e| e.action == "delete_declined")
+        .expect("decline evidence recorded");
+    assert_eq!(decline.rationale, "evidence is the audit trail");
+    decline.verify().unwrap();
+
+    // No delete happened: a fresh request is still possible.
+    assert_eq!(
+        machine
+            .apply(
+                "bob",
+                reasoned_request(
+                    22,
+                    "second look, new evidence",
+                    vec![*owner.verifying_key().as_bytes()],
+                    &delivery,
+                ),
+                &requester,
+            )
+            .unwrap(),
+        TransitionOutcome::Applied
+    );
+    assert!(matches!(
+        machine.state(),
+        DeletionState::DeleteRequested { request_id: 22 }
+    ));
+}
+
+#[test]
 fn ordinary_gc_defers_referenced_objects_until_the_horizon_is_clear() {
     let signer = key(4);
     let mut machine = DeletionStateMachine::new(OBJECT);
@@ -158,7 +333,7 @@ fn batches_are_atomic_and_idempotent_and_replicas_are_local() {
     );
     assert_eq!(one.evidence().len(), evidence_count);
     assert_eq!(two.state(), &DeletionState::Available);
-    assert!(two.evidence().is_empty());
+    assert_eq!(two.evidence(), [] as [deletion::DeletionEvidence; 0]);
 
     let other = key(3);
     two.apply("bob", DeletionAction::Request { request_id: 2 }, &other)

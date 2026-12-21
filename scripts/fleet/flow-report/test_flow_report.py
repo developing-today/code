@@ -15,12 +15,14 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -273,6 +275,24 @@ class ReadyPrAgeTest(unittest.TestCase):
         # A day earlier only PR 30 (then exactly 24h old) qualifies.
         self.assertEqual(earlier["prs_open_ready_over_24h"], 1)
 
+    def test_naive_created_stamp_fails_closed(self):
+        # A timezone-naive stamp has no knowable age: the report must
+        # refuse (ToolError, exit 3) rather than crash with a TypeError
+        # or print a count built on a guessed zone. Oracle: parse_time's
+        # contract — every stamp it returns is timezone-aware.
+        rows = self.rows()
+        rows[0]["c"] = "2026-11-19T08:00:00"
+        with self.assertRaises(fr.ToolError):
+            fr.issue_section(rows, REPO, NOW)
+
+    def test_parse_time_rejects_a_naive_stamp(self):
+        with self.assertRaises(fr.ToolError):
+            fr.parse_time("2026-11-19T08:00:00")
+        self.assertEqual(
+            fr.parse_time("2026-11-19T08:00:00Z").utcoffset(),
+            dt.timedelta(0),
+        )
+
 
 class AreaTest(unittest.TestCase):
     def test_first_matching_prefix_wins(self):
@@ -288,11 +308,16 @@ class AreaTest(unittest.TestCase):
 
 
 def git(cwd, *args):
+    # Hermetic fixture: caller-set GIT_* must not retarget fixture
+    # creation (#24211); the leaked-env case sets them inline around
+    # read_mainline only.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
         cwd=cwd,
         check=True,
         capture_output=True,
+        env=env,
     )
 
 
@@ -364,6 +389,32 @@ class MainlineTest(unittest.TestCase):
             self.assertEqual(section["id_touching_types"], {"fix": 1, "feat": 1})
             self.assertEqual(section["id_fix_pct"], 50.0)
 
+    def test_leaked_git_dir_does_not_read_decoy_mainline(self):
+        # #24211: GIT_DIR/GIT_WORK_TREE/... pointing at a decoy repo
+        # must not redirect read_mainline away from its git_dir.
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real"
+            decoy = Path(tmp) / "decoy"
+            for root, subject in ((real, "real subject"), (decoy, "decoy subject")):
+                root.mkdir()
+                git(root, "init", "-q", "-b", "main")
+                (root / "README.md").write_text("x\n")
+                git(root, "add", "-A")
+                git(root, "commit", "-q", "-m", subject)
+            leaked = {
+                "GIT_DIR": str(decoy / ".git"),
+                "GIT_WORK_TREE": str(decoy),
+                "GIT_INDEX_FILE": str(decoy / ".git" / "index"),
+                "GIT_OBJECT_DIRECTORY": str(decoy / ".git" / "objects"),
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(decoy / ".git" / "objects"),
+                "GIT_COMMON_DIR": str(decoy / ".git"),
+            }
+            with patch.dict(os.environ, leaked):
+                commits = fr.read_mainline(real, "main", None)
+            self.assertEqual(
+                [commit["subject"] for commit in commits], ["real subject"]
+            )
+
     def test_a_failing_git_call_is_an_error_not_an_empty_section(self):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(fr.ToolError):
             fr.read_mainline(Path(tmp), "main", None)
@@ -383,6 +434,54 @@ class CommandLineTest(unittest.TestCase):
         path = Path(directory) / "issues.jsonl"
         path.write_text("".join(json.dumps(row) + "\n" for row in FIXTURE))
         return path
+
+    def test_fetch_clock_survives_reporting_with_a_different_reference_time(self):
+        returned = subprocess.CompletedProcess(
+            [], 0, "\n".join(json.dumps(row) for row in FIXTURE), ""
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "issues.jsonl"
+            before_fetch = dt.datetime.now(dt.timezone.utc)
+            with patch.object(fr.subprocess, "run", return_value=returned):
+                self.assertEqual(
+                    self.run_main(["fetch", "--repo", REPO, "--out", str(path)])[0], 0
+                )
+            after_fetch = dt.datetime.now(dt.timezone.utc)
+            stamps = {row["fetch_started_at"] for row in fr.load_rows(path)}
+            self.assertEqual(len(stamps), 1)
+            observed = fr.parse_time(stamps.pop())
+            self.assertLessEqual(before_fetch, observed)
+            self.assertLessEqual(observed, after_fetch)
+            code, out, _ = self.run_main(
+                [
+                    "report",
+                    "--repo",
+                    REPO,
+                    "--issues",
+                    str(path),
+                    "--now",
+                    NOW.isoformat(),
+                    "--format",
+                    "json",
+                ]
+            )
+        self.assertEqual(code, 0)
+        report = json.loads(out)
+        self.assertEqual(
+            report["inputs"]["issues_fetch_started_at"], observed.isoformat()
+        )
+        self.assertEqual(report["issues"]["as_of"], NOW.isoformat())
+
+    def test_snapshot_needs_one_shared_timezone_aware_collection_time(self):
+        stamped = {"fetch_started_at": "2026-11-21T08:00:00Z"}
+        for other in ({}, {"fetch_started_at": "2026-11-20T08:00:00Z"}):
+            self.assertIsNone(fr.issue_fetch_started_at([stamped, other]))
+        for invalid in (
+            {},
+            {"fetch_started_at": "yesterday"},
+            {"fetch_started_at": "2026-11-21"},
+        ):
+            self.assertIsNone(fr.issue_fetch_started_at([invalid]))
 
     def test_unknown_flag_is_a_usage_error(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -433,8 +532,69 @@ class CommandLineTest(unittest.TestCase):
                 ]
             )
         self.assertEqual(code, 0)
+        self.assertIn("Issue collection started: unknown.", out)
         self.assertIn("Not measured: no `--git-dir` given.", out)
         self.assertIn("| `effort/l` | 3 | 2 | 33.3% |", out)
+
+    def test_malformed_rows_exit_3_without_a_scoreboard(self):
+        # #23867: garbled rows crashed (KeyError traceback, exit 1) or
+        # silently miscounted (pr:"false", cm:-5, merged<created).
+        good = issue(1, "x", "open", [], "2026-11-02T00:00:00Z")
+        bad_rows = [
+            {"n": 1},
+            dict(good, pr="false"),
+            dict(good, cm=-5),
+            dict(good, cm=True),
+            dict(good, l="effort/m"),
+            dict(good, s="banana"),
+            dict(good, n=0),
+            dict(good, c="garbage"),
+            dict(good, merged="2026-11-03T00:00:00Z"),
+            pull(2, "y", "2026-11-02T00:00:00Z", merged="2026-11-01T00:00:00Z"),
+            [good],
+        ]
+        for bad in bad_rows:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "issues.jsonl"
+                path.write_text(json.dumps(bad) + "\n")
+                code, out, err = self.run_main(
+                    ["report", "--repo", REPO, "--issues", str(path)]
+                )
+            self.assertEqual(code, 3, bad)
+            self.assertEqual(out, "", bad)
+            self.assertIn("flow-report:", err)
+
+    def test_duplicate_rows_are_refused_not_double_counted(self):
+        row = issue(1, "x", "open", [], "2026-11-02T00:00:00Z")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "issues.jsonl"
+            path.write_text((json.dumps(row) + "\n") * 2)
+            code, out, err = self.run_main(
+                ["report", "--repo", REPO, "--issues", str(path)]
+            )
+        self.assertEqual(code, 3)
+        self.assertEqual(out, "")
+        self.assertIn("duplicate row", err)
+
+    def test_duplicate_option_is_a_usage_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write_fixture(tmp)
+            code, out, _ = self.run_main(
+                ["report", "--repo", REPO, "--repo", "evil/x", "--issues", str(path)]
+            )
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+
+    def test_garbage_now_and_padded_repo_exit_3(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write_fixture(tmp)
+            for argv in (
+                ["report", "--repo", REPO, "--issues", str(path), "--now", "garbage"],
+                ["report", "--repo", f" {REPO} ", "--issues", str(path)],
+            ):
+                code, out, _ = self.run_main(argv)
+                self.assertEqual(code, 3, argv)
+                self.assertEqual(out, "", argv)
 
     def test_equals_form_matches_space_form(self):
         with tempfile.TemporaryDirectory() as tmp:

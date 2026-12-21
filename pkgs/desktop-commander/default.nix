@@ -72,6 +72,10 @@ buildNpmPackage {
   };
 
   postPatch = ''
+    # The vendored manifest carries the uuid override: npm ci --offline must
+    # see it, otherwise it re-resolves uuid against the registry and fails
+    # with ENOTCACHED (same class as grok-cli c5be2b83).
+    cp ${./package.json} package.json
     cp ${./package-lock.json} package-lock.json
     chmod +w package.json package-lock.json
 
@@ -81,11 +85,20 @@ buildNpmPackage {
       delete p.devDependencies;
       delete p.scripts;
       delete p.workspaces;
+      // glob 14.0.6 carries the security fix for the glob 7.x copies
+      // pulled in by exceljs (via archiver-utils and rimraf); there is
+      // no patched glob 7.x (#20537). Keep in step with the
+      // "overrides" in ./package.json and the vendored lock.
+      p.overrides = Object.assign({}, p.overrides, {
+        "archiver-utils": { glob: "14.0.6" },
+        rimraf: { glob: "14.0.6" },
+      });
       fs.writeFileSync("package.json", JSON.stringify(p, null, 2));
     '
   '';
 
-  npmDepsHash = "sha256-kByqQKJxQ2pjH/20mRnD+BINQbyoXCq2PCo7gQQV49I=";
+  # Refreshed after the vendored lock's cross-spawn 7.1.2 update.
+  npmDepsHash = "sha256-BrHUWJ2cUm4XWJD5PQbLSEoFSKGkhnaLqdQyn4ncD3k=";
 
   npmFlags = [
     "--ignore-scripts"

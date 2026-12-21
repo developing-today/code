@@ -10,7 +10,9 @@
 #   decision-events.jsonl since #10293), meta-quota-export files are
 #   OPTIONAL, db-dumps and the Turso store exports are
 #   required when their step ran (optional when it did not). The
-#   snapshots tree + 2 journal logs are OPTIONAL.
+#   snapshots tree + 3 journal logs are OPTIONAL (the meta-quota-export
+#   journal rides this backup since the #21059 consolidation, #21725 —
+#   it was dashboard-backup.sh's sole extra coverage).
 #   manifest.json records every member's status, and the verify step
 #   fails the run — naming the member, before any upload, cursor
 #   unchanged — when a required member is missing.
@@ -238,19 +240,26 @@ assert_member missing-optional aggregator/actions.json required present
 assert_member missing-optional meta-quota-export/latest.json optional missing
 assert_member missing-optional meta-quota-export/history.jsonl optional missing
 assert_member missing-optional journals/pm-aggregator.log optional present
+# The meta-quota-export journal is this backup's coverage since the
+# #21059 consolidation (#21725): dashboard-backup was disabled and its
+# sole extra coverage — this journal — moved here. (Before the
+# consolidation the exporter was treated as retired, #e6e6189b53, and
+# this test asserted the journal was NOT queried; that assertion went
+# stale when #21725 landed.)
+assert_member missing-optional journals/meta-quota-export.log optional present
 if grep -q -- 'meta-quota-export.service' "$RUN_HOME/.journalctl-calls"; then
-  fail "missing-optional: retired meta-quota-export journal was queried"
+  ok "missing-optional: meta-quota-export journal was queried (consolidation coverage, #21059)"
 else
-  ok "missing-optional: retired meta-quota-export journal was not queried"
+  fail "missing-optional: meta-quota-export journal was not queried — consolidation coverage lost (#21059)"
 fi
 if manifest_json missing-optional | python3 -c '
 import json, sys
 m = json.load(sys.stdin)
-sys.exit(0 if len(m.get("expected", [])) == 41 else 1)
+sys.exit(0 if len(m.get("expected", [])) == 49 else 1)
 '; then
-  ok "missing-optional: manifest lists all 41 expected members"
+  ok "missing-optional: manifest lists all 49 expected members"
 else
-  fail "missing-optional: manifest expected list is not the full 41-member set"
+  fail "missing-optional: manifest expected list is not the full 49-member set"
 fi
 
 # --- decisions ledger is required (#10293) -----------------------------------
@@ -275,6 +284,7 @@ agg="$RUN_HOME/.local/state/pm-aggregator"
 printf '{"id":"e1"}\n' >"$agg/decision-events-outbox.jsonl"
 printf '{"offset":1}\n' >"$agg/decision-events-outbox.jsonl.sync-state.json"
 printf '{}\n' >"$agg/needs-drew.json"
+printf '{}\n' >"$agg/needs-user.json"
 mkdir -p "$agg/digests"
 printf '{}\n' >"$agg/digests/daily-2026-10-27.json"
 printf '{}\n' >"$agg/board.json"          # derived: not archived, not flagged
@@ -291,6 +301,7 @@ assert_member ledger-staged aggregator/decision-events.jsonl required present
 assert_member ledger-staged aggregator/decision-events-outbox.jsonl optional present
 assert_member ledger-staged aggregator/decision-events-outbox.jsonl.sync-state.json optional present
 assert_member ledger-staged aggregator/needs-drew.json optional present
+assert_member ledger-staged aggregator/needs-user.json optional present
 assert_member ledger-staged aggregator/notifications.jsonl optional missing
 assert_member ledger-staged aggregator/digests optional present
 if manifest_json ledger-staged | python3 -c '
@@ -367,16 +378,24 @@ assert_member turso-backend-off turso/agg_actions.json optional missing
 
 # --- Turso exporter stages every required table, no credentials in fixtures ---
 setup_home turso-export
+# The exporter stub is executed directly by the backup script, so its
+# shebang must be the resolved $BASH like every other stub in this
+# suite: a literal #!/usr/bin/env bash cannot exec in the
+# laptop-backups flake-check sandbox, which has no /usr/bin/env
+# (#17789 — the export step died with "bad interpreter" there while
+# passing on hosts that have one).
 EXPORTER="$TMP_ROOT/turso-fixture-exporter"
-cat >"$EXPORTER" <<'STUBEOF'
-#!/usr/bin/env bash
+{
+  printf '#!%s\n' "$BASH"
+  cat <<'STUBEOF'
 set -eu
 [[ "$1" == --output-dir && $# == 2 ]]
 mkdir -p "$2"
-for table in agg_actions agg_activity_ingestion agg_activity_gaps agg_usage_snapshots agg_store_documents alerts_incidents alerts_incident_events alerts_push_subscriptions alerts_notification_sends orch_runs; do
+for table in agg_actions agg_activity_ingestion agg_activity_gaps agg_usage_snapshots agg_store_documents alerts_incidents alerts_incident_events alerts_push_subscriptions alerts_notification_sends orch_runs push_endpoints push_preferences push_item_stages push_item_stage_events push_registry_meta; do
   printf '[]' >"$2/$table.json"
 done
 STUBEOF
+} >"$EXPORTER"
 chmod +x "$EXPORTER"
 PATH="$BIN:$PATH" HOME="$RUN_HOME" BWS_ACCESS_TOKEN=fake-token \
   RCLONE_STUB_DIR="$TMP_ROOT/turso-export/rclone-store" \
@@ -389,6 +408,7 @@ if [[ $RC -eq 0 ]]; then ok "turso-export: completed"; else fail "turso-export: 
 assert_member turso-export turso/agg_actions.json required present
 assert_member turso-export turso/alerts_push_subscriptions.json required present
 assert_member turso-export turso/orch_runs.json required present
+assert_member turso-export turso/push_endpoints.json optional present
 
 setup_home turso-missing
 PATH="$BIN:$PATH" HOME="$RUN_HOME" BWS_ACCESS_TOKEN=fake-token \

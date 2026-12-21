@@ -1,0 +1,35 @@
+# id-prism-match
+
+`Runs.matched` finds simultaneous horizontal and vertical runs of at least
+three equal nonzero tiles on a 1–8 by 1–8 row-major board. It returns the
+distinct zero-based indices in ascending order; for example, the center of
+a plus-shaped match is returned once. Runs never wrap between rows, diagonals
+do not count, and zero always represents empty space. Wrong dimensions or a
+wrong tile count are errors rather than empty matches.
+
+Use `Runs.clear_and_drop` for one resolution step. It returns the original
+matched indices alongside a board with those cells cleared and surviving
+tiles compacted downward in their original column order. No match leaves
+the input unchanged. Swaps, cascades, refills, scoring, and app hosts are
+separate rules.
+
+Turn.swap takes a settled board and two row-major indices. A nonempty orthogonal swap commits only if it makes a match, then applies one clear and gravity step. No refill or scoring.
+
+Cascade.settle clears all no-refill waves and returns the cleared indices of each wave in order. Cascade.swap also validates and applies the original swap. No scoring, refill, host, or deployment.
+
+Refill.fill fills only empty cells, walking the board in row-major order
+with a deterministic six-colour generator. The result records the filled
+count and next seed. Nonempty cells never consume a draw. Refill may form
+new runs; this helper does not resolve them.
+
+Round.play validates a swap, clears and refills up to the requested wave budget, and returns exact wave indices, board and next seed. If matches remain, Round.resolve can continue from that state without re-drawing any prior tiles.
+
+Shuffle.recover can recover a full board with no legal swaps by trying
+up to 16 seeded permutations of its existing tiles. It accepts only a
+settled arrangement with a legal swap. A playable board and its seed are
+returned unchanged; failure leaves the original board with its caller.
+
+`Hint.all` lists each legal adjacent swap once, visiting row-major cells
+and trying right before down. Invalid boards or boards with a pending
+match are refused. It does not consume a refill seed or apply any move.
+Use `Hint.first` for a short-circuit suggestion when you only need one.

@@ -106,6 +106,37 @@ class RegistryShapeTests(unittest.TestCase):
         rec["secrets"] = ["ghp_0123456789abcdef0123456789abcdef"]
         self.assertTrue(validator.validate(doc_with(rec)))
 
+    def test_server_url_must_be_a_plain_http_endpoint(self):
+        # Oracle: code#20506. The watchdog sends opencode_server across a
+        # remote shell, so the declaration is held to scheme, host and port.
+        for good in (
+            "http://127.0.0.1:13420",
+            "https://amd-6.example:443/opencode",
+            "http://[::1]:13420",
+        ):
+            rec = valid_record()
+            rec["access"]["opencode_server"] = good
+            self.assertEqual(validator.validate(doc_with(rec)), [], good)
+        for bad in (
+            "http://127.0.0.1:13420;touch /tmp/pwned",
+            "http://127.0.0.1:13420$(id)",
+            "http://127.0.0.1:13420 `id`",
+            "http://127.0.0.1",
+            "ftp://127.0.0.1:21",
+            "127.0.0.1:13420",
+            "http://user@127.0.0.1:13420",
+            "http://127.0.0.1:13420/?x=1",
+            "http://127.0.0.1:notaport",
+            "http://127.0.0.1:13420'",
+        ):
+            rec = valid_record()
+            rec["access"]["opencode_server"] = bad
+            errors = validator.validate(doc_with(rec))
+            self.assertTrue(
+                any("opencode_server must be an http(s) URL" in e for e in errors),
+                f"{bad!r} passed: {errors}",
+            )
+
     def test_unknown_health_status_fails(self):
         rec = valid_record()
         rec["health"]["status"] = "fine"
@@ -195,6 +226,263 @@ class HealthEarningTests(unittest.TestCase):
         }
         rec["health"] = health
         self.assertEqual(validator.validate(doc_with(rec)), [])
+
+
+# Display forms of a public NodeId (iroh prints 64 lowercase hex; pkarr
+# names use 52-character z-base-32). Made-up values, not real hosts.
+NODE_ID_HEX = "ae58ff8833241ac82d6ff7611046ed67" * 2
+NODE_ID_Z32 = "ybndrfg8ejkmcpqxot1uwisza345h769" + "ybndrfg8ejkmcpqxot1u"
+
+
+def with_offers():
+    rec = valid_record()
+    rec["transports"] = [
+        {
+            "name": "commander-door",
+            "kind": "commander-door",
+            "endpoint": {"url": "https://commander.example/mcp"},
+            "credentials": ["desktop-commander.machine-bearer"],
+        },
+        {
+            "name": "ssh",
+            "kind": "ssh",
+            "endpoint": {"target": "user@amd-6", "port": 22},
+            "credentials": ["ssh.operator-key"],
+        },
+    ]
+    rec["enrollment"] = {
+        "opencode-lanes": ["commander-door", "ssh"],
+        "external-mcp-clients": ["commander-door"],
+    }
+    return rec
+
+
+class TransportOfferTests(unittest.TestCase):
+    """#14714 — transport offers + enrollment (pooling design §1.2)."""
+
+    def errors(self, rec):
+        return validator.validate(doc_with(rec))
+
+    def test_record_with_offers_passes(self):
+        self.assertEqual(self.errors(with_offers()), [])
+
+    def test_offers_are_optional(self):
+        # Records that predate #14714 stay valid: no consumer change.
+        self.assertNotIn("transports", valid_record())
+        self.assertEqual(self.errors(valid_record()), [])
+
+    def test_shipped_amd_record_carries_its_current_legs(self):
+        with open(REGISTRY, encoding="utf-8") as fh:
+            doc = yaml.safe_load(fh)
+        amd = next(m for m in doc["machines"] if m["id"] == "amd-6")
+        kinds = {o["kind"] for o in amd["transports"]}
+        self.assertEqual(kinds, {"commander-door", "laptop-agent", "tsnet", "ssh"})
+        names = {o["name"] for o in amd["transports"]}
+        for offers in amd["enrollment"].values():
+            self.assertTrue(set(offers) <= names)
+
+    def test_round_trip_through_yaml_is_lossless_and_valid(self):
+        rec = with_offers()
+        text = yaml.safe_dump(doc_with(rec), sort_keys=False)
+        back = yaml.safe_load(text)
+        self.assertEqual(back, doc_with(rec))
+        self.assertEqual(validator.validate(back), [])
+        with open(REGISTRY, encoding="utf-8") as fh:
+            shipped = yaml.safe_load(fh)
+        again = yaml.safe_load(yaml.safe_dump(shipped, sort_keys=False))
+        self.assertEqual(again, shipped)
+        self.assertEqual(validator.validate(again), [])
+
+    def test_unknown_kind_fails(self):
+        rec = with_offers()
+        rec["transports"][0]["kind"] = "carrier-pigeon"
+        errors = self.errors(rec)
+        self.assertTrue(any("kind 'carrier-pigeon'" in e for e in errors), errors)
+
+    def test_credential_value_instead_of_name_fails(self):
+        for value in (
+            "ghp_16C7e42F292c6912E7710c838347Ae178B4a",
+            "Bearer abc",
+            "client_secret=s3cr3t",
+            "a3f9c2e1b4d7a3f9c2e1b4d7a3f9c2e1",
+            "token.9f8e7d6c5b4a39f8e7d6c5b4",
+        ):
+            rec = with_offers()
+            rec["transports"][0]["credentials"] = [value]
+            errors = self.errors(rec)
+            self.assertTrue(
+                any("credential name" in e for e in errors), (value, errors)
+            )
+
+    def test_credential_mapping_fails(self):
+        rec = with_offers()
+        rec["transports"][0]["credentials"] = [
+            {"client_id": "id.access", "client_secret": "s"}
+        ]
+        self.assertTrue(any("credential name" in e for e in self.errors(rec)))
+
+    def test_secret_key_beside_the_offer_fails(self):
+        rec = with_offers()
+        rec["transports"][0]["token"] = "abc"
+        errors = self.errors(rec)
+        self.assertTrue(any("unexpected keys ['token']" in e for e in errors), errors)
+
+    def test_secret_in_endpoint_fails(self):
+        rec = with_offers()
+        rec["transports"][0]["endpoint"]["bearer"] = "abc"
+        self.assertTrue(self.errors(rec))
+        rec = with_offers()
+        rec["transports"][0]["endpoint"]["url"] = "https://u:p@commander.example/mcp"
+        self.assertTrue(self.errors(rec))
+        rec = with_offers()
+        rec["transports"][0]["endpoint"]["url"] = "https://commander.example/mcp?key=x"
+        self.assertTrue(self.errors(rec))
+
+    def test_offer_without_credential_fails_except_iroh(self):
+        rec = with_offers()
+        rec["transports"][1]["credentials"] = []
+        self.assertTrue(self.errors(rec))
+        rec = with_offers()
+        rec["transports"].append(
+            {
+                "name": "iroh",
+                "kind": "iroh",
+                "endpoint": {"node_id": NODE_ID_HEX},
+                "credentials": [],
+            }
+        )
+        self.assertEqual(self.errors(rec), [])
+
+    def test_kind_specific_endpoint_is_required(self):
+        rec = with_offers()
+        rec["transports"][1]["endpoint"] = {"port": 22}
+        errors = self.errors(rec)
+        self.assertTrue(any("must name ['target']" in e for e in errors), errors)
+
+    def test_duplicate_offer_name_fails(self):
+        rec = with_offers()
+        rec["transports"][1]["name"] = "commander-door"
+        self.assertTrue(any("duplicate offer" in e for e in self.errors(rec)))
+
+    def test_enrollment_must_reference_offers_of_the_record(self):
+        rec = with_offers()
+        rec["enrollment"]["opencode-lanes"].append("tsnet")
+        errors = self.errors(rec)
+        self.assertTrue(any("'tsnet' is not an offer" in e for e in errors), errors)
+
+    def test_enrollment_without_transports_fails(self):
+        rec = with_offers()
+        del rec["transports"]
+        self.assertTrue(any("enrollment without" in e for e in self.errors(rec)))
+
+
+def iroh_offer(node_id=NODE_ID_HEX, **endpoint):
+    return {
+        "name": "iroh",
+        "kind": "iroh",
+        "endpoint": {"node_id": node_id, **endpoint},
+        "credentials": [],
+    }
+
+
+class IrohNodeIdCustodyTests(unittest.TestCase):
+    """#14719 slice 4 — the host iroh NodeId custody contract
+    (pkgs/deploy/iroh-nodeid.md): public NodeId only, bound to one
+    registry identity, retired with it."""
+
+    def errors(self, doc):
+        return validator.validate(doc)
+
+    def with_iroh(self, **endpoint):
+        rec = with_offers()
+        rec["transports"].append(iroh_offer(**endpoint))
+        return rec
+
+    def test_public_node_id_offer_passes(self):
+        self.assertEqual(self.errors(doc_with(self.with_iroh())), [])
+        relay = self.with_iroh(relay="https://relay.example")
+        self.assertEqual(self.errors(doc_with(relay)), [])
+        z32 = with_offers()
+        z32["transports"].append(iroh_offer(node_id=NODE_ID_Z32))
+        self.assertEqual(self.errors(doc_with(z32)), [])
+
+    def test_offer_can_be_enrolled(self):
+        rec = self.with_iroh()
+        rec["enrollment"]["opencode-lanes"].append("iroh")
+        self.assertEqual(self.errors(doc_with(rec)), [])
+
+    def test_node_id_that_is_not_a_public_key_shape_fails(self):
+        for value in (
+            "ae58ff8833241ac82d6ff7611046ed67",  # 16 bytes: too short
+            NODE_ID_HEX.upper(),  # not the display form
+            NODE_ID_HEX * 2,  # 64 bytes: an ed25519 keypair (secret + public)
+            "-----BEGIN PRIVATE KEY-----",
+            "iroh-key",
+            12345,
+        ):
+            rec = with_offers()
+            rec["transports"].append(iroh_offer(node_id=value))
+            errors = self.errors(doc_with(rec))
+            self.assertTrue(any("public NodeId" in e for e in errors), (value, errors))
+
+    def test_iroh_endpoint_takes_only_node_id_and_relay(self):
+        for key, value in (
+            ("secret_key", NODE_ID_HEX),
+            ("address", "100.99.113.103"),
+            ("url", "https://relay.example"),
+        ):
+            rec = self.with_iroh(**{key: value})
+            errors = self.errors(doc_with(rec))
+            self.assertTrue(any("iroh endpoint keys" in e for e in errors), errors)
+
+    def test_iroh_offer_names_no_credentials(self):
+        rec = self.with_iroh()
+        rec["transports"][-1]["credentials"] = ["iroh.node-key"]
+        errors = self.errors(doc_with(rec))
+        self.assertTrue(any("names no credentials" in e for e in errors), errors)
+
+    def test_one_iroh_offer_per_host_identity(self):
+        rec = self.with_iroh()
+        second = iroh_offer(node_id=NODE_ID_Z32)
+        second["name"] = "iroh-2"
+        rec["transports"].append(second)
+        errors = self.errors(doc_with(rec))
+        self.assertTrue(any("one NodeId" in e for e in errors), errors)
+
+    def test_node_id_is_bound_to_one_record(self):
+        first = self.with_iroh()
+        other = self.with_iroh()
+        other["id"] = "amd-7"
+        errors = self.errors({"machines": [first, other]})
+        self.assertTrue(any("already bound" in e for e in errors), errors)
+        other["transports"][-1] = iroh_offer(node_id=NODE_ID_Z32)
+        self.assertEqual(self.errors({"machines": [first, other]}), [])
+
+    def test_retired_record_carries_no_iroh_offer(self):
+        rec = self.with_iroh()
+        rec["state"] = "retired"
+        errors = self.errors(doc_with(rec))
+        self.assertTrue(any("retired record" in e for e in errors), errors)
+        rec["transports"].pop()
+        self.assertEqual(self.errors(doc_with(rec)), [])
+
+    def test_retired_node_id_cannot_move_to_another_identity(self):
+        # Decommission removes the offer; reattaching the same NodeId to a
+        # new identity while the old record still holds it is refused.
+        old = self.with_iroh()
+        old["state"] = "retired"
+        new = self.with_iroh()
+        new["id"] = "amd-7"
+        errors = self.errors({"machines": [old, new]})
+        self.assertTrue(any("already bound" in e for e in errors), errors)
+
+    def test_shipped_registry_has_no_iroh_offer_yet(self):
+        # Production key creation and activation are out of this slice.
+        with open(REGISTRY, encoding="utf-8") as fh:
+            doc = yaml.safe_load(fh)
+        for rec in doc["machines"]:
+            kinds = {o["kind"] for o in rec.get("transports", [])}
+            self.assertNotIn("iroh", kinds, rec["id"])
 
 
 if __name__ == "__main__":

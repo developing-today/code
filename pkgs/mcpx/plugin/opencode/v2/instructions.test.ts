@@ -9,9 +9,8 @@
  * present, so it is paid help and stays off unless asked for.
  * resolveOptions reads it host option first, then the environment
  * (truthy spellings: 1 / true / yes / on), then the default false.
- * The v1 system transform is covered by
- * plugin/opencode/mcpx/instructions.test.ts; this suite covers the
- * v2 path the same setting now drives. The setting lives entirely
+ * The V1 system-transform test was retired with the V1 plugin; this
+ * suite covers the supported V2 path. The setting lives entirely
  * inside this plugin host, so this suite is where its effect can
  * be observed: setup is the real setupMcpxV2 with the stub context
  * shape tool-filter.test.ts uses (Map-backed storage, a captured
@@ -80,8 +79,7 @@ const stubCtx = (storage: StorageLike) => {
     contextFn!(input as never);
     return input;
   };
-  const fireNew = (sessionID: string): ContextInput =>
-    fire({ sessionID, system: [], tools: {} });
+  const fireNew = (sessionID: string): ContextInput => fire({ sessionID, system: [], tools: {} });
   return { ctx, fire, fireNew };
 };
 
@@ -94,9 +92,7 @@ const setupWith = async (env: string | undefined, rawOptions?: Options) => {
 };
 
 const texts = (input: ContextInput): string[] =>
-  input.system.map((part) =>
-    typeof part === "string" ? part : ((part as { text?: string }).text ?? ""),
-  );
+  input.system.map((part) => (typeof part === "string" ? part : ((part as { text?: string }).text ?? "")));
 
 describe("plugin.instructions (MCPX_PLUGIN_INSTRUCTIONS)", () => {
   test("unset: the context hook appends nothing", async () => {

@@ -39,6 +39,12 @@ function stores(): {
 }
 
 function hotEvent(seq: number, id: string, repo = "developing-today/code"): GithubHotEvent {
+  // Keep source events inside the activity stream's 30-day hot window.
+  // Fixed 2026-11-08 fixtures silently expired when this suite ran after
+  // 2026-12-08, making successful writes appear absent from the projector
+  // durability oracle.
+  const receivedAt = new Date(Date.now() - 60 * 60 * 1000);
+  const sourceAt = new Date(receivedAt.getTime() + seq * 1000);
   return {
     seq,
     event_id: id,
@@ -49,8 +55,8 @@ function hotEvent(seq: number, id: string, repo = "developing-today/code"): Gith
     ref: `${repo}#${seq}`,
     actor: "dezren39",
     source_url: `https://github.com/${repo}/issues/${seq}`,
-    source_timestamp: `2026-11-08T12:00:${String(seq % 60).padStart(2, "0")}.000Z`,
-    received_at: "2026-11-08T12:01:00.000Z",
+    source_timestamp: sourceAt.toISOString(),
+    received_at: receivedAt.toISOString(),
   };
 }
 
@@ -219,9 +225,12 @@ describe("GitHub hot-list consumer (#7084)", () => {
       "activity:github:delivery:3",
     ]);
     expect(stream.every((event) => event.kind === "github-event")).toBe(true);
-    expect(stream.find((event) => event.id === "activity:github:delivery:1")?.summary).toContain(
-      "https://github.com/developing-today/code/issues/1",
-    );
+    const first = stream.find((event) => event.id === "activity:github:delivery:1");
+    expect(first?.summary).toContain("https://github.com/developing-today/code/issues/1");
+    expect(first?.source).toEqual({
+      identity: "pm-stack/aggregator/activity/github",
+      link: "https://github.com/developing-today/code/issues/1",
+    });
   });
 
   test("an oversized push ref falls back to the repo ref instead of stalling the sweep", async () => {

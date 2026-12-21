@@ -1,0 +1,29 @@
+=== ISSUE 12589 ===
+TITLE: impl(fleet-hosted): queue front door — broker protocol over hosted transports on the existing fleet-queue Turso DB
+STATE: open  ID: 6543586074
+LABELS: status:in-review, kind/feature, priority/normal, app/pm-stack, epic/pm-stack, primary-parent/pm-stack, stray-work
+ASSIGNEES: 
+BODY:
+Design: doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition §6 (component C of epic #9078, design issue #9081). Parent: #9081.
+
+## Scope
+
+The hosted queue front door: the fleet-hosted Worker exposes the broker protocol over hosted transports against the EXISTING fleet-queue Turso DB (#6741) — no second queue, no schema fork.
+
+- Same `repo-task/v1` packet validation (validator fixture-checked against pkgs/fleet/repo-task-v1.schema.json and the shared fixture corpus), same dedupe/work-identity rules, same lane ledger and agent.events writes.
+- Verbs: validate, enqueue, list, show, claim, heartbeat, checkpoint, park/wake, block/unblock, complete, fail, cancel, timeline, health — plus the fallback-claim protocol performed by the service with unchanged marker format.
+- Authenticated per design §4.1; claim provenance stamped server-side. Transport framing (REST vs WebSocket per verb) follows component G (#9085) when it lands; until then REST per verb with claim/heartbeat latency budgeted.
+
+## Acceptance
+
+- A packet enqueued through the hosted door is claimed through the native door and vice versa, with one shared event timeline.
+- Two doors claiming concurrently for one eligible item produce exactly one claim (libSQL conditional-UPDATE atomicity, demonstrated).
+- An anonymous claim attempt at the hosted door is refused; the same packet through the native door is unaffected.
+
+
+--- COMMENTS (last 4) ---
+2026-11-26T23:19:54Z developing-today-fleet[bot]: Triage verdict (fleet any-o, 2026-11-26): **still live, partly delivered; routed to the remaining slice, no fix packet enqueued here.** Merged: PR #14591 (production LibSQL queue store over the shared fleet-queue schema)
+2026-11-26T23:58:41Z developing-today-fleet[bot]: agent-note:v1 event: triaged task: 25094 (repo-health-code-pilot, lane oc-code-05, coverage reconciliation) verdict: still live and partly delivered. PRs #12904, #14591 and #14633 landed the broker, production LibSQL sto
+2026-11-27T01:03:12Z developing-today-fleet[bot]: 🤖 **Agent note** (lane code-j, 2026-11-27, triage task 25533): **concur with the 23:19Z any-o + 23:58Z oc-code-05 verdicts — live, partly delivered, no packet.**  - Broker, LibSQL store (#14591), async Hrana opener (#146
+2026-11-27T01:45:32Z developing-today-fleet[bot]: agent-note:v1 event: triaged task: 25792 (repo-health-code-pilot, lane code-i, coverage reconciliation) verdict: still live and partly delivered; no small fix, no packet here.  Fresh verification against origin/main just
+--- BLOCKED_BY ---

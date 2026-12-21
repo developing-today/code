@@ -57,8 +57,8 @@ let
   # instead of crate name-version — same checkout, same hash.
   cargoLockPath = ./Cargo.lock;
   outputHashesAttrs = {
-    "git+https://github.com/p2panda/p2panda?rev=da80c05b95269926bf58121cf6a2d3dd5ca41dfc#da80c05b95269926bf58121cf6a2d3dd5ca41dfc" =
-      "sha256-yq+ySfo14ucU1BWOUdJM0n7/FL3+Ria3Z+MxMHFa4Ls=";
+    "git+https://github.com/dezren39/p2panda?rev=4a8a7ea4b6e0da187108fba9a0085e0f9679aded#4a8a7ea4b6e0da187108fba9a0085e0f9679aded" =
+      "sha256-9QbbXbjFMwsGKCYV6BIPOnOqLegGFexDvoph79yNpOQ=";
   };
 
   metaAttrs = with pkgs.lib; {
@@ -127,6 +127,20 @@ in
       # Run tests during build (the test suite runs under the release
       # profile here — see the header note).
       doCheck = true;
+
+      # The D5 graph tests read golden JSON files from root doc/. In this
+      # package-only source, pkgs/id/doc is a dangling symlink; materialize
+      # only the fixtures those Rust tests use before cargo test runs.
+      preCheck = ''
+        if [ -L doc ]; then rm doc; fi
+        mkdir -p doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures
+        cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json} \
+          doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json
+        cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json} \
+          doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json
+        cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json} \
+          doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json
+      '';
 
       # Additional check commands (run after cargo test)
       postCheck = ''

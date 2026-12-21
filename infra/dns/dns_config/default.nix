@@ -4,6 +4,13 @@
     # TODO: allow alias to work like cname for "@" and direct strings on domains
     "@" = {
       provider = "porkbun";
+      # Global default TTL for generated records: the condensed output
+      # falls back to `DNSConfig."@".ttl` for any record without its own
+      # ttl. 600 is the applied value of record — every one of the 160
+      # records in the committed dns_config.yaml carries ttl 600 — so a
+      # regeneration reproduces it instead of silently dropping every
+      # ttl field (code#17057).
+      ttl = 600;
       records = {
         "@" = {
           "MX" = [
@@ -112,109 +119,14 @@
         # };
       };
     };
-    "developing.today" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "rom.rest" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "o3d.dev" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "printmy.pictures" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "79b.us" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "69b.us" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "64b.us" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "32b.us" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "15b.org" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "3dtropics.com" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "eau3d.org" = {
-      records = {
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
-    "developing-today.com" = {
-      records = {
-        #"@" = {
-        #  "ALIAS" = "news.developing-today.com"; # alias needs a new resource type
-        #};
-        "news" = "dt.smol.pub";
-        "zettel" = "developing-today.github.io";
-        "mcpx" = "developing-today.github.io"; # code#1943 prep, NOT applied: Pages claim + challenge TXT follow at cutover; terraform apply needs Drew explicit go-ahead (code#1860)
-        # "zulip" = {
-        #   "ALIAS" = "developing-today.zulipchat.com"; # alias needs a new resource type
-        # };
-        # "git" = {
-        #   "ALIAS" = "github.com/developing-today/code"; # alias needs a new resource type
-        # };
-        "archive.zulip" = "developing-today.github.io";
-        "_github-pages-challenge-developing-today.zettel" = {
-          "TXT" = "cc887eecc305202ad8c44465de9d1a";
-        };
-        "_github-pages-challenge-developing-today.archive.zulip" = {
-          "TXT" = "cc748fb6c3246405abb50cbdc1fa9b";
-        };
-        # "x._domainkey" = {
-        #   "TXT" = "TODO";
-        # };
-      };
-    };
+    # developing.today + developing-today.com: DNS moved to Cloudflare
+    # on 2026-12-14 (Drew's ruling) for the PKI distribution hosts.
+    # Their zones are managed by infra/cloudflare in this repo; the
+    # registrar stays Porkbun with nameservers eva.ns.cloudflare.com +
+    # robert.ns.cloudflare.com. Their record blocks were removed here
+    # in the same change so this root no longer manages (or recreates)
+    # Porkbun-side records for them. Full record sets at move time:
+    # git history of this file + infra/cloudflare/*.tf.
     "eau3d.dev" = {
       records = {
         # "x._domainkey" = {

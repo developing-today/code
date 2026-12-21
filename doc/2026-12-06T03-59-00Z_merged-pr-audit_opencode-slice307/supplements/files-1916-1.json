@@ -1,0 +1,26 @@
+[
+  {
+    "sha": "1004b1a9d51d2ae97335425b025e7777967d3ae6",
+    "filename": "packages/ai/src/quota/providers/claude.ts",
+    "status": "modified",
+    "additions": 7,
+    "deletions": 0,
+    "changes": 7,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/d7c65960b2574f678a39e3ad6524b5cc3d6642e9/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fclaude.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/d7c65960b2574f678a39e3ad6524b5cc3d6642e9/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fclaude.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fclaude.ts?ref=d7c65960b2574f678a39e3ad6524b5cc3d6642e9",
+    "patch": "@@ -267,6 +267,13 @@ export const provider: QuotaProvider = {\n     }\n \n     const { windows, models } = toClaudeUsage(payload)\n+    // No usable quota data at all: the sibling providers' no-data\n+    // contract (codex #1762 names ClinePass/DeepSeek/OpenRouter), not\n+    // ok:true with empty windows \u2014 an empty-but-successful row reads\n+    // downstream as a healthy account with no limits (#1915).\n+    if (Object.keys(windows).length === 0 && Object.keys(models).length === 0) {\n+      return withMetadata(failure(\"No quota data in response\"), credential)\n+    }\n     const usage = Object.keys(models).length > 0 ? { windows, models } : { windows }\n     return withMetadata(\n       buildResult({"
+  },
+  {
+    "sha": "365259aee3841a82bdf8449fbcb05966a5bd3abd",
+    "filename": "packages/ai/test/quota.test.ts",
+    "status": "modified",
+    "additions": 33,
+    "deletions": 1,
+    "changes": 34,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/d7c65960b2574f678a39e3ad6524b5cc3d6642e9/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/d7c65960b2574f678a39e3ad6524b5cc3d6642e9/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fquota.test.ts?ref=d7c65960b2574f678a39e3ad6524b5cc3d6642e9",
+    "patch": "@@ -14,7 +14,7 @@ import { provider as openrouterProvider } from \"../src/quota/providers/openroute\n import { provider as mistralProvider } from \"../src/quota/providers/mistral.js\"\n import { parseBillingBanner } from \"../src/quota/providers/meta.js\"\n import { provider as metaProvider } from \"../src/quota/providers/meta.js\"\n-import { toClaudeUsage } from \"../src/quota/providers/claude.js\"\n+import { provider as claudeProvider, toClaudeUsage } from \"../src/quota/providers/claude.js\"\n import { normalizeOpenDesignCredential, parseCodingPlanWindows } from \"../src/quota/providers/opendesign.js\"\n import { readFileSync } from \"node:fs\"\n \n@@ -667,6 +667,38 @@ describe(\"claude usage transform (#1750)\", () => {\n   })\n })\n \n+describe(\"claude quota no-data contract (#1915)\", () => {\n+  // Drive the real provider against a stubbed usage response, with the\n+  // env credential as the only source (homeDir names no credentials file).\n+  const fetchWith = (payload: unknown) =>\n+    claudeProvider.fetchQuota({\n+      credentials: [],\n+      disabledProviders: new Set<string>(),\n+      instances: new Map(),\n+      providerConfig: {},\n+      fetchImpl: async () =>\n+        new Response(JSON.stringify(payload), { status: 200, headers: { \"content-type\": \"application/json\" } }),\n+      env: { CLAUDE_CODE_OAUTH_TOKEN: \"fixture-token\" },\n+      homeDir: \"/nonexistent-quota-test-home\",\n+    } as never)\n+\n+  test(\"a 200 payload with no usable quota data is the no-data contract, not ok:true with empty windows\", async () => {\n+    for (const payload of [{}, { limits: [] }, { limits: [{ kind: \"session\", resets_at: \"2026-12-01T00:00:00Z\" }] }]) {\n+      const result = await fetchWith(payload)\n+      expect(result.ok).toBe(false)\n+      expect(result.configured).toBe(true)\n+      expect(result.error).toBe(\"No quota data in response\")\n+      expect(result.usage).toBeNull()\n+    }\n+  })\n+\n+  test(\"a real figure still publishes its window (control)\", async () => {\n+    const result = await fetchWith({ five_hour: { utilization: 10, resets_at: \"2026-12-01T00:00:00Z\" } })\n+    expect(result.ok).toBe(true)\n+    expect(result.usage?.windows[\"5h\"]?.usedPercent).toBe(10)\n+  })\n+})\n+\n describe(\"opendesign coding-plan windows (#1750)\", () => {\n   test(\"maps known durations to percent-used windows, string numbers included\", () => {\n     const windows = parseCodingPlanWindows({"
+  }
+]

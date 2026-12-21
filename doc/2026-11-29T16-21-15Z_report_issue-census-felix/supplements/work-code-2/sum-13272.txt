@@ -1,0 +1,59 @@
+=== ISSUE 13272 ===
+TITLE: fleet program: full investigation, next-steps design & build-out prompt
+STATE: open  ID: 6559606341
+LABELS: status:in-review, priority/low, kind/tracker
+ASSIGNEES: 
+BODY:
+**Commission (Drew, 2026-11-23): a full-investigation master prompt for the Fleet program, same pattern as the ID (#13240) and Atlas (#13241) programs.**
+
+The full prompt is the first comment on this issue. It directs a program-scale investigation and build-out of Fleet — the `fleet` multicall binary and brokers (`pkgs/fleet/`), the queue/placement/dispatch machinery, agent lifecycle and multi-seat coordination, the secrets broker and credential distribution, the self-healing channel/broker stack, the repo constellation (dezren39/fleet, developing-today/fleet, 102-fork sync), the quota plane, observability, and the fleet↔Atlas↔ID integration surface.
+
+Ground truth was researched first-hand on 2026-11-23 (research files in `~/workspace/fleet-investigation/`). Headlines the prompt is built on:
+
+- The two big queue defects are **fixed on main and deployed nowhere**: #13091 (double-serve, PR #13143 merged) and #13191 (repair verb, PR #13218 merged) — the running broker is generation 5 (`b8bbcc0`, activated before both merges) and no deployed binary has `fleet queue repair` yet. The publish/pin/broker rollout is the program's first tranche, and #13146 criterion 1 (cross-seat session status) completes on it.
+- The fleet book (55 chapters, 98,894 words, live at /code/fleet/) is already stale for main: no `repair` chapter, placement sessions still described as a local-JSON "STOPGAP". Extending it is a deliverable, under the DOC-01 contract.
+- Census (Search API, 2026-11-23): **185 open issues** in the fleet label union (406 all-state); 98 of the 113 open `app/fleet` issues are `kind/design`, most of it the pm-orchestration DAG. dezren39/fleet has 7 open issues (five fleet-build leg failures, #88, #87). No fleet charter exists — producing one is a deliverable.
+- Standing corrections the research established: the umbrella has **22 submodules** (not 12); the fleet nixpkgs pin is **`f9887a8a…`** (not `11dd50b`); there is **no `fleet-quota` crate** (live quota code is `pm-stack/aggregator/src/quota-*.ts`); the "~30 malformed packets" list exists on no single issue — the census itself is program work.
+
+**Deliverables (per the prompt):** a fleet charter; the fleet book extended in place under /code/fleet/ (design series joins it, DOC-01 honoured); an issue-by-issue map of ALL fleet issues prioritized with blockers marked; landed designs in the `doc/` archive; merged implementation PRs wherever unblocked. The prompt states explicitly that it is a starting point, not a stopping point — expand, review, repeat.
+
+**This issue stays open** — it is the program's tracking home, not a task to close. Flag-held items named in the prompt (#13159 family and the rest of the recorded hold set) are Drew's item-specific decisions: the program investigates and designs around them, never implements them.
+
+<!-- pm-metadata:start -->
+```json
+{
+  "direct_parent": null,
+  "links": [],
+  "lineage": {
+    "design": null,
+    "roadmap_item": null,
+    "priority": null
+  },
+  "pm_meta": 1,
+  "provenance": {
+    "queue_id": null,
+    "scheduled_start": null,
+    "picked_up_at": null,
+    "work_started_at": null,
+    "created_at": "2026-11-23T12:44:41Z",
+    "session_id": null,
+    "lane": null,
+    "host": "htch-runtime",
+    "worktree": null,
+    "model": null,
+    "lane_start_issues": [],
+    "workspace_ref": null,
+    "auth_subject": "archer",
+    "stamped_by": "fleet 0.1.0 (native)"
+  }
+}
+```
+<!-- pm-metadata:end -->
+
+
+--- COMMENTS (last 4) ---
+2026-11-23T18:15:56Z dezren39: The charter, eight R&D chapters, implementation order, investigation notebook, 190-issue map and exact 227-edge ledger are in [PR #13594](https://github.com/developing-today/code/pull/13594). The direct reads cover all 7
+2026-11-26T14:26:29Z dezren39: Triage (2026-11-26): keep this program issue open; it is explicitly the tracking home, not a close-on-PR task. The charter, R&D book, roadmap and issue map are now landed in PR #13594 (merged 2026-11-24), so the original
+2026-11-26T16:13:52Z dezren39: Agent triage refresh — Queue Lane YG, task 24200 (2026-11-26):  - Premise/ownership re-checked: read this issue and all 7 comments. No live competing claim, no held/user label (only `status:in-review`), and no new Drew-d
+2026-11-27T16:17:55Z developing-today-fleet[bot]: Agent triage refresh — OpenChamber lane code-i, task 24200 (2026-11-27T16:17:54Z):  - Re-checked premise/ownership: issue is OPEN, explicitly the program tracking home (not a close-on-PR task). Only label is `status:in-r
+--- BLOCKED_BY ---

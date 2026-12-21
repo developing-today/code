@@ -29,7 +29,10 @@ name: pm-console-edge deploy
 # itself, or are published by the host. Three secrets are optional, put
 # there by the host's scripts/expose.py --edge-direct (off by default):
 # GITHUB_TOKEN and QUEUE_TOKEN, which let it act itself while the laptop
-# is away, and EDGE_DIRECT, the opt-in that must read `on`. It has no
+# is away, and EDGE_DIRECT, the opt-in that must read `on`. A fourth,
+# BRIDGE_TOKEN, is uploaded in the same pass when the vault holds it:
+# the PM stack's own bridge credential, which the Worker presents to
+# the message-bridge Worker over its service binding (#14373). It has no
 # route here either. The host's pm-stack/console/scripts/expose.py sends
 # the hostname through it once it answers its health check, and
 # `expose.py --edge off` takes the hostname off it again, which is the
@@ -59,6 +62,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 # Deploys run one at a time, in order; a newer push never cancels one
 # that is uploading.
@@ -68,6 +72,9 @@ concurrency:
 
 jobs:
   deploy:
+    # Manual dispatches are production deploys too; only main may change
+    # the hosted Worker or request the OIDC route flip.
+    if: github.ref == 'refs/heads/main'
     name: deploy pm-console-edge
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -78,15 +85,19 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+          # Printable ASCII excluding space only: a non-empty check
+          # counted NBSP/BOM/ZWSP-only or -padded secrets as ready,
+          # bypassing this graceful skip and failing obscurely in
+          # wrangler/curl downstream (#24088).
+          if [[ $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]] && [[ $CLOUDFLARE_ACCOUNT_ID =~ ^[!-~]+$ ]]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "Skipped the upload: set the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets to deploy pm-console-edge from the repo." >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
       - name: Install the console's type-check tools
@@ -183,7 +194,7 @@ jobs:
           node release.mjs --sha "$GITHUB_SHA" --scratch
           echo "Stood pm-console-edge-scratch up from nothing, deployed ${GITHUB_SHA::12} to it, heard it answer, and removed it." >> "$GITHUB_STEP_SUMMARY"
       - name: Deploy
-        if: steps.secrets.outputs.ready == 'true'
+        if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == '' && inputs.scratch != 'true'
         working-directory: pm-stack/console/edge
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -204,10 +215,14 @@ jobs:
             # as a version, puts it at 100%, and puts the previous
             # version back if this one does not answer.
             node release.mjs --sha "$GITHUB_SHA"
-            echo "Deployed pm-console-edge from ${GITHUB_SHA}." >> "$GITHUB_STEP_SUMMARY"
+            # Version uploads do not apply Cron Triggers. Without this,
+            # the scheduled health probes never run on an existing Worker.
+            # No routes are declared here: expose.py still owns the hostname.
+            npx wrangler triggers deploy
+            echo "Deployed pm-console-edge and its triggers from ${GITHUB_SHA}." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Check the deployed Worker answers
-        if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == ''
+        if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == '' && inputs.scratch != 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -218,14 +233,36 @@ jobs:
             "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/subdomain" \
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["subdomain"])')"
           url="https://pm-console-edge.${sub}.workers.dev/console/health"
-          want="${GITHUB_SHA::12}"
+          want="$GITHUB_SHA"
           for _ in $(seq 1 20); do
-            got="$(curl -fsS --max-time 10 "$url" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("version") if d.get("ok") and d.get("edge") else "")' 2>/dev/null || true)"
+            got="$(curl -fsS --max-time 10 "$url" | python3 pm-stack/console/scripts/check-deployed.py "$want" 2>/dev/null || true)"
             if [ "$got" = "$want" ]; then
-              echo "pm-console-edge answers as ${want}." >> "$GITHUB_STEP_SUMMARY"
+              echo "pm-console-edge answers as ${want} with a truthful deployed age." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sleep 6
           done
-          echo "the deployed Worker did not answer its health check as ${want} (last answer: ${got:-none})" >&2
+          echo "the deployed Worker did not answer its health check as ${want} with a truthful age (last answer: ${got:-none})" >&2
           exit 1
+      - name: Flip M1 routes after the exact-SHA health gate
+        if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == '' && inputs.scratch != 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          # This route exists only on workers.dev and verifies GitHub's
+          # signed identity, the exact workflow/ref and the deployed SHA.
+          sub="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/subdomain" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["subdomain"])')"
+          url="https://pm-console-edge.${sub}.workers.dev/internal/deploy-route-flip"
+          token_json="$(curl -fsS -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=pm-route-flip")"
+          token="$(printf '%s' "$token_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
+          echo "::add-mask::${token}"
+          response="$(curl -fsS --max-time 15 -X POST "$url" \
+            -H "Authorization: Bearer ${token}" \
+            -H 'Content-Type: application/json' \
+            --data "{\"sha\":\"${GITHUB_SHA}\"}")"
+          printf '%s' "$response" | python3 -c 'import json,os,sys; body=json.load(sys.stdin); assert body.get("ok") is True and body.get("sha") == os.environ["GITHUB_SHA"], "route flip did not confirm the deployed SHA"'
+          echo "Flipped the complete M1 front-door route set to hosted after the ${GITHUB_SHA} health gate." >> "$GITHUB_STEP_SUMMARY"

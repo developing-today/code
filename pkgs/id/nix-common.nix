@@ -38,7 +38,12 @@ let
   # fleet-build container); it is used in shells only — the web
   # package builds keep their own pkgs.bun (see pkgs/id/flake.nix).
   # Bump version + hashes together, deliberately, never by a lock
-  # update alone.
+  # update alone. Shells only, strictly: the pristine binary cannot
+  # execute in the nix build sandbox (no /lib64/ld-linux there), so
+  # putting it in the shared nativeBuildInputs broke every check
+  # that runs bun (~35 exit-127 failures in nix flake check,
+  # #13751). The shared set carries the patchelf'd pkgs.bun;
+  # shellNativeBuildInputs swaps it for bunPinned.
   bunPinned =
     let
       zips = {
@@ -62,7 +67,7 @@ let
       version = "1.4.5";
       src = pkgs.fetchzip {
         url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/${zip.file}";
-        hash = zip.hash;
+        inherit (zip) hash;
       };
       installPhase = ''
         runHook preInstall
@@ -125,6 +130,8 @@ let
       cmake # libsql-ffi builds its bundled SQLite via cmake
       zig # builds the roc-world wasm host (buildWasmHost)
       rocCompiler # compiles roc worlds in the tests (world_compile)
+      binaryen # wasm-opt: every apps/*/web/build.sh optimizes its .wasm with it (#18150)
+      wasm-tools # every apps/*/web/build.sh strips/validates its .wasm with it (#18150)
 
       # Cargo plugins
       cargo-watch
@@ -155,7 +162,11 @@ let
       hyperfine
 
       # Web development tools
-      bunPinned # JavaScript bundler and runtime (required for web builds); pinned 1.4.5, see the let binding (#13337)
+      # bun, not bunPinned: sandbox derivations need the patchelf'd
+      # nixpkgs build — the pristine binary cannot execute without
+      # the system loader, which the sandbox lacks (#13751). Shells
+      # get bunPinned via shellNativeBuildInputs (#13337).
+      bun # JavaScript bundler and runtime (required for web builds)
       typescript # TypeScript for type checking # nodepackages remoed 2026-04-03
       wrangler # Cloudflare Worker CLI (worker-poc dev, #2271)
 
@@ -167,12 +178,23 @@ let
       # Manual linters (not in treefmt, run manually)
       deadnix
     ]);
+
+  # Dev-shell inputs: the shared set with the pristine bun (#13337)
+  # swapped in for the nixpkgs bun. Shells run on fleet hosts, where
+  # the system loader exists and the repacked bun segfaults vitest;
+  # sandbox derivations must never see bunPinned (#13751).
+  shellNativeBuildInputs = map (p: if p == pkgs.bun then bunPinned else p) nativeBuildInputs ++ [
+    # Playwright's TypeScript config loader uses Node ESM hooks; Bun installs
+    # the package but does not load that config path yet.
+    pkgs.nodejs
+  ];
 in
 {
   inherit
     rustToolchain
     fmtBins
     nativeBuildInputs
+    shellNativeBuildInputs
     rocCompiler
     buildWasmHost
     ;
@@ -200,8 +222,8 @@ in
   # (just recipes and nix fmt use explicit --config-file/--tree-root instead)
   TREEFMT_TREE_ROOT_CMD = "pwd";
 
-  # Packages for shell.nix / nix develop (nativeBuildInputs = all tools)
-  packages = nativeBuildInputs;
+  # Packages for shell.nix / nix develop (shell inputs = all tools)
+  packages = shellNativeBuildInputs;
 
   # OpenSSL environment variables
   opensslEnv = {
@@ -247,6 +269,8 @@ in
     # Playwright E2E testing: use Nix-provided browsers
     export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
     export PLAYWRIGHT_BROWSERS_PATH="${pkgs.playwright-driver.browsers}"
+    export FONTCONFIG_FILE="${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}"
+    export FONTCONFIG_PATH="${pkgs.fontconfig}/etc/fonts"
 
     # nix develop reconstructs PATH, losing HM session paths.
     # Restore them: devshell → HM → system

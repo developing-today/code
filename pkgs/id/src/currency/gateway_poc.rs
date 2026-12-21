@@ -316,16 +316,16 @@ fn u128_hex(value: u128) -> String {
 /// items 1 and 5). Shared with the production gateway service
 /// ([`super::gateway_service`]) so the two compositions read the
 /// registry identically.
-pub(crate) struct RegistryView<'a> {
-    registry: &'a Registry<InMemoryStore>,
+pub(crate) struct RegistryView<'a, S: Store = InMemoryStore> {
+    registry: &'a Registry<S>,
     currency_ids: &'a BTreeMap<[u8; 32], String>,
     minters: &'a BTreeMap<String, HashSet<String>>,
     issued: &'a BTreeMap<String, u128>,
 }
 
-impl<'a> RegistryView<'a> {
+impl<'a, S: Store> RegistryView<'a, S> {
     pub(crate) fn new(
-        registry: &'a Registry<InMemoryStore>,
+        registry: &'a Registry<S>,
         currency_ids: &'a BTreeMap<[u8; 32], String>,
         minters: &'a BTreeMap<String, HashSet<String>>,
         issued: &'a BTreeMap<String, u128>,
@@ -339,7 +339,7 @@ impl<'a> RegistryView<'a> {
     }
 }
 
-impl CurrencyRegistry for RegistryView<'_> {
+impl<S: Store> CurrencyRegistry for RegistryView<'_, S> {
     fn currency(&self, key: &[u8; 32]) -> Option<GatewayCurrency> {
         let currency_id = self.currency_ids.get(key)?;
         let record = self.registry.resolve(currency_id)?;
@@ -917,6 +917,7 @@ pub(crate) fn mint_currency_id(issuer: &str, op: &RegisterCurrency) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::currency::gateway::{
@@ -1163,6 +1164,7 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: 0,
             memo: None,
+            agreement: None,
         };
         let event =
             sign_transfer(&fx.alice.account_key, 0, None, &token, vec![]).expect("transfer signs");
@@ -1200,6 +1202,7 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: 1,
             memo: None,
+            agreement: None,
         };
         let event = sign_transfer(&fx.alice.account_key, 1, Some(event.id), &token, vec![])
             .expect("overdraft signs");
@@ -1325,6 +1328,7 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: 0,
             memo: None,
+            agreement: None,
         };
         let event =
             sign_transfer(&fx.alice.account_key, 0, None, &token, vec![]).expect("transfer signs");
@@ -1350,6 +1354,7 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: 1,
             memo: None,
+            agreement: None,
         };
         let event = sign_transfer(&fx.alice.account_key, 1, Some(event.id), &token, vec![])
             .expect("overdraft signs");
@@ -1392,6 +1397,7 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: u64::from(seq),
             memo: None,
+            agreement: None,
         };
         let event = sign_transfer(&fx.alice.account_key, seq, None, &token, vec![])
             .expect("transfer signs");
@@ -1482,6 +1488,71 @@ mod tests {
         assert!(supply.matches());
         assert_eq!(recon.transfers_checked, 2);
         assert_eq!(recon.unstamped_transfers, 0);
+    }
+
+    /// Oracle: an off-chart sink receives exactly one unit. The discrepancy
+    /// stays one after returning 2^127 units to the issuer, even though both
+    /// accounts now have lifetime counters beyond the signed report range.
+    #[test]
+    fn reconcile_preserves_unit_drift_for_full_width_posted_counters() {
+        let mut fx = fixture_with(InMemoryLedger::default());
+        let (_, currency, definition) = registered(&mut fx);
+        let key = *currency.compact_hash().as_bytes();
+        issue_to_alice(&mut fx, &currency, &definition, 2, 1, 1);
+        let issuer = derived_id(&fx, &fx.issuer.account, AccountKind::Issuer);
+        let holder = derived_id(&fx, &fx.alice.account, AccountKind::Holder);
+        let sink = 987_654_321;
+        assert_eq!(
+            fx.svc.backend.create_accounts(&[LedgerAccount {
+                id: sink,
+                ledger: id_currency_registry::CURRENCY_RANGE_START,
+                code: 9,
+                flags: LedgerFlags::default(),
+            }]),
+            vec![Ok(())]
+        );
+        let large = 1_u128 << 127;
+        inject_transfer(&mut fx, 0x13542_0001, issuer, holder, large, 0);
+        inject_transfer(&mut fx, 0x13542_0002, holder, sink, 1, 0);
+        let currency_id = fx
+            .svc
+            .registry_record(&key)
+            .expect("registered")
+            .currency_id;
+        let ledger_id = id_currency_registry::CURRENCY_RANGE_START;
+        let report = fx.svc.reconcile(0);
+        assert!(report.currencies[0].supply.is_none());
+        assert_eq!(
+            report.findings,
+            vec![ReconFinding::SupplyOutsideReportRange {
+                currency_id: currency_id.clone(),
+                ledger_id,
+                issued: (large + 1).to_string(),
+                accounted: large.to_string(),
+                difference: "1".to_owned(),
+            }],
+        );
+        let serialized = serde_json::to_string(&report).expect("serialize wide totals");
+        let restored: crate::currency::reconcile::ReconReport =
+            serde_json::from_str(&serialized).expect("restore wide totals");
+        assert_eq!(report, restored);
+        assert!(!restored.is_clean());
+
+        inject_transfer(&mut fx, 0x13542_0003, holder, issuer, large, 0);
+        let report = fx.svc.reconcile(0);
+        assert_eq!(
+            report.findings,
+            vec![ReconFinding::SupplyMismatch {
+                currency_id,
+                ledger_id,
+                issued: 1,
+                accounted: 0,
+            }],
+        );
+        assert_eq!(
+            report.currencies[0].supply.as_ref().unwrap().difference(),
+            1
+        );
     }
 
     /// F4 acceptance (#2320): a transfer whose `user_data_128`

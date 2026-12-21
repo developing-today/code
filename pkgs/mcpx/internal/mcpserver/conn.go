@@ -720,12 +720,9 @@ func (q Question) paramsFor(p Peer) (json.RawMessage, error) {
 			}
 		}
 	}
-	if q.Method == "sampling/createMessage" && !p.CanSampleContext() {
-		// includeContext asks the client to fold its conversation
-		// context into the completion; only a client that declared
-		// sampling.context may be asked for it. Dropping the field
-		// leaves a plain question the client did declare it can
-		// answer.
+	if q.Method == "sampling/createMessage" && AtLeast(p.Version, "2025-11-25") && !p.CanSampleContext() {
+		// From 2025-11-25, includeContext requires the sampling.context
+		// sub-capability. Earlier schemas define the field without that gate.
 		delete(m, "includeContext")
 	}
 	return json.Marshal(m)

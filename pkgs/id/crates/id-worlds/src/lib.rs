@@ -9,11 +9,56 @@
 //! - The runtime: [`world`] (core, actor, replica, replication,
 //!   handle), [`world_session`], [`world_hub`], [`world_net`],
 //!   [`world_store`], [`world_records`], [`world_compile`],
-//!   [`world_native`], [`world_fixture`], [`world_cache`] and, under
-//!   the `sandbox` feature, [`sandbox`] — the wasmtime guest runner
-//!   whose fuel budgets are the split's determinism canary.
+//!   [`world_functions`], [`world_intent`], [`world_native`], [`world_fixture`],
+//!   [`world_cache`] and, under the `sandbox-exec` feature, [`sandbox`] —
+//!   the wasmtime guest runner whose fuel budgets are the split's
+//!   determinism canary — `world_function_host`, the per-function
+//!   instances behind [`world_functions`], and `world_function_tick`,
+//!   the per-tick mapping over them.
+//! - [`host`]: host mode's supervisor state for #10693 (packet P1) — the
+//!   lifecycle host file, transitions, rebuild, per-state census, and
+//!   the replaying supervisor over one data root; [`host_opener`] puts
+//!   its admission rule around a hub's storage opener.
+//! - [`creator_announcements`]: scheduled creator announcements — the
+//!   durable local schedule and its evaluator, which fires late after
+//!   downtime and records the lateness (#13743).
+//! - [`creator_dashboard`]: the author's dashboard projection —
+//!   per-world publication state, join/run aggregate counts and
+//!   moderation queue counts, rebuilt from journals, records and the
+//!   review queue, counts only (#16615).
+//! - [`creator_endpoint`]: public-endpoint serving of the author's
+//!   dashboard — v1 author authentication and role checks, per-world
+//!   author opt-out, the node's own rows and no endpoint-only
+//!   metrics (#16616).
+//! - [`creator_growth`]: growth and retention views — day-bucketed
+//!   join series and returning-key counts with minimum-bucket
+//!   suppression, rebuilt from journals, counts only (#16618).
+//! - [`creator_index`]: the author-scoped local index over the author's
+//!   own worlds and programs, rebuilt from journals and records, with
+//!   build time and staleness (#13741).
+//! - [`creator_org_views`]: read-only organization views (text and JSON)
+//!   over the creator index, publish states and announcement schedule
+//!   (#13745).
+//! - [`creator_placement`]: featured-placement signals as deterministic
+//!   functions over public registry facts, plus the recompute tool
+//!   anyone can run to verify a served listing's signals (#16617).
 //! - [`program_bundle`]: the signed single-file program bundle (#8280,
 //!   design D1-D3): export, verify and fork, fully offline.
+//! - [`program_update`]: update discovery and the update envelope
+//!   decision for installed program bundles (#8546, design v2 §§4–5).
+//! - [`release_manifest`]: the release manifest — the journal-format
+//!   support window this build reads and writes, derived from the
+//!   journal constants so it cannot drift from the binary (#18850).
+//! - [`program_publish_state`]: draft / published journal facts per
+//!   program version (#13742), keyed to the #6278 bundle record.
+//! - [`safety_appeal`]: appeals against logged moderation actions,
+//!   linked by action hash and decided through the review queue (#14467).
+//! - [`safety_report`]: public-world safety reports — the signed
+//!   report fact and its operator-scoped intake (#14464).
+//! - [`safety_review_queue`]: the moderator review queue over report
+//!   facts, with signed closures (#14465).
+//! - [`safety_transparency`]: the read-only, replayable transparency
+//!   log view over the moderation record (#14466).
 //! - [`shell_contract`]: the F13.1 shell contract the native shell
 //!   speaks.
 //! - [`groups::worlds`]: seam 6 of the design — the groups→worlds
@@ -23,16 +68,18 @@
 //!   folds through the bridge above (step 4 parked it in the facade
 //!   to move together with the bridge; it cannot live in `id-groups`,
 //!   which is below this crate and must not name world types).
+//! - [`capacity_honesty`]: the operator's capacity report — distance
+//!   to cap, measured trend and time-to-cap for members, storage and
+//!   fan-out, with unmeasured or stale dimensions reported as
+//!   unavailable (#23054).
+//! - [`capture_bridge`]: the flat-file high-frequency capture bridge —
+//!   a MAC-chained local ring whose frames seal into compressed
+//!   `id.blob/v1` segments, each committed by one signed journal entry
+//!   and replayed with exact equivalence (#21503).
 //! - The directory cluster — [`directory`], [`directory_auth`],
-//!   [`directory_view`], [`directory_mail`] — the world runtime's own
-//!   state: `WorldCore` holds the directory, the world actor executes
-//!   directory actions against it, and `world_store` persists it
-//!   beside the journal, so the cluster moves as the consumer side
-//!   (the seam-6 pattern). Seam 10's remaining half is unchanged:
-//!   step 6's `id-directory` extraction must still invert or re-home
-//!   `WorldCore`'s hold on the directory, exactly as it would have
-//!   had to from the facade. The facade re-exports these modules at
-//!   their historical `id::` paths until then.
+//!   [`directory_view`], [`directory_mail`] — is owned by `id-directory`.
+//!   This crate re-exports those modules for compatibility; `WorldCore`
+//!   persists directory state as part of the world runtime.
 //!
 //! The facade re-exports each module at its historical `id::` path,
 //! so no call site outside the moved modules changed. The module
@@ -45,32 +92,78 @@
 pub use id_core::port;
 
 pub mod account_charge;
+pub mod attachment_dispatch;
 pub mod blob_gate;
+pub mod capacity_honesty;
+pub mod capture_bridge;
 pub mod chat_anchor_render;
+pub mod creator_announcements;
+pub mod creator_dashboard;
+pub mod creator_endpoint;
+pub mod creator_growth;
+pub mod creator_index;
+pub mod creator_org_views;
+pub mod creator_placement;
 pub mod groups;
 pub mod guest_burn;
+pub mod host;
+#[cfg(unix)]
+pub mod host_control;
+pub mod host_drill;
+pub mod host_drill_schedule;
+pub mod host_opener;
+pub mod host_snapshots;
+pub mod input_framing;
+pub mod kitty_fastpath;
+pub mod kitty_graphics;
+pub mod kitty_still;
+pub mod multi_transport;
+#[cfg(unix)]
+pub mod node_control;
 pub mod program_bundle;
 pub mod program_gallery;
 pub mod program_gallery_admission;
 pub mod program_gallery_operator;
+pub mod program_publish_state;
 pub mod program_registry;
 pub mod program_registry_net;
-#[cfg(feature = "sandbox")]
+pub mod program_registry_pkarr;
+pub mod program_update;
+pub mod release_manifest;
+pub mod release_preflight;
+pub mod runtime_memo;
+pub mod safety_appeal;
+pub mod safety_report;
+pub mod safety_review_queue;
+pub mod safety_transparency;
+#[cfg(feature = "sandbox-exec")]
 pub mod sandbox;
 mod session_host;
 pub mod shell_contract;
+pub mod shell_listing;
 pub mod world;
+pub mod world_blob_authorization;
 pub mod world_cache;
+pub mod world_caller_context;
 pub mod world_compile;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub mod world_dev;
 pub mod world_doctor;
+pub mod world_export;
 pub mod world_fixture;
+#[cfg(feature = "sandbox-exec")]
+pub mod world_function_host;
+#[cfg(feature = "sandbox-exec")]
+pub mod world_function_tick;
+pub mod world_functions;
 pub mod world_hub;
+pub mod world_intent;
 pub mod world_line;
+pub mod world_memo;
 pub mod world_native;
 pub mod world_net;
 pub mod world_owner_report;
+pub mod world_profile;
 pub mod world_records;
 pub mod world_replication_net;
 pub mod world_session;
@@ -78,6 +171,8 @@ pub mod world_session;
 pub mod world_ssh;
 pub mod world_storage;
 pub mod world_store;
+pub mod world_telnet;
+pub mod world_template;
 pub mod world_terminal;
 
 pub use id_caps::world_caps;

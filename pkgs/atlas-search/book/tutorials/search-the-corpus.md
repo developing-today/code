@@ -26,10 +26,7 @@ Standalone is the default and is complete: the query is embedded in-process and 
    {
      "query_id": "&lt;uuidv7 minted for this search&gt;",
      "notes": [],
-     "results": [
-       { "chunk_id": 900001, "score": 0.181818,
-         "text": "toy note: a model sailboat stays upright because its ballast sits low…" }
-     ]
+     "results": [{ "chunk_id": 900001, "score": 0.181818, "text": "toy note: a model sailboat stays upright because its ballast sits low…" }]
    }
    ```
 
@@ -95,7 +92,8 @@ The hosted Worker exposes exactly one MCP tool, `search`, over stateless Streama
 
    ```json
    {
-     "jsonrpc": "2.0", "id": 2,
+     "jsonrpc": "2.0",
+     "id": 2,
      "result": {
        "content": [{ "type": "text", "text": "{ …the same envelope, as JSON text… }" }],
        "structuredContent": {
@@ -103,8 +101,7 @@ The hosted Worker exposes exactly one MCP tool, `search`, over stateless Streama
          "key": "&lt;64-hex-char cache key&gt;",
          "query": "how does a toy sailboat stay upright",
          "result": { "…": "the service's search result, passed through" },
-         "meta": { "hit_count": 1, "dims": 768,
-                   "model": "Snowflake/snowflake-arctic-embed-m-v2.0" }
+         "meta": { "hit_count": 1, "dims": 768, "model": "Snowflake/snowflake-arctic-embed-m-v2.0" }
        },
        "isError": false
      }
@@ -113,7 +110,7 @@ The hosted Worker exposes exactly one MCP tool, `search`, over stateless Streama
 
    Run it again and `cache` flips to `hit`: an MCP search and a REST search for the same normalized query and `k` share one cache entry, because both go through the single `executeSearch` path. On failure the HTTP status stays 200 and the failure is carried by `isError: true` with the error payload as the text content — check `isError`, not the HTTP status.
 
-4. Note what you could not ask for. There is no per-client identity on this endpoint and no argument for a ceiling or a context: every MCP caller shares the one hosted identity, pinned in the Worker to the `hosted-per-user` disclosure context and the `personal` ceiling, and the Worker verifies the service's reported effective ceiling matches before anything is cached. The toy hit above is returned only because it is visible at `personal`; a hit classified above that ceiling would simply not be in the results. Full surface: [The Atlas MCP server](../reference/mcp.md).
+4. Note what you could not ask for. An optional `AGENT_TOKENS` map can authenticate distinct MCP callers for audit, but there is still no argument for a per-agent ceiling, context or corpus scope: the Worker sends the shared `hosted-per-user` context and `personal` ceiling and verifies the service's reported effective ceiling before anything is cached. The toy hit above is returned only because it is visible at `personal`; a hit classified above that ceiling would simply not be in the results. Full surface: [The Atlas MCP server](../reference/mcp.md).
 
 ## How the three relate
 

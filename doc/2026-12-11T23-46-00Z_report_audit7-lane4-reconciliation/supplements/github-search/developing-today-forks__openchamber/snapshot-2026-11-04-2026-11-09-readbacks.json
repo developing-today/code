@@ -1,0 +1,21 @@
+{
+  "end": "2026-11-09",
+  "passes": [
+    {
+      "duplicates": 0,
+      "pass": 1,
+      "reported_total": 230,
+      "unique_rows": 230
+    },
+    {
+      "duplicates": 0,
+      "pass": 2,
+      "reported_total": 230,
+      "unique_rows": 230
+    }
+  ],
+  "repo": "developing-today-forks/openchamber",
+  "stable": true,
+  "start": "2026-11-04",
+  "union_unique_rows": 230
+}

@@ -27,6 +27,21 @@
     "issue.rank",
     "task.move",
     "message.send",
+    // The composer's broaden and offer are the owner's words too
+    // (#14375): done late they still do what was meant.
+    "message.broaden",
+    "message.offer",
+    // A revocation done late is still the right act (#14374).
+    "agent.revoke",
+    // Taking back unused enroll tokens, the same (#14376). The
+    // provisioning mints are NOT here: their answer is a secret shown
+    // once, so they are "now" — done with a connection or not at all,
+    // never kept on this device to be done late.
+    "agent.revoke-enroll",
+    // Removing a wake hook, the same (#14544). Setting one is NOT
+    // here: its arguments carry the hook's token, so it is "now",
+    // never kept on this device to be done late.
+    "agent.wake-hook-remove",
     "intake.send",
   ]);
   /** Actions on something that may have changed by the time they are
@@ -36,6 +51,9 @@
   const TIMELY = new Set(["pr.merge", "deploy.start", "task.cancel", "task.unblock", "unit.act"]);
   /** How long a timely action stays fresh: a tunnel, a lift, a bad patch. */
   const TIMELY_MS = 10 * 60_000;
+  /** Said of a timely action kept back for being too old, by this device
+   * or by the platform. */
+  const STALE_NOTE = "Not sent: it was a while ago, and this may have changed.";
   /** Finished entries are shown for a day, and no more than this many. */
   const DONE_FOR_MS = 24 * 60 * 60_000;
   const DONE_KEPT = 30;
@@ -83,6 +101,17 @@
         return of("pr", a.pr);
       case "unit.act":
         return of("unit", a.unit);
+      case "agent.revoke": {
+        const surface = typeof a.surface === "string" ? a.surface : "";
+        const name = typeof a.name === "string" ? a.name : "";
+        return surface === "" || name === "" ? null : `agent:${surface}:${name}`;
+      }
+      case "message.broaden":
+        return of("batch", a.batch);
+      case "agent.revoke-enroll":
+        return of("enroll", a.agent);
+      case "agent.wake-hook-remove":
+        return of("wake-hook", a.address);
       default:
         return null;
     }
@@ -90,6 +119,9 @@
   /** Said of an entry that was not sent because an earlier one about
    * the same thing has not been taken yet. */
   const BEHIND_NOTE = "It goes after an earlier one about the same thing, which has not been taken yet.";
+
+  /** How soon, as said of a kept prompt (ask-options.js URGENCIES). */
+  const WHEN = { today: "today", week: "this week", later: "whenever" };
 
   const short = (text, n = 60) => {
     const t = String(text ?? "")
@@ -99,12 +131,24 @@
   };
 
   /** One line saying what an action is, for the list of what is kept. */
+  /** A setting the owner may change, as it is called on the Machines screen. */
+  function settingName(name) {
+    return name === "promptLabel" ? "the prompt label" : name === "needsRepos" ? "the repositories looked in" : "a setting";
+  }
+
   function sayOf(kind, args = {}) {
     const a = args ?? {};
     const quoted = (text) => (short(text) ? `: “${short(text)}”` : "");
     switch (kind) {
-      case "ask.send":
-        return `Prompt${quoted(a.text)}`;
+      case "ask.send": {
+        // A question and a standing instruction are said as what they are,
+        // and his choices where they are not the top of the queue.
+        const what = a.intent === "question" ? "Question" : a.intent === "directive" ? "Standing instruction" : "Prompt";
+        const how = [WHEN[a.urgency], a.importance ? `${a.importance} importance` : "", a.due ? `by ${a.due}` : ""]
+          .filter(Boolean)
+          .join(", ");
+        return `${what}${how ? ` (${how})` : ""}${quoted(a.text)}`;
+      }
       case "ask.reply":
         return `Reply on #${a.issue}${quoted(a.text)}`;
       case "ask.close":
@@ -139,10 +183,30 @@
         return "Accept the recommended answers";
       case "message.send":
         return `Message to ${Array.isArray(a.to) ? a.to.join(", ") : a.to}${quoted(a.text)}`;
+      case "message.broaden":
+        return `Broaden the send on batch ${a.batch ?? "?"}`;
+      case "message.offer":
+        return `Offer to ${Array.isArray(a.to) ? a.to.join(", ") : a.to} (${a.slots ?? "?"} slots)${quoted(a.text)}`;
+      case "agent.revoke":
+        return `Revoke ${a.name ?? "an agent"}'s ${a.surface === "notes" ? "notes tokens" : "bridge credentials"}`;
+      case "agent.revoke-enroll":
+        return `Take back ${a.agent ?? "an agent"}'s unused enroll tokens`;
+      case "agent.wake-hook-set":
+        return `Set the wake hook for ${a.address ?? "an address"}`;
+      case "agent.wake-hook-remove":
+        return `Remove the wake hook for ${a.address ?? "an address"}`;
+      case "agent.mint-enroll":
+        return `Mint an enroll token for ${a.agent ?? "a new agent"}`;
+      case "agent.mint-credential":
+        return `Mint a credential for ${a.agent ?? "an agent"}`;
       case "unit.act":
         return `${a.action} ${a.unit}`;
       // The platform's own second half of something it filed itself:
       // never kept here, and shown where what waits for a machine is.
+      case "settings.set":
+        return `Change ${settingName(a.name)}`;
+      case "settings.clear":
+        return a.name ? `Put ${settingName(a.name)} back to main's` : "Put the changed settings back to main's";
       case "prompt.enqueue":
         return `File the queue task for prompt #${a.issue}`;
       case "triage.enqueue":
@@ -159,6 +223,15 @@
     return { id, kind, args: args ?? {}, said: said || sayOf(kind, args), at: now, state: "waiting", note: "", tries: 0 };
   }
 
+  /** What is said of something the platform is holding, by who it
+   * waits for: either side, whichever can first; a machine only; or a
+   * machine that may already have it. */
+  const HELD_NOTES = {
+    either: "Kept: Cloudflare does it as soon as it can again, or the laptop if it is back first.",
+    machine: "Kept for the laptop, which will do it when it is back.",
+    asked: "Kept: the laptop did not answer. It may have got this, and says what became of it when it is back.",
+  };
+
   /** What became of one try at sending. `answer` is what came back:
    * `{ network: true }` when nothing did, else the status, whether the
    * body was JSON, and the body. Returns the entry's new state and what
@@ -173,7 +246,10 @@
     }
     if (status === 200 && body.ok === true) {
       if (body.held === true) {
-        return { state: "held", note: "Kept for the laptop, which will do it when it is back.", result: null };
+        // The platform says who it waits for; one that does not say is
+        // older than the saying, and holds things for the laptop only.
+        const waits = typeof body.waits === "string" && Object.hasOwn(HELD_NOTES, body.waits) ? body.waits : "machine";
+        return { state: "held", note: HELD_NOTES[waits], result: null };
       }
       // Taken, and answered "not recorded" without an error: an answer
       // to a question that was settled in the meantime. That is not
@@ -194,6 +270,11 @@
     const why = typeof body.error === "string" && body.error !== "" ? body.error : `http ${status}`;
     // Being done right now under this name: ask again shortly.
     if (status === 409 && body.running === true) return { state: "waiting", note: "Being done now." };
+    // Too old for the platform to do unasked (#13501): the platform's
+    // own clock, or this device's, says more than ten minutes have
+    // passed. It waits for the owner to look again, as one this device
+    // kept back itself does.
+    if (status === 409 && body.stale === true) return { state: "stale", note: STALE_NOTE };
     // Nothing could take it just now (no machine in reach, too much
     // waiting). Under its name it is safe to offer again, and it is:
     // said in this device's own words, because the platform's are
@@ -262,7 +343,7 @@
         if (!entry || entry.state !== "waiting") continue;
         if (!due(entry, now())) {
           // Too old to send unasked: kept, and said to be.
-          const stale = { ...entry, state: "stale", note: "Not sent: it was a while ago, and this may have changed." };
+          const stale = { ...entry, state: "stale", note: STALE_NOTE };
           await store.put(stale);
           changed.push(stale);
           continue;
@@ -367,14 +448,28 @@
    * does it once. */
   const SEND_WAIT_MS = 60_000;
 
+  /** What is sent of an entry. The platform is told when the owner did
+   * it and what this device's clock reads as it is sent, so it can hold
+   * a timely one to the same ten minutes this device does (#13501),
+   * and whether the owner looked again and said to send it anyway. */
+  function sendBody(entry, now) {
+    return {
+      kind: entry.kind,
+      args: entry.args,
+      id: entry.id,
+      ...(typeof entry.at === "number" && Number.isFinite(entry.at) ? { at: entry.at, sent: now } : {}),
+      ...(entry.sure === true ? { sure: true } : {}),
+    };
+  }
+
   /** One try at sending an entry to the platform. */
-  async function httpSend(entry, fetchImpl = root.fetch.bind(root)) {
+  async function httpSend(entry, fetchImpl = root.fetch.bind(root), now = () => Date.now()) {
     let res;
     try {
       res = await fetchImpl("/console/api/act", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-PM-Console": "1" },
-        body: JSON.stringify({ kind: entry.kind, args: entry.args, id: entry.id }),
+        body: JSON.stringify(sendBody(entry, now())),
         // A sign-in that has run out answers with a way to another
         // site. It is not followed: it is how this is told from no
         // connection at all.
@@ -405,18 +500,138 @@
     return { status: res.status, body };
   }
 
-  /** The entries, kept in the browser's own database so that the page
-   * and the service worker see the same ones. */
-  function idbStore(name = "pm-console") {
-    const open = () =>
-      new Promise((resolve, reject) => {
-        const req = root.indexedDB.open(name, 1);
-        req.onupgradeneeded = () => req.result.createObjectStore("outbox", { keyPath: "id" });
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
+  /** The browser's own database: the outbox, and the key that seals
+   * it. Version 2 adds the key's shelf; a database from before keeps
+   * its outbox as it is. */
+  function openDb(name) {
+    return new Promise((resolve, reject) => {
+      const req = root.indexedDB.open(name, 2);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains("outbox")) db.createObjectStore("outbox", { keyPath: "id" });
+        if (!db.objectStoreNames.contains("keys")) db.createObjectStore("keys", { keyPath: "name" });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  /** The key the entries are sealed with (#13501): made once, kept in
+   * the database itself as a key that cannot be read back out
+   * (non-extractable), so a copy of the database taken elsewhere is
+   * ciphertext to whoever took it. It does not hold against code
+   * running in the app itself, and is not said to. Null where this
+   * browser has no WebCrypto: the entries are then kept as they were,
+   * never lost for want of a key. */
+  async function deviceKey(name = "pm-console") {
+    const subtle = root.crypto?.subtle;
+    if (!subtle) return null;
+    const db = await openDb(name);
+    try {
+      const read = () =>
+        new Promise((resolve, reject) => {
+          const req = db.transaction("keys", "readonly").objectStore("keys").get("outbox");
+          req.onsuccess = () => resolve(req.result?.key ?? null);
+          req.onerror = () => reject(req.error);
+        });
+      const held = await read();
+      if (held) return held;
+      const made = await subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("keys", "readwrite");
+        tx.objectStore("keys").put({ name: "outbox", key: made });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
       });
+      // Another page may have made its own at the same moment: the
+      // one the database kept is the one used.
+      return (await read()) ?? made;
+    } finally {
+      db.close();
+    }
+  }
+
+  /** Bytes sealed under the key: a fresh nonce and the ciphertext.
+   * What the kept screen copies in the worker's cache are sealed with
+   * (#13501), as the entries are. */
+  async function sealBytes(bytes, key) {
+    const iv = root.crypto.getRandomValues(new Uint8Array(12));
+    const data = await root.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes);
+    return { iv, data };
+  }
+
+  /** Bytes opened with the key. What will not open (a key changed, a
+   * copy tampered with) is nothing: null, never misread. */
+  async function unsealBytes(sealed, key) {
+    if (!sealed || !key) return null;
+    try {
+      return await root.crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.iv }, key, sealed.data);
+    } catch {
+      return null;
+    }
+  }
+
+  /** An entry sealed under the key: its name stays out, so the store
+   * can still be keyed by it; everything else is ciphertext. */
+  async function seal(entry, key) {
+    const { iv, data } = await sealBytes(new TextEncoder().encode(JSON.stringify(entry)), key);
+    return { id: entry.id, sealed: 1, iv, data };
+  }
+
+  /** A record opened with the key. One kept before sealing stands as
+   * it is — an entry, read as it was written — and is sealed the next
+   * time it is written. One that will not open (a key changed, a copy
+   * tampered with) is nothing: dropped by the store, never misread. */
+  async function unseal(record, key) {
+    if (!record || typeof record !== "object") return null;
+    if (record.sealed !== 1) return typeof record.id === "string" && typeof record.kind === "string" ? record : null;
+    const plain = await unsealBytes(record, key);
+    if (!plain) return null;
+    try {
+      const entry = JSON.parse(new TextDecoder().decode(plain));
+      return entry && entry.id === record.id ? entry : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** A store of entries over a store of records: what is written is
+   * sealed under the key the getter gives, what is read is opened
+   * with it. With no key, entries pass as they are. */
+  function sealedStore(records, keyOf) {
+    let asked = null;
+    const key = () => (asked ??= Promise.resolve().then(keyOf).catch(() => null));
+    return {
+      all: async () => {
+        const k = await key();
+        const out = [];
+        for (const record of await records.all()) {
+          const entry = await unseal(record, k);
+          if (entry) out.push(entry);
+        }
+        return out;
+      },
+      put: async (entry) => {
+        const k = await key();
+        if (!k) return void (await records.put(entry));
+        try {
+          await records.put(await seal(entry, k));
+        } catch {
+          // Sealing failed, keeping must not: written as it was.
+          await records.put(entry);
+        }
+      },
+      remove: (id) => records.remove(id),
+    };
+  }
+
+  /** The entries, kept in the browser's own database so that the page
+   * and the service worker see the same ones — sealed at rest under
+   * the device key (#13501). */
+  function idbStore(name = "pm-console") {
     const run = async (mode, work) => {
-      const db = await open();
+      const db = await openDb(name);
       try {
         return await new Promise((resolve, reject) => {
           const tx = db.transaction("outbox", mode);
@@ -429,11 +644,13 @@
         db.close();
       }
     };
-    return {
+    const records = {
       all: async () => (await run("readonly", (s) => s.getAll())) ?? [],
-      put: (entry) => run("readwrite", (s) => s.put(entry)),
+      put: (record) => run("readwrite", (s) => s.put(record)),
       remove: (id) => run("readwrite", (s) => s.delete(id)),
     };
+    let key = null;
+    return sealedStore(records, () => (key ??= deviceKey(name).catch(() => null)));
   }
 
   /** A store that lives only as long as the page: for a browser that
@@ -449,7 +666,9 @@
   }
 
   root.PMOutbox = {
+    TIMELY: [...TIMELY],
     TIMELY_MS,
+    STALE_NOTE,
     SEND_WAIT_MS,
     rule,
     subject,
@@ -462,7 +681,14 @@
     flush,
     sendInOrder,
     settle,
+    sendBody,
     httpSend,
+    seal,
+    unseal,
+    sealBytes,
+    unsealBytes,
+    deviceKey,
+    sealedStore,
     idbStore,
     memoryStore,
   };

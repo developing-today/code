@@ -17,10 +17,14 @@ use crate::embed::QueryEmbedder;
 use crate::error::{Error, Result};
 use crate::filters::{Filters, Sensitivity};
 use crate::fusion::{FusedEntry, fts_match_expr, fuse_with_parameters};
-use crate::trace::{TraceContext, TraceSink, build_trace_record, new_query_id};
+use crate::query_embed::{QueryEmbedInput, QueryEmbedStore};
+use crate::trace::{
+    Provenance, TraceContext, TraceSink, build_trace_record, new_query_id, rfc3339_utc,
+};
 use crate::types::{
     BranchPools, BranchQuery, ChunkDetail, DEFAULT_MODEL, NeighborRow, VectorBackend, round6,
 };
+use crate::{classify::sha256_hex, shards::TierCeiling};
 
 /// The Python's `MESSAGE_TEXT_CAP`.
 pub const MESSAGE_TEXT_CAP: usize = 50_000;
@@ -175,6 +179,11 @@ pub struct TraceJob<'a> {
     pub sink: &'a dyn TraceSink,
     pub ctx: TraceContext,
     pub query_id: String,
+    /// The G2 query-embed store (#18608), when the front-end
+    /// attached one: the query vector the vector branch computed
+    /// is persisted through it before the trace record is built,
+    /// behind the same fail-closed discipline.
+    pub embed_store: Option<&'a QueryEmbedStore>,
 }
 
 /// [`run_search`] with query-trace capture (issue #9973, design
@@ -197,6 +206,33 @@ pub fn run_search_traced(
         &BackendBranchExecutor::new(backend),
         sink,
         ctx,
+    )
+}
+
+/// [`run_search_traced`] with the G2 query-embed store attached
+/// (#18608): the query vector is persisted as
+/// `atlas-query-embed/v1` (or withheld by the section 3.3
+/// retention gate) and the trace record carries the outcome in
+/// its `query_embed` key.
+#[allow(clippy::too_many_arguments)]
+pub fn run_search_traced_with_query_embeds(
+    backend: &dyn SearchBackend,
+    embedder: &dyn QueryEmbedder,
+    filters: &Filters,
+    opts: &SearchOptions,
+    sink: &dyn TraceSink,
+    ctx: TraceContext,
+    embed_store: &QueryEmbedStore,
+) -> Result<Json> {
+    run_search_with_executor_traced_impl(
+        backend,
+        embedder,
+        filters,
+        opts,
+        &BackendBranchExecutor::new(backend),
+        sink,
+        ctx,
+        Some(embed_store),
     )
 }
 
@@ -226,10 +262,53 @@ pub fn run_search_with_executor_traced(
     sink: &dyn TraceSink,
     ctx: TraceContext,
 ) -> Result<Json> {
+    run_search_with_executor_traced_impl(
+        backend, embedder, filters, opts, executor, sink, ctx, None,
+    )
+}
+
+/// [`run_search_with_executor_traced`] with the G2 query-embed
+/// store attached (#18608); see
+/// [`run_search_traced_with_query_embeds`].
+#[allow(clippy::too_many_arguments)]
+pub fn run_search_with_executor_traced_with_query_embeds(
+    backend: &dyn SearchBackend,
+    embedder: &dyn QueryEmbedder,
+    filters: &Filters,
+    opts: &SearchOptions,
+    executor: &dyn BranchPoolExecutor,
+    sink: &dyn TraceSink,
+    ctx: TraceContext,
+    embed_store: &QueryEmbedStore,
+) -> Result<Json> {
+    run_search_with_executor_traced_impl(
+        backend,
+        embedder,
+        filters,
+        opts,
+        executor,
+        sink,
+        ctx,
+        Some(embed_store),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_search_with_executor_traced_impl(
+    backend: &dyn SearchBackend,
+    embedder: &dyn QueryEmbedder,
+    filters: &Filters,
+    opts: &SearchOptions,
+    executor: &dyn BranchPoolExecutor,
+    sink: &dyn TraceSink,
+    ctx: TraceContext,
+    embed_store: Option<&QueryEmbedStore>,
+) -> Result<Json> {
     let job = TraceJob {
         sink,
         ctx,
         query_id: new_query_id(),
+        embed_store,
     };
     run_search_impl(backend, embedder, filters, opts, executor, Some(&job))
 }
@@ -307,8 +386,11 @@ fn run_search_impl(
     }
     let pools = executor.branch_pools(
         &BranchQuery {
+            query_text: Some(opts.query.clone()),
             match_expr,
-            query_vector: qvec,
+            // The traced path keeps its own handle on the vector
+            // for the G2 query-embed store (#18608).
+            query_vector: qvec.clone(),
             pool: opts.pool,
             shard_top_k: opts.parameters.shard_top_k,
             global_top_k: opts.parameters.global_top_k,
@@ -322,6 +404,8 @@ fn run_search_impl(
         opts.parameters.rrf_k,
         opts.parameters.fts_weight,
         opts.parameters.vector_weight,
+        opts.parameters.fts_multiplier,
+        opts.parameters.vector_multiplier,
     );
 
     // Jaccard rescore (#5733): a third signal over the fused
@@ -331,6 +415,7 @@ fn run_search_impl(
     // stored sets drop into rescore_fused unchanged when the ingest
     // side store lands. Off unless jaccard_depth is set.
     let mut jaccard_note: Option<String> = None;
+    let mut rescore_trace: Option<crate::trace::RescoreTrace> = None;
     if opts.parameters.jaccard_depth > 0 && !ranked.is_empty() {
         let depth = opts.parameters.jaccard_depth.min(ranked.len());
         let ids: Vec<i64> = ranked[..depth].iter().map(|e| e.chunk_id).collect();
@@ -340,11 +425,14 @@ fn run_search_impl(
             .values()
             .map(|d| (d.chunk_id, crate::shingles::ShingleSet::from_text(&d.text)))
             .collect();
-        let threshold = if opts.parameters.jaccard_threshold == 0.0 {
-            crate::shingles::DEFAULT_NEAR_EXACT_THRESHOLD
-        } else {
-            opts.parameters.jaccard_threshold
-        };
+        // The threshold is a query parameter like any other (#5774):
+        // its shipped default lives in query-parameters-v1.json, and
+        // the value used here is the value provenance records.
+        let threshold = opts.parameters.jaccard_threshold;
+        rescore_trace = Some(crate::trace::RescoreTrace {
+            fused: ranked.clone(),
+            depth,
+        });
         let report =
             crate::shingles::rescore_fused(&mut ranked, &query_set, &sets, depth, threshold);
         jaccard_note = Some(format!(
@@ -386,23 +474,19 @@ fn run_search_impl(
     let mut permitted: std::collections::HashSet<i64> = std::collections::HashSet::new();
     let mut withheld = 0usize;
     for e in &ranked {
-        match all_details.get(&e.chunk_id) {
-            Some(d) => {
-                let class = chunk_classification(d.eff_sensitivity.as_deref());
-                if opts
-                    .context
-                    .permits_with_grant(class, filters.max_sensitivity)
-                {
-                    permitted.insert(e.chunk_id);
-                } else {
-                    withheld += 1;
-                }
+        // No detail row: the candidate renders nowhere (the
+        // flat/grouped paths already skip it), and it is not a
+        // disclosure decision, so it is not counted as withheld.
+        if let Some(d) = all_details.get(&e.chunk_id) {
+            let class = chunk_classification(d.eff_sensitivity.as_deref());
+            if opts
+                .context
+                .permits_with_grant(class, filters.max_sensitivity)
+            {
+                permitted.insert(e.chunk_id);
+            } else {
+                withheld += 1;
             }
-            // No detail row: the candidate renders nowhere
-            // (the flat/grouped paths already skip it), and it
-            // is not a disclosure decision, so it is not
-            // counted as withheld.
-            None => {}
         }
     }
     if withheld > 0 {
@@ -543,6 +627,15 @@ fn run_search_impl(
             .expect("envelope is an object")
             .insert("vector".into(), Json::Object(v));
     }
+    // Query-as-data (#18607, design section 6.3): every response
+    // envelope carries the `versions` short form next to
+    // `query_id`, gathered once from the same provenance the
+    // trace record carries, so a caller can cite the versions
+    // that produced an answer without fetching the record.
+    let provenance = Provenance::gather(opts, &pools);
+    out.as_object_mut()
+        .expect("envelope is an object")
+        .insert("versions".into(), provenance.versions_short_form());
     if let (Some(job), Some((instant, started_ms))) = (trace, trace_started) {
         // Trace capture (issue #9973): resolve details for EVERY
         // pool entrant (not only the served top-k), build the
@@ -554,6 +647,26 @@ fn run_search_impl(
         let details = &all_details;
         let mut served: Vec<i64> = Vec::new();
         collect_served(out.get("results"), &mut served);
+        // Query-embed store (#18608, design section 3.1): the
+        // vector the vector branch computed is persisted once
+        // per distinct query — or withheld by the section 3.3
+        // retention gate — before the trace record carries its
+        // outcome. Behind the same fail-closed discipline as
+        // the trace: a store failure fails the search. FTS-only
+        // searches computed no vector; their embeds arrive via
+        // the section 3.2 async path, so the key stays null.
+        let query_embed = match (job.embed_store, &qvec) {
+            (Some(store), Some(vector)) => Some(store.record(&QueryEmbedInput {
+                query: &opts.query,
+                model: &opts.model,
+                vector,
+                first_query_id: &job.query_id,
+                ts: &rfc3339_utc(started_ms),
+                context: opts.context,
+                retain_query_text: job.ctx.retain_query_text,
+            })?),
+            _ => None,
+        };
         let record = build_trace_record(
             &job.query_id,
             &job.ctx,
@@ -564,9 +677,12 @@ fn run_search_impl(
             backend.name(),
             &pools,
             &ranked,
+            rescore_trace.as_ref(),
             &vec_dist,
             details,
             &served,
+            &provenance,
+            query_embed.as_ref(),
         );
         job.sink.write_trace(&record)?;
         out.as_object_mut()
@@ -587,10 +703,10 @@ fn collect_served(v: Option<&Json>, acc: &mut Vec<i64>) {
             }
         }
         Some(Json::Object(map)) => {
-            if let Some(id) = map.get("chunk_id").and_then(Json::as_i64) {
-                if !acc.contains(&id) {
-                    acc.push(id);
-                }
+            if let Some(id) = map.get("chunk_id").and_then(Json::as_i64)
+                && !acc.contains(&id)
+            {
+                acc.push(id);
             }
             for val in map.values() {
                 if val.is_array() {
@@ -657,7 +773,13 @@ fn hydrate_entry(
 /// `excluded_personal_life` content, ineligible in every
 /// context (design section 4).
 pub fn run_get_chunk(backend: &dyn SearchBackend, chunk_id: i64, neighbors: usize) -> Result<Json> {
-    run_get_chunk_with_context(backend, chunk_id, neighbors, DisclosureContext::LocalOwner)
+    run_get_chunk_with_context(
+        backend,
+        chunk_id,
+        neighbors,
+        DisclosureContext::LocalOwner,
+        Sensitivity::Sensitive,
+    )
 }
 
 /// `run_get_chunk` under an explicit disclosure context: the
@@ -665,11 +787,19 @@ pub fn run_get_chunk(backend: &dyn SearchBackend, chunk_id: i64, neighbors: usiz
 /// chunk reads exactly like a missing one — the lookup must not
 /// confirm that classified content exists), and neighbor
 /// expansion is filtered by each neighbor's own classification.
+///
+/// `grant` is the caller's sensitivity ceiling. `get-chunk` stays
+/// an explicit-id tool with no caller ceiling on the chunk gate
+/// (the context alone decides, as the Python did), but every
+/// derived payload — occurrence provenance and neighbor
+/// expansion — is bounded by grant ∩ context, so a narrower
+/// caller never learns higher-ceiling source locators.
 pub fn run_get_chunk_with_context(
     backend: &dyn SearchBackend,
     chunk_id: i64,
     neighbors: usize,
     context: DisclosureContext,
+    grant: Sensitivity,
 ) -> Result<Json> {
     let details = backend.chunk_details(&[chunk_id])?;
     let Some(d) = details.iter().find(|d| d.chunk_id == chunk_id) else {
@@ -678,6 +808,7 @@ pub fn run_get_chunk_with_context(
     if !context.permits(chunk_classification(d.eff_sensitivity.as_deref())) {
         return Err(Error::fatal(format!("chunk {chunk_id} not found")));
     }
+    let effective = context.effective_ceiling(grant);
     let mut msg = Map::new();
     msg.insert("id".into(), Json::String(d.message_id.clone()));
     msg.insert(
@@ -694,10 +825,28 @@ pub fn run_get_chunk_with_context(
     out.insert("message".into(), Json::Object(msg));
     out.insert("session".into(), session_obj(d));
     out.insert("session_id".into(), Json::String(d.session_id.clone()));
+    // #3125 rule 3 read side: every recorded place this chunk's
+    // content was found. The lookup key is the canonical hash
+    // (content identity, not the per-shard chunk id); the caller's
+    // ceiling gates which tiers may contribute, exactly as the
+    // vector fan-out enforces it. Backends with no registry
+    // (monolith, local publish) report none, and the field is
+    // then absent rather than empty — same shape rule as `notes`.
+    let occurrences = backend.occurrences(
+        &sha256_hex(d.text.as_bytes()),
+        TierCeiling::from_sensitivity(effective),
+        effective,
+    )?;
+    if !occurrences.is_empty() {
+        out.insert(
+            "occurrences".into(),
+            Json::Array(occurrences.iter().map(|o| o.to_json()).collect()),
+        );
+    }
     if neighbors > 0 {
         out.insert(
             "context".into(),
-            neighbor_map(backend, d, neighbors, context, context.ceiling())?,
+            neighbor_map(backend, d, neighbors, context, effective)?,
         );
     }
     let notes = backend.notes();
@@ -767,9 +916,12 @@ fn session_obj(d: &ChunkDetail) -> Json {
     );
     s.insert(
         "sensitivity".into(),
-        d.eff_sensitivity
-            .as_ref()
-            .map_or(Json::Null, |v| Json::String(v.clone())),
+        d.eff_sensitivity.as_ref().map_or(Json::Null, |v| {
+            Json::String(
+                Sensitivity::from_published_name(v)
+                    .map_or_else(|| v.clone(), |rung| rung.canonical_name().to_owned()),
+            )
+        }),
     );
     Json::Object(s)
 }
@@ -1217,6 +1369,8 @@ mod trace_tests {
                     dist: Some(0.25),
                 }],
                 candidate_models: Default::default(),
+                candidate_corpora: Default::default(),
+                corpus_watermark: None,
             })
         }
         fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
@@ -1344,6 +1498,93 @@ mod trace_tests {
     }
 
     #[test]
+    fn traced_search_with_query_embed_store_persists_the_query_vector() {
+        // Oracle (#18608, design section 3): a vector search
+        // with the store attached persists its query vector as
+        // atlas-query-embed/v1, the trace carries the outcome,
+        // a repeat reuses the embed_id without a second line,
+        // and the section 3.3 retention gate withholds the
+        // vector (stored: false) when the surface may not keep
+        // the query text.
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-search-embed-store-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = QueryEmbedStore::new(dir.clone());
+        let sink = VecSink::default();
+        let opts = SearchOptions {
+            mode: SearchMode::Vector,
+            context: DisclosureContext::LocalOwner,
+            ..SearchOptions::new("backup database")
+        };
+        let mut ctx = TraceContext::new("cli", "user", "test");
+        ctx.retain_query_text = true;
+        for _ in 0..2 {
+            run_search_traced_with_query_embeds(
+                &StubBackend,
+                &StubEmbedder,
+                &local_filters(),
+                &opts,
+                &sink,
+                ctx.clone(),
+                &store,
+            )
+            .unwrap();
+        }
+        let embed_lines: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("atlas-query-embeds-")
+            })
+            .flat_map(|e| {
+                std::fs::read_to_string(e.path())
+                    .unwrap()
+                    .lines()
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(embed_lines.len(), 1, "one line per distinct query");
+        let embed_rec: Json = serde_json::from_str(&embed_lines[0]).unwrap();
+        assert_eq!(embed_rec["schema"], "atlas-query-embed/v1");
+        assert_eq!(embed_rec["dims"], 2);
+        assert_eq!(embed_rec["classification"], "secret-bearing");
+        let records = sink.records.lock().unwrap();
+        assert_eq!(records.len(), 2);
+        for rec in records.iter() {
+            assert_eq!(rec["query_embed"]["stored"], true);
+            assert_eq!(
+                rec["query_embed"]["embed_id"], embed_rec["embed_id"],
+                "repeat queries reuse the embed_id"
+            );
+            assert_eq!(rec["query_embed"]["model"], rec["query_embedding_model"]);
+        }
+        drop(records);
+        // Retention gate: retain_query_text = false stores no
+        // vector and the trace says so.
+        let gated_ctx = TraceContext::new("service-api", "agent", "test");
+        run_search_traced_with_query_embeds(
+            &StubBackend,
+            &StubEmbedder,
+            &local_filters(),
+            &opts,
+            &sink,
+            gated_ctx,
+            &store,
+        )
+        .unwrap();
+        let records = sink.records.lock().unwrap();
+        let gated = records.last().unwrap();
+        assert_eq!(gated["query_embed"]["stored"], false);
+        assert_eq!(gated["query_embed"]["embed_id"], Json::Null);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn trace_sink_failure_fails_the_search() {
         // Design invariant 2 (fail-closed): no silently untraced
         // success — the search errors when the trace cannot be
@@ -1358,6 +1599,127 @@ mod trace_tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("trace sink unavailable"));
+    }
+
+    #[test]
+    fn traced_search_records_the_full_effective_parameter_vector() {
+        // #5774: a benchmark number is reproducible only if the
+        // trace carries every knob that produced it — the full
+        // versioned query-parameter vector under its surface
+        // names, plus the request-level controls.
+        let sink = VecSink::default();
+        let mut opts = fts_opts(2);
+        opts.expand = 1;
+        opts.parameters.shard_top_k = 7;
+        opts.parameters.global_top_k = 9;
+        opts.parameters.rrf_k = 42;
+        opts.parameters.fts_weight = 2.0;
+        opts.parameters.fts_multiplier = 3.0;
+        opts.parameters.vector_multiplier = 0.5;
+        opts.parameters.jaccard_depth = 2;
+        opts.parameters.jaccard_threshold = 0.5;
+        run_search_traced(
+            &StubBackend,
+            &StubEmbedder,
+            &local_filters(),
+            &opts,
+            &sink,
+            TraceContext::new("cli", "user", "test"),
+        )
+        .unwrap();
+        let records = sink.records.lock().unwrap();
+        assert_eq!(records.len(), 1);
+        let params = &records[0]["parameters"];
+        // Established fields are unchanged.
+        assert_eq!(params["pool"], json!(100));
+        assert_eq!(params["top_k"], json!(2));
+        assert_eq!(params["weights"]["fts"], json!(2.0));
+        // Request-level controls.
+        assert_eq!(params["mode"], json!("fts"));
+        assert_eq!(params["expand"], json!(1));
+        assert_eq!(params["group_by_session"], json!(false));
+        // The full versioned vector, under the same names the
+        // CLI flags and the raw query format use.
+        let qp = &params["query_parameters"];
+        assert_eq!(qp["parameters_version"], json!(1));
+        assert_eq!(qp["shard_top_k"], json!(7));
+        assert_eq!(qp["global_top_k"], json!(9));
+        assert_eq!(qp["rrf_k"], json!(42));
+        assert_eq!(qp["fts_weight"], json!(2.0));
+        assert_eq!(qp["vector_weight"], json!(1.0));
+        assert_eq!(qp["fts_multiplier"], json!(3.0));
+        assert_eq!(qp["vector_multiplier"], json!(0.5));
+        assert_eq!(params["multipliers"]["fts"], json!(3.0));
+        assert_eq!(params["multipliers"]["vector"], json!(0.5));
+        assert_eq!(qp["jaccard_depth"], json!(2));
+        assert_eq!(qp["jaccard_threshold"], json!(0.5));
+        assert_eq!(qp["variant"], json!("raw"));
+        assert_eq!(qp["raw_mode"], json!("off"));
+        assert_eq!(params["weights"]["rescore"], json!("jaccard"));
+    }
+
+    #[test]
+    fn traced_rescore_records_fusion_order_and_which_hits_were_rescored() {
+        // #5774: with the Jaccard rescore on, the trace keeps the
+        // fusion rank and score each entrant had before the rescore
+        // reordered the pool, and marks exactly the rescored ones.
+        let sink = VecSink::default();
+        let mut opts = fts_opts(2);
+        opts.parameters.jaccard_depth = 2;
+        run_search_traced(
+            &StubBackend,
+            &StubEmbedder,
+            &local_filters(),
+            &opts,
+            &sink,
+            TraceContext::new("cli", "user", "test"),
+        )
+        .unwrap();
+        let records = sink.records.lock().unwrap();
+        let record = &records[0];
+        let results = record["results"].as_array().unwrap();
+        let merged = record["pool_counts"]["merged"].as_u64().unwrap();
+        let depth = merged.min(2);
+        assert_eq!(record["pool_counts"]["rescored"], json!(depth));
+        let mut fusion_ranks: Vec<u64> = Vec::new();
+        for hit in results {
+            let fusion_rank = hit["stages"]["merge"]["rank_after_fusion"]
+                .as_u64()
+                .unwrap();
+            fusion_ranks.push(fusion_rank);
+            let rescore = &hit["stages"]["rescore"];
+            if fusion_rank <= depth {
+                assert_eq!(rescore["applied"], json!(true));
+                assert_eq!(rescore["kind"], json!("jaccard"));
+                assert!(rescore["score"].is_number());
+            } else {
+                assert_eq!(rescore["applied"], json!(false));
+                assert_eq!(rescore["kind"], json!("none"));
+            }
+        }
+        fusion_ranks.sort_unstable();
+        assert_eq!(fusion_ranks, (1..=merged).collect::<Vec<u64>>());
+    }
+
+    #[test]
+    fn traced_search_without_rescore_marks_no_hit_rescored() {
+        let sink = VecSink::default();
+        run_search_traced(
+            &StubBackend,
+            &StubEmbedder,
+            &local_filters(),
+            &fts_opts(2),
+            &sink,
+            TraceContext::new("cli", "user", "test"),
+        )
+        .unwrap();
+        let records = sink.records.lock().unwrap();
+        let record = &records[0];
+        assert_eq!(record["pool_counts"]["rescored"], json!(0));
+        assert_eq!(record["parameters"]["weights"]["rescore"], json!("none"));
+        for hit in record["results"].as_array().unwrap() {
+            assert_eq!(hit["stages"]["rescore"]["applied"], json!(false));
+        }
     }
 
     #[test]
@@ -1414,6 +1776,8 @@ mod jaccard_tests {
                 ],
                 vector: vec![],
                 candidate_models: Default::default(),
+                candidate_corpora: Default::default(),
+                corpus_watermark: None,
             })
         }
         fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
@@ -1503,5 +1867,66 @@ mod jaccard_tests {
         let notes = on["notes"].to_string();
         assert!(notes.contains("jaccard rescore"), "{notes}");
         assert!(notes.contains("1 near-exact"), "{notes}");
+    }
+}
+
+#[cfg(test)]
+mod session_obj_tests {
+    use super::*;
+
+    fn detail(sensitivity: Option<&str>) -> ChunkDetail {
+        ChunkDetail {
+            chunk_id: 1,
+            text: "text".into(),
+            chunk_idx: 0,
+            message_id: "m1".into(),
+            m_role: None,
+            session_id: "s1".into(),
+            s_title: None,
+            s_client: None,
+            s_created_at: None,
+            l_kind: None,
+            l_topics: None,
+            l_projects: None,
+            eff_sensitivity: sensitivity.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn session_obj_emits_canonical_sensitivity() {
+        // Oracle: the four-rung golden correspondence is
+        // shareable->public, personal->internal, local-only->private,
+        // and secret-bearing->sensitive. Published labels can already
+        // carry either spelling, so both forms must emit that same name.
+        let cases = [
+            ("shareable", "public"),
+            ("personal", "internal"),
+            ("local-only", "private"),
+            ("secret-bearing", "sensitive"),
+            ("public", "public"),
+            ("internal", "internal"),
+            ("private", "private"),
+            ("sensitive", "sensitive"),
+        ];
+
+        for (stored, expected) in cases {
+            let detail = detail(Some(stored));
+            let session = session_obj(&detail);
+            assert_eq!(
+                session["sensitivity"].as_str(),
+                Some(expected),
+                "stored {stored:?} should emit canonical {expected:?}"
+            );
+            assert_eq!(detail.eff_sensitivity.as_deref(), Some(stored));
+        }
+    }
+
+    #[test]
+    fn session_obj_preserves_unknown_and_absent_sensitivity() {
+        let unknown = session_obj(&detail(Some("unclassified")));
+        assert_eq!(unknown["sensitivity"].as_str(), Some("unclassified"));
+
+        let absent = session_obj(&detail(None));
+        assert_eq!(absent["sensitivity"], Json::Null);
     }
 }

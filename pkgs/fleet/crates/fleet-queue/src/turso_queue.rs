@@ -41,30 +41,59 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::validate::{task_from_packet, validate_packet};
+use crate::validate::{route_declaration, task_from_packet, validate_packet};
 
+mod actions_exec;
 mod admin;
+mod admin_time;
 mod claim;
+mod claim_filter;
 mod closed_bound;
 mod core;
+pub mod ctx_scope;
+#[cfg(all(test, feature = "queue-broker"))]
+pub(crate) mod hrana_double;
 mod label_enrich;
+mod lane_share;
 mod lifecycle;
+mod lifecycle_flow;
+mod lifecycle_limits;
+mod lifecycle_park;
+mod lifecycle_wake;
+mod links;
+mod notes;
+mod origination;
+mod placement_coord;
 mod placement_sessions;
 mod repair;
 mod stacks_outbox;
 mod staleness;
+mod sweep;
 mod work_identity;
 
+pub use actions_exec::*;
 pub use admin::*;
+pub use admin_time::*;
 pub use claim::*;
+pub use claim_filter::*;
 pub use closed_bound::*;
 pub use core::*;
 pub use label_enrich::*;
+pub use lane_share::*;
 pub use lifecycle::*;
+pub use lifecycle_flow::*;
+pub use lifecycle_limits::*;
+pub use lifecycle_park::*;
+pub use lifecycle_wake::*;
+pub use links::*;
+pub use notes::*;
+pub use origination::*;
+pub use placement_coord::*;
 pub use placement_sessions::*;
 pub use repair::*;
 pub use stacks_outbox::*;
 pub use staleness::*;
+pub use sweep::*;
 pub use work_identity::*;
 
 #[cfg(test)]
@@ -72,28 +101,58 @@ mod tests {
 
     /// The full backend source, concatenated across the #8589
     /// module split (parent file last, so the cfg(test) marker
-    /// still terminates the production text). Production-only
-    /// modules come first; modules with inline test mods
-    /// (staleness, work_identity, closed_bound) come after, so
-    /// the first `#[cfg(test)]` in the concat stays behind every
-    /// production module the source-content tests read.
+    /// still terminates the production text). Each file is
+    /// truncated at its own first `#[cfg(test)]` so inline test
+    /// modules (staleness, work_identity, closed_bound, lifecycle
+    /// reprioritize_tests) never hide a later file's production
+    /// text from the source-content oracles.
     fn test_source() -> String {
         [
             include_str!("turso_queue/core.rs"),
             include_str!("turso_queue/claim.rs"),
+            include_str!("turso_queue/claim_filter.rs"),
             include_str!("turso_queue/label_enrich.rs"),
+            include_str!("turso_queue/lifecycle_flow.rs"),
             include_str!("turso_queue/lifecycle.rs"),
+            include_str!("turso_queue/lifecycle_limits.rs"),
+            include_str!("turso_queue/lifecycle_park.rs"),
+            include_str!("turso_queue/lifecycle_wake.rs"),
+            include_str!("turso_queue/placement_coord.rs"),
             include_str!("turso_queue/admin.rs"),
             include_str!("turso_queue/stacks_outbox.rs"),
             include_str!("turso_queue/staleness.rs"),
+            include_str!("turso_queue/sweep.rs"),
             include_str!("turso_queue/work_identity.rs"),
             include_str!("turso_queue/closed_bound.rs"),
+            include_str!("turso_queue/admin_time.rs"),
             include_str!("turso_queue.rs"),
         ]
+        .iter()
+        .map(|s| s.split("#[cfg(test)]").next().unwrap_or(""))
+        .collect::<Vec<_>>()
         .concat()
     }
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn native_queue_client_path_22556_is_recorded_and_matches_default() {
+        // Oracle: #22556's recorded client choice must match the compiled
+        // default D1 gateway route and the Hrana SQL-over-HTTP transport.
+        // Markdown line wrapping must not change the prose oracle.
+        let decision = include_str!("../../../book/operations/native-queue-client-path.md")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let hrana_source = include_str!("turso_queue/core.rs");
+        assert!(decision.contains("fleet CLI/broker → D1 HTTP query API"));
+        assert!(decision.contains("Native clients do not call the hosted queue door"));
+        assert_eq!(
+            DEFAULT_TURSO_URL,
+            "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
+        );
+        assert!(hrana_source.contains("/v2/pipeline"));
+    }
 
     #[test]
     fn budget_gate_3418_predicate_shape() {
@@ -139,6 +198,60 @@ mod tests {
         assert_eq!(park_required_budget(Some(30), &ci, &payload), Some(30));
         assert_eq!(park_required_budget(None, &capacity, &json!({})), None);
         assert_eq!(park_required_budget(Some(0), &capacity, &payload), None);
+    }
+
+    #[test]
+    fn park_time_condition_floor_9179() {
+        // #9179 (c)4, oracle: the audited failure shape — a time
+        // condition horizon later than the requested lapse term.
+        // The lapse term must rise to the condition's `until`;
+        // every other shape leaves the park untouched.
+        let cond = json!({"kind": "time", "until": "2026-12-27T00:00:00Z"});
+        assert_eq!(
+            apply_time_condition_floor(&cond, "2026-11-24T00:00:00Z".to_string(), "relative"),
+            ("2026-12-27T00:00:00Z".to_string(), "absolute"),
+            "a later time-until raises the lapse term to the condition horizon"
+        );
+        assert_eq!(
+            apply_time_condition_floor(&cond, "2027-01-05T00:00:00Z".to_string(), "absolute"),
+            ("2027-01-05T00:00:00Z".to_string(), "absolute"),
+            "a lapse term already past the condition stands"
+        );
+        assert_eq!(
+            apply_time_condition_floor(&cond, "2026-12-27T00:00:00Z".to_string(), "relative"),
+            ("2026-12-27T00:00:00Z".to_string(), "relative"),
+            "an equal horizon is not a raise"
+        );
+        let ci = json!({"kind": "ci", "until": "2026-12-27T00:00:00Z"});
+        assert_eq!(
+            apply_time_condition_floor(&ci, "2026-11-24T00:00:00Z".to_string(), "relative"),
+            ("2026-11-24T00:00:00Z".to_string(), "relative"),
+            "non-time conditions never raise the lapse term"
+        );
+        let garbage = json!({"kind": "time", "until": "banana"});
+        assert_eq!(
+            apply_time_condition_floor(&garbage, "2026-11-24T00:00:00Z".to_string(), "relative"),
+            ("2026-11-24T00:00:00Z".to_string(), "relative"),
+            "an unparseable until leaves the park as requested"
+        );
+        let missing = json!({"kind": "time"});
+        assert_eq!(
+            apply_time_condition_floor(&missing, "2026-11-24T00:00:00Z".to_string(), "relative"),
+            ("2026-11-24T00:00:00Z".to_string(), "relative"),
+            "a time condition with no until leaves the park as requested"
+        );
+        // Wiring oracle: verb_park applies the floor to the final
+        // condition before storing the row.
+        let src = &test_source();
+        let seg = src
+            .split("fn verb_park(")
+            .nth(1)
+            .and_then(|s| s.split("\nfn verb_release(").next())
+            .unwrap_or("");
+        assert!(
+            seg.contains("apply_time_condition_floor(&condition, not_before, park_kind)"),
+            "verb_park must floor the lapse term at the time condition's until"
+        );
     }
 
     #[test]
@@ -289,6 +402,119 @@ mod tests {
         assert_eq!(out["task"]["max_attempts"], 1000, "{out}");
     }
 
+    #[test]
+    fn enqueue_route_declaration_15070() {
+        // #15070 oracle (validation + dry-run halves): a packet whose
+        // payload carries a valid structured route declaration
+        // enqueues (dry-run) with the declaration intact on the row
+        // shape; packets with a malformed declaration — unknown
+        // family, blank reason, unknown field, non-object — are
+        // refused at validation, naming payload.route. A packet
+        // without a route is untouched by all of this.
+        let backend = TursoBackend::new(
+            "http://127.0.0.1:0".to_string(),
+            "test".to_string(),
+            ureq::agent(),
+        );
+        let base = packet_12744(15070, 30);
+        let mut routed = base.clone();
+        routed["payload"]["route"] = json!({
+            "platform": "openchamber",
+            "reason": "works in the laptop checkout of openchamber"
+        });
+        let req = json!({
+            "queue": "repo-health-code-pilot",
+            "packet": routed,
+            "dry_run": true
+        });
+        let out = verb_enqueue(&backend, &req);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(
+            out["task"]["payload"]["route"]["platform"], "openchamber",
+            "{out}"
+        );
+        assert_eq!(
+            crate::validate::route_declaration(&out["task"]["payload"]),
+            Some((
+                "openchamber".to_string(),
+                "works in the laptop checkout of openchamber".to_string()
+            )),
+            "{out}"
+        );
+        for bad in [
+            json!({"platform": "code-a", "reason": "r"}),
+            json!({"platform": "muse", "reason": "  "}),
+            json!({"platform": "muse"}),
+            json!({"platform": "muse", "reason": "r", "lane": "xaltha"}),
+            json!("openchamber"),
+        ] {
+            let mut packet = base.clone();
+            packet["payload"]["route"] = bad.clone();
+            let req = json!({
+                "queue": "repo-health-code-pilot",
+                "packet": packet,
+                "dry_run": true
+            });
+            let out = verb_enqueue(&backend, &req);
+            assert_eq!(out["ok"], false, "route {bad} must be refused: {out}");
+            assert!(
+                out["errors"]
+                    .as_array()
+                    .map(|errs| {
+                        errs.iter()
+                            .any(|e| e.as_str().unwrap_or("").contains("payload.route"))
+                    })
+                    .unwrap_or(false),
+                "route {bad} refusal names payload.route: {out}"
+            );
+        }
+        // No route: route_declaration reads None (unrouted, legacy).
+        assert_eq!(crate::validate::route_declaration(&base["payload"]), None);
+    }
+
+    #[test]
+    fn enqueue_translates_route_to_ledger_platform_limit_15070() {
+        // #15070 oracle (broker half): verb_enqueue translates the
+        // declaration into the lane ledger's platform limitation at
+        // creation — the INSERT names platform_limit and
+        // platform_limit_reason and sits in verb_enqueue's own
+        // segment, after the task INSERT (the row it limits must
+        // exist first), and the translation is gated on the parsed
+        // declaration so unrouted packets create no ledger row.
+        let src = &test_source();
+        let seg = src
+            .split("pub(crate) fn verb_enqueue(")
+            .nth(1)
+            .unwrap_or("")
+            .split("\npub(crate) fn ")
+            .next()
+            .unwrap_or("");
+        assert!(
+            seg.contains("route_declaration"),
+            "verb_enqueue parses the route declaration"
+        );
+        assert!(
+            seg.contains("platform_limit_error("),
+            "verb_enqueue rechecks the declaration as a platform limitation"
+        );
+        let task_insert = seg
+            .find("INSERT INTO tasks")
+            .expect("verb_enqueue inserts the task row");
+        let ledger_insert = seg
+            .find("INSERT INTO repo_task_lane_ledger")
+            .expect("verb_enqueue inserts the ledger limitation row");
+        assert!(
+            task_insert < ledger_insert,
+            "the ledger limitation is stamped after the task row exists"
+        );
+        let ledger_seg = &seg[ledger_insert..];
+        assert!(ledger_seg.contains("platform_limit, platform_limit_reason"));
+        assert!(
+            seg.contains("\"route_declared\""),
+            "the translation leaves a route_declared audit event"
+        );
+    }
+
     /// A one-shot stub of the Turso pipeline endpoint for the
     /// #12744 tests: captures the first request body it receives
     /// and answers it with the canned pipeline response. The
@@ -381,6 +607,46 @@ mod tests {
                 "dedupe": {"checked_at": "2026-11-14T00:00:00Z", "basis": "test" }
             }
         })
+    }
+
+    /// A canned pipeline reply for one INSERT.
+    fn exec_pipeline_reply() -> String {
+        json!({"results": [
+            {"type": "ok", "response": {"type": "execute", "result": {
+                "cols": [], "rows": [], "affected_row_count": 1,
+                "last_insert_rowid": "1"}}},
+            {"type": "ok", "response": {"type": "close"}}
+        ]})
+        .to_string()
+    }
+
+    #[test]
+    fn events_carry_the_serving_requests_ctx_id_14191() {
+        // #14191 (build 5/5): an event written while the broker
+        // serves a request that carried context stores the context
+        // id in its detail, so the queue event store joins the
+        // trip logs on one id. Without context the row is unchanged.
+        let (url, captured) = stub_pipeline(exec_pipeline_reply());
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        {
+            let _scope = ctx_scope::enter(Some("task-22655"));
+            event(&backend, Some("w1"), Some(7), "ctx_probe", &json!({"a": 1})).unwrap();
+        }
+        let bodies = captured.lock().unwrap();
+        assert_eq!(bodies.len(), 1, "{bodies:?}");
+        assert!(
+            bodies[0].contains(r#"\"ctx_id\":\"task-22655\""#),
+            "{bodies:?}"
+        );
+        drop(bodies);
+
+        let (url, captured) = stub_pipeline(exec_pipeline_reply());
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let out = verb_events_append(&backend, &json!({"kind": "ctx_probe", "detail": {"a": 1}}));
+        assert_eq!(out["ok"], true, "{out}");
+        let bodies = captured.lock().unwrap();
+        assert_eq!(bodies.len(), 1, "{bodies:?}");
+        assert!(!bodies[0].contains("ctx_id"), "{bodies:?}");
     }
 
     #[test]
@@ -578,48 +844,42 @@ mod tests {
     }
 
     /// One task row in TASK_COLS order for the #13091 stub replies.
+    /// Cells are keyed by column name and emitted in TASK_COLS
+    /// order, so a column added to TASK_COLS cannot silently shift
+    /// the row again (#14873: manual_only, metadata and the
+    /// resolution block did exactly that to the positional row).
     fn task_row_13091(id: i64, status: &str, payload: &Value, dedupe_key: &str) -> Value {
         let text = |v: &str| json!({"type": "text", "value": v});
         let int = |v: i64| json!({"type": "integer", "value": v.to_string()});
         let null = json!({"type": "null"});
-        json!([
-            int(id),
-            text("repo-health-code-pilot"),
-            text("probe"),
-            null,
-            text(&payload.to_string()),
-            text(dedupe_key),
-            int(30),
-            text(status),
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            int(1),
-            int(1000),
-            null,
-            null,
-            null,
-            null,
-            text("{}"),
-            text("{}"),
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            text("2026-11-20T00:00:00Z"),
-            text("2026-11-21T00:00:00Z"),
-            text("2026-11-21T00:00:00Z"),
-            null,
-            null,
-            null,
-            null
-        ])
+        let mut cells: std::collections::HashMap<&str, Value> = std::collections::HashMap::new();
+        cells.insert("id", int(id));
+        cells.insert("queue", text("repo-health-code-pilot"));
+        cells.insert("manual_only", int(0));
+        cells.insert("title", text("probe"));
+        cells.insert("payload", text(&payload.to_string()));
+        cells.insert("dedupe_key", text(dedupe_key));
+        cells.insert("priority", int(30));
+        cells.insert("status", text(status));
+        cells.insert("attempts", int(1));
+        cells.insert("max_attempts", int(1000));
+        cells.insert("progress", text("{}"));
+        cells.insert("result", text("{}"));
+        cells.insert("created_at", text("2026-11-20T00:00:00Z"));
+        cells.insert("updated_at", text("2026-11-21T00:00:00Z"));
+        cells.insert("completed_at", text("2026-11-21T00:00:00Z"));
+        let cols: Vec<&str> = TASK_COLS.split(", ").map(str::trim).collect();
+        for key in cells.keys() {
+            assert!(
+                cols.iter().any(|c| c == key),
+                "stub cell {key} is not a task column"
+            );
+        }
+        Value::Array(
+            cols.iter()
+                .map(|c| cells.get(c).cloned().unwrap_or_else(|| null.clone()))
+                .collect(),
+        )
     }
 
     fn insert_ok_13091(id: i64) -> String {
@@ -628,6 +888,65 @@ mod tests {
                 "cols": [], "rows": [],
                 "affected_row_count": 1,
                 "last_insert_rowid": id.to_string()}}},
+            {"type": "ok", "response": {"type": "close"}}
+        ]})
+        .to_string()
+    }
+
+    /// One parked task row in TASK_COLS order with a broker-owned
+    /// ready condition, for the #16006 sweeper oracle. Cells are
+    /// keyed by column name so a TASK_COLS addition cannot silently
+    /// shift the row (same pattern as task_row_13091).
+    fn parked_row_16006(id: i64, condition: &Value) -> Value {
+        let text = |v: &str| json!({"type": "text", "value": v});
+        let int = |v: i64| json!({"type": "integer", "value": v.to_string()});
+        let null = json!({"type": "null"});
+        let mut cells: std::collections::HashMap<&str, Value> = std::collections::HashMap::new();
+        cells.insert("id", int(id));
+        cells.insert("queue", text("repo-health-code-pilot"));
+        cells.insert("title", text("probe"));
+        cells.insert("payload", text("{}"));
+        cells.insert(
+            "dedupe_key",
+            text("repo-health:v1:fix:developing-today/code:issue:16006"),
+        );
+        cells.insert("priority", int(30));
+        cells.insert("status", text("parked"));
+        cells.insert("attempts", int(1));
+        cells.insert("max_attempts", int(1000));
+        cells.insert("progress", text("{}"));
+        cells.insert("result", text("{}"));
+        cells.insert("park_kind", text("condition"));
+        cells.insert("wait_kind", text("condition"));
+        cells.insert("ready_condition", text(&condition.to_string()));
+        cells.insert("last_checked_at", text("2026-11-20T00:00:00Z"));
+        cells.insert("created_at", text("2026-11-20T00:00:00Z"));
+        cells.insert("updated_at", text("2026-11-20T00:00:00Z"));
+        let cols: Vec<&str> = TASK_COLS.split(", ").map(str::trim).collect();
+        Value::Array(
+            cols.iter()
+                .map(|c| cells.get(c).cloned().unwrap_or_else(|| null.clone()))
+                .collect(),
+        )
+    }
+
+    fn status_reply_16006(status: &str) -> String {
+        json!({"results": [
+            {"type": "ok", "response": {"type": "execute", "result": {
+                "cols": [{"name": "status"}],
+                "rows": [[{"type": "text", "value": status}]],
+                "affected_row_count": 0, "last_insert_rowid": null}}},
+            {"type": "ok", "response": {"type": "close"}}
+        ]})
+        .to_string()
+    }
+
+    fn count_reply_16006(n: i64) -> String {
+        json!({"results": [
+            {"type": "ok", "response": {"type": "execute", "result": {
+                "cols": [{"name": "n"}],
+                "rows": [[{"type": "integer", "value": n.to_string()}]],
+                "affected_row_count": 0, "last_insert_rowid": null}}},
             {"type": "ok", "response": {"type": "close"}}
         ]})
         .to_string()
@@ -813,6 +1132,390 @@ mod tests {
         );
     }
 
+    /// A #16349-shaped triage packet: the production shape of
+    /// packet_13091 but kind triage with a matching :triage: key
+    /// (triage timebox 20, payload labels set so the mirror
+    /// enrichment — and its backend call — is skipped).
+    fn packet_16349(issue: i64) -> Value {
+        let mut p = packet_13091(issue);
+        p["dedupe_key"] = json!(format!(
+            "repo-health:v1:triage:developing-today/code:issue:{issue}"
+        ));
+        p["payload"]["kind"] = json!("triage");
+        p["payload"]["timebox_minutes"] = json!(20);
+        p
+    }
+
+    fn payload_16349(issue: i64) -> Value {
+        packet_16349(issue)["payload"].clone()
+    }
+
+    #[test]
+    fn enqueue_triage_after_completion_on_the_same_key_revives_16349() {
+        // #16349 monitor scenario, no fix follow-on ever landed:
+        // a triage re-file is a reassessment, not re-served work.
+        // Over a done predecessor with the same key the broker
+        // files a fresh queued row with the revived_from link (the
+        // #6838 revive path; #16007 recovery), instead of returning
+        // the done row the way #13091 requires for fix packets.
+        // The fix-key route answers the recovery check's follow-on
+        // lookup: no fix follow-on exists, so nothing covers the
+        // issue and the re-file revives.
+        let done = task_row_13091(
+            4242,
+            "done",
+            &payload_16349(10283),
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+        let fresh = task_row_13091(
+            4243,
+            "queued",
+            &payload_16349(10283),
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+        let (url, captured) = stub_pipeline_routed_13091(vec![
+            (
+                "repo-health:v1:fix:developing-today/code:issue:10283",
+                task_select_reply_13091(vec![]),
+            ),
+            ("dedupe_key = ?", task_select_reply_13091(vec![done])),
+            ("status IN (", task_select_reply_13091(vec![])),
+            ("status = 'done'", task_select_reply_13091(vec![])),
+            ("INSERT INTO tasks", insert_ok_13091(4243)),
+            (
+                "FROM tasks WHERE id = ?",
+                task_select_reply_13091(vec![fresh]),
+            ),
+        ]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let req = json!({"queue": "repo-health-code-pilot", "packet": packet_16349(10283)});
+        let out = verb_enqueue(&backend, &req);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], 4243, "{out}");
+        assert_eq!(out["row"]["status"], "queued", "{out}");
+        assert_eq!(out["revived_from"]["task_id"], 4242, "{out}");
+        let bodies = captured.lock().unwrap();
+        assert!(
+            bodies.iter().any(|b| b.contains("INSERT INTO tasks")),
+            "a done triage predecessor must revive, not absorb: {bodies:?}"
+        );
+    }
+
+    #[test]
+    fn enqueue_triage_after_completion_under_another_key_revives_16349() {
+        // The identity twin of the same-key rule: a done triage
+        // holder under a different key must not absorb a triage
+        // re-file either. The stub answers the done-identity lookup
+        // with the holder itself, so only a skipped lookup files.
+        let done = task_row_13091(
+            4242,
+            "done",
+            &payload_16349(10283),
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+        let fresh = task_row_13091(
+            4243,
+            "queued",
+            &payload_16349(10283),
+            "repo-health:v1:triage:developing-today/code:issue:10283:dispatch:0123abcd",
+        );
+        let (url, captured) = stub_pipeline_routed_13091(vec![
+            (
+                "repo-health:v1:fix:developing-today/code:issue:10283",
+                task_select_reply_13091(vec![]),
+            ),
+            ("dedupe_key = ?", task_select_reply_13091(vec![])),
+            ("status IN (", task_select_reply_13091(vec![])),
+            ("status = 'done'", task_select_reply_13091(vec![done])),
+            ("INSERT INTO tasks", insert_ok_13091(4243)),
+            (
+                "FROM tasks WHERE id = ?",
+                task_select_reply_13091(vec![fresh]),
+            ),
+        ]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let mut packet = packet_16349(10283);
+        packet["dedupe_key"] =
+            json!("repo-health:v1:triage:developing-today/code:issue:10283:dispatch:0123abcd");
+        let req = json!({"queue": "repo-health-code-pilot", "packet": packet});
+        let out = verb_enqueue(&backend, &req);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], 4243, "{out}");
+        assert!(
+            out.get("work_identity_collision").is_none(),
+            "no done holder absorbs a triage re-file: {out}"
+        );
+        let bodies = captured.lock().unwrap();
+        assert!(
+            bodies.iter().any(|b| b.contains("INSERT INTO tasks")),
+            "a done triage identity holder must not absorb: {bodies:?}"
+        );
+    }
+
+    #[test]
+    fn enqueue_triage_after_done_follow_on_revives_16349() {
+        // #16349 remainder beyond #16007: the fix follow-on already
+        // completed, but the issue is still open and labelled
+        // queue/queued with no live task, so the monitor re-files
+        // triage. A done fix is not the issue being done — the
+        // re-triage is the reassessment the label asks for, and its
+        // verdict (already-resolved or still-open) is what finally
+        // reconciles the label. The broker files a fresh queued row;
+        // no fix work is re-served (a follow-on the re-triage files
+        // carries the deterministic fix key, still absorbed by the
+        // #13091 done-fix rule) and a closed issue retires the
+        // revival at claim time (#10626).
+        let done_triage = task_row_13091(
+            4242,
+            "done",
+            &payload_16349(10283),
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+        let done_fix = task_row_13091(
+            4244,
+            "done",
+            &payload_13091(10283),
+            "repo-health:v1:fix:developing-today/code:issue:10283",
+        );
+        let fresh = task_row_13091(
+            4243,
+            "queued",
+            &payload_16349(10283),
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+        let (url, captured) = stub_pipeline_routed_13091(vec![
+            (
+                "repo-health:v1:fix:developing-today/code:issue:10283",
+                task_select_reply_13091(vec![done_fix.clone()]),
+            ),
+            ("= 'small_fix'", task_select_reply_13091(vec![done_fix])),
+            ("dedupe_key = ?", task_select_reply_13091(vec![done_triage])),
+            ("status IN (", task_select_reply_13091(vec![])),
+            ("status = 'done'", task_select_reply_13091(vec![])),
+            ("INSERT INTO tasks", insert_ok_13091(4243)),
+            (
+                "FROM tasks WHERE id = ?",
+                task_select_reply_13091(vec![fresh]),
+            ),
+        ]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let req = json!({"queue": "repo-health-code-pilot", "packet": packet_16349(10283)});
+        let out = verb_enqueue(&backend, &req);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], 4243, "{out}");
+        assert_eq!(out["row"]["status"], "queued", "{out}");
+        assert_eq!(out["revived_from"]["task_id"], 4242, "{out}");
+        let bodies = captured.lock().unwrap();
+        assert!(
+            bodies.iter().any(|b| b.contains("INSERT INTO tasks")),
+            "a done fix follow-on must not block triage reassessment: {bodies:?}"
+        );
+    }
+
+    /// #19310: the #16007 recovery at the enqueue surface, for a fix
+    /// follow-on that ended without doing the work. `fix_status` is
+    /// the follow-on's terminal state; `key` is the re-filed triage
+    /// key (the standard key, or another key for the same work).
+    fn enqueue_triage_after_unfinished_follow_on_19310(fix_status: &str, key: &str) {
+        let standard = "repo-health:v1:triage:developing-today/code:issue:10283";
+        let done_triage = task_row_13091(4242, "done", &payload_16349(10283), standard);
+        let fix = task_row_13091(
+            4244,
+            fix_status,
+            &payload_13091(10283),
+            "repo-health:v1:fix:developing-today/code:issue:10283",
+        );
+        let fresh = task_row_13091(4243, "queued", &payload_16349(10283), key);
+        let same_key = key == standard;
+        let (url, captured) = stub_pipeline_routed_13091(vec![
+            (
+                "repo-health:v1:fix:developing-today/code:issue:10283",
+                task_select_reply_13091(vec![fix.clone()]),
+            ),
+            ("= 'small_fix'", task_select_reply_13091(vec![fix])),
+            (
+                "dedupe_key = ?",
+                task_select_reply_13091(if same_key {
+                    vec![done_triage.clone()]
+                } else {
+                    vec![]
+                }),
+            ),
+            ("status IN (", task_select_reply_13091(vec![])),
+            (
+                "status = 'done'",
+                task_select_reply_13091(if same_key { vec![] } else { vec![done_triage] }),
+            ),
+            ("INSERT INTO tasks", insert_ok_13091(4243)),
+            (
+                "FROM tasks WHERE id = ?",
+                task_select_reply_13091(vec![fresh]),
+            ),
+        ]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let mut packet = packet_16349(10283);
+        packet["dedupe_key"] = json!(key);
+        let req = json!({"queue": "repo-health-code-pilot", "packet": packet});
+        let out = verb_enqueue(&backend, &req);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], 4243, "{out}");
+        assert_eq!(out["row"]["status"], "queued", "{out}");
+        assert!(
+            out.get("dedupe_match").is_none_or(Value::is_null),
+            "a done triage must not absorb the recovery filing: {out}"
+        );
+        assert!(
+            out.get("work_identity_collision")
+                .is_none_or(Value::is_null),
+            "no done holder absorbs a triage re-file: {out}"
+        );
+        if same_key {
+            assert_eq!(out["revived_from"]["task_id"], 4242, "{out}");
+        }
+        let bodies = captured.lock().unwrap();
+        assert!(
+            bodies.iter().any(|b| b.contains("INSERT INTO tasks")),
+            "a {fix_status} fix follow-on must leave a fresh triage task: {bodies:?}"
+        );
+    }
+
+    #[test]
+    fn enqueue_triage_after_failed_follow_on_files_recovery_19310() {
+        enqueue_triage_after_unfinished_follow_on_19310(
+            "failed",
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+    }
+
+    #[test]
+    fn enqueue_triage_after_cancelled_follow_on_files_recovery_19310() {
+        enqueue_triage_after_unfinished_follow_on_19310(
+            "cancelled",
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+    }
+
+    #[test]
+    fn enqueue_triage_under_another_key_after_failed_follow_on_files_recovery_19310() {
+        enqueue_triage_after_unfinished_follow_on_19310(
+            "failed",
+            "repo-health:v1:triage:developing-today/code:issue:10283:dispatch:0123abcd",
+        );
+    }
+
+    #[test]
+    fn enqueue_triage_under_another_key_after_cancelled_follow_on_files_recovery_19310() {
+        enqueue_triage_after_unfinished_follow_on_19310(
+            "cancelled",
+            "repo-health:v1:triage:developing-today/code:issue:10283:dispatch:0123abcd",
+        );
+    }
+
+    #[test]
+    fn enqueue_terminal_key_match_reports_dedupe_match_10627() {
+        // The fleet monitor's 2026-11-25 finding on #10627: a fresh
+        // filing under a standard key whose task already completed
+        // got the DONE row back with no signal it was a terminal
+        // return rather than a creation, so `queue/queued` issues
+        // silently held no live task. The absorption stands
+        // (#13091); the envelope must now name it.
+        let done = task_row_13091(
+            4242,
+            "done",
+            &payload_13091(10283),
+            "repo-health:v1:fix:developing-today/code:issue:10283",
+        );
+        let (url, captured) = stub_pipeline_routed_13091(vec![(
+            "dedupe_key = ?",
+            task_select_reply_13091(vec![done]),
+        )]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let req = json!({"queue": "repo-health-code-pilot", "packet": packet_13091(10283)});
+        let out = verb_enqueue(&backend, &req);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], 4242, "{out}");
+        assert_eq!(out["dedupe_match"]["rule"], "dedupe_key_terminal", "{out}");
+        assert_eq!(out["dedupe_match"]["task_id"], 4242, "{out}");
+        assert_eq!(out["dedupe_match"]["status"], "done", "{out}");
+        assert_eq!(
+            out["dedupe_match"]["dedupe_key"],
+            "repo-health:v1:fix:developing-today/code:issue:10283",
+            "{out}"
+        );
+        let bodies = captured.lock().unwrap();
+        assert!(
+            !bodies.iter().any(|b| b.contains("INSERT INTO tasks")),
+            "no new task may be filed: {bodies:?}"
+        );
+    }
+
+    #[test]
+    fn enqueue_live_key_match_reports_dedupe_match_10627() {
+        // The live half of the same report: a filing absorbed by a
+        // live holder of the key names the match as live, so a
+        // caller can tell "attach to the holder" apart from both a
+        // creation and a terminal return.
+        let live = task_row_13091(
+            4242,
+            "queued",
+            &payload_13091(10283),
+            "repo-health:v1:fix:developing-today/code:issue:10283",
+        );
+        let (url, captured) = stub_pipeline_routed_13091(vec![(
+            "dedupe_key = ?",
+            task_select_reply_13091(vec![live]),
+        )]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let req = json!({"queue": "repo-health-code-pilot", "packet": packet_13091(10283)});
+        let out = verb_enqueue(&backend, &req);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], 4242, "{out}");
+        assert_eq!(out["dedupe_match"]["rule"], "dedupe_key_live", "{out}");
+        assert_eq!(out["dedupe_match"]["task_id"], 4242, "{out}");
+        assert_eq!(out["dedupe_match"]["status"], "queued", "{out}");
+        let bodies = captured.lock().unwrap();
+        assert!(
+            !bodies.iter().any(|b| b.contains("INSERT INTO tasks")),
+            "no new task may be filed: {bodies:?}"
+        );
+    }
+
+    #[test]
+    fn enqueue_fresh_filing_carries_no_dedupe_match_10627() {
+        // Negative space: a filing that creates its row (here the
+        // revive-on-enqueue path over a failed predecessor) must
+        // NOT carry the absorption report — the field means
+        // "absorbed", never "filed".
+        let failed = task_row_13091(
+            4242,
+            "failed",
+            &payload_13091(10283),
+            "repo-health:v1:fix:developing-today/code:issue:10283",
+        );
+        let fresh = task_row_13091(
+            4243,
+            "queued",
+            &payload_13091(10283),
+            "repo-health:v1:fix:developing-today/code:issue:10283",
+        );
+        let (url, _captured) = stub_pipeline_routed_13091(vec![
+            ("dedupe_key = ?", task_select_reply_13091(vec![failed])),
+            ("status IN (", task_select_reply_13091(vec![])),
+            ("status = 'done'", task_select_reply_13091(vec![])),
+            ("INSERT INTO tasks", insert_ok_13091(4243)),
+            (
+                "FROM tasks WHERE id = ?",
+                task_select_reply_13091(vec![fresh]),
+            ),
+        ]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let req = json!({"queue": "repo-health-code-pilot", "packet": packet_13091(10283)});
+        let out = verb_enqueue(&backend, &req);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], 4243, "{out}");
+        assert_eq!(out["dedupe_match"], json!(null), "{out}");
+    }
+
     #[test]
     fn claim_pick_never_serves_broker_or_person_condition_parks_13091() {
         // The parked half, at the exact SQL the serve path runs:
@@ -826,7 +1529,7 @@ mod tests {
         // its timer release, and a completed row is never servable.
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch(
-            "CREATE TABLE tasks (id INTEGER PRIMARY KEY, queue TEXT, payload TEXT,
+            "CREATE TABLE tasks (id INTEGER PRIMARY KEY, queue TEXT, manual_only INTEGER NOT NULL DEFAULT 0, payload TEXT,
                status TEXT, attempts INTEGER, max_attempts INTEGER, not_before TEXT,
                wait_kind TEXT, ready_condition TEXT, required_budget_minutes INTEGER,
                priority INTEGER, created_at TEXT, progress TEXT);
@@ -886,6 +1589,7 @@ mod tests {
             args.push(match a {
                 Arg::Text(s) => rusqlite::types::Value::Text(s.clone()),
                 Arg::Int(i) => rusqlite::types::Value::Integer(*i),
+                Arg::Float(f) => rusqlite::types::Value::Real(*f),
                 Arg::Null => rusqlite::types::Value::Null,
             });
         }
@@ -934,6 +1638,89 @@ mod tests {
             upd.contains("person_answer"),
             "the claim re-check carries the same exclusion: {upd}"
         );
+    }
+
+    #[test]
+    fn manual_only_is_excluded_before_automatic_priority_pick_9178() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tasks (
+                id INTEGER PRIMARY KEY, queue TEXT, payload TEXT, status TEXT,
+                attempts INTEGER, max_attempts INTEGER, not_before TEXT,
+                wait_kind TEXT, ready_condition TEXT, required_budget_minutes INTEGER,
+                manual_only INTEGER NOT NULL DEFAULT 0, priority INTEGER,
+                created_at TEXT, progress TEXT
+            );",
+        )
+        .unwrap();
+        let now = "2026-11-25T03:00:00Z";
+        let insert = |id: i64, manual_only: i64, priority: i64| {
+            conn.execute(
+                "INSERT INTO tasks (
+                    id, queue, payload, status, attempts, max_attempts, not_before,
+                    wait_kind, ready_condition, required_budget_minutes, manual_only,
+                    priority, created_at, progress
+                 ) VALUES (?, 'repo-health-code-pilot', '{\"kind\":\"small_fix\"}',
+                    'queued', 0, 1000, NULL, NULL, NULL, NULL, ?, ?,
+                    '2026-11-20T00:00:00Z', '{}')",
+                rusqlite::params![id, manual_only, priority],
+            )
+            .unwrap();
+        };
+        let predicate = default_pick_predicate();
+        // The predicate binds four arguments (now x2 for the
+        // queued/parked branches, the declared budget x2 for the
+        // bypass + gate). This harness runs it bare — the two
+        // platform-clause arguments of the full production pick
+        // SELECT do not belong here (#14873).
+        let args = vec![
+            rusqlite::types::Value::Text(now.to_string()),
+            rusqlite::types::Value::Text(now.to_string()),
+            rusqlite::types::Value::Null,
+            rusqlite::types::Value::Null,
+        ];
+        let pick = || -> Vec<i64> {
+            let sql = format!(
+                "SELECT id FROM tasks WHERE payload IS NOT NULL AND payload <> '' \
+                 AND payload <> '{{}}' AND ({predicate}) \
+                 ORDER BY (priority IS NULL), priority ASC, created_at ASC, id ASC LIMIT 1"
+            );
+            conn.prepare(&sql)
+                .unwrap()
+                .query_map(rusqlite::params_from_iter(args.clone()), |row| row.get(0))
+                .unwrap()
+                .collect::<Result<Vec<i64>, _>>()
+                .unwrap()
+        };
+
+        // FDR-0004 oracle: the highest-priority row is manual-only, so
+        // the automatic pick sees no work rather than taking that row.
+        insert(1, 1, 10);
+        assert!(pick().is_empty(), "manual-only work is never auto-claimed");
+        conn.execute(
+            "UPDATE tasks SET status = 'handed_off', progress = '{\"lane\":\"opencode\"}' WHERE id = 1",
+            [],
+        )
+        .unwrap();
+        let handoff = conn
+            .prepare(&format!(
+                "SELECT id FROM tasks WHERE {} ORDER BY priority ASC LIMIT 1",
+                handoff_pick_predicate()
+            ))
+            .unwrap()
+            .query_map([], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(
+            handoff.is_empty(),
+            "handoff auto-pick also skips manual-only work"
+        );
+
+        // It is removed before ordering, so an ordinary lower-priority
+        // row remains eligible instead of being blocked behind it.
+        insert(2, 0, 50);
+        assert_eq!(pick(), vec![2]);
     }
 
     #[test]
@@ -1025,6 +1812,65 @@ mod tests {
         assert_eq!(
             not_claimed_reason(Some(&queued), Some(&reclaimed), "archer"),
             "it is queued"
+        );
+    }
+
+    #[test]
+    fn lease_renewal_guidance_names_heartbeat_only_14653() {
+        // #14653 oracle: the lease-expiry diagnostic advertises
+        // exactly one renewal action — heartbeat — and that action
+        // is the verb whose statement actually advances the
+        // deadline. Checkpoint is never advertised as renewal:
+        // verb_checkpoint writes progress only, and this test fails
+        // if it ever gains a lease_until write, so the guidance
+        // and the behaviour cannot drift apart silently again.
+        let queued = json!({"status": "queued", "worker_id": null});
+        let expired = json!({
+            "worker_id": "archer",
+            "kind": "lease_expired",
+            "created_at": "2026-11-22T16:00:00Z",
+        });
+        let reason = not_claimed_reason(Some(&queued), Some(&expired), "archer");
+        assert!(reason.contains("heartbeat to keep a lease"), "{reason}");
+        assert!(
+            !reason.contains("or checkpoint"),
+            "checkpoint is not a renewal action: {reason}"
+        );
+        // The advertised action advances the deadline: the
+        // statement verb_heartbeat runs raises lease_until to the
+        // requested extension whenever that is later.
+        let heartbeat_sql = include_str!("turso_queue/heartbeat.sql");
+        assert!(
+            heartbeat_sql
+                .contains("SET lease_until = CASE WHEN julianday(lease_until) >= julianday(?1)"),
+            "heartbeat statement must advance lease_until: {heartbeat_sql}"
+        );
+        // Checkpoint's verb body touches no lease column. The body
+        // ends at the next top-level item: verb_checkpoint is the
+        // last verb in lifecycle.rs, so the item after it is a
+        // #[cfg(test)] module whose SQL fixtures legitimately name
+        // lease_until — bounding only at the next verb slices to
+        // EOF and judges the test modules instead of the verb
+        // (#16774). The progress write is asserted present so the
+        // slice can never pass vacuously on an empty extraction.
+        let lifecycle_src = include_str!("turso_queue/lifecycle.rs");
+        let start = lifecycle_src
+            .find("pub(crate) fn verb_checkpoint")
+            .expect("verb_checkpoint exists");
+        let body = &lifecycle_src[start..];
+        let end = ["\npub(crate) fn ", "\n#[cfg(test)]"]
+            .iter()
+            .filter_map(|marker| body.find(marker))
+            .min()
+            .unwrap_or(body.len());
+        let body = &body[..end];
+        assert!(
+            body.contains("UPDATE tasks SET progress = ?"),
+            "extracted slice is verb_checkpoint's body: {body}"
+        );
+        assert!(
+            !body.contains("lease_until"),
+            "verb_checkpoint must not write lease_until"
         );
     }
 
@@ -1169,6 +2015,19 @@ mod tests {
         assert!(
             seg.contains("if !queue.is_empty()"),
             "queue predicate is conditional on a named queue"
+        );
+        // #21696 oracle: session filter is exact on both progress paths.
+        assert!(
+            seg.contains("req_str(req, \"session_id\")"),
+            "session filter present"
+        );
+        assert!(
+            seg.contains("json_extract(progress, '$.session_id') = ?"),
+            "live binding exact"
+        );
+        assert!(
+            seg.contains("json_extract(progress, '$.session_cleared.session_id') = ?"),
+            "cleared binding exact"
         );
     }
 
@@ -1894,6 +2753,10 @@ mod tests {
         // Third branch: the full sink predicate, ungated.
         let sink_branch = format!("OR ({HANDOFF_SQL})");
         assert!(pred.contains(&sink_branch), "sink branch present: {pred}");
+        assert!(
+            pred.starts_with("manual_only = 0 AND"),
+            "automatic pick excludes manual-only: {pred}"
+        );
         assert_eq!(pred.matches("not_before <= ?").count(), 2);
         assert_eq!(
             pred.matches('?').count(),
@@ -2478,6 +3341,304 @@ mod tests {
     }
 
     #[test]
+    fn sweep_revalidation_active_by_default_16006() {
+        // #16006 oracle (oracle: the default scheduled /sweep path,
+        // named here): the daily timer's revalidation request
+        // carries no observe_only field, so the default decides —
+        // and the default is now LIVE, so a satisfied
+        // broker-condition park becomes claimable instead of
+        // logging would_release forever (the #13143 exclusion
+        // leaves the sweeper as the only release path for these
+        // parks).
+        assert!(!sweep_observe_only(&json!({"revalidate": true})));
+        // Observe-only is an explicit opt-in; an explicit live
+        // request stays live.
+        assert!(sweep_observe_only(
+            &json!({"revalidate": true, "observe_only": true})
+        ));
+        assert!(!sweep_observe_only(
+            &json!({"revalidate": true, "observe_only": false})
+        ));
+        // The release rule under the default (live) mode: each
+        // satisfied broker condition releases, an unsatisfied one
+        // only confirms (the task stays parked), and a
+        // person_answer park never releases — it still waits for
+        // the person's /wake.
+        assert_eq!(
+            revalidate_outcome(Some("task_terminal"), Some("done"), None, false),
+            "released"
+        );
+        assert_eq!(
+            revalidate_outcome(Some("task_status"), Some("blocked"), Some("blocked"), false),
+            "released"
+        );
+        assert_eq!(
+            revalidate_outcome(Some("event_seen"), None, None, true),
+            "released"
+        );
+        assert_eq!(
+            revalidate_outcome(Some("task_terminal"), Some("queued"), None, false),
+            "confirmed"
+        );
+        assert_ne!(
+            revalidate_outcome(Some("person_answer"), None, None, false),
+            "released"
+        );
+        // Wiring oracle: verb_sweep resolves the mode through the
+        // #16006 default and hands it to revalidate_parked, whose
+        // released branch is the mutation that makes the task
+        // claimable again.
+        let src = test_source();
+        let sweep_seg = src
+            .split("fn verb_sweep(")
+            .nth(1)
+            .and_then(|s| s.split("\n/// `/coverage`").next())
+            .unwrap_or("");
+        assert!(
+            sweep_seg.contains("let observe_only = sweep_observe_only(req);"),
+            "verb_sweep must resolve observe_only through the #16006 default"
+        );
+        assert!(
+            sweep_seg.contains("revalidate_parked("),
+            "verb_sweep must run the revalidator"
+        );
+        let reval_seg = src
+            .split("fn revalidate_parked(")
+            .nth(1)
+            .and_then(|s| s.split("\n/// #16006: whether a /sweep request").next())
+            .unwrap_or("");
+        assert!(
+            reval_seg.contains("UPDATE tasks SET status = 'queued'"),
+            "a released park must become queued (claimable)"
+        );
+        assert!(
+            reval_seg.contains("\"park_released\""),
+            "a release must leave the park_released event"
+        );
+        assert!(
+            reval_seg.contains("if observe_only"),
+            "the observe branch must remain for explicit observe cycles"
+        );
+    }
+
+    #[test]
+    fn default_sweep_releases_satisfied_condition_parks_16006() {
+        // #16006 oracle (cherry-picked end-to-end sweep proof offered
+        // on #16022 from branch queue/26155-16006-revalidation-default):
+        // the default scheduled path — /sweep with revalidate and NO
+        // observe_only flag — releases satisfied broker-condition
+        // parks, keeps an unsatisfied one parked, and never releases
+        // a person_answer park (that waits for /wake). The pick
+        // exclusion (#13143) strands these rows without this path.
+        // Reuses the #13091 routed stub (identical wire shape).
+        let parked = task_select_reply_13091(vec![
+            parked_row_16006(401, &json!({"kind": "task_terminal", "task_id": 100})),
+            parked_row_16006(
+                402,
+                &json!({"kind": "task_status", "task_id": 200, "status": "blocked"}),
+            ),
+            parked_row_16006(
+                403,
+                &json!({"kind": "event_seen", "task_id": 300, "event_kind": "wake_ping"}),
+            ),
+            parked_row_16006(404, &json!({"kind": "person_answer"})),
+        ]);
+        // Sweeper call routing: target-status reads answer per
+        // task id (100 done, 200 still queued), the wake-event count
+        // is seen, and every write gets a bare ok.
+        let (url, captured) = stub_pipeline_routed_13091(vec![
+            ("\"value\":\"100\"", status_reply_16006("done")),
+            ("\"value\":\"200\"", status_reply_16006("queued")),
+            ("FROM events WHERE task_id", count_reply_16006(1)),
+            ("FROM tasks WHERE status = 'parked'", parked),
+        ]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        // No observe_only key: the request exercises the broker
+        // default, which #16006 flips to mutating.
+        let out = verb_sweep(
+            &backend,
+            &json!({
+                "revalidate": true,
+                "expire": false,
+                "dep_recheck": false,
+                "quarantine_recheck": false,
+                "time_recheck": false,
+                "closed_bound": false,
+                "labels_sync": false,
+            }),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        let rev = &out["row"]["revalidation"];
+        assert_eq!(out["row"]["observe_only"], false, "{out}");
+        assert_eq!(rev["released"], 2, "{out}");
+        assert_eq!(rev["confirmed"], 1, "{out}");
+        assert_eq!(rev["stale"], 1, "{out}");
+        assert_eq!(rev["would_release"], 0, "{out}");
+        // Exactly the two satisfied rows release to queued (401:
+        // terminal task done; 403: wake event seen); the
+        // unsatisfied task_status (402) and the person_answer park
+        // (404) only get their check stamps and stay parked.
+        let bodies = captured.lock().unwrap();
+        let updates: Vec<&String> = bodies
+            .iter()
+            .filter(|b| b.contains("UPDATE tasks SET"))
+            .collect();
+        assert_eq!(updates.len(), 4, "{bodies:?}");
+        let releases: Vec<&&String> = updates
+            .iter()
+            .filter(|b| b.contains("SET status = 'queued'"))
+            .collect();
+        assert_eq!(releases.len(), 2, "{bodies:?}");
+        for r in &releases {
+            let v: Value = serde_json::from_str(r).unwrap();
+            let args = &v["requests"][0]["stmt"]["args"];
+            let id = args.as_array().unwrap().last().unwrap();
+            assert!(
+                id["value"] == "401" || id["value"] == "403",
+                "only the satisfied parks release: {r}"
+            );
+        }
+        let stamps: Vec<&&String> = updates
+            .iter()
+            .filter(|b| !b.contains("SET status = 'queued'"))
+            .collect();
+        assert_eq!(stamps.len(), 2, "{bodies:?}");
+        for s in &stamps {
+            let v: Value = serde_json::from_str(s).unwrap();
+            let args = &v["requests"][0]["stmt"]["args"];
+            let id = args.as_array().unwrap().last().unwrap();
+            assert!(
+                id["value"] == "402" || id["value"] == "404",
+                "only the unsatisfied/person parks stamp: {s}"
+            );
+        }
+    }
+
+    #[test]
+    fn revalidation_rate_bound_16006() {
+        // #16006 appended criterion: revalidation is rate-bounded —
+        // no wake storm when many conditions flip at once, with the
+        // cadence/backoff observable in task history.
+        //
+        // Oracle (oracle: the per-cycle bound): the default scheduled
+        // /sweep path asks the store for at most `limit` oldest-due
+        // parked rows (default 500) whose last check is older than
+        // `min_age_seconds` (default 24h), and every examined row
+        // leaves a history-visible event (park_released on release,
+        // park_revalidated otherwise) plus a fresh last_checked_at —
+        // so a mass condition flip drains at most one bounded batch
+        // per sweep and never re-wakes inside the backoff window.
+        let parked = task_select_reply_13091(vec![
+            parked_row_16006(401, &json!({"kind": "task_terminal", "task_id": 100})),
+            parked_row_16006(
+                402,
+                &json!({"kind": "task_status", "task_id": 200, "status": "blocked"}),
+            ),
+            parked_row_16006(
+                403,
+                &json!({"kind": "event_seen", "task_id": 300, "event_kind": "wake_ping"}),
+            ),
+            parked_row_16006(404, &json!({"kind": "person_answer"})),
+        ]);
+        let (url, captured) = stub_pipeline_routed_13091(vec![
+            ("\"value\":\"100\"", status_reply_16006("done")),
+            ("\"value\":\"200\"", status_reply_16006("queued")),
+            ("FROM events WHERE task_id", count_reply_16006(1)),
+            ("FROM tasks WHERE status = 'parked'", parked),
+        ]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        // A tight explicit bound: at most 2 rows per cycle with a
+        // 1h backoff — the request must carry both to the store.
+        // (The stub has no SQL engine and answers canned rows
+        // regardless of LIMIT; the oracle asserts the bound is
+        // requested on the wire, which is what a real store
+        // enforces. Outcome counts below prove all four canned rows
+        // were examined exactly once this cycle.)
+        let out = verb_sweep(
+            &backend,
+            &json!({
+                "revalidate": true,
+                "expire": false,
+                "dep_recheck": false,
+                "quarantine_recheck": false,
+                "time_recheck": false,
+                "closed_bound": false,
+                "labels_sync": false,
+                "limit": 2,
+                "min_age_seconds": 3600,
+            }),
+        );
+        assert_eq!(out["ok"], true, "{out}");
+        let rev = &out["row"]["revalidation"];
+        assert_eq!(rev["released"], 2, "{out}");
+        assert_eq!(rev["confirmed"], 1, "{out}");
+        assert_eq!(rev["stale"], 1, "{out}");
+        let bodies = captured.lock().unwrap();
+        // 1. The parked read is bounded and oldest-due-first: one
+        // SELECT carrying LIMIT 2 and a ~1h-ago cutoff arg.
+        let selects: Vec<&String> = bodies
+            .iter()
+            .filter(|b| b.contains("FROM tasks WHERE status = 'parked'"))
+            .collect();
+        assert_eq!(selects.len(), 1, "{bodies:?}");
+        let sel: Value = serde_json::from_str(selects[0]).unwrap();
+        let stmt = sel["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| {
+                r["stmt"]["sql"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("FROM tasks WHERE status = 'parked'")
+            })
+            .expect("parked SELECT stmt")["stmt"]
+            .clone();
+        let sql = stmt["sql"].as_str().unwrap_or("");
+        assert!(
+            sql.contains("ORDER BY COALESCE(last_checked_at, updated_at) ASC"),
+            "{sql}"
+        );
+        assert!(sql.contains("LIMIT ?"), "{sql}");
+        let args = stmt["args"].as_array().cloned().unwrap_or_default();
+        assert_eq!(args.len(), 2, "{stmt}");
+        assert_eq!(args[1]["value"], "2", "{stmt}");
+        let cutoff = args[0]["value"].as_str().unwrap_or("").to_string();
+        assert!(cutoff.len() >= 20 && cutoff.ends_with('Z'), "{stmt}");
+        assert!(cutoff < now_iso(), "{stmt}");
+        // 2. Every examined row leaves history: 2 releases + 2
+        // check-stamps as events, so the cadence is observable in
+        // the event/task-history read surfaces.
+        let released_bodies = bodies
+            .iter()
+            .filter(|b| b.contains("\"park_released\""))
+            .count();
+        let revalidated_bodies = bodies
+            .iter()
+            .filter(|b| b.contains("\"park_revalidated\""))
+            .count();
+        assert_eq!(released_bodies, 2, "{bodies:?}");
+        assert_eq!(revalidated_bodies, 2, "{bodies:?}");
+        // 3. The broker defaults bound the unattended path: with no
+        // limit/min_age keys the cycle still caps at 500 rows with
+        // a 24h backoff — asserted at the source of the default.
+        let src = test_source();
+        let sweep_seg = src
+            .split("fn verb_sweep(")
+            .nth(1)
+            .and_then(|s| s.split("\n/// `/coverage`").next())
+            .unwrap_or("");
+        assert!(
+            sweep_seg.contains("req_i64(req, \"limit\").unwrap_or(500)"),
+            "the default sweep cycle must stay capped"
+        );
+        assert!(
+            sweep_seg.contains("req_i64(req, \"min_age_seconds\").unwrap_or(86_400)"),
+            "the default sweep cycle must keep its backoff"
+        );
+    }
+
+    #[test]
     fn dedupe_partition_live_hit_wins_and_terminal_is_newest() {
         let rows = vec![
             json!({"id": 1, "status": "done"}),
@@ -2861,6 +4022,46 @@ mod tests {
     }
 
     #[test]
+    fn claim_contention_sql_oracle_13602() {
+        // The fixture benchmark isolates the queued branch of the real
+        // default predicate and the id/status/attempts/timer recheck in
+        // claim_update_sql. Keep those seams visible so SQL drift fails
+        // before the Python contention oracle runs.
+        let src = test_source();
+        let pick = seg8217(
+            &src,
+            "pub(crate) fn default_pick_predicate(",
+            "\npub(crate) fn handoff_pick_predicate(",
+        );
+        assert!(pick.contains("status = 'queued' AND attempts < max_attempts"));
+        assert!(pick.contains("not_before IS NULL OR not_before <= ?"));
+        let update = seg8217(
+            &src,
+            "pub(crate) fn claim_update_sql(",
+            "\n/// The default (lane) pick predicate",
+        );
+        assert!(update.contains("WHERE id = ?"));
+        assert!(update.contains("AND ( {pick_predicate} )"));
+        assert!(update.contains("{PLATFORM_LIMIT_PICK_CLAUSE}"));
+
+        let output = std::process::Command::new("python3")
+            .arg("-I")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/claim_contention.py"
+            ))
+            .arg("--verify")
+            .output()
+            .expect("claim contention oracle requires Python 3 with stdlib sqlite3");
+        assert!(
+            output.status.success(),
+            "claim contention oracle failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
     fn claim_quarantine_budget_is_separate_from_race_budget_9609() {
         // #9609 oracle: quarantines in the claim pick loop carry
         // their own budget (MAX_CLAIM_QUARANTINES_PER_CALL), sized
@@ -3135,6 +4336,118 @@ mod tests {
     }
 
     #[test]
+    fn time_until_unix_parses_both_stored_shapes_14212() {
+        // Oracle: unix time. 2026-11-03T16:03:00Z is
+        // 1793721780; the fractional +00:00 form names the same
+        // instant and must parse to the same value — text order
+        // is not the oracle, the instant is.
+        assert_eq!(time_until_unix("2026-11-03T16:03:00Z"), Some(1793721780));
+        assert_eq!(
+            time_until_unix("2026-11-03T16:03:00.171848+00:00"),
+            Some(1793721780)
+        );
+        assert_eq!(time_until_unix("2026-11-16T00:14:04Z"), Some(1794788044));
+        // A non-UTC offset names its own instant: 05:30 at
+        // +05:30 is 00:00Z.
+        assert_eq!(
+            time_until_unix("2026-11-16T05:30:00+05:30"),
+            time_until_unix("2026-11-16T00:00:00Z")
+        );
+        // Garbage is never due: no parse, no release.
+        for bad in ["", "banana", "3600", "2026-11-03T16:03:00.171848+00:0"] {
+            assert_eq!(time_until_unix(bad), None, "{bad} must not parse");
+        }
+    }
+
+    #[test]
+    fn time_recheck_verdict_matrix_14212() {
+        // Oracle: the #14212 acceptance shape — a blocked row
+        // whose only wait is a lapsed {"kind": "time"} condition
+        // releases; every other owner of the row outranks the
+        // timer.
+        let now = 1795000000i64; // 2026-11-18, after both stored forms
+        let fossil = json!({
+            "status": "blocked", "progress": {}, "result": {},
+            "ready_condition": {"kind": "time", "until": "2026-11-03T16:03:00.171848+00:00"},
+        });
+        assert_eq!(time_recheck_verdict(&fossil, now), TimeRecheck::Release);
+        let fossil_z = json!({
+            "status": "blocked", "progress": {}, "result": {},
+            "ready_condition": {"kind": "time", "until": "2026-11-16T00:14:04Z"},
+        });
+        assert_eq!(time_recheck_verdict(&fossil_z, now), TimeRecheck::Release);
+        // Time not yet come, and an unparseable time: not due.
+        let future = json!({
+            "status": "blocked", "progress": {}, "result": {},
+            "ready_condition": {"kind": "time", "until": "2027-01-01T00:00:00Z"},
+        });
+        assert_eq!(time_recheck_verdict(&future, now), TimeRecheck::NotDue);
+        let garbage = json!({
+            "status": "blocked", "progress": {}, "result": {},
+            "ready_condition": {"kind": "time", "until": "banana"},
+        });
+        assert_eq!(time_recheck_verdict(&garbage, now), TimeRecheck::NotDue);
+        // A lane block owns its row even under a stale lapsed
+        // time condition (#10714's rule, applied to this pass).
+        let lane = json!({
+            "status": "blocked",
+            "progress": {"blocker": "waiting on review", "blocked_via": "lane"},
+            "result": {},
+            "ready_condition": {"kind": "time", "until": "2026-11-03T16:03:00Z"},
+        });
+        assert_eq!(time_recheck_verdict(&lane, now), TimeRecheck::NotApplicable);
+        // A dep record owns its row (#8276's rechecker).
+        let dep = json!({
+            "status": "blocked", "progress": {}, "result": {},
+            "blocked_deps": [{"kind": "task", "task_id": 42}],
+            "ready_condition": {"kind": "time", "until": "2026-11-03T16:03:00Z"},
+        });
+        assert_eq!(time_recheck_verdict(&dep, now), TimeRecheck::NotApplicable);
+        // Not blocked, or not a time condition: not this pass.
+        let parked = json!({
+            "status": "parked", "progress": {}, "result": {},
+            "ready_condition": {"kind": "time", "until": "2026-11-03T16:03:00Z"},
+        });
+        assert_eq!(
+            time_recheck_verdict(&parked, now),
+            TimeRecheck::NotApplicable
+        );
+        let other = json!({
+            "status": "blocked", "progress": {}, "result": {},
+            "ready_condition": {"kind": "task_terminal", "task_id": 42},
+        });
+        assert_eq!(
+            time_recheck_verdict(&other, now),
+            TimeRecheck::NotApplicable
+        );
+    }
+
+    #[test]
+    fn time_recheck_wiring_oracles_14212() {
+        // Routes, sweep ride, client surface — the same wiring
+        // shape the quarantine rechecker established in #10648.
+        let src = &test_source();
+        let impl_src = src.split("#[cfg(test)]").next().unwrap_or("");
+        assert!(impl_src.contains("\"/time-recheck\" => verb_time_recheck"));
+        let impl_flat = impl_src.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(impl_flat.contains("run_time_rechecks( t, req_i64(req, \"time_limit\")"));
+        assert!(impl_src.contains("run_time_rechecks(t, req_i64(req, \"limit\")"));
+        assert!(impl_src.contains("\"via\": \"time_recheck\""));
+        let client_src = [
+            include_str!("client/transport.rs"),
+            include_str!("client/support.rs"),
+            include_str!("client/commands_query.rs"),
+            include_str!("client/commands_lifecycle.rs"),
+            include_str!("client/fallback_stack.rs"),
+            include_str!("client.rs"),
+        ]
+        .concat();
+        let client_src = client_src.as_str();
+        assert!(client_src.contains("\"time-recheck\" => cmd_time_recheck"));
+        assert!(client_src.contains("call(\"/time-recheck\""));
+    }
+
+    #[test]
     fn stored_not_before_rule_9179() {
         // #9179 (closing the #6426 bypass): the values the audit
         // found stored verbatim — delay-seconds in the absolute
@@ -3183,6 +4496,183 @@ mod tests {
     }
 
     #[test]
+    fn health_malformed_parked_includes_null_not_before_9179() {
+        // Oracle: stored not_before values must pass the same validator
+        // used by the hygiene fold; NULL is not an RFC 3339 timestamp.
+        // Health must therefore fetch NULL rows rather than filtering
+        // them out before the fold can report them.
+        let src = &test_source();
+        let sql = src
+            .split("SELECT queue, not_before FROM tasks")
+            .nth(1)
+            .and_then(|s| s.split("let hrows").next())
+            .unwrap_or("");
+        assert!(sql.contains("status = 'parked'"), "{sql}");
+        assert!(
+            !sql.contains("not_before IS NOT NULL"),
+            "NULL not_before rows must reach the malformed-row validator: {sql}"
+        );
+        let mut by_queue: Map<String, Value> = Map::new();
+        by_queue.insert("q1".to_string(), health_entry("q1"));
+        apply_malformed_parked(&mut by_queue, &[json!({"queue": "q1", "not_before": null})]);
+        assert_eq!(by_queue["q1"]["malformed_parked"], 1);
+    }
+
+    #[test]
+    fn health_lease_recovery_sql_matches_event_partition() {
+        // Oracle: independent integer-time partition of durable events, not task status
+        // or SQL text. Exercise the exact production query and its JSON health fold.
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tasks (id INTEGER PRIMARY KEY, queue TEXT, status TEXT);
+             CREATE TABLE events (task_id INTEGER, kind TEXT, created_at TEXT);
+             INSERT INTO tasks VALUES (1, 'busy', 'done'), (2, 'other', 'claimed'),
+               (3, 'quiet', 'failed');",
+        )
+        .unwrap();
+        let now = 1_797_249_600_i64;
+        let day = 86_400_i64;
+        let mut events = Vec::new();
+        for offset in [
+            1,
+            0,
+            -1,
+            -day + 1,
+            -day,
+            -day - 1,
+            -7 * day + 1,
+            -7 * day,
+            -7 * day - 1,
+            -14 * day + 1,
+            -14 * day,
+            -14 * day - 1,
+        ] {
+            events.push((1_i64, "lease_expired", offset));
+        }
+        events.extend([
+            (1, "lease_expired", -1), // repeated recovery of the same later-done task
+            (2, "lease_expired", -1),
+            (2, "lease_expired", -8 * day),
+            (1, "lease_expired_at_cap", -1),
+            (1, "failed", -1),
+            (1, "completed", -1),
+            (1, "label_repaired", -1),
+            (3, "failed", -1), // failed rows alone are not recoveries
+        ]);
+        for (task, kind, offset) in &events {
+            conn.execute(
+                "INSERT INTO events VALUES (?, ?, ?)",
+                rusqlite::params![task, kind, iso(now + offset)],
+            )
+            .unwrap();
+        }
+        for filter in [
+            None,
+            Some("busy"),
+            Some("other"),
+            Some("quiet"),
+            Some("absent"),
+        ] {
+            let (sql, args) = health_lease_recovery_query(now, filter);
+            let args: Vec<_> = args
+                .into_iter()
+                .map(|arg| match arg {
+                    Arg::Text(s) => rusqlite::types::Value::Text(s),
+                    _ => panic!("health recovery query only binds timestamps and queue"),
+                })
+                .collect();
+            let mut stmt = conn.prepare(&sql).unwrap();
+            let rows: Vec<Value> = stmt
+                .query_map(rusqlite::params_from_iter(args), |r| {
+                    Ok(json!({
+                        "queue": r.get::<_, String>(0)?,
+                        "lease_recovered_24h": r.get::<_, i64>(1)?,
+                        "lease_recovered_7d": r.get::<_, i64>(2)?,
+                        "lease_recovered_previous_7d": r.get::<_, i64>(3)?,
+                    }))
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            let mut by_queue = Map::new();
+            for q in ["busy", "other", "quiet"] {
+                if filter.is_none_or(|f| f == q) {
+                    by_queue.insert(q.to_string(), health_entry(q));
+                }
+            }
+            apply_lease_recoveries(&mut by_queue, &rows);
+            assert_eq!(
+                rows.len(),
+                by_queue
+                    .values()
+                    .filter(|entry| {
+                        let q = entry["queue"].as_str().unwrap();
+                        events.iter().any(|(task, kind, offset)| {
+                            let event_queue = if *task == 2 {
+                                "other"
+                            } else if *task == 3 {
+                                "quiet"
+                            } else {
+                                "busy"
+                            };
+                            event_queue == q
+                                && *kind == "lease_expired"
+                                && *offset > -14 * day
+                                && *offset <= 0
+                        })
+                    })
+                    .count(),
+                "filter={filter:?}"
+            );
+            for (q, entry) in &by_queue {
+                let mut expected = [0_i64; 3];
+                for (task, kind, offset) in &events {
+                    let event_queue = match task {
+                        1 => "busy",
+                        2 => "other",
+                        _ => "quiet",
+                    };
+                    if event_queue != q || *kind != "lease_expired" || *offset > 0 {
+                        continue;
+                    }
+                    if *offset > -day {
+                        expected[0] += 1;
+                    }
+                    if *offset > -7 * day {
+                        expected[1] += 1;
+                    }
+                    if *offset > -14 * day && *offset <= -7 * day {
+                        expected[2] += 1;
+                    }
+                }
+                for (key, count) in [
+                    "lease_recovered_24h",
+                    "lease_recovered_7d",
+                    "lease_recovered_previous_7d",
+                ]
+                .into_iter()
+                .zip(expected)
+                {
+                    assert_eq!(entry[key], json!(count), "{q}/{key}, filter={filter:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn health_lease_recovery_quiet_queue_defaults() {
+        // Oracle: a queue with no durable recovery events has zero in every window.
+        let entry = health_entry("quiet");
+        for key in [
+            "lease_recovered_24h",
+            "lease_recovered_7d",
+            "lease_recovered_previous_7d",
+        ] {
+            assert_eq!(entry[key], json!(0), "{key}");
+        }
+    }
+
+    #[test]
     fn health_entry_defaults_at_cap_queued_to_zero() {
         let e = health_entry("repo-health-code-pilot");
         assert_eq!(e.get("at_cap_queued"), Some(&json!(0)));
@@ -3190,6 +4680,90 @@ mod tests {
         // #8234: the sink is its own health bucket — 'parked' in
         // health output means genuine waits only.
         assert_eq!(e.get("handed_off"), Some(&json!(0)));
+    }
+
+    #[test]
+    fn health_entry_defaults_failed_events_to_zero() {
+        // #1233 criterion 1 ("zero dead-in-queue over a rolling 7
+        // days") is unmeasured today: health lumps failed terminal
+        // events into terminal_events_24h/7d together with completed
+        // ones, so a queue can show 2846 terminal events in 7d with
+        // no way to tell whether any were failures. The failed-only
+        // counters default to zero here and are filled by the
+        // terminal-events fold.
+        let e = health_entry("repo-health-code-pilot");
+        assert_eq!(e.get("failed_events_24h"), Some(&json!(0)));
+        assert_eq!(e.get("failed_events_7d"), Some(&json!(0)));
+    }
+
+    #[test]
+    fn terminal_events_fold_splits_failed_from_completed() {
+        // Fixture for #1233: queue-mixed had 5 terminal events in
+        // 7d (3 in 24h), of which 2 were failures (1 in 24h);
+        // queue-clean had terminal events but zero failures;
+        // queue-quiet had none.
+        let mut by_queue: Map<String, Value> = Map::new();
+        for q in ["queue-mixed", "queue-clean", "queue-quiet"] {
+            by_queue.insert(q.to_string(), health_entry(q));
+        }
+        let rows = vec![
+            json!({"queue": "queue-mixed", "n24": 3, "n7": 5, "f24": 1, "f7": 2}),
+            json!({"queue": "queue-clean", "n24": 4, "n7": 9, "f24": 0, "f7": 0}),
+        ];
+        apply_terminal_events(&mut by_queue, &rows);
+        let mixed = &by_queue["queue-mixed"];
+        assert_eq!(mixed.get("terminal_events_24h"), Some(&json!(3)));
+        assert_eq!(mixed.get("terminal_events_7d"), Some(&json!(5)));
+        assert_eq!(mixed.get("failed_events_24h"), Some(&json!(1)));
+        assert_eq!(mixed.get("failed_events_7d"), Some(&json!(2)));
+        // Completed-only rows leave the failed counters at zero,
+        // and a queue with no terminal events at all keeps every
+        // default.
+        assert_eq!(
+            by_queue["queue-clean"].get("failed_events_7d"),
+            Some(&json!(0))
+        );
+        assert_eq!(
+            by_queue["queue-quiet"].get("failed_events_7d"),
+            Some(&json!(0))
+        );
+        assert_eq!(
+            by_queue["queue-quiet"].get("terminal_events_7d"),
+            Some(&json!(0))
+        );
+    }
+
+    #[test]
+    fn health_failed_events_count_terminal_failures_only() {
+        // Codex review on #12682 (discussion 4660035001): the
+        // failed-only sums counted every 'failed' event, so a
+        // transient requeue or a block read as a dead-in-queue
+        // failure, while a terminal lease expiry at cap read as
+        // zero. The terminal-events query must distinguish
+        // dispositions: requeued and blocked 'failed' events are
+        // live retries, lease_expired_at_cap is a terminal failure.
+        let src = &test_source();
+        let seg = seg8217(src, "fn verb_health(", "Merge-intent stack storage");
+        assert!(
+            seg.contains("'lease_expired_at_cap'"),
+            "the kind filter includes terminal lease-expiry events"
+        );
+        assert!(
+            seg.contains("json_extract(e.detail, '$.requeued')"),
+            "the failed sums read the requeued disposition from the event detail"
+        );
+        assert!(
+            seg.contains("json_extract(e.detail, '$.reason_class')"),
+            "the failed sums read the reason_class disposition from the event detail"
+        );
+        assert!(
+            seg.contains("'blocked'"),
+            "blocked failures are excluded from the terminal failed sums"
+        );
+        assert!(
+            !seg.contains("e.kind = 'failed' THEN 1"),
+            "the failed sums no longer count every 'failed' event"
+        );
     }
 
     #[test]
@@ -3338,6 +4912,71 @@ mod tests {
             gate(&slice, &json!({"commit": "abc123"})).is_ok(),
             "a commit is slice evidence too"
         );
+    }
+
+    #[test]
+    fn suspect_completion_stamp_14268() {
+        // #14268 ask 2 oracle: the stamp fires exactly on the
+        // false-completion signature — the completion carries no
+        // result and no worker activity was recorded since the
+        // claim. Any result content, or any recorded activity,
+        // clears it.
+        let stamp = suspect_completion_stamp(&json!({}), 0)
+            .expect("empty result + no activity is the suspect shape");
+        assert_eq!(
+            stamp["reason"],
+            "done_with_no_result_and_no_activity_history"
+        );
+        assert!(suspect_completion_stamp(&json!(null), 0).is_some());
+        assert!(suspect_completion_stamp(&json!({"note": "did the work"}), 0).is_none());
+        assert!(suspect_completion_stamp(&json!({}), 1).is_none());
+        assert!(suspect_completion_stamp(&json!({"note": "did the work"}), 3).is_none());
+        // A non-object result is content, never the empty shape.
+        assert!(suspect_completion_stamp(&json!("done"), 0).is_none());
+    }
+
+    #[test]
+    fn verb_complete_surfaces_suspect_completions_14268() {
+        // #14268 ask 2, source oracle: verb_complete counts the
+        // task's activity, stamps the stored result with the
+        // verdict, flags the completed event and writes the
+        // dedicated suspect_completion event. The activity count
+        // excludes the claim ceremony's own writes, so a bare
+        // claim can never clear the shape by itself.
+        let src = &test_source();
+        let seg = src
+            .split("fn verb_complete(")
+            .nth(1)
+            .and_then(|s| s.split("\npub(crate) fn ").next())
+            .unwrap_or("");
+        assert!(
+            seg.contains("activity_event_count(t, task_id)"),
+            "verb_complete counts prior activity before mutating"
+        );
+        assert!(
+            seg.contains("suspect_completion_stamp(&result, n)"),
+            "verb_complete stamps the suspect shape on the result"
+        );
+        assert!(
+            seg.contains("\"suspect_completion\""),
+            "verb_complete writes the suspect_completion event"
+        );
+        let counter = src
+            .split("fn activity_event_count(")
+            .nth(1)
+            .and_then(|s| s.split("\npub(crate) fn ").next())
+            .unwrap_or("");
+        for kind in [
+            "'claimed'",
+            "'session_bound'",
+            "'lane_session_bound'",
+            "'model_stamp'",
+        ] {
+            assert!(
+                counter.contains(kind),
+                "activity count excludes claim-ceremony kind {kind}"
+            );
+        }
     }
 
     #[test]
@@ -4230,6 +5869,85 @@ mod tests {
     }
 
     #[test]
+    fn bundle_cap_refusal_boundary_11333() {
+        // #11333 oracle: the broker's own claim count for a
+        // (lane, session) launch. Below the cap there is no
+        // refusal; at the cap the next ordinary claim is refused
+        // with a message naming the cap, the launch and the
+        // count — enforcement lives in this decision, not in any
+        // lane prompt.
+        assert_eq!(BUNDLE_CLAIM_CAP, 10);
+        for n in [0, 1, 9] {
+            assert_eq!(bundle_cap_refusal(n, "any-n", "ses_x"), None, "count {n}");
+        }
+        for n in [10, 11, 25] {
+            let msg = bundle_cap_refusal(n, "any-n", "ses_x").expect("refusal at cap");
+            assert!(msg.contains("bundle cap"), "{msg}");
+            assert!(msg.contains("10"), "{msg}");
+            assert!(msg.contains("any-n") && msg.contains("ses_x"), "{msg}");
+            assert!(msg.contains(&n.to_string()), "{msg}");
+            assert!(msg.starts_with("claim_repo_task:"), "{msg}");
+        }
+    }
+
+    #[test]
+    fn bundle_cap_count_sql_counts_only_ordinary_picks_11333() {
+        // The counting oracle counts 'claimed' events carrying
+        // the ordinary-pick mark for exactly this (lane,
+        // session): handoff picks (pick="handed_off") and by-id
+        // / transfer claims (no pick mark) can never enter the
+        // count. The behavioural run of this SQL against
+        // fabricated events lives in tests/bundle_cap_sql.py.
+        let sql = BUNDLE_CLAIM_COUNT_SQL;
+        assert!(sql.contains("kind = 'claimed'"), "{sql}");
+        assert!(
+            sql.contains("json_extract(detail, '$.pick') = 'default'"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("json_extract(detail, '$.lane_id') = ?"),
+            "{sql}"
+        );
+        assert!(
+            sql.contains("json_extract(detail, '$.session_id') = ?"),
+            "{sql}"
+        );
+    }
+
+    #[test]
+    fn bundle_cap_gate_sits_in_pick_and_batch_paths_11333() {
+        let src = &test_source();
+        // The gate runs inside the pick path, before the pick
+        // loop, and handoff picks skip it.
+        let pick = seg8217(src, "fn claim_pick_once(", "\nfn parse_batch_count(");
+        let gate = pick.find("bundle_cap_gate").expect("gate in pick path");
+        let loop_start = pick.find("let mut row: Value;").expect("pick loop");
+        assert!(gate < loop_start, "gate precedes the pick loop");
+        assert!(pick.contains("if !handoff_pick"), "handoff picks exempt");
+        // The batch loop clamps to the launch's remaining
+        // allowance so a batch stops at exactly the cap.
+        let batch = seg8217(src, "fn verb_claim_batch(", "\nfn verb_claim(");
+        assert!(
+            batch.contains("bundle_claim_count"),
+            "batch consults the count"
+        );
+        assert!(
+            batch.contains("bundle_cap_refusal"),
+            "batch refuses at the cap"
+        );
+        assert!(
+            batch.contains("count.min(BUNDLE_CLAIM_CAP - claimed)"),
+            "batch clamps to the allowance"
+        );
+        // Exempt by construction: by-id and transfer claims
+        // never call the gate.
+        let by_id = seg8217(src, "fn claim_by_id(", "\n/// The pick path's claim UPDATE");
+        assert!(!by_id.contains("bundle_cap"), "by-id exempt");
+        let transfer = seg8217(src, "fn claim_transfer(", "\n/// By-id claim:");
+        assert!(!transfer.contains("bundle_cap"), "transfer exempt");
+    }
+
+    #[test]
     fn batch_count_parsing_and_cap_8217() {
         // The cap is a named constant with the reasoning on #8217:
         // one batch = one lane touch = one supervisor.
@@ -4544,7 +6262,12 @@ mod tests {
         // Oracle: release is holder-checked and reason-required,
         // and returns the row to `queued` with its lease and
         // session binding cleared and a `released` audit event;
-        // attempts are NOT handed back.
+        // attempts are NOT handed back. #12901 exception: a
+        // release whose claim consumed the last attempt fails the
+        // row at the cap instead (the #6463 expiry_disposition
+        // oracle, sink rows exempt), with the reason in last_error
+        // and a `failed` audit event — a queued return there is
+        // the unclaimable churn zombie.
         let src = &test_source();
         let seg = seg8217(
             src,
@@ -4558,12 +6281,59 @@ mod tests {
             "DELETE FROM leases",
             "attempt change",
             "SET status = 'queued'",
+            "expiry_disposition(attempts, max_attempts)",
+            "expired_claim_returns_to_sink(&progress)",
+            "SET status = 'failed'",
+            "released at attempt cap",
+            "\"released_at_cap\": true",
         ] {
             assert!(seg.contains(needle), "verb_release misses {needle}");
         }
         assert!(
             src.contains("\"/release\" => verb_release(t, req),"),
             "release is dispatched"
+        );
+    }
+
+    #[test]
+    fn release_platform_limit_contract_14993() {
+        // Oracle (#14993): a release can record a platform
+        // limitation -- the route-mismatch hand-back -- so the
+        // claim pick stops offering the task to seats of the wrong
+        // family (the five redraws of laptop-routed task 23528).
+        // verb_release validates the pair with the lane verb's own
+        // validator before anything mutates, writes it to the lane
+        // ledger the pick clause reads (upserting a minimal row
+        // when the claim never created one), records it on the
+        // `released` event, and the client passes both flags
+        // through under the lane verb's field names.
+        let src = &test_source();
+        let seg = seg8217(
+            src,
+            "pub(crate) fn verb_release(",
+            "\npub(crate) fn verb_wake(",
+        );
+        for needle in [
+            "platform_limit_error(limit_platform.as_deref(), limit_reason.as_deref())",
+            "UPDATE repo_task_lane_ledger SET platform_limit = ?",
+            "INSERT INTO repo_task_lane_ledger",
+            "\"platform_limit\": limit_family",
+            "\"platform_limit_reason\": limit_reason",
+        ] {
+            assert!(seg.contains(needle), "verb_release misses {needle}");
+        }
+        let client_src = [
+            include_str!("client/support.rs"),
+            include_str!("client/commands_lifecycle.rs"),
+        ]
+        .concat();
+        assert!(
+            client_src.contains("\"platform_limit\": args.get(\"limit-platform\")"),
+            "the release client passes --limit-platform through"
+        );
+        assert!(
+            client_src.contains("\"platform_limit_reason\": args.get(\"limit-reason\")"),
+            "the release client passes --limit-reason through"
         );
     }
 
