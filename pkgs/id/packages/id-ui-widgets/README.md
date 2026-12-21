@@ -107,3 +107,9 @@ selection. Use UTF-8 byte offsets on codepoint boundaries, not UTF-16
 indices or grapheme counts. It never constructs the edited draft and
 does not imply the draft can be sent; keep using `project` for host
 access and readiness.
+
+`Meter.project_segments(value, capacity, thresholds, segments)`
+adds renderer-ready fill values in basis points (0–10,000) to the
+same meter projection. Full segments come first, at most one is
+partially filled, and unfilled segments remain present as zeros.
+Rendering style and accessibility labels still belong to the host.

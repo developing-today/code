@@ -71,3 +71,27 @@ expect match Meter.project(999_999_999_999, 1_000_000_000_000, thresholds, 128) 
     }
     _ => Bool.False
 }
+
+expect match (
+    Meter.project_segments(1, 3, thresholds, 5),
+    Meter.project_segments(0, 3, thresholds, 2),
+    Meter.project_segments(11, 3, thresholds, 2),
+    Meter.project_segments(1, 3, thresholds, 129),
+) {
+    (Ok(partial_meter), Ok(empty_meter), Ok(full_meter), Err(Meter.Failure.BadSegments)) =>
+        partial_meter.fills == [10000, 6666, 0, 0, 0]
+        and empty_meter.fills == [0, 0] and full_meter.fills == [10000, 10000]
+        and full_meter.meter.overflow == 8
+    _ => Bool.False
+}
+
+expect List.all([1.U64, 4, 128], |segments|
+    List.all(List.map_with_index(List.repeat(Bool.True, 17), |_, index| index), |value|
+        match Meter.project_segments(value, 16, thresholds, segments) {
+            Err(_) => Bool.False
+            Ok(rendered) => List.len(rendered.fills) == segments
+                and List.fold(rendered.fills, 0, |sum, fill| sum + fill)
+                    == rendered.meter.whole_segments * 10000 + rendered.meter.partial_bps
+        }
+    )
+)
