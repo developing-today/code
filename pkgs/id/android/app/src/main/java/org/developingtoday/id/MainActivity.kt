@@ -178,9 +178,9 @@ class MainActivity : Activity() {
                     val (col, line) = cellOf(0)
                     val cellWidth = surface.paint.measureText("M").coerceAtLeast(1f)
                     val cellHeight = surface.lineHeight.coerceAtLeast(1)
-                    val vxCells = -vx.toDouble() / cellWidth
-                    val vyCells = -vy.toDouble() / cellHeight
-                    if (vxCells.isFinite() && vyCells.isFinite()) {
+                    val vxCells = pixelsPerSecondToCells(vx, cellWidth)
+                    val vyCells = pixelsPerSecondToCells(vy, cellHeight.toFloat())
+                    if (vxCells != null && vyCells != null) {
                         native.nativeFling(sessionId, col, line, vxCells, vyCells)
                     }
                 }
@@ -407,7 +407,7 @@ class MainActivity : Activity() {
             status.text = "Native transport is not loaded."
             return
         }
-        if (address.isBlank() || capability.isBlank()) {
+        if (!canStartConnection(address, capability)) {
             status.text = "Enter a host address and join capability."
             return
         }
@@ -440,15 +440,10 @@ class MainActivity : Activity() {
                     val state = snapshot.optString("status", "error")
                     when (state) {
                         "connected" -> {
-                            val notice = snapshot.optString("notice", "")
-                            status.text = if (notice.isBlank() || snapshot.isNull("notice")) {
-                                "Connected to live app"
-                            } else {
-                                "Connected to live app ($notice)"
-                            }
+                            val notice = if (snapshot.isNull("notice")) null else snapshot.optString("notice", "")
+                            status.text = formatConnectedStatus(notice)
                             val view = snapshot.optJSONObject("view")
-                            val text = view?.optString("data").orEmpty()
-                            val shown = if (text.isBlank()) "Remote app returned an empty view." else text
+                            val shown = formatSurfaceViewText(view?.optString("data"))
                             if (shown != surface.text.toString()) {
                                 surface.text = shown
                                 Log.i(LOG_TAG, "view shown uptimeMs=${SystemClock.uptimeMillis()} text=$shown")
@@ -503,11 +498,36 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private companion object {
-        const val LOG_TAG = "IdRemote"
-        const val STATE_ADDRESS = "remoteDraftAddress"
-        const val STATE_WORLD = "remoteDraftWorld"
-        const val STATE_CAPABILITY_REQUIRED = "remoteDraftCapabilityRequired"
-        const val CAPABILITY_HINT = "Join capability"
+    internal companion object {
+        private const val LOG_TAG = "IdRemote"
+        private const val STATE_ADDRESS = "remoteDraftAddress"
+        private const val STATE_WORLD = "remoteDraftWorld"
+        private const val STATE_CAPABILITY_REQUIRED = "remoteDraftCapabilityRequired"
+        private const val CAPABILITY_HINT = "Join capability"
+
+        internal fun canStartConnection(address: String, capability: String): Boolean =
+            address.isNotBlank() && capability.isNotBlank()
+
+        internal fun formatConnectedStatus(notice: String?): String =
+            if (notice.isNullOrBlank()) {
+                "Connected to live app"
+            } else {
+                "Connected to live app ($notice)"
+            }
+
+        internal fun formatSurfaceViewText(rawText: String?): String =
+            if (rawText.isNullOrBlank()) {
+                "Remote app returned an empty view."
+            } else {
+                rawText
+            }
+
+        internal fun pixelsPerSecondToCells(velocityPx: Float, cellSizePx: Float): Double? {
+            if (!velocityPx.isFinite() || !cellSizePx.isFinite() || cellSizePx <= 0f) {
+                return null
+            }
+            val cells = -velocityPx.toDouble() / cellSizePx.toDouble()
+            return cells.takeIf { it.isFinite() }
+        }
     }
 }
