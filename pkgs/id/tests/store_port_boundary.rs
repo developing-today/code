@@ -95,6 +95,15 @@ impl StorePort for id_transport_nats::NatsStream {
     };
 }
 
+// Request/response transport: the authenticated Iroh meta protocol handler.
+impl StorePort for id_sync::protocol::MetaProtocol {
+    const ENTRY: PortEntry = PortEntry {
+        kind: "transport",
+        owner_crate: "id-sync",
+        authority: "authenticated request/response dispatch and scoped failures; no storage ownership",
+    };
+}
+
 /// The classification the architecture document must agree with.
 fn classification() -> Vec<PortEntry> {
     vec![
@@ -104,6 +113,7 @@ fn classification() -> Vec<PortEntry> {
         id_sync::envelope_outbox::Outbox::ENTRY,
         id_store::port_adapter::StoreProfile::ENTRY,
         id_transport_nats::NatsStream::ENTRY,
+        id_sync::protocol::MetaProtocol::ENTRY,
     ]
 }
 
@@ -133,7 +143,15 @@ fn validate_classification(entries: &[PortEntry]) -> Result<(), FlatteningError>
             return Err(FlatteningError::DuplicateAuthority(entry.authority));
         }
     }
-    for required in ["blob", "event", "world", "sync", "record", "message-stream"] {
+    for required in [
+        "blob",
+        "event",
+        "world",
+        "sync",
+        "record",
+        "message-stream",
+        "transport",
+    ] {
         if !kinds.contains(required) {
             return Err(FlatteningError::MissingKind(required));
         }
@@ -174,9 +192,11 @@ fn each_port_is_a_distinct_type_with_a_distinct_owner() {
     assert_distinct_types::<id_transport_nats::NatsStream, id_store::store::StoreType>();
     assert_distinct_types::<id_transport_nats::NatsStream, id_sync::envelope_outbox::Outbox>();
     assert_distinct_types::<id_transport_nats::NatsStream, id_store::port_adapter::StoreProfile>();
+    assert_distinct_types::<id_sync::protocol::MetaProtocol, id_store::store::StoreType>();
+    assert_distinct_types::<id_sync::protocol::MetaProtocol, id_transport_nats::NatsStream>();
 
     let entries = classification();
-    assert_eq!(entries.len(), 6);
+    assert_eq!(entries.len(), 7);
     validate_classification(&entries).expect("the real classification is not flattened");
 }
 
@@ -380,6 +400,10 @@ fn fixture_rejects_flattening_all_stores_into_one() {
             kind: "store",
             ..id_transport_nats::NatsStream::ENTRY
         },
+        PortEntry {
+            kind: "store",
+            ..id_sync::protocol::MetaProtocol::ENTRY
+        },
     ];
     assert_eq!(
         validate_classification(&flattened),
@@ -494,6 +518,7 @@ fn architecture_doc_names_each_store_separately() {
         "EventStore",
         "FileJournal",
         "Outbox",
+        "MetaProtocol",
         "consumer-owned",
         "compatibility adapter",
     ] {
@@ -520,6 +545,7 @@ fn research_evidence_sources_exist() {
         "crates/id-worlds/src/world_store.rs",
         "crates/id-sync/src/envelope_outbox.rs",
         "crates/id-transport-nats/src/lib.rs",
+        "crates/id-sync/src/protocol.rs",
     ] {
         assert!(
             manifest_dir.join(rel).exists(),
