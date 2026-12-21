@@ -11,22 +11,33 @@ import java.util.concurrent.Executors;
 final class AccountBadge {
     private final Activity host;
     private final Button button;
-    private final View google;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private AppSession current = AppSession.CHECKING;
     private boolean resumed;
+    private boolean closed;
     private int generation;
     private String pending;
+    private String lastSettledDescription;
 
-    AccountBadge(Activity host, Button button, View google) {
+    AccountBadge(Activity host, Button button) {
         this.host = host;
         this.button = button;
-        this.google = google;
     }
 
     String description() { return current.description; }
 
+    // A stale guest label can race with another window signing in. Never
+    // start a provider request while a session is present or uncertain.
+    static boolean offerReturning(AppSession session, String cookie) {
+        return session == AppSession.GUEST && "".equals(cookie);
+    }
+
+    void openAccount() {
+        HostedActivity.openAccount(host, offerReturning(current, cookie()));
+    }
+
     void resume() {
+        if (closed) return;
         resumed = true;
         refresh();
     }
@@ -43,7 +54,7 @@ final class AccountBadge {
     }
 
     void refresh() {
-        if (!resumed) return;
+        if (!resumed || closed || io.isShutdown()) return;
         String cookie = cookie();
         if (cookie != null && cookie.equals(pending)) return;
         int request = ++generation;
@@ -65,15 +76,32 @@ final class AccountBadge {
         });
     }
 
+    static int announcementMode(AppSession session, String previousSettledDescription) {
+        if (session == null || session == AppSession.CHECKING || session.description == null) {
+            return View.ACCESSIBILITY_LIVE_REGION_NONE;
+        }
+        return !session.description.equals(previousSettledDescription)
+                ? View.ACCESSIBILITY_LIVE_REGION_POLITE : View.ACCESSIBILITY_LIVE_REGION_NONE;
+    }
+
+    static String contentDescription(AppSession session) {
+        AppSession effective = session != null ? session : AppSession.UNVERIFIED;
+        return effective.description + " Open app account";
+    }
+
     private void show(AppSession session) {
-        current = session;
-        button.setText(session.label);
-        button.setContentDescription(session.description + " Open app account");
-        if (google != null) google.setVisibility(session.signedIn || session == AppSession.CHECKING
-                ? View.GONE : View.VISIBLE);
+        AppSession effective = session != null ? session : AppSession.UNVERIFIED;
+        current = effective;
+        // A cookie recheck can show Checking before reporting the same account.
+        // Only a changed, settled description should speak automatically.
+        button.setAccessibilityLiveRegion(announcementMode(effective, lastSettledDescription));
+        if (effective != AppSession.CHECKING) lastSettledDescription = effective.description;
+        button.setText(effective.label);
+        button.setContentDescription(contentDescription(effective));
     }
 
     void close() {
+        closed = true;
         pause();
         io.shutdownNow();
     }

@@ -792,8 +792,8 @@ in
   #
   # Running it by hand leaves a long-lived process that rewrites opencode's
   # config (plugin -> plugins) behind your back; as a unit it is at least
-  # visible and restartable. The normalize path-unit above repairs the config
-  # either way.
+  # visible and restartable. The normalizer is not automatic yet: no path unit
+  # watches the config until the switched generation is verified to carry v2.
   #
   # Bound to loopback deliberately. OpenChamber warns
   # "OPENCHAMBER_UI_PASSWORD is not set / browser UI is unsecured" -- the

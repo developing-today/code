@@ -1,0 +1,21 @@
+[app]
+id = "epoch-time-convert"
+name = "Epoch & Duration Converter"
+version = "0.1.0"
+description = "Convert Unix epoch seconds and milliseconds, RFC 3339 times and durations, with a chosen UTC offset."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/epoch-time-convert"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/epoch-time-convert-web.wasm"
+purity = "pure"
+permissions = []

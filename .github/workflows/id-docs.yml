@@ -21,6 +21,11 @@ on:
     paths:
       - ".github/workflows/id-docs.yml"
       - "pkgs/id/apps/**/app.toml"
+      - "pkgs/id/apps/**/web/build.sh"
+      - "pkgs/id/examples/tutorials/notes-wall/app.toml"
+      - "pkgs/id/examples/tutorials/notes-wall/web/build.sh"
+      - "pkgs/id-explorer/catalog.py"
+      - "pkgs/id-explorer/services/**/index.html"
       - "pkgs/id/book/reference/app-roster.md"
       - "pkgs/id/scripts/app_roster.py"
       - "pkgs/id/scripts/test_app_roster.py"
@@ -52,6 +57,12 @@ jobs:
 
       - name: Check manifest-derived app roster
         run: PYTHONDONTWRITEBYTECODE=1 python3 -B pkgs/id/scripts/app_roster.py --check
+
+      # Use the actual release generator. Its output stays in the CI checkout:
+      # this validates browser target presence without publishing or comparing
+      # against the deliberately regenerated release catalog.
+      - name: Validate Launchpad browser target declarations
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -B pkgs/id-explorer/catalog.py --write
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 

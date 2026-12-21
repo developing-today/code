@@ -404,13 +404,16 @@ impl GraphicsGate {
         }
     }
 
-    /// The query bytes for `class`, marking its reply as due. `None` when
+    /// The query bytes for `class`, marking its reply as due. Re-querying
+    /// closes that class until a matching answer is recorded. `None` when
     /// the probe never saw kitty graphics: then nothing is sent at all.
     pub fn query(&mut self, class: PayloadClass) -> Option<String> {
         if !self.kitty_graphics {
             return None;
         }
-        self.outstanding[class.index()] = true;
+        let index = class.index();
+        self.outstanding[index] = true;
+        self.accepted[index] = None;
         Some(encode_query(class).to_owned())
     }
 
@@ -627,6 +630,40 @@ mod tests {
                 b64(&pixels)
             )
         );
+    }
+
+    fn assert_dictionary_free_zlib_wrapper(payload: &[u8], adler: u32) {
+        // RFC 1950 §2.2: the two-byte header and the big-endian checksum
+        // are checkable without relying on the compressor's own decoder.
+        assert!(payload.len() >= 6);
+        let [cmf, flg] = [payload[0], payload[1]];
+        assert_eq!(cmf & 0x0f, 8, "compression method must be DEFLATE");
+        assert!(cmf >> 4 <= 7, "window exceeds the RFC 1950 limit");
+        assert_eq!(u16::from_be_bytes([cmf, flg]) % 31, 0, "invalid FCHECK");
+        assert_eq!(
+            flg & 0x20,
+            0,
+            "Kitty RGBA does not send a preset dictionary"
+        );
+        assert_eq!(
+            &payload[payload.len() - 4..],
+            adler.to_be_bytes().as_slice()
+        );
+    }
+
+    #[test]
+    fn test_kitty_zlib_encoder_framing_and_adler32_vectors() {
+        // With an all-zero input s1 remains 1; s2 is the byte count mod
+        // 65521. The all-255 vector wraps both sums and distinguishes byte order.
+        for (input, checksum) in [
+            (vec![], 0x0000_0001),
+            (vec![0; 4], 0x0004_0001),
+            (vec![0; 65_521], 0x0000_0001),
+            (vec![255; 1024], 0x79a6_fc2e),
+        ] {
+            assert_dictionary_free_zlib_wrapper(&zlib(&input).unwrap(), checksum);
+        }
+        assert_dictionary_free_zlib_wrapper(&unb64(RGBA_ZLIB_QUERY_PAYLOAD), 0x0004_0001);
     }
 
     #[test]
@@ -877,6 +914,35 @@ mod tests {
             ),
             Ok(None)
         );
+    }
+
+    #[test]
+    fn test_requery_pauses_only_the_selected_payload_class() {
+        let mut gate = GraphicsGate::new(true);
+        let png = png_1x1();
+        let still = StillPayload::Png(&png);
+        gate.record_answer(PayloadClass::Png, true);
+        gate.record_answer(PayloadClass::Rgba, true);
+        assert!(
+            gate.encode_still(id(1), still, Action::Store)
+                .unwrap()
+                .is_some()
+        );
+
+        assert!(gate.query(PayloadClass::Png).is_some());
+        assert!(gate.accepts(PayloadClass::Rgba));
+        assert_eq!(gate.encode_still(id(1), still, Action::Store), Ok(None));
+        assert!(gate.observe_reply(b"Gi=41;ENOTSUPPORTED"));
+        assert_eq!(gate.encode_still(id(1), still, Action::Store), Ok(None));
+
+        assert!(gate.query(PayloadClass::Png).is_some());
+        assert!(gate.observe_reply(b"Gi=41;OK"));
+        assert!(
+            gate.encode_still(id(1), still, Action::Store)
+                .unwrap()
+                .is_some()
+        );
+        assert!(gate.accepts(PayloadClass::Rgba));
     }
 
     #[test]

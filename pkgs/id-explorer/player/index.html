@@ -33,6 +33,18 @@
       </nav>
       <header>
         <h1 id="title">Launchpad player</h1>
+        <button id="audio-toggle" type="button" aria-pressed="true" hidden>
+          Sound on
+        </button>
+        <button
+          id="audio-settings"
+          type="button"
+          aria-haspopup="dialog"
+          aria-label="Audio settings"
+          hidden
+        >
+          ♪
+        </button>
         <button id="focus-game" aria-pressed="false" hidden>Focus</button>
         <button id="pause" hidden>Pause</button>
         <button id="step" hidden>Step</button>
@@ -40,6 +52,7 @@
       </header>
       <div id="player-card"></div>
       <p id="status" role="status">Loading the app…</p>
+      <p id="audio-caption" role="status" aria-live="polite" hidden></p>
       <details id="autosave" hidden>
         <summary>
           History &amp; backup ·
@@ -76,6 +89,45 @@
       </details>
       <section id="surface" tabindex="0" aria-label="Running app"></section>
       <section id="controls" aria-label="App controls" hidden>
+        <nav
+          class="row session-tabs"
+          id="session-tabs"
+          aria-label="Session panels"
+          role="tablist"
+        >
+          <button
+            type="button"
+            role="tab"
+            data-session-tab="all"
+            aria-selected="true"
+          >
+            All
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-session-tab="play"
+            aria-selected="false"
+          >
+            Play
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-session-tab="saves"
+            aria-selected="false"
+          >
+            Saves
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-session-tab="share"
+            aria-selected="false"
+          >
+            Multiplayer &amp; Share
+          </button>
+        </nav>
         <div class="row" id="keys"></div>
         <p id="activity" hidden></p>
         <div class="row" id="seats" hidden>
@@ -200,6 +252,7 @@
             Timers run while the app is open. Overdue alarms are checked when
             you return.
           </p>
+          <p><a href="/try/player/replays/">Public replay library</a></p>
           <p id="capabilities"></p>
           <pre id="records"></pre>
         </details>

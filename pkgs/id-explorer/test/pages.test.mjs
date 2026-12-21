@@ -117,6 +117,23 @@ test("oracle: republishing never grants access to the prior step log or stale pr
   assert.deepEqual(view.peers,[]);
 });
 
+test("oracle: pending steps and private cursor leases cannot cross a sharing change",async t=>{
+  const {send}=fixture(t);
+  const {page:{id,policy}}=await send(alice,{...create,writers:[bob]});
+  const sync={op:"sync",id,client,version:0,policy,cursor:{anchor:1,head:1}};
+  await send(bob,sync);
+  const {page}=await send(alice,{...create,op:"access",id,policy,scope:"public",writers:[bob]});
+  assert.equal(page.version,0);
+  for (const seen of [policy,undefined,null,0,page.policy+1]) {
+    assert.equal((await send(bob,{...sync,policy:seen,steps:[insert("Private")]},409)).reset,true);
+  }
+  await send(bob,sync);
+  const view=await send(null,{op:"open",id});
+  assert.deepEqual(view.peers,[]);
+  assert.equal(JSON.stringify(view).includes("Private"),false);
+  assert.equal((await send(bob,{...sync,policy:page.policy,steps:[insert("Reviewed")]})).version,1);
+});
+
 test("oracle: membership removal evicts cursors, blocks polling and overrides named writers",async t=>{
   const {db,send}=fixture(t),group=crypto.randomUUID();
   await send(alice,{op:"list"});

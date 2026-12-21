@@ -1,5 +1,27 @@
 # Current ID issue map
 
+## December 15 Astra backlog sweep (`2026-12-15`)
+
+**Live census refresh (`2026-12-15`):** the pre-sweep census counted **1,745 open issues** repo-wide. The Astra backlog sweep then filed **288 new issues** under Focus Epic [#20785](https://github.com/developing-today/code/issues/20785); the post-sweep `verify-dag` run records **2,038 open issues** and **0 cycles** (Tarjan SCC, pre and post). Per-issue rows for the 288 new issues are in the [issue-map evidence](evidence/issue-map.json) (entries carry `sweep: astra-2026-12-15`, keyed by issue `number` with title, wave and parent); this section is the rollup only.
+
+### Focus Epic [#20785](https://github.com/developing-today/code/issues/20785) rollup
+
+Six wave sub-epics carry the sweep children; **11** further `effort/m` leaves are parented directly to [#20785](https://github.com/developing-today/code/issues/20785) (7 web, 4 android).
+
+| Wave | Sub-epic | Sweep children | Existing leaves | Wave total |
+| --- | --- | ---: | ---: | ---: |
+| games-puzzle | [#25987](https://github.com/developing-today/code/issues/25987) Focus Wave: Roc Puzzle & Tabletop Games | 55 | — | 55 |
+| games-arcade | [#25988](https://github.com/developing-today/code/issues/25988) Focus Wave: Roc Arcade & Sim Games | 44 | — | 44 |
+| utilities | [#25989](https://github.com/developing-today/code/issues/25989) Focus Wave: Roc Everyday & Maker Utilities | 72 | — | 72 |
+| web | [#25990](https://github.com/developing-today/code/issues/25990) Focus Wave: Web & Explorer Quick UX Wins | 48 | 1 ([#23492](https://github.com/developing-today/code/issues/23492)) | 49 |
+| android | [#25991](https://github.com/developing-today/code/issues/25991) Focus Wave: Launchpad Android & Player Polish | 28 | 1 ([#22205](https://github.com/developing-today/code/issues/22205)) | 29 |
+| substrate | [#25992](https://github.com/developing-today/code/issues/25992) Focus Wave: Roc Substrate, Shared Libraries & App Completion | 30 | — | 30 |
+| **Total** | | **277** wave children + **11** direct leaves = **288** new issues | **2** | **290** |
+
+### Phase 4a wiring (`2026-12-15`)
+
+Beyond the new filings, Phase 4a attached **156** existing issues into the native graph (recorded in the sweep wiring ledger: `blocked_by` backfills, epic attachments, and the 2 pre-existing wave leaves above), drawn from 1,427 actionable parentless issues in the pre-sweep census. The remaining **1,271** parentless issues are documented residual, by reason class: 832 `no-affinity`, 439 `weak-match`. Post-wiring `verify-dag` remains at **0 cycles** over 2,038 open issues.
+
 ## December 12 pickup order
 
 Use the [ordered pickup list](ordered-pickup.md) for the priority sequence and [ID through 2031](five-year-roadmap.md) for review dates and tests. The [December 12 census](evidence/pickup-census-2026-12-12.json) covers 815 issues. Check the [Drive source reconciliation](ordered-pickup.md#reconcile-source-before-pickup) before working from a proposal. The [December 11 census](evidence/pickup-census-2026-12-11.json) and earlier decisions below remain dated evidence.
@@ -444,6 +466,21 @@ flowchart LR
   N9135 -.-> N9109
   N10187 -.-> N9109
   N13414 -.-> N13796
+  subgraph astra["Astra sweep 2026-12-15 (parent layer, added 2026-12-15)"]
+    N20785["#20785 Focus Epic (Astra sweep)"]
+    N25987["#25987 wave games-puzzle (55 children)"]
+    N25988["#25988 wave games-arcade (44 children)"]
+    N25989["#25989 wave utilities (72 children)"]
+    N25990["#25990 wave web (48 sweep + #23492)"]
+    N25991["#25991 wave android (28 sweep + #22205)"]
+    N25992["#25992 wave substrate (30 children)"]
+    N20785 --> N25987
+    N20785 --> N25988
+    N20785 --> N25989
+    N20785 --> N25990
+    N20785 --> N25991
+    N20785 --> N25992
+  end
 ```
 
 ### Native open→open edge summary (20 edges, 0 cycles)
