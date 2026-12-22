@@ -538,7 +538,7 @@ Pdf := {}.{
     ## - `\` -> `\\`, `(` -> `\(`, `)` -> `\)`
     ## - printable ASCII 0x20..0x7E kept verbatim
     ## - tabs normalized to spaces and control bytes stripped
-    ## - the U+00C0–U+00FF WinAnsi subset emitted as three-digit octal
+    ## - supported extended WinAnsi glyphs emitted as three-digit octal
     ## - other non-ASCII UTF-8 safely mapped to `?`
     pdf_escape : Str -> Str
     pdf_escape = |text| {
@@ -565,19 +565,18 @@ Pdf := {}.{
                 pdf_escape_loop(bytes, idx + 1, len, List.append(acc, b))
             } else if b < 32 or b == 127 {
                 pdf_escape_loop(bytes, idx + 1, len, acc)
-            } else if b == 195 and byte_at(bytes, idx + 1) >= 128 and byte_at(bytes, idx + 1) <= 191 {
-                value = byte_at(bytes, idx + 1) + 64
-                literal = [92, 48 + value / 64, 48 + value / 8 % 8, 48 + value % 8]
-                pdf_escape_loop(bytes, idx + 2, len, List.concat(acc, literal))
-            } else if b >= 192 and b <= 223 {
-                pdf_escape_loop(bytes, idx + 2, len, List.append(acc, 63.U8))
-            } else if b >= 224 and b <= 239 {
-                pdf_escape_loop(bytes, idx + 3, len, List.append(acc, 63.U8))
-            } else if b >= 240 and b <= 247 {
-                pdf_escape_loop(bytes, idx + 4, len, List.append(acc, 63.U8))
-            } else {
-                pdf_escape_loop(bytes, idx + 1, len, acc)
-            }
+            } else { match extended_winansi(bytes, idx) {
+                Ok(glyph) => {
+                    value = glyph.code
+                    literal = [92, 48 + value / 64, 48 + value / 8 % 8, 48 + value % 8]
+                    pdf_escape_loop(bytes, idx + glyph.width, len, List.concat(acc, literal))
+                }
+                Err(_) => {
+                    width = fallback_width(b)
+                    next = if width > 1 { List.append(acc, 63.U8) } else { acc }
+                    pdf_escape_loop(bytes, idx + width, len, next)
+                }
+            } }
         }
     }
 
@@ -619,17 +618,15 @@ Pdf := {}.{
                 norm_loop(bytes, idx + 1, len, List.append(acc, b))
             } else if b < 32 or b == 127 {
                 norm_loop(bytes, idx + 1, len, acc)
-            } else if b == 195 and byte_at(bytes, idx + 1) >= 128 and byte_at(bytes, idx + 1) <= 191 {
-                norm_loop(bytes, idx + 2, len, List.append(List.append(acc, b), byte_at(bytes, idx + 1)))
-            } else if b >= 192 and b <= 223 {
-                norm_loop(bytes, idx + 2, len, List.append(acc, 63.U8))
-            } else if b >= 224 and b <= 239 {
-                norm_loop(bytes, idx + 3, len, List.append(acc, 63.U8))
-            } else if b >= 240 and b <= 247 {
-                norm_loop(bytes, idx + 4, len, List.append(acc, 63.U8))
-            } else {
-                norm_loop(bytes, idx + 1, len, acc)
-            }
+            } else { match extended_winansi(bytes, idx) {
+                Ok(glyph) => norm_loop(bytes, idx + glyph.width, len,
+                    List.concat(acc, List.sublist(bytes, { start: idx, len: glyph.width })))
+                Err(_) => {
+                    width = fallback_width(b)
+                    next = if width > 1 { List.append(acc, 63.U8) } else { acc }
+                    norm_loop(bytes, idx + width, len, next)
+                }
+            } }
         }
     }
 
@@ -702,19 +699,48 @@ Pdf := {}.{
         bytes_to_str(List.take_first(bytes, end))
     }
 
-    ## Normalization retains only ASCII and valid U+00C0–U+00FF pairs.
+    ## Normalize to ASCII and recognized two- or three-byte WinAnsi glyphs.
     normalized_glyph_count : List(U8) -> U64
     normalized_glyph_count = |bytes| List.fold(bytes, 0.U64, |count, byte|
-        if byte < 128 or byte == 195 { count + 1 } else { count })
+        if byte < 128 or byte == 195 or byte == 226 { count + 1 } else { count })
 
     normalized_prefix_end : List(U8), U64, U64, U64 -> U64
     normalized_prefix_end = |bytes, start, len, glyphs| {
         if start >= len or glyphs == 0 { start }
         else {
-            size = if byte_at(bytes, start) == 195 { 2 } else { 1 }
+            size = match byte_at(bytes, start) {
+                195 => 2
+                226 => 3
+                _ => 1
+            }
             normalized_prefix_end(bytes, start + size, len, glyphs - 1)
         }
     }
+
+    ## PDF Reference 1.7, Appendix D: WinAnsi (Windows code page 1252).
+    extended_winansi : List(U8), U64 -> Try({ code : U8, width : U64 }, [Unsupported])
+    extended_winansi = |bytes, index| match (byte_at(bytes, index), byte_at(bytes, index + 1)) {
+        (195, last) => if last >= 128 and last <= 191 { Ok({ code: last + 64, width: 2 }) }
+            else { Err(Unsupported) }
+        (226, 128) => match byte_at(bytes, index + 2) {
+            147 => Ok({ code: 150, width: 3 }) # en dash
+            148 => Ok({ code: 151, width: 3 }) # em dash
+            152 => Ok({ code: 145, width: 3 }) # left single quote
+            153 => Ok({ code: 146, width: 3 }) # right single quote
+            156 => Ok({ code: 147, width: 3 }) # left double quote
+            157 => Ok({ code: 148, width: 3 }) # right double quote
+            162 => Ok({ code: 149, width: 3 }) # bullet
+            166 => Ok({ code: 133, width: 3 }) # ellipsis
+            _ => Err(Unsupported)
+        }
+        _ => Err(Unsupported)
+    }
+
+    fallback_width : U8 -> U64
+    fallback_width = |byte| if byte >= 192 and byte <= 223 { 2 }
+        else if byte >= 224 and byte <= 239 { 3 }
+        else if byte >= 240 and byte <= 247 { 4 }
+        else { 1 }
 
     byte_at : List(U8), U64 -> U8
     byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
@@ -848,3 +874,6 @@ expect {
 
 expect Pdf.wrap_text("ééé", 2) == ["éé", "é"]
 expect Pdf.truncate_text("éÿ", 1) == "é"
+
+expect Pdf.wrap_text("“…”", 2) == ["“…", "”"]
+expect Pdf.truncate_text("“é", 1) == "“"
