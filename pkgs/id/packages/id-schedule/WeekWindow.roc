@@ -108,6 +108,26 @@ WeekWindow := {}.{
             Ok(final.ranges)
         }
     }
+
+    ## Closed intervals in one Monday-origin week, as the complement of
+    ## open_ranges. Full week coverage has no closed intervals.
+    closed_ranges : List(Window) -> Try(List(Range), ManyFailure)
+    closed_ranges = |windows| match open_ranges(windows) {
+        Err(reason) => Err(reason)
+        Ok(open_intervals) => {
+            initial : { cursor : U64, gaps : List(Range) }
+            initial = { cursor: 0, gaps: [] }
+            final = List.fold(open_intervals, initial, |state, interval| {
+                gaps = if state.cursor < interval.start {
+                    List.append(state.gaps, { start: state.cursor, stop: interval.start })
+                } else { state.gaps }
+                { cursor: interval.stop, gaps }
+            })
+            if final.cursor < 10_080 {
+                Ok(List.append(final.gaps, { start: final.cursor, stop: 10_080 }))
+            } else { Ok(final.gaps) }
+        }
+    }
 }
 
 covered_between : List(WeekWindow.Window), U64, U64 -> U64
