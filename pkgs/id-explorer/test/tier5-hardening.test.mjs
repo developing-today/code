@@ -1601,7 +1601,10 @@ test("Wave 1 #28307 oracle: zero runtime <style> tags/injections in super/*.mjs,
   const swSrc = readFileSync(resolve(superDir, "sw.mjs"), "utf8");
   assert.match(indexHtml, /href="\.\/fixtures\.css"/);
   assert.match(swSrc, /'fixtures\.css'/);
-  assert.match(swSrc, /id-super-shell-22/);
+  // Fixtures must survive future shell upgrades. Check the active declaration,
+  // so an obsolete generation in a comment cannot satisfy this regression.
+  const generation = /^const cacheName\s*=\s*['"]id-super-shell-(\d+)['"]/m.exec(swSrc);
+  assert.ok(generation && Number(generation[1]) >= 23, "Expected Super shell generation 23 or newer");
   const midwaySrc = readFileSync(resolve(PKG_DIR, "midway-release.mjs"), "utf8");
   assert.match(midwaySrc, /community\/audio\.css/);
 
