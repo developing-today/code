@@ -105,3 +105,24 @@ A window starting at Sunday 23:00 (day 6, minute 1380) with length
 
 These values are for a civil-week preview. The host is responsible for
 mapping the selected slot to real instants if it wants to set a timer.
+
+### Resume a focus timer during a break
+
+A two-block plan with ten seconds of work and a four-second break runs
+for 24 seconds: work at `[0, 10)`, break at `[10, 14)`, and work
+at `[14, 24)`. There is no break after the last block.
+
+At elapsed second 11:
+
+- `Focus.position` reports three seconds left in the break after block 1.
+- `Focus.progress` reports ten seconds of work, one second of break, one
+  completed block, and thirteen seconds left in the plan.
+- `Focus.remaining_timeline` reports the break at `[0, 3)` and block
+  2 at `[3, 13)`, relative to the resume point. Do not use these
+  offsets as absolute elapsed values.
+
+Save the plan and its elapsed seconds together. While paused, retain the
+saved elapsed value. On resume, add only the time the host has chosen to
+count since that resume, and derive all three views from that same value.
+If the host wants laptop sleep to advance the timer, it must record and
+apply that policy itself.
