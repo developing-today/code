@@ -133,7 +133,7 @@ test("oracle: Launchpad /version reports the complete source commit SHA", () => 
   assert.doesNotMatch(releaseStep, /VERSION:\$\{GITHUB_SHA:0:12\}/);
   assert.match(
     publicWorker,
-    /url\.pathname === "\/version"\) return Response\.json\(\{ version: env\.VERSION/,
+    /if \(url\.pathname === "\/version"\)[\s\S]{0,200}Response\.json\(\s*\{\s*version:\s*env\.VERSION/,
   );
 });
 
