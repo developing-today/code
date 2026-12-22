@@ -130,3 +130,23 @@ expect match (
             and zero_demand.index == 0 and zero_demand.total.packs == 0 and zero_demand.total.cost_minor == 0
     _ => Bool.False
 }
+
+expect match (
+    UnitPrice.affordable_whole_packs(offer(299, 3), 600, 4),
+    UnitPrice.affordable_whole_packs(offer(299, 3), 598, 1),
+    UnitPrice.affordable_whole_packs(offer(299, 3), 298, 4),
+    UnitPrice.affordable_whole_packs(offer(0, 2), 0, 7),
+    UnitPrice.affordable_whole_packs(offer(0, 2), 0, 0),
+    UnitPrice.affordable_whole_packs(offer(0, 0), 0, 0),
+    UnitPrice.affordable_whole_packs(offer(0, 2), 0, 18446744073709551615),
+    UnitPrice.affordable_whole_packs(offer(18446744073709551615, 1), 18446744073709551615, 6),
+) {
+    (Ok(rounded), Ok(capped), Ok(insufficient), Ok(free), Ok(no_stock),
+        Err(UnitPrice.PurchaseFailure.ZeroQuantity), Err(UnitPrice.PurchaseFailure.Overflow), Ok(exact_max)) =>
+        rounded.packs == 2 and rounded.units == 6 and rounded.cost_minor == 598
+        and capped.packs == 1 and capped.cost_minor == 299
+        and insufficient.packs == 0 and insufficient.units == 0 and insufficient.cost_minor == 0
+        and free.packs == 7 and free.units == 14 and free.cost_minor == 0
+        and no_stock.packs == 0 and exact_max.packs == 1 and exact_max.cost_minor == 18446744073709551615
+    _ => Bool.False
+}
