@@ -307,3 +307,42 @@ expect match (
         and fully_reserved.limiting_indices == [0]
     _ => Bool.False
 }
+
+expect {
+    needs = [1.U64, 2, 3]
+    stocks = [0.U64, 1, 2, 5, 8]
+    reserves = [0.U64, 1, 2]
+    trials = [0.U64, 1, 2, 3, 4, 5, 6, 7, 8]
+    List.all(needs, |clay_need| List.all(needs, |fiber_need|
+        List.all(stocks, |clay_stock| List.all(stocks, |fiber_stock|
+            List.all(reserves, |clay_keep| List.all(reserves, |fiber_keep| {
+                ingredients : List(Stock.ReservedIngredient)
+                ingredients = [
+                    { per_batch: clay_need, available: clay_stock, reserved: clay_keep },
+                    { per_batch: 0, available: 2, reserved: 2 },
+                    { per_batch: fiber_need, available: fiber_stock, reserved: fiber_keep },
+                ]
+                fit_result = Stock.fit_reserving_with_limits(ingredients)
+                if clay_keep > clay_stock or fiber_keep > fiber_stock {
+                    match fit_result {
+                        Err(Stock.ReserveFailure.ReserveExceedsStock) => Bool.True
+                        _ => Bool.False
+                    }
+                } else {
+                    max_count = List.fold(trials, 0.U64, |best_count, attempt|
+                        if attempt * clay_need + clay_keep <= clay_stock and attempt * fiber_need + fiber_keep <= fiber_stock {
+                            attempt
+                        } else { best_count })
+                    clay_left = clay_stock - max_count * clay_need
+                    fiber_left = fiber_stock - max_count * fiber_need
+                    clay_indices = if clay_left < clay_keep + clay_need { [0.U64] } else { [] }
+                    fiber_indices = if fiber_left < fiber_keep + fiber_need { [2.U64] } else { [] }
+                    match fit_result {
+                        Ok(explained) => explained.plan.batches == max_count
+                            and explained.plan.remaining == [clay_left, 2, fiber_left]
+                            and explained.limiting_indices == List.concat(clay_indices, fiber_indices)
+                        _ => Bool.False
+                    }
+                }
+            }))))))
+}
