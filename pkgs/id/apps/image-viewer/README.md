@@ -4,7 +4,9 @@ Pure multi-platform image inspector and viewer built on `Ui`, `Line`, and
 `RocJson`. Compiles to `roc-world` (`program/image-viewer.wasm`),
 `roc-web-wasm` (`web/image-viewer-web.wasm`), and `roc-stdio`
 (`stdio/image-viewer-stdio`) with zero WASM host imports and zero `0x1B` escape
-bytes on stdio.
+bytes on stdio, and via `line_mode = true` (`default_surface = "semantic"`)
+also supports `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
+`roc-ssh` as declared in `app.toml`.
 
 ## Features
 

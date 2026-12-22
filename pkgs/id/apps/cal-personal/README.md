@@ -1,6 +1,6 @@
 # Personal Calendar (cal-personal)
 
-A personal calendar for `roc-world`, `roc-web-wasm` and `roc-stdio`, and the first app of the Starter Conformance Library calendar family (#21552).
+A personal calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `web/cal-personal-web.wasm`), and the first app of the Starter Conformance Library calendar family (#21552).
 
 ## Features
 
