@@ -150,3 +150,25 @@ expect match (EditSpan.contained_window("", 0, 0), EditSpan.contained_window("a"
         Ok(EditSpan.Window.Bytes(selected))) => selected.start == 4095 and selected.stop == 4096
     _ => Bool.False
 }
+
+expect match (
+    EditSpan.replace_range("aé🙂z", 1, 7, "Ω"),
+    EditSpan.replace_range("aé🙂z", 3, 3, "!"),
+    EditSpan.replace_range("aé🙂z", 3, 7, ""),
+    EditSpan.replace_range("aé🙂z", 2, 2, "x"),
+    EditSpan.replace_range("aé🙂z", 4, 1, ""),
+    EditSpan.replace_range("aé🙂z", 0, 9, ""),
+) {
+    (Ok("aΩz"), Ok("aé!🙂z"), Ok("aéz"), Err(EditSpan.ReplaceFailure.SplitScalar),
+        Err(EditSpan.ReplaceFailure.InvalidRange), Err(EditSpan.ReplaceFailure.InvalidRange)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    full_replace_fixture = Str.from_utf8_lossy(List.repeat(65, 4096))
+    match (EditSpan.replace_range(full_replace_fixture, 4096, 4096, "B"),
+        EditSpan.replace_range(full_replace_fixture, 0, 4096, "🙂")) {
+        (Err(EditSpan.ReplaceFailure.TooManyBytes), Ok("🙂")) => Bool.True
+        _ => Bool.False
+    }
+}
