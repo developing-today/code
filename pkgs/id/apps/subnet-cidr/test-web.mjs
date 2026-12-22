@@ -199,7 +199,10 @@ for (const bad of [
   assert.deepEqual(after.lines, before.lines);
 }
 const saved = app.snapshot();
-assert.equal(saved, "split 192.168.1.0/24 26");
+const parsed = JSON.parse(saved);
+assert.equal(parsed.schema, "id.workspace/v1");
+assert.equal(parsed.app_id, "subnet-cidr");
+assert.equal(parsed.command, "split 192.168.1.0/24 26");
 app.update(1, "reset");
 assert.deepEqual(app.records().lines, []);
 app.restore(saved);
