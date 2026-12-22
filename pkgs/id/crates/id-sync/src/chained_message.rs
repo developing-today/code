@@ -119,7 +119,7 @@ pub struct ChainedEnvelope {
 }
 
 /// The canonical envelope body the origin signature covers.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct ChainedSignedBody<'a> {
     origin: &'a str,
     group: &'a str,
@@ -280,7 +280,7 @@ pub struct HopRecord {
 }
 
 /// The canonical hop body the relay signature covers.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct HopSignedBody<'a> {
     message_id: &'a str,
     relay: &'a str,
