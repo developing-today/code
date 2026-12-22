@@ -1,6 +1,6 @@
 # World commands: joining and playing
 
-Source: `pkgs/id/crates/id-cli/src/cli/world.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/world.rs — provenance only; this chapter is complete without following it.
+Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/world.rs — provenance only; this chapter is complete without following it.
 
 Every `id world` subcommand is a client. No `world` subcommand hosts a world: hosting is `id serve --world`, covered in [serve and publications](cli-serve.md). The commands in this chapter are the participant and authoring side: minting an invite, installing and compiling a program, reading records, joining and chatting, mirroring and downloading, and the local-only commands that scaffold, fork and inspect world directories on disk. The operator side — changing capabilities and profiles, drift, fixtures, replicas and journal files — is in [World commands: administering and verifying](cli-worlds-admin.md). The runtime model behind these commands is in [Worlds and the Roc guest runtime](../concepts/worlds.md) and [Capabilities, ceilings and providers](../concepts/capabilities.md).
 
@@ -627,6 +627,33 @@ $ id world owner ./toy-world-dir --since 12h --json
 ```
 
 Failures: a directory the invoking user does not own (and is not root for) fails the command, exit `1`. A directory without a `journal.jsonl` fails the command, exit `1`.
+
+## `program`
+
+Owner actions on a durable world directory's installed program bundle (`WorldProgramArgs` / `ProgramCommand` in `cli/world.rs`). Requires `sandbox-exec`.
+
+```
+id world program updates <DIR> [--bundle <FILE>]... [--json]
+id world program update <DIR> --bundle <FILE> [--trust-key <HEX>]... [--seed <N>] [--approve] [--json]
+id world program history <DIR> [--json]
+id world program policy <DIR> <pinned|tracking> [--json]
+```
+
+| Subcommand | Flags and arguments                                                                                          | Behaviour                                                                                                                                                              |
+| ---------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `updates`  | `<DIR>`, repeatable `--bundle <FILE>`, `--json`                                                              | Lists which given bundle files are later releases on the world's installed program line. Changes nothing.                                                              |
+| `update`   | `<DIR>`, `--bundle <FILE>`, repeatable `--trust-key <HEX>`, `--seed <N>` (default `1`), `--approve`, `--json` | Updates the installed program to a later release while carrying running state forward. An update outside the envelope (new ABI or wider capabilities) requires `--approve`; without it nothing changes. |
+| `history`  | `<DIR>`, `--json`                                                                                            | Lists the world's bundle installs oldest first from `journal.jsonl` (version, journal sequence, policy). Read-only; does not open the world.                           |
+| `policy`   | `<DIR>`, `<pinned\|tracking>`, `--json`                                                                     | Sets how the world's bundle install follows later versions (`pinned` keeps the exact content hash; `tracking` discovers later versions on the same `(author, name)` line). Journaled across restarts. |
+
+Example:
+
+```
+$ id world program updates ./toy-world-dir --bundle ./release-v2.bundle
+$ id world program update ./toy-world-dir --bundle ./release-v2.bundle --approve --json
+```
+
+Failures: missing `journal.jsonl`, untrusted or incompatible bundles, or an out-of-envelope update without `--approve` fail the command, exit `1`.
 
 ## `list` (public directory form)
 
