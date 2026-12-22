@@ -2263,4 +2263,178 @@ mod tests {
             Err(TombstoneError::Equivocation { .. })
         ));
     }
+
+    mod proptest_invariants {
+        use ed25519_dalek::SigningKey;
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn reason_strategy() -> impl Strategy<Value = ReasonClass> {
+            prop_oneof![
+                Just(ReasonClass::Malware),
+                Just(ReasonClass::Spam),
+                Just(ReasonClass::Policy),
+                Just(ReasonClass::IllegalContent),
+            ]
+        }
+
+        fn posture_strategy() -> impl Strategy<Value = AdmissionPosture> {
+            prop_oneof![
+                Just(AdmissionPosture::Open),
+                Just(AdmissionPosture::Reviewed),
+            ]
+        }
+
+        fn action_strategy() -> impl Strategy<Value = AdmissionAction> {
+            prop_oneof![
+                Just(AdmissionAction::Removed),
+                Just(AdmissionAction::Refused),
+                Just(AdmissionAction::Reinstated),
+            ]
+        }
+
+        fn author_identity(seed: u8, hash_char: char) -> (SigningKey, ProgramIdentity) {
+            let key = SigningKey::from_bytes(&[seed; 32]);
+            let id = ProgramIdentity {
+                author: crate::world_session::encode_hex(key.verifying_key().as_bytes()),
+                name: format!("app-{seed}"),
+                version: 1,
+                content_hash: hash_char.to_string().repeat(64),
+            };
+            (key, id)
+        }
+
+        proptest! {
+            #[test]
+            fn prop_enums_and_config_serde_roundtrip(
+                posture in posture_strategy(),
+                reason in reason_strategy(),
+                action in action_strategy(),
+                hours in 1u32..=168,
+            ) {
+                let r_json = serde_json::to_string(&reason).unwrap();
+                prop_assert_eq!(serde_json::from_str::<ReasonClass>(&r_json).unwrap(), reason);
+
+                let a_json = serde_json::to_string(&action).unwrap();
+                prop_assert_eq!(serde_json::from_str::<AdmissionAction>(&a_json).unwrap(), action);
+
+                let config = AdmissionConfig {
+                    posture,
+                    response_hours: BTreeMap::from([(reason, hours)]),
+                    trusted_tombstone_keys: BTreeSet::new(),
+                };
+                let c_json = serde_json::to_string(&config).unwrap();
+                prop_assert_eq!(serde_json::from_str::<AdmissionConfig>(&c_json).unwrap(), config);
+            }
+
+            #[test]
+            fn prop_transparency_list_page_never_panics_and_respects_bounds(
+                count in 0usize..=10,
+                after in prop_oneof![0u64..=15, Just(u64::MAX)],
+                limit in prop_oneof![0usize..=20, Just(MAX_TRANSPARENCY_PAGE), Just(usize::MAX)],
+            ) {
+                let hex_chars = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+                let mut admission = Admission::default();
+                for (i, ch) in hex_chars.into_iter().take(count).enumerate() {
+                    admission
+                        .remove(identity(ch), ReasonClass::Spam, i as u64, None, None)
+                        .unwrap();
+                }
+                let page = admission.list().page(after, limit);
+                prop_assert!(page.len() <= limit.min(MAX_TRANSPARENCY_PAGE));
+                for entry in page {
+                    prop_assert!(entry.sequence > after);
+                }
+            }
+
+            #[test]
+            fn prop_remove_reinstate_cycles_roundtrip_through_from_entries(
+                reasons in prop::collection::vec(reason_strategy(), 1..=5),
+                base_at in 1u64..1_000_000,
+            ) {
+                let mut admission = Admission::default();
+                let rec = identity('a');
+                let hash = rec.content_hash.clone();
+                let mut ts = base_at;
+
+                for reason in reasons {
+                    prop_assert!(admission.lists(&hash));
+                    admission.remove(rec.clone(), reason, ts, None, None).unwrap();
+                    prop_assert!(!admission.lists(&hash));
+                    ts = ts.saturating_add(1);
+                    admission.reinstate(&hash, ts, None, None).unwrap();
+                    prop_assert!(admission.lists(&hash));
+                    ts = ts.saturating_add(1);
+                }
+
+                let rebuilt = TransparencyList::from_entries(
+                    admission.list().entries().iter().cloned(),
+                )
+                .unwrap();
+                prop_assert_eq!(&rebuilt, admission.list());
+            }
+
+            #[test]
+            fn prop_tombstone_set_merge_is_commutative_and_idempotent(
+                seq_a in 1u64..=100,
+                seq_b in 1u64..=100,
+                issued_a in 1u64..1_000_000,
+                issued_b in 1u64..1_000_000,
+                reason_a in reason_strategy(),
+                reason_b in reason_strategy(),
+            ) {
+                let (key_a, id_a) = author_identity(11, 'a');
+                let (key_b, id_b) = author_identity(22, 'b');
+                let trusted = BTreeSet::new();
+
+                let signed_a = SignedProgramTombstone::sign(
+                    &ProgramTombstone {
+                        record: id_a.clone(),
+                        role: TombstoneRole::Author,
+                        issuer: id_a.author.clone(),
+                        seq: seq_a,
+                        issued_at: issued_a,
+                        reason: reason_a,
+                        note: None,
+                    },
+                    &key_a,
+                )
+                .unwrap();
+                let signed_b = SignedProgramTombstone::sign(
+                    &ProgramTombstone {
+                        record: id_b.clone(),
+                        role: TombstoneRole::Author,
+                        issuer: id_b.author.clone(),
+                        seq: seq_b,
+                        issued_at: issued_b,
+                        reason: reason_b,
+                        note: None,
+                    },
+                    &key_b,
+                )
+                .unwrap();
+
+                let mut set_a = TombstoneSet::default();
+                set_a.apply(signed_a.clone(), &trusted).unwrap();
+                let mut set_b = TombstoneSet::default();
+                set_b.apply(signed_b.clone(), &trusted).unwrap();
+
+                let mut ab = set_a.clone();
+                ab.merge(&set_b, &trusted).unwrap();
+                let mut ba = set_b.clone();
+                ba.merge(&set_a, &trusted).unwrap();
+
+                prop_assert_eq!(&ab, &ba);
+                prop_assert_eq!(ab.merge(&set_b, &trusted).unwrap(), 0);
+                prop_assert!(ab.is_identity_tombstoned(&id_a));
+                prop_assert!(ab.is_identity_tombstoned(&id_b));
+
+                let mut wrong_name = id_a.clone();
+                wrong_name.name = "other-app".to_owned();
+                prop_assert!(!ab.is_identity_tombstoned(&wrong_name));
+            }
+        }
+    }
+
 }
