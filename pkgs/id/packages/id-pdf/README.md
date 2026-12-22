@@ -61,3 +61,18 @@ only the laid-out pages in the nonempty zero-based interval
 `[start, stop)`. It lays out the entire admitted document so page
 breaks match the full PDF. Output gets its own page tree and cross
 references. Requesting pages beyond the end returns the actual page count.
+
+### Export selected pages
+
+For the three-sheet example above, a user selecting sheets 2 and 3
+should pass `start = 1` and `stop = 3`. Convert a one-based,
+inclusive selection `first..last` to `[first - 1, last)` after checking
+that `1 <= first <= last`. An empty range is not a blank-PDF request.
+
+Use `page_count_with_budget` to populate a picker when you need to know
+the page count before rendering. If the document can change between
+preview and export, handle the range error using the new actual count.
+A small selected range does not bypass the source budget: source
+outside the selection still contributes to validation and can affect
+where the selected pages break. File naming, saving, and downloading
+the resulting bytes remain the caller's responsibility.
