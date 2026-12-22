@@ -44,7 +44,12 @@ cp "$dest/runtime.mjs" "$dest/store/"
 # Regenerate on every release so new app manifests cannot silently disappear.
 python3 catalog.py --write
 web=../id/examples/roc-web-wasm
-bash "$web/build-apps.sh"
+if [[ ${ID_BROWSER_SHARDS:-0} == 1 ]]; then
+  python3 browser_shards.py collect
+  bash "$web/build-host.sh"
+else
+  bash "$web/build-apps.sh"
+fi
 bash ../id/apps/loomdeep/realm/build.sh
 bash ../id/examples/bloom-commons/build.sh
 mkdir -p "$dest/garden"

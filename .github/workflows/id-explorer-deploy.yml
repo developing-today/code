@@ -153,8 +153,31 @@ jobs:
           docker tag "id-explorer:$IMAGE_TAG" "$image"
           docker push "$image"
 
-  apps:
+  browser-modules:
     needs: candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Compile browser modules
+        working-directory: pkgs/id-explorer
+        run: nix-shell starter-tools.nix --run 'python3 browser_shards.py build ${{ matrix.shard }}'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: roc-web-${{ matrix.shard }}
+          path: pkgs/id-explorer/roc-output
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  apps:
+    needs: [candidate, browser-modules]
     name: "apps: build and check browser assets"
     runs-on: ubuntu-latest
     # #28909 measured 33 minutes for a single app before the remaining catalog.
@@ -177,6 +200,11 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 
+      # Default download scope is this workflow run. Retain per-shard directories.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: roc-web-*
+          path: pkgs/id-explorer/roc-inputs
       - name: Build and check browser apps before releasing the Worker
         working-directory: pkgs/id-explorer
         run: |
@@ -185,7 +213,8 @@ jobs:
           for script in store/*.mjs player/*.mjs platforms/*.mjs; do node --check "$script"; done
           node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
           bash ../id/examples/roc-web-wasm/test-build-deadline.sh
-          nix-shell starter-tools.nix --run 'bash build-starter.sh'
+          python3 test/browser_shards_test.py
+          nix-shell starter-tools.nix --run 'ID_BROWSER_SHARDS=1 bash build-starter.sh'
           npm install --no-save --no-audit --no-fund playwright-core@1.63.0
           nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node --experimental-transform-types test/checklist-localization-browser.mjs'
           ID_CANDIDATE_SHA="$(git rev-parse HEAD)" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/unit-price-browser.mjs'
