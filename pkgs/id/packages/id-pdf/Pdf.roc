@@ -191,6 +191,20 @@ Pdf := {}.{
     ## Render a `Document` into a standards-conformant ASCII PDF 1.4 `Str`.
     render_str : Document -> Str
     render_str = |document| {
+        layout = layout_document(document)
+        assemble_pdf(layout.width, layout.height, finalize_pages(layout.flow))
+    }
+
+    ## Count final pages after applying the same source admission and layout
+    ## as the renderer. This does not assemble PDF objects or streams.
+    page_count_with_budget : Document, Budget -> Try(U64, BudgetError)
+    page_count_with_budget = |source, limit| match source_usage(source, limit) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(List.len(finalize_page_ops(layout_document(source).flow)))
+    }
+
+    layout_document : Document -> { width : U32, height : U32, flow : FlowState }
+    layout_document = |document| {
         raw_w = if document.page_size.width < 72.U32 { 72.U32 } else { document.page_size.width }
         raw_h = if document.page_size.height < 72.U32 { 72.U32 } else { document.page_size.height }
         max_m = (if raw_w < raw_h { raw_w } else { raw_h }) / 3.U32
@@ -217,9 +231,7 @@ Pdf := {}.{
         }
 
         flow_done = List.fold(document.blocks, flow_after_title, layout_block)
-        page_streams = finalize_pages(flow_done)
-
-        assemble_pdf(raw_w, raw_h, page_streams)
+        { width: raw_w, height: raw_h, flow: flow_done }
     }
 
     ## Render a `Document` directly as raw PDF 1.4 bytes (`List(U8)`).
@@ -231,15 +243,17 @@ Pdf := {}.{
     # =========================================================================
 
     finalize_pages : FlowState -> List(Str)
-    finalize_pages = |st| {
-        all_pages = if List.is_empty(st.pages) {
+    finalize_pages = |st| List.map(finalize_page_ops(st), |ops| Str.join_with(ops, "\n"))
+
+    finalize_page_ops : FlowState -> List(List(Str))
+    finalize_page_ops = |st| {
+        if List.is_empty(st.pages) {
             [st.current]
         } else if List.is_empty(st.current) {
             st.pages
         } else {
             List.append(st.pages, st.current)
         }
-        List.map(all_pages, |ops| Str.join_with(ops, "\n"))
     }
 
     flush_page : FlowState -> FlowState

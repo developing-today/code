@@ -272,3 +272,24 @@ expect {
         })
         and xref_consistent(landscape_output)
 }
+
+expect {
+    empty_doc = Pdf.doc("", [])
+    count_input = Pdf.doc("", [
+        Pdf.paragraph("first"), Pdf.page_break,
+        Pdf.paragraph("second"), Pdf.page_break,
+        Pdf.paragraph("third"), Pdf.page_break,
+    ])
+    full_limit = { nodes: 6, source_bytes: 16 }
+    match (
+        Pdf.page_count_with_budget(empty_doc, { nodes: 0, source_bytes: 0 }),
+        Pdf.page_count_with_budget(count_input, full_limit),
+        Pdf.page_count_with_budget(count_input, { ..full_limit, nodes: 5 }),
+        Pdf.page_count_with_budget(count_input, { ..full_limit, source_bytes: 15 }),
+        Pdf.render_with_budget(count_input, full_limit),
+    ) {
+        (Ok(1), Ok(3), Err(NodeBudgetExceeded), Err(TextBudgetExceeded), Ok(output)) =>
+            Str.contains(object_body_for_test(output, 2), "/Count 3") and xref_consistent(output)
+        _ => Bool.False
+    }
+}
