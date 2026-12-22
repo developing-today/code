@@ -66,7 +66,7 @@ One environment variable is read by this binary:
 
 | Name                      | Effect                                                                                                                                                                           |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ID_SHELL_FILE_READ_ROOT` | When set, configures an additional restriction on the native shell's file-read root. When unset, the file-read root is not additionally restricted or configured by environment. |
+| `ID_SHELL_FILE_READ_ROOT` | Local opt-in granting `client.file.read` for the session's world under `LocalBounds::DESIGN_DEFAULT` (acknowledging that returned bytes become journaled world data). When unset (the default), nothing is registered, offered, or executed. |
 
 ## There is no `--help` and no `--version`
 
@@ -82,11 +82,11 @@ This is deliberate parser behaviour, not a missing feature flag: the hand-rolled
 
 | Outcome                                                                                | Exit status               |
 | -------------------------------------------------------------------------------------- | ------------------------- |
-| Argument error (unknown flag, `--help`, `--version`, unpaired `--node`/`--capability`) | `2`, usage text on stderr |
-| Session-start failure                                                                  | `2`, error on stderr      |
-| Clean window close                                                                     | `0`                       |
+| Argument error (unknown flag, `--help`, `--version`, unpaired `--node`/`--capability`, or `--suggest-tags` combined with session flags) | `2`, error and usage text on stderr |
+| Session-start, directory-probe, or `--suggest-tags` failure                                                                              | `2`, error on stderr                |
+| Clean window close or completed `--suggest-tags` run                                                                                     | `0`                                 |
 
-`id-native-shell` explicitly returns `2` on argument errors and session-start failures. The [terminal shell](../../crates/id-tui-shell/src/main.rs) also returns `2` on argument errors. The main `id` command returns `1` on handler errors and `2` on clap parse errors.
+`id-native-shell` explicitly returns `2` on argument errors, refused tag suggestions, and session-start or directory-probe failures. The [tui shell](../../crates/id-tui-shell/src/main.rs) also returns `2` on argument errors. The main `id` command returns `1` on handler errors and `2` on clap parse errors.
 
 ## Starting unconnected
 
@@ -118,12 +118,14 @@ Failures:
 
 ```text
 $ id-native-shell --node NODE_ID
-usage: id-native-shell [--node <node-id> --capability <cap>] [--world <name>] [--addr <ip:port>]... [--no-relay]
+--node and --capability must be given together
+usage: id-native-shell [--node <node-id> --capability <cap>] [--world <name>] [--addr <ip:port>]... [--no-relay] or: id-native-shell --suggest-tags <one-file>
 $ echo $?
 2
 
 $ id-native-shell --help
-usage: id-native-shell [--node <node-id> --capability <cap>] [--world <name>] [--addr <ip:port>]... [--no-relay]
+unknown argument `--help`
+usage: id-native-shell [--node <node-id> --capability <cap>] [--world <name>] [--addr <ip:port>]... [--no-relay] or: id-native-shell --suggest-tags <one-file>
 $ echo $?
 2
 ```
