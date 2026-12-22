@@ -18,3 +18,16 @@ For seed zero, send the following groups in succession. Each group collects one 
 | 5C | `wxdsx` |
 
 The final score is Rose 6, Teal 0 in six attempts.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/pairs-parlor` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/pairs-parlor-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```
