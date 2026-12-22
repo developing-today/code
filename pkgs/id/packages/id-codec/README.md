@@ -25,9 +25,13 @@ consumed, leaving any suffix for the caller. Use
 `Varint.decode_exact(bytes)` (or `decode_signed_exact` for ZigZag)
 for one standalone field. The exact variants reject trailing bytes
 and wrap malformed-prefix errors without changing the prefix APIs.
-The decoder checks at most ten bytes and distinguishes truncated, out-of-range,
-and noncanonical encodings. It is unsigned only; this is not an existing app
-or replay wire migration.
+The unsigned prefix decoder checks at most ten bytes and distinguishes
+truncated, out-of-range, and noncanonical encodings. For sequential fields,
+advance by the returned byte count only after a successful decode. For an
+isolated field, use an exact decoder so an unexpected suffix is not silently
+accepted. Signed fields must use the matching ZigZag decoder: the bytes do
+not identify which interpretation the writer chose. No existing replay
+format or application changes by using these helpers in a new reader.
 
 FrameDelta.between creates sparse byte replacements between equal-length
 frames. FrameDelta.apply requires strictly increasing in-range offsets
