@@ -363,7 +363,12 @@ fn unsigned_value(
 }
 
 fn signature_preimage(unsigned: &[u8]) -> Vec<u8> {
-    let mut preimage = Vec::with_capacity(NAME_CANDIDATE_DOMAIN.len() + 1 + unsigned.len());
+    let mut preimage = Vec::with_capacity(
+        NAME_CANDIDATE_DOMAIN
+            .len()
+            .saturating_add(1)
+            .saturating_add(unsigned.len()),
+    );
     preimage.extend_from_slice(NAME_CANDIDATE_DOMAIN.as_bytes());
     preimage.push(0);
     preimage.extend_from_slice(unsigned);
