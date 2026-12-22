@@ -17,7 +17,7 @@ build never acquires this shell's dependencies:
 ```sh
 cargo build -p id            # no TUI shell — default members only
 cargo build -p id-tui-shell  # the TUI shell
-cargo test -p id-tui-shell   # capability-statement tests
+cargo test -p id-tui-shell   # unit, contract, behavioral, and world-mux tests
 ```
 
 ## Status
@@ -66,6 +66,20 @@ cargo test -p id-tui-shell   # capability-statement tests
   hash and release identity. A world running anything else is
   refused unless `--module-hash` pins the module.
   `tests/release_preflight.rs` checks this against a live host.
+- **Default 5-region layout view — landed** (`src/default_view.rs`):
+  coordinates the five workspace regions (`explore_graph`, `stream`,
+  `discover`, `apps`, `qotd`) across responsive column breakpoints
+  (`XL >= 120`, `LG >= 90`, `MD >= 60`, `SM < 60`), switching pages
+  with keys `'1'`..`'5'` at `restarts=0`, supporting
+  `WorldSurface::Semantic` projection and strict `ID_DISPLAY=text`
+  zero-ESC output.
+- **In-process `WorldHub` pane multiplexer — landed**
+  (`src/world_mux.rs`, `src/world_mux/draw.rs`,
+  `src/world_mux/tree.rs`, `tests/world_mux.rs`, gated behind the
+  default Cargo feature `world-mux`): bridges `DefaultViewState`
+  with an in-process `WorldHub`, recursive `id_core::layout::LayoutNode`
+  split-trees, `id::app_manifest::discover_apps`, and
+  `id_caps::composition_purity` `Embed` containment checks.
 
 ## Join a shared world
 
@@ -88,7 +102,7 @@ flags cannot be mixed with a ticket.
 
 ```sh
 cargo run -p id-tui-shell -- --node <node-id> --capability <cap> [--world <name>] \
-  [--module-hash <hash> [--release-identity <id>]]
+  [--module-hash <hash> [--release-identity <id>]] [--addr <ip:port>]... [--no-relay]
 ```
 
 ## Capability statement
@@ -113,11 +127,11 @@ The claimed subset is the browser shell's text surface
 anchor #12818 names — not the native GUI shell's wider one:
 no screen-region subscription, no semantic diffs, no provider
 frames. `tests/capability_statement.rs` pins the statement to
-the contract file and to the workflow the issue names, so the
-record cannot drift from the contract it is a statement
-against; when the builders and the session fold land, the
-check grows the same builder/fold oracles the native shell's
-statement check carries (#10928). The conformance run is
+the contract file, the workflow the issue names, and the landed
+builders and session fold (`tests/frames_and_session.rs`,
+`tests/behavioral.rs`, `tests/suite_session.rs`, and
+`tests/blob_path.rs` cover the live and recorded-session checks),
+so the record cannot drift from the contract or implementation. The conformance run is
 wired into the check — the `test-tui-shell` flake check runs
 this crate's test suite.
 
