@@ -18,7 +18,7 @@ Open [Moonmail](http://127.0.0.1:8000/my-slug/) on that computer. Use a narrow p
 
 ## Make it yours
 
-Edit the four files inside `super/my-slug/`. Change colors and the mail symbol in `index.html` and `play.mjs`. For a first rule change in `game.mjs`, replace `s.points+=s.streak` with `if(s.streak)s.points+=2`, change the build to `moonmail-2` and replace both expected 78s in `game.test.mjs` with 24. Rerun the test. Keep clocks, DOM access and randomness outside the reducer. Add every control to `validInput` and pass it through `run.input`. Pass every pace change through `run.settings`. See [run recording](sdk.md) and [personal boards](boards.md).
+Edit the five files inside `super/my-slug/`. Change colors in `style.css` and the mail symbol in `index.html` and `play.mjs`. For a first rule change in `game.mjs`, replace `s.points+=s.streak` with `if(s.streak)s.points+=2`, change the build to `moonmail-2` and replace both expected 78s in `game.test.mjs` with 24. Rerun the test. Keep clocks, DOM access and randomness outside the reducer. Add every control to `validInput` and pass it through `run.input`. Pass every pace change through `run.settings`. See [run recording](sdk.md) and [personal boards](boards.md).
 
 Each practice session stops at 4,096 recorded events plus its closing frame to bound repeated restarts. A normal round uses 192 Orbit ticks or 96 Rush ticks. A session interrupted by the cap earns no score. The generated test verifies the final score, single steps, restart, settings, replay, opt-in storage and tamper rejection.
 

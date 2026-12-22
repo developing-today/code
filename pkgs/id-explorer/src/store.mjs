@@ -932,7 +932,7 @@ const hex = (bytes) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).p
 
 export async function authenticateStoreToken(storage, authorizationHeader) {
   if (!authorizationHeader) return null;
-  const match = authorizationHeader.match(/^Bearer\s+(idp_[a-f0-9]{64})$/);
+  const match = authorizationHeader.match(/^Bearer (idp_[a-f0-9]{64})$/);
   if (!match) throw Object.assign(new Error("Invalid publisher token."), { status: 401 });
   let catalog = catalogs.get(storage);
   if (!catalog) {

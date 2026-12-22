@@ -68,7 +68,7 @@ const NAMED_ENTITIES = {
 const HEX_ENTITY_RE = /&#x([0-9a-f]+);?/gi
 const DEC_ENTITY_RE = /&#([0-9]+);?/g
 const DANGEROUS_SCHEME_RE = /\b(?:javascript|vbscript)\s*:|\bdata\s*:\s*(?:text\s*\/\s*(?:html|javascript)|application\s*\/\s*(?:xhtml\s*\+\s*xml|javascript)|image\s*\/\s*svg\s*\+\s*xml)\b/gi
-const EVENT_ATTR_RE = /\b(?:srcdoc|formaction|on(?:abort|animation(?:cancel|end|iteration|start)|auxclick|beforeinput|beforematch|beforetoggle|beforeunload|begin|blur|canplay\w*|change|click|contentvisibilityautostatechange|contextmenu|copy|cut|dblclick|drag\w*|drop|ended|end|error|focus\w*|formdata|fullscreen(?:change|error)|hashchange|input|invalid|key\w+|load\w*|message|mouse\w+|offline|online|pagehide|pageshow|paste|play\w*|pointer\w+|popstate|progress|ratechange|rejectionhandled|repeat|reset|resize|scroll\w*|securitypolicyviolation|seek\w*|select|slotchange|stalled|storage|submit|suspend|timeupdate|toggle|touch\w+|transition\w*|unhandledrejection|unload|visibilitychange|volumechange|waiting|webkit(?:animation(?:end|iteration|start)|transitionend)|wheel))\s*=/gi
+const EVENT_ATTR_RE = /\b(?:srcdoc|formaction|on(?:abort|animation(?:cancel|end|iteration|start)|auxclick|beforeinput|beforematch|beforetoggle|beforeunload|beforexrselect|begin|blur|cancel|canplay\w*|change|click|close|command|contentvisibilityautostatechange|contextmenu|copy|cuechange|cut|dblclick|drag\w*|drop|emptied|encrypted|ended|end|error|focus\w*|formdata|fullscreen(?:change|error)|hashchange|input|invalid|key\w+|load\w*|message|mouse\w+|offline|online|pagehide|pageshow|paste|pause|play\w*|pointer\w+|popstate|progress|ratechange|rejectionhandled|repeat|reset|resize|scroll\w*|securitypolicyviolation|seek\w*|select|slotchange|stalled|storage|submit|suspend|timeupdate|toggle|touch\w+|transition\w*|unhandledrejection|unload|visibilitychange|volumechange|waiting\w*|webkit(?:animation(?:end|iteration|start)|transitionend)|wheel))\s*=/gi
 const RESIDUAL_ANGLE_ENTITY_RE = /&(?:amp(?:;|(?![a-z0-9=]))|#0*38;?|#x0*26;?)*(?:(?:lt|gt)(?:;|(?![a-z0-9=]))|#0*6[02];?|#x0*3[ce];?)/i
 const isWs = ch => ch===' '||ch==='\t'||ch==='\n'||ch==='\r'||ch==='\f'||ch==='\v'
 const isTagBoundary = ch => ch===undefined||isWs(ch)||ch==='>'||ch==='/'
@@ -177,17 +177,25 @@ function sanitizeToFixedPoint(input) {
   if(!converged||RESIDUAL_ANGLE_ENTITY_RE.test(out))return null
   return out
 }
+function sliceCodeUnitsSafe(s, maxLen) {
+  if (s.length <= maxLen) return s
+  let end = maxLen
+  const prev = s.charCodeAt(end - 1)
+  const next = s.charCodeAt(end)
+  if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1
+  return s.slice(0, end)
+}
 export function safe(s,n) {
   const limit=Number.isFinite(n)&&n>0?Math.floor(n):0
   if(typeof s!=='string'||limit===0)return ''
-  let out=s.slice(0,Math.max(limit*8,2048))
+  let out=sliceCodeUnitsSafe(s,Math.max(limit*8,2048))
   for(let round=0;round<8;round++) {
     const clean=sanitizeToFixedPoint(out)
     if(clean===null)return ''
     const trimmed=clean.trim()
     if(trimmed.length===0)return ''
     if(trimmed.length<=limit)return trimmed
-    out=trimmed.slice(0,limit).trim()
+    out=sliceCodeUnitsSafe(trimmed,limit).trim()
     if(out.length===0)return ''
   }
   return ''
@@ -282,7 +290,7 @@ const FIXTURE_META={
   arcade:{topic:'edit',rooms:['Arcade','Backroom','Atrium'],pos:{x:-764,y:1840},positions:[{x:-764,y:1840},{x:-72,y:1310},{x:-304,y:1880}]},
   breakroom:{topic:'edit',rooms:['Arcade','Backroom'],pos:{x:-72,y:1310}},
   den:{topic:'edit',room:'Den',pos:{x:2430,y:1300}},
-  pool:{topic:'edit',room:'Backroom',pos:{x:538,y:1310}},
+  pool:{topic:'edit',room:'Backroom',pos:{x:538,y:1200}},
   chess:{topic:'edit',room:'Backroom',pos:{x:550,y:1540}},
   fridge:{topic:'edit',room:'Backroom',pos:{x:446,y:1788}},
   music:{topic:'edit',rooms:['Atrium','Bar'],positions:[{x:-1200,y:1910},{x:-1140,y:3950}]},
@@ -1070,7 +1078,18 @@ export class SuperWorld {
     this.flushPoses()
     const place=request.headers.get('X-Super-Place'),user=request.headers.get('X-Super-Actor')
     if(place!==null&&(!address(place)||!address(user)))return new Response('Unavailable',{status:403})
-    const sockets=this.ctx.getWebSockets()
+    let sockets=this.ctx.getWebSockets()
+    // Reclaim slots occupied by corrupt attachments before rejecting callers.
+    if(sockets.length>=LIMIT){
+      const alive=[]
+      for(const s of sockets){
+        let att=null
+        try{att=s.deserializeAttachment()}catch{att=null}
+        if(!att){try{s.close(1011,'corrupt')}catch{}}
+        else alive.push(s)
+      }
+      sockets=alive
+    }
     // Reserve owner access. Keep pre-hello sockets outside all room broadcasts.
     if(sockets.length>=LIMIT)return new Response('Full',{status:503})
     if(place&&place!==user){
@@ -1410,7 +1429,8 @@ export class SuperWorld {
   async _administerSerial(ws,a,m) {
     if(!Number.isSafeInteger(m.request)||m.request<1)return
     const reply=data=>send(ws,{type:'place',request:m.request,...data})
-    const live=ws.deserializeAttachment()
+    const readAtt=s=>{try{return s.deserializeAttachment()}catch{return null}}
+    const live=readAtt(ws)
     if(ws.readyState!==1||!live?.player||live.denied)return
     if(expired(live,Date.now()))return ws.close(4003,'Renew session')
     a=live
@@ -1418,7 +1438,7 @@ export class SuperWorld {
     const now=Date.now()
     if(this._rollbackGuard()){
       const okGuard=await this._tryClearStaleRollbackGuard(a.place,a.user)
-      const postGuard=ws.deserializeAttachment()
+      const postGuard=readAtt(ws)
       if(ws.readyState!==1||!postGuard?.player||postGuard.denied)return
       if(expired(postGuard,Date.now()))return ws.close(4003,'Renew session')
       if(!okGuard)return reply({error:'Room rollback in progress.'})
@@ -1431,7 +1451,7 @@ export class SuperWorld {
       m.op==='setPassword'?{passwordHash:await hashPasswordPbkdf2(m.password)}:
       {now}
     if(m.op==='rotate'||m.op==='setPassword'){
-      const postHash=ws.deserializeAttachment()
+      const postHash=readAtt(ws)
       if(ws.readyState!==1||!postHash?.player||postHash.denied)return
       if(expired(postHash,Date.now()))return ws.close(4003,'Renew session')
       a=postHash
@@ -1441,7 +1461,7 @@ export class SuperWorld {
     }
     if(current0.rev===0&&a.place&&this.env?.SUPER_WORLD){
       const ok=await this._verifyRegistered(a.place,a.user)
-      const postReg=ws.deserializeAttachment()
+      const postReg=readAtt(ws)
       if(ws.readyState!==1||!postReg?.player||postReg.denied)return
       if(expired(postReg,Date.now()))return ws.close(4003,'Renew session')
       if(this._rollbackGuard())return reply({error:'Room rollback in progress.'})
@@ -1721,6 +1741,7 @@ export class SuperWorld {
     if(!m||!charge(a,now,cost)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
     if(m.type==='hi'&&!a.player&&typeof m.key==='string'&&/^[a-f0-9-]{36}$/.test(m.key)) {
+      const readAtt=s=>{try{return s.deserializeAttachment()}catch{return null}}
       const id=a.user||'g-'+await digest('guest:'+m.key)
       const invite=a.place&&m.invite!==undefined?await proof(m.invite):null
       const prePolicy=a.place?loadPlace(this.sql,a.place):null
@@ -1728,8 +1749,8 @@ export class SuperWorld {
       const remoteEnt=prePolicy&&id!==a.place?await this._fetchRemoteEntitlements(prePolicy,id):null
       // The digest may have yielded while other sockets were moving.
       this.flushPoses()
-      const latest=ws.deserializeAttachment()
-      if(ws.readyState!==1||latest.player||latest.denied)return
+      const latest=readAtt(ws)
+      if(ws.readyState!==1||!latest||latest.player||latest.denied)return
       // A tab left open through a sign-in change must not publish its old
       // profile, location and queued trace into a different account.
       if(m.expected!==undefined&&m.expected!==id) return ws.close(4002,'Account changed')
@@ -1740,7 +1761,7 @@ export class SuperWorld {
         if(this._rollbackGuard()){
           const okGuard=await this._tryClearStaleRollbackGuard(a.place,a.user)
           this.flushPoses()
-          const postGuard=ws.deserializeAttachment()
+          const postGuard=readAtt(ws)
           if(ws.readyState!==1||!postGuard||postGuard.player||postGuard.denied)return
           if(expired(postGuard,Date.now()))return ws.close(4003,'Renew session')
           if(!okGuard){
@@ -1755,7 +1776,7 @@ export class SuperWorld {
         if(this.env?.SUPER_WORLD&&policy.rev===0&&!hasRow){
           const ok=await this._verifyRegistered(a.place,a.user)
           this.flushPoses()
-          const postReg=ws.deserializeAttachment()
+          const postReg=readAtt(ws)
           if(ws.readyState!==1||!postReg||postReg.player||postReg.denied)return
           if(expired(postReg,Date.now()))return ws.close(4003,'Renew session')
           if(this._rollbackGuard()){

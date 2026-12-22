@@ -679,7 +679,8 @@ const POOL_APP_IDS = new Set([
 const POOL_APP_IDS_FLAT = new Set([...POOL_APP_IDS].map((id) => id.replace(/-/g, "")));
 const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
 const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]+/gu;
-const POOL_SEP_RE = /[\s_./\\:\-\p{Pd}\u2043\u2212\u3002\uff61]+/gu;
+const POOL_SEP_RE = /[\s_./\\:\-+\p{Pd}\u2043\u2212\u3002\uff61]+/gu;
+const MAX_PERCENT_DECODE_ROUNDS = 16;
 const POOL_WORD_RE = /(?:^|[^a-z0-9])pool(?:$|[^a-z0-9])/;
 
 function stripPoolChars(text) {
@@ -689,7 +690,7 @@ function stripPoolChars(text) {
 function normalizePoolInternal(value, { splitCamel = false } = {}) {
   if (typeof value !== "string") return { norm: "", residualPercent: false };
   let text = stripPoolChars(value);
-  for (let i = 0; i < 8 && text.includes("%"); i++) {
+  for (let i = 0; i < MAX_PERCENT_DECODE_ROUNDS && text.includes("%"); i++) {
     try {
       const decoded = decodeURIComponent(text);
       if (decoded === text) break;

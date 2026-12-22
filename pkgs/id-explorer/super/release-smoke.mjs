@@ -47,7 +47,7 @@ async function preflight(){
   stage='checking public shell'
   const shell=await get(app,/^text\/html\b/i)
   const html=await shell.text()
-  requireCheck(html.includes('id="world"')&&html.includes('src="./main.mjs"')&&html.includes('href="./hotel.css"'),'Unexpected HTML')
+  requireCheck(html.includes('id="world"')&&html.includes('src="./main.mjs"')&&html.includes('href="./hotel.css"')&&html.includes('href="./fixtures.css"'),'Unexpected HTML')
   const policy=shell.headers()['content-security-policy']||''
   requireCheck(/(?:^|;)\s*(?:default-src|script-src)\s/i.test(policy),'No enforcing script policy')
   const sources=new Map()
@@ -60,7 +60,7 @@ async function preflight(){
   requireCheck(scripts.has("'self'")&&!scripts.has('*'),'Missing or unrestricted script policy')
   requireCheck(rules('frame-src','child-src').has("'self'"),'No same-origin cabinet frames')
   requireCheck(rules('worker-src','child-src','script-src').has("'self'"),'No same-origin workers')
-  requireCheck(rules('style-src').has("'unsafe-inline'"),'Inline UI styles blocked')
+  requireCheck(rules('style-src').has("'self'")&&!rules('style-src').has("'unsafe-inline'"),'Unexpected inline style policy')
   requireCheck(connect.has("'self'")&&(connect.has('wss:')||connect.has('wss://'+new URL(origin).host)||connect.has(origin.replace(/^http/,'ws')+world)),'Missing WebSocket policy')
   stage='checking modules and stylesheet'
   const main=await get(app+'main.mjs',js)
@@ -68,6 +68,7 @@ async function preflight(){
   const worker=await get(app+'sw.mjs',js)
   requireCheck((await worker.text()).includes('caches.open'),'Shell worker missing')
   await get(app+'hotel.css',/^text\/css\b/i)
+  await get(app+'fixtures.css',/^text\/css\b/i)
   stage='checking catalog'
   const catalog=await (await get('/try/store/api',/^application\/json\b/i)).json()
   requireCheck(catalog.actor?.guest===true,'Not a guest session')

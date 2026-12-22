@@ -182,32 +182,7 @@ export function rally(api,watch=false,deal) {
   const panel=api.panel(deal?'Rally · Practice serve '+deal:'Rally')
   const root=document.createElement('div')
   root.className='rally'
-  root.innerHTML=`<style>
-    .rally{color:#fff4d5;max-width:640px;margin:auto;text-align:center}
-    .rally [hidden]{display:none!important}
-    .rally canvas{position:static;display:block;touch-action:none;width:min(100%,74dvh);height:auto;aspect-ratio:4/3;margin:auto;border-radius:16px}
-    .rally .r-status{display:flex;justify-content:space-between;align-items:center;gap:5px;margin:0 0 8px;flex-wrap:wrap}
-    .rally strong{color:#70f8d9;letter-spacing:.04em;font:700 15px monospace}
-    .rally output{font-size:14px;max-width:100%;overflow-wrap:anywhere}
-    .rally .r-tools{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;margin:10px auto}
-    .rally button{font:600 14px system-ui;min-height:42px;padding:8px 14px;border:1px solid #735f9f;background:#2b2546;color:#fff4d5;border-radius:12px;touch-action:manipulation}
-    .rally button[data-play]{background:#70f8d9;color:#16172f;border-color:transparent}
-    .rally button:disabled{opacity:.55}
-    .rally input[type=range]{width:min(100%,370px);accent-color:#70f8d9}
-    .rally details{font-size:14px;margin-top:10px}
-    .rally summary{cursor:pointer}
-    .rally details label{display:block;padding:8px 0}
-    .rally details input{accent-color:#70f8d9}
-    .rally p{margin:0;font-size:13px;color:#dbd5fe}
-    @media(orientation:landscape) and (max-height:540px){
-      .rally{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,32%);column-gap:8px;align-items:center}
-      .rally canvas{width:min(100%,calc((95dvh - 92px) * 1.333));grid-column:1;grid-row:1/5}
-      .rally .r-status,.rally .r-tools,.rally p,.rally details{grid-column:2;justify-content:center}
-      .rally .r-tools{gap:4px;margin:3px}
-      .rally button{font-size:13px;padding:6px 10px}
-      .rally details[open]{grid-column:1/-1}
-    }
-  </style>
+  root.innerHTML=`
   <div class="r-status"><strong></strong><output aria-live="polite"></output></div>
   <canvas width="960" height="720" tabindex="0" aria-label="Rally court. Drag or use left and right arrows. Space pauses and resumes."></canvas>
   <div class="r-tools"><button data-play>Take turn</button><button data-practice>Practice</button>
@@ -226,7 +201,7 @@ export function rally(api,watch=false,deal) {
   <label><input type="checkbox" data-share> Share my next best turn with my name and ID suffix</label>
   <button data-withdraw hidden>Remove my public score</button>
   <small data-withdraw-note aria-live="polite"></small>
-  <ol style="text-align:left;max-width:28em;margin:auto;overflow-wrap:anywhere"></ol></details>`
+  <ol></ol></details>`
   panel.appendChild(root)
   const get=q=>root.querySelector(q)
   const canvas=get('canvas'),c=canvas.getContext('2d')
