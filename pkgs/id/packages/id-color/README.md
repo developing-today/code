@@ -20,3 +20,10 @@ first preferred opaque foreground that meets the existing `AaNormal`,
 unrounded flags, preserves palette priority, and returns `NoMatch`
 rather than choosing a fallback outside the list. Supply at most 64
 candidates. This checks the provided colors only, not the full UI.
+
+`Contrast.first_meeting_all(backgrounds, candidates, target)` picks the
+first preferred opaque text color that passes on every supplied
+background, such as default and hover surfaces. It accepts 1–16
+backgrounds and up to 64 candidates, refuses an empty background set,
+and returns `NoMatch` if no single candidate qualifies. It does not
+average contrast across surfaces or composite alpha.
