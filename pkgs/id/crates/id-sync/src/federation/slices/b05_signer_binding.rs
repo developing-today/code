@@ -34,6 +34,8 @@
 //! root names it yet; #9110-09 wires versioned public exports after
 //! module outputs land.
 
+use std::fmt::Write as _;
+
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::Serialize;
 
@@ -46,9 +48,9 @@ pub const ED25519_SIGNATURE_LEN: usize = 64;
 /// Lowercase hex of arbitrary bytes. Kept local so the module does
 /// not depend on crate-internal helpers when included by path.
 fn to_hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
     for b in bytes {
-        out.push_str(&format!("{b:02x}"));
+        let _ = write!(out, "{b:02x}");
     }
     out
 }
@@ -87,12 +89,18 @@ pub enum BindingError {
     /// The key is not bound to any identity. A signature may still
     /// verify under it — that is precisely the case this slice
     /// rejects, because presence is not identity.
-    UnboundKey { key_fingerprint: String },
+    UnboundKey {
+        /// Lowercase hex fingerprint of the unbound verifying key.
+        key_fingerprint: String,
+    },
     /// The key is bound, but to a different identity than the one
     /// claimed: an impersonation attempt, not a crypto failure.
     IdentityMismatch {
+        /// Identity claimed by the artifact.
         claimed: String,
+        /// Identity the key is actually bound to.
         bound_to: String,
+        /// Lowercase hex fingerprint of the verifying key.
         key_fingerprint: String,
     },
     /// The key is bound to the claimed identity, but the signature
@@ -193,7 +201,7 @@ impl BindingRegistry {
     pub fn retire_identity(&mut self, identity: &str) -> usize {
         let before = self.bindings.len();
         self.bindings.retain(|binding| binding.identity != identity);
-        before - self.bindings.len()
+        before.saturating_sub(self.bindings.len())
     }
 }
 
@@ -259,6 +267,7 @@ pub fn verify_bound_signature(
 /// attributes mirror `artifact::SignedBody` exactly; the mismatch
 /// with the documented canonical-CBOR profile is preserved on
 /// purpose (see the module docs).
+#[derive(Debug)]
 pub struct LegacyBodyV1<'a> {
     /// Hex Ed25519 public key of the author (the legacy wire form).
     pub author: &'a str,
