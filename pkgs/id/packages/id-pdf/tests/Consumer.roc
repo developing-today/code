@@ -520,3 +520,20 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match (
+    Pdf.indices_from_ranges(5, [{ first: 2, last: 3 }, { first: 5, last: 5 }]),
+    Pdf.indices_from_ranges(5, [{ first: 1, last: 2 }, { first: 3, last: 5 }]),
+    Pdf.indices_from_ranges(5, [{ first: 1, last: 2 }, { first: 2, last: 3 }]),
+    Pdf.indices_from_ranges(5, [{ first: 0, last: 1 }]),
+    Pdf.indices_from_ranges(5, [{ first: 4, last: 3 }]),
+    Pdf.indices_from_ranges(5, [{ first: 4, last: 6 }]),
+    Pdf.indices_from_ranges(80, [{ first: 1, last: 64 }]),
+    Pdf.indices_from_ranges(80, [{ first: 1, last: 64 }, { first: 66, last: 66 }]),
+) {
+    (Ok([1, 2, 4]), Ok([0, 1, 2, 3, 4]), Err(Pdf.PageRangesFailure.InvalidRange),
+        Err(Pdf.PageRangesFailure.InvalidRange), Err(Pdf.PageRangesFailure.InvalidRange),
+        Err(Pdf.PageRangesFailure.Outside(5)), Ok(at_max), Err(Pdf.PageRangesFailure.TooManyPages)) =>
+            List.len(at_max) == 64 and List.get(at_max, 63) == Ok(63)
+    _ => Bool.False
+}

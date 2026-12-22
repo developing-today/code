@@ -104,3 +104,9 @@ selection, use the returned actual page count to refresh the picker
 rather than silently exporting a different set of pages. If a user
 must export more than 64 individually selected pages, explain the
 limit rather than truncating the selection.
+
+`Pdf.indices_from_ranges(page_count, ranges)` translates ordered
+one-based inclusive ranges to `render_pages` indices. With five pages,
+ranges `2–3` and `5–5` produce `[1, 2, 4]`. It rejects overlaps,
+reversed or zero-based ranges, and selections over 64 pages. Ranges
+outside the source report the source page count.
