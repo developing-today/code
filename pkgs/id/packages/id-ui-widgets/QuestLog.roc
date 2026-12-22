@@ -87,21 +87,24 @@ QuestLog := {}.{
     adjacent : List(Entry), Filter, Str, Direction -> Try(Entry, NavigateFailure)
     adjacent = |entries, filter, anchor, direction| match ordered_quests(entries, filter, 1) {
         Err(reason) => Err(NavigateFailure.Projection(reason))
-        Ok(ordered) => {
-            count = List.len(ordered.matches)
-            indexed = List.map_with_index(ordered.matches, |entry, i| { entry, i })
-            index = List.fold_until(indexed, count, |_, row|
-                if row.entry.id == anchor { Break(row.i) } else { Continue(count) })
-            if index == count { Err(NavigateFailure.NotVisible) }
-            else {
-                target = match direction {
-                    Direction.Next => index + 1
-                    Direction.Previous => if index == 0 { count } else { index - 1 }
-                }
-                match List.get(ordered.matches, target) {
-                    Ok(entry) => Ok(entry)
-                    Err(_) => Err(NavigateFailure.Boundary)
-                }
+        Ok(ordered) => match adjacent_index(ordered.matches, anchor, direction) {
+            Ok(row) => Ok(row.entry)
+            Err(reason) => Err(reason)
+        }
+    }
+
+    FocusedPage := { selected : Entry, offset : U64, page : Page }.{}
+
+    ## Navigate and project the containing page from one validated row list.
+    ## No wrapping, and hidden or stale selections remain indistinguishable.
+    adjacent_page : List(Entry), Filter, Str, Direction, U64 -> Try(FocusedPage, NavigateFailure)
+    adjacent_page = |entries, filter, anchor, direction, limit| match ordered_quests(entries, filter, limit) {
+        Err(reason) => Err(NavigateFailure.Projection(reason))
+        Ok(ordered) => match adjacent_index(ordered.matches, anchor, direction) {
+            Err(reason) => Err(reason)
+            Ok(row) => {
+                offset = (row.index / limit) * limit
+                Ok({ selected: row.entry, offset, page: project_page(ordered, offset, limit) })
             }
         }
     }
@@ -109,6 +112,27 @@ QuestLog := {}.{
 }
 
 OrderedQuests := { matches : List(QuestLog.Entry), current : U64, ready : U64, completed : U64 }.{}
+
+AdjacentRow := { entry : QuestLog.Entry, index : U64 }.{}
+
+adjacent_index : List(QuestLog.Entry), Str, QuestLog.Direction -> Try(AdjacentRow, QuestLog.NavigateFailure)
+adjacent_index = |matches, anchor, direction| {
+    count = List.len(matches)
+    indexed = List.map_with_index(matches, |entry, i| { entry, i })
+    index = List.fold_until(indexed, count, |_, row|
+        if row.entry.id == anchor { Break(row.i) } else { Continue(count) })
+    if index == count { Err(QuestLog.NavigateFailure.NotVisible) }
+    else {
+        target = match direction {
+            QuestLog.Direction.Next => index + 1
+            QuestLog.Direction.Previous => if index == 0 { count } else { index - 1 }
+        }
+        match List.get(matches, target) {
+            Ok(entry) => Ok({ entry, index: target })
+            Err(_) => Err(QuestLog.NavigateFailure.Boundary)
+        }
+    }
+}
 
 ordered_quests : List(QuestLog.Entry), QuestLog.Filter, U64 -> Try(OrderedQuests, QuestLog.Failure)
 ordered_quests = |entries, filter, limit| {
