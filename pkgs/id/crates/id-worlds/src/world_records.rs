@@ -49,7 +49,7 @@ pub struct RecordsStore {
 }
 
 fn doc_key(key: &str) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(key.len() + 1);
+    let mut bytes = Vec::with_capacity(key.len().saturating_add(1));
     bytes.extend_from_slice(key.as_bytes());
     bytes.push(0);
     bytes
@@ -257,7 +257,7 @@ pub async fn read_records(doc: &Doc, blobs: &Store) -> Result<Records> {
             !key.chars().any(char::is_control),
             "record key {key:?} contains a control character"
         );
-        seen += 1;
+        seen = seen.saturating_add(1);
         ensure!(
             seen <= MAX_RECORDS,
             "records doc contains more than {MAX_RECORDS} records; the limit is {MAX_RECORDS}"
@@ -339,7 +339,9 @@ pub async fn replicate(
     // Readiness means the initial sync round is over, not that every announced
     // value has been fetched (a peer may still be connecting). Wait until each
     // announced entry's blob is local; an empty document settles quickly.
-    let deadline = std::time::Instant::now() + timeout;
+    let deadline = std::time::Instant::now()
+        .checked_add(timeout)
+        .context("records replication timeout overflows Instant")?;
     let settle_empty = std::time::Instant::now() + Duration::from_secs(2);
     loop {
         let entries = doc.get_many(Query::all().build()).await?;
@@ -347,7 +349,7 @@ pub async fn replicate(
         let mut announced = 0usize;
         let mut missing = false;
         while let Some(entry) = entries.try_next().await? {
-            announced += 1;
+            announced = announced.saturating_add(1);
             if !blobs.blobs().has(entry.content_hash()).await? {
                 missing = true;
             }
