@@ -196,3 +196,24 @@ expect {
                 shape_oracle_matches(shape_grid, shape_origin, shape_radius, selected_shape))))
     })
 }
+
+expect {
+    mixed_group_grid = { columns: 3, rows: 3 }
+    mixed_group_center = { x: 1, y: 1 }
+    mixed_group_observers : List(FieldOfView.ShapedObserver)
+    mixed_group_observers = [
+        { cell: mixed_group_center, radius: 1, shape: FieldOfView.Shape.Square },
+        { cell: mixed_group_center, radius: 1, shape: FieldOfView.Shape.Diamond },
+    ]
+    match (
+        FieldOfView.trace_budget_many_shapes(mixed_group_grid, mixed_group_observers),
+        FieldOfView.scan_many_shapes(mixed_group_grid, mixed_group_observers, 26, |_| Bool.False),
+        FieldOfView.scan_many_shapes(mixed_group_grid, mixed_group_observers, 25, |_| Bool.False),
+        FieldOfView.scan_many_shapes(mixed_group_grid, [], 0, |_| Bool.False),
+    ) {
+        (Ok(26), Ok(mixed_group_result), Err(FieldOfView.GroupFailure.Scan(FieldOfView.Failure.OverTraceBudget)), Ok(empty_group)) =>
+            mixed_group_result.trace_cells == 26 and List.len(mixed_group_result.visible) == 9
+            and empty_group.trace_cells == 0 and List.len(empty_group.visible) == 0
+        _ => Bool.False
+    }
+}

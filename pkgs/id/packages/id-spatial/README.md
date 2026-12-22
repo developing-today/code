@@ -115,3 +115,9 @@ This is a redraw helper, not a complete map synchronization delta.
 including diagonals, clipped to map edges. The radius, budget, wall,
 and corner rules still apply. Existing scan and group APIs keep the
 original diamond radius.
+
+`FieldOfView.scan_many_shapes` and `trace_budget_many_shapes` use
+up to 16 observers whose individual shape can be `Diamond` or
+`Square`. Each observer's full ray budget counts separately, even for
+overlapping targets. The result is a row-major unique union.
+Existing group APIs remain diamond-only.

@@ -60,12 +60,39 @@ FieldOfView := {}.{
                 Ok(seen) => Ok({ visible: List.sort_with(seen.cells, row_order), trace_cells: cost })
             } }
     }
+    ShapedObserver := { cell : GridLine.Cell, radius : U64, shape : Shape }.{}
+
+    ## Each observer contributes its own geometric cost even when
+    ## targets overlap. The shape is not a team or admission policy.
+    trace_budget_many_shapes : GridLine.Bounds, List(ShapedObserver) -> Try(U64, GroupFailure)
+    trace_budget_many_shapes = |bounds, observers| match prepare_shaped_group(bounds, observers) {
+        Err(reason) => Err(reason)
+        Ok((cost, _)) => Ok(cost)
+    }
+
+    scan_many_shapes : GridLine.Bounds, List(ShapedObserver), U64, (GridLine.Cell -> Bool) -> Try(Result, GroupFailure)
+    scan_many_shapes = |bounds, observers, maximum, opaque| match prepare_shaped_group(bounds, observers) {
+        Err(reason) => Err(reason)
+        Ok((cost, plans)) => if cost > maximum { Err(GroupFailure.Scan(Failure.OverTraceBudget)) }
+            else { match union_plans(bounds, plans, opaque) {
+                Err(reason) => Err(GroupFailure.Scan(reason))
+                Ok(seen) => Ok({ visible: List.sort_with(seen.cells, row_order), trace_cells: cost })
+            } }
+    }
+
 }
 
 Plan : { origin : GridLine.Cell, candidates : List(GridLine.Cell), cost : U64 }
 
 prepare_group : GridLine.Bounds, List(FieldOfView.Observer) -> Try((U64, List(Plan)), FieldOfView.GroupFailure)
 prepare_group = |bounds, observers| {
+    if List.len(observers) > 16 { Err(FieldOfView.GroupFailure.TooManyObservers) }
+    else { prepare_shaped_group(bounds, List.map(observers, |eye|
+        { cell: eye.cell, radius: eye.radius, shape: FieldOfView.Shape.Diamond })) }
+}
+
+prepare_shaped_group : GridLine.Bounds, List(FieldOfView.ShapedObserver) -> Try((U64, List(Plan)), FieldOfView.GroupFailure)
+prepare_shaped_group = |bounds, observers| {
     zero : GridLine.Cell
     zero = { x: 0, y: 0 }
     if List.len(observers) > 16 { Err(FieldOfView.GroupFailure.TooManyObservers) }
@@ -73,7 +100,7 @@ prepare_group = |bounds, observers| {
         Err(reason) => Err(FieldOfView.GroupFailure.Scan(reason))
         Ok(_) => List.fold_until(observers, Ok((0.U64, [])), |prior, eye| match prior {
             Err(reason) => Break(Err(reason))
-            Ok((cost, plans)) => match prepare(bounds, eye.cell, eye.radius) {
+            Ok((cost, plans)) => match prepare_shape(bounds, eye.cell, eye.radius, eye.shape) {
                 Err(reason) => Break(Err(FieldOfView.GroupFailure.Scan(reason)))
                 Ok(plan) => Continue(Ok((cost + plan.cost, List.append(plans, plan))))
             }
