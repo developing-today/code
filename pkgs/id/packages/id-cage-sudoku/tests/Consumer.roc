@@ -114,3 +114,26 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    patterns = [[], [0, 1, 2], [3, 5, 8, 15], [0, 4, 8, 12], [1, 6, 11, 15]]
+    every_cell = List.map_with_index(solved, |_, i| i)
+    List.all(patterns, |filled| {
+        partial = List.map_with_index(solved, |old, index|
+            if List.any(filled, |used| used == index) { old } else { 0 })
+        List.all(every_cell, |index| {
+            if List.any(filled, |used| used == index) { Bool.True }
+            else {
+                expected = List.keep_if([1.U8, 2, 3, 4], |digit| match Grid.check(4, small,
+                    List.map_with_index(partial, |old, current| if current == index { digit } else { old })) {
+                    Ok(_) => Bool.True
+                    Err(_) => Bool.False
+                })
+                match Grid.candidates(4, small, partial, index) {
+                    Ok(actual) => actual == expected
+                    Err(_) => Bool.False
+                }
+            }
+        })
+    })
+}
