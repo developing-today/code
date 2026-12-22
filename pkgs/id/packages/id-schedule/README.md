@@ -81,3 +81,9 @@ span, joining coverage across Sunday midnight where appropriate.
 `start` is a minute since Monday midnight and `length` is in civil
 minutes; an equal-length tie keeps the earliest start, and a fully
 covered week is reported from minute zero. This schedules nothing.
+
+`Focus.elapsed_for_work(plan, target)` returns the earliest elapsed time
+needed to complete a target number of work seconds, including completed
+intervening breaks. At the end of a block it returns the instant before
+the following break. An impossible target is refused. This reads no
+clock and does not start a timer.

@@ -139,3 +139,35 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    target_plan : Focus.Plan
+    target_plan = { work_seconds: 10, break_seconds: 4, blocks: 2 }
+    match (
+        Focus.elapsed_for_work(target_plan, 0),
+        Focus.elapsed_for_work(target_plan, 10),
+        Focus.elapsed_for_work(target_plan, 11),
+        Focus.elapsed_for_work(target_plan, 20),
+        Focus.elapsed_for_work(target_plan, 21),
+        Focus.elapsed_for_work({ ..target_plan, work_seconds: 0 }, 0),
+    ) {
+        (Ok(0), Ok(10), Ok(15), Ok(24), Err(Focus.WorkTargetFailure.BeyondWorkTotal),
+            Err(Focus.WorkTargetFailure.InvalidPlan(Focus.Failure.InvalidWork))) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    List.all([0.U64, 1, 4, 9], |pause| {
+        inverse_plan : Focus.Plan
+        inverse_plan = { work_seconds: 5, break_seconds: pause, blocks: 3 }
+        expected_targets = List.map_with_index(List.repeat(Bool.True, 15), |_, i| i + 1)
+        List.all(expected_targets, |target| match Focus.elapsed_for_work(inverse_plan, target) {
+            Ok(elapsed) => match (Focus.progress(inverse_plan, elapsed), Focus.progress(inverse_plan, elapsed - 1)) {
+                (Ok(reached), Ok(before)) => reached.work_elapsed == target and before.work_elapsed == target - 1
+                _ => Bool.False
+            }
+            _ => Bool.False
+        })
+    })
+}
