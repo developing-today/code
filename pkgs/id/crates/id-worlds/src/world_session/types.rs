@@ -822,7 +822,9 @@ pub(crate) fn frame_admin_token(frame: &ClientFrame) -> Option<&str> {
 /// the 32-byte BLAKE3 digest of the exact uploaded module bytes.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ModuleSignature {
+    /// Hex-encoded Ed25519 verifying key of the module signer.
     pub public_key: String,
+    /// Hex-encoded Ed25519 signature over the domain-separated module BLAKE3 digest.
     pub signature: String,
 }
 
