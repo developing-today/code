@@ -38,6 +38,7 @@ pub type LogicalTime = u64;
 /// during which it may sign, and its place in the lineage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyGeneration {
+    /// Monotonic 1-based generation number within the lineage.
     pub generation: Generation,
     /// Ed25519 verifying-key bytes; also the key's identity.
     pub verifying_key: [u8; 32],
@@ -61,7 +62,7 @@ impl KeyGeneration {
     pub fn fingerprint(&self) -> String {
         let mut out = String::with_capacity(64);
         for b in self.verifying_key {
-            out.push_str(&format!("{b:02x}"));
+            let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{b:02x}"));
         }
         out
     }
@@ -75,7 +76,9 @@ impl KeyGeneration {
 /// Successful verification: the event is authentic and attributable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attribution {
+    /// Generation number that produced the verified signature.
     pub generation: Generation,
+    /// Lowercase hex fingerprint of the verifying key.
     pub fingerprint: String,
 }
 
@@ -91,7 +94,9 @@ pub enum LifecycleError {
     /// Rotation time is not strictly after the current generation's
     /// start; generations must move forward.
     NonMonotonicRotation {
+        /// Start time of the current generation.
         current_from: LogicalTime,
+        /// Rejected rotation timestamp.
         at: LogicalTime,
     },
     /// No generation in the lineage holds this verifying key.
@@ -99,7 +104,9 @@ pub enum LifecycleError {
     /// The key exists but its generation window does not cover the
     /// signing time (not yet valid, or past its overlap window).
     KeyNotValidAtTime {
+        /// Generation number whose window was checked.
         generation: Generation,
+        /// Signing timestamp outside the generation's validity window.
         at: LogicalTime,
     },
     /// The window covers the time but the signature does not verify.
@@ -135,6 +142,7 @@ pub struct KeyLineage {
 }
 
 impl KeyLineage {
+    /// Creates an empty, unenrolled key lineage.
     pub fn new() -> Self {
         Self::default()
     }
@@ -204,8 +212,8 @@ impl KeyLineage {
             .last_mut()
             .ok_or(LifecycleError::NotEnrolled)?;
         outgoing.valid_until = Some(at.saturating_add(overlap));
-        outgoing.superseded_by = Some(outgoing.generation + 1);
-        let generation = outgoing.generation + 1;
+        let generation = outgoing.generation.saturating_add(1);
+        outgoing.superseded_by = Some(generation);
         let supersedes = outgoing.generation;
         self.generations.push(KeyGeneration {
             generation,
