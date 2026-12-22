@@ -35,3 +35,16 @@ a generated distribution, in ascending order. Its `ways_per_sum`
 counts each returned sum separately: 2d6 has mode 7 with six outcomes;
 1d6 ties across all six sums with one outcome each. Use the generated
 distribution's total as the denominator for the probability of one mode.
+
+### Disabled rewards keep their original indices
+
+For a nonmonetary reward list containing a coin, a disabled key, and a
+badge, weights `[3, 0, 2]` produce five tickets. Tickets 0, 1, and 2
+select the coin (index 0); tickets 3 and 4 select the badge (index 2).
+The disabled key still occupies index 1 but its ticket interval is
+empty. Ticket 5 is out of range.
+
+For a deterministic replay, interpret a stored ticket against the same
+ordered reward table used to record it. If rewards or weights change,
+retain the original table or its version so old tickets can still be
+interpreted. The ticket alone does not identify the original reward.
