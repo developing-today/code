@@ -670,9 +670,221 @@ export class PublicLaunchpad {
   }
 }
 
+const EDGE_CACHEABLE_FAVICON_PATHS = new Set([
+  "/favicon.ico",
+  "/try/super/favicon.ico",
+  "/try/player/favicon.ico",
+]);
+export const EDGE_CACHEABLE_PUBLIC_PATHS = new Set([
+  "/version",
+  R2_MANIFEST_PATH,
+  ...EDGE_CACHEABLE_FAVICON_PATHS,
+]);
+
+interface ExecutionContextLike {
+  waitUntil?(promise: Promise<unknown>): void;
+}
+
+interface EdgeCacheLike {
+  match(request: Request): Promise<Response | undefined>;
+  put(request: Request, response: Response): Promise<void>;
+}
+
+function getEdgeCache(): EdgeCacheLike | null {
+  const cache = (globalThis as { caches?: { default?: EdgeCacheLike } }).caches?.default;
+  if (!cache || typeof cache.match !== "function" || typeof cache.put !== "function") return null;
+  return cache;
+}
+
+export function appendServerTiming(headers: Headers, entries: string[]): void {
+  const cleaned = entries.map((e) => e.trim()).filter(Boolean);
+  if (cleaned.length === 0) return;
+  const existing = headers.get("server-timing")?.trim();
+  headers.set("server-timing", existing ? `${existing}, ${cleaned.join(", ")}` : cleaned.join(", "));
+}
+
+function applyResponseHeaders(
+  response: Response,
+  opts: { computeMs: number; edgeCacheStatus?: "HIT" | "MISS" | "BYPASS" },
+): Response {
+  if (response.status === 101) return response;
+  const timingEntry = `compute;dur=${Math.max(0, opts.computeMs).toFixed(2)}`;
+  const apply = (headers: Headers) => {
+    appendServerTiming(headers, [timingEntry]);
+    if (opts.edgeCacheStatus) headers.set("x-id-edge-cache", opts.edgeCacheStatus);
+  };
+  try {
+    apply(response.headers);
+    return response;
+  } catch {
+    const headers = new Headers(response.headers);
+    apply(headers);
+    const nullBody = response.status === 204 || response.status === 205 || response.status === 304;
+    return new Response(nullBody ? null : response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  }
+}
+
+export function isEdgeCacheableRequest(request: Request, url: URL): boolean {
+  if (!EDGE_CACHEABLE_PUBLIC_PATHS.has(url.pathname)) return false;
+  if (request.method !== "GET") return false;
+  if (url.search !== "") return false;
+  if (request.headers.has("cookie")) return false;
+  if (request.headers.has("authorization")) return false;
+  if (request.headers.has("range")) return false;
+  return true;
+}
+
+export function isEdgeCacheableResponse(response: Response): boolean {
+  if (response.status !== 200 && response.status !== 204) return false;
+  if (response.headers.has("set-cookie")) return false;
+  const vary = response.headers.get("vary");
+  if (vary) {
+    const tokens = vary.split(",").map((t) => t.trim().toLowerCase());
+    if (tokens.some((t) => t === "*" || t === "cookie" || t === "authorization")) return false;
+  }
+  const cacheControl = response.headers.get("cache-control");
+  if (cacheControl) {
+    const directives = cacheControl.split(",").map((d) => d.trim().toLowerCase().split("=")[0].trim());
+    if (directives.some((d) => d === "private" || d === "no-store" || d === "no-cache")) return false;
+  }
+  return true;
+}
+
+function edgeCacheKey(url: URL, versionScope?: string): Request {
+  const keyUrl = versionScope
+    ? `${url.origin}${url.pathname}?__idv=${encodeURIComponent(versionScope)}`
+    : `${url.origin}${url.pathname}`;
+  return new Request(keyUrl, { method: "GET" });
+}
+
+export async function withPublicEdgeCache(
+  request: Request,
+  url: URL,
+  producer: () => Promise<Response> | Response,
+  ctx?: ExecutionContextLike,
+  versionScope?: string,
+): Promise<{ response: Response; status: "HIT" | "MISS" | "BYPASS" }> {
+  const cache = isEdgeCacheableRequest(request, url) ? getEdgeCache() : null;
+  if (!cache) {
+    return { response: await producer(), status: "BYPASS" };
+  }
+  const cacheKey = edgeCacheKey(url, versionScope);
+  let cached: Response | undefined;
+  try {
+    cached = await cache.match(cacheKey);
+  } catch {
+    cached = undefined;
+  }
+  if (cached && isEdgeCacheableResponse(cached)) {
+    return { response: cached, status: "HIT" };
+  }
+  const fresh = await producer();
+  if (!isEdgeCacheableResponse(fresh)) {
+    return { response: fresh, status: "BYPASS" };
+  }
+  let toStore: Response | null = null;
+  try {
+    const clone = fresh.clone();
+    const storeHeaders = new Headers(clone.headers);
+    storeHeaders.delete("x-id-edge-cache");
+    storeHeaders.delete("server-timing");
+    const nullBody = clone.status === 204 || clone.status === 205 || clone.status === 304;
+    toStore = new Response(nullBody ? null : clone.body, {
+      status: clone.status,
+      statusText: clone.statusText,
+      headers: storeHeaders,
+    });
+  } catch {
+    toStore = null;
+  }
+  if (toStore) {
+    const putPromise = Promise.resolve()
+      .then(() => cache.put(cacheKey, toStore!))
+      .catch(() => {});
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(putPromise);
+    } else {
+      await putPromise;
+    }
+  }
+  return { response: fresh, status: "MISS" };
+}
+
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
+    const reqStart = performance.now();
     const url = new URL(request.url);
+    const finish = (response: Response, edgeCacheStatus?: "HIT" | "MISS" | "BYPASS") =>
+      applyResponseHeaders(response, { computeMs: performance.now() - reqStart, edgeCacheStatus });
+
+    if (["GET", "HEAD"].includes(request.method) && EDGE_CACHEABLE_FAVICON_PATHS.has(url.pathname)) {
+      const { response, status } = await withPublicEdgeCache(
+        request,
+        url,
+        () =>
+          new Response(null, {
+            status: 204,
+            headers: {
+              "cache-control": "public, max-age=86400",
+              "referrer-policy": "no-referrer",
+              "x-content-type-options": "nosniff",
+            },
+          }),
+        ctx,
+      );
+      return finish(response, status);
+    }
+    if (url.pathname === "/version") {
+      const { response, status } = await withPublicEdgeCache(
+        request,
+        url,
+        () =>
+          Response.json(
+            { version: env.VERSION || "local" },
+            {
+              headers: {
+                "cache-control": "public, max-age=30, stale-while-revalidate=60",
+                "x-content-type-options": "nosniff",
+              },
+            },
+          ),
+        ctx,
+        env.VERSION || "local",
+      );
+      return finish(response, status);
+    }
+    if (url.pathname === R2_MANIFEST_PATH) {
+      if (!["GET", "HEAD"].includes(request.method)) return finish(new Response(null, { status: 405 }), "BYPASS");
+      const { response, status } = await withPublicEdgeCache(
+        request,
+        url,
+        () => {
+          try {
+            const manifest = buildR2CdnManifest(env);
+            const body = JSON.stringify(manifest);
+            const headers = r2CacheHeaders({
+              visibility: "public",
+              contentType: "application/json; charset=utf-8",
+            });
+            return new Response(request.method === "HEAD" ? null : body, { status: 200, headers });
+          } catch (err: any) {
+            return Response.json(
+              { error: err?.code || "manifest_unavailable", message: err?.message || "Invalid CDN configuration." },
+              { status: err?.status || 500, headers: r2CacheHeaders({ visibility: "private" }) },
+            );
+          }
+        },
+        ctx,
+        env.VERSION || "local",
+      );
+      return finish(response, status);
+    }
+
+    const inner = async (): Promise<Response> => {
     if (url.pathname.startsWith(validatorsPath)) return validatorResponse(request, env.PACKAGES);
     if (url.pathname === "/.well-known/assetlinks.json" && ["GET", "HEAD"].includes(request.method)) {
       // Only the production application and its pinned signing certificate.
@@ -721,21 +933,7 @@ export default {
       if (request.method !== "GET") return new Response(null, { status: 405 });
       if (!signedIn) return Response.json({ id: null }, { headers: { "cache-control": "no-store" } });
     }
-    if (
-      ["GET", "HEAD"].includes(request.method) &&
-      ["/favicon.ico", "/try/super/favicon.ico", "/try/player/favicon.ico"].includes(url.pathname)
-    ) {
-      return new Response(null, {
-        status: 204,
-        headers: {
-          "cache-control": "public, max-age=86400",
-          "referrer-policy": "no-referrer",
-          "x-content-type-options": "nosniff",
-        },
-      });
-    }
     if (url.pathname === "/") return Response.redirect(new URL("/try/store/" + url.search, url), 302);
-    if (url.pathname === "/version") return Response.json({ version: env.VERSION || "local" });
     if (url.pathname === "/.well-known/id-graph" && request.method === "GET")
       return Response.json(
         {
@@ -778,23 +976,6 @@ export default {
         },
         { headers: { "Access-Control-Allow-Origin": "*" } },
       );
-    if (url.pathname === R2_MANIFEST_PATH) {
-      if (!["GET", "HEAD"].includes(request.method)) return new Response(null, { status: 405 });
-      try {
-        const manifest = buildR2CdnManifest(env);
-        const body = JSON.stringify(manifest);
-        const headers = r2CacheHeaders({
-          visibility: "public",
-          contentType: "application/json; charset=utf-8",
-        });
-        return new Response(request.method === "HEAD" ? null : body, { status: 200, headers });
-      } catch (err: any) {
-        return Response.json(
-          { error: err?.code || "manifest_unavailable", message: err?.message || "Invalid CDN configuration." },
-          { status: err?.status || 500, headers: r2CacheHeaders({ visibility: "private" }) },
-        );
-      }
-    }
     if (url.pathname.startsWith(R2_SIGNED_PREFIX)) {
       const verified = await verifySignedR2Request(request, env.R2_SIGNED_URL_SECRET);
       if (!verified.ok) {
@@ -1360,6 +1541,8 @@ export default {
       return rewrite.transform(result);
     }
     return new Response("Not found", { status: 404 });
+    };
+    return finish(await inner(), EDGE_CACHEABLE_FAVICON_PATHS.has(url.pathname) ? "BYPASS" : undefined);
   },
   // Top-level queue() has no PublicLaunchpad DO instance, so precompiled WASM modules
   // (liveModule/realmModule/gardenModule) are absent here; WASM replay_audit jobs fall
