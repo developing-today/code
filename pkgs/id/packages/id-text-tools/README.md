@@ -75,3 +75,10 @@ scalars occupy two and four UTF-8 bytes, respectively.
 
 These offsets are UTF-8 bytes, not JavaScript string indexes or
 visual cursor positions.
+
+`AsciiWords.slug_preview(text, input_budget, output_budget)` keeps the
+longest prefix of whole words whose hyphenated form fits. For
+`HTTPServer2Mode`, an output budget of 12 yields `http-server2` and
+one omitted word. It stops at the first nonfitting word rather than
+skipping ahead. A zero output budget still validates the whole input.
+This is a preview, not a uniqueness or reserved-name check.

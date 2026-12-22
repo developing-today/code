@@ -31,6 +31,23 @@ AsciiWords := {}.{
         Err(reason) => Err(reason)
     }
 
+    SlugPreview := { slug : Str, omitted_words : U64 }.{}
+
+    ## Keep the largest leading sequence of whole words under the output budget.
+    ## Hyphens count toward output; input validation always uses the full input.
+    slug_preview : Str, U64, U64 -> Try(SlugPreview, [OverByteBudget])
+    slug_preview = |text, input_budget, output_budget| match split(text, input_budget) {
+        Err(reason) => Err(reason)
+        Ok(words) => {
+            picked = List.fold_until(words, { words: [], bytes: 0.U64 }, |state, word| {
+                size = Str.count_utf8_bytes(word) + (if List.is_empty(state.words) { 0 } else { 1 })
+                if size > output_budget - state.bytes { Break(state) }
+                else { Continue({ words: List.append(state.words, word), bytes: state.bytes + size }) }
+            })
+            Ok({ slug: Str.join_with(picked.words, "-"), omitted_words: List.len(words) - List.len(picked.words) })
+        }
+    }
+
     ## Render an already-tokenized list of lowercase ASCII words in the requested style.
     format_words : List(Str), Style -> Str
     format_words = |words, style| match style {

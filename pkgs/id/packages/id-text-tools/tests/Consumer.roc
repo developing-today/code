@@ -241,3 +241,22 @@ expect {
         }
     }))
 }
+
+expect match (
+    AsciiWords.slug_preview("HTTPServer2Mode", 15, 12),
+    AsciiWords.slug_preview("HTTPServer2Mode", 15, 11),
+    AsciiWords.slug_preview("big tiny x", 10, 1),
+    AsciiWords.slug_preview(" -- ", 4, 0),
+    AsciiWords.slug_preview("a", 1, 0),
+    AsciiWords.slug_preview("ab", 1, 0),
+    AsciiWords.slug_preview("a—b", 5, 18446744073709551615),
+) {
+    (Ok(at_boundary), Ok(below_boundary), Ok(no_skip), Ok(empty_slug), Ok(zero_output), Err(OverByteBudget), Ok(uncapped)) =>
+        at_boundary.slug == "http-server2" and at_boundary.omitted_words == 1
+        and below_boundary.slug == "http" and below_boundary.omitted_words == 2
+        and no_skip.slug == "" and no_skip.omitted_words == 3
+        and empty_slug.slug == "" and empty_slug.omitted_words == 0
+        and zero_output.slug == "" and zero_output.omitted_words == 1
+        and uncapped.slug == "a-b" and uncapped.omitted_words == 0
+    _ => Bool.False
+}
