@@ -773,7 +773,7 @@ impl Gallery {
                 )?
                 .is_some()
             {
-                changed += 1;
+                changed = changed.saturating_add(1);
             }
         }
         for (signed, parsed) in author_entries {
@@ -785,7 +785,7 @@ impl Gallery {
                 max_entries,
                 max_author_entries,
             ) {
-                Ok(Some(_)) => changed += 1,
+                Ok(Some(_)) => changed = changed.saturating_add(1),
                 Ok(None) => {}
                 Err(TombstoneError::Capacity) if !is_held => continue,
                 Err(err) => return Err(err),
