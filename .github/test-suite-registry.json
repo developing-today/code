@@ -6284,6 +6284,20 @@
       "notes": "Seeds missing deploy-records/v1 baselines from workers.json and GitHub Releases while preserving existing ledger entries."
     },
     {
+      "id": "fleet-delivery.laptop-systemd",
+      "paths": ["infra/fleet-converge/systemd/test-install-units.sh", "infra/fleet-converge/systemd/install-units.sh"],
+      "invocation": "bash infra/fleet-converge/systemd/test-install-units.sh",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28199],
+      "notes": "Offline tests for laptop pull-based fleet-converge systemd unit installer (strict arg contract, dry-run, symlink anchor, mock systemctl)."
+    },
+    {
       "id": "id.roc.cart-runner.core",
       "paths": ["pkgs/id/apps/cart-runner/game/Game.roc"],
       "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/Game.roc",
