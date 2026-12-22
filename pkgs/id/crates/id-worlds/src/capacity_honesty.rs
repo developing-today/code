@@ -343,7 +343,7 @@ pub fn forecast(
     let Some(latest) = samples.last().copied() else {
         return unavailable(UnavailableReason::NoSamples, None);
     };
-    if now - latest.at_unix > thresholds.stale_after_secs {
+    if now.saturating_sub(latest.at_unix) > thresholds.stale_after_secs {
         return unavailable(UnavailableReason::Stale, Some(latest.at_unix));
     }
 
@@ -409,7 +409,7 @@ fn least_squares_slope(samples: &[CapacitySample]) -> Option<(i128, i128)> {
     let count = i128::try_from(samples.len()).ok()?;
     let (mut sum_t, mut sum_v, mut sum_tt, mut sum_tv) = (0_i128, 0_i128, 0_i128, 0_i128);
     for sample in samples {
-        let t = i128::from(sample.at_unix - first);
+        let t = i128::from(sample.at_unix.saturating_sub(first));
         let v = i128::from(sample.value);
         sum_t = sum_t.checked_add(t)?;
         sum_v = sum_v.checked_add(v)?;
@@ -441,7 +441,7 @@ fn trend_of(numerator: i128, denominator: i128) -> Trend {
             per_day: per_day(numerator),
         },
         -1 => Trend::Falling {
-            per_day: per_day(-numerator),
+            per_day: numerator.checked_neg().map_or(u64::MAX, per_day),
         },
         _ => Trend::Flat,
     }
@@ -454,7 +454,7 @@ fn eta(remaining: u64, numerator: i128, denominator: i128) -> Option<u64> {
         return None;
     }
     let scaled = i128::from(remaining).checked_mul(denominator)?;
-    let seconds = scaled / numerator + i128::from(scaled % numerator != 0);
+    let seconds = (scaled / numerator).checked_add(i128::from(scaled % numerator != 0))?;
     Some(u64::try_from(seconds).unwrap_or(u64::MAX))
 }
 
