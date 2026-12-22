@@ -116,3 +116,25 @@ expect match (
         Ok(Contrast.Selection.Chosen(last))) => last.r == 118
     _ => Bool.False
 }
+
+expect {
+    surfaces = [grey(0), grey(255)]
+    candidate_palette = [grey(119), grey(118), grey(117), grey(0), grey(255)]
+    match (
+        Contrast.first_meeting_all(surfaces, candidate_palette, Contrast.Target.AaNormal),
+        Contrast.first_meeting_all([grey(255), grey(0)], candidate_palette, Contrast.Target.AaNormal),
+        Contrast.first_meeting_all(surfaces, candidate_palette, Contrast.Target.AaaNormal),
+        Contrast.first_meeting_all(surfaces, [], Contrast.Target.AaNormal),
+        Contrast.first_meeting_all([], candidate_palette, Contrast.Target.AaNormal),
+        Contrast.first_meeting_all(List.repeat(grey(255), 17), candidate_palette, Contrast.Target.AaNormal),
+        Contrast.first_meeting_all(surfaces, List.repeat(grey(118), 65), Contrast.Target.AaNormal),
+        Contrast.first_meeting_all(List.repeat(grey(255), 16), List.repeat(grey(118), 64), Contrast.Target.AaNormal),
+    ) {
+        (Ok(Contrast.Selection.Chosen(front)), Ok(Contrast.Selection.Chosen(reordered)),
+            Ok(Contrast.Selection.NoMatch), Ok(Contrast.Selection.NoMatch),
+            Err(Contrast.SurfacePaletteFailure.EmptyBackgrounds), Err(Contrast.SurfacePaletteFailure.TooManyBackgrounds),
+            Err(Contrast.SurfacePaletteFailure.TooManyCandidates), Ok(Contrast.Selection.Chosen(at_caps))) =>
+            front.r == 118 and reordered.r == 118 and at_caps.r == 118
+        _ => Bool.False
+    }
+}
