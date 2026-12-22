@@ -2514,3 +2514,35 @@ body[data-own-header="1"][data-embed="cabinet"] header #title {
   max-height: 42dvh;
   object-fit: contain;
 }
+
+/* Semantic tool polish and pastebin multiline composer (#28037). */
+#surface .sem-status-bar {
+  color: var(--muted);
+  font-size: 0.85rem;
+  padding-block: 0.25rem;
+  overflow-wrap: anywhere;
+}
+#surface .sem-paste-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 8px;
+  margin-block: 10px;
+  padding: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+#surface .sem-paste-textarea {
+  width: 100%;
+  min-height: 9rem;
+  resize: vertical;
+  font-family: ui-monospace, monospace;
+  line-height: 1.4;
+}
+#surface .sem-paste-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
