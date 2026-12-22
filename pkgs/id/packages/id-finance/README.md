@@ -18,3 +18,9 @@ Existing apps have not yet migrated.
 offer and its zero-based input index so a caller can highlight the original
 row. It keeps the first equal-price offer and rejects the entire list if
 any quantity is zero. Use `cheapest` if only the offer is needed.
+
+`UnitPrice.whole_pack_cost(offer, required)` finds how many whole packs
+of that single offer meet the requested quantity and reports purchased
+units and exact cost. For example, buying at least five units from a
+299-cent three-pack requires two packs, six units, and 598 cents.
+Unrepresentable totals are refused. It does not mix offers or add fees.

@@ -19,6 +19,24 @@ UnitPrice := {}.{
         Ok(price) => Ok(price)
     }
 
+    Purchase := { packs : U64, units : U64, cost_minor : U64 }.{}
+    PurchaseFailure := [ZeroQuantity, Overflow].{}
+
+    ## Round up to whole packages for one offer. No mixed offers or
+    ## additional fees are modeled. Refuse either unrepresentable total.
+    whole_pack_cost : Offer, U64 -> Try(Purchase, PurchaseFailure)
+    whole_pack_cost = |offer, required| {
+        if offer.quantity == 0 { Err(PurchaseFailure.ZeroQuantity) }
+        else if required == 0 { Ok({ packs: 0, units: 0, cost_minor: 0 }) }
+        else {
+            packs = required / offer.quantity + (if required % offer.quantity == 0 { 0 } else { 1 })
+            maximum = 18_446_744_073_709_551_615.U64
+            if offer.quantity > maximum / packs or offer.cost_minor > maximum / packs {
+                Err(PurchaseFailure.Overflow)
+            } else { Ok({ packs, units: offer.quantity * packs, cost_minor: offer.cost_minor * packs }) }
+        }
+    }
+
     ## Return True when a valid offer has zero cost.
     is_free : Offer -> Try(Bool, [ZeroQuantity])
     is_free = |offer|
