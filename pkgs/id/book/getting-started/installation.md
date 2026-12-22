@@ -16,8 +16,9 @@ nix develop
 
 The dev shell provides the full tool set the README lists: Rust 1.99.1,
 clippy, rustfmt, cargo-llvm-cov, cargo-audit, cargo-machete, `just`, Bun,
-TypeScript, Chromium, and Firefox. The Cargo route below needs only Rust
-for the library build, and Rust plus Bun for the web build.
+TypeScript, Chromium, and Firefox. The Cargo route below needs only Rust (crate `edition = "2024"`,
+`rust-version = "1.96"` in `pkgs/id/Cargo.toml`) for the library build, and
+Rust plus Bun for the web build.
 
 ## Build with just
 
@@ -61,14 +62,20 @@ cargo build --features web
 The root package's feature table is the authority:
 
 - `default = [world-state, sandbox-exec]`. A plain `cargo build` therefore
-  includes durable world state and the Wasmtime/native execution path, and
-  excludes the web UI and world SSH serving. Legacy feature aliases `world`
-  and `sandbox` remain available for downstream builds.
-- `web` is a separate opt-in feature. It is not part of the default set.
+  includes durable world state and the Wasmtime/native execution path
+  (`sandbox-exec` implies `world-state`), and excludes the web UI and world
+  SSH serving. Legacy feature aliases `world` and `sandbox` remain available
+  for downstream builds.
+- `web = [world-state, …]` is a separate opt-in feature that implies
+  `world-state`. It is not part of the default set.
 - `ssh = [world-state, …]` adds world serving over SSH.
 - `dht` adds mainline DHT address lookup. It is off in the default build.
 - `currency-poc-tb` adds the TigerBeetle client for the currency proof of
   concept. It adds no CLI surface.
+- `currency-registry-postgres = [id-currency-registry/postgres]` opts in to
+  the durable Postgres adapter for `id-currency-registry`. It is off by
+  default so ordinary `id` builds keep Postgres out of their dependency
+  graph.
 
 ### The `--no-default-features` trap (disagreement CLI-2, resolved)
 
