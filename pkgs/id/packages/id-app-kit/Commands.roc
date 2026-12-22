@@ -10,6 +10,10 @@ Commands := {}.{
     multiline_message : Str
     multiline_message = "Enter one command at a time."
 
+    ## Hard upper bound on UTF-8 bytes accepted by parse_host_control.
+    max_control_bytes : U64
+    max_control_bytes = 4096
+
     ## Count all raw bytes before normalizing input. Never join lines when
     ## sanitizing pasted text, even if the result would be a valid command.
     read : Str, U64 -> [TooLong, Multiline, Help, Reset, Example, Submit(List(Str))]
@@ -53,7 +57,7 @@ Commands := {}.{
     ## or JSON control objects ({"cmd":"pause"}, {"cap":"time.tick",...}).
     parse_host_control : Str -> HostControl
     parse_host_control = |raw| {
-        if Str.count_utf8_bytes(raw) > 4096 {
+        if Str.count_utf8_bytes(raw) > max_control_bytes {
             Unknown
         } else {
             trimmed = Str.trim(Line.sanitize(raw))
@@ -65,6 +69,31 @@ Commands := {}.{
                 parse_text_control(trimmed)
             }
         }
+    }
+
+    ## Report whether a raw input line decodes to a recognized host control.
+    is_host_control : Str -> Bool
+    is_host_control = |raw| match parse_host_control(raw) {
+        Unknown => Bool.False
+        _ => Bool.True
+    }
+
+    ## Report whether a decoded host control changes session lifecycle state.
+    is_lifecycle_control : HostControl -> Bool
+    is_lifecycle_control = |control| match control {
+        Pause => Bool.True
+        Resume => Bool.True
+        Restart(_) => Bool.True
+        _ => Bool.False
+    }
+
+    ## Report whether a decoded host control advances simulation or frame stepping.
+    is_step_control : HostControl -> Bool
+    is_step_control = |control| match control {
+        NextTick => Bool.True
+        Tick(_) => Bool.True
+        FrameStep(_) => Bool.True
+        _ => Bool.False
     }
 
     ## For apps in which missing and empty arguments are equivalent.
@@ -222,3 +251,21 @@ expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":\"0\",\"two\":\"4
 expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":1,\"two\":2}") == Unknown
 expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":-1,\"two\":2,\"steps\":3}") == Unknown
 expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":\"01\",\"two\":2,\"steps\":3}") == Unknown
+
+# Unit expectations for host control predicates and read/parse edge cases.
+expect Commands.max_control_bytes == 4096
+expect Commands.is_host_control("pause")
+expect Commands.is_host_control("{\"cmd\":\"resume\"}")
+expect !Commands.is_host_control("move north")
+expect Commands.is_lifecycle_control(Commands.parse_host_control("pause"))
+expect Commands.is_lifecycle_control(Commands.parse_host_control("restart 42"))
+expect !Commands.is_lifecycle_control(Commands.parse_host_control("tick 16"))
+expect Commands.is_step_control(Commands.parse_host_control("next_tick"))
+expect Commands.is_step_control(Commands.parse_host_control("{\"cap\":\"time.tick\",\"dt\":16}"))
+expect Commands.is_step_control(Commands.parse_host_control("frame 1 2 3"))
+expect !Commands.is_step_control(Commands.parse_host_control("settings speed=2"))
+expect Commands.read("help\n", 32) == Help
+expect Commands.read("a\nb", 32) == Multiline
+expect Commands.read("abcdef", 4) == TooLong
+expect Commands.read("reset\r\n", 32) == Reset
+expect Commands.read("example", 32) == Example
