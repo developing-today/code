@@ -95,3 +95,25 @@ expect {
             List.all(repricing_cells, |origin_cell| List.all(repricing_cells, |goal_cell|
                 repriced_searches_agree([northwest, northeast, southwest, southeast], origin_cell, goal_cell)))))))
 }
+
+expect {
+    prefix_grid : GridPath.Bounds
+    prefix_grid = { columns: 3, rows: 1 }
+    walk = [p(0, 0), p(1, 0), p(0, 0), p(1, 0), p(2, 0)]
+    prefix_fees = [3.U64, 2, 7]
+    match (
+        GridPath.route_prefix(prefix_grid, walk, prefix_fees, 0),
+        GridPath.route_prefix(prefix_grid, walk, prefix_fees, 5),
+        GridPath.route_prefix(prefix_grid, walk, prefix_fees, 14),
+        GridPath.route_prefix(prefix_grid, [p(0, 0), p(1, 0), p(7, 0)], prefix_fees, 0),
+        GridPath.route_prefix(prefix_grid, [p(0, 0), p(2, 0)], prefix_fees, 0),
+    ) {
+        (Ok(start_only), Ok(partial_walk), Ok(completed_walk),
+            Err(GridPath.RouteCostFailure.Outside), Err(GridPath.RouteCostFailure.NonCardinal)) =>
+            List.len(start_only.cells) == 1 and start_only.cost == 0
+            and List.map(partial_walk.cells, |cell| (cell.x, cell.y)) == [(0, 0), (1, 0), (0, 0)]
+            and partial_walk.cost == 5
+            and List.len(completed_walk.cells) == 5 and completed_walk.cost == 14
+        _ => Bool.False
+    }
+}
