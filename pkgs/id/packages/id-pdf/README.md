@@ -90,3 +90,17 @@ full-document admission and pagination as `render_page_window`.
 Empty lists, duplicates, and reordering are refused. An index beyond
 the source returns its actual page count, and the output gets its own
 page tree and cross references.
+
+### Export from a page picker
+
+Use a contiguous window for a choice such as pages 2 through 4:
+pass `[1, 4)` to `render_page_window`. For a choice such as pages
+1, 3, and 5, pass `[0, 2, 4]` to `render_pages`.
+
+If the picker is a set of checkboxes, build the index list in document
+order, not click order. Do not subtract one from a user-entered page
+number until you have checked that it is at least 1. On a stale
+selection, use the returned actual page count to refresh the picker
+rather than silently exporting a different set of pages. If a user
+must export more than 64 individually selected pages, explain the
+limit rather than truncating the selection.
