@@ -204,3 +204,23 @@ expect {
         and xref_consistent(accent_output)
         and List.all(Str.to_utf8(accent_output), |byte| byte < 128)
 }
+
+expect {
+    expected_octal = [
+        "300", "301", "302", "303", "304", "305", "306", "307",
+        "310", "311", "312", "313", "314", "315", "316", "317",
+        "320", "321", "322", "323", "324", "325", "326", "327",
+        "330", "331", "332", "333", "334", "335", "336", "337",
+        "340", "341", "342", "343", "344", "345", "346", "347",
+        "350", "351", "352", "353", "354", "355", "356", "357",
+        "360", "361", "362", "363", "364", "365", "366", "367",
+        "370", "371", "372", "373", "374", "375", "376", "377",
+    ]
+    glyph_checks = List.map_with_index(expected_octal, |octal, index| {
+        glyph = Str.from_utf8_lossy([195.U8, 128 + U64.to_u8_wrap(index)])
+        output = Pdf.render_str(Pdf.doc("", [Pdf.paragraph(glyph)]))
+        Str.contains(output, "(\\${octal}) Tj") and xref_consistent(output)
+    })
+    List.all(glyph_checks, |is_correct| is_correct)
+        and Str.contains(Pdf.render_str(Pdf.doc("", [Pdf.paragraph("¿Ā")])), "(??) Tj")
+}
