@@ -122,3 +122,30 @@ expect {
     Str.contains(output, "/Count 3 >>") and List.len(Str.split_on(output, "(Key) Tj")) == 2
         and Str.contains(output, "(01) Tj") and Str.contains(output, "(02) Tj")
 }
+
+expect {
+    length_source = Pdf.doc("", [
+        Pdf.paragraph("One (short) line"),
+        Pdf.page_break,
+        Pdf.paragraph("Two: café and a backslash \\"),
+        Pdf.paragraph("Another line"),
+        Pdf.page_break,
+        Pdf.paragraph("Three"),
+    ])
+    length_output = Pdf.render_str(length_source)
+    length_sections = Str.split_on(length_output, "\nstream\n")
+    length_indexes : List(U64)
+    length_indexes = [1, 2, 3]
+    List.len(length_sections) == 4 and xref_consistent(length_output)
+        and Str.contains(length_output, "\\(short\\)")
+        and List.all(length_indexes, |i| {
+            length_before = List.get(length_sections, i - 1) ?? ""
+            body_and_tail = List.get(length_sections, i) ?? ""
+            match List.first(Str.split_on(body_and_tail, "\nendstream")) {
+                Ok(stream_body) =>
+                    !Str.is_empty(stream_body) and Str.contains(body_and_tail, "\nendstream")
+                    and Str.ends_with(length_before, "<< /Length ${U64.to_str(Str.count_utf8_bytes(stream_body))} >>")
+                Err(_) => Bool.False
+            }
+        })
+}
