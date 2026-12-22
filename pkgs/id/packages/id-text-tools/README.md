@@ -45,3 +45,9 @@ request for `[2, 4)` returns `Empty`. Reversed and out-of-bounds ranges
 return `InvalidRange`. Inputs over 4,096 bytes return `TooManyBytes`.
 Use this when a preview must not read outside its requested range. This
 does not combine graphemes or provide a host data-access boundary.
+
+`EditSpan.replace_range(text, lo, hi, replacement)` applies an exact
+half-open scalar-aligned UTF-8 replacement. An empty range inserts text;
+an empty replacement deletes it. Inputs and output must each fit 4,096
+bytes. Ranges splitting a scalar are refused rather than rounded. This
+does not enforce grapheme boundaries or merge concurrent edits.

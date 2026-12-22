@@ -66,6 +66,29 @@ EditSpan := {}.{
             Ok({ start: first, old_end: na - tail, new_end: nb - tail })
         }
     }
+    ReplaceFailure := [TooManyBytes, InvalidRange, SplitScalar].{}
+
+    ## Replace one half-open UTF-8 range, or insert at an empty range.
+    ## Both endpoints must already be scalar boundaries; no rounding.
+    replace_range : Str, U64, U64, Str -> Try(Str, ReplaceFailure)
+    replace_range = |original, lo, hi, replacement| {
+        original_bytes = Str.to_utf8(original)
+        replacement_bytes = Str.to_utf8(replacement)
+        size = List.len(original_bytes)
+        replacement_size = List.len(replacement_bytes)
+        if size > 4096 or replacement_size > 4096 { Err(ReplaceFailure.TooManyBytes) }
+        else if lo > hi or hi > size { Err(ReplaceFailure.InvalidRange) }
+        else if is_continuation(original_bytes, lo) or is_continuation(original_bytes, hi) {
+            Err(ReplaceFailure.SplitScalar)
+        } else if size - (hi - lo) + replacement_size > 4096 { Err(ReplaceFailure.TooManyBytes) }
+        else {
+            prefix = List.take_first(original_bytes, lo)
+            suffix = List.drop_first(original_bytes, hi)
+            # All three portions are complete valid UTF-8 scalar sequences.
+            Ok(Str.from_utf8_lossy(List.concat(List.concat(prefix, replacement_bytes), suffix)))
+        }
+    }
+
 }
 
 is_continuation : List(U8), U64 -> Bool
