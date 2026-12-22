@@ -119,3 +119,7 @@ for display or accessibility announcements. It notices round and active
 participant changes, participant additions/removals and status changes.
 Pure reorder and label edits are not turn transitions. Neither panel nor
 the underlying encounter is changed.
+
+`Dialogue.focused_row(panel)` returns the one-based displayed index for
+the focused enabled choice. Disabled entries keep their display position.
+This reports focus only; use `choose_row` with fresh choices to activate.

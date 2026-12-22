@@ -84,6 +84,19 @@ Dialogue := {}.{
         Focus.On(id) => Ok(id)
         Focus.None => Err(NoFocus)
     }
+    ## One-based displayed position of an enabled focused choice.
+    ## Disabled rows occupy a position, just as they do for choose_row.
+    focused_row : Panel -> Try(U64, [NoFocus])
+    focused_row = |panel| match focused_id(panel) {
+        Err(_) => Err(NoFocus)
+        Ok(id) => {
+            rows = List.map_with_index(panel.choices, |choice, index| { choice, index })
+            List.fold_until(rows, Err(NoFocus), |_, row|
+                if row.choice.id == id and is_enabled(row.choice) { Break(Ok(row.index + 1)) }
+                else { Continue(Err(NoFocus)) })
+        }
+    }
+
 }
 
 is_enabled : Dialogue.Choice -> Bool
