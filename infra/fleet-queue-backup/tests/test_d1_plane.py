@@ -304,6 +304,68 @@ class D1PlaneTests(unittest.TestCase):
             else:
                 os.environ["FQ_D1_PARALLEL_WORKERS"] = prev_workers
 
+    def test_d1_source_client_defaults_to_single_worker(self):
+        prev_workers = os.environ.pop("FQ_D1_PARALLEL_WORKERS", None)
+        try:
+            src = fq_common.D1SourceClient(self.fake, "fake-1")
+            self.assertEqual(src.parallel_workers, 1)
+        finally:
+            if prev_workers is not None:
+                os.environ["FQ_D1_PARALLEL_WORKERS"] = prev_workers
+
+    def test_d1_client_retries_429_overload(self):
+        calls = 0
+        sleeps = []
+        real_http_json = fq_common.http_json
+        real_sleep = fq_common.time.sleep
+
+        def fake_http_json(method, url, token, payload=None):
+            nonlocal calls
+            calls += 1
+            if calls < 3:
+                raise RuntimeError(
+                    f'{method} {url} -> HTTP 429: {{"errors":[{{"code":7429,'
+                    f'"message":"D1 DB is overloaded"}}]}}'
+                )
+            return {"success": True, "result": [{"results": [{"n": 1}]}]}
+
+        fq_common.http_json = fake_http_json
+        fq_common.time.sleep = lambda s: sleeps.append(s)
+        try:
+            client = fq_common.D1Client("tok", "acct")
+            result = client.query("db-1", "SELECT 1 AS n")
+        finally:
+            fq_common.http_json = real_http_json
+            fq_common.time.sleep = real_sleep
+
+        self.assertEqual(result, [{"n": 1}])
+        self.assertEqual(calls, 3)
+        self.assertEqual(sleeps, [1, 2])
+
+    def test_d1_client_does_not_retry_400(self):
+        calls = 0
+        sleeps = []
+        real_http_json = fq_common.http_json
+        real_sleep = fq_common.time.sleep
+
+        def fake_http_json(method, url, token, payload=None):
+            nonlocal calls
+            calls += 1
+            raise RuntimeError(f"{method} {url} -> HTTP 400: bad sql")
+
+        fq_common.http_json = fake_http_json
+        fq_common.time.sleep = lambda s: sleeps.append(s)
+        try:
+            client = fq_common.D1Client("tok", "acct")
+            with self.assertRaises(RuntimeError):
+                client.query("db-1", "BAD SQL")
+        finally:
+            fq_common.http_json = real_http_json
+            fq_common.time.sleep = real_sleep
+
+        self.assertEqual(calls, 1)
+        self.assertEqual(sleeps, [])
+
 
 if __name__ == "__main__":
     unittest.main()
