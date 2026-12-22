@@ -305,6 +305,26 @@ Arrangement := {}.{
         } }
     }
 
+    ## Mirror note intervals around the full phrase duration.
+    ## Pitches and durations stay the same; leading and trailing silence swap.
+    retrograde : Track.Timeline -> Try(Track.Timeline, Failure)
+    retrograde = |input_phrase| {
+        if input_phrase.length_ticks > 12288 or List.len(input_phrase.events) > 128 {
+            Err(Failure.InvalidPhrase)
+        } else { match validate(input_phrase) {
+            Err(reason) => Err(reason)
+            Ok(_) => {
+                mirrored = List.fold(input_phrase.events, [], |acc, note| {
+                    reverse_start = input_phrase.length_ticks - (note.start_tick + note.duration_ticks)
+                    moved : Track.NoteEvent
+                    moved = { ..note, start_tick: reverse_start }
+                    List.prepend(acc, moved)
+                })
+                Ok({ length_ticks: input_phrase.length_ticks, events: mirrored })
+            }
+        } }
+    }
+
 }
 
 validate : Track.Timeline -> Try(U64, Arrangement.Failure)
