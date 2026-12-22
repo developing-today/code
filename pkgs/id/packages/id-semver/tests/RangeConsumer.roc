@@ -199,3 +199,32 @@ expect match (
     (Err(InvalidRange), Err(CandidateBudgetExceeded), Err(InvalidVersion), Ok([])) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    broad_one = "1.x"
+    explicit_preview = ">=1.2.0-dev.2 <1.2.0"
+    broad_two = "2.x"
+    branch_orders = [
+        [broad_one, explicit_preview, broad_two], [broad_one, broad_two, explicit_preview],
+        [explicit_preview, broad_one, broad_two], [explicit_preview, broad_two, broad_one],
+        [broad_two, broad_one, explicit_preview], [broad_two, explicit_preview, broad_one],
+    ]
+    ordered_expected = [
+        ("1.2.0-dev.1", 1.U8), ("1.2.0-dev.2+ci", 2), ("1.2.1-dev.2", 1),
+        ("2.1.0-dev.2", 1), ("3.0.0-dev.2", 0), ("2.1.0+local", 2), ("1.2.0-dev.2+ci", 2),
+    ]
+    ordered_candidates = List.map(ordered_expected, |(value, _)| value)
+    List.all(branch_orders, |branches| match VersionRange.explain_bounded(Str.join_with(branches, " || "),
+        ordered_candidates, List.len(ordered_candidates)) {
+        Ok(candidate_rows) => List.map(candidate_rows, |row| {
+            code : U8
+            code = match row.explanation {
+                VersionRange.Explanation.Matched => 2
+                VersionRange.Explanation.PrereleaseExcluded => 1
+                VersionRange.Explanation.OutsideRange => 0
+            }
+            (row.candidate, code)
+        }) == ordered_expected
+        _ => Bool.False
+    })
+}
