@@ -96,3 +96,16 @@ browser selection in one forward scan. In `aé🙂z`, a UTF-16 selection
 cursor, equal endpoints return an empty byte range. Reverse selections,
 out-of-range endpoints, and split surrogate pairs return errors instead
 of rounding or clamping the request.
+
+### Replace a browser selection and restore the cursor
+
+Using the exact editor text revision `aé🙂z`, convert the UTF-16
+selection `[2, 4)` to byte range `[3, 7)`, then replace that range
+with `€`. This produces `aé€z`.
+
+To put the cursor after the replacement, add its three UTF-8 bytes to
+the original byte start (giving byte offset 6) and call
+`byte_to_utf16` on the **new** string. It returns position 3. Do not
+reuse the old UTF-16 stop: the replacement occupies one code unit
+while the emoji occupied two. If the text revision changed between
+selection and edit, reject it or use an editor-specific rebase.
