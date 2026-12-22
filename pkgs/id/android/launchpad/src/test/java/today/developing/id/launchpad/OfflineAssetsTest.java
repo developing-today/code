@@ -83,4 +83,24 @@ public class OfflineAssetsTest {
         assertFalse(OfflineAssets.isValidId("../chess"));
         assertFalse(OfflineAssets.isValidId("a".repeat(81)));
     }
+
+    @Test public void originPageUrlAndModuleIdHelpersStayFailClosed() {
+        assertTrue(OfflineAssets.isOfflineOrigin(ROOT + "?app=chess"));
+        assertTrue(OfflineAssets.isOfflineOrigin("https://appassets.androidplatform.net/try/community/audio.mjs"));
+        assertFalse(OfflineAssets.isOfflineOrigin("https://example.org/try/player/?app=chess"));
+        assertFalse(OfflineAssets.isOfflineOrigin(null));
+
+        assertEquals(ROOT + "?app=chess&offline=1", OfflineAssets.pageUrl("chess"));
+        assertNull(OfflineAssets.pageUrl(null));
+        assertNull(OfflineAssets.pageUrl(""));
+        assertNull(OfflineAssets.pageUrl("../chess"));
+        assertNull(OfflineAssets.pageUrl("chess&seed=1"));
+
+        assertEquals("chess", OfflineAssets.moduleId(ROOT + "apps/chess-web.wasm", IDS));
+        assertEquals("bill-split", OfflineAssets.moduleId(ROOT + "apps/bill-split-web.wasm", IDS));
+        assertNull(OfflineAssets.moduleId(ROOT + "apps/unknown-web.wasm", IDS));
+        assertNull(OfflineAssets.moduleId(ROOT + "?app=chess", IDS));
+        assertNull(OfflineAssets.moduleId(null, IDS));
+        assertNull(OfflineAssets.moduleId(ROOT + "apps/chess-web.wasm", null));
+    }
 }
