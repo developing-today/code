@@ -126,6 +126,15 @@ laptop: pm-console (../src/server.ts), reporting through ../src/sync.ts
 - **A held action is run at most once.** The laptop writes its id down
   before starting it; if it dies part-way, the action is reported as
   interrupted and never run again.
+- **Scheduled five-minute cron trigger (`*/5 * * * *` in `wrangler.jsonc`).**
+  `src/worker.ts` (`scheduled()`) runs two checks on every five-minute tick:
+  1. Platform Worker version checks (`src/worker-checks.ts`, `WORKER_BINDINGS`,
+     #15793): asks all 28 service-bound platform Workers (plus records
+     `pm-console-edge` itself from `VERSION`) for their deployed commit and
+     stores the latest round in the Durable Object for `/console/health`.
+  2. Queue transport broker probe (`src/queue-transport.ts`, #13503 slice 2,
+     #16242): probes `QUEUE_BROKER_URL/healthz` through Cloudflare Access when
+     `QUEUE_BROKER_ACCESS_ID` and `QUEUE_BROKER_ACCESS_SECRET` are configured.
 - **Before the laptop's first report, and whenever the Worker throws**,
   requests go to the laptop exactly as they did before this Worker
   existed.
@@ -469,7 +478,12 @@ it (the laptop's, the sign-in issuer's).
 ## Deploy, and going back
 
 Pushes to `main` that touch the console deploy it
-(`.github/workflows/pm-console-edge-deploy.yml`): the console's tests,
+(`.github/workflows/pm-console-edge-deploy.yml`); an opt-in manual staged
+`cf` CLI release path also exists in
+`.github/workflows/pm-console-edge-cf-release.yml` (`workflow_dispatch`
+only), and `.github/workflows/pm-console-nightly.yml` (`17 7 * * *`, daily
+07:17 UTC and `workflow_dispatch`, #14297) runs the console's type-check and
+test suite nightly on `main`. The automatic deploy workflow runs: the console's tests,
 which drive this Worker's routing and state against the laptop's real
 handler; a bundle; a run of that bundle in the Worker runtime itself
 (`scripts/edge-smoke.ts`, below), because the tests run under bun and

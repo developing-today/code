@@ -495,8 +495,11 @@ the Android app alike (which is the same site in Chrome).
   answer waits before it is written down (the undo pause): if the app
   is closed in that pause, the page tries to write it as it hides, and
   if that write does not reach the outbox the answer is lost and the
-  question stays open. The `pm-console-android-offline` workflow
-  checks this every night and on demand: an emulator, the app against
+  question stays open. The `.github/workflows/pm-console-android-offline.yml` workflow
+  (`17 7 * * *`, daily 07:17 UTC and `workflow_dispatch`) checks this every
+  night and on demand (alongside `.github/workflows/pm-console-nightly.yml`,
+  also daily at 07:17 UTC and on demand, which runs the console's type-check
+  and `bun test` suite on `main`, #14297): an emulator, the app against
   the demo edge, aeroplane mode, an answer made offline, the app
   swiped away, and the answer arriving exactly once when the network
   is back.
@@ -621,7 +624,9 @@ app's link to this origin), and the two phone paths under
 
 ```bash
 bash pm-stack/console/redeploy.sh         # from any checkout, once: makes the console's own copy of main and installs
-                                          # user unit pm-console (port 4872, loopback only) and its three timers from it
+                                          # user unit pm-console (port 4872, loopback only) and its three timers:
+                                          # pm-console-redeploy.timer (1m), pm-console-expose.timer (15m),
+                                          # pm-console-android-release.timer (10m fallback)
 python3 pm-stack/console/scripts/expose.py --owner you@example.com   # first time: Access, console env, tunnel route, DNS, the edge's route
 python3 pm-stack/console/scripts/expose.py --check   # what public exposure would change
 python3 pm-stack/console/scripts/expose.py           # later runs (the timer's): the owner is remembered
@@ -676,12 +681,13 @@ never falls behind the site. Around that it uses what only an installed
 app has: a home-screen widget, dictation from a shortcut or a
 quick-settings tile, text shared or selected in any app, long-press
 shortcuts, and notifications shown as its own. The `pm-console-android`
-workflow builds it on every change to it. Once the owner has given
-GitHub the signing key, the workflow signs and releases each build by
-itself, and More, Phones offers the newest release to the signed-in
-owner at `/console/pm-console.apk`, so the phone gets the app from the
-site it opens. Until then the host signs, and its build is what is
-offered. See its README.
+workflow builds it on every change to it. Since 2026-11-29 (#16828),
+GitHub Actions holds the signing key in the `pm-console-android`
+environment and signs and releases each build in CI; More, Phones offers
+the newest release to the signed-in owner at `/console/pm-console.apk`,
+so the phone gets the app from the site it opens, while the host's
+`pm-console-android-release.timer` (every 10 minutes) stands down as a
+fallback when CI holds the key. See [`android/README.md`](android/README.md).
 
 Because it is the site, it opens with no connection and keeps what is
 done there exactly as the site does (above, "With no connection"): text
