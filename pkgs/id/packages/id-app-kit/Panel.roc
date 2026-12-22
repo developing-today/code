@@ -32,9 +32,37 @@ Panel := {}.{
     with_actions : Data, Str, List(Action) -> Str
     with_actions = |data, example_label, extra| render(data, List.concat(standard_actions(example_label), extra))
 
+    ## Construct a non-error panel state with shared defaults across hosts.
+    ok_data : Str, Str, List(Str), Str -> Data
+    ok_data = |app_id, title, lines, message| {
+        app_id,
+        title,
+        lines,
+        message,
+        ok: Bool.True,
+    }
+
+    ## Construct an error panel state while preserving any previous result lines.
+    error_data : Str, Str, List(Str), Str -> Data
+    error_data = |app_id, title, lines, message| {
+        app_id,
+        title,
+        lines,
+        message,
+        ok: Bool.False,
+    }
+
+    ## Report whether the panel is in a non-error state.
+    is_ok : Data -> Bool
+    is_ok = |data| data.ok
+
     ## Report whether the panel carries any result lines.
     has_results : Data -> Bool
     has_results = |data| !List.is_empty(data.lines)
+
+    ## Count the result lines currently carried by the panel.
+    line_count : Data -> U64
+    line_count = |data| List.len(data.lines)
 
     ## Initial panels already explain usage. Offer help again after an
     ## attempt, when results or an error have replaced the instructions.
@@ -103,3 +131,20 @@ standard_actions = |label| [
     Ui.action("example", "example", label),
     Ui.action("reset", "reset", "Start over"),
 ]
+
+expect {
+    d = Panel.ok_data("calc", "Calculator", ["2 + 2 = 4"], "Ready")
+    Panel.is_ok(d) == Bool.True and Panel.has_results(d) == Bool.True and Panel.line_count(d) == 1
+}
+expect {
+    d = Panel.error_data("calc", "Calculator", [], "Invalid input")
+    Panel.is_ok(d) == Bool.False and Panel.has_results(d) == Bool.False and Panel.line_count(d) == 0
+}
+expect {
+    d = Panel.ok_data("calc", "Calculator", ["4"], "Done")
+    Panel.text(d) == "Calculator\n4\nDone"
+}
+expect {
+    d = Panel.error_data("calc", "Calculator", ["4"], "Bad op")
+    Panel.text(d) == "Calculator\nError: Bad op\nPrevious result\n4"
+}
