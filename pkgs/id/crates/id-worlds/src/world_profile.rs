@@ -65,6 +65,42 @@ pub enum WorldProfileError {
     AssetCacheFull,
 }
 
+impl WorldProfileError {
+    /// Stable snake_case metric/log label for this world-profile error.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Rich(_) => "rich_profile",
+            Self::RoomMismatch { .. } => "room_mismatch",
+            Self::InvalidRoomId(_) => "invalid_room_id",
+            Self::EpochRegression { .. } => "epoch_regression",
+            Self::EpochJump { .. } => "epoch_jump",
+            Self::Sequence(_) => "sequence",
+            Self::NoSnapshot => "no_snapshot",
+            Self::ImmutableAssetConflict(_) => "immutable_asset_conflict",
+            Self::AssetCacheFull => "asset_cache_full",
+        }
+    }
+
+    /// Whether this error indicates an epoch, sequence, or missing-snapshot fault.
+    #[must_use]
+    pub const fn is_sequence_or_epoch_error(&self) -> bool {
+        matches!(
+            self,
+            Self::EpochRegression { .. }
+                | Self::EpochJump { .. }
+                | Self::Sequence(_)
+                | Self::NoSnapshot
+        )
+    }
+
+    /// Whether this error came from the bounded R2/CDN asset descriptor cache.
+    #[must_use]
+    pub const fn is_asset_cache_error(&self) -> bool {
+        matches!(self, Self::ImmutableAssetConflict(_) | Self::AssetCacheFull)
+    }
+}
+
 /// One queued prefetch item with deterministic eviction priority.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrefetchEntry {
@@ -190,6 +226,63 @@ impl RichReplicaTracker {
     #[must_use]
     pub const fn asset_cache(&self) -> &BTreeMap<String, AssetDescriptor> {
         &self.asset_cache
+    }
+
+    /// Raw bytes of the most recently applied baseline snapshot.
+    #[must_use]
+    pub fn snapshot_bytes(&self) -> &[u8] {
+        &self.snapshot_bytes
+    }
+
+    /// Number of incremental delta audit records currently retained.
+    #[must_use]
+    pub fn retained_delta_count(&self) -> usize {
+        self.applied_deltas.len()
+    }
+
+    /// Whether any incremental deltas have been applied since the last snapshot.
+    #[must_use]
+    pub fn has_retained_deltas(&self) -> bool {
+        !self.applied_deltas.is_empty()
+    }
+
+    /// Total number of asset descriptors currently cached.
+    #[must_use]
+    pub fn asset_count(&self) -> usize {
+        self.asset_cache.len()
+    }
+
+    /// Number of cached asset descriptors marked immutable.
+    #[must_use]
+    pub fn immutable_asset_count(&self) -> usize {
+        self.asset_cache
+            .values()
+            .filter(|desc| desc.immutable)
+            .count()
+    }
+
+    /// Remaining capacity in the asset descriptor cache before eviction is required.
+    #[must_use]
+    pub fn remaining_asset_slots(&self) -> usize {
+        MAX_CACHED_ASSETS.saturating_sub(self.asset_cache.len())
+    }
+
+    /// Look up a cached asset descriptor by logical identifier.
+    #[must_use]
+    pub fn asset(&self, asset_id: &str) -> Option<&AssetDescriptor> {
+        self.asset_cache.get(asset_id)
+    }
+
+    /// Whether `asset_id` is currently cached.
+    #[must_use]
+    pub fn is_asset_cached(&self, asset_id: &str) -> bool {
+        self.asset_cache.contains_key(asset_id)
+    }
+
+    /// Clear all queued room and cabinet prefetch hints.
+    pub fn clear_prefetch(&mut self) {
+        self.prefetch_rooms.clear();
+        self.prefetch_cabinets.clear();
     }
 
     /// Apply a validated [`RichReplicaEnvelope`] (snapshot or monotonic delta).
@@ -368,4 +461,111 @@ fn insert_bounded(
         priority,
         order,
     });
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn cadence() -> InterpolationCadence {
+        InterpolationCadence {
+            target_hz: 60,
+            tick_rate_hz: 60,
+            max_extrapolation_ms: 100,
+            jitter_buffer_frames: 2,
+        }
+    }
+
+    fn sample_asset(id: &str, immutable: bool) -> AssetDescriptor {
+        AssetDescriptor {
+            asset_id: id.to_owned(),
+            blake3_digest: [0x11; 32],
+            url: format!("https://cdn.example.com/assets/{id}.bin"),
+            byte_len: 1024,
+            content_type: "application/octet-stream".to_owned(),
+            immutable,
+        }
+    }
+
+    #[test]
+    fn error_codes_and_classifiers_cover_replica_and_cache_faults() {
+        let seq_err = WorldProfileError::NoSnapshot;
+        assert_eq!(seq_err.code(), "no_snapshot");
+        assert!(seq_err.is_sequence_or_epoch_error());
+        assert!(!seq_err.is_asset_cache_error());
+
+        let cache_err = WorldProfileError::AssetCacheFull;
+        assert_eq!(cache_err.code(), "asset_cache_full");
+        assert!(!cache_err.is_sequence_or_epoch_error());
+        assert!(cache_err.is_asset_cache_error());
+
+        let conflict = WorldProfileError::ImmutableAssetConflict("mesh-1".to_owned());
+        assert_eq!(conflict.code(), "immutable_asset_conflict");
+        assert!(conflict.is_asset_cache_error());
+    }
+
+    #[test]
+    fn tracker_observability_reports_snapshot_deltas_assets_and_prefetch() {
+        let mut tracker = RichReplicaTracker::new("room-alpha".to_owned(), cadence()).unwrap();
+        assert!(tracker.snapshot_bytes().is_empty());
+        assert_eq!(tracker.retained_delta_count(), 0);
+        assert!(!tracker.has_retained_deltas());
+        assert_eq!(tracker.asset_count(), 0);
+        assert_eq!(tracker.remaining_asset_slots(), MAX_CACHED_ASSETS);
+
+        let snap = RichReplicaEnvelope::new(
+            "room-alpha".to_owned(),
+            1,
+            0,
+            10,
+            true,
+            SyncState::Live,
+            cadence(),
+            4,
+            b"snap-bytes".to_vec(),
+        )
+        .unwrap();
+        tracker.apply_replica(snap).unwrap();
+        assert_eq!(tracker.snapshot_bytes(), b"snap-bytes");
+        assert!(!tracker.has_retained_deltas());
+
+        let delta = RichReplicaEnvelope::new(
+            "room-alpha".to_owned(),
+            1,
+            10,
+            11,
+            false,
+            SyncState::Live,
+            cadence(),
+            5,
+            b"delta-11".to_vec(),
+        )
+        .unwrap();
+        tracker.apply_replica(delta).unwrap();
+        assert!(tracker.has_retained_deltas());
+        assert_eq!(tracker.retained_delta_count(), 1);
+
+        tracker.register_asset(sample_asset("imm-1", true)).unwrap();
+        tracker.register_asset(sample_asset("mut-1", false)).unwrap();
+        assert_eq!(tracker.asset_count(), 2);
+        assert_eq!(tracker.immutable_asset_count(), 1);
+        assert_eq!(tracker.remaining_asset_slots(), MAX_CACHED_ASSETS - 2);
+        assert!(tracker.is_asset_cached("imm-1"));
+        assert!(!tracker.is_asset_cached("missing"));
+        assert_eq!(tracker.asset("mut-1").unwrap().byte_len, 1024);
+
+        tracker
+            .enqueue_prefetch(PrefetchHint {
+                room_ids: vec!["room-beta".to_owned()],
+                cabinet_ids: vec!["cab-1".to_owned()],
+                priority: 5,
+            })
+            .unwrap();
+        assert_eq!(tracker.prefetch_rooms().len(), 1);
+        assert_eq!(tracker.prefetch_cabinets().len(), 1);
+        tracker.clear_prefetch();
+        assert!(tracker.prefetch_rooms().is_empty());
+        assert!(tracker.prefetch_cabinets().is_empty());
+    }
 }
