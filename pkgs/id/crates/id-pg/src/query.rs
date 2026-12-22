@@ -250,3 +250,111 @@ impl Query {
         }
     }
 }
+
+impl Method {
+    /// Whether this HTTP method is the sole translatable read method (`GET`).
+    #[must_use]
+    pub const fn is_read_only(self) -> bool {
+        matches!(self, Self::Get)
+    }
+}
+
+impl Target {
+    /// The collection name when targeting a relation, or `None` for refused targets.
+    #[must_use]
+    pub fn collection_name(&self) -> Option<&str> {
+        match self {
+            Self::Collection(name) => Some(name.as_str()),
+            Self::Rpc(_) | Self::Root | Self::Sql => None,
+        }
+    }
+
+    /// Whether this target names a collection (table or view).
+    #[must_use]
+    pub const fn is_collection(&self) -> bool {
+        matches!(self, Self::Collection(_))
+    }
+}
+
+impl Pagination {
+    /// Whether this query uses keyset cursor pagination.
+    #[must_use]
+    pub const fn is_keyset(&self) -> bool {
+        matches!(self, Self::Keyset { .. })
+    }
+}
+
+impl CountPref {
+    /// Whether any count preference was requested (all non-`None` modes are refused).
+    #[must_use]
+    pub const fn is_requested(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
+impl Query {
+    /// Whether this query uses the read-only `GET` method.
+    #[must_use]
+    pub const fn is_read_only(&self) -> bool {
+        self.method.is_read_only()
+    }
+
+    /// Set the requested row limit on this query.
+    #[must_use]
+    pub fn with_limit(mut self, limit: u32) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// Append one ordering key to this query.
+    #[must_use]
+    pub fn with_order(mut self, column: impl Into<String>, direction: Direction) -> Self {
+        self.order.push(OrderKey {
+            column: column.into(),
+            direction,
+        });
+        self
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn method_and_target_predicates_classify_read_and_refused_shapes() {
+        assert!(Method::Get.is_read_only());
+        assert!(!Method::Post.is_read_only());
+        assert!(!Method::Delete.is_read_only());
+
+        let coll = Target::Collection("worlds".to_string());
+        assert!(coll.is_collection());
+        assert_eq!(coll.collection_name(), Some("worlds"));
+
+        assert!(!Target::Root.is_collection());
+        assert_eq!(Target::Root.collection_name(), None);
+        assert_eq!(Target::Rpc("fn_x".to_string()).collection_name(), None);
+        assert_eq!(Target::Sql.collection_name(), None);
+    }
+
+    #[test]
+    fn query_builders_and_pagination_count_predicates_work() {
+        let q = Query::read("accounts")
+            .with_limit(50)
+            .with_order("created_at", Direction::Desc);
+        assert!(q.is_read_only());
+        assert_eq!(q.limit, Some(50));
+        assert_eq!(q.order.len(), 1);
+        assert_eq!(q.order[0].column, "created_at");
+        assert_eq!(q.order[0].direction, Direction::Desc);
+        assert!(!q.pagination.is_keyset());
+        assert!(!q.count.is_requested());
+
+        let keyset = Pagination::Keyset { cursor: Vec::new() };
+        assert!(keyset.is_keyset());
+        assert!(!Pagination::Offset { offset: 10 }.is_keyset());
+        assert!(CountPref::Exact.is_requested());
+        assert!(CountPref::Estimated.is_requested());
+    }
+}
