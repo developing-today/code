@@ -447,3 +447,30 @@ expect {
         meets_width and meets_height and meets_margin and Str.contains(Pdf.render_str(geom_doc), media_box)
     })))
 }
+
+expect {
+    chosen_doc = Pdf.doc("", [
+        Pdf.paragraph("Kept first"), Pdf.page_break,
+        Pdf.paragraph("Omitted middle"), Pdf.page_break,
+        Pdf.paragraph("Kept third"),
+    ])
+    chosen_budget = { nodes: 5, source_bytes: 64 }
+    match (
+        Pdf.render_pages(chosen_doc, chosen_budget, [0, 2]),
+        Pdf.render_pages(chosen_doc, chosen_budget, [2, 0]),
+        Pdf.render_pages(chosen_doc, chosen_budget, [0, 0]),
+        Pdf.render_pages(chosen_doc, chosen_budget, []),
+        Pdf.render_pages(chosen_doc, chosen_budget, [0, 3]),
+        Pdf.render_pages(chosen_doc, { ..chosen_budget, nodes: 4 }, [0]),
+    ) {
+        (Ok(excerpt), Err(Pdf.PageSelectionFailure.InvalidSelection), Err(Pdf.PageSelectionFailure.InvalidSelection),
+            Err(Pdf.PageSelectionFailure.InvalidSelection), Err(Pdf.PageSelectionFailure.Outside(3)),
+            Err(Pdf.PageSelectionFailure.SourceBudgetExceeded(NodeBudgetExceeded))) =>
+                Str.contains(object_body_for_test(excerpt, 7), "(Kept first) Tj")
+                    and Str.contains(object_body_for_test(excerpt, 9), "(Kept third) Tj")
+                    and !Str.contains(excerpt, "Omitted middle")
+                    and Str.contains(object_body_for_test(excerpt, 2), "/Count 2 >>")
+                    and xref_consistent(excerpt)
+        _ => Bool.False
+    }
+}

@@ -239,6 +239,38 @@ Pdf := {}.{
             }
     }
 
+    PageSelectionFailure := [SourceBudgetExceeded(BudgetError), InvalidSelection, Outside(U64)].{}
+
+    ## Render 1–64 distinct, strictly increasing zero-based page indices.
+    ## Validate the full source and reuse its page layout before emission.
+    render_pages : Document, Budget, List(U64) -> Try(Str, PageSelectionFailure)
+    render_pages = |source, limit, page_indices| match source_usage(source, limit) {
+        Err(reason) => Err(PageSelectionFailure.SourceBudgetExceeded(reason))
+        Ok(_) => if List.is_empty(page_indices) or List.len(page_indices) > 64 {
+            Err(PageSelectionFailure.InvalidSelection)
+        } else {
+            increasing = List.map_with_index(page_indices, |page_index, index|
+                if index == 0 { Bool.True }
+                else { match List.get(page_indices, index - 1) {
+                    Ok(previous) => previous < page_index
+                    Err(_) => Bool.False
+                } })
+            if !List.all(increasing, |valid| valid) {
+                Err(PageSelectionFailure.InvalidSelection)
+            } else {
+                layout = layout_document(source)
+                all_pages = finalize_page_ops(layout.flow)
+                count = List.len(all_pages)
+                if List.any(page_indices, |page_index| page_index >= count) {
+                    Err(PageSelectionFailure.Outside(count))
+                } else {
+                    selected_ops = List.map(page_indices, |page_index| List.get(all_pages, page_index) ?? [])
+                    Ok(assemble_pdf(layout.width, layout.height, List.map(selected_ops, |ops| Str.join_with(ops, "\n"))))
+                }
+            }
+        }
+    }
+
     ## Report effective dimensions and margins without flowing any content.
     page_geometry : Document -> { width : U32, height : U32, margin : U32 }
     page_geometry = |document| {

@@ -82,3 +82,11 @@ margin in points without laying out content. Each page dimension is at
 least 72 points, and the margin is limited to one third of the shorter
 effective dimension, rounding down. Use this to make a paper preview
 match the renderer before requesting the page count or PDF.
+
+`Pdf.render_pages(document, source_limit, indices)` exports 1–64
+distinct zero-based page indices in strictly increasing order. For
+example, `[0, 2]` exports the first and third pages. It uses the same
+full-document admission and pagination as `render_page_window`.
+Empty lists, duplicates, and reordering are refused. An index beyond
+the source returns its actual page count, and the output gets its own
+page tree and cross references.
