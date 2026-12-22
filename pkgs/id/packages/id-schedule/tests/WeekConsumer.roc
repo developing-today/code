@@ -154,3 +154,18 @@ expect match (
          Err(WeekWindow.ManyFailure.InvalidWindow(WeekWindow.Failure.InvalidStart))) => full_week == List.repeat(1440.U64, 7)
     _ => Bool.False
 }
+
+expect match (
+    WeekWindow.open_ranges([when(6, 1380, 120), when(0, 60, 30), when(2, 100, 45), when(0, 5, 15)]),
+    WeekWindow.open_ranges([when(5, 400, 10080)]),
+    WeekWindow.open_ranges([]),
+    WeekWindow.open_ranges([when(7, 0, 1)]),
+    WeekWindow.open_ranges([when(0, 0, 0)]),
+) {
+    (Ok(coverage_ranges), Ok(full_week), Err(WeekWindow.ManyFailure.InvalidCount),
+        Err(WeekWindow.ManyFailure.InvalidWindow(WeekWindow.Failure.InvalidStart)),
+        Err(WeekWindow.ManyFailure.InvalidWindow(WeekWindow.Failure.InvalidLength))) =>
+        List.map(coverage_ranges, |r| (r.start, r.stop)) == [(0, 90), (2980, 3025), (10020, 10080)]
+        and List.map(full_week, |r| (r.start, r.stop)) == [(0, 10080)]
+    _ => Bool.False
+}

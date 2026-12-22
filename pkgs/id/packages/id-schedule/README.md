@@ -52,3 +52,9 @@ without including a break after the final work block.
 intervals, with one-based work block numbers. Each break belongs to the
 work block it follows. Zero-duration breaks and the final break are
 omitted. Use it for previews; it reads no clock and schedules no work.
+
+`WeekWindow.open_ranges(windows)` gives sorted, merged half-open ranges
+for a weekly preview. Endpoints are minutes since Monday midnight, so
+coverage across the week boundary becomes two ranges and full coverage
+is `[0, 10080)`. Adjacent and overlapping windows stay merged. Like the
+other weekly helpers, this describes civil time, not elapsed real time.

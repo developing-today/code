@@ -53,6 +53,34 @@ WeekWindow := {}.{
             covered_between(windows, start, start + 1440)
         }))
     }
+
+    Range := { start : U64, stop : U64 }.{}
+
+    ## Sorted disjoint open intervals in one Monday-origin week.
+    ## Split wraparound coverage at minute zero rather than using circular ranges.
+    open_ranges : List(Window) -> Try(List(Range), ManyFailure)
+    open_ranges = |windows| match combined(windows, { day: 0, minute: 0 }) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            final = List.fold(List.repeat(Bool.True, 129), { cursor: 0.U64, ranges: [] }, |state, _| {
+                if state.cursor >= 10_080 { state }
+                else {
+                    left = 10_080 - state.cursor
+                    match at_minute(windows, state.cursor) {
+                        Position.Always =>
+                            { cursor: 10_080, ranges: List.append(state.ranges, { start: state.cursor, stop: 10_080 }) }
+                        Position.Open(length) => {
+                            stop = state.cursor + (if length < left { length } else { left })
+                            { cursor: stop, ranges: List.append(state.ranges, { start: state.cursor, stop }) }
+                        }
+                        Position.Closed(length) =>
+                            { ..state, cursor: state.cursor + (if length < left { length } else { left }) }
+                    }
+                }
+            })
+            Ok(final.ranges)
+        }
+    }
 }
 
 covered_between : List(WeekWindow.Window), U64, U64 -> U64
