@@ -65,3 +65,26 @@ expect match (Runtime.load_for(10, 0, 10_000), Runtime.load_for(10, 1_000_001, 1
         Err(Runtime.Failure.EnergyOutOfRange)) => Bool.True
     _ => Bool.False
 }
+
+expect match (
+    Runtime.remaining_energy(100_000, 96, 50_000, 8_000),
+    Runtime.remaining_energy(9, 1, 61, 10_000),
+    Runtime.remaining_energy(9, 0, 61, 10_000),
+    Runtime.remaining_energy(1, 1, 61, 10_000),
+) {
+    (Ok(0), Ok(7), Ok(9), Err(Runtime.RemainingFailure.InsufficientEnergy)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    Runtime.remaining_energy(1_000_000_000_001, 0, 1, 10_000),
+    Runtime.remaining_energy(1_000_000_000_000, 1_000_000, 1_000_000_000, 1),
+    Runtime.remaining_energy(0, 0, 0, 10_000),
+    Runtime.remaining_energy(0, 0, 1, 0),
+    Runtime.remaining_energy(0, 1_000_001, 1, 10_000),
+) {
+    (Err(Runtime.RemainingFailure.EnergyOutOfRange), Err(Runtime.RemainingFailure.InsufficientEnergy),
+        Err(Runtime.RemainingFailure.LoadOutOfRange), Err(Runtime.RemainingFailure.FractionOutOfRange),
+        Err(Runtime.RemainingFailure.DurationOutOfRange)) => Bool.True
+    _ => Bool.False
+}
