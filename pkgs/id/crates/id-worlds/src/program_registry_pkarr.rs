@@ -121,10 +121,16 @@ impl GalleryPkarrPointer {
     ///
     /// # Errors
     ///
-    /// The value is not the canonical encoding (wrong version, missing or
-    /// extra fields, malformed version) or the decoded identity fails
-    /// [`check_identity`].
+    /// The value exceeds [`PKARR_MAX_PACKET_BYTES`], is not the canonical
+    /// encoding (wrong version, missing, duplicate, or extra fields,
+    /// malformed version), or the decoded identity fails [`check_identity`].
     pub fn decode(txt: &str) -> Result<Self, BundleError> {
+        if txt.len() > PKARR_MAX_PACKET_BYTES {
+            return Err(BundleError::Manifest(format!(
+                "pkarr pointer is {} bytes; the packet limit is {PKARR_MAX_PACKET_BYTES}",
+                txt.len()
+            )));
+        }
         let mut author = None;
         let mut name = None;
         let mut version = None;
@@ -136,6 +142,11 @@ impl GalleryPkarrPointer {
                 .ok_or_else(|| BundleError::Manifest("pkarr pointer part has no '='".to_owned()))?;
             match key {
                 "v" => {
+                    if seen_version {
+                        return Err(BundleError::Manifest(
+                            "pkarr pointer carries duplicate field 'v'".to_owned(),
+                        ));
+                    }
                     if value != POINTER_ENCODING_VERSION.to_string() {
                         return Err(BundleError::Manifest(format!(
                             "pkarr pointer version is {value}; this build reads v{POINTER_ENCODING_VERSION}"
@@ -143,14 +154,40 @@ impl GalleryPkarrPointer {
                     }
                     seen_version = true;
                 }
-                "author" => author = Some(value.to_owned()),
-                "name" => name = Some(value.to_owned()),
+                "author" => {
+                    if author.is_some() {
+                        return Err(BundleError::Manifest(
+                            "pkarr pointer carries duplicate field 'author'".to_owned(),
+                        ));
+                    }
+                    author = Some(value.to_owned());
+                }
+                "name" => {
+                    if name.is_some() {
+                        return Err(BundleError::Manifest(
+                            "pkarr pointer carries duplicate field 'name'".to_owned(),
+                        ));
+                    }
+                    name = Some(value.to_owned());
+                }
                 "version" => {
+                    if version.is_some() {
+                        return Err(BundleError::Manifest(
+                            "pkarr pointer carries duplicate field 'version'".to_owned(),
+                        ));
+                    }
                     version = Some(value.parse::<u64>().map_err(|_| {
                         BundleError::Manifest("pkarr pointer version is not a u64".to_owned())
                     })?);
                 }
-                "hash" => hash = Some(value.to_owned()),
+                "hash" => {
+                    if hash.is_some() {
+                        return Err(BundleError::Manifest(
+                            "pkarr pointer carries duplicate field 'hash'".to_owned(),
+                        ));
+                    }
+                    hash = Some(value.to_owned());
+                }
                 _ => {
                     return Err(BundleError::Manifest(format!(
                         "pkarr pointer carries unknown field '{key}'"
