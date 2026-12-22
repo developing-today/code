@@ -64,3 +64,7 @@ A pure, deterministic, persistent Roc roguelike inspired by *NetHack*, *Brogue*,
 ```bash
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app abyss-ledger
 ```
+
+## Manifest metadata
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/abyss-ledger` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and `wasm_bundle = "web/abyss-ledger-web.wasm"`.
