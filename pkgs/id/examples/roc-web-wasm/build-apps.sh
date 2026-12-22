@@ -29,6 +29,32 @@ if [ "${#apps[@]}" -eq 0 ]; then
   exit 1
 fi
 
+# A blocked compiler must not consume the entire catalog job. GNU timeout
+# terminates the build process group, including the compiler and optimizer.
+deadline=${ID_WEB_BUILD_SECONDS:-90}
+[[ $deadline =~ ^[1-9][0-9]*$ ]] || { echo "Invalid ID_WEB_BUILD_SECONDS" >&2; exit 2; }
+timer=$(command -v timeout || command -v gtimeout || true)
+if [[ -z $timer && -n ${CI:-} ]]; then
+  echo "Install GNU coreutils for bounded CI builds" >&2
+  exit 2
+fi
+
+build_one() (
+  cd "../../apps/$1/web" || exit 1
+  if [[ -z $timer ]]; then exec bash ./build.sh; fi
+  for attempt in 1 2; do
+    # Never stage output left by a killed attempt, even on a no-op retry.
+    rm -f -- "$1-web.wasm" || exit 1
+    "$timer" -k 5s "${deadline}s" bash ./build.sh && exit 0
+    status=$?
+    case "$status" in
+      124|137) echo "Build deadline or kill for $1 (attempt $attempt, limit ${deadline}s, exit $status)" >&2 ;;
+      *) exit "$status" ;;
+    esac
+  done
+  exit "$status"
+)
+
 built=0
 failed=()
 for app in "${apps[@]}"; do
@@ -38,7 +64,7 @@ for app in "${apps[@]}"; do
     continue
   fi
   echo "=== Building $app for roc-web-wasm ==="
-  if (cd "../../apps/$app/web" && bash ./build.sh); then
+  if build_one "$app"; then
     wasm_out="../../apps/$app/web/${app}-web.wasm"
     if [ -f "$wasm_out" ]; then
       cp "$wasm_out" "web/apps/${app}-web.wasm"
