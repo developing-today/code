@@ -496,7 +496,7 @@ impl InstanceLifecycleCoordinator {
                 }
                 self.barrier
                     .tombstone_blob(blob.blob_id, now_mono_ms, retraction_epoch)?;
-                tombstoned += 1;
+                tombstoned = tombstoned.saturating_add(1);
             }
         }
         self.ephemeral_windows.remove(instance_id);
@@ -657,7 +657,9 @@ impl InstanceLifecycleCoordinator {
                     keep_latest_checkpoints,
                     ..
                 } => {
-                    let keep = (*keep_latest_checkpoints as usize).max(1);
+                    let keep = usize::try_from(*keep_latest_checkpoints)
+                        .unwrap_or(usize::MAX)
+                        .max(1);
                     let autosave_indices: Vec<usize> = blobs
                         .iter()
                         .enumerate()
@@ -675,7 +677,7 @@ impl InstanceLifecycleCoordinator {
                         .collect();
                     let prune_upto = autosave_indices.len().saturating_sub(keep);
                     let pruned_set: std::collections::BTreeSet<usize> =
-                        autosave_indices[..prune_upto].iter().copied().collect();
+                        autosave_indices.iter().take(prune_upto).copied().collect();
 
                     for (idx, blob) in blobs.iter_mut().enumerate() {
                         if blob.retired_by_retention {
@@ -755,7 +757,7 @@ impl InstanceLifecycleCoordinator {
             logical_id,
             content_id,
             bao_chunk_log: 4,
-            byte_len: payload.len() as u64,
+            byte_len: u64::try_from(payload.len()).unwrap_or(u64::MAX),
             media_type: "application/octet-stream".to_owned(),
             encryption: BlobEncryptionProfile::Plaintext,
             residency_scope: BlobResidencyScope::Unscoped,
@@ -887,9 +889,63 @@ fn truncate_gc_label(mut s: String) -> String {
     if s.len() > 250 {
         let mut end = 250;
         while !s.is_char_boundary(end) {
-            end -= 1;
+            end = end.saturating_sub(1);
         }
         s.truncate(end);
     }
     s
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn truncate_gc_label_enforces_byte_cap_and_utf8_prefix(s in ".{0,400}") {
+            let truncated = truncate_gc_label(s.clone());
+            prop_assert!(truncated.len() <= 250);
+            prop_assert!(s.starts_with(&truncated));
+            if s.len() <= 250 {
+                prop_assert_eq!(truncated, s);
+            } else {
+                prop_assert!(truncated.len() >= 247 || truncated.len() == s.len());
+            }
+        }
+
+        #[test]
+        fn pin_and_ref_labels_always_respect_cap(
+            instance_id in ".{0,300}",
+            reason in ".{0,300}",
+            seq in any::<u64>(),
+            milestone in any::<bool>(),
+        ) {
+            let eph = ephemeral_pin_label(&instance_id);
+            let auto = autosave_ref_label(
+                &instance_id,
+                TrackedBlobKind::Autosave { seq, milestone },
+            );
+            let perm = permanent_pin_label(&instance_id, &reason);
+            prop_assert!(eph.len() <= 250);
+            prop_assert!(auto.len() <= 250);
+            prop_assert!(perm.len() <= 250);
+        }
+
+        #[test]
+        fn logical_blob_id_for_instance_is_deterministic_and_separates_ids(
+            a in ".{0,128}",
+            b in ".{0,128}",
+        ) {
+            let id_a1 = logical_blob_id_for_instance(&a);
+            let id_a2 = logical_blob_id_for_instance(&a);
+            prop_assert_eq!(id_a1, id_a2);
+            if a != b {
+                prop_assert_ne!(id_a1, logical_blob_id_for_instance(&b));
+            }
+        }
+    }
 }
