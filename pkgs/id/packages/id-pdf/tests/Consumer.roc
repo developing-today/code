@@ -474,3 +474,49 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    sample = Pdf.doc("", [
+        Pdf.paragraph("Selection marker alpha"), Pdf.page_break,
+        Pdf.paragraph("Selection marker beta"), Pdf.page_break,
+        Pdf.paragraph("Selection marker gamma"), Pdf.page_break,
+        Pdf.paragraph("Selection marker delta"),
+    ])
+    sample_budget = { nodes: 7, source_bytes: 100 }
+    originals = Pdf.render_str(sample)
+    selections = [
+        [0.U64], [1], [2], [3], [0, 1], [0, 2], [0, 3], [1, 2],
+        [1, 3], [2, 3], [0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3], [0, 1, 2, 3],
+    ]
+    List.all(selections, |chosen| match Pdf.render_pages(sample, sample_budget, chosen) {
+        Ok(excerpt) => xref_consistent(excerpt)
+            and Str.contains(object_body_for_test(excerpt, 2), "/Count ${U64.to_str(List.len(chosen))} >>")
+            and List.all(List.map_with_index(chosen, |original_index, output_index|
+                object_body_for_test(originals, 7 + original_index * 2) ==
+                    object_body_for_test(excerpt, 7 + output_index * 2)), |valid| valid)
+        _ => Bool.False
+    })
+}
+
+expect {
+    many_indices = List.map_with_index(List.repeat(Bool.True, 65), |_, i| i)
+    per_page = List.map(many_indices, |index| {
+        label = "Page ${U64.to_str(index)}"
+        if index == 0 { [Pdf.paragraph(label)] }
+        else { [Pdf.page_break, Pdf.paragraph(label)] }
+    })
+    many_pages = Pdf.doc("", List.fold(per_page, [], List.concat))
+    many_budget = { nodes: 129, source_bytes: 1024 }
+    match (
+        Pdf.render_pages(many_pages, many_budget, List.take_first(many_indices, 64)),
+        Pdf.render_pages(many_pages, many_budget, many_indices),
+        Pdf.render_pages(many_pages, many_budget, [18446744073709551615]),
+    ) {
+        (Ok(excerpt), Err(Pdf.PageSelectionFailure.InvalidSelection), Err(Pdf.PageSelectionFailure.Outside(65))) =>
+            Str.contains(object_body_for_test(excerpt, 2), "/Count 64 >>")
+                and Str.contains(object_body_for_test(excerpt, 133), "(Page 63) Tj")
+                and !Str.contains(excerpt, "(Page 64) Tj")
+                and xref_consistent(excerpt)
+        _ => Bool.False
+    }
+}
