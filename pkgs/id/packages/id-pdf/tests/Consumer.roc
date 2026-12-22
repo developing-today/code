@@ -245,3 +245,30 @@ expect {
         and !Str.contains(narrow_output, "(\\351Z)")
         and xref_consistent(narrow_output)
 }
+
+object_body_for_test : Str, U64 -> Str
+object_body_for_test = |pdf_output, object_id| {
+    header_text = "\n${U64.to_str(object_id)} 0 obj\n"
+    after_object = List.get(Str.split_on(pdf_output, header_text), 1) ?? ""
+    List.first(Str.split_on(after_object, "\nendobj\n")) ?? ""
+}
+
+expect {
+    landscape_doc = Pdf.doc_with_size("", { width: 792, height: 612 }, 54, [
+        Pdf.paragraph("Landscape alpha"), Pdf.page_break,
+        Pdf.paragraph("Landscape beta"), Pdf.page_break,
+        Pdf.paragraph("Landscape gamma"),
+    ])
+    landscape_output = Pdf.render_str(landscape_doc)
+    expected_links = [(6.U64, 7.U64, "Landscape alpha"), (8, 9, "Landscape beta"), (10, 11, "Landscape gamma")]
+    Str.contains(object_body_for_test(landscape_output, 1), "/Pages 2 0 R")
+        and Str.contains(object_body_for_test(landscape_output, 2), "/Kids [6 0 R 8 0 R 10 0 R] /Count 3")
+        and List.all(expected_links, |(page_id, stream_id, label)| {
+            page_entry = object_body_for_test(landscape_output, page_id)
+            stream_entry = object_body_for_test(landscape_output, stream_id)
+            Str.contains(page_entry, "/Type /Page /Parent 2 0 R /MediaBox [0 0 792 612]")
+                and Str.contains(page_entry, "/Contents ${U64.to_str(stream_id)} 0 R")
+                and Str.contains(stream_entry, "(${label}) Tj")
+        })
+        and xref_consistent(landscape_output)
+}
