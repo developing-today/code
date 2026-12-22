@@ -390,6 +390,12 @@ pub fn open(
     if envelope.body.payload_id.content_id().profile() != NAMESPACE_DELEGATION_ID_PROFILE {
         return Err(NamespaceDelegationError::WrongPayloadProfile);
     }
+    if envelope.body.subject.is_some() {
+        return Err(invalid(
+            "subject",
+            "must be omitted on namespace delegations",
+        ));
+    }
     envelope.verify(dispatch)?;
     let delegation = NamespaceDelegation::from_payload(&envelope.payload)?;
     if envelope.body.graph != Some(delegation.namespace_id) {
