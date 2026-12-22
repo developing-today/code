@@ -89,3 +89,10 @@ to the browser. For `aé🙂z`, the byte boundaries 0, 1, 3, 7, 8 map to
 UTF-16 positions 0, 1, 2, 4, 5. UTF-16 position 3 is inside a
 surrogate pair and is rejected. The 4,096-byte input limit applies;
 neither conversion tries to detect visual grapheme boundaries.
+
+`EditSpan.utf16_range_to_bytes(text, lo, hi)` converts a half-open
+browser selection in one forward scan. In `aé🙂z`, a UTF-16 selection
+`[2, 4)` becomes byte range `[3, 7)`. For an insertion at a valid
+cursor, equal endpoints return an empty byte range. Reverse selections,
+out-of-range endpoints, and split surrogate pairs return errors instead
+of rounding or clamping the request.
