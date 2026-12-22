@@ -23,6 +23,22 @@ FieldOfView := {}.{
             else { run_plan(bounds, plan, opaque) }
     }
 
+    Shape := [Diamond, Square].{}
+
+    trace_budget_shape : GridLine.Bounds, GridLine.Cell, U64, Shape -> Try(U64, Failure)
+    trace_budget_shape = |bounds, origin, radius, shape| match prepare_shape(bounds, origin, radius, shape) {
+        Err(reason) => Err(reason)
+        Ok(plan) => Ok(plan.cost)
+    }
+
+    ## The shape chooses targets, not the ray's wall or corner policy.
+    scan_shape : GridLine.Bounds, GridLine.Cell, U64, Shape, U64, (GridLine.Cell -> Bool) -> Try(Result, Failure)
+    scan_shape = |bounds, origin, radius, shape, max_trace_cells, opaque| match prepare_shape(bounds, origin, radius, shape) {
+        Err(reason) => Err(reason)
+        Ok(plan) => if plan.cost > max_trace_cells { Err(Failure.OverTraceBudget) }
+            else { run_plan(bounds, plan, opaque) }
+    }
+
     Observer := { cell : GridLine.Cell, radius : U64 }.{}
     GroupFailure := [TooManyObservers, Scan(Failure)].{}
 
@@ -66,12 +82,15 @@ prepare_group = |bounds, observers| {
 }
 
 prepare : GridLine.Bounds, GridLine.Cell, U64 -> Try(Plan, FieldOfView.Failure)
-prepare = |bounds, origin, radius| {
+prepare = |bounds, origin, radius| prepare_shape(bounds, origin, radius, FieldOfView.Shape.Diamond)
+
+prepare_shape : GridLine.Bounds, GridLine.Cell, U64, FieldOfView.Shape -> Try(Plan, FieldOfView.Failure)
+prepare_shape = |bounds, origin, radius, shape| {
     if radius > 16 { Err(FieldOfView.Failure.RadiusTooLarge) }
     else { match GridLine.trace(bounds, origin, origin, 1) {
         Err(reason) => Err(FieldOfView.Failure.TraceFailure(reason))
         Ok(_) => {
-            candidates = neighborhood(bounds, origin, radius)
+            candidates = neighborhood(bounds, origin, radius, shape)
             cost = List.fold(candidates, 0, |sum, p| sum + trace_cost(origin, p))
             Ok({ origin, candidates, cost })
         }
@@ -130,8 +149,8 @@ trace_cost = |a, b| {
     if dx >= dy { dx + 1 } else { dy + 1 }
 }
 
-neighborhood : GridLine.Bounds, GridLine.Cell, U64 -> List(GridLine.Cell)
-neighborhood = |bounds, origin, radius| {
+neighborhood : GridLine.Bounds, GridLine.Cell, U64, FieldOfView.Shape -> List(GridLine.Cell)
+neighborhood = |bounds, origin, radius, shape| {
     left = if origin.x > radius { origin.x - radius } else { 0 }
     top = if origin.y > radius { origin.y - radius } else { 0 }
     right = if origin.x + radius < bounds.columns { origin.x + radius } else { bounds.columns - 1 }
@@ -141,8 +160,8 @@ neighborhood = |bounds, origin, radius| {
     points = List.map_with_index(List.repeat(Bool.True, width * height), |_, i|
         { x: left + i % width, y: top + i / width }
     )
-    List.fold(points, [], |cells, p| {
-        if distance(p.x, origin.x) + distance(p.y, origin.y) <= radius { List.append(cells, p) }
-        else { cells }
-    })
+    match shape {
+        FieldOfView.Shape.Square => points
+        FieldOfView.Shape.Diamond => List.keep_if(points, |p| distance(p.x, origin.x) + distance(p.y, origin.y) <= radius)
+    }
 }

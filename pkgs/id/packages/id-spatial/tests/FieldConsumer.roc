@@ -137,3 +137,20 @@ expect {
         }
     }
 }
+
+expect {
+    square_view_bounds = { columns: 3, rows: 3 }
+    square_view_origin = { x: 1, y: 1 }
+    match (
+        FieldOfView.trace_budget_shape(square_view_bounds, square_view_origin, 1, FieldOfView.Shape.Square),
+        FieldOfView.trace_budget_shape(square_view_bounds, { x: 0, y: 0 }, 1, FieldOfView.Shape.Square),
+        FieldOfView.scan_shape(square_view_bounds, square_view_origin, 1, FieldOfView.Shape.Square, 17, |_| Bool.False),
+        FieldOfView.scan_shape(square_view_bounds, square_view_origin, 1, FieldOfView.Shape.Diamond, 9, |_| Bool.False),
+        FieldOfView.scan_shape(square_view_bounds, square_view_origin, 1, FieldOfView.Shape.Square, 16, |_| Bool.False),
+    ) {
+        (Ok(17), Ok(7), Ok(square_view), Ok(diamond_view), Err(FieldOfView.Failure.OverTraceBudget)) =>
+            List.len(square_view.visible) == 9 and List.len(diamond_view.visible) == 5
+            and square_view.trace_cells == 17 and diamond_view.trace_cells == 9
+        _ => Bool.False
+    }
+}

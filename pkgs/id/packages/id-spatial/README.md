@@ -109,3 +109,9 @@ trace must fit the budget; it is not a partial or field-of-view scan.
 changes inside a nonempty in-bounds viewport, in global row-major
 coordinates. Off-screen changes do not count against the budget.
 This is a redraw helper, not a complete map synchronization delta.
+
+`FieldOfView.scan_shape` and `trace_budget_shape` accept `Diamond` or
+`Square`. A square includes targets up to the radius on each axis,
+including diagonals, clipped to map edges. The radius, budget, wall,
+and corner rules still apply. Existing scan and group APIs keep the
+original diamond radius.
