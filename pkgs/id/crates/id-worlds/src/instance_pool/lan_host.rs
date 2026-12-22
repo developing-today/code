@@ -401,3 +401,291 @@ impl LanGameHostController {
         self.hosted.values().collect()
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+    use ed25519_dalek::SigningKey;
+    use id_core::connectivity::ConnectionPathKind;
+    use id_sync::lan_ticket::{Shape2Ticket, endpoint_ticket_for_addr};
+    use iroh::{EndpointAddr, TransportAddr};
+    use iroh_base::SecretKey;
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn arb_hosting_shape() -> impl Strategy<Value = HostingShape> {
+        prop_oneof![
+            Just(HostingShape::SoloLan),
+            Just(HostingShape::FriendTicket),
+            Just(HostingShape::CommunityHub),
+            Just(HostingShape::HostedBackstop),
+        ]
+    }
+
+    fn arb_path_kind() -> impl Strategy<Value = ConnectionPathKind> {
+        prop_oneof![
+            Just(ConnectionPathKind::LanDirect),
+            Just(ConnectionPathKind::WanDirectHolePunched),
+            Just(ConnectionPathKind::EncryptedRelay),
+        ]
+    }
+
+    fn arb_persistence() -> impl Strategy<Value = InstancePersistenceClass> {
+        prop_oneof![
+            Just(InstancePersistenceClass::Ephemeral),
+            (1u64..=3600).prop_map(|secs| InstancePersistenceClass::AutoSaved {
+                checkpoint_interval_secs: secs,
+            }),
+            ("[a-z0-9_-]{3,16}", prop::option::of("[a-z0-9_-]{3,16}")).prop_map(
+                |(gc_pin_id, lease_id)| InstancePersistenceClass::PinnedPermanent {
+                    gc_pin_id,
+                    lease_id,
+                }
+            ),
+        ]
+    }
+
+    fn sample_endpoint_ticket(seed: u8, port: u16) -> String {
+        let secret = SecretKey::from_bytes(&[seed; 32]);
+        let sock = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 77)), port);
+        let addr = EndpointAddr::from_parts(secret.public(), [TransportAddr::Ip(sock)]);
+        endpoint_ticket_for_addr(addr)
+    }
+
+    fn make_request(
+        app_id: &str,
+        world_id: String,
+        journal_schema: String,
+        capabilities: BTreeSet<String>,
+        home_relay_urls: Vec<String>,
+        hosting_shape: HostingShape,
+        persistence: InstancePersistenceClass,
+        initial_path: ConnectionPathKind,
+        ttl_ms: u64,
+        seed: u8,
+    ) -> LanHostRequest {
+        LanHostRequest {
+            registration: LanGameRegistration {
+                app_id: app_id.to_owned(),
+                title: format!("Title {app_id}"),
+                max_players: 4,
+                supports_spectators: true,
+                default_persistence: persistence.clone(),
+                requires_cross_world_write: false,
+            },
+            world_id,
+            journal_schema,
+            capabilities,
+            endpoint_ticket: sample_endpoint_ticket(seed, 4433),
+            home_relay_urls,
+            lan_addrs: vec![SocketAddr::new(
+                IpAddr::V4(Ipv4Addr::new(192, 168, 1, 77)),
+                4433,
+            )],
+            facts_hash: [seed; 32],
+            hosting_shape,
+            persistence: Some(persistence),
+            ttl_ms,
+            initial_path,
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        #[test]
+        fn host_game_on_lan_mints_verifiable_ticket_and_json_roundtrips(
+            world_id in "[a-z][a-z0-9_-]{2,20}",
+            journal_schema in "[a-z][a-z0-9./_-]{2,20}",
+            caps in prop::collection::btree_set("[a-z][a-z0-9._-]{1,12}", 0..4),
+            shape in arb_hosting_shape(),
+            persistence in arb_persistence(),
+            path in arb_path_kind(),
+            now_ms in 1_000u64..10_000_000,
+            ttl_ms in 1_000u64..3_600_000,
+            seed in 1u8..=250,
+        ) {
+            let key = SigningKey::from_bytes(&[seed; 32]);
+            let mut ctrl = LanGameHostController::new("node-prop", InstancePoolConfig::default());
+            let req = make_request(
+                "chess",
+                world_id.clone(),
+                journal_schema.clone(),
+                caps.clone(),
+                vec!["https://relay.example.com".to_owned()],
+                shape,
+                persistence.clone(),
+                path,
+                ttl_ms,
+                seed,
+            );
+            let hosted = ctrl.host_game_on_lan(req, &key, now_ms).expect("valid host request");
+
+            // Ticket URI round-trips and verifies strictly under the signing key.
+            let decoded = Shape2Ticket::from_uri(&hosted.ticket_uri, Some(now_ms))
+                .expect("ticket URI decodes and verifies");
+            prop_assert_eq!(&decoded, &hosted.ticket);
+            prop_assert!(hosted.ticket.verify(Some(now_ms)).is_ok());
+
+            // Graduation snapshot and controller lookups reflect the exact hosted state.
+            prop_assert_eq!(&hosted.graduation_snapshot.world_id, &world_id);
+            prop_assert_eq!(&hosted.graduation_snapshot.journal_schema, &journal_schema);
+            prop_assert_eq!(&hosted.graduation_snapshot.capabilities, &caps);
+            prop_assert_eq!(hosted.graduation_snapshot.shape, shape);
+            prop_assert_eq!(&hosted.instance.persistence, &persistence);
+            prop_assert_eq!(ctrl.hosted_game(&hosted.instance.instance_id), Some(&hosted));
+            prop_assert_eq!(ctrl.hosted_games().len(), 1);
+
+            // HostedLanGame JSON serialization round-trips losslessly.
+            let json = serde_json::to_string(&hosted).expect("serialize HostedLanGame");
+            let back: HostedLanGame = serde_json::from_str(&json).expect("deserialize HostedLanGame");
+            prop_assert_eq!(back, hosted);
+        }
+
+        #[test]
+        fn host_game_on_lan_rejects_empty_fields_or_plaintext_relays_atomically(
+            bad_kind in 0u8..3,
+            ws in "[ \t\n]{0,6}",
+            seed in 1u8..=250,
+        ) {
+            let key = SigningKey::from_bytes(&[seed; 32]);
+            let mut ctrl = LanGameHostController::new("node-atomic", InstancePoolConfig::default());
+            let (world_id, schema, relays) = match bad_kind {
+                0 => (ws, "id.journal/v1".to_owned(), vec!["https://relay.example.com".to_owned()]),
+                1 => ("world-ok".to_owned(), ws, vec!["https://relay.example.com".to_owned()]),
+                _ => (
+                    "world-ok".to_owned(),
+                    "id.journal/v1".to_owned(),
+                    vec!["http://insecure-relay.example.com".to_owned()],
+                ),
+            };
+            let req = make_request(
+                "chess",
+                world_id,
+                schema,
+                BTreeSet::new(),
+                relays,
+                HostingShape::FriendTicket,
+                InstancePersistenceClass::Ephemeral,
+                ConnectionPathKind::EncryptedRelay,
+                60_000,
+                seed,
+            );
+            let err = ctrl.host_game_on_lan(req, &key, 10_000);
+            prop_assert!(err.is_err());
+            prop_assert!(ctrl.hosted_games().is_empty());
+            prop_assert!(ctrl.pool().instances_for_app("chess").is_empty());
+            prop_assert!(ctrl.directory().is_empty());
+        }
+
+        #[test]
+        fn graduate_instance_shape_preserves_world_invariants_and_is_atomic_on_error(
+            world_id in "[a-z][a-z0-9_-]{2,16}",
+            journal_schema in "[a-z][a-z0-9./_-]{2,16}",
+            caps in prop::collection::btree_set("[a-z][a-z0-9._-]{1,10}", 0..4),
+            initial_shape in arb_hosting_shape(),
+            target_shape in arb_hosting_shape(),
+            persistence in arb_persistence(),
+            seed in 1u8..=250,
+        ) {
+            let key = SigningKey::from_bytes(&[seed; 32]);
+            let mut ctrl = LanGameHostController::new("node-grad", InstancePoolConfig::default());
+            let req = make_request(
+                "go",
+                world_id.clone(),
+                journal_schema.clone(),
+                caps.clone(),
+                vec!["https://relay-a.example.com".to_owned()],
+                initial_shape,
+                persistence.clone(),
+                ConnectionPathKind::LanDirect,
+                60_000,
+                seed,
+            );
+            let before = ctrl.host_game_on_lan(req, &key, 10_000).expect("initial host");
+            let id = before.instance.instance_id.clone();
+
+            // Invalid relay URL during graduation must fail closed and leave state untouched.
+            let bad = ctrl.graduate_instance_shape(
+                &id,
+                target_shape,
+                vec!["http://plaintext.example.com".to_owned()],
+                60_000,
+                &key,
+                11_000,
+            );
+            prop_assert!(matches!(bad, Err(LanHostError::InvalidRelayUrl(_))));
+            prop_assert_eq!(ctrl.hosted_game(&id), Some(&before));
+
+            // Valid graduation preserves world_id, journal_schema, capabilities, and persistence.
+            let after = ctrl
+                .graduate_instance_shape(
+                    &id,
+                    target_shape,
+                    vec!["https://relay-b.example.com".to_owned()],
+                    120_000,
+                    &key,
+                    12_000,
+                )
+                .expect("valid graduation");
+            prop_assert_eq!(&after.instance.world_id, &world_id);
+            prop_assert_eq!(&after.graduation_snapshot.world_id, &world_id);
+            prop_assert_eq!(&after.graduation_snapshot.journal_schema, &journal_schema);
+            prop_assert_eq!(&after.graduation_snapshot.capabilities, &caps);
+            prop_assert_eq!(&after.instance.persistence, &persistence);
+            prop_assert_eq!(after.instance.hosting_shape, target_shape);
+            prop_assert_eq!(after.graduation_snapshot.shape, target_shape);
+            prop_assert!(after.ticket.verify(Some(12_000)).is_ok());
+        }
+
+        #[test]
+        fn observe_instance_path_updates_hosted_and_rejects_unknown(
+            unknown_id in "[a-z][a-z0-9_-]{3,16}",
+            new_path in arb_path_kind(),
+            rtt_ms in prop::option::of(1u64..500),
+            seed in 1u8..=250,
+        ) {
+            let key = SigningKey::from_bytes(&[seed; 32]);
+            let mut ctrl = LanGameHostController::new("node-path", InstancePoolConfig::default());
+            prop_assert!(matches!(
+                ctrl.observe_instance_path(&unknown_id, new_path, rtt_ms, None, 1_000),
+                Err(LanHostError::HostedInstanceNotFound(_))
+            ));
+
+            let req = make_request(
+                "tetris",
+                "world-path".to_owned(),
+                "id.journal/v1".to_owned(),
+                BTreeSet::new(),
+                vec!["https://relay.example.com".to_owned()],
+                HostingShape::SoloLan,
+                InstancePersistenceClass::Ephemeral,
+                ConnectionPathKind::EncryptedRelay,
+                60_000,
+                seed,
+            );
+            let hosted = ctrl.host_game_on_lan(req, &key, 1_000).expect("host");
+            let snap = ctrl
+                .observe_instance_path(
+                    &hosted.instance.instance_id,
+                    new_path,
+                    rtt_ms,
+                    Some("192.168.1.99:4433".to_owned()),
+                    2_000,
+                )
+                .expect("observe path");
+            prop_assert_eq!(snap.current_path, Some(new_path));
+            prop_assert_eq!(
+                ctrl.hosted_game(&hosted.instance.instance_id)
+                    .expect("hosted exists")
+                    .telemetry
+                    .current_path,
+                Some(new_path)
+            );
+        }
+    }
+}
