@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -189,6 +190,18 @@ final class Catalog {
                     : local ? "Live uses your Launchpad ID. Offline saves stay in the offline player on this device."
                     : "Opens inside Launchpad. Requires a connection.";
         }
+
+        boolean hasOfflineOption() {
+            return offlineId != null;
+        }
+
+        boolean requiresStoreReview() {
+            return "View in store".equals(primaryLabel);
+        }
+
+        boolean isRoomLaunch() {
+            return "Join room".equals(primaryLabel);
+        }
     }
 
     private static final java.util.Set<String> GAMES = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -288,6 +301,35 @@ final class Catalog {
         int restorePosition(int visibleCount) {
             return visibleCount <= 0 ? -1 : Math.min(position, visibleCount - 1);
         }
+
+        boolean hasActiveQuery() {
+            return !query.trim().isEmpty();
+        }
+
+        boolean hasActiveFilter() {
+            return !"All".equals(filter);
+        }
+
+        boolean isDefault() {
+            return !hasActiveQuery() && !hasActiveFilter() && position == 0 && offset == 0;
+        }
+
+        @Override public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof ViewState)) return false;
+            ViewState that = (ViewState) other;
+            return position == that.position && offset == that.offset
+                    && query.equals(that.query) && filter.equals(that.filter);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(query, filter, position, offset);
+        }
+
+        @Override public String toString() {
+            return "ViewState{query=" + query + ", filter=" + filter
+                    + ", position=" + position + ", offset=" + offset + "}";
+        }
     }
 
     static final class Target {
@@ -299,20 +341,45 @@ final class Catalog {
             this.room = room;
         }
 
+        boolean hasRoom() {
+            return room != null && !room.isEmpty();
+        }
+
         String url() {
             return listingUrl(id) + (room == null ? "" : "&room=" + room);
+        }
+
+        @Override public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof Target)) return false;
+            Target that = (Target) other;
+            return Objects.equals(id, that.id) && Objects.equals(room, that.room);
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(id, room);
+        }
+
+        @Override public String toString() {
+            return "Target{id=" + id + ", room=" + room + "}";
         }
     }
 
     static URI publicLink(String text) {
         if (text == null || text.length() > 4096) return null;
-        URI uri = URI.create(text.trim());
+        URI uri;
+        try {
+            uri = URI.create(text.trim());
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
         if (!"https".equals(uri.getScheme()) || !ORIGIN.equals("https://" + uri.getRawAuthority())
                 || uri.getRawFragment() != null) return null;
         return uri;
     }
 
     static Map<String, String> parameters(URI uri) throws IOException {
+        if (uri == null) return null;
         Map<String, String> q = new HashMap<>();
         if (uri.getRawQuery() == null) return q;
         for (String item : uri.getRawQuery().split("&", -1)) {
