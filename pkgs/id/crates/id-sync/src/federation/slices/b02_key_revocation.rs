@@ -558,7 +558,10 @@ impl RevocationRegistry {
             .position(|r| r.record_id == record_id)
             .ok_or_else(|| RevocationError::UnknownRecord(record_id.to_string()))?;
         let (admitted_at, bytes) = {
-            let rec = &self.records[index];
+            let rec = self
+                .records
+                .get(index)
+                .ok_or_else(|| RevocationError::UnknownRecord(record_id.to_string()))?;
             if !matches!(
                 rec.status,
                 RecordStatus::Flagged { .. } | RecordStatus::Quarantined { .. }
@@ -591,7 +594,11 @@ impl RevocationRegistry {
                 RevalidationMethod::Reattestation
             }
         };
-        self.records[index].status = RecordStatus::Revalidated {
+        let target = self
+            .records
+            .get_mut(index)
+            .ok_or_else(|| RevocationError::UnknownRecord(record_id.to_string()))?;
+        target.status = RecordStatus::Revalidated {
             revalidated_at: now,
             method,
         };
