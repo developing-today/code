@@ -354,7 +354,7 @@ id doc content <DOCUMENT> [OUTPUT]
 | ------------ | ----------------- | ------------------- | ------------------------------------------------------------------ |
 | `<DOCUMENT>` | event ID          | required positional | The document's event ID, as `publish` printed it.                  |
 | `[OUTPUT]`   | file path, or `-` | `-` (stdout)        | Output path, or `-` for stdout.                                    |
-| `--json`     | switch            | off                 | Parent flag (effect on this subcommand's byte output: unverified). |
+| `--json`     | switch            | off                 | Parent flag; ignored by `doc content`, which always writes raw blob bytes via `cmd_gethash`. |
 
 Example — write a toy document back out to a file, and to stdout:
 
