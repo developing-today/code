@@ -182,9 +182,9 @@ expect {
             Ok(parts) =>
                 List.all(parts, |part| part.start_seconds < part.end_seconds
                     and part.end_seconds <= finish_at - resume_at)
-                    and List.all(List.filter(clock, |point| point >= resume_at), |point| {
+                    and List.all(List.keep_if(clock, |point| point >= resume_at), |point| {
                         offset = point - resume_at
-                        active = List.filter(parts, |part| part.start_seconds <= offset and offset < part.end_seconds)
+                        active = List.keep_if(parts, |part| part.start_seconds <= offset and offset < part.end_seconds)
                         match (Focus.position(replay_plan, point), active) {
                             (Ok(Focus.Phase.Working(work)), [{ block, end_seconds, kind: Focus.SegmentKind.Work, .. }]) =>
                                 block == work.block and end_seconds - offset == work.remaining
