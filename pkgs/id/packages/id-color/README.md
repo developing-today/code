@@ -27,3 +27,21 @@ background, such as default and hover surfaces. It accepts 1–16
 backgrounds and up to 64 candidates, refuses an empty background set,
 and returns `NoMatch` if no single candidate qualifies. It does not
 average contrast across surfaces or composite alpha.
+
+### Choose text colors for a component with several states
+
+If text must stay the same color over a default surface and its hover
+or selected surface, put all those opaque backgrounds in
+`first_meeting_all`. Pass foreground candidates in preference order
+and use the same explicit threshold for each state.
+
+For black and white backgrounds, the candidate list
+`[#000000, #ffffff, #767676]` selects `#767676` for AA normal text.
+Neither black nor white passes on its matching background. The same
+list returns `NoMatch` for AAA normal text.
+
+On `NoMatch`, either revise the surfaces or use independent
+`first_meeting` choices if the foreground is allowed to change per
+state. If the rendered surface is translucent, composite it first and
+supply the resulting opaque color. Passing this calculation is not a
+substitute for checking focus, legibility, and other interface states.
