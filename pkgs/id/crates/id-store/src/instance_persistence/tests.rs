@@ -8,8 +8,8 @@ use id_core::game_persistence::{
 use id_core::jini_lease::LeaseError;
 use id_core::signed_envelope::LogicalGraphId;
 
-use crate::blob_object_store::BlobObjectStore;
-use crate::graph_gc::{PartitionGcBarrier, PeerReplicaId};
+use crate::blob_object_store::{BlobObjectStore, BlobObjectStoreError};
+use crate::graph_gc::{BlobGcBarrierError, PartitionGcBarrier, PeerReplicaId, PinHoldReason};
 use crate::session_replay::replay_session;
 
 use super::*;
@@ -127,11 +127,64 @@ fn ephemeral_lifecycle_requires_expiry_grace_and_peer_ack_while_permanent_is_gc_
     assert_eq!(sweep_done.objects_collected, 1);
     assert_eq!(sweep_done.retained.len(), 2);
 
-    let perm_blobs = coord.tracked_blobs("inst-perm");
+    let perm_blobs = coord.tracked_blobs("inst-perm").to_vec();
     assert_eq!(perm_blobs.len(), 2);
     for b in perm_blobs {
         assert!(coord.blob_store().has_object(&b.envelope_id).unwrap());
         assert!(coord.blob_store().has_payload(&b.content_id).unwrap());
+
+        // Verify all three PinnedPermanent durability holds:
+        // 1. Barrier live reference (`add_live_reference`) + tombstone refusal.
+        let retained = sweep_done
+            .retained
+            .iter()
+            .find(|entry| entry.blob_id == b.blob_id)
+            .expect("permanent blob must appear in sweep retained entries");
+        assert!(
+            retained
+                .reasons
+                .contains(&PinHoldReason::LiveGraphReference)
+        );
+        assert!(retained.reasons.contains(&PinHoldReason::ExplicitPin));
+        assert_eq!(
+            coord.barrier_mut().tombstone_blob(b.blob_id, 20_000, 1),
+            Err(BlobGcBarrierError::BlobStillReferenced(b.blob_id))
+        );
+
+        // 2. Barrier explicit pin (`add_explicit_pin`), evaluated independently of storage pins.
+        let expected_explicit_pin = b
+            .explicit_pin_label
+            .as_deref()
+            .expect("permanent blob must record explicit_pin_label");
+        let barrier_pins = coord
+            .barrier()
+            .evaluate_pins_for_blob(b.blob_id, &[], 20_000);
+        assert!(barrier_pins.iter().any(|pin| {
+            pin.reason == PinHoldReason::ExplicitPin && pin.holder == expected_explicit_pin
+        }));
+
+        // 3. Storage-layer content pin (`blob_store.pin_content`) + fail-closed delete refusal.
+        let expected_storage_pin = b
+            .storage_pin_label
+            .as_deref()
+            .expect("permanent blob must record storage_pin_label");
+        let store_pins = coord
+            .blob_store()
+            .list_pins_for_content(&b.content_id)
+            .unwrap();
+        assert!(
+            store_pins
+                .iter()
+                .any(|reason| reason == expected_storage_pin)
+        );
+        assert!(matches!(
+            coord.blob_store().delete_unpinned_blob(&b.envelope_id),
+            Err(BlobObjectStoreError::BlobPinned {
+                envelope_id,
+                content_id,
+                ..
+            }) if envelope_id == b.envelope_id && content_id == b.content_id
+        ));
     }
 }
 
