@@ -65,6 +65,33 @@ VersionRange := {}.{
             }
     }
 
+    ComparedCandidate := { candidate : Str, before_matches : Bool, after_matches : Bool }.{}
+    CompareFailure := [InvalidBefore, InvalidAfter, InvalidCandidate, CandidateLimit].{}
+
+    ## Compare acceptance over the supplied candidates, not over the space
+    ## of all possible versions. Never return a partial comparison.
+    compare_bounded : Str, Str, List(Str), U64 -> Try(List(ComparedCandidate), CompareFailure)
+    compare_bounded = |before, after, candidates, maximum| match parse_alternatives(before) {
+        Err(_) => Err(CompareFailure.InvalidBefore)
+        Ok(before_rules) => match parse_alternatives(after) {
+            Err(_) => Err(CompareFailure.InvalidAfter)
+            Ok(after_rules) => if List.len(candidates) > maximum { Err(CompareFailure.CandidateLimit) }
+                else {
+                    List.fold_until(candidates, Ok([]), |acc, candidate| match acc {
+                        Err(reason) => Break(Err(reason))
+                        Ok(rows) => match Semver.parse(candidate) {
+                            Err(_) => Break(Err(CompareFailure.InvalidCandidate))
+                            Ok(version) => Continue(Ok(List.append(rows, {
+                                candidate,
+                                before_matches: List.any(before_rules, |rule| matches_rule(rule, version)),
+                                after_matches: List.any(after_rules, |rule| matches_rule(rule, version)),
+                            })))
+                        }
+                    })
+                }
+        }
+    }
+
     ## Return every qualifying input in original order, including build metadata.
     ## Branch overlap contributes once per input; malformed inputs reject the batch.
     matching_any : Str, List(Str) -> Try(List(Str), Failure)

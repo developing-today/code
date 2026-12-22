@@ -228,3 +228,24 @@ expect {
         _ => Bool.False
     })
 }
+
+expect match VersionRange.compare_bounded("1.x || 3.x", ">=1.4.0-beta.1 <1.4.0 || 2.x || 3.x",
+    ["1.1.0+a", "1.4.0-beta.2", "2.0.0", "3.2.1", "4.0.0", "1.1.0+a"], 6) {
+    Ok(comparison_rows) => List.map(comparison_rows, |row| (row.candidate, row.before_matches, row.after_matches)) == [
+        ("1.1.0+a", Bool.True, Bool.False), ("1.4.0-beta.2", Bool.False, Bool.True), ("2.0.0", Bool.False, Bool.True),
+        ("3.2.1", Bool.True, Bool.True), ("4.0.0", Bool.False, Bool.False), ("1.1.0+a", Bool.True, Bool.False),
+    ]
+    _ => Bool.False
+}
+
+expect match (
+    VersionRange.compare_bounded("nonsense", "2.x", ["bad"], 0),
+    VersionRange.compare_bounded("1.x", "nonsense", ["bad"], 0),
+    VersionRange.compare_bounded("1.x", "2.x", ["bad"], 0),
+    VersionRange.compare_bounded("1.x", "2.x", ["1.0.0", "bad"], 2),
+    VersionRange.compare_bounded("1.x", "2.x", [], 0),
+) {
+    (Err(VersionRange.CompareFailure.InvalidBefore), Err(VersionRange.CompareFailure.InvalidAfter),
+        Err(VersionRange.CompareFailure.CandidateLimit), Err(VersionRange.CompareFailure.InvalidCandidate), Ok([])) => Bool.True
+    _ => Bool.False
+}
