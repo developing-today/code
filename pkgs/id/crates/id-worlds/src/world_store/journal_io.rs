@@ -967,3 +967,127 @@ impl WorldJournal for FileJournal {
         })
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod journal_io_proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn arb_revoked_entry() -> impl Strategy<Value = JournalEntry> {
+        (any::<u64>(), proptest::option::of(any::<u64>())).prop_map(|(participant_id, by)| {
+            JournalEntry::Revoked {
+                participant_id,
+                by,
+                revoked_at: None,
+            }
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn encoded_journal_len_matches_exact_jsonl_bytes_and_is_additive(
+            left in proptest::collection::vec(arb_revoked_entry(), 0..16),
+            right in proptest::collection::vec(arb_revoked_entry(), 0..16),
+        ) {
+            let mut combined = left.clone();
+            combined.extend(right.iter().cloned());
+
+            let left_len = FileJournal::encoded_journal_len(&left).unwrap();
+            let right_len = FileJournal::encoded_journal_len(&right).unwrap();
+            let combined_len = FileJournal::encoded_journal_len(&combined).unwrap();
+            prop_assert_eq!(combined_len, left_len + right_len);
+
+            let mut rendered = Vec::new();
+            for entry in &combined {
+                rendered.extend_from_slice(&serde_json::to_vec(entry).unwrap());
+                rendered.push(b'\n');
+            }
+            prop_assert_eq!(combined_len, rendered.len() as u64);
+        }
+
+        #[test]
+        fn append_and_append_batch_refuse_over_cap_without_mutating_file(
+            entries in proptest::collection::vec(arb_revoked_entry(), 1..8),
+            slack in 0u64..128,
+        ) {
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join("world.journal");
+
+            // Open once to learn exact header length.
+            let (journal, initial) = FileJournal::open(&path, "prop-world").unwrap();
+            prop_assert_eq!(initial.len(), 1);
+            let header_len = std::fs::metadata(&path).unwrap().len();
+            drop(journal);
+
+            let cap = header_len.saturating_add(slack);
+            let (mut capped, _) =
+                FileJournal::open_with_max_bytes(&path, "prop-world", cap).unwrap();
+
+            let batch_len = FileJournal::encoded_journal_len(&entries).unwrap();
+            let before_bytes = std::fs::read(&path).unwrap();
+            let batch_res = capped.append_batch(&entries);
+            let after_bytes = std::fs::read(&path).unwrap();
+
+            if header_len.saturating_add(batch_len) > cap {
+                prop_assert!(batch_res.is_err());
+                prop_assert_eq!(after_bytes, before_bytes);
+            } else {
+                prop_assert!(batch_res.is_ok());
+                prop_assert_eq!(after_bytes.len() as u64, header_len + batch_len);
+            }
+        }
+
+        #[test]
+        fn torn_tail_is_repaired_while_newline_terminated_corruption_is_rejected(
+            entries in proptest::collection::vec(arb_revoked_entry(), 0..6),
+            garbage in "[a-zA-Z0-9 _:\\{\\[,]{1,40}",
+            terminate_with_newline in any::<bool>(),
+        ) {
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join("world.journal");
+            {
+                let (mut journal, _) = FileJournal::open(&path, "torn-world").unwrap();
+                journal.append_batch(&entries).unwrap();
+            }
+            let valid_len = std::fs::metadata(&path).unwrap().len();
+
+            // Append invalid JSON payload (non-empty and never valid JournalEntry).
+            let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+            let mut tail = format!("{{"corrupt":{garbage}");
+            if terminate_with_newline {
+                tail.push('\n');
+            }
+            f.write_all(tail.as_bytes()).unwrap();
+            f.sync_data().unwrap();
+            drop(f);
+
+            let reopened = FileJournal::open(&path, "torn-world");
+            if terminate_with_newline {
+                prop_assert!(reopened.is_err());
+            } else {
+                let (_journal, recovered) = reopened.unwrap();
+                prop_assert_eq!(recovered.len(), entries.len() + 1);
+                prop_assert_eq!(std::fs::metadata(&path).unwrap().len(), valid_len);
+            }
+        }
+
+        #[test]
+        fn async_ack_mode_tracks_exact_unsynced_appends_and_resets_on_sync(
+            entries in proptest::collection::vec(arb_revoked_entry(), 1..10),
+        ) {
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join("world.journal");
+            let (mut journal, _) =
+                FileJournal::open_with_ack_mode(&path, "ack-world", JournalAckMode::Async).unwrap();
+            prop_assert_eq!(journal.ack_mode(), JournalAckMode::Async);
+            prop_assert_eq!(journal.unsynced_appends(), 0);
+
+            journal.append_batch(&entries).unwrap();
+            prop_assert_eq!(journal.unsynced_appends(), entries.len() as u64);
+
+            journal.sync().unwrap();
+            prop_assert_eq!(journal.unsynced_appends(), 0);
+        }
+    }
+}
