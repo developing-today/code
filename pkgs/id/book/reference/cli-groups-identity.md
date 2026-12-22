@@ -1,8 +1,8 @@
 # Groups, documents, claims and keys
 
-Source: `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/crates/id-cli/src/cli/groups.rs`, `pkgs/id/crates/id-cli/src/cli/doc.rs`, `pkgs/id/crates/id-cli/src/cli/claim.rs`, `pkgs/id/crates/id-cli/src/cli/talk.rs`, `pkgs/id/crates/id-cli/src/cli/writer_sets.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/mod.rs — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/crates/id-cli/src/cli/groups.rs`, `pkgs/id/crates/id-cli/src/cli/doc.rs`, `pkgs/id/crates/id-cli/src/cli/claim.rs`, `pkgs/id/crates/id-cli/src/cli/talk.rs`, `pkgs/id/crates/id-cli/src/cli/writer_sets.rs`, `pkgs/id/crates/id-cli/src/cli/hosted.rs`, `pkgs/id/crates/id-cli/src/cli/login.rs`, `pkgs/id/crates/id-cli/src/cli/setup.rs`, `pkgs/id/crates/id-cli/src/cli/petname.rs`, `pkgs/id/crates/id-cli/src/cli/moderation.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/mod.rs — provenance only; this chapter is complete without following it.
 
-This chapter covers the event-backed identity surface of `id`: `group` with `delegate` and `revoke`; `doc`; `claim`; `talk`; `writer-sets`; and the identity commands `id`, `key`, `keyset`, `setup` and `peers`. The concepts behind them are in [Identity, the directory and groups](../concepts/identity-directory.md) and [Events and the signed audit chain](../concepts/events.md). The event-backed claims here are a separate store from the file tags of [The tag family](cli-tags.md).
+This chapter covers the event-backed identity surface of `id`: `group` with `delegate` and `revoke`; `doc`; `claim`; `talk`; `writer-sets`; `hosted`; and the identity and moderation commands `id`, `key`, `keyset`, `login`, `setup`, `peers`, `petname` and `moderation`. The concepts behind them are in [Identity, the directory and groups](../concepts/identity-directory.md) and [Events and the signed audit chain](../concepts/events.md). The event-backed claims here are a separate store from the file tags of [The tag family](cli-tags.md).
 
 Two global flags place the stores (see [The id command line](cli.md) and [Configuration and environment](configuration.md)):
 
@@ -201,7 +201,7 @@ Failures: this command has no success path. A malformed ticket fails earlier, wi
 Grants a delegate a scope in a group, with the group's delegation mode. It prints the grant's event ID; that ID is the `<GRANT>` argument of `revoke`.
 
 ```
-id delegate <GROUP> <GRANTEE> [--scope <ROLE>] [--redelegate] [--mode <MODE>] [--json]
+id delegate <GROUP> <GRANTEE> [--scope <ROLE>] [--redelegate] [--expires-at <EXPIRES_AT>] [--mode <MODE>] [--json]
 ```
 
 | Flag           | Argument                           | Default             | Meaning                                                                                                                                             |
@@ -210,6 +210,7 @@ id delegate <GROUP> <GRANTEE> [--scope <ROLE>] [--redelegate] [--mode <MODE>] [-
 | `<GRANTEE>`    | account (64 hex)                   | required positional | The account that is granted the scope.                                                                                                              |
 | `--scope`      | `pull\|read\|write\|manage\|admin` | `read`              | The scope to grant.                                                                                                                                 |
 | `--redelegate` | switch                             | off                 | Let the grantee pass the scope on to others. Only a redelegatable grant extends a chain.                                                            |
+| `--expires-at` | integer (Unix seconds)             | — (none)            | Optional signed expiry bound (Unix seconds): the grant carries no authority at or past this time (design §7.4, D1).                                 |
 | `--mode`       | `keep_prior\|cascade\|transfer`    | — (none)            | The group's delegation mode, set first if it differs. The spellings use underscores. `cascade` is the delegation default in the group policy layer. |
 | `--json`       | switch                             | off                 | Print JSON instead of a line.                                                                                                                       |
 
