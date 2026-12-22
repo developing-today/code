@@ -147,3 +147,24 @@ expect match (
     (Err(Stock.ConsumeFailure.InsufficientStock), Ok([0]), Err(Stock.ConsumeFailure.NoRequirement)) => Bool.True
     _ => Bool.False
 }
+
+expect match (
+    Stock.fit_reserving([{ per_batch: 3, available: 7, reserved: 2 }, { per_batch: 2, available: 5, reserved: 1 },
+        { per_batch: 0, available: 9, reserved: 8 }]),
+    Stock.fit_reserving([{ per_batch: 1, available: 3, reserved: 3 }]),
+    Stock.fit_reserving([{ per_batch: 1, available: 18446744073709551615, reserved: 1 }]),
+) {
+    (Ok(one), Ok(none), Ok(large)) =>
+        one.batches == 1 and one.remaining == [4, 3, 9]
+        and none.batches == 0 and none.remaining == [3]
+        and large.batches == 18446744073709551614 and large.remaining == [1]
+    _ => Bool.False
+}
+
+expect match (
+    Stock.fit_reserving([{ per_batch: 1, available: 3, reserved: 0 }, { per_batch: 0, available: 1, reserved: 2 }]),
+    Stock.fit_reserving([{ per_batch: 0, available: 3, reserved: 3 }]),
+) {
+    (Err(Stock.ReserveFailure.ReserveExceedsStock), Err(Stock.ReserveFailure.NoRequirement)) => Bool.True
+    _ => Bool.False
+}

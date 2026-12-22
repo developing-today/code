@@ -58,4 +58,26 @@ Stock := {}.{
             Ok(List.map(ingredients, |part| part.available - part.per_batch * batches))
         }
     }
+
+    ReservedIngredient := { per_batch : U64, available : U64, reserved : U64 }.{}
+    ReserveFailure := [TooManyParts, NoRequirement, ReserveExceedsStock].{}
+
+    ## Plan only from stock above each reserve; remaining includes the reserve.
+    fit_reserving : List(ReservedIngredient) -> Try(Plan, ReserveFailure)
+    fit_reserving = |ingredients| {
+        if List.len(ingredients) > 64 { Err(ReserveFailure.TooManyParts) }
+        else if List.any(ingredients, |part| part.reserved > part.available) { Err(ReserveFailure.ReserveExceedsStock) }
+        else {
+            spendable = List.map(ingredients, |part| { per_batch: part.per_batch, available: part.available - part.reserved })
+            match fit(spendable) {
+                Err(Failure.TooManyParts) => Err(ReserveFailure.TooManyParts)
+                Err(Failure.NoRequirement) => Err(ReserveFailure.NoRequirement)
+                Ok(plan) => {
+                    # A fit against spendable stock always leaves at least the reserve.
+                    remaining = List.map(ingredients, |part| part.available - part.per_batch * plan.batches)
+                    Ok({ batches: plan.batches, remaining })
+                }
+            }
+        }
+    }
 }

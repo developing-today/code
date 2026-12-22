@@ -39,3 +39,8 @@ that many batches. It preserves stock order and optional entries.
 If any ingredient cannot cover the request, the whole plan returns
 `InsufficientStock`; nothing is partially consumed. A valid recipe at
 zero batches returns all original amounts unchanged.
+
+`Stock.fit_reserving(ingredients)` plans whole batches while protecting a
+`reserved` amount for each ingredient. It returns all remaining stock,
+including reserves, in the original order. A reserve larger than available
+stock is invalid, including for an optional ingredient.
