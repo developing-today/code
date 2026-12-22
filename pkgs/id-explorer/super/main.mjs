@@ -16,7 +16,7 @@ import {cabinetURL,cabinetView} from './cabinet.mjs'
 import {clickWalk,destinations} from './walk.mjs'
 import {touchControls} from './touch.mjs'
 import {art,seatedActor} from './art.mjs'
-import {warehouse,WAREHOUSE_HALF_W} from './tube.mjs'
+import {warehouse,WAREHOUSE_HALF_W,WAREHOUSE_W,WAREHOUSE_H,directory as warehouseDirectory,layoutForStation,address as warehouseAddress} from './tube.mjs'
 import {atmosphere,alcoholStage,CHAT_CHANNELS,parseChatChannel,canHearMessage} from './atmosphere.mjs'
 import {backroom,createPoolAnimator,shoot} from './backroom.mjs'
 import {connect} from './sync.mjs'
@@ -559,6 +559,12 @@ export function createChatTimestamps(clock = () => performance.now()) {
         submitToPaintMs: rec.submitTs != null && rec.paintTs != null ? Number((rec.paintTs - rec.submitTs).toFixed(2)) : null,
       }
     },
+    discard: key => {
+      const k = String(key)
+      entries.delete(k)
+      const idx = order.indexOf(k)
+      if (idx >= 0) order.splice(idx, 1)
+    },
     flush: () => { entries.clear(); order.length = 0 },
   }
 }
@@ -787,6 +793,93 @@ function collectWarehouseProps(tubeObj,camX,camY,viewW,viewH) {
   return {floor,props}
 }
 
+const GOTO_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
+const GOTO_RESERVED_IDS = new Set(['__proto__','constructor','prototype','super'])
+const SECRET_ROOM_RE = /^(?:backroom|den|office|secret|locked|private|service|void)$/i
+
+export function parseGotoTarget(search) {
+  if (typeof search !== 'string' && !(search instanceof URLSearchParams)) return null
+  const params = search instanceof URLSearchParams ? search : new URLSearchParams(search)
+  const raw = params.get('goto')
+  if (typeof raw !== 'string') return null
+  const id = raw.trim().toLowerCase()
+  if (!id || !GOTO_ID_PATTERN.test(id) || GOTO_RESERVED_IDS.has(id)) return null
+  return id
+}
+
+function isPublicArcadeCabinet(o) {
+  if (!o || o.kind !== 'cabinet' || !o.game || typeof o.game.id !== 'string') return false
+  if (o.secret || o.hidden || o.locked || o.restricted) return false
+  if (o.game.secret || o.game.hidden || o.game.locked || o.game.restricted) return false
+  if (typeof o.room === 'string' && SECRET_ROOM_RE.test(o.room.trim())) return false
+  if (Number.isFinite(o.x) && Number.isFinite(o.y)) {
+    // Exclude Backroom, Den, and Locked Office footprints.
+    if (o.x >= -72 && o.x < 840 && o.y >= 220 && o.y < 1840) return false
+    if (o.x >= 1900 && o.x <= 3072 && o.y >= 220 && o.y < 1300) return false
+  }
+  return true
+}
+
+export function locateCabinetByGameId(gameId, hotelObjects = [], warehouseCatalog = []) {
+  const id = typeof gameId === 'string' ? gameId.trim().toLowerCase() : ''
+  if (!id || !GOTO_ID_PATTERN.test(id) || GOTO_RESERVED_IDS.has(id)) return null
+  if (Array.isArray(hotelObjects)) {
+    for (const o of hotelObjects) {
+      if (!isPublicArcadeCabinet(o)) continue
+      if (o.game.id.trim().toLowerCase() !== id) continue
+      const title = String(o.game.title || o.label || o.game.id)
+      return {
+        zone: 'arcade',
+        x: Number.isFinite(o.x) ? o.x : 0,
+        y: Number.isFinite(o.y) ? o.y : 0,
+        title,
+        gameId: o.game.id,
+        slot: Number.isInteger(o.slot) ? o.slot : null,
+        object: o,
+        hint: `Cabinet: ${title} · Arcade`,
+      }
+    }
+  }
+  if (Array.isArray(warehouseCatalog)) {
+    for (let i = 0; i < warehouseCatalog.length; i++) {
+      const entry = warehouseCatalog[i]
+      if (!entry || typeof entry !== 'object') continue
+      if (entry.secret || entry.hidden || entry.locked || entry.restricted) continue
+      if (entry.kind && entry.kind !== 'cabinet') continue
+      if (typeof entry.room === 'string' && SECRET_ROOM_RE.test(entry.room.trim())) continue
+      const gameObj = entry.game && typeof entry.game === 'object' ? entry.game : entry
+      if (gameObj.secret || gameObj.hidden || gameObj.locked || gameObj.restricted) continue
+      const rawId = typeof gameObj.id === 'string' ? gameObj.id.trim() : ''
+      if (!rawId || rawId.toLowerCase() !== id) continue
+      const hasStation = Number.isFinite(entry.station?.x) && Number.isFinite(entry.station?.y)
+      const station = hasStation ? { x: entry.station.x, y: entry.station.y } : warehouseDirectory(i)
+      if (!warehouseAddress(String(station.x), String(station.y))) continue
+      const slot = Number.isInteger(entry.slot) ? entry.slot : (i % 24)
+      let x = Number.isFinite(entry.x) ? entry.x : NaN
+      let y = Number.isFinite(entry.y) ? entry.y : NaN
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        const layout = layoutForStation(station)
+        const [dx, dy] = layout[slot] || [0, 0]
+        x = station.x * WAREHOUSE_W + dx
+        y = -station.y * WAREHOUSE_H + dy
+      }
+      const title = String(gameObj.title || entry.label || rawId)
+      return {
+        zone: 'warehouse',
+        x,
+        y,
+        station,
+        title,
+        gameId: rawId,
+        slot,
+        object: hasStation && entry.kind === 'cabinet' ? entry : null,
+        hint: `Warehouse ${station.x}.${station.y}`,
+      }
+    }
+  }
+  return null
+}
+
 const HAS_DOM = typeof document !== 'undefined' && typeof window !== 'undefined' && Boolean(document.getElementById?.('world'))
 if (HAS_DOM) {
   const destination=takeRoom(window)
@@ -982,21 +1075,24 @@ if (HAS_DOM) {
   }
   function launch(game,watch=false){
     if(!game)return
+    if(activeGoto&&game.id&&String(game.id).toLowerCase()===activeGoto.gameId.toLowerCase())clearGoto()
+    api.currentGame=game
     log('launch',{game:game.id,phase:watch?'watch':'play'})
     if(game.id==='lanterns'||game.id==='rally'){
       if(game.id==='lanterns')lanterns(api,game.mirror)
       else rally(api,watch,game.seed)
       cabinetView(api,dialog,null,preferences)
+      api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
       return
     }
     const root=panel(game.title+(api.online()?'':' *'))
     const url=game.launch&&cabinetURL(game,location.origin)
-    if(!url){add(root,'p','This machine is unavailable.');return}
+    if(!url){api.currentGame=null;add(root,'p','This machine is unavailable.');return}
     player.game=game.id;api.pose()
     const frame=add(root,'iframe','')
     frame.title=game.title;frame.allow='fullscreen; gamepad';frame.src=url.href
     if(game.id!=='irc')cabinetView(api,dialog,frame,preferences)
-    api.onClose(()=>{log('end',{game:game.id});player.game='';player.view='';api.pose()})
+    api.onClose(()=>{if(api.currentGame===game)api.currentGame=null;log('end',{game:game.id});player.game='';player.view='';api.pose()})
   }
   function readRoom(){openRoomText(api,()=>({nearby,active,seated:!!travel.seat(),riding:tube.riding()}))}
   function menu(){
@@ -1170,6 +1266,7 @@ if (HAS_DOM) {
       chatTiming.markSubmit(submitKey,submitTs)
       if(api.chat(wireText)){log('chat',{action:'send'});dismiss()}
       else{
+        chatTiming.discard(submitKey)
         sendError.hidden=false
         sendError.textContent=api.online()?'Could not send. Try again.':'Offline · message not sent'
         const idx=pendingSubmitQueue.findIndex(item=>item.key===submitKey)
@@ -1253,7 +1350,57 @@ if (HAS_DOM) {
     }
   }
 
-  let refreshArcade
+  let refreshArcade, activeGoto=null, gotoBanner=null, gotoArrow=null
+  function clearGoto(){
+    activeGoto=null
+    gotoBanner?.remove()
+    gotoBanner=null
+    gotoArrow=null
+    wake()
+  }
+  function updateGotoBanner(){
+    if(!activeGoto||!gotoBanner||!gotoArrow)return
+    const dx=activeGoto.x-player.x, dy=activeGoto.y-player.y
+    const dist=Math.hypot(dx,dy)
+    if(dist<12){gotoArrow.textContent='●';return}
+    const deg=((Math.atan2(dy,dx)*180/Math.PI)+360)%360
+    const arrows=['→','↘','↓','↙','←','↖','↑','↗']
+    gotoArrow.textContent=arrows[Math.round(deg/45)%8]
+  }
+  function setGoto(target){
+    clearGoto()
+    if(!target)return
+    activeGoto=target
+    if(typeof document.createElement==='function'&&document.body?.append){
+      const banner=document.createElement('div')
+      banner.id='goto-banner'
+      banner.className='goto-banner'
+      banner.setAttribute('role','status')
+      banner.setAttribute('aria-label',target.hint)
+      const arrow=document.createElement('span')
+      arrow.className='goto-banner-arrow'
+      arrow.setAttribute('aria-hidden','true')
+      arrow.textContent='↑'
+      const label=document.createElement('span')
+      label.className='goto-banner-text'
+      label.textContent=target.hint
+      const dismiss=document.createElement('button')
+      dismiss.type='button'
+      dismiss.className='goto-banner-close'
+      dismiss.textContent='×'
+      dismiss.setAttribute('aria-label','Dismiss waypoint')
+      dismiss.onclick=clearGoto
+      banner.append(arrow,label,dismiss)
+      document.body.append(banner)
+      gotoBanner=banner
+      gotoArrow=arrow
+      updateGotoBanner()
+    }
+    if(target.zone==='arcade'&&target.object&&!api.read('arcade',false)&&!travel.seat()&&!tube.riding()){
+      walker?.go?.(target.object)
+    }
+    wake()
+  }
   let cam={...spawn},zoom=1,nearby=[],previous=0,lastPose=0,lastSample='',lastRoom='',directions,hotel,sprites
   const placed=[],wraps=new Map()
   let labelView,marks,chrome
@@ -1275,6 +1422,7 @@ if (HAS_DOM) {
       Math.round((atmo?.roomLightLevel?.('arcade')??1)*100),
       Math.round((atmo?.roomLightLevel?.('den')??1)*100),
       $('hint')?.textContent??'',
+      activeGoto?.hint??'',
       $('motion-note')?.hidden?'':($('motion-note')?.textContent??''),
       $('room')?.textContent??'',
       $('status')?.textContent??'',
@@ -1374,6 +1522,16 @@ if (HAS_DOM) {
     // Skylights, weather, and indoor light stay strictly behind y>=220 in atmo.effects().
     atmo.draw(...scene)
     walker.draw(ctx)
+    if(activeGoto&&visible(activeGoto)){
+      const gw=(activeGoto.object?.w||54)+16,gh=(activeGoto.object?.h||48)+16
+      const pulse=reduced?1:0.65+0.35*Math.sin(time*0.006)
+      ctx.save()
+      ctx.strokeStyle='#7bf6d1'
+      ctx.globalAlpha=pulse
+      ctx.lineWidth=3
+      ctx.strokeRect(activeGoto.x-gw/2,activeGoto.y-gh/2,gw,gh)
+      ctx.restore()
+    }
     if(active&&!tube.riding()&&!travel.seat()&&!atmo.canKick()&&visible(active)){
       const aw=(active.w||28)+10,ah=(active.h||28)+10
       ctx.save()
@@ -1479,6 +1637,24 @@ if (HAS_DOM) {
       ctx.fillText(entry.name.slice(0,12),edge.x+labelOffset,edge.y+labelY)
       ctx.restore()
     }
+    if(activeGoto){
+      const edge=computeOffscreenIndicator(activeGoto,x,y,w,h,28)
+      if(edge){
+        ctx.save()
+        ctx.translate(edge.x,edge.y)
+        ctx.fillStyle='#7bf6d1'
+        ctx.strokeStyle='#171126'
+        ctx.lineWidth=2
+        ctx.beginPath()
+        ctx.arc(0,0,10,0,Math.PI*2)
+        ctx.fill();ctx.stroke()
+        ctx.rotate(edge.angle)
+        ctx.fillStyle='#171126'
+        ctx.beginPath()
+        ctx.moveTo(5.5,0);ctx.lineTo(-3,-3.5);ctx.lineTo(-3,3.5);ctx.closePath();ctx.fill()
+        ctx.restore()
+      }
+    }
     for(const p of visibleActors){
       const trophy=p.emote==='trophy'
       const hasSticker=stickers.includes(p.emote)
@@ -1548,6 +1724,12 @@ if (HAS_DOM) {
       p.emote='';emoteUntil=0
     }
     active=near(p,nearby)
+    if(activeGoto){
+      const arrived=active?.kind==='cabinet'&&active.game?.id&&String(active.game.id).toLowerCase()===activeGoto.gameId.toLowerCase()
+      const closeEnough=Math.hypot(p.x-activeGoto.x,p.y-activeGoto.y)<64
+      if(arrived||closeEnough)clearGoto()
+      else updateGotoBanner()
+    }
     const kick=atmo.canKick()
     touch.context(active,!!travel.seat(),tube.riding(),kick)
     if(now-lastPose>=150||now<lastPose){
@@ -1662,6 +1844,11 @@ if (HAS_DOM) {
     cam={x:player.x,y:player.y}
     refreshArcade=arcadeRefresh(api,available.filter(o=>o.featured===true).map(o=>o.id))
     refreshArcade()
+    const gotoId=parseGotoTarget(location.search)
+    if(gotoId){
+      const target=locateCabinetByGameId(gotoId,hotel.objects,api.catalog)
+      if(target)setGoto(target)
+    }
     directions=startInput()
     scheduler=createFrameScheduler({prefersReducedMotion:isReduced()})
     log('start',{game:'super'});log('settings',{sound:!atmo.muted(),...preferences})

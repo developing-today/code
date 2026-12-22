@@ -1273,3 +1273,134 @@ dialog::backdrop {
 #directory-random {
   border-color: var(--id-accent, #6ad7b5);
 }
+.mood-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -10px 0 18px;
+}
+.mood-chip {
+  min-height: 36px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  background: var(--id-panel, #101a29);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.mood-chip[aria-pressed="true"] {
+  background: var(--id-raised, #173431);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.daily-challenge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--id-border, #387c6a);
+  border-radius: 14px;
+  background: linear-gradient(120deg, var(--id-panel, #111f2e), var(--id-raised, #173431));
+}
+.daily-challenge-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.daily-challenge-meta small {
+  color: var(--id-warm, #ffce88);
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.72rem;
+}
+.daily-challenge-meta strong {
+  font-size: 1.05rem;
+}
+.daily-challenge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.because-shelf {
+  margin: 0 0 18px;
+  display: grid;
+  gap: 8px;
+}
+.because-title {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.because-row {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+.because-card {
+  flex: 0 0 210px;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 8px 10px;
+  background: var(--id-panel, #101a29);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.because-card .art {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  font-size: 1.25rem;
+}
+.because-card strong,
+.because-card small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.action-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--id-raised, #1b2739);
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 0.875rem;
+  font-weight: 620;
+  white-space: nowrap;
+}
+.action-link:hover,
+.action-link:focus-visible {
+  border-color: var(--accent);
+}
+.action-link.replay-link {
+  color: var(--id-warm, #ffce88);
+  border-color: rgba(255, 206, 136, 0.45);
+}
+@media (max-width: 740px) {
+  .daily-challenge {
+    padding: 10px 12px;
+  }
+  .daily-challenge-actions {
+    width: 100%;
+  }
+  .mood-chips {
+    margin-top: -6px;
+  }
+}
+

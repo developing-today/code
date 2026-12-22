@@ -715,6 +715,7 @@ function normalizePoolInternal(value, { splitCamel = false } = {}) {
 
 // Strict game/app-ID exclusion: matches canonical Backroom Pool aliases only so
 // non-billiards games like "pool-chemistry", "carpool", "whirlpool", or "threadpool" pass.
+// Fails closed on lone surrogates and residual "%" to stay in parity with src/pool-id.mjs.
 export function isPoolAppId(value) {
   if (typeof value !== "string") return false;
   if (typeof value.isWellFormed === "function" && !value.isWellFormed()) return true;
@@ -726,7 +727,8 @@ export function isPoolAppId(value) {
 // Free-form achievement/proof/run/title reference exclusion: checks canonical aliases
 // plus camelCase/separator-delimited "pool" tokens (preserving existing vectors like
 // "pool_champ", "my.pool.game", "backroomPool-run", and "Backroom Pool King" while
-// allowing benign substrings like "carpool", "whirlpool", "threadpool", "spool", "poolside").
+// allowing benign substrings like "carpool", "whirlpool", "threadpool", "spool", "poolside",
+// and titles containing literal "%" such as "100% Clear").
 export function isPoolReference(value) {
   if (typeof value !== "string") return false;
   if (typeof value.isWellFormed === "function" && !value.isWellFormed()) return true;
