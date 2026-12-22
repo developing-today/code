@@ -442,7 +442,7 @@ Pdf := {}.{
                 st
             }
             raw_cell = List.get(cells, idx) ?? ""
-            clipped = truncate_ascii(raw_cell, max_chars)
+            clipped = truncate_text(raw_cell, max_chars)
             text_y = bot_y + 6.I64
             st2 = add_op(st1, text_op(font, font_size, cell_x + 4.I64, text_y, clipped))
             draw_table_cells(st2, cells, idx + 1, col_count, col_w, top_y, bot_y, font, font_size, max_chars)
@@ -595,7 +595,7 @@ Pdf := {}.{
     wrap_text : Str, U64 -> List(Str)
     wrap_text = |text, max_chars| {
         limit = if max_chars == 0 { 1 } else { max_chars }
-        bytes = normalize_ascii_bytes(Str.to_utf8(text))
+        bytes = normalize_text_bytes(Str.to_utf8(text))
         words = split_words(bytes, 0, List.len(bytes), [])
         if List.is_empty(words) {
             [""]
@@ -604,8 +604,8 @@ Pdf := {}.{
         }
     }
 
-    normalize_ascii_bytes : List(U8) -> List(U8)
-    normalize_ascii_bytes = |bytes| norm_loop(bytes, 0, List.len(bytes), [])
+    normalize_text_bytes : List(U8) -> List(U8)
+    normalize_text_bytes = |bytes| norm_loop(bytes, 0, List.len(bytes), [])
 
     norm_loop : List(U8), U64, U64, List(U8) -> List(U8)
     norm_loop = |bytes, idx, len, acc| {
@@ -619,6 +619,8 @@ Pdf := {}.{
                 norm_loop(bytes, idx + 1, len, List.append(acc, b))
             } else if b < 32 or b == 127 {
                 norm_loop(bytes, idx + 1, len, acc)
+            } else if b == 195 and byte_at(bytes, idx + 1) >= 128 and byte_at(bytes, idx + 1) <= 191 {
+                norm_loop(bytes, idx + 2, len, List.append(List.append(acc, b), byte_at(bytes, idx + 1)))
             } else if b >= 192 and b <= 223 {
                 norm_loop(bytes, idx + 2, len, List.append(acc, 63.U8))
             } else if b >= 224 and b <= 239 {
@@ -663,11 +665,11 @@ Pdf := {}.{
             }
         } else {
             w = List.get(words, idx) ?? []
-            wlen = List.len(w)
-            clen = List.len(cur)
+            wlen = normalized_glyph_count(w)
+            clen = normalized_glyph_count(cur)
             if wlen > limit {
                 flushed = if clen > 0 { List.append(acc, bytes_to_str(cur)) } else { acc }
-                parts = chunk_bytes(w, 0, wlen, limit, [])
+                parts = chunk_bytes(w, 0, List.len(w), limit, [])
                 pcount = List.len(parts)
                 last_part = List.get(parts, pcount - 1) ?? []
                 init_parts = List.map(List.sublist(parts, { start: 0, len: pcount - 1 }), bytes_to_str)
@@ -688,19 +690,29 @@ Pdf := {}.{
         if start >= len {
             acc
         } else {
-            rem = len - start
-            take = if rem < limit { rem } else { limit }
-            chunk_bytes(bytes, start + take, len, limit, List.append(acc, List.sublist(bytes, { start: start, len: take })))
+            end = normalized_prefix_end(bytes, start, len, limit)
+            chunk_bytes(bytes, end, len, limit, List.append(acc, List.sublist(bytes, { start: start, len: end - start })))
         }
     }
 
-    truncate_ascii : Str, U64 -> Str
-    truncate_ascii = |text, max_chars| {
-        bytes = normalize_ascii_bytes(Str.to_utf8(text))
-        if List.len(bytes) <= max_chars {
-            bytes_to_str(bytes)
-        } else {
-            bytes_to_str(List.sublist(bytes, { start: 0, len: max_chars }))
+    truncate_text : Str, U64 -> Str
+    truncate_text = |text, max_chars| {
+        bytes = normalize_text_bytes(Str.to_utf8(text))
+        end = normalized_prefix_end(bytes, 0, List.len(bytes), max_chars)
+        bytes_to_str(List.take_first(bytes, end))
+    }
+
+    ## Normalization retains only ASCII and valid U+00C0–U+00FF pairs.
+    normalized_glyph_count : List(U8) -> U64
+    normalized_glyph_count = |bytes| List.fold(bytes, 0.U64, |count, byte|
+        if byte < 128 or byte == 195 { count + 1 } else { count })
+
+    normalized_prefix_end : List(U8), U64, U64, U64 -> U64
+    normalized_prefix_end = |bytes, start, len, glyphs| {
+        if start >= len or glyphs == 0 { start }
+        else {
+            size = if byte_at(bytes, start) == 195 { 2 } else { 1 }
+            normalized_prefix_end(bytes, start + size, len, glyphs - 1)
         }
     }
 
@@ -833,3 +845,6 @@ expect {
     s = Pdf.render_str(empty)
     List.len(raw) == Str.count_utf8_bytes(s) and Str.contains(s, "/Count 1 >>")
 }
+
+expect Pdf.wrap_text("ééé", 2) == ["éé", "é"]
+expect Pdf.truncate_text("éÿ", 1) == "é"
