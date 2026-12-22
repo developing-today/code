@@ -43,6 +43,22 @@ Stock := {}.{
         }
     }
 
+    ExplainedPlan := { plan : Plan, limiting_indices : List(U64) }.{}
+
+    ## All required ingredients at the minimum whole-batch capacity.
+    ## Include zero-capacity ties; keep original order and skip optional parts.
+    fit_with_limits : List(Ingredient) -> Try(ExplainedPlan, Failure)
+    fit_with_limits = |ingredients| match fit(ingredients) {
+        Err(reason) => Err(reason)
+        Ok(plan) => {
+            limiting_indices = List.fold_with_index(ingredients, [], |prior, part, index|
+                if part.per_batch > 0 and part.available / part.per_batch == plan.batches {
+                    List.append(prior, index)
+                } else { prior })
+            Ok({ plan, limiting_indices })
+        }
+    }
+
     ConsumeFailure := [TooManyParts, NoRequirement, InsufficientStock].{}
 
     ## Stock remaining after exactly the requested count, or no result if
