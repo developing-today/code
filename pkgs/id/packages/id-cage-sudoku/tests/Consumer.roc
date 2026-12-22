@@ -95,3 +95,22 @@ expect match (
         Err(Grid.CandidateFailure.InvalidInput(Grid.Failure.Duplicate(1)))) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    whole_solution = List.map_with_index(List.repeat(0.U8, 81), |_, i| {
+        row = i / 9
+        col = i % 9
+        U64.to_u8_wrap((row * 3 + row / 3 + col) % 9 + 1)
+    })
+    all_clues = List.map_with_index(whole_solution, |digit, index| cage(U8.to_u64(digit), [index]))
+    missing_indices = [0.U64, 8, 20, 40, 72, 80]
+    partial_grid = List.map_with_index(whole_solution, |digit, index|
+        if List.any(missing_indices, |missing| missing == index) { 0 } else { digit })
+    List.all(missing_indices, |index| match (List.get(whole_solution, index), Grid.candidates(9, all_clues, partial_grid, index)) {
+        (Ok(expected), Ok([candidate])) => candidate == expected
+        _ => Bool.False
+    }) and match (Grid.candidates(9, all_clues, partial_grid, 8), Grid.check(9, all_clues, partial_grid)) {
+        (Ok([9]), Ok(Grid.Progress.Incomplete)) => Bool.True
+        _ => Bool.False
+    }
+}
