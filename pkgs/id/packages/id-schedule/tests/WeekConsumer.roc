@@ -212,3 +212,29 @@ expect match (
         Err(WeekWindow.SlotFailure.Window(WeekWindow.ManyFailure.InvalidCurrent))) => Bool.True
     _ => Bool.False
 }
+
+slot_oracle_open : U64 -> Bool
+slot_oracle_open = |minute| minute >= 10077 or minute < 4 or (minute >= 9 and minute < 13)
+
+slot_oracle_wait : U64, U64 -> U64
+slot_oracle_wait = |start, minimum| {
+    trial_offsets = List.map_with_index(List.repeat(Bool.True, 10080), |_, i| i)
+    List.fold_until(trial_offsets, 10080.U64, |acc, offset| {
+        fits = List.all(List.map_with_index(List.repeat(Bool.True, minimum), |_, i|
+            slot_oracle_open((start + offset + i) % 10080)), |is_open| is_open)
+        if fits { Break(offset) } else { Continue(acc) }
+    })
+}
+
+expect {
+    oracle_windows = [when(0, 9, 4), when(0, 2, 2), when(6, 1437, 5)]
+    slot_origins = [10076.U64, 10077, 10079, 0, 1, 3, 4, 8, 9, 12, 13]
+    List.all(slot_origins, |start| List.all([1.U64, 2, 4, 5, 7, 8], |minimum| {
+        expected_wait = slot_oracle_wait(start, minimum)
+        match WeekWindow.next_slot(oracle_windows, { day: start / 1440, minute: start % 1440 }, minimum) {
+            Ok(WeekWindow.Slot.Wait(actual_wait)) => expected_wait == actual_wait
+            Ok(WeekWindow.Slot.NoSlot) => expected_wait == 10080
+            Err(_) => Bool.False
+        }
+    }))
+}
