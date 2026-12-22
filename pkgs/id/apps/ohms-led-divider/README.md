@@ -1,6 +1,6 @@
 # Ohm, LED and Divider (ohms-led-divider)
 
-An Ohm's law, LED resistor and voltage-divider calculator for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26013).
+An Ohm's law, LED resistor and voltage-divider calculator declaring all eight platforms in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` (#26013).
 
 The app is pure and exact. Every quantity is a Roc `Dec`, so 5 V across 150 ohm is 33.333333333333333333 mA, not a float near it. Results are shown with a metric prefix and rounded half up to three decimals.
 

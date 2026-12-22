@@ -1,6 +1,6 @@
 # FreeCell (freecell)
 
-FreeCell solitaire for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26271).
+FreeCell solitaire declaring all eight platforms in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` (#26271).
 
 The app is pure: it reads no clock and no random source. Deal N comes from the classic numbered-deal generator, so deal 1 starts `JD 2D 9H JC 5D 7H 7C 5H` here and in other FreeCell programs that number their deals the same way. The same commands give the same game on every platform.
 
