@@ -1290,4 +1290,63 @@ mod tests {
         assert_eq!(verified.frames, frames);
         assert_eq!(replay.next_seq(), 3);
     }
+
+    mod capture_bridge_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn segment_commit_last_seq_never_panics_and_matches_exact_range(
+                first_seq in any::<u64>(),
+                frame_count in any::<u32>(),
+            ) {
+                let commit = SegmentCommit {
+                    first_seq,
+                    frame_count,
+                    blob_id: EnvelopeId::from_content_id(id_core::ContentId::from_bytes([0u8; 32])),
+                    prev_state: [0u8; 32],
+                    state: [0u8; 32],
+                };
+                let last = commit.last_seq();
+                if frame_count == 0 {
+                    prop_assert_eq!(last, first_seq);
+                } else if let Some(exact) = first_seq.checked_add(u64::from(frame_count) - 1) {
+                    prop_assert_eq!(last, exact);
+                } else {
+                    prop_assert_eq!(last, u64::MAX);
+                }
+            }
+
+            #[test]
+            fn record_len_and_parse_record_handle_arbitrary_untrusted_bytes_without_panicking(
+                raw in proptest::collection::vec(any::<u8>(), 0..256),
+                key in proptest::array::uniform32(any::<u8>()),
+                prev_mac in proptest::array::uniform32(any::<u8>()),
+                seq in any::<u64>(),
+            ) {
+                let _ = record_len(&raw);
+                let _ = parse_record(&raw, &key, &prev_mac, seq);
+            }
+
+            #[test]
+            fn advance_state_is_deterministic_and_sensitive_to_seq_and_payload(
+                anchor in proptest::array::uniform32(any::<u8>()),
+                seq in 0u64..(u64::MAX - 1),
+                frame in proptest::collection::vec(any::<u8>(), 1..128),
+            ) {
+                let s1 = advance_state(&anchor, seq, &frame);
+                let s2 = advance_state(&anchor, seq, &frame);
+                prop_assert_eq!(s1, s2);
+
+                let s_next_seq = advance_state(&anchor, seq + 1, &frame);
+                prop_assert_ne!(s1, s_next_seq);
+
+                let mut flipped = frame;
+                flipped[0] ^= 0xff;
+                let s_flipped = advance_state(&anchor, seq, &flipped);
+                prop_assert_ne!(s1, s_flipped);
+            }
+        }
+    }
 }
