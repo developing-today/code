@@ -42,10 +42,27 @@ VersionRange := {}.{
         Err(_) => Err(InvalidRange)
         Ok(rules) => match Semver.parse(candidate) {
             Err(_) => Err(InvalidVersion)
-            Ok(version) => if List.any(rules, |rule| matches_rule(rule, version)) { Ok(Explanation.Matched) }
-                else if List.any(rules, |rule| matches_bounds(rule, version)) { Ok(Explanation.PrereleaseExcluded) }
-                else { Ok(Explanation.OutsideRange) }
+            Ok(version) => Ok(classify(rules, version))
         }
+    }
+
+    ExplainedCandidate := { candidate : Str, explanation : Explanation }.{}
+
+    ## Parse the range once, check the candidate budget, then explain each
+    ## candidate in input order. A malformed input refuses the entire batch.
+    explain_bounded : Str, List(Str), U64 -> Try(List(ExplainedCandidate), CandidateBudgetFailure)
+    explain_bounded = |range, candidates, maximum| match parse_alternatives(range) {
+        Err(_) => Err(InvalidRange)
+        Ok(rules) => if List.len(candidates) > maximum { Err(CandidateBudgetExceeded) }
+            else {
+                List.fold_until(candidates, Ok([]), |acc, candidate| match acc {
+                    Err(problem) => Break(Err(problem))
+                    Ok(rows) => match Semver.parse(candidate) {
+                        Err(_) => Break(Err(InvalidVersion))
+                        Ok(version) => Continue(Ok(List.append(rows, { candidate, explanation: classify(rules, version) })))
+                    }
+                })
+            }
     }
 
     ## Return every qualifying input in original order, including build metadata.
@@ -103,6 +120,12 @@ VersionRange := {}.{
 
 
 }
+
+classify : List(Rule), Version -> VersionRange.Explanation
+classify = |rules, version|
+    if List.any(rules, |rule| matches_rule(rule, version)) { VersionRange.Explanation.Matched }
+    else if List.any(rules, |rule| matches_bounds(rule, version)) { VersionRange.Explanation.PrereleaseExcluded }
+    else { VersionRange.Explanation.OutsideRange }
 
 partition_candidates : List(Rule), List(Str) -> Try(Partition, Failure)
 partition_candidates = |rules, candidates|

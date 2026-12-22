@@ -81,3 +81,9 @@ cd pkgs/id && roc test packages/id-semver/tests/package.roc
 It distinguishes a prerelease that meets some branch's bounds but is
 not admitted by that branch's prerelease policy. A match in any other
 branch wins. Invalid range and version inputs remain separate errors.
+
+`VersionRange.explain_bounded(range, candidates, maximum)` reports the same
+reasons for a batch, preserving original order, metadata and repeated
+inputs. It validates the whole range first and rejects an oversized list
+before parsing candidates. A malformed candidate rejects the batch without
+partial results.
