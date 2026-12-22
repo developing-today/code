@@ -1,0 +1,207 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+//! Cross-module property-based invariants for `http_fetch_url`,
+//! `http_request`, and `ws_connect`.
+//!
+//! Covers:
+//! - Host normalization and entry admission agreement between `http_fetch_url`
+//!   and `http_request`.
+//! - Fail-closed rejection of insecure schemes and embedded credentials across
+//!   both HTTP and WebSocket validators.
+//! - `HttpMethod::parse` / `as_str` round-trips and `allows_body` enforcement.
+//! - `validate_ws_connect` timeout/message-size boundary enforcement and origin
+//!   admission via `ws_entry_admits`.
+//! - `filter_response_headers` allowlist preservation and
+//!   `check_negotiated_protocol` strict subprotocol enforcement.
+
+use id_caps::http_fetch_url::{
+    http_fetch_entry_admits, normalize_http_fetch_host, validate_http_fetch_entry,
+    validate_http_fetch_url,
+};
+use id_caps::http_request::{
+    HttpMethod, MAX_HTTP_REQUEST_BODY_BYTES, SAFE_RESPONSE_HEADERS, filter_response_headers,
+    validate_http_request,
+};
+use id_caps::ws_connect::{
+    MAX_WS_CLIENT_MESSAGE_BYTES, MAX_WS_IDLE_TIMEOUT_MS, MIN_WS_IDLE_TIMEOUT_MS,
+    check_negotiated_protocol, validate_ws_connect, validate_ws_url, ws_entry_admits,
+};
+use proptest::prelude::*;
+use serde_json::json;
+
+const ALL_METHODS: [HttpMethod; 5] = [
+    HttpMethod::Get,
+    HttpMethod::Post,
+    HttpMethod::Put,
+    HttpMethod::Patch,
+    HttpMethod::Delete,
+];
+
+fn arb_method() -> impl Strategy<Value = HttpMethod> {
+    (0usize..ALL_METHODS.len()).prop_map(|i| ALL_METHODS[i])
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    #[test]
+    fn prop_http_fetch_entry_and_http_request_host_normalization_agree(
+        sub in "[a-z][a-z0-9]{0,8}",
+        path in "[a-z0-9/_-]{0,16}",
+    ) {
+        let host = format!("{sub}.example.com");
+        let entry = format!("https://{host}");
+        let url_lower = format!("https://{host}/{path}");
+        let url_upper = format!("https://{}/{path}", host.to_ascii_uppercase());
+
+        prop_assert!(validate_http_fetch_entry(&entry).is_ok());
+        prop_assert!(validate_http_fetch_url(&url_lower).is_ok());
+        prop_assert_eq!(
+            normalize_http_fetch_host(&host.to_ascii_uppercase()),
+            normalize_http_fetch_host(&host)
+        );
+        prop_assert!(http_fetch_entry_admits(&entry, &url_lower));
+        prop_assert!(http_fetch_entry_admits(&entry, &url_upper));
+        prop_assert!(!http_fetch_entry_admits(&entry, "https://other.example.org/"));
+
+        let req = validate_http_request(&json!({
+            "method": "GET",
+            "url": url_lower,
+        }))
+        .unwrap();
+        prop_assert_eq!(req.method, HttpMethod::Get);
+        prop_assert!(!req.method.allows_body());
+        prop_assert!(req.method.idempotent());
+    }
+
+    #[test]
+    fn prop_http_and_ws_validators_reject_insecure_and_credentialed_urls(
+        sub in "[a-z][a-z0-9]{1,8}",
+        user in "[a-z]{1,6}",
+        pass in "[a-z]{1,6}",
+    ) {
+        let http_plain = format!("http://{sub}.example.com/data");
+        let http_creds = format!("https://{user}:{pass}@{sub}.example.com/data");
+        let ws_plain = format!("ws://{sub}.example.com/stream");
+        let ws_creds = format!("wss://{user}:{pass}@{sub}.example.com/stream");
+
+        prop_assert!(validate_http_fetch_url(&http_plain).is_err());
+        prop_assert!(validate_http_fetch_url(&http_creds).is_err());
+        prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_plain})).is_err());
+        prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_creds})).is_err());
+        prop_assert!(validate_ws_url(&ws_plain).is_none());
+        prop_assert!(validate_ws_url(&ws_creds).is_none());
+    }
+
+    #[test]
+    fn prop_http_method_parse_round_trip_and_body_policy(
+        method in arb_method(),
+        body_len in 1usize..64,
+    ) {
+        prop_assert_eq!(HttpMethod::parse(method.as_str()), Ok(method));
+        let body = "x".repeat(body_len);
+        let res = validate_http_request(&json!({
+            "method": method.as_str(),
+            "url": "https://api.example.com/v1/items",
+            "body": body,
+        }));
+        if method.allows_body() {
+            prop_assert!(res.is_ok());
+        } else {
+            prop_assert!(res.is_err());
+        }
+
+        let oversized = "b".repeat(MAX_HTTP_REQUEST_BODY_BYTES + 1);
+        prop_assert!(
+            validate_http_request(&json!({
+                "method": "POST",
+                "url": "https://api.example.com/v1/items",
+                "body": oversized,
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn prop_ws_connect_bounds_and_origin_admission(
+        sub in "[a-z][a-z0-9]{1,8}",
+        timeout in MIN_WS_IDLE_TIMEOUT_MS..=MAX_WS_IDLE_TIMEOUT_MS,
+        max_msg in 1u32..=MAX_WS_CLIENT_MESSAGE_BYTES,
+        bad_low_timeout in 0u64..MIN_WS_IDLE_TIMEOUT_MS,
+        bad_high_extra in 1u64..100_000,
+    ) {
+        let entry = format!("wss://{sub}.example.com");
+        let url = format!("{entry}/live");
+
+        let ws = validate_ws_connect(&json!({
+            "url": url,
+            "idle_timeout_ms": timeout,
+            "max_message_bytes": max_msg,
+        }))
+        .unwrap();
+        prop_assert_eq!(ws.idle_timeout_ms, timeout);
+        prop_assert_eq!(ws.max_message_bytes, max_msg);
+        prop_assert!(ws_entry_admits(&entry, &ws.url));
+        prop_assert!(!ws_entry_admits("wss://other.example.org", &ws.url));
+
+        prop_assert!(
+            validate_ws_connect(&json!({
+                "url": ws.url,
+                "idle_timeout_ms": bad_low_timeout,
+            }))
+            .is_err()
+        );
+        prop_assert!(
+            validate_ws_connect(&json!({
+                "url": ws.url,
+                "idle_timeout_ms": MAX_WS_IDLE_TIMEOUT_MS + bad_high_extra,
+            }))
+            .is_err()
+        );
+        prop_assert!(
+            validate_ws_connect(&json!({
+                "url": ws.url,
+                "max_message_bytes": 0,
+            }))
+            .is_err()
+        );
+        prop_assert!(
+            validate_ws_connect(&json!({
+                "url": ws.url,
+                "max_message_bytes": MAX_WS_CLIENT_MESSAGE_BYTES + 1,
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn prop_response_header_filter_and_ws_protocol_check_fail_closed(
+        safe_idx in 0usize..SAFE_RESPONSE_HEADERS.len(),
+        secret_suffix in "[a-z0-9]{1,8}",
+        offered_proto in "[a-z][a-z0-9.-]{1,12}",
+        unoffered_suffix in "[a-z0-9]{1,6}",
+    ) {
+        let safe_name = SAFE_RESPONSE_HEADERS[safe_idx];
+        let unsafe_name = format!("x-internal-{secret_suffix}");
+        let headers = vec![
+            (safe_name.to_ascii_uppercase(), "ok-value".to_owned()),
+            ("Set-Cookie".to_owned(), "session=secret".to_owned()),
+            (unsafe_name.clone(), "sensitive".to_owned()),
+        ];
+        let filtered = filter_response_headers(
+            headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+        );
+        prop_assert!(filtered.contains_key(safe_name));
+        prop_assert!(!filtered.contains_key("set-cookie"));
+        prop_assert!(!filtered.contains_key(&unsafe_name));
+
+        let offered = vec![offered_proto.clone()];
+        prop_assert_eq!(
+            check_negotiated_protocol(&offered, Some(&offered_proto)),
+            Ok(Some(offered_proto.clone()))
+        );
+        prop_assert_eq!(check_negotiated_protocol(&offered, None), Ok(None));
+        let unoffered = format!("{offered_proto}-unoffered-{unoffered_suffix}");
+        prop_assert!(check_negotiated_protocol(&offered, Some(&unoffered)).is_err());
+    }
+}
