@@ -616,7 +616,7 @@ impl<'c> Conformance<'c> {
                 Err(message) => self.violate(Side::Client, message),
             }
         }
-        self.index += 1;
+        self.index = self.index.saturating_add(1);
     }
 
     /// Record a frame the host sent.
@@ -634,7 +634,7 @@ impl<'c> Conformance<'c> {
                 Phase::Joined | Phase::Closed => {}
             }
         }
-        self.index += 1;
+        self.index = self.index.saturating_add(1);
     }
 
     fn violate(&mut self, side: Side, message: String) {
@@ -681,7 +681,7 @@ pub fn check_transcript(contract: &ShellContract, text: &str) -> anyhow::Result<
         }
         let entry: TranscriptLine =
             id_core::json_unique::from_slice_without_duplicate_keys(line.as_bytes())
-                .map_err(|error| anyhow::anyhow!("transcript line {}: {error}", number + 1))?;
+                .map_err(|error| anyhow::anyhow!("transcript line {}: {error}", number.saturating_add(1)))?;
         match entry.from {
             Side::Client => check.client(&entry.frame),
             Side::Server => check.server(&entry.frame),
