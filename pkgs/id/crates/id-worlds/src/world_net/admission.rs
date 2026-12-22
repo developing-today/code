@@ -204,3 +204,108 @@ impl WorldClient {
         extract_changed_flag(&reply)
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn validate_admission_reply_matches_type_or_surfaces_message_or_fallback(
+            expected in "[a-z_]{1,24}",
+            actual in "[a-z_]{1,24}",
+            message in prop::option::of("[a-zA-Z0-9 ._-]{1,48}"),
+            refused in "[a-zA-Z0-9 ._-]{1,32}",
+        ) {
+            let reply = match &message {
+                Some(msg) => serde_json::json!({ "type": actual, "message": msg }),
+                None => serde_json::json!({ "type": actual }),
+            };
+            let outcome = validate_admission_reply(reply.clone(), &expected, &refused);
+            if actual == expected {
+                prop_assert_eq!(outcome.unwrap(), reply);
+            } else {
+                let err_text = outcome.unwrap_err().to_string();
+                let expected_err = message.as_deref().unwrap_or(&refused);
+                prop_assert_eq!(err_text, expected_err);
+            }
+        }
+
+        #[test]
+        fn extractors_parse_valid_scalars_and_reject_missing_fields(
+            version in any::<u64>(),
+            cleared in any::<bool>(),
+            changed in any::<bool>(),
+            lock_count in 0_usize..16,
+        ) {
+            prop_assert_eq!(
+                extract_lock_version(&serde_json::json!({ "version": version })).unwrap(),
+                version
+            );
+            prop_assert!(extract_lock_version(&serde_json::json!({})).is_err());
+
+            prop_assert_eq!(
+                extract_cleared_flag(&serde_json::json!({ "cleared": cleared })).unwrap(),
+                cleared
+            );
+            prop_assert!(extract_cleared_flag(&serde_json::json!({})).is_err());
+
+            prop_assert_eq!(
+                extract_changed_flag(&serde_json::json!({ "changed": changed })).unwrap(),
+                changed
+            );
+            prop_assert!(extract_changed_flag(&serde_json::json!({})).is_err());
+
+            let items: Vec<serde_json::Value> = (0..lock_count)
+                .map(|i| serde_json::json!({ "verb": format!("v{i}") }))
+                .collect();
+            let mut reply = serde_json::json!({ "locks": items });
+            let extracted = extract_locks_array(&mut reply).unwrap();
+            prop_assert_eq!(extracted.len(), lock_count);
+            prop_assert!(extract_locks_array(&mut serde_json::json!({ "locks": "not-an-array" })).is_err());
+        }
+
+        #[test]
+        fn strip_lock_test_envelope_removes_only_type_and_world(
+            verb in "[a-z]{1,12}",
+            subject in "[a-z0-9_-]{1,24}",
+            world in "[a-z0-9_-]{1,24}",
+            admitted in any::<bool>(),
+        ) {
+            let reply = serde_json::json!({
+                "type": "world_lock_test",
+                "world": world,
+                "verb": verb,
+                "subject": subject,
+                "admitted": admitted,
+            });
+            let stripped = strip_lock_test_envelope(reply);
+            let obj = stripped.as_object().unwrap();
+            prop_assert!(!obj.contains_key("type"));
+            prop_assert!(!obj.contains_key("world"));
+            prop_assert_eq!(obj.get("verb").and_then(serde_json::Value::as_str), Some(verb.as_str()));
+            prop_assert_eq!(obj.get("subject").and_then(serde_json::Value::as_str), Some(subject.as_str()));
+            prop_assert_eq!(obj.get("admitted").and_then(serde_json::Value::as_bool), Some(admitted));
+        }
+
+        #[test]
+        fn build_tag_frame_selects_add_or_remove_type(
+            admin_token in "[a-zA-Z0-9_-]{1,32}",
+            subject in "[a-z0-9_-]{1,24}",
+            tag in "[a-z0-9_-]{1,24}",
+            add in any::<bool>(),
+        ) {
+            let frame = build_tag_frame(&admin_token, &subject, &tag, add);
+            prop_assert_eq!(
+                frame["type"].as_str(),
+                Some(if add { "add_tag" } else { "remove_tag" })
+            );
+            prop_assert_eq!(frame["admin_token"].as_str(), Some(admin_token.as_str()));
+            prop_assert_eq!(frame["subject"].as_str(), Some(subject.as_str()));
+            prop_assert_eq!(frame["tag"].as_str(), Some(tag.as_str()));
+        }
+    }
+}
