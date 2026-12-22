@@ -25,6 +25,29 @@ Grid := {}.{
             }
         }
     }
+
+    CandidateFailure := [InvalidInput(Failure), Outside, Occupied].{}
+
+    ## Try at most one digit per value into the selected blank. Return
+    ## only substitutions consistent with the existing checker, in order.
+    candidates : U64, List(Cage), List(U8), U64 -> Try(List(U8), CandidateFailure)
+    candidates = |side, cages, board, cell| match check(side, cages, board) {
+        Err(reason) => Err(CandidateFailure.InvalidInput(reason))
+        Ok(_) => match List.get(board, cell) {
+            Err(_) => Err(CandidateFailure.Outside)
+            Ok(current) => if current != 0 { Err(CandidateFailure.Occupied) }
+                else {
+                    digits = List.map_with_index(List.repeat(0.U8, side), |_, i| U64.to_u8_wrap(i + 1))
+                    Ok(List.keep_if(digits, |digit| {
+                        proposal = List.map_with_index(board, |old, index| if index == cell { digit } else { old })
+                        match check(side, cages, proposal) {
+                            Ok(_) => Bool.True
+                            Err(_) => Bool.False
+                        }
+                    }))
+                }
+        }
+    }
 }
 
 partition : U64, U64, List(Grid.Cage), List(U64) -> Try({}, Grid.Failure)

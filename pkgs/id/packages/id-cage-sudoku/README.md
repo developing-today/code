@@ -7,3 +7,9 @@ the first malformed cage, duplicate unit cell, or conflicted cage by index.
 A partial cage is checked against feasible lower and upper sums from its
 unused digits; `Incomplete` is not a guarantee that the puzzle is solvable.
 The rules do not generate puzzles, mutate a board, or perform a search.
+
+`Grid.candidates(side, cages, board, cell)` lists plausible digits for
+one blank cell, in ascending order. It validates the input board first,
+then checks at most nine individual substitutions. It does not mutate
+the board, look ahead, or guarantee that any candidate leads to a
+solution. Use it for pencil marks or input hints.
