@@ -69,6 +69,20 @@ Focus := {}.{
         }
     }
 
+    ## Clip finished segments and make the supplied elapsed time zero.
+    ## Retain the original block numbers and kinds for a resume preview.
+    remaining_timeline : Plan, U64 -> Try(List(Segment), Failure)
+    remaining_timeline = |plan, elapsed| match timeline(plan) {
+        Err(reason) => Err(reason)
+        Ok(segments) => {
+            remaining = List.keep_if(segments, |segment| segment.end_seconds > elapsed)
+            Ok(List.map(remaining, |segment| {
+                start = if segment.start_seconds < elapsed { elapsed } else { segment.start_seconds }
+                { ..segment, start_seconds: start - elapsed, end_seconds: segment.end_seconds - elapsed }
+            }))
+        }
+    }
+
     ## Blocks are numbered from one. There is never a break after the final
     ## block. A zero-second break goes directly to the next block.
     position : Plan, U64 -> Try(Phase, Failure)

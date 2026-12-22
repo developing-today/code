@@ -119,3 +119,23 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    resume_plan : Focus.Plan
+    resume_plan = { blocks: 3, work_seconds: 10, break_seconds: 3 }
+    match (
+        Focus.remaining_timeline(resume_plan, 11),
+        Focus.remaining_timeline(resume_plan, 26),
+        Focus.remaining_timeline(resume_plan, 36),
+        Focus.remaining_timeline(resume_plan, 18446744073709551615),
+    ) {
+        (Ok([
+            { block: 1, start_seconds: 0, end_seconds: 2, kind: Focus.SegmentKind.Break },
+            { block: 2, start_seconds: 2, end_seconds: 12, kind: Focus.SegmentKind.Work },
+            { block: 2, start_seconds: 12, end_seconds: 15, kind: Focus.SegmentKind.Break },
+            { block: 3, start_seconds: 15, end_seconds: 25, kind: Focus.SegmentKind.Work },
+        ]), Ok([{ block: 3, start_seconds: 0, end_seconds: 10, kind: Focus.SegmentKind.Work }]),
+            Ok([]), Ok([])) => Bool.True
+        _ => Bool.False
+    }
+}
