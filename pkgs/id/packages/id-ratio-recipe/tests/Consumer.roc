@@ -346,3 +346,23 @@ expect {
                 }
             }))))))
 }
+
+# The maximum supported recipe length includes optional entries and keeps
+# the first and last limiting indices stable in both reserve modes.
+expect {
+    line : List(Stock.ReservedIngredient)
+    line = List.map_with_index(List.repeat(Bool.True, 64), |_, i|
+        if i == 0 { { per_batch: 2, available: 7, reserved: 1 } }
+        else if i == 63 { { per_batch: 3, available: 10, reserved: 1 } }
+        else { { per_batch: 0, available: 5, reserved: 4 } })
+    plain = List.map(line, |ingredient| { per_batch: ingredient.per_batch, available: ingredient.available })
+    expected = List.concat([1.U64], List.concat(List.repeat(5.U64, 62), [1.U64]))
+    match (Stock.fit_with_limits(plain), Stock.fit_reserving_with_limits(line), Stock.consume_reserving(line, 3)) {
+        (Ok(normal), Ok(protected), Ok(after)) =>
+            normal.plan.batches == 3 and protected.plan.batches == 3
+                and normal.limiting_indices == [0, 63] and protected.limiting_indices == [0, 63]
+                and normal.plan.remaining == expected and protected.plan.remaining == expected
+                and after == expected
+        _ => Bool.False
+    }
+}
