@@ -6,6 +6,7 @@ import android.widget.Button;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /** Activity-owned view of the WebView identity. A cookie alone cannot prove a live session. */
 final class AccountBadge {
@@ -65,15 +66,19 @@ final class AccountBadge {
         }
         pending = cookie;
         show(AppSession.CHECKING);
-        io.execute(() -> {
-            AppSession result = AppSession.check(cookie);
-            host.runOnUiThread(() -> {
-                if (request != generation || host.isFinishing() || host.isDestroyed()) return;
-                pending = null;
-                if (!cookie.equals(cookie())) refresh();
-                else show(result);
+        try {
+            io.execute(() -> {
+                AppSession result = AppSession.check(cookie);
+                host.runOnUiThread(() -> {
+                    if (request != generation || host.isFinishing() || host.isDestroyed()) return;
+                    pending = null;
+                    if (!cookie.equals(cookie())) refresh();
+                    else show(result);
+                });
             });
-        });
+        } catch (RejectedExecutionException closed) {
+            pending = null;
+        }
     }
 
     static int announcementMode(AppSession session, String previousSettledDescription) {
