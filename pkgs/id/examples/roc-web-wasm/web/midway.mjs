@@ -272,6 +272,15 @@ export const midway = new Map([
   ["cairn", game("Cairn",
     "Take turns building. Capture an adjacent rival from a pile at least as high. Control a row or column for two bonus points.",
     [...arrows,["x","Build"],["z","Double"]])],
+  ["rogue-fov-dungeon", game("Rogue FOV Dungeon",
+    "Explore five shadowed floors with integer shadowcast sightlines. Bump foes to fight, drink potions with Z, read reveal scrolls with F, descend stairs with X, and claim the Floor 5 Amulet *.",
+    [...arrows,["x","Wait / Stairs"],["z","Potion"],["f","Scroll"],["v","Difficulty"]])],
+  ["sonar-hunt", game("Sonar Hunt",
+    "Hunt the hidden submarine across thermal ridges with active sonar pings (X), passive hydrophone bearings (Z), and depth charges (F). Press U before turn 1 for a 2-player Ping Duel.",
+    [...arrows,["x","Ping"],["f","Charge / Torpedo"],["z","Listen / Decoy"],["u","Mode"],["v","Difficulty"]], ["players"],["P1","P2"])],
+  ["defender-scroll", game("Defender Scroll",
+    "Patrol a wrap-around planetary sector with a live radar minimap. Shoot Landers before they abduct humanoids (H), catch falling humanoids mid-air, fire smart-bombs (Z), and jump via hyperspace (F).",
+    [...arrows,["x","Laser"],["z","Smart-bomb"],["f","Hyperspace"],["p","Pause"],["v","Difficulty"]], ["time.tick"])],
 ]);
 
 export function gameKey(key) {

@@ -122,10 +122,11 @@ echo "=== Generated Roc host ABI drift gate ==="
 python3 scripts/test_roc_abi_check.py
 python3 scripts/roc_abi_check.py
 for app in awg-wire-drop base-encoding-inspect bill-split bookmarks compound-growth concrete-gravel-calc \
-    cron-explain drive-time file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum jwt-inspect \
-    loan-debt-amortizer lumber-boardfoot markdown-table-pivot mortgage-refinance paint-plan password-entropy power-cost print-fit \
-    reading-pace recipe-scaler regex-glob-test sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours \
-    stitch-row-counter trip-cost unit-price ups-runtime wireguard-planner yarn-yardage-scaler; do
+    cron-explain drive-time env-config-audit file-drop-share floor-pack focus-blocks gear-pulley-ratio hash-checksum \
+    http-request-craft jwt-inspect loan-debt-amortizer log-trace-slicer lumber-boardfoot markdown-table-pivot \
+    mortgage-refinance paint-plan password-entropy pastebin power-cost print-fit reading-pace recipe-scaler regex-glob-test \
+    sale-price savings-goal screen-dpi-aspect seed-germination-planner shift-hours stitch-row-counter trip-cost unit-price \
+    ups-runtime url-codec wireguard-planner yarn-yardage-scaler; do
   echo "=== roc test apps/$app/core/main.roc ==="
   roc test "apps/$app/core/main.roc"
 done
@@ -139,6 +140,12 @@ echo "=== Date Difference & Business Days (#26192) ==="
 roc test apps/date-business-days/core/main.roc
 echo "=== Twin-Stick Arena (#26060) ==="
 roc test apps/twinstick-arena/game/main.roc
+echo "=== Rogue FOV Dungeon (#26009) ==="
+roc test apps/rogue-fov-dungeon/game/main.roc
+echo "=== Sonar Hunt (#26106) ==="
+roc test apps/sonar-hunt/game/main.roc
+echo "=== Defender Scroll (#26047) ==="
+roc test apps/defender-scroll/game/main.roc
 echo "=== Rhythm Lanes (#26012) ==="
 roc test apps/rhythm-lanes/game/main.roc
 echo "=== Ant Colony (#26072) ==="
