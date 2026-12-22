@@ -338,3 +338,37 @@ expect {
                 resumed.next_seq == count + 2
         }))
 }
+
+# Loading a preset branches the active timeline but must not rewind
+# the preset list, run history, comparison slots or sequence counter.
+expect {
+    initial = Workspace.with_caps({ input: "base", summary: "0" }, 2, 2)
+    entered = Workspace.commit(initial, { input: "later", summary: "1" })
+    recorded = Workspace.record_entry(entered, "run", "later", "1")
+    recent = Workspace.recent_entries(recorded)
+    match (Workspace.undo(recorded), List.get(recent, 0)) {
+        (Ok(before), Ok(entry)) => {
+            pinned = Workspace.pin_slot_a(before, entry)
+            match Workspace.save_preset(pinned, "picked", "choice", "2") {
+                Ok(with_preset) => match Workspace.load_preset(with_preset, "picked") {
+                    Ok(loaded) => match Workspace.undo(loaded) {
+                        Ok(back) =>
+                            Workspace.can_redo(with_preset)
+                                and !Workspace.can_redo(loaded)
+                                and loaded.active == { input: "choice", summary: "2" }
+                                and back.active == initial.active
+                                and Workspace.list_presets(back) == Workspace.list_presets(with_preset)
+                                and Workspace.recent_entries(back) == recent
+                                and back.slot_a == Pinned(entry)
+                                and back.slot_b == Empty
+                                and back.next_seq == recorded.next_seq
+                        Err(_) => Bool.False
+                    }
+                    Err(_) => Bool.False
+                }
+                Err(_) => Bool.False
+            }
+        }
+        _ => Bool.False
+    }
+}
