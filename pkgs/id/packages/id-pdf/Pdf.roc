@@ -161,7 +161,15 @@ Pdf := {}.{
     ## Refuse a document before layout when structure or UTF-8 text is
     ## oversized. This bounds source effort, not the final PDF byte size.
     render_with_budget : Document, Budget -> Try(Str, BudgetError)
-    render_with_budget = |source, limit| match charge_text(limit, source.title) {
+    render_with_budget = |source, limit| match source_usage(source, limit) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(render_str(source))
+    }
+
+    ## Count charged source nodes and UTF-8 input bytes under the same
+    ## admission limits as rendering, without laying out or emitting pages.
+    source_usage : Document, Budget -> Try(Budget, BudgetError)
+    source_usage = |source, limit| match charge_text(limit, source.title) {
         Err(reason) => Err(reason)
         Ok(after_title) => match List.fold_until(source.blocks, Ok(after_title), |progress, block| {
             match progress {
@@ -173,7 +181,10 @@ Pdf := {}.{
             }
         }) {
             Err(reason) => Err(reason)
-            Ok(_) => Ok(render_str(source))
+            Ok(remaining) => Ok({
+                nodes: limit.nodes - remaining.nodes,
+                source_bytes: limit.source_bytes - remaining.source_bytes,
+            })
         }
     }
 

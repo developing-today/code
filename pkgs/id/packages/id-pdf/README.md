@@ -23,3 +23,8 @@ document = Pdf.doc("", [
     Pdf.paragraph("Third sheet"),
 ])
 ```
+
+`Pdf.source_usage(document, limit)` reports charged source nodes and UTF-8
+text bytes without laying out or rendering pages. It uses the same limits
+and rejection reasons as `Pdf.render_with_budget`. The counts do not
+estimate the output byte length, page count, or memory used by rendering.

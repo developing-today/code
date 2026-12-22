@@ -149,3 +149,20 @@ expect {
             }
         })
 }
+
+expect {
+    usage_doc = Pdf.doc("é", [Pdf.bullet_list(["a"]), Pdf.table(["b"], [["c"]]), Pdf.page_break])
+    match (
+        Pdf.source_usage(usage_doc, { nodes: 12, source_bytes: 15 }),
+        Pdf.source_usage(usage_doc, { nodes: 7, source_bytes: 5 }),
+        Pdf.source_usage(usage_doc, { nodes: 6, source_bytes: 5 }),
+        Pdf.source_usage(usage_doc, { nodes: 7, source_bytes: 4 }),
+        Pdf.source_usage(Pdf.doc("", []), { nodes: 0, source_bytes: 0 }),
+    ) {
+        (Ok(roomy_usage), Ok(exact_usage), Err(NodeBudgetExceeded), Err(TextBudgetExceeded), Ok(empty_usage)) =>
+            roomy_usage.nodes == 7 and roomy_usage.source_bytes == 5
+            and exact_usage.nodes == roomy_usage.nodes and exact_usage.source_bytes == roomy_usage.source_bytes
+            and empty_usage.nodes == 0 and empty_usage.source_bytes == 0
+        _ => Bool.False
+    }
+}
