@@ -17,6 +17,10 @@ Every saved square scores 10, and meeting the target adds 1000. Saves hold the s
 
 ## Test
 
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]` with
+`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/wildfire-spread-web.wasm"`,
+`purity = "pure"`, and `permissions = []`.
+
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/wildfire-spread/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/wildfire-spread/program/build.sh
