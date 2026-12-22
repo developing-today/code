@@ -58,3 +58,9 @@ for a weekly preview. Endpoints are minutes since Monday midnight, so
 coverage across the week boundary becomes two ranges and full coverage
 is `[0, 10080)`. Adjacent and overlapping windows stay merged. Like the
 other weekly helpers, this describes civil time, not elapsed real time.
+
+`WeekWindow.next_slot(windows, now, minimum)` reports the earliest start
+that can fit the requested positive number of civil minutes in continuous
+weekly coverage. `Wait(0)` means it fits now; `NoSlot` means no start in the
+repeating week can fit. The calculation can retain coverage across Sunday
+midnight. It schedules nothing and does not account for clock changes.

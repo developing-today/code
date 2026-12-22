@@ -54,6 +54,33 @@ WeekWindow := {}.{
         }))
     }
 
+    Slot := [Wait(U64), NoSlot].{}
+    SlotFailure := [Window(ManyFailure), InvalidDuration].{}
+
+    ## Find the first start in one repeating week that can fit the
+    ## requested positive civil-minute length without crossing a closed gap.
+    next_slot : List(Window), Time, U64 -> Try(Slot, SlotFailure)
+    next_slot = |windows, now, minimum| {
+        if minimum == 0 or minimum > 10_080 { Err(SlotFailure.InvalidDuration) }
+        else { match combined(windows, now) {
+            Err(reason) => Err(SlotFailure.Window(reason))
+            Ok(_) => {
+                start = minute_in_week(now)
+                answer = List.fold_until(List.repeat(Bool.True, 129), (0.U64, Slot.NoSlot), |(offset, _), _| {
+                    if offset >= 10_080 { Break((offset, Slot.NoSlot)) }
+                    else { match at_minute(windows, (start + offset) % 10_080) {
+                        Position.Always => Break((offset, Slot.Wait(offset)))
+                        Position.Open(length) => if length >= minimum { Break((offset, Slot.Wait(offset))) }
+                            else { Continue((offset + length, Slot.NoSlot)) }
+                        Position.Closed(length) => Continue((offset + length, Slot.NoSlot))
+                    } }
+                })
+                (_, result) = answer
+                Ok(result)
+            }
+        } }
+    }
+
     Range := { start : U64, stop : U64 }.{}
 
     ## Sorted disjoint open intervals in one Monday-origin week.
