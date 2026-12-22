@@ -219,3 +219,25 @@ expect match (
         Err(EditSpan.ReplaceFailure.TooManyBytes)) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    slice_glyphs = ["a", "é", "🙂", "中", "z"]
+    slice_edges = [0.U64, 1, 3, 7, 10, 11]
+    slice_offsets = List.map_with_index(List.repeat(Bool.True, 13), |_, i| i)
+    slice_index_at = |offset| List.fold(slice_edges, 0.U64, |count, edge|
+        if edge < offset { count + 1 } else { count })
+    List.all(slice_offsets, |lo| List.all(slice_offsets, |hi| {
+        in_range = lo <= hi and hi <= 11
+        scalar_aligned = List.any(slice_edges, |edge| edge == lo) and List.any(slice_edges, |edge| edge == hi)
+        match EditSpan.slice_exact("aé🙂中z", lo, hi) {
+            Err(EditSpan.ReplaceFailure.InvalidRange) => !in_range
+            Err(EditSpan.ReplaceFailure.SplitScalar) => in_range and !scalar_aligned
+            Ok(actual_slice) => if in_range and scalar_aligned {
+                first = slice_index_at(lo)
+                last = slice_index_at(hi)
+                actual_slice == Str.join_with(List.take_first(List.drop_first(slice_glyphs, first), last - first), "")
+            } else { Bool.False }
+            _ => Bool.False
+        }
+    }))
+}
