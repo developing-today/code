@@ -785,3 +785,121 @@ fn import_snapshot_atomically_replaces_existing_rows() {
     let stale_digest = *blake3::hash(b"stale-payload").as_bytes();
     assert!(store.get_blob_verified(&stale_digest).unwrap().is_none());
 }
+
+#[test]
+fn delete_fresh_instance_removes_only_unmodified_target() {
+    let store = GamePersistenceStore::in_memory().unwrap();
+    store
+        .create_instance(
+            "keep-inst",
+            "chess",
+            "world-keep",
+            InstancePersistencePolicy::default_autosaved(),
+            1,
+            100,
+        )
+        .unwrap();
+    store
+        .create_instance(
+            "fresh-inst",
+            "checkers",
+            "world-fresh",
+            InstancePersistencePolicy::default_autosaved(),
+            1,
+            101,
+        )
+        .unwrap();
+
+    // Missing instance returns Ok(false).
+    assert!(!store.delete_fresh_instance("missing-inst").unwrap());
+
+    // Fresh instance is removed while unrelated instance stays intact.
+    assert!(store.delete_fresh_instance("fresh-inst").unwrap());
+    assert!(store.get_instance("fresh-inst").unwrap().is_none());
+    assert!(store.get_instance("keep-inst").unwrap().is_some());
+    assert!(!store.delete_fresh_instance("fresh-inst").unwrap());
+
+    // Refuses to delete an instance with an autosave.
+    store
+        .create_instance(
+            "autosaved-inst",
+            "chess",
+            "world-auto",
+            InstancePersistencePolicy::default_autosaved(),
+            1,
+            200,
+        )
+        .unwrap();
+    store
+        .put_autosave(
+            "autosaved-inst",
+            1,
+            1,
+            1,
+            b"state-bytes",
+            false,
+            201,
+            Some(1),
+        )
+        .unwrap();
+    assert!(!store.delete_fresh_instance("autosaved-inst").unwrap());
+    assert!(store.get_instance("autosaved-inst").unwrap().is_some());
+
+    // Refuses to delete an instance with a policy transition.
+    store
+        .create_instance(
+            "policy-inst",
+            "chess",
+            "world-pol",
+            InstancePersistencePolicy::default_autosaved(),
+            1,
+            300,
+        )
+        .unwrap();
+    store
+        .transition_policy(
+            "policy-inst",
+            InstancePersistencePolicy::PinnedPermanent {
+                pin_reason: "keep".into(),
+                pinned_by: [7u8; 32],
+                preserve_full_replay: true,
+                preserve_all_checkpoints: true,
+                replicate_to_hosted: true,
+            },
+            "tournament",
+            [7u8; 32],
+            false,
+            301,
+        )
+        .unwrap();
+    assert!(!store.delete_fresh_instance("policy-inst").unwrap());
+    assert!(store.get_instance("policy-inst").unwrap().is_some());
+
+    // Refuses to delete an instance with a replay header.
+    store
+        .create_instance(
+            "replay-inst",
+            "chess",
+            "world-rep",
+            InstancePersistencePolicy::default_autosaved(),
+            1,
+            400,
+        )
+        .unwrap();
+    let init = b"init-rep";
+    let hdr = ReplayHeader {
+        instance_id: "replay-inst".into(),
+        app_id: "chess".into(),
+        app_version: "1.0.0".into(),
+        world_id: "world-rep".into(),
+        initial_seed: 1,
+        initial_state_blake3: *blake3::hash(init).as_bytes(),
+        players: vec!["alice".into()],
+        started_at_mono_ms: 400,
+        keyframe_interval: 1,
+    };
+    store.init_replay(&hdr, Some(init)).unwrap();
+    assert!(!store.delete_fresh_instance("replay-inst").unwrap());
+    assert!(store.get_instance("replay-inst").unwrap().is_some());
+    assert!(store.get_instance("keep-inst").unwrap().is_some());
+}
