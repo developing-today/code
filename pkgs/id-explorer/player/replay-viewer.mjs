@@ -751,16 +751,31 @@ export async function replayReceiptStatus(bundle, deps, signal, peerPin = null) 
   };
 }
 
+// Guest bytes can be identical across releases with different host logic.
+export function replayVerificationPlan(proof, digest, recordedDigest, selected, peer, compareRuntime) {
+  const original = digest === recordedDigest;
+  const alternate = selected && !selected.isDefault && selected.validatorId === digest;
+  const recorded = proof.revision ?? null;
+  const revision = peer && compareRuntime ? null
+    : (alternate && selected.revision) || (original ? recorded : null);
+  const comparison = !original || revision !== recorded;
+  const authoritative = proof.receiptChecked && !peer && !comparison;
+  return { revision, comparison, receiptTrust: !authoritative ? null
+    : proof.mode === "live" ? "audited" : proof.mode === "replay" ? "verified" : null };
+}
+
 export function classifyRunTrust(bundle, verification = null) {
   const header = bundle?.header;
   const frames = Array.isArray(bundle?.frames) ? bundle.frames : [];
-  const receipt = bundle?.summary?.receipt ?? null;
   const offline = Boolean(header?.offline || verification?.offline || frames.some((f) => f.offline));
-  const receiptTrust = verification?.receiptTrust ?? null;
-  if (receiptTrust === "audited" || (bundle?.summary?.trust === "audited" && (!receipt || verification?.receiptChecked))) {
+  // Imported summary metadata is never evidence of this host's decision.
+  const receiptTrust = verification?.receiptChecked && !verification.peerSigned &&
+    verification.status !== "comparison" && verification.status !== "diverged"
+    ? verification.receiptTrust : null;
+  if (receiptTrust === "audited") {
     return { key: "audited", label: "Live server-verified (audited)", tone: "ok" };
   }
-  if (receiptTrust === "verified" || (bundle?.summary?.trust === "verified" && (!receipt || verification?.receiptChecked))) {
+  if (receiptTrust === "verified") {
     return { key: "verified", label: "Server-replayed (verified)", tone: "ok" };
   }
   if (verification?.verified || verification?.status === "comparison") {
@@ -1510,7 +1525,9 @@ export function mountReplayPanel({
       const sameTick = verification?.mockedEffects?.sameTick ?? bundle.summary?.receipt?.sameTickMockResponses;
       addBadge(`Mocked effects (${mockedCount}${sameTick ? " · same-tick" : ""})`, "neutral");
     }
-    const rev = verification?.validatorRevision ?? bundle.summary?.receipt?.revision;
+    if (verification?.peerSigned) addBadge("Peer signature checked", "neutral");
+    const rev = verification && "validatorRevision" in verification
+      ? verification.validatorRevision : bundle.summary?.receipt?.revision;
     if (typeof rev === "string" && /^[0-9a-f]{40}$/.test(rev)) {
       addBadge("Validator " + rev.slice(0, 8), "neutral");
     }
@@ -1623,34 +1640,25 @@ export function mountReplayPanel({
         computeWasmSha256: resolvedDeps.computeWasmSha256,
         signal: timeout,
       });
-      const isOriginalDigest = resolved.digest === bundle.header.buildSha256;
-      const comparison = peerPin && compareRuntime && proof.revision;
-      const selectedRevision = isOriginalDigest
-        ? (proof.revision ?? selectedEntry?.revision ?? null)
-        : (selectedEntry?.validatorId === resolved.digest ? selectedEntry.revision : null);
-      const workerRevision = comparison
-        ? null
-        : (isOriginalDigest ? proof.revision : selectedRevision);
+      const plan = replayVerificationPlan(proof, resolved.digest, bundle.header.buildSha256,
+        selectedEntry?.source === source ? selectedEntry : null, Boolean(peerPin), compareRuntime);
       const result = await runReplayWorker({
-        bundle,
-        ...resolved,
-        validatorRevision: workerRevision ?? selectedRevision ?? null,
-        validatorObjectId: resolved.digest,
-      }, signal, globalThis.Worker, workerRevision);
-      const receiptTrust = proof.receiptChecked
-        ? (proof.mode === "live" ? "audited" : "verified")
-        : null;
+        bundle, ...resolved, validatorRevision: plan.revision, validatorObjectId: resolved.digest,
+      }, signal, globalThis.Worker, plan.revision);
       if (result.verification) {
+        const checked = result.verification.verified === true;
         result.verification = {
           ...result.verification,
+          validatorRevision: plan.revision,
           receiptChecked: Boolean(proof.receiptChecked),
-          receiptTrust: comparison ? null : receiptTrust,
+          peerSigned: Boolean(peerPin && proof.receiptChecked),
+          receiptTrust: checked ? plan.receiptTrust : null,
+          ...(plan.comparison && checked ? { verified: false, status: "comparison" } : {}),
         };
       }
-      if (comparison && result.verification?.verified) {
-        result.verification = { ...result.verification, verified: false, status: "comparison" };
-        receiptStatus.textContent += " · compared with this player’s current runtime";
-      }
+      if (plan.comparison) receiptStatus.textContent += plan.revision
+        ? " · compared with runtime " + plan.revision
+        : " · compared with this player’s current runtime";
       return result;
     };
 
