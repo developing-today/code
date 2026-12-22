@@ -166,6 +166,12 @@ impl MultiNodeSessionRouter {
     }
 
     /// Registers an independent world authority.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MultiNodeSessionError`] if `world_id` is empty/whitespace,
+    /// `host_key` is not a valid canonical Ed25519 public key, `route_policy`
+    /// is invalid, or `world_id` is already registered.
     pub fn register_world_authority(
         &mut self,
         world_id: impl Into<String>,
@@ -199,6 +205,12 @@ impl MultiNodeSessionRouter {
     }
 
     /// Mints a join capability digest scoped exclusively to `world_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MultiNodeSessionError::CrossWorldCapabilityReuse`] if
+    /// `cap_digest` is already owned by a different world, or
+    /// [`MultiNodeSessionError::WorldNotFound`] if `world_id` is unregistered.
     pub fn mint_world_join_cap(
         &mut self,
         world_id: &str,
@@ -224,6 +236,13 @@ impl MultiNodeSessionRouter {
     /// Attaches `participant_id` to `world_id` using a join capability minted
     /// specifically by `world_id` and assigns its independent F12.11 resume
     /// token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MultiNodeSessionError`] if the capability or resume token
+    /// belongs to another world/participant, `world_id` is unregistered, the
+    /// capability is not admitted by `world_id`, or `carrier` violates the
+    /// world's [`AsymmetricRoutePolicy`].
     pub fn attach_participant(
         &mut self,
         participant_id: impl Into<String>,
@@ -283,6 +302,12 @@ impl MultiNodeSessionRouter {
 
     /// Updates the carrier on one participant's world link, strictly enforcing
     /// [`AsymmetricRoutePolicy`] non-downgrade.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MultiNodeSessionError::LinkNotFound`] if the link does not
+    /// exist, or [`MultiNodeSessionError::Transport`] if `new_carrier`
+    /// violates the link's [`AsymmetricRoutePolicy`].
     pub fn update_link_carrier(
         &mut self,
         participant_id: &str,
@@ -303,6 +328,11 @@ impl MultiNodeSessionRouter {
 
     /// Disconnects a participant from ONE world without affecting any sibling
     /// world links.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MultiNodeSessionError::LinkNotFound`] if `(participant_id,
+    /// world_id)` has no registered link.
     pub fn disconnect_world_link(
         &mut self,
         participant_id: &str,
@@ -323,6 +353,12 @@ impl MultiNodeSessionRouter {
     ///
     /// Strictly refuses presenting a resume token belonging to another world
     /// or another participant, and never disturbs sibling worlds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MultiNodeSessionError`] if `resume_token` belongs to another
+    /// world, the link does not exist, `resume_token` does not match the
+    /// link's token, or `carrier` violates the link's [`AsymmetricRoutePolicy`].
     pub fn resume_world_link(
         &mut self,
         participant_id: &str,
@@ -360,6 +396,13 @@ impl MultiNodeSessionRouter {
     /// Dispatches a signed [`CrossWorldFrame`] to its independent target world
     /// after verifying source host attestation, pinned trust, target policy,
     /// carrier non-downgrade, strict signature, and nonce monotonicity.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MultiNodeSessionError`] if the source host key mismatches
+    /// the registered authority, source or target disallows cross-world
+    /// writes, `target_world_id` is unregistered, or trust/signature/replay/
+    /// carrier verification fails.
     pub fn dispatch_cross_world_frame(
         &mut self,
         frame: &CrossWorldFrame,
