@@ -247,17 +247,23 @@ window_matches_reconstructed = |edit_mask| {
         if edit_mask / (List.get(inc_bits, i) ?? 1) % 2 == 0 { sample } else { sample + 1 })
     match FrameDelta.between(parity_frame_before, parity_frame_after, 6) {
         Err(_) => Bool.False
-        Ok(parity_edits) => match FrameDelta.apply(parity_frame_before, parity_edits, 6) {
-            Err(_) => Bool.False
-            Ok(reconstructed_frame) => reconstructed_frame == parity_frame_after
+        Ok(parity_edits) => match (
+            FrameDelta.apply(parity_frame_before, parity_edits, 6),
+            FrameDelta.encode({ size: 6, edits: parity_edits }, 6),
+        ) {
+            (Ok(reconstructed_frame), Ok(encoded_frame_delta)) => reconstructed_frame == parity_frame_after
                 and List.all([0.U64, 1, 2, 3, 4, 5, 6], |window_offset|
                     List.all([0.U64, 1, 2, 3, 4, 5, 6], |window_length|
                         if window_offset + window_length > 6 { Bool.True }
-                        else { match FrameDelta.apply_window(parity_frame_before, parity_edits, window_offset, window_length, 6) {
-                            Err(_) => Bool.False
-                            Ok(window_bytes) => window_bytes ==
-                                List.take_first(List.drop_first(reconstructed_frame, window_offset), window_length)
+                        else { match (
+                            FrameDelta.apply_window(parity_frame_before, parity_edits, window_offset, window_length, 6),
+                            FrameDelta.decode_and_apply_window(parity_frame_before, encoded_frame_delta, window_offset, window_length, 6),
+                        ) {
+                            (Ok(window_bytes), Ok(encoded_window_bytes)) => window_bytes == encoded_window_bytes
+                                and window_bytes == List.take_first(List.drop_first(reconstructed_frame, window_offset), window_length)
+                            _ => Bool.False
                         } }))
+            _ => Bool.False
         }
     }
 }
