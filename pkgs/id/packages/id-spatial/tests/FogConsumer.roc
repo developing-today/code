@@ -445,3 +445,28 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    apply_viewport : Fog.Region
+    apply_viewport = { x: 1, y: 0, width: 2, height: 1 }
+    match Fog.empty(bounds) {
+        Ok(apply_base) => match Fog.observe(apply_base, [cell(1, 0), cell(2, 1)]) {
+            Ok(full_update) => match Fog.changes_region(apply_base, full_update, apply_viewport, 1) {
+                Ok(viewport_changes) => match (
+                    Fog.apply_changes_region(apply_base, viewport_changes, apply_viewport, 1),
+                    Fog.apply_changes_region(apply_base, viewport_changes, apply_viewport, 0),
+                    Fog.apply_changes_region(apply_base, [{ cell: cell(2, 1), tile: Fog.Tile.Visible }], apply_viewport, 1),
+                    Fog.apply_changes_region(apply_base, [], { ..apply_viewport, width: 3 }, 1),
+                ) {
+                    (Ok(local_update), Err(Fog.ApplyRegionFailure.Apply(Fog.ApplyFailure.ChangeLimit)),
+                        Err(Fog.ApplyRegionFailure.OutsideRegion), Err(Fog.ApplyRegionFailure.InvalidRegion)) =>
+                        tiles(local_update) == [0, 2, 0, 0, 0, 0] and tiles(full_update) == [0, 2, 0, 0, 0, 2]
+                    _ => Bool.False
+                }
+                _ => Bool.False
+            }
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
