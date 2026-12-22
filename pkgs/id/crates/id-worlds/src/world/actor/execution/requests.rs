@@ -177,7 +177,7 @@ impl WorldActor {
     /// the ordinary capability result event, then let the program
     /// react. Expired requests are completed first, so a reply that
     /// raced its deadline cannot win after it.
-    pub(super) async fn drain_provider_completions(&mut self) {
+    pub(in crate::world::actor) async fn drain_provider_completions(&mut self) {
         if self.read_only {
             return;
         }
@@ -466,7 +466,10 @@ impl WorldActor {
 
     /// Execute one capability request. Anything the world has not granted is
     /// an error the program sees.
-    pub(super) fn execute(&mut self, request: &Request) -> Result<serde_json::Value, CapError> {
+    pub(in crate::world::actor) fn execute(
+        &mut self,
+        request: &Request,
+    ) -> Result<serde_json::Value, CapError> {
         if request.cap == "form.result" {
             return Err(CapError::bad_args_with("event_only"));
         }
@@ -590,7 +593,7 @@ impl WorldActor {
 
     /// Run a `ws.connect` or `net.connect`: both dial out on the
     /// actor's runtime, against the `http.fetch` allowlist.
-    async fn execute_socket_connect(
+    pub(super) async fn execute_socket_connect(
         &mut self,
         request: &Request,
     ) -> Result<serde_json::Value, CapError> {
@@ -829,7 +832,7 @@ impl WorldActor {
     /// Consume one host response. Invalid field values are reported once to the
     /// program and leave the form pending for explicit adapter re-presentation;
     /// this path never retries or loops on the server.
-    pub(super) async fn submit_form_result(
+    pub(in crate::world::actor) async fn submit_form_result(
         &mut self,
         token: Option<JoinCapability>,
         session_id: Option<SessionId>,
@@ -840,7 +843,7 @@ impl WorldActor {
             .await
     }
 
-    pub(super) async fn submit_form_result_with_attempt(
+    pub(in crate::world::actor) async fn submit_form_result_with_attempt(
         &mut self,
         token: Option<JoinCapability>,
         session_id: Option<SessionId>,
@@ -1489,7 +1492,7 @@ impl WorldActor {
     /// true without delivering again. The fire's `System` entry is
     /// journaled by `deliver`; the receipt follows it, so the source
     /// consumes its occurrence only once both are durable.
-    pub(super) async fn accept_schedule_delivery(
+    pub(in crate::world::actor) async fn accept_schedule_delivery(
         &mut self,
         source: &str,
         id: &str,
@@ -1641,7 +1644,7 @@ impl WorldActor {
 
     /// A participant opened or closed a session: presence transitions deliver
     /// `players` events and arm or disarm ticks.
-    pub(super) async fn handle_presence(&mut self, participant: u64, joined: bool) {
+    pub(in crate::world::actor) async fn handle_presence(&mut self, participant: u64, joined: bool) {
         let was_present = self
             .presence
             .get(&participant)
