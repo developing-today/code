@@ -12,6 +12,13 @@ does not provide secret randomness or read clocks, files, or the host.
 - `Rng.park_miller_step(state)` provides the existing 48271 transition for
   seeded maze and cave games. It preserves raw zero and does not replace
   the xorshift stream or choose an app's fresh seed.
+- `Rng.advance_steps(state, count)` skips up to 4,096 raw xorshift64 `step`
+  transitions without building a draw history (`count > 4096` returns
+  `Err(TooManySteps)`). Zero steps preserve the raw state; this does not
+  skip balanced draws, which consume a variable number of transitions.
+- `Rng.advance_park_miller_steps(state, count)` advances a Park–Miller
+  checkpoint by up to 4,096 raw steps (`count > 4096` returns
+  `Err(TooManySteps)`), preserving the exact stored value on zero steps.
 - `Rng.roll_six(state)` advances once and returns both the new state
   and a face in 1–6. The modulo projection preserves existing games'
   streams; it is not an unbiased sampler.
@@ -23,6 +30,10 @@ does not provide secret randomness or read clocks, files, or the host.
   instead of advancing or taking a remainder. Use the returned state before
   the next draw. Shrinking counts can reproduce existing card-game index
   streams without changing seed derivation or dealing order.
+- `Rng.draw_indices(state, bounds)` draws one index per supplied bound
+  using the legacy modulo stream (up to 64 draws; larger batches return
+  `Err(TooManyDraws)`). A zero bound returns `Err(EmptyRangeAt(index))`
+  with no partial result, and an empty list preserves the raw state.
 
 - `Rng.draw_balanced_index` uses bounded rejection sampling for new game
   rules. It can advance more than once before accepting an index and can
