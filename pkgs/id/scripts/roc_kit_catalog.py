@@ -142,9 +142,10 @@ def fixture_package_aliases(source):
 
 def package_inventory(root):
     """Report package manifests and observed fixture paths, not test verdicts."""
-    from roc_package_import_policy import inspect_packages
+    from roc_package_import_policy import inspect_packages, required_package_findings
 
-    inspected, violations = inspect_packages(root / "packages")
+    inspected, scan_findings = inspect_packages(root / "packages")
+    violations = [*scan_findings, *required_package_findings(inspected)]
     if violations:
         raise ValueError("Roc package inventory found policy or manifest issues:\n" + "\n".join(violations))
     observations = {name: (policy, imports) for name, policy, imports in inspected}

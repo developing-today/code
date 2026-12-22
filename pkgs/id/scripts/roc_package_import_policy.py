@@ -104,19 +104,23 @@ def parse_args(argv=None):
     return args
 
 
+def required_package_findings(rows, additional=()):
+    """List missing or unclassified required packages in deterministic order."""
+    by_name = {name: label for name, label, _ in rows}
+    findings = []
+    for name in dict.fromkeys([*sorted(REQUIRED_ZERO_DEPENDENCY), *additional]):
+        if name not in by_name:
+            findings.append(f"{name}: required zero-dependency package is missing")
+        elif by_name[name] != "zero-dependency":
+            findings.append(f"{name}: expected zero-dependency classification, found {by_name[name]}")
+    return findings
+
+
 def main(argv=None):
     args = parse_args(argv)
     root = Path(__file__).resolve().parents[1] / "packages"
-    rows, violations = inspect_packages(root)
-    by_name = {name: label for name, label, _ in rows}
-    required = [*sorted(REQUIRED_ZERO_DEPENDENCY), *args.require_zero_dependency]
-    for name in dict.fromkeys(required):
-        if name not in by_name:
-            violations.append(f"{name}: required zero-dependency package is missing")
-            continue
-        label = by_name[name]
-        if label != "zero-dependency":
-            violations.append(f"{name}: expected zero-dependency classification, found {label}")
+    rows, scan_findings = inspect_packages(root)
+    violations = [*scan_findings, *required_package_findings(rows, args.require_zero_dependency)]
     if args.json:
         report = {
             "format": "id.roc-package-import-policy.v1",
