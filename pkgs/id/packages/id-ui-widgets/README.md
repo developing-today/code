@@ -55,6 +55,19 @@ item IDs and quantities. Changing display order alone is harmless.
 This is a UI check, not acceptance authority: balance, inventory,
 identity and atomic transaction checks still belong to the host.
 
+### Fictional auction ticker
+
+`AuctionTicker.project(phase, rows)` projects up to 64 host-selected
+fictional inventory offers. Rows stay in the order supplied. The
+highest positive amount is displayed as the lead; ties retain the
+first row in that same order. A closed snapshot can still display its
+lead, and an empty snapshot has no lead.
+
+If the host decides who wins by submission time, pass that order
+explicitly. The projection does not infer time, visibility, or who is
+allowed to act. Use the host's authoritative result for any inventory
+change; displaying a leading bid does not reserve or transfer anything.
+
 ### Equipment slots
 
 `Equipment.project` makes a paper-doll panel from ordered slots, the
