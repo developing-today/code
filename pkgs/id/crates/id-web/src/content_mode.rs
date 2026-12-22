@@ -3,6 +3,7 @@
 //! Determines how files should be displayed and edited based on their
 //! file extension and content.
 
+use std::fmt;
 use std::path::Path;
 
 /// The mode in which content should be displayed/edited.
@@ -47,6 +48,33 @@ impl ContentMode {
     pub const fn has_toolbar(&self) -> bool {
         matches!(self, Self::Rich | Self::Markdown | Self::Plain)
     }
+
+    /// Returns the underlying [`MediaType`] when this mode is [`Self::Media`].
+    #[must_use]
+    pub const fn media_type(&self) -> Option<MediaType> {
+        match self {
+            Self::Media(media) => Some(*media),
+            Self::Rich | Self::Markdown | Self::Plain | Self::Raw | Self::Binary => None,
+        }
+    }
+
+    /// Returns true if this mode represents native browser/viewer media.
+    #[must_use]
+    pub const fn is_media(&self) -> bool {
+        matches!(self, Self::Media(_))
+    }
+
+    /// Returns true if this mode represents opaque binary content.
+    #[must_use]
+    pub const fn is_binary(&self) -> bool {
+        matches!(self, Self::Binary)
+    }
+}
+
+impl fmt::Display for ContentMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// Type of media for native browser rendering.
@@ -63,6 +91,17 @@ pub enum MediaType {
 }
 
 impl MediaType {
+    /// Returns the short lowercase name of this media type for wire/UI labels.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Video => "video",
+            Self::Audio => "audio",
+            Self::Pdf => "pdf",
+        }
+    }
+
     /// Returns the MIME type prefix for this media type.
     #[must_use]
     pub const fn mime_prefix(&self) -> &'static str {
@@ -72,6 +111,12 @@ impl MediaType {
             Self::Audio => "audio",
             Self::Pdf => "application/pdf",
         }
+    }
+}
+
+impl fmt::Display for MediaType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -116,7 +161,7 @@ pub fn get_content_type(filename: &str) -> &'static str {
         Some("pdf") => "application/pdf",
 
         // Text/code types
-        Some("txt") => "text/plain; charset=utf-8",
+        Some("txt" | "roc") => "text/plain; charset=utf-8",
         Some("md" | "markdown") => "text/markdown; charset=utf-8",
         Some("html" | "htm") => "text/html; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
@@ -177,7 +222,8 @@ pub fn detect_mode(filename: &str) -> ContentMode {
 
         // Code and config files - raw mode
         Some(
-            "js" | "ts" | "jsx" | "tsx" | "mjs" | "cjs" | "rs" | "py" | "rb" | "go" | "java" | "c"
+            "js" | "ts" | "jsx" | "tsx" | "mjs" | "cjs" | "rs" | "roc" | "py" | "rb" | "go"
+            | "java" | "c"
             | "cpp" | "h" | "hpp" | "cs" | "swift" | "kt" | "scala" | "php" | "pl" | "sh" | "bash"
             | "zsh" | "fish" | "ps1" | "bat" | "cmd" | "json" | "toml" | "yaml" | "yml" | "xml"
             | "html" | "htm" | "css" | "scss" | "sass" | "less" | "sql" | "graphql" | "proto"
@@ -449,5 +495,44 @@ mod tests {
     fn test_get_content_type_unknown() {
         assert_eq!(get_content_type("file.unknown"), "application/octet-stream");
         assert_eq!(get_content_type("noextension"), "application/octet-stream");
+    }
+
+    #[test]
+    fn test_roc_source_detection_and_content_type() {
+        assert_eq!(detect_mode("main.roc"), ContentMode::Raw);
+        assert_eq!(detect_mode("App.ROC"), ContentMode::Raw);
+        assert_eq!(get_content_type("main.roc"), "text/plain; charset=utf-8");
+        assert_eq!(get_content_type("App.ROC"), "text/plain; charset=utf-8");
+    }
+
+    #[test]
+    fn test_content_mode_predicates_and_display() {
+        let img = ContentMode::Media(MediaType::Image);
+        assert!(img.is_media());
+        assert!(!img.is_binary());
+        assert_eq!(img.media_type(), Some(MediaType::Image));
+        assert_eq!(img.to_string(), "media");
+
+        assert!(ContentMode::Binary.is_binary());
+        assert!(!ContentMode::Binary.is_media());
+        assert_eq!(ContentMode::Binary.media_type(), None);
+        assert_eq!(ContentMode::Binary.to_string(), "binary");
+        assert_eq!(ContentMode::Rich.to_string(), "rich");
+        assert_eq!(ContentMode::Markdown.to_string(), "markdown");
+        assert_eq!(ContentMode::Plain.to_string(), "plain");
+        assert_eq!(ContentMode::Raw.to_string(), "raw");
+    }
+
+    #[test]
+    fn test_media_type_as_str_and_display() {
+        assert_eq!(MediaType::Image.as_str(), "image");
+        assert_eq!(MediaType::Video.as_str(), "video");
+        assert_eq!(MediaType::Audio.as_str(), "audio");
+        assert_eq!(MediaType::Pdf.as_str(), "pdf");
+
+        assert_eq!(MediaType::Image.to_string(), "image");
+        assert_eq!(MediaType::Video.to_string(), "video");
+        assert_eq!(MediaType::Audio.to_string(), "audio");
+        assert_eq!(MediaType::Pdf.to_string(), "pdf");
     }
 }
