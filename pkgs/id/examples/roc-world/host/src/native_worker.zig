@@ -6,10 +6,12 @@
 //! Wasm one: `init`, `update`, `view`, `layout`, `records`, `wants`,
 //! `snapshot`, `restore`.
 //!
-//! Frame: big-endian `u32` length (excluding itself), then one opcode byte
-//! and the payload. Reply: big-endian `u32` length, then `0` (failure) or `1`
-//! followed by the payload. A crash exits with code 2; the parent treats any
-//! exit, short read or oversize frame as a poisoned program.
+//! Frame: big-endian `u32` length (excluding itself, capped at `MAX_PAYLOAD` =
+//! 1 MiB), then one opcode byte (`1=init`, `2=update`, `3=view`, `4=records`,
+//! `5=wants`, `6=snapshot`, `7=restore`, `8=layout`; semantics match
+//! `../../ABI.md`) and the payload. Reply: big-endian `u32` length, then `0`
+//! (failure) or `1` followed by the payload. A crash exits with code 2; the
+//! parent treats any exit, short read or oversize frame as a poisoned program.
 
 const std = @import("std");
 const abi = @import("roc_platform_abi.zig");
