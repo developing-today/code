@@ -2448,8 +2448,17 @@ async function start() {
   const url = "./apps/"+id+"-web.wasm";
   // Keep the bytes for an isolated candidate when reopening a save.
   let bytes;
-  if (edition) bytes = Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0));
-  else {
+  if (edition) {
+    const encoded = Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0));
+    // Decode only the selected guest. Hashing and save/replay pins use the
+    // original Wasm bytes, exactly as they do in the hosted player.
+    if (edition.compression === "gzip") {
+      const stream = new Blob([encoded]).stream().pipeThrough(new DecompressionStream("gzip"));
+      bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    } else {
+      bytes = encoded;
+    }
+  } else {
     const response = await fetch(url);
     if (!response.ok) throw new Error("Could not load the app.");
     bytes = await response.arrayBuffer();
