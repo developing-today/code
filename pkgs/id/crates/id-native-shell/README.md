@@ -4,7 +4,9 @@ Native reference shell for `id` — F13.6, design
 `doc/2026-11-01_design_id788.md` (issue #788). A Bevy client speaking
 the F13.1 shell contract (`pkgs/id/contract/shell-contract.v1.json`):
 it renders the host's `view` frames and emits only the client frames
-the contract already names (`input`, `paste`, `resize`, `chat`). It
+the contract already names (`join`, `input`, `paste`, `resize`,
+`chat`, `screen_subscribe`, `form_result`, `provider_offer`,
+`provider_reply`). It
 adds no frame kinds and needs no host change.
 
 This crate is a workspace member but deliberately **not** a default
@@ -59,6 +61,31 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
   graphical list renders line for line. Richer directory
   surfaces (presence detail, counted/uncounted writer sides)
   remain later #5782 slices.
+- Additional landed modules in this crate:
+  - trusted form presentation (`src/form.rs`, `tests/form_widgets.rs`,
+    #8938): `FormPresenter` renders form surfaces carrying a
+    presentation token whose fields match this presenter's keyboard
+    input manifest, emitting `form_result` frames and re-presenting
+    on `form_result_status` rejections with a fresh token;
+  - local F13.7 provider adapter (`src/providers.rs`,
+    `tests/provider_file_read_e2e.rs`): per-world opt-in,
+    `LocalBounds`, immediate revoke, and local audit entries for
+    `CLIENT_FILE_READ_PROVIDER` (`FileReadExecutor`, enabled per
+    world when `ID_SHELL_FILE_READ_ROOT` is set) and
+    `CLIENT_NOTIFY_PROVIDER` (`NotifyExecutor`, `notify_needs_resync`);
+  - optional paged graph viewer command (`src/commands/graph_view.rs`,
+    `tests/graph_view.rs`, #10235): builds `GraphViewReport` from
+    authorized `id_core::graph::query::run` pages (`MIN_PAGES = 1`)
+    without a second graph store;
+  - offline working-set readiness projection
+    (`src/offline_working_set.rs`, `tests/offline_working_set.rs`):
+    request-scoped readiness status codes (`Request`, `Observation`)
+    without exposing unselected record data;
+  - local-only Ollama tag suggestions (`src/tag_suggestions.rs`):
+    explicitly invoked via `--suggest-tags <one-file>` with
+    `MAX_FILE_BYTES = 32 * 1024` and `MAX_SUGGESTIONS = 12`, keeping
+    selected file bytes outside the world provider API and requiring
+    fresh consent.
 
 ## Recorded shells v1 capability statements
 
@@ -101,7 +128,8 @@ the equivalent `-dev` packages for your distribution first.
 ## Running
 
 ```sh
-cargo run -p id-native-shell -- --node <node-id> --capability <cap> [--world <name>] [--addr <ip:port>] [--no-relay]
+cargo run -p id-native-shell -- [--node <node-id> --capability <cap>] [--world <name>] [--addr <ip:port>]... [--no-relay]
+cargo run -p id-native-shell -- --suggest-tags <one-file>
 ```
 
 With `--world` the shell joins that world directly: host views
