@@ -51,3 +51,10 @@ two ideal parallel branches with whole-ohm inputs. For example, 6 Ω and
 intermediate product and sum, then reports `Overflow` only if the reduced
 fraction cannot fit. This is ideal arithmetic, not component selection or
 an electrical safety check.
+
+`Runtime.remaining_after(available_mwh, effective_bps, segments)` applies
+up to 64 simulated load segments in order. Each segment rounds its
+required energy up independently. The first invalid or unaffordable
+segment is reported by zero-based index, without returning a partial
+balance. This conservative ideal model is for software previews, not
+physical battery sizing or safety-critical decisions.
