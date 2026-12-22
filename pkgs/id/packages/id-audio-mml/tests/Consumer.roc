@@ -442,3 +442,31 @@ expect match (
     (Ok(0), Err(TempoMap.Failure.InvalidMap), Err(TempoMap.Failure.Outside)) => Bool.True
     _ => Bool.False
 }
+
+seek_boundary_round_trip : List(TempoMap.Change), U64, U64 -> Bool
+seek_boundary_round_trip = |seek_check_map, seek_check_tick, seek_check_last|
+    match TempoMap.at(seek_check_map, seek_check_tick) {
+        Err(_) => Bool.False
+        Ok(boundary_us) => match TempoMap.tick_at(seek_check_map, boundary_us, seek_check_last) {
+            Err(_) => Bool.False
+            Ok(exact_tick) => exact_tick == seek_check_tick and if seek_check_tick == 0 {
+                boundary_us == 0
+            } else { match TempoMap.tick_at(seek_check_map, boundary_us - 1, seek_check_last) {
+                Ok(prior_tick) => prior_tick == seek_check_tick - 1
+                Err(_) => Bool.False
+            } }
+        }
+    }
+
+expect {
+    representative_seek_maps = [
+        [change(0, 20)],
+        [change(0, 400)],
+        [change(0, 137), change(1, 59), change(132, 333), change(512, 173)],
+        [change(0, 283), change(128, 20), change(255, 400), change(511, 121)],
+    ]
+    List.all(representative_seek_maps, |seek_check_map| {
+        all_seek_ticks = List.map_with_index(List.repeat(Bool.True, 513), |_, index| index)
+        List.all(all_seek_ticks, |tick_index| seek_boundary_round_trip(seek_check_map, tick_index, 512))
+    })
+}
