@@ -99,6 +99,41 @@ EditSpan := {}.{
         }
     }
 
+
+    ## Translate a scalar-aligned UTF-8 byte offset into UTF-16 code units.
+    byte_to_utf16 : Str, U64 -> Try(U64, ReplaceFailure)
+    byte_to_utf16 = |text, offset| {
+        bytes = Str.to_utf8(text)
+        match checked_range(bytes, offset, offset) {
+            Err(reason) => Err(reason)
+            Ok(_) => Ok(List.fold(List.take_first(bytes, offset), 0.U64, |units, byte|
+                if byte >= 240 { units + 2 }
+                else if byte < 128 or byte >= 192 { units + 1 }
+                else { units }))
+        }
+    }
+
+    ## Convert a browser UTF-16 position to bytes without splitting a surrogate pair.
+    utf16_to_byte : Str, U64 -> Try(U64, ReplaceFailure)
+    utf16_to_byte = |text, offset| {
+        if Str.count_utf8_bytes(text) > 4096 { Err(ReplaceFailure.TooManyBytes) }
+        else { seek_utf16(Str.to_utf8(text), 0, offset) }
+    }
+
+}
+
+seek_utf16 : List(U8), U64, U64 -> Try(U64, EditSpan.ReplaceFailure)
+seek_utf16 = |bytes, cursor_byte, left| {
+    if left == 0 { Ok(cursor_byte) }
+    else match List.get(bytes, cursor_byte) {
+        Err(_) => Err(EditSpan.ReplaceFailure.InvalidRange)
+        Ok(byte) => {
+            width = if byte < 128 { 1 } else if byte < 224 { 2 } else if byte < 240 { 3 } else { 4 }
+            units = if width == 4 { 2 } else { 1 }
+            if left < units { Err(EditSpan.ReplaceFailure.SplitScalar) }
+            else { seek_utf16(bytes, cursor_byte + width, left - units) }
+        }
+    }
 }
 
 checked_range : List(U8), U64, U64 -> Try({}, EditSpan.ReplaceFailure)
