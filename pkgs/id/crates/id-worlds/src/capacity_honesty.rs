@@ -728,3 +728,277 @@ mod tests {
         assert_eq!(report.unavailable().count(), 0);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod capacity_honesty_proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn arb_dimension() -> impl Strategy<Value = CapacityDimension> {
+        prop_oneof![
+            Just(CapacityDimension::Members),
+            Just(CapacityDimension::StorageBytes),
+            Just(CapacityDimension::FanOut),
+        ]
+    }
+
+    fn arb_thresholds() -> impl Strategy<Value = HonestyThresholds> {
+        (
+            0u32..=1000,
+            0u32..=1000,
+            0u64..=30 * SECONDS_PER_DAY,
+            0u64..=60 * SECONDS_PER_DAY,
+            1u64..=90 * SECONDS_PER_DAY,
+            0u64..=7 * SECONDS_PER_DAY,
+        )
+            .prop_map(
+                |(watch_p, warn_p, warn_h, watch_h, window_secs, stale_after_secs)| {
+                    let (watch_permille, warn_permille) = if watch_p <= warn_p {
+                        (watch_p, warn_p)
+                    } else {
+                        (warn_p, watch_p)
+                    };
+                    let (warn_horizon_secs, watch_horizon_secs) = if warn_h <= watch_h {
+                        (warn_h, watch_h)
+                    } else {
+                        (watch_h, warn_h)
+                    };
+                    HonestyThresholds {
+                        watch_permille,
+                        warn_permille,
+                        warn_horizon_secs,
+                        watch_horizon_secs,
+                        window_secs,
+                        stale_after_secs,
+                    }
+                },
+            )
+    }
+
+    proptest! {
+        #[test]
+        fn zero_cap_is_always_unavailable_no_cap(
+            dimension in arb_dimension(),
+            now in any::<u64>(),
+            raw_samples in prop::collection::vec((any::<u64>(), any::<u64>()), 0..16),
+            thresholds in arb_thresholds(),
+        ) {
+            let curve = CapacityCurve {
+                dimension,
+                cap: 0,
+                samples: raw_samples
+                    .into_iter()
+                    .map(|(at_unix, value)| CapacitySample { at_unix, value })
+                    .collect(),
+            };
+            let result = forecast(&curve, now, &thresholds);
+            prop_assert_eq!(
+                result.status,
+                ForecastStatus::Unavailable {
+                    reason: UnavailableReason::NoCap,
+                    measured_at_unix: None,
+                }
+            );
+            prop_assert_eq!(result.level(), None);
+        }
+
+        #[test]
+        fn sample_order_and_exact_duplicate_invariance(
+            dimension in arb_dimension(),
+            cap in 1u64..=10_000_000,
+            now in 1_000_000u64..=2_000_000_000,
+            offsets in prop::collection::vec((0u64..=100_000, 0u64..=20_000_000), 1..20),
+            dup_count in 1usize..=4,
+            thresholds in arb_thresholds(),
+        ) {
+            let samples: Vec<CapacitySample> = offsets
+                .into_iter()
+                .map(|(ago, value)| CapacitySample {
+                    at_unix: now.saturating_sub(ago),
+                    value,
+                })
+                .collect();
+            let base = CapacityCurve {
+                dimension,
+                cap,
+                samples: samples.clone(),
+            };
+            let mut duplicated = Vec::with_capacity(samples.len() * dup_count);
+            for _ in 0..dup_count {
+                duplicated.extend(samples.iter().rev().copied());
+            }
+            let retried = CapacityCurve {
+                dimension,
+                cap,
+                samples: duplicated,
+            };
+            prop_assert_eq!(
+                forecast(&base, now, &thresholds),
+                forecast(&retried, now, &thresholds)
+            );
+        }
+
+        #[test]
+        fn future_and_out_of_window_samples_are_ignored(
+            dimension in arb_dimension(),
+            cap in 1u64..=1_000_000,
+            now in 10_000_000u64..=1_900_000_000,
+            future_deltas in prop::collection::vec((1u64..=100_000, any::<u64>()), 1..8),
+            stale_old_deltas in prop::collection::vec((1u64..=100_000, any::<u64>()), 1..8),
+            thresholds in arb_thresholds(),
+        ) {
+            let mut samples = Vec::new();
+            for (delta, value) in future_deltas {
+                samples.push(CapacitySample {
+                    at_unix: now.saturating_add(delta),
+                    value,
+                });
+            }
+            let window_start = now.saturating_sub(thresholds.window_secs);
+            for (delta, value) in stale_old_deltas {
+                if let Some(at_unix) = window_start.checked_sub(delta) {
+                    samples.push(CapacitySample { at_unix, value });
+                }
+            }
+            let curve = CapacityCurve {
+                dimension,
+                cap,
+                samples,
+            };
+            prop_assert_eq!(
+                forecast(&curve, now, &thresholds).status,
+                ForecastStatus::Unavailable {
+                    reason: UnavailableReason::NoSamples,
+                    measured_at_unix: None,
+                }
+            );
+        }
+
+        #[test]
+        fn measured_forecast_invariants_hold_for_arbitrary_curves(
+            dimension in arb_dimension(),
+            cap in 1u64..=10_000_000,
+            now in 10_000_000u64..=1_900_000_000,
+            offsets in prop::collection::vec((0u64..=3_600, 0u64..=15_000_000), 1..24),
+            thresholds in arb_thresholds(),
+        ) {
+            let curve = CapacityCurve {
+                dimension,
+                cap,
+                samples: offsets
+                    .into_iter()
+                    .map(|(ago, value)| CapacitySample {
+                        at_unix: now.saturating_sub(ago),
+                        value,
+                    })
+                    .collect(),
+            };
+            let result = forecast(&curve, now, &thresholds);
+            if let ForecastStatus::Measured(m) = result.status {
+                prop_assert_eq!(m.remaining, cap.saturating_sub(m.current));
+                prop_assert!(m.measured_at_unix <= now);
+                prop_assert!(now.saturating_sub(m.measured_at_unix) <= thresholds.stale_after_secs);
+                prop_assert!(m.samples_used >= 1);
+                if m.current >= cap {
+                    prop_assert_eq!(m.level, CapacityLevel::AtCap);
+                    prop_assert_eq!(m.reasons, vec![LevelReason::AtCap]);
+                    prop_assert_eq!(m.eta_secs, Some(0));
+                } else {
+                    let expected_level = m
+                        .reasons
+                        .iter()
+                        .map(|r| r.level())
+                        .max()
+                        .unwrap_or(CapacityLevel::Ok);
+                    prop_assert_eq!(m.level, expected_level);
+                    for pair in m.reasons.windows(2) {
+                        prop_assert!(pair[0].level() >= pair[1].level());
+                    }
+                    if matches!(m.trend, None | Some(Trend::Flat | Trend::Falling { .. })) {
+                        prop_assert_eq!(m.eta_secs, None);
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn linear_rising_curve_matches_exact_slope_and_eta(
+            rate_per_day in 1u64..=500,
+            days in 2u64..=10,
+            headroom_days in 1u64..=20,
+        ) {
+            let now = 1_800_000_000u64;
+            let start_val = 1_000u64;
+            let end_val = start_val + rate_per_day * days;
+            let cap = end_val + rate_per_day * headroom_days;
+            let samples: Vec<CapacitySample> = (0..=days)
+                .map(|d| CapacitySample {
+                    at_unix: now - (days - d) * SECONDS_PER_DAY,
+                    value: start_val + rate_per_day * d,
+                })
+                .collect();
+            let curve = CapacityCurve {
+                dimension: CapacityDimension::Members,
+                cap,
+                samples,
+            };
+            let result = forecast(&curve, now, &HonestyThresholds::default());
+            match result.status {
+                ForecastStatus::Measured(m) => {
+                    prop_assert_eq!(m.current, end_val);
+                    prop_assert_eq!(m.remaining, rate_per_day * headroom_days);
+                    prop_assert_eq!(m.trend, Some(Trend::Rising { per_day: rate_per_day }));
+                    prop_assert_eq!(m.eta_secs, Some(headroom_days * SECONDS_PER_DAY));
+                }
+                ForecastStatus::Unavailable { reason, .. } => {
+                    prop_assert!(false, "expected measured forecast, got {reason:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn capacity_report_orders_dimensions_and_tracks_most_urgent(
+            cap_m in 0u64..=1_000,
+            cap_s in 0u64..=1_000,
+            cap_f in 0u64..=1_000,
+            val_m in 0u64..=1_200,
+            val_s in 0u64..=1_200,
+            val_f in 0u64..=1_200,
+        ) {
+            let now = 1_800_000_000u64;
+            let thresholds = HonestyThresholds::default();
+            let curves = vec![
+                CapacityCurve {
+                    dimension: CapacityDimension::FanOut,
+                    cap: cap_f,
+                    samples: vec![CapacitySample { at_unix: now, value: val_f }],
+                },
+                CapacityCurve {
+                    dimension: CapacityDimension::StorageBytes,
+                    cap: cap_s,
+                    samples: vec![CapacitySample { at_unix: now, value: val_s }],
+                },
+                CapacityCurve {
+                    dimension: CapacityDimension::Members,
+                    cap: cap_m,
+                    samples: vec![CapacitySample { at_unix: now, value: val_m }],
+                },
+            ];
+            let report = capacity_report(&curves, now, &thresholds);
+            prop_assert_eq!(report.schema, CAPACITY_REPORT_SCHEMA);
+            for pair in report.dimensions.windows(2) {
+                prop_assert!(pair[0].dimension <= pair[1].dimension);
+            }
+            let max_level = report.dimensions.iter().filter_map(DimensionForecast::level).max();
+            prop_assert_eq!(report.most_urgent().and_then(DimensionForecast::level), max_level);
+            let unavail_count = report
+                .dimensions
+                .iter()
+                .filter(|d| matches!(d.status, ForecastStatus::Unavailable { .. }))
+                .count();
+            prop_assert_eq!(report.unavailable().count(), unavail_count);
+        }
+    }
+}
