@@ -53,8 +53,18 @@ Meter := {}.{
         old_fill = if before.basis_points > 10_000 { 10_000 } else { before.basis_points }
         new_fill = if after.basis_points > 10_000 { 10_000 } else { after.basis_points }
         { change_bps: U64.to_i64_wrap(new_fill) - U64.to_i64_wrap(old_fill),
-            band_changed: before.band != after.band,
+            band_changed: bands_differ(before.band, after.band),
             overflow_changed: before.overflow != after.overflow,
             scale_changed: before.capacity != after.capacity or before.segments != after.segments }
     }
+}
+
+bands_differ : Meter.Band, Meter.Band -> Bool
+bands_differ = |before, after| match (before, after) {
+    (Meter.Band.Empty, Meter.Band.Empty) => Bool.False
+    (Meter.Band.Critical, Meter.Band.Critical) => Bool.False
+    (Meter.Band.Low, Meter.Band.Low) => Bool.False
+    (Meter.Band.Normal, Meter.Band.Normal) => Bool.False
+    (Meter.Band.Full, Meter.Band.Full) => Bool.False
+    _ => Bool.True
 }
