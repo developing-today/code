@@ -341,11 +341,11 @@ impl OperatorData {
         let collection = signed.verify()?;
         let dir = gallery_dir.join(OPERATOR_DIR).join(COLLECTIONS_DIR);
         std::fs::create_dir_all(&dir).map_err(|e| storage(&dir, &e))?;
-        let path = dir.join(format!(
-            "{}-{}.json",
-            &collection.operator[..16],
-            collection.name
-        ));
+        let operator_prefix = collection
+            .operator
+            .get(..16)
+            .ok_or(OperatorError::Signature)?;
+        let path = dir.join(format!("{operator_prefix}-{}.json", collection.name));
         let bytes =
             serde_json::to_vec_pretty(signed).map_err(|e| OperatorError::Storage(e.to_string()))?;
         std::fs::write(&path, bytes).map_err(|e| storage(&path, &e))
@@ -518,5 +518,85 @@ mod tests {
         assert!(check_author_key(&"ab".repeat(32)).is_ok());
         assert!(check_author_key(&"AB".repeat(32)).is_err());
         assert!(check_author_key("chess").is_err());
+    }
+
+    mod proptests {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn arb_portable_name() -> impl Strategy<Value = String> {
+            "[a-z0-9][a-z0-9-]{0,18}[a-z0-9]"
+        }
+
+        fn arb_title() -> impl Strategy<Value = String> {
+            "[a-zA-Z0-9 .,!?_-]{0,80}"
+        }
+
+        proptest! {
+            #[test]
+            fn signed_collection_round_trips_and_detects_signature_tampering(
+                seed in any::<[u8; 32]>(),
+                name in arb_portable_name(),
+                title in arb_title(),
+                revision in any::<u64>(),
+                flip_index in 0_usize..128,
+            ) {
+                let key = SigningKey::from_bytes(&seed);
+                let signed = SignedCollection::sign(&name, &title, revision, Vec::new(), &key).unwrap();
+                let verified = signed.verify().unwrap();
+                prop_assert_eq!(verified.name, name);
+                prop_assert_eq!(verified.title, title);
+                prop_assert_eq!(verified.revision, revision);
+
+                let encoded = serde_json::to_string(&signed).unwrap();
+                let decoded: SignedCollection = serde_json::from_str(&encoded).unwrap();
+                prop_assert_eq!(&decoded, &signed);
+
+                let mut sig_bytes = signed.signature.into_bytes();
+                let idx = flip_index % sig_bytes.len();
+                sig_bytes[idx] = if sig_bytes[idx] == b'0' { b'1' } else { b'0' };
+                let tampered = SignedCollection {
+                    collection: signed.collection,
+                    signature: String::from_utf8(sig_bytes).unwrap(),
+                };
+                prop_assert!(matches!(tampered.verify(), Err(OperatorError::Signature)));
+            }
+
+            #[test]
+            fn operator_overlay_check_enforces_hex_keys_and_tag_limits(
+                key_hex in "[0-9a-f]{64}",
+                tags in proptest::collection::vec(arb_portable_name(), 0..=MAX_OPERATOR_TAGS),
+                extra in 1_usize..4,
+            ) {
+                let mut ok_overlay = OperatorOverlay::default();
+                ok_overlay.programs.insert(key_hex.clone(), tags.clone());
+                prop_assert!(ok_overlay.check().is_ok());
+
+                let mut too_many = vec!["featured".to_owned(); MAX_OPERATOR_TAGS.saturating_add(extra)];
+                too_many.truncate(MAX_OPERATOR_TAGS.saturating_add(extra));
+                let mut bad_overlay = OperatorOverlay::default();
+                bad_overlay.authors.insert(key_hex, too_many);
+                prop_assert!(matches!(bad_overlay.check(), Err(OperatorError::Overlay(_))));
+            }
+
+            #[test]
+            fn insert_collection_keeps_only_strictly_higher_revisions(
+                seed in any::<[u8; 32]>(),
+                name in arb_portable_name(),
+                r1 in any::<u64>(),
+                r2 in any::<u64>(),
+            ) {
+                let key = SigningKey::from_bytes(&seed);
+                let c1 = SignedCollection::sign(&name, "first", r1, Vec::new(), &key).unwrap();
+                let c2 = SignedCollection::sign(&name, "second", r2, Vec::new(), &key).unwrap();
+                let mut data = OperatorData::default();
+                prop_assert!(data.insert_collection(c1).unwrap());
+                let replaced = data.insert_collection(c2).unwrap();
+                prop_assert_eq!(replaced, r2 > r1);
+                let stored = data.collections.values().next().unwrap().verify().unwrap();
+                prop_assert_eq!(stored.revision, r1.max(r2));
+            }
+        }
     }
 }
