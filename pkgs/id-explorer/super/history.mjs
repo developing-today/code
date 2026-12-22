@@ -764,3 +764,315 @@ function reviewScene(api,frames,back,sameOwner) {
   api.onClose(pause)
   draw()
 }
+
+const zeroScope = 'u-' + '0'.repeat(64)
+const validAccountScope = id => typeof id === 'string' && id !== zeroScope && /^u-[0-9a-f]{3,64}$/.test(id)
+const IDENTITY_STORAGE_KEY_RE = /(?:^|[._-])(?:auth[-_]?changed|session|account|identity)(?:[._-]|$)/i
+
+export function isIdentityStorageKey(key) {
+  if (key === null) return true
+  if (typeof key !== 'string' || !key) return false
+  if (key === 'id.launchpad.auth-changed') return true
+  return IDENTITY_STORAGE_KEY_RE.test(key)
+}
+
+function normalizeIdentityScope(value) {
+  if (value === 'guest' || value === null) return 'guest'
+  if (validAccountScope(value)) return value
+  return null
+}
+
+function parseIdentityProbe(result) {
+  if (result === null || result === 'guest') return { ok: true, scope: 'guest' }
+  if (typeof result === 'string') {
+    const scope = normalizeIdentityScope(result)
+    return scope ? { ok: true, scope } : { ok: false, error: Error('Invalid identity scope') }
+  }
+  if (!result || typeof result !== 'object') {
+    return { ok: false, error: Error('Malformed identity response') }
+  }
+  if (result.transient === true || result.error) {
+    return {
+      ok: false,
+      error: result.error instanceof Error ? result.error : Error(String(result.error || 'Transient identity check failure')),
+    }
+  }
+  if (typeof result.status === 'number' && (result.status === 0 || result.status === 408 || result.status === 429 || result.status >= 500)) {
+    return { ok: false, error: Error('Identity check failed with HTTP ' + result.status) }
+  }
+  if (result.ok === false) {
+    return { ok: false, error: Error('Identity check returned not-ok') }
+  }
+  if (result.guest === true) return { ok: true, scope: 'guest' }
+  for (const field of ['scope', 'account', 'id']) {
+    if (Object.hasOwn(result, field)) {
+      const normalized = normalizeIdentityScope(result[field])
+      if (normalized) return { ok: true, scope: normalized }
+      return { ok: false, error: Error('Invalid identity ' + field) }
+    }
+  }
+  return { ok: false, error: Error('Missing identity field') }
+}
+
+// Bounded session-change identity recheck controller (#27781).
+// Serializes probes behind a single in-flight promise lock and enforces a
+// minIntervalMs cooldown on ambient triggers (visibility/focus/online).
+// Explicit force:true bypasses the cooldown only for real scope-signal events
+// (such as cross-tab storage broadcasts) and still serializes behind the lock.
+export function createIdentityWatcher({
+  initialScope = 'guest',
+  probe,
+  minIntervalMs = 5000,
+  now = () => Date.now(),
+  onScopeChange,
+  onTransientError,
+  onStateChange,
+} = {}) {
+  if (typeof probe !== 'function') throw TypeError('probe must be a function')
+  const intervalMs = Number.isFinite(minIntervalMs) && minIntervalMs >= 0 ? minIntervalMs : 5000
+  let currentScope = normalizeIdentityScope(initialScope) ?? 'guest'
+  let status = 'idle'
+  let privateControlsLocked = false
+  let consecutiveFailures = 0
+  let lastReason = null
+  let lastProbeAt = null
+  let disposed = false
+  let inFlight = null
+  let pendingForceReason = null
+  let pendingFollowUp = null
+  let probes = 0
+  let coalesced = 0
+  let transientErrors = 0
+  let scopeChanges = 0
+
+  function metrics() {
+    return { probes, coalesced, transientErrors, scopeChanges, lastProbeAt }
+  }
+  function state() {
+    return {
+      scope: currentScope,
+      status,
+      privateControlsLocked,
+      consecutiveFailures,
+      lastReason,
+      lastProbeAt,
+      disposed,
+      inFlight: Boolean(inFlight),
+    }
+  }
+  function emitState() {
+    try { onStateChange?.(state()) } catch { /* Listener errors must not stall the lock. */ }
+  }
+  function disposedResult() {
+    return {
+      scope: currentScope,
+      status: 'disposed',
+      changed: false,
+      coalesced: false,
+      transient: false,
+      locked: privateControlsLocked,
+      skipped: true,
+      disposed: true,
+    }
+  }
+
+  function executeProbe(safeReason, force) {
+    if (disposed) return Promise.resolve(disposedResult())
+    lastProbeAt = now()
+    lastReason = safeReason
+    probes += 1
+    if (force) privateControlsLocked = true
+    status = 'checking'
+    emitState()
+
+    const run = (async () => {
+      let raw
+      try {
+        raw = await probe(safeReason)
+      } catch (err) {
+        if (disposed) return disposedResult()
+        transientErrors += 1
+        consecutiveFailures += 1
+        status = 'transient'
+        privateControlsLocked = true
+        emitState()
+        onTransientError?.({ error: err, reason: safeReason, consecutiveFailures, scope: currentScope })
+        return {
+          scope: currentScope,
+          status: 'transient',
+          changed: false,
+          coalesced: false,
+          transient: true,
+          locked: true,
+          error: err,
+          skipped: false,
+          disposed: false,
+        }
+      }
+      if (disposed) return disposedResult()
+      const parsed = parseIdentityProbe(raw)
+      if (!parsed.ok) {
+        transientErrors += 1
+        consecutiveFailures += 1
+        status = 'transient'
+        privateControlsLocked = true
+        emitState()
+        onTransientError?.({ error: parsed.error, reason: safeReason, consecutiveFailures, scope: currentScope })
+        return {
+          scope: currentScope,
+          status: 'transient',
+          changed: false,
+          coalesced: false,
+          transient: true,
+          locked: true,
+          error: parsed.error,
+          skipped: false,
+          disposed: false,
+        }
+      }
+      const nextScope = parsed.scope
+      if (nextScope !== currentScope) {
+        const from = currentScope
+        currentScope = nextScope
+        scopeChanges += 1
+        consecutiveFailures = 0
+        status = 'changed'
+        privateControlsLocked = true
+        emitState()
+        onScopeChange?.({ from, to: nextScope, reason: safeReason })
+        return {
+          scope: currentScope,
+          from,
+          to: nextScope,
+          status: 'changed',
+          changed: true,
+          coalesced: false,
+          transient: false,
+          locked: true,
+          skipped: false,
+          disposed: false,
+        }
+      }
+      consecutiveFailures = 0
+      if (scopeChanges === 0) {
+        privateControlsLocked = false
+        status = 'ok'
+      } else {
+        privateControlsLocked = true
+        status = 'changed'
+      }
+      emitState()
+      return {
+        scope: currentScope,
+        status,
+        changed: false,
+        coalesced: false,
+        transient: false,
+        locked: privateControlsLocked,
+        skipped: false,
+        disposed: false,
+      }
+    })()
+
+    inFlight = run
+    run.finally(() => {
+      if (inFlight === run) inFlight = null
+    })
+    return run
+  }
+
+  function check(reason = 'check', opts = {}) {
+    if (disposed) return Promise.resolve(disposedResult())
+    const safeReason = typeof reason === 'string' && reason ? reason : 'check'
+    const force = opts?.force === true
+
+    if (pendingFollowUp) {
+      coalesced += 1
+      if (force) {
+        privateControlsLocked = true
+        lastReason = safeReason
+        pendingForceReason = safeReason
+        emitState()
+      }
+      return pendingFollowUp
+    }
+
+    if (inFlight) {
+      if (force) {
+        privateControlsLocked = true
+        lastReason = safeReason
+        pendingForceReason = safeReason
+        emitState()
+        pendingFollowUp = inFlight.then(() => {
+          const nextReason = pendingForceReason
+          pendingForceReason = null
+          pendingFollowUp = null
+          if (disposed || !nextReason) {
+            coalesced += 1
+            return disposed ? disposedResult() : {
+              scope: currentScope,
+              status,
+              changed: false,
+              coalesced: true,
+              transient: status === 'transient',
+              locked: privateControlsLocked,
+              skipped: true,
+              disposed: false,
+            }
+          }
+          return executeProbe(nextReason, true)
+        })
+        return pendingFollowUp
+      }
+      coalesced += 1
+      return inFlight
+    }
+
+    const elapsed = lastProbeAt === null ? Infinity : now() - lastProbeAt
+    if (!force && elapsed >= 0 && elapsed < intervalMs) {
+      coalesced += 1
+      return Promise.resolve({
+        scope: currentScope,
+        status,
+        changed: false,
+        coalesced: true,
+        transient: status === 'transient',
+        locked: privateControlsLocked,
+        skipped: true,
+        disposed: false,
+      })
+    }
+
+    return executeProbe(safeReason, force)
+  }
+
+  function notifyStorage(key) {
+    if (disposed) return Promise.resolve(disposedResult())
+    if (!isIdentityStorageKey(key)) {
+      return Promise.resolve({
+        scope: currentScope,
+        status,
+        changed: false,
+        coalesced: false,
+        transient: status === 'transient',
+        locked: privateControlsLocked,
+        skipped: true,
+        disposed: false,
+        ignored: true,
+      })
+    }
+    const label = key === null ? 'storage:clear' : 'storage:' + key
+    return check(label, { force: true })
+  }
+
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    pendingForceReason = null
+    pendingFollowUp = null
+    status = 'disposed'
+    emitState()
+  }
+
+  return { check, notifyStorage, state, metrics, dispose }
+}
