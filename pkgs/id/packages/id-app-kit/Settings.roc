@@ -15,6 +15,10 @@ Settings := {}.{
     SettingValue : [BoolVal(Bool), IntVal(I64), StrVal(Str)]
     Entry : { key : Str, value : SettingValue }
 
+    ## Hard upper bound on UTF-8 bytes accepted by apply_patch.
+    max_patch_bytes : U64
+    max_patch_bytes = 4096
+
     ## Materialize the default Entry list in schema order.
     defaults : List(Field) -> List(Entry)
     defaults = |schema| List.map(schema, |field| { key: field.key, value: default_value(field.kind) })
@@ -23,7 +27,7 @@ Settings := {}.{
     ## against the declared schema, validating every field and type cleanly.
     apply_patch : List(Field), List(Entry), Str -> Try(List(Entry), [InvalidSettings, UnknownField(Str), InvalidValue(Str)])
     apply_patch = |schema, current, raw| {
-        if Str.count_utf8_bytes(raw) > 4096 {
+        if Str.count_utf8_bytes(raw) > max_patch_bytes {
             Err(InvalidSettings)
         } else {
             trimmed = Str.trim(raw)
@@ -124,6 +128,19 @@ Settings := {}.{
     ## True when every declared schema field currently matches its default value.
     is_default : List(Field), List(Entry) -> Bool
     is_default = |schema, entries| List.is_empty(Settings.dirty_keys(schema, entries))
+
+    ## Count how many declared schema fields currently differ from their default value.
+    dirty_count : List(Field), List(Entry) -> U64
+    dirty_count = |schema, entries| List.len(Settings.dirty_keys(schema, entries))
+
+    ## Report whether the schema declares a field with the given key.
+    has_field : List(Field), Str -> Bool
+    has_field = |schema, key| List.any(schema, |field| field.key == key)
+
+    ## Return schema-ordered keys of fields that affect cohort identity.
+    cohort_keys : List(Field) -> List(Str)
+    cohort_keys = |schema|
+        List.map(List.keep_if(schema, |field| field.affects_cohort), |field| field.key)
 
     ## Reset one declared schema field back to its default while preserving other entries.
     reset_field : List(Field), List(Entry), Str -> Try(List(Entry), [UnknownField(Str)])
@@ -443,4 +460,26 @@ expect {
         Settings.dirty_keys(schema, after_reset) == ["sound"] and
         Settings.get_int(after_reset, "speed", 0) == 2 and
         unknown_err
+}
+
+# Unit expectations for max_patch_bytes, has_field, cohort_keys, and dirty_count.
+expect {
+    schema : List(Settings.Field)
+    schema = [
+        { key: "sound", label: "Sound", kind: BoolField(Bool.True), affects_cohort: Bool.False },
+        { key: "speed", label: "Speed", kind: IntRangeField({ default: 2, min: 1, max: 5 }), affects_cohort: Bool.True },
+        { key: "mode", label: "Mode", kind: EnumField({ default: "classic", options: ["classic", "timed"] }), affects_cohort: Bool.True },
+    ]
+    base = Settings.defaults(schema)
+    cosmetic = match Settings.apply_patch(schema, base, "sound=false") {
+        Ok(next) => next
+        Err(_) => base
+    }
+    Settings.max_patch_bytes == 4096
+        and Settings.has_field(schema, "speed")
+        and !Settings.has_field(schema, "unknown")
+        and Settings.cohort_keys(schema) == ["speed", "mode"]
+        and Settings.dirty_count(schema, base) == 0
+        and Settings.dirty_count(schema, cosmetic) == 1
+        and Settings.compute_cohort(schema, cosmetic) == Settings.compute_cohort(schema, base)
 }
