@@ -217,15 +217,19 @@ pub fn update_recency(facts: &ListingFacts, now_ms: u64) -> UpdateRecency {
 /// [`TransparencyCompleteness`]. Pure.
 #[must_use]
 pub fn transparency_completeness(facts: &ListingFacts) -> TransparencyCompleteness {
-    let logged = facts
-        .worlds
-        .iter()
-        .filter(|world| facts.transparency_worlds.contains(world))
-        .count() as u64;
+    let worlds = u64::try_from(facts.worlds.len()).unwrap_or(u64::MAX);
+    let logged = u64::try_from(
+        facts
+            .worlds
+            .iter()
+            .filter(|world| facts.transparency_worlds.contains(world))
+            .count(),
+    )
+    .unwrap_or(u64::MAX);
     TransparencyCompleteness {
-        worlds: facts.worlds.len() as u64,
+        worlds,
         logged_worlds: logged,
-        complete: logged == facts.worlds.len() as u64,
+        complete: logged == worlds,
     }
 }
 
