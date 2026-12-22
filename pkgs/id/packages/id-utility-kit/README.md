@@ -6,7 +6,7 @@ Use `util: "../package.roc"` in a sibling consumer such as [the tests](tests/pac
 
 ## Module: `Workspace`
 
-- **Initialization**: `Workspace.initial(history_cap)` (default undo cap `64`) and `Workspace.with_caps(active, history_cap, undo_cap)`.
+- **Initialization**: `Workspace.initial(history_cap)` (uses `Workspace.default_undo_cap` = `64`; `Workspace.default_history_cap` = `32` is also exported for callers) and `Workspace.with_caps(active, history_cap, undo_cap)`.
 - **Presets**: `save_preset(ws, name, input, summary)` trims outer ASCII whitespace, rejects blank names with `Err(EmptyPresetName)`, and updates existing entries in place on duplicate name. `load_preset(ws, name)` commits the saved snapshot to `active` (undoable, clearing redo). `delete_preset(ws, name)` removes a preset or returns `Err(PresetNotFound)`. `list_presets(ws)` returns presets in insertion order.
 - **History ring buffer**: `record_entry(ws, label, input, summary)` appends with a monotonic `seq` starting at `1` and evicts the oldest entries beyond `history_cap`. `recent_entries(ws)` returns entries newest-first. `clear_history(ws)` empties history without resetting `next_seq` or touching pinned slots.
 - **Comparison slots A & B**: `pin_slot_a(ws, entry)` and `pin_slot_b(ws, entry)` store independent value copies in `slot_a` and `slot_b`. `clear_slots(ws)` resets both to `Empty`. `has_comparison(ws)` is `Bool.True` only when both slots are pinned.
