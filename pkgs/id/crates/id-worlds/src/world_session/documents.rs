@@ -86,7 +86,9 @@ pub(crate) async fn list_document_names(
 /// Raw byte length is not enough — a quote-heavy name grows when
 /// serialized, and the frame budget is a serialized budget.
 pub(crate) fn document_name_wire_size(name: &str) -> usize {
-    serde_json::to_vec(name).map_or(name.len() + 2, |bytes| bytes.len()) + 1
+    serde_json::to_vec(name)
+        .map_or(name.len().saturating_add(2), |bytes| bytes.len())
+        .saturating_add(1)
 }
 
 /// One page of document names under the records byte-page rule: the
@@ -100,14 +102,14 @@ pub(crate) fn document_names_page(
     let mut more = false;
     for name in names {
         let size = document_name_wire_size(name);
-        if used + size > MAX_RECORDS_PAGE_BYTES {
+        if used.saturating_add(size) > MAX_RECORDS_PAGE_BYTES {
             if page.is_empty() {
                 return Err("a document name is too large to serve in one page");
             }
             more = true;
             break;
         }
-        used += size;
+        used = used.saturating_add(size);
         page.push(name.clone());
     }
     let next_after = if more { page.last().cloned() } else { None };
@@ -123,7 +125,7 @@ pub(crate) fn document_names_page(
 /// the cursor only ever names a served name that sorts before every
 /// evicted name, or the last served name below the smallest evicted
 /// name.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct DocumentPageSelector {
     heap: std::collections::BinaryHeap<String>,
     heap_bytes: usize,
@@ -132,11 +134,11 @@ pub(crate) struct DocumentPageSelector {
 
 impl DocumentPageSelector {
     pub(crate) fn push(&mut self, name: String) {
-        self.heap_bytes += document_name_wire_size(&name);
+        self.heap_bytes = self.heap_bytes.saturating_add(document_name_wire_size(&name));
         self.heap.push(name);
         while self.heap_bytes > MAX_RECORDS_PAGE_BYTES && self.heap.len() > 1 {
             let evicted = self.heap.pop().unwrap_or_default();
-            self.heap_bytes -= document_name_wire_size(&evicted);
+            self.heap_bytes = self.heap_bytes.saturating_sub(document_name_wire_size(&evicted));
             if self
                 .min_evicted
                 .as_deref()
@@ -216,12 +218,12 @@ pub(crate) async fn list_public_documents(
     for name in list_document_names(store, prefix, None).await? {
         let line = format!("{name}\n");
         if names.len() >= MAX_DOCUMENT_LIST_ITEMS
-            || total_bytes + line.len() > MAX_DOCUMENT_LIST_BYTES
+            || total_bytes.saturating_add(line.len()) > MAX_DOCUMENT_LIST_BYTES
         {
             truncated = true;
             break;
         }
-        total_bytes += line.len();
+        total_bytes = total_bytes.saturating_add(line.len());
         names.push(name);
     }
     let mut output = String::from("public named files:\n");
@@ -323,5 +325,102 @@ pub(crate) async fn document_session<I: SessionIo>(
             Ok(())
         }
         Err(error) => Err(error.message()),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use std::collections::BTreeSet;
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn prop_public_and_viewable_document_name_rules(
+            stem in "[a-zA-Z0-9._\-]{0,32}",
+            ext in prop_oneof![
+                Just(""),
+                Just(".md"),
+                Just(".MD"),
+                Just(".markdown"),
+                Just(".Markdown"),
+                Just(".txt"),
+                Just(".TXT"),
+                Just(".rs"),
+                Just(".json"),
+            ],
+            sep in prop_oneof![Just(""), Just("/"), Just("\\"), Just("\n")],
+        ) {
+            let name = format!("{stem}{sep}{ext}");
+            let expected_public = !name.is_empty()
+                && !crate::tags::is_internal_tag(&name)
+                && !name.contains('/')
+                && !name.contains('\\')
+                && !name.chars().any(char::is_control);
+            prop_assert_eq!(is_public_document_name(&name), expected_public);
+
+            let lower = name.to_ascii_lowercase();
+            let expected_viewable = expected_public
+                && (lower.ends_with(".md")
+                    || lower.ends_with(".markdown")
+                    || lower.ends_with(".txt"));
+            prop_assert_eq!(is_viewable_document_name(&name), expected_viewable);
+            if is_viewable_document_name(&name) {
+                prop_assert!(is_public_document_name(&name));
+            }
+        }
+
+        #[test]
+        fn prop_document_name_wire_size_matches_json_plus_separator(
+            name in "[^\x00]{0,128}",
+        ) {
+            let wire = document_name_wire_size(&name);
+            let encoded_len = serde_json::to_vec(&name).unwrap().len();
+            prop_assert_eq!(wire, encoded_len.saturating_add(1));
+            prop_assert!(wire >= name.len().saturating_add(3));
+        }
+
+        #[test]
+        fn prop_document_names_page_respects_budget_and_cursor(
+            mut names in prop::collection::vec("[a-z0-9\-_]{1,64}", 0..80),
+        ) {
+            names.sort();
+            names.dedup();
+            let (page, next_after) = document_names_page(&names).unwrap();
+            let used: usize = page.iter().map(|n| document_name_wire_size(n)).sum();
+            prop_assert!(used <= MAX_RECORDS_PAGE_BYTES);
+            prop_assert_eq!(&page[..], &names[..page.len()]);
+            if page.len() < names.len() {
+                prop_assert_eq!(next_after.as_deref(), page.last().map(String::as_str));
+            } else {
+                prop_assert_eq!(next_after, None);
+            }
+        }
+
+        #[test]
+        fn prop_document_page_selector_preserves_order_and_never_skips(
+            raw_names in prop::collection::vec("[a-z0-9\-_]{1,48}", 0..80),
+        ) {
+            let unique: BTreeSet<String> = raw_names.into_iter().collect();
+            let expected: Vec<String> = unique.iter().cloned().collect();
+
+            let mut selector = DocumentPageSelector::default();
+            for name in unique.iter().rev() {
+                selector.push(name.clone());
+            }
+            let (page, next_after) = selector.finish().unwrap();
+            let used: usize = page.iter().map(|n| document_name_wire_size(n)).sum();
+            prop_assert!(used <= MAX_RECORDS_PAGE_BYTES);
+            prop_assert!(page.windows(2).all(|w| w[0] < w[1]));
+            prop_assert_eq!(&page[..], &expected[..page.len()]);
+            if page.len() < expected.len() {
+                prop_assert_eq!(next_after.as_deref(), page.last().map(String::as_str));
+            } else {
+                prop_assert_eq!(next_after, None);
+            }
+        }
     }
 }
