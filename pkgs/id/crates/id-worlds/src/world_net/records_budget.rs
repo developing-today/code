@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 
 /// Budget for validating records returned by a plain records query.
 /// Enforces the same caps as `parse_records` and `read_records`.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct RecordsBudget {
     record_count: usize,
     last_key: Option<String>,
@@ -38,15 +38,15 @@ impl RecordsBudget {
             crate::world::MAX_RECORD_VALUE_BYTES
         );
 
-        // Check total count
-        self.record_count = self
+        // Check total count (commit state only after all checks pass)
+        let next_count = self
             .record_count
             .checked_add(1)
             .context("record count overflow")?;
         anyhow::ensure!(
-            self.record_count <= crate::world::MAX_RECORDS,
+            next_count <= crate::world::MAX_RECORDS,
             "records query contains more than {} records; the limit is {}",
-            self.record_count,
+            next_count,
             crate::world::MAX_RECORDS
         );
 
@@ -58,6 +58,7 @@ impl RecordsBudget {
             );
         }
 
+        self.record_count = next_count;
         self.last_key = Some(key.to_owned());
         Ok(())
     }
