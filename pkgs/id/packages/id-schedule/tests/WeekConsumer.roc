@@ -187,3 +187,28 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    next_slot_windows = [when(0, 100, 60), when(0, 200, 80)]
+    match (
+        WeekWindow.next_slot(next_slot_windows, { day: 0, minute: 150 }, 10),
+        WeekWindow.next_slot(next_slot_windows, { day: 0, minute: 150 }, 11),
+        WeekWindow.next_slot(next_slot_windows, { day: 0, minute: 150 }, 81),
+        WeekWindow.next_slot([when(6, 1380, 120)], { day: 6, minute: 1430 }, 60),
+        WeekWindow.next_slot([when(6, 1380, 120)], { day: 6, minute: 1430 }, 80),
+    ) {
+        (Ok(WeekWindow.Slot.Wait(0)), Ok(WeekWindow.Slot.Wait(50)), Ok(WeekWindow.Slot.NoSlot),
+            Ok(WeekWindow.Slot.Wait(0)), Ok(WeekWindow.Slot.Wait(10030))) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (
+    WeekWindow.next_slot([when(3, 10, 10080)], { day: 5, minute: 3 }, 10080),
+    WeekWindow.next_slot([when(3, 10, 10080)], { day: 5, minute: 3 }, 0),
+    WeekWindow.next_slot([when(3, 10, 10080)], { day: 7, minute: 0 }, 1),
+) {
+    (Ok(WeekWindow.Slot.Wait(0)), Err(WeekWindow.SlotFailure.InvalidDuration),
+        Err(WeekWindow.SlotFailure.Window(WeekWindow.ManyFailure.InvalidCurrent))) => Bool.True
+    _ => Bool.False
+}
