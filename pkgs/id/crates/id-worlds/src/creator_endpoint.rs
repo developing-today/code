@@ -283,15 +283,17 @@ pub fn serve(
         .cloned()
         .collect();
     let mut totals = DashboardTotals {
-        worlds: worlds.len() as u64,
+        worlds: u64::try_from(worlds.len()).unwrap_or(u64::MAX),
         ..DashboardTotals::default()
     };
     for world in &worlds {
-        totals.joins_issued += world.joins_issued;
-        totals.joins_revoked += world.joins_revoked;
-        totals.program_runs += world.program_runs;
-        totals.draft_programs += world.draft_programs;
-        totals.published_programs += world.published_programs;
+        totals.joins_issued = totals.joins_issued.saturating_add(world.joins_issued);
+        totals.joins_revoked = totals.joins_revoked.saturating_add(world.joins_revoked);
+        totals.program_runs = totals.program_runs.saturating_add(world.program_runs);
+        totals.draft_programs = totals.draft_programs.saturating_add(world.draft_programs);
+        totals.published_programs = totals
+            .published_programs
+            .saturating_add(world.published_programs);
     }
     Ok(EndpointView {
         schema_version: ENDPOINT_SCHEMA_VERSION,
