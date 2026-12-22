@@ -105,3 +105,8 @@ active at the source start tick. Strictly interior changes are rebased;
 the stop boundary is excluded. Empty clips keep their opening tempo.
 Invalid or out-of-source tempo markers are rejected before returning a
 score. This preserves tempo directions and exact tick positions.
+
+`Arrangement.retrograde(timeline)` mirrors note intervals around the
+timeline duration, swapping leading and trailing silence. Note pitches and
+durations are unchanged, and running it twice restores the original
+validated timeline. This does not transform a separate tempo map.

@@ -316,3 +316,30 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    retrograde_input : Track.Timeline
+    retrograde_input = { length_ticks: 20, events: [
+        { start_tick: 2, duration_ticks: 3, midi: 60 },
+        { start_tick: 9, duration_ticks: 4, midi: 67 },
+    ] }
+    match Arrangement.retrograde(retrograde_input) {
+        Err(_) => Bool.False
+        Ok(reversed_score) => match Arrangement.retrograde(reversed_score) {
+            Err(_) => Bool.False
+            Ok(restored_score) =>
+                reversed_score.length_ticks == 20 and restored_score.length_ticks == 20
+                and List.map(reversed_score.events, |note| (note.start_tick, note.duration_ticks, note.midi))
+                    == [(7, 4, 67), (15, 3, 60)]
+                and List.map(restored_score.events, |note| (note.start_tick, note.duration_ticks, note.midi))
+                    == [(2, 3, 60), (9, 4, 67)]
+        }
+    }
+}
+
+expect match (Arrangement.retrograde({ length_ticks: 12, events: [] }),
+    Arrangement.retrograde({ length_ticks: 4, events: [{ start_tick: 3, duration_ticks: 2, midi: 60 }] })) {
+    (Ok(silent_score), Err(Arrangement.Failure.BadEvent(0))) =>
+        silent_score.length_ticks == 12 and List.len(silent_score.events) == 0
+    _ => Bool.False
+}
