@@ -47,6 +47,229 @@ import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas } from "./club/grid-canvas.mjs";
 
+const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
+
+/**
+ * Return true when the player should hide the raw CLI #line bar for an app
+ * that provides a dedicated graphical form UI.
+ */
+export function shouldHideCommandLine(appId) {
+  return SEMANTIC_CLI_HIDDEN_APPS.has(appId);
+}
+
+/**
+ * Convert raw guest stdio/telemetry status strings into concise user-facing text.
+ * Preserves meaningful non-telemetry status and error messages unchanged.
+ */
+export function cleanSemanticStatus(text, appId = "") {
+  if (typeof text !== "string") return "";
+  const raw = text.trim();
+  if (!raw) return "";
+
+  const statusPrefixMatch = raw.match(/^(Status:\s*)(.+)$/i);
+  const statusPrefix = statusPrefixMatch ? statusPrefixMatch[1] : "";
+  const body = (statusPrefixMatch ? statusPrefixMatch[2] : raw).trim();
+  const wrap = value => (value ? statusPrefix + value : "");
+
+  // Keep explicit error messages untouched (even if preceded by telemetry after "|").
+  if (body.includes(" | ")) {
+    const segments = body.split(/\s*\|\s*/).filter(Boolean);
+    const errorSeg = segments.find(seg => /^ERROR\b/i.test(seg));
+    if (errorSeg) return wrap(errorSeg.trim());
+    const cleanedSegments = segments.map(seg => cleanSemanticStatus(seg, appId)).filter(Boolean);
+    if (cleanedSegments.length >= 2) {
+      const first = cleanedSegments[0];
+      const last = cleanedSegments.at(-1);
+      if (/^Ready\b/i.test(last)) return wrap(first);
+      if (/^(Saved|Cleared)\b/i.test(last) || /^[A-Z]+\d+\s*=/.test(last)) return wrap(last);
+      return wrap([...new Set(cleanedSegments)].join(" · "));
+    }
+    return wrap(cleanedSegments[0] ?? "");
+  }
+
+  // Preserve non-telemetry errors/warnings verbatim.
+  if (/^(ERROR|ERR|SYNTAX|OVERFLOW|CANCELLED)\b/i.test(body)) {
+    return wrap(body);
+  }
+
+  const plural = (count, singular, many = singular + "s") => {
+    const n = Number(count);
+    return `${count} ${n === 1 ? singular : many}`;
+  };
+
+  // Spreadsheet replies: SET_OK A1=40, UNSET_OK A1, VAL B1=80.
+  const setOk = body.match(/^SET_OK\s+([A-Z]+[0-9]+)=(.+)$/i);
+  if (setOk) return wrap(`Saved ${setOk[1]} = ${setOk[2]}`);
+  const unsetOk = body.match(/^UNSET_OK\s+([A-Z]+[0-9]+)$/i);
+  if (unsetOk) return wrap(`Cleared ${unsetOk[1]}`);
+  const valReply = body.match(/^VAL\s+([A-Z]+[0-9]+)=(.+)$/i);
+  if (valReply) return wrap(`${valReply[1]} = ${valReply[2]}`);
+
+  // Sanitizer reply from html-viewer.
+  if (/^SANITIZED\s+/i.test(body) && /=/.test(body)) {
+    const kv = new Map();
+    for (const [, k, v] of body.matchAll(/\b([a-z_]+)=([^\s]+)/gi)) kv.set(k.toLowerCase(), v);
+    const parts = [];
+    if (kv.has("scripts") && Number(kv.get("scripts")) > 0) parts.push(plural(kv.get("scripts"), "script") + " stripped");
+    if (kv.has("handlers") && Number(kv.get("handlers")) > 0) parts.push(plural(kv.get("handlers"), "handler") + " stripped");
+    if (kv.has("urls") && Number(kv.get("urls")) > 0) parts.push(plural(kv.get("urls"), "URL") + " neutralized");
+    if (kv.has("links")) parts.push(plural(kv.get("links"), "link"));
+    return wrap(parts.length ? parts.join(" · ") : "Sanitized");
+  }
+
+  // Raw READY / WHITEBOARD telemetry prefixes and pure key=value status bars.
+  const isReady = /^READY(?:\s|$)/i.test(body);
+  const isWhiteboard = /^WHITEBOARD(?:\s|$)/i.test(body);
+  const kvMatches = [...body.matchAll(/\b([a-z_][a-z0-9_]*)=([^\s]+)/gi)];
+  const telemetryKeys = new Set([
+    "theme", "vp", "order", "stripped_scripts", "stripped_handlers",
+    "neutralized_urls", "ops", "clock", "audit", "viewer",
+    "links", "boards", "topics", "notes", "frames", "cells", "path",
+  ]);
+  const hasTelemetryKv = kvMatches.some(([, k]) => telemetryKeys.has(k.toLowerCase()));
+
+  if (isReady || isWhiteboard || hasTelemetryKv) {
+    const residual = body
+      .replace(/^(?:READY|WHITEBOARD)(?:\s+\S+)?/i, "")
+      .replace(/\b[a-z_][a-z0-9_]*=[^\s]+/gi, "")
+      .trim();
+
+    if (residual === "") {
+      const kv = new Map();
+      for (const [, k, v] of kvMatches) kv.set(k.toLowerCase(), v);
+      const parts = [];
+      if (kv.has("path")) parts.push(kv.get("path"));
+      if (kv.has("cells")) parts.push(plural(kv.get("cells"), "cell"));
+      if (kv.has("boards")) parts.push(plural(kv.get("boards"), "board"));
+      if (kv.has("topics")) parts.push(plural(kv.get("topics"), "topic"));
+      if (kv.has("notes")) parts.push(plural(kv.get("notes"), "note"));
+      if (kv.has("frames")) parts.push(plural(kv.get("frames"), "frame"));
+      if (kv.has("links")) parts.push(plural(kv.get("links"), "link"));
+      if (kv.has("stripped_scripts") && Number(kv.get("stripped_scripts")) > 0) {
+        parts.push(plural(kv.get("stripped_scripts"), "script") + " stripped");
+      }
+      if (kv.has("stripped_handlers") && Number(kv.get("stripped_handlers")) > 0) {
+        parts.push(plural(kv.get("stripped_handlers"), "handler") + " stripped");
+      }
+      if (kv.has("neutralized_urls") && Number(kv.get("neutralized_urls")) > 0) {
+        parts.push(plural(kv.get("neutralized_urls"), "URL") + " neutralized");
+      }
+      if (isReady && appId === "html-viewer") return wrap("Ready");
+      if (parts.length > 0) return wrap(parts.join(" · "));
+      return wrap("Ready");
+    }
+  }
+
+  return wrap(body);
+}
+
+/**
+ * Remove consecutive stacked identical headings inside semantic containers and
+ * deduplicate repeated action buttons with identical normalized labels inside
+ * the same semantic view (preserving per-row controls inside tables and lists).
+ */
+export function dedupeSemanticSurface(root, appId = "", opts = {}) {
+  if (!root || typeof root.querySelectorAll !== "function") return;
+  void appId;
+  const norm = value => String(value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+
+  // 1. Collapse consecutive identical headings within each semantic container.
+  const containers = [
+    root,
+    ...root.querySelectorAll(".semantic-view, .sem-page, .sem-card, .sem-section, .sem-panel"),
+  ];
+  const seenContainers = new Set();
+  for (const container of containers) {
+    if (!container || seenContainers.has(container)) continue;
+    seenContainers.add(container);
+    const children = container.children ? [...container.children] : [];
+    let prevHeading = null;
+    for (const child of children) {
+      const tag = String(child?.tagName ?? "").toUpperCase();
+      if (/^H[1-6]$/.test(tag)) {
+        const key = norm(child.textContent);
+        if (key && key === prevHeading) {
+          child.remove?.();
+        } else {
+          prevHeading = key || null;
+        }
+      } else {
+        prevHeading = null;
+      }
+    }
+  }
+
+  // 2. Deduplicate repeated action buttons with identical normalized labels.
+  const matchAncestor = (el, selector, tags, classRe) => {
+    if (typeof el.closest === "function") return Boolean(el.closest(selector));
+    let cur = el.parentElement;
+    while (cur && cur !== root) {
+      const tag = String(cur.tagName ?? "").toUpperCase();
+      const cls = String(cur.className ?? "");
+      if ((tags && tags.includes(tag)) || (classRe && classRe.test(cls))) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  };
+  const inCollection = el => matchAncestor(
+    el,
+    "table, ul, ol, dl, .sem-list, .local-channels",
+    ["TABLE", "UL", "OL", "DL"],
+    /\b(sem-list|local-channels)\b/,
+  );
+  const inToolbar = el => matchAncestor(
+    el,
+    ".sem-doc-actions, .sem-toolbar",
+    null,
+    /\b(sem-doc-actions|sem-toolbar)\b/,
+  );
+  const inForm = el => matchAncestor(el, "form", ["FORM"], null);
+
+  const externalLabels = new Set(
+    Array.isArray(opts?.externalActionLabels)
+      ? opts.externalActionLabels.map(norm).filter(Boolean)
+      : [],
+  );
+
+  const buttons = [...root.querySelectorAll("button")].filter(btn => !inCollection(btn));
+  // Prefer keeping form buttons over toolbar duplicates when labels collide.
+  const ordered = [
+    ...buttons.filter(btn => inForm(btn)),
+    ...buttons.filter(btn => !inForm(btn) && !inToolbar(btn)),
+    ...buttons.filter(btn => !inForm(btn) && inToolbar(btn)),
+  ];
+  const seenLabels = new Set();
+  for (const btn of ordered) {
+    const label = norm(btn.textContent);
+    if (!label) continue;
+    if (seenLabels.has(label) || (inToolbar(btn) && externalLabels.has(label))) {
+      btn.remove?.();
+    } else {
+      seenLabels.add(label);
+    }
+  }
+
+  for (const bar of root.querySelectorAll(".sem-doc-actions, .sem-toolbar")) {
+    if (!bar.children || bar.children.length === 0) bar.remove?.();
+  }
+}
+
+/**
+ * Serialize a multiline paste draft into pastebin guest commands,
+ * escaping dot-lines (`.`, `..*`, `.cancel`) and terminating with `.`.
+ */
+export function serializePastebinCommands(text, title = "") {
+  if (typeof text !== "string") return [];
+  const rawLines = text.replace(/\r\n?/g, "\n").split("\n");
+  if (rawLines.every(line => line.length === 0)) return [];
+  const cleanTitle = typeof title === "string" ? title.trim().replace(/[\r\n]+/g, " ") : "";
+  const startCmd = cleanTitle ? `paste ${cleanTitle}` : "paste";
+  const escaped = rawLines.map(line =>
+    line === "." || line.startsWith("..") || line.trim() === ".cancel" ? "." + line : line,
+  );
+  return [startCmd, ...escaped, "."];
+}
+
 const $ = id => document.getElementById(id);
 // Only the offline build embeds this constant. Its modules are the same
 // repository-built files shipped in the player, with no user content.
@@ -489,6 +712,7 @@ const examples = {
 const hints = {
   "sky-courier":"Buy food with buy 0, fly to Ember with fly 1 and sell with sell 0. Try Drift Haven in the store for illustrated routes and shared docks.",
   "obsidian":"Use [[double brackets]] to link notes. Save & move keeps the whole vault together.",
+  "sheets":"Use the Formula Bar to edit cells, then choose Set Cell.",
   "bridge":"Start with bid 1C, then switch seats with as e and enter bid pass.",
   "codenames":"Choose as red-spymaster and give a clue such as clue river 2. Switch to as red-agent and enter guess 1.",
   "lounge":"Change seats to join as another player. The local clock updates every five seconds.",
@@ -617,7 +841,7 @@ function controls(kind) {
     $("keys").after(modeBtn);
   }
   if (id==="window-tax") syncWindowTaxLevel(app.view());
-  if (isDedicatedUtility) $("line").hidden=true;
+  if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
   if (id==="pacifism") {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
       const b=document.createElement("button");
@@ -1096,7 +1320,99 @@ const commandPrompts = new Map([
   ["sticky-didit/add_note",["note ","Enter note <ID> <text>."]],
   ["sticky-didit/record_didit",["didit ","Enter didit <expectation ID> [author]."]],
 ]);
+let pasteFormOpen = false;
+let pasteDraftTitle = "";
+let pasteDraftBody = "";
+
+function mountPastebinComposer(focus = false) {
+  if (id !== "pastebin" || !pasteFormOpen) return;
+  const existing = surface.querySelector('form[data-form-id="pastebin_compose"]');
+  if (existing) {
+    if (focus) existing.querySelector("textarea")?.focus();
+    return;
+  }
+  const form = document.createElement("form");
+  form.className = "sem-form sem-paste-form";
+  form.dataset.formId = "pastebin_compose";
+
+  const titleLabel = document.createElement("label");
+  titleLabel.className = "sem-field";
+  const titleSpan = document.createElement("span");
+  titleSpan.textContent = "Title (optional)";
+  const titleInput = document.createElement("input");
+  titleInput.type = "text";
+  titleInput.name = "title";
+  titleInput.className = "sem-field-input";
+  titleInput.placeholder = "Untitled paste";
+  titleInput.value = pasteDraftTitle;
+  titleInput.oninput = () => { pasteDraftTitle = titleInput.value; };
+  titleLabel.append(titleSpan, titleInput);
+
+  const bodyLabel = document.createElement("label");
+  bodyLabel.className = "sem-field";
+  const bodySpan = document.createElement("span");
+  bodySpan.textContent = "Paste text";
+  const bodyArea = document.createElement("textarea");
+  bodyArea.name = "body";
+  bodyArea.rows = 8;
+  bodyArea.required = true;
+  bodyArea.className = "sem-field-input sem-paste-textarea";
+  bodyArea.placeholder = "Paste or type multiple lines here…";
+  bodyArea.value = pasteDraftBody;
+  bodyArea.oninput = () => { pasteDraftBody = bodyArea.value; };
+  bodyLabel.append(bodySpan, bodyArea);
+
+  const actions = document.createElement("div");
+  actions.className = "sem-paste-actions";
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "submit";
+  saveBtn.className = "primary";
+  saveBtn.textContent = "Save paste";
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "sem-paste-cancel";
+  cancelBtn.textContent = "Cancel";
+  cancelBtn.onclick = () => {
+    pasteFormOpen = false;
+    pasteDraftTitle = "";
+    pasteDraftBody = "";
+    paint(true);
+    surface.focus({ preventScroll: true });
+  };
+  actions.append(saveBtn, cancelBtn);
+
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (replayActive) return;
+    const cmds = serializePastebinCommands(bodyArea.value, titleInput.value);
+    if (!cmds.length) {
+      $("hint").textContent = "Enter at least one line to save.";
+      bodyArea.focus();
+      return;
+    }
+    pasteFormOpen = false;
+    pasteDraftTitle = "";
+    pasteDraftBody = "";
+    update(() => {
+      join();
+      for (const cmd of cmds) moveGuest(player, cmd);
+    });
+    surface.focus({ preventScroll: true });
+  };
+
+  form.append(titleLabel, bodyLabel, actions);
+  const toolbar = surface.querySelector(".sem-doc-actions");
+  if (toolbar) toolbar.before(form);
+  else surface.append(form);
+  if (focus) bodyArea.focus();
+}
+
 function action(name) {
+  if (id === "pastebin" && name === "paste") {
+    pasteFormOpen = true;
+    mountPastebinComposer(true);
+    return;
+  }
   const form = toolbarForm(id,name);
   if (form) {
     const target = surface.querySelector('form[data-form-id="'+form+'"]');
@@ -1281,6 +1597,26 @@ function paint(preserve = false, steering = false) {
   if (id === "instagram") {
     const upload = surface.querySelector('[data-action="upload_media"]');
     if (upload) upload.textContent = "Write a local caption";
+  }
+  if (kind === "semantic") {
+    for (const el of surface.querySelectorAll(".sem-status-bar, .sem-alert, .sem-note")) {
+      if (el.children?.length) continue;
+      const cleaned = cleanSemanticStatus(el.textContent, id);
+      if (cleaned && cleaned !== el.textContent) el.textContent = cleaned;
+    }
+    for (const el of surface.querySelectorAll(".sem-text")) {
+      if (el.children?.length) continue;
+      const raw = el.textContent || "";
+      if (!/^Status:\s*/i.test(raw.trim())) continue;
+      const cleaned = cleanSemanticStatus(raw, id);
+      if (cleaned && cleaned !== raw) el.textContent = cleaned;
+    }
+    const restartBtn = $("restart");
+    const externalActionLabels = restartBtn && !restartBtn.hidden && restartBtn.textContent
+      ? [restartBtn.textContent]
+      : [];
+    dedupeSemanticSurface(surface, id, { externalActionLabels });
+    if (id === "pastebin" && pasteFormOpen) mountPastebinComposer(false);
   }
   if (id === "chip8") {
     const state = app.records();
@@ -2102,7 +2438,8 @@ async function start() {
   checklistLocalization = id === "checklist"
     ? await loadChecklistLocalization({appVersion:meta.version}) : null;
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
-  const notes = unsupported.length ? "This local session can't reach "+formatList(unsupported.map(capName))+
+  const unsupportedLabels = [...new Set(unsupported.map(capName))];
+  const notes = unsupportedLabels.length ? "This local session can't reach "+formatList(unsupportedLabels)+
     " — the app still works with what's saved in this browser" : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
   const challenge = (game || id==="asteroids") && !edition ? new URL(location.href).searchParams.get("seed") : null;

@@ -28,6 +28,8 @@ OUT_JSON = REPO_ROOT / "pkgs" / "id-explorer" / "src" / "app-metadata.json"
 FEATURED_IDS = {
     "echo-spire", "abyss-ledger", "guildhall-frontier", "core-arena",
     "street-brawler", "horde-vanguard", "deck-delver", "sand-factory",
+    "chomper-maze", "tetromino-well", "axiom-blocks", "star-sector-bbs",
+    "dragon-inn-door", "bastion-turn",
     "rune-caverns", "falling-sand-lab", "asteroids", "space-invaders",
     "pacifism", "twinstick-arena", "vector-tank", "chess", "shogi",
     "go", "sokoban", "basalt-borough", "loomdeep", "obsidian", "checklist",
@@ -37,11 +39,14 @@ FEATURED_IDS = {
 REPLAY_OVERLAY_IDS = {
     "echo-spire", "abyss-ledger", "core-arena", "paper-comet",
     "sokoban", "cave-copter", "comet-rally", "sand-factory",
+    "chomper-maze", "tetromino-well", "axiom-blocks",
 }
 
 PROGRESSION_IDS = {
     "abyss-ledger", "guildhall-frontier", "rune-caverns", "echo-spire",
     "core-arena", "horde-vanguard", "deck-delver", "street-brawler",
+    "chomper-maze", "tetromino-well", "axiom-blocks", "star-sector-bbs",
+    "dragon-inn-door", "bastion-turn",
     "pig-picnic", "summit-dice", "paper-comet", "glimmer-otter",
     "faultline", "bulls-and-cows", "basalt-borough", "loomdeep",
     "emberhold", "cistern-keep", "crank-castle", "delta-works",
@@ -102,6 +107,24 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
     elif app_id == "sand-factory":
         category, genres, play_style, era, players = "game", ["falling-sand", "automation", "sandbox"], "sandbox", "modern-indie", "1"
         mechanics = ["cellular-automata", "fluid-physics", "logistics", "blueprints", "production-goals"]
+    elif app_id == "chomper-maze":
+        category, genres, play_style, era, players = "game", ["arcade", "maze", "replay-overlay"], "solo", "1980s-arcade", "1"
+        mechanics = ["pellets", "power-pellets", "ghost-ai", "multi-replay-overlay", "high-score"]
+    elif app_id == "tetromino-well":
+        category, genres, play_style, era, players = "game", ["arcade", "puzzle", "replay-overlay"], "solo", "1980s-arcade", "1"
+        mechanics = ["7-bag", "line-clear", "hard-drop", "replay-audit", "multi-replay-overlay"]
+    elif app_id == "axiom-blocks":
+        category, genres, play_style, era, players = "game", ["puzzle", "logic", "replay-overlay"], "solo", "modern-indie", "1"
+        mechanics = ["rule-mutation", "word-blocks", "push-chains", "undo", "multi-replay-overlay"]
+    elif app_id == "star-sector-bbs":
+        category, genres, play_style, era, players = "game", ["bbs-door", "economy", "strategy"], "async-multiplayer", "1990s-bbs", "1+"
+        mechanics = ["warp-graph", "commodity-arbitrage", "daily-turns", "ship-upgrades", "banking"]
+    elif app_id == "dragon-inn-door":
+        category, genres, play_style, era, players = "game", ["bbs-door", "rpg", "adventure"], "async-multiplayer", "1990s-bbs", "1+"
+        mechanics = ["daily-turns", "forest-encounters", "npcs", "quests", "equipment", "boss-fights"]
+    elif app_id == "bastion-turn":
+        category, genres, play_style, era, players = "game", ["tactics", "roguelike", "strategy"], "solo", "modern-indie", "1"
+        mechanics = ["enemy-intents", "displacement-push", "grid-defense", "death-ghosts", "meta-progression"]
     elif any(k in app_id for k in SOCIAL_KW):
         category, genres, play_style, era, players = "social", ["social", "collaboration"], "live-multiplayer", "2000s-web", "1+"
         mechanics = ["messaging", "identity", "sharing"]

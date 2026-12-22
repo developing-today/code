@@ -471,11 +471,14 @@ function pair({ticket,verifier,code},linking,switchFrom) {
     modal.removeEventListener("close",stop);
   }
   const done=button("android-finish",linking ? "Review link" : "I approved this app",()=>check(true));
-  const back=button("android-back",linking ? "Back to Linked IDs" : "Back to sign-in options",()=>{
+  const back=button("android-back",linking ? "Back to Linked IDs" : "Back to sign-in options",async()=>{
     if (busy) return;
     stop();
     if (linking) return manageIDs(linking.owner);
-    if (connected) return location.replace("/try/store/?account=1");
+    if (connected) {
+      await clearShellCache();
+      return location.replace("/try/store/?account=1");
+    }
     accountDialog({switchFrom});
   });
   document.addEventListener("visibilitychange",resume);

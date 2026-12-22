@@ -327,7 +327,7 @@ async function read(state, bucket, row, c, request) {
   if (rangeSpec != null) {
     const res = parseRangeHeader(rangeSpec, row.size);
     if (res.error === 416) {
-      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}` });
+      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}`, "accept-ranges": "bytes" });
     }
     if (res.error) return fail(400, "Invalid Range header.");
     parsedRange = res.range;
@@ -335,7 +335,7 @@ async function read(state, bucket, row, c, request) {
     const off = c.offset ?? 0;
     const len = c.length ?? (row.size - off);
     if (row.size === 0 || off >= row.size || len === 0) {
-      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}` });
+      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}`, "accept-ranges": "bytes" });
     }
     parsedRange = { start: off, end: Math.min(off + len - 1, row.size - 1) };
   }

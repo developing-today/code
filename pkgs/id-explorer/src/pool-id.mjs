@@ -16,10 +16,10 @@ export const POOL_SQL_EXCLUDED_LIST = POOL_EXCLUDED_IDS.map((id) => `'${id}'`).j
 
 const POOL_IDS = new Set(POOL_EXCLUDED_IDS);
 const POOL_IDS_FLAT = new Set(POOL_EXCLUDED_IDS.map((id) => id.replace(/-/g, "")));
-const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
-const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u2800\u3164\uffa0]+/gu;
-const POOL_SEP_RE = /[\s_./\\:\-\p{Pd}\u2043\u2212\u3002\uff61]+/gu;
-const MAX_PERCENT_DECODE_ROUNDS = 8;
+const POOL_FAST_STRIP_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g;
+const POOL_STRIP_RE = /[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]+/gu;
+const POOL_SEP_RE = /[\s_./\\:\-+\p{Pd}\u2043\u2212\u3002\uff61]+/gu;
+const MAX_PERCENT_DECODE_ROUNDS = 16;
 
 function stripInvisible(text) {
   return text.replace(POOL_FAST_STRIP_RE, "").replace(POOL_STRIP_RE, "");

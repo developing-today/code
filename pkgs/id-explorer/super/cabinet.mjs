@@ -118,10 +118,46 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
   }
 }
 
+const REPLAY_EXCLUDED_IDS=new Set([
+  'pool','super-backroom-pool','backroom-pool','super-pool',
+  'pool-table','backroom-pool-table','super-pool-table','super-backroom-pool-table',
+])
+
+export function isReplayCapable(game){
+  if(!game||typeof game!=='object')return false
+  const id=String(game.id||'').trim().toLowerCase()
+  if(!id||REPLAY_EXCLUDED_IDS.has(id))return false
+  if(game.leaderboardSupport?.excluded===true)return false
+  return Boolean(
+    game.hasReplayOverlay===true||
+    game.verified===true||
+    game.leaderboardSupport?.eligible===true||
+    id==='rally'
+  )
+}
+
+export function replayOverlayURL(game){
+  if(!isReplayCapable(game))return null
+  const id=String(game.id||'').trim()
+  return '/try/player/replays/?app='+encodeURIComponent(id)+'&overlay=1'
+}
+
 export function cabinetView(api,dialog,frame,prefs,game=null){
+  const activeGame=game??api?.currentGame??null
   const header=dialog.querySelector('header'),exit=header.querySelector('#exit')
   const expand=document.createElement('button')
   expand.type='button'
+  const watchURL=replayOverlayURL(activeGame)
+  let watchLink=null
+  if(watchURL){
+    watchLink=document.createElement('a')
+    watchLink.href=watchURL
+    watchLink.target='_blank'
+    watchLink.rel='noopener noreferrer'
+    watchLink.className='cabinet-watch-runs'
+    watchLink.textContent='Watch all runs'
+    watchLink.setAttribute('aria-label','Watch all runs for '+String(activeGame?.title||activeGame?.id||'this game'))
+  }
   const scoresBtn=document.createElement('button')
   scoresBtn.type='button'
   scoresBtn.textContent='Scores'
@@ -160,6 +196,15 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       b.setAttribute('aria-pressed',String(drawerTab===id))
       b.onclick=()=>{drawerTab=id;renderDrawer()}
       tabs.append(b)
+    }
+    if(watchURL){
+      const allRuns=document.createElement('a')
+      allRuns.href=watchURL
+      allRuns.target='_blank'
+      allRuns.rel='noopener noreferrer'
+      allRuns.className='cabinet-watch-runs cabinet-drawer-runs'
+      allRuns.textContent='Watch all runs'
+      tabs.append(allRuns)
     }
     drawer.append(tabs)
     const status=document.createElement('p')
@@ -202,7 +247,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     scoresBtn.setAttribute('aria-expanded','true')
     renderDrawer()
     if(!loaded){
-      loaded=await fetchCabinetScores(game,{local:api?.local})
+      loaded=await fetchCabinetScores(activeGame,{local:api?.local})
       if(!disposed&&drawer)renderDrawer()
     }
   }
@@ -226,6 +271,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   }
   dialog.classList.add('game-view')
   dialog.classList.toggle('framed',!!frame)
+  if(watchLink)header.insertBefore(watchLink,exit)
   header.insertBefore(scoresBtn,exit)
   header.insertBefore(expand,exit)
   const oldLabel=exit.getAttribute('aria-label')
@@ -235,6 +281,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   api.onClose(()=>{
     disposed=true
     document.removeEventListener('fullscreenchange',update)
+    watchLink?.remove()
     scoresBtn.remove()
     drawer?.remove()
     expand.remove()

@@ -652,22 +652,7 @@ export function warehouse(api) {
     }
     const panel=api.panel('FREIGHT  /  '+dot(s))
     if(full)api.contacts?.protect()
-    panel.innerHTML=`<style>
-    .freight{width:min(100%,420px);margin:auto;box-sizing:border-box;border:7px ridge #859796;border-radius:8px;background:#031b14;color:#84ffb0;padding:10px;font:15px/1.45 ui-monospace,monospace;box-shadow:inset 0 0 25px #000}
-    .freight canvas{display:block;width:100%;aspect-ratio:1.22;background:#041a12;cursor:crosshair}
-    .freight :is(input,button){background:#102d21;color:inherit;font:inherit;min-height:42px;border-radius:3px;border:1px solid #42845e;padding:5px 6px;min-width:0;box-sizing:border-box;touch-action:manipulation}
-    .freight button:hover,.freight button:focus-visible{background:#206041}
-    .freight form{display:flex;align-items:center;gap:5px;margin-block:6px}
-    .freight form input{font-size:16px;width:calc(2ch + 10px);text-align:right;flex:none}
-    .freight form button{flex:auto}
-    .freight [role=status]{overflow-wrap:anywhere;min-height:1.6em;color:#c1ffbc;font-weight:bold}
-    .freight nav{max-height:176px;overflow:auto}
-    .freight nav button{width:100%;display:block;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .freight [type=search]{width:100%;margin-bottom:5px;font-size:16px}
-    .freight aside{display:flex;gap:4px;flex-wrap:wrap}
-    .freight aside button{flex:1}
-    .freight [hidden]{display:none}
-    </style>
+    panel.innerHTML=`
     <section class="freight">
     <div role="status" aria-live="polite"></div>
     <canvas width="620" height="508" aria-label="Cabinet and visitor positions"></canvas>
