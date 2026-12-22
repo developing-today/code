@@ -81,3 +81,21 @@ expect match (
         and free_choice.index == 0 and free_choice.offer.quantity == 3
     _ => Bool.False
 }
+
+expect match (
+    UnitPrice.whole_pack_cost(offer(299, 3), 5),
+    UnitPrice.whole_pack_cost(offer(399, 4), 4),
+    UnitPrice.whole_pack_cost(offer(299, 3), 0),
+    UnitPrice.whole_pack_cost(offer(0, 0), 0),
+    UnitPrice.whole_pack_cost(offer(18446744073709551615, 1), 2),
+    UnitPrice.whole_pack_cost(offer(0, 2), 18446744073709551615),
+    UnitPrice.whole_pack_cost(offer(1, 1), 18446744073709551615),
+) {
+    (Ok(rounded), Ok(exact_pack), Ok(no_packs), Err(UnitPrice.PurchaseFailure.ZeroQuantity),
+        Err(UnitPrice.PurchaseFailure.Overflow), Err(UnitPrice.PurchaseFailure.Overflow), Ok(limit_purchase)) =>
+        rounded.packs == 2 and rounded.units == 6 and rounded.cost_minor == 598
+        and exact_pack.packs == 1 and exact_pack.units == 4 and exact_pack.cost_minor == 399
+        and no_packs.packs == 0 and no_packs.units == 0 and no_packs.cost_minor == 0
+        and limit_purchase.packs == 18446744073709551615 and limit_purchase.cost_minor == 18446744073709551615
+    _ => Bool.False
+}
