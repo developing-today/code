@@ -36,7 +36,7 @@
 //   DELETE /accounts/{account_id}/d1/database/{uuid}
 
 import { ProviderError, type TenantDatabaseHandle, type TenantDatabaseProvider } from "./tenant-ops.ts";
-import type { Jurisdiction } from "./routing.ts";
+import { SUPPORTED_JURISDICTIONS, type Jurisdiction } from "./routing.ts";
 
 export const CLOUDFLARE_API_BASE = "https://api.cloudflare.com/client/v4";
 
@@ -56,6 +56,8 @@ export interface CloudflareD1ProviderConfig {
 
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
 const REQUEST_ID = /^tenant-db:([0-9a-z]{1,64})$/;
+const TOKEN_CONTROL_CHARS = /[\r\n]/;
+const SUPPORTED_JURISDICTION_SET: ReadonlySet<string> = new Set(SUPPORTED_JURISDICTIONS);
 
 /** The D1 database name for a provisioning request id: deterministic,
  * so a retry in any process names the same database. */
@@ -91,13 +93,16 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
     if (!ACCOUNT_ID.test(config.accountId)) {
       throw new Error("D1 provider: the account id is not a 32-character Cloudflare account id");
     }
-    if (config.apiToken === "") {
+    if (config.apiToken.trim() === "") {
       throw new Error("D1 provider: no API token is bound");
+    }
+    if (TOKEN_CONTROL_CHARS.test(config.apiToken)) {
+      throw new Error("D1 provider: API token contains invalid header characters");
     }
     this.accountId = config.accountId;
     this.apiToken = config.apiToken;
     this.fetchFn = config.fetch ?? ((input, init) => fetch(input, init));
-    this.apiBase = config.apiBase ?? CLOUDFLARE_API_BASE;
+    this.apiBase = (config.apiBase ?? CLOUDFLARE_API_BASE).replace(/\/+$/, "");
   }
 
   private databasesUrl(): string {
@@ -154,6 +159,9 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
     if (intent.backend !== "d1") {
       throw new ProviderError(`D1 provider: cannot create a ${intent.backend} database`, false);
     }
+    if (!SUPPORTED_JURISDICTION_SET.has(intent.jurisdiction)) {
+      throw new ProviderError(`D1 provider: unsupported jurisdiction ${String(intent.jurisdiction)}`, false);
+    }
     const name = tenantDatabaseName(intent.requestId);
     const answer = await this.call("create", this.databasesUrl(), {
       method: "POST",
@@ -183,8 +191,12 @@ export class CloudflareD1Provider implements TenantDatabaseProvider {
       throw new ProviderError("D1 lookup: the answer carries no database list", true);
     }
     // The API's name filter is a search, not an equality test: only an
-    // exact name is this request's database.
-    const matches = (result as D1Database[]).filter((db) => db.name === name);
+    // exact name is this request's database. Ignore null or non-object entries
+    // rather than throwing a raw TypeError on malformed API payloads.
+    const matches = (result as unknown[]).filter(
+      (db): db is D1Database =>
+        typeof db === "object" && db !== null && !Array.isArray(db) && (db as D1Database).name === name,
+    );
     if (matches.length === 0) return null;
     if (matches.length > 1) {
       // Names are unique within an account; two answers means the
@@ -218,7 +230,7 @@ export function cloudflareD1ProviderFromEnv(
 ): CloudflareD1Provider | null {
   const accountId = env.D1_PROVISIONING_ACCOUNT_ID;
   const apiToken = env.D1_PROVISIONING_API_TOKEN;
-  if (!accountId || !apiToken) return null;
+  if (!accountId || !apiToken || apiToken.trim() === "" || TOKEN_CONTROL_CHARS.test(apiToken)) return null;
   // A malformed account id is a misconfiguration, not a reason to
   // call the API: no provider, so provisioning fails closed.
   if (!ACCOUNT_ID.test(accountId)) return null;
