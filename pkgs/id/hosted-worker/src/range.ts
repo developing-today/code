@@ -42,16 +42,25 @@ export const DEFAULT_RANGE_PARAMS: RangeParams = {
 };
 
 export function checkParams(params: RangeParams): RangeParams {
-  if (params.k < 2) throw new Error(`K must be at least 2, or a split makes no progress (got ${params.k})`);
-  if (params.t < 1)
-    throw new Error(`T must be at least 1, or one mismatched key never ends the sync (got ${params.t})`);
-  if (params.frameBudget < MIN_FRAME_BUDGET || params.frameBudget > FRAME_CAP) {
+  if (!Number.isSafeInteger(params.k) || params.k < 2) {
+    throw new Error(`K must be a safe integer of at least 2, or a split makes no progress (got ${params.k})`);
+  }
+  if (!Number.isSafeInteger(params.t) || params.t < 1) {
+    throw new Error(`T must be a safe integer of at least 1, or one mismatched key never ends the sync (got ${params.t})`);
+  }
+  if (
+    !Number.isSafeInteger(params.frameBudget) ||
+    params.frameBudget < MIN_FRAME_BUDGET ||
+    params.frameBudget > FRAME_CAP
+  ) {
     throw new Error(
-      `the frame budget must be from ${MIN_FRAME_BUDGET} bytes to the ${FRAME_CAP}-byte frame cap (got ${params.frameBudget})`,
+      `the frame budget must be a safe integer from ${MIN_FRAME_BUDGET} bytes to the ${FRAME_CAP}-byte frame cap (got ${params.frameBudget})`,
     );
   }
-  if (params.sessionBudget < MIN_FRAME_BUDGET) {
-    throw new Error(`the session budget must be at least ${MIN_FRAME_BUDGET} bytes (got ${params.sessionBudget})`);
+  if (!Number.isSafeInteger(params.sessionBudget) || params.sessionBudget < MIN_FRAME_BUDGET) {
+    throw new Error(
+      `the session budget must be a safe integer of at least ${MIN_FRAME_BUDGET} bytes (got ${params.sessionBudget})`,
+    );
   }
   return params;
 }
@@ -88,6 +97,9 @@ export function keyBytes(key: SyncKey): Uint8Array {
 }
 
 export function keyFromBytes(bytes: Uint8Array): SyncKey {
+  if (bytes.length !== KEY_LEN) {
+    throw new Error(`a sync key must contain ${KEY_LEN} bytes (got ${bytes.length})`);
+  }
   let seq = 0n;
   for (let i = 0; i < 8; i++) seq = (seq << 8n) | BigInt(bytes[32 + i]);
   return {
@@ -177,10 +189,20 @@ export class RangeParty {
   private idx(bound: Uint8Array): number {
     let lo = 0;
     let hi = this.keyRaw.length;
+    const boundLen = bound.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      const prefix = this.keyRaw[mid].subarray(0, bound.length);
-      if (compareBytes(prefix, bound) < 0) lo = mid + 1;
+      const raw = this.keyRaw[mid];
+      const n = raw.length < boundLen ? raw.length : boundLen;
+      let cmp = 0;
+      for (let i = 0; i < n; i++) {
+        if (raw[i] !== bound[i]) {
+          cmp = raw[i] - bound[i];
+          break;
+        }
+      }
+      if (cmp === 0) cmp = n - boundLen;
+      if (cmp < 0) lo = mid + 1;
       else hi = mid;
     }
     return lo;
