@@ -172,3 +172,35 @@ expect {
         _ => Bool.False
     }
 }
+
+span_round_trip : Str, Str -> Bool
+span_round_trip = |before_text, after_text| match EditSpan.between(before_text, after_text) {
+    Err(_) => Bool.False
+    Ok(delta) => {
+        old_bytes = Str.to_utf8(before_text)
+        new_bytes = Str.to_utf8(after_text)
+        if delta.start > delta.old_end or delta.start > delta.new_end
+            or delta.old_end > List.len(old_bytes) or delta.new_end > List.len(new_bytes) { Bool.False }
+        else {
+            old_middle = List.take_first(List.drop_first(old_bytes, delta.start), delta.old_end - delta.start)
+            new_middle = List.take_first(List.drop_first(new_bytes, delta.start), delta.new_end - delta.start)
+            match (
+                EditSpan.replace_range(before_text, delta.start, delta.old_end, Str.from_utf8_lossy(new_middle)),
+                EditSpan.replace_range(after_text, delta.start, delta.new_end, Str.from_utf8_lossy(old_middle)),
+            ) {
+                (Ok(forward_text), Ok(reverse_text)) => forward_text == after_text and reverse_text == before_text
+                _ => Bool.False
+            }
+        }
+    }
+}
+
+expect {
+    span_fixtures = ["", "a", "é", "ê", "中", "🙂", "🙃", "aé🙂z", "aê🙃z", "éaé", "中é中", "e\u(0301)"]
+    List.all(span_fixtures, |left| List.all(span_fixtures, |right| span_round_trip(left, right)))
+}
+
+expect {
+    cap_start = Str.repeat("a", 4092)
+    span_round_trip(Str.join_with([cap_start, "🙂"], ""), Str.join_with([cap_start, "🙃"], ""))
+}
