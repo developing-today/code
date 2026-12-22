@@ -23,12 +23,24 @@ is the side to move (`X`, `O`, or `-` once the game is over) followed by the
 move with no legal move, or a finished game that still has moves) restores a
 new game.
 
-## Build and test
+## Platforms, build, and test
+
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
+(`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/reversi-web.wasm"`,
+`purity = "pure"`, `permissions = []`). All 44 `expect` tests live in `game/Game.roc`.
 
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+# Unit tests (game/Game.roc via game/main.roc)
+roc test game/main.roc
+
+# roc-world module (program/reversi.wasm)
+bash program/build.sh
+
+# roc-web-wasm bundle (web/reversi-web.wasm)
+bash web/build.sh
+
+# native roc-stdio binary (stdio/reversi-stdio)
+bash stdio/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
