@@ -29,3 +29,9 @@ to its sum without expanding the histogram. For 2d6, rank 0 is sum 2,
 ranks 15–20 are sum 7, and rank 35 is sum 12. It rejects ranks at or above
 the total. This is an exact, deterministic lookup for nonmonetary game
 balancing and fixtures; it does not generate a rank or roll dice.
+
+`DiceSum.modal_sums` returns all equally likely most-common sums from
+a generated distribution, in ascending order. Its `ways_per_sum`
+counts each returned sum separately: 2d6 has mode 7 with six outcomes;
+1d6 ties across all six sums with one outcome each. Use the generated
+distribution's total as the denominator for the probability of one mode.
