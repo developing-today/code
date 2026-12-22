@@ -128,3 +128,9 @@ This reports focus only; use `choose_row` with fresh choices to activate.
 fill basis points and separate changes in semantic band, overflow, and
 display scale. A capacity or segment change is flagged so a renderer may
 reset rather than animate against the old scale.
+
+`QuestLog.adjacent(entries, filter, anchor, direction)` moves one row in
+the same pinned-first order as projected pages, without wrapping. Hidden,
+filtered-out, and missing anchors return the same `NotVisible` error.
+`Boundary` means the visible anchor has no adjacent row in the requested
+direction. The helper does not choose which quests a caller may see.

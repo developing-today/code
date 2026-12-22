@@ -79,6 +79,33 @@ QuestLog := {}.{
     ## Whether an entry has at least one objective and all objectives are complete.
     objectives_complete : Entry -> Bool
     objectives_complete = |entry| entry.objectives_total > 0 and entry.objectives_done == entry.objectives_total
+    Direction := [Next, Previous].{}
+    NavigateFailure := [Projection(Failure), NotVisible, Boundary].{}
+
+    ## Move to an adjacent filtered entry in projection order. Do not wrap.
+    ## Hidden, filtered-out, and absent anchor IDs are indistinguishable.
+    adjacent : List(Entry), Filter, Str, Direction -> Try(Entry, NavigateFailure)
+    adjacent = |entries, filter, anchor, direction| match ordered_quests(entries, filter, 1) {
+        Err(reason) => Err(NavigateFailure.Projection(reason))
+        Ok(ordered) => {
+            count = List.len(ordered.matches)
+            indexed = List.map_with_index(ordered.matches, |entry, i| { entry, i })
+            index = List.fold_until(indexed, count, |_, row|
+                if row.entry.id == anchor { Break(row.i) } else { Continue(count) })
+            if index == count { Err(NavigateFailure.NotVisible) }
+            else {
+                target = match direction {
+                    Direction.Next => index + 1
+                    Direction.Previous => if index == 0 { count } else { index - 1 }
+                }
+                match List.get(ordered.matches, target) {
+                    Ok(entry) => Ok(entry)
+                    Err(_) => Err(NavigateFailure.Boundary)
+                }
+            }
+        }
+    }
+
 }
 
 OrderedQuests := { matches : List(QuestLog.Entry), current : U64, ready : U64, completed : U64 }.{}
