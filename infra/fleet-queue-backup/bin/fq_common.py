@@ -864,16 +864,59 @@ class D1Client:
     """The slice of the Cloudflare D1 API this system uses."""
 
     API = "https://api.cloudflare.com/client/v4"
+    OVERLOAD_ATTEMPTS = 8
 
     def __init__(self, token, account_id):
         self.token = token
         self.account = account_id
 
+    @staticmethod
+    def _is_overload_error(exc_or_data):
+        if isinstance(exc_or_data, dict):
+            errors = exc_or_data.get("errors") or []
+            if any(
+                isinstance(err, dict)
+                and (
+                    err.get("code") == 7429
+                    or "overloaded" in str(err.get("message", "")).lower()
+                )
+                for err in errors
+            ):
+                return True
+            msg = str(exc_or_data).lower()
+            return "7429" in msg or "overloaded" in msg
+        msg = str(exc_or_data)
+        lower = msg.lower()
+        return (
+            "-> HTTP 429:" in msg
+            or "-> HTTP 503:" in msg
+            or "-> HTTP 504:" in msg
+            or "7429" in lower
+            or "overloaded" in lower
+        )
+
     def _call(self, method, path, payload=None):
-        data = http_json(method, f"{self.API}{path}", self.token, payload)
-        if not data.get("success"):
-            raise RuntimeError(f"D1 API {method} {path} failed: {str(data)[:300]}")
-        return data.get("result")
+        for attempt in range(self.OVERLOAD_ATTEMPTS):
+            try:
+                data = http_json(method, f"{self.API}{path}", self.token, payload)
+            except RuntimeError as exc:
+                if (
+                    self._is_overload_error(exc)
+                    and attempt + 1 < self.OVERLOAD_ATTEMPTS
+                ):
+                    time.sleep(min(15, 2**attempt))
+                    continue
+                raise
+            if not data.get("success"):
+                if (
+                    self._is_overload_error(data)
+                    and attempt + 1 < self.OVERLOAD_ATTEMPTS
+                ):
+                    time.sleep(min(15, 2**attempt))
+                    continue
+                raise RuntimeError(f"D1 API {method} {path} failed: {str(data)[:300]}")
+            return data.get("result")
+        raise RuntimeError(f"D1 API {method} {path} exhausted overload retries")
 
     def find_database(self, name):
         result = self._call("GET", f"/accounts/{self.account}/d1/database?name={name}")
@@ -1074,7 +1117,11 @@ class D1SourceClient:
     # failing the export (#14943).
     page_rows = 1000
     min_page_rows = 100
-    parallel_workers = 6
+    # Default to 1 worker against a single D1 database: D1 runs on
+    # single-threaded SQLite and enforces a 10-second resource window
+    # (HTTP 429 code 7429); 6 concurrent workers hit 7429 in ~45s in
+    # run 50983454642. Still tunable via FQ_D1_PARALLEL_WORKERS.
+    parallel_workers = 1
 
     def __init__(self, d1, db_id):
         self.d1 = d1
