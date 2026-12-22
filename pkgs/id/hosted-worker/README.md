@@ -374,6 +374,15 @@ serves no authoritative snapshot.
   `test/fixtures/hosted-export-sets.json`, which the Rust suite
   verifies through `build_export` + `verify_import`.
 
+## Scheduled GC sweep (#12807, #27686)
+
+`wrangler.toml` and `wrangler.deploy.toml` declare a Cloudflare Cron Trigger
+at `23 */6 * * *` (every six hours at `:23` UTC). On each tick, the Worker's
+`scheduled` handler (`src/worker.ts`) drives the `PublicPlaneDO` garbage
+collection sweep (`src/public-plane-do.ts`) across jurisdictions, ending in
+the CDN epoch advance. Tracked under Surface 7 in
+`doc/fleet-schedule-registry.md` (#17373, #27686).
+
 ## Tests
 
 - `npm test` — routing unit tests (validation, restricted-namespace
