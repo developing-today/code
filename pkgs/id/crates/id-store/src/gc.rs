@@ -58,6 +58,17 @@ pub enum CollectionBasis {
     AdminOverride,
 }
 
+impl CollectionBasis {
+    /// Stable metric/log label for this collection basis.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unreferenced => "unreferenced",
+            Self::AdminOverride => "admin_override",
+        }
+    }
+}
+
 /// One object the caller proposes for collection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Candidate {
@@ -78,6 +89,23 @@ pub enum CollectorMode {
     NoDelete,
 }
 
+impl CollectorMode {
+    /// Stable metric/log label for this collector mode.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Delete => "delete",
+            Self::NoDelete => "no_delete",
+        }
+    }
+
+    /// Whether this mode permits fencing and deleting physical objects.
+    #[must_use]
+    pub const fn allows_delete(self) -> bool {
+        matches!(self, Self::Delete)
+    }
+}
+
 /// Why a candidate was kept rather than reclaimed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum KeepReason {
@@ -93,6 +121,21 @@ pub enum KeepReason {
     Unknown,
     /// The authority refused the delete under the captured fence.
     DeleteRefused,
+}
+
+impl KeepReason {
+    /// Stable metric/log label for why a candidate was kept.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Referenced => "referenced",
+            Self::IntentPending => "intent_pending",
+            Self::Leased => "leased",
+            Self::GenerationMoved => "generation_moved",
+            Self::Unknown => "unknown",
+            Self::DeleteRefused => "delete_refused",
+        }
+    }
 }
 
 /// A candidate's progress.
@@ -113,6 +156,41 @@ impl CandidateState {
     #[must_use]
     pub const fn is_terminal(&self) -> bool {
         matches!(self, Self::Reclaimed(_) | Self::Kept(_))
+    }
+
+    /// Whether this candidate is still waiting to be fenced.
+    #[must_use]
+    pub const fn is_pending(&self) -> bool {
+        matches!(self, Self::Pending)
+    }
+
+    /// Whether this candidate is fenced and awaiting grace or delete.
+    #[must_use]
+    pub const fn is_fenced(&self) -> bool {
+        matches!(self, Self::Fenced(_))
+    }
+
+    /// Whether this candidate's physical key has been reclaimed.
+    #[must_use]
+    pub const fn is_reclaimed(&self) -> bool {
+        matches!(self, Self::Reclaimed(_))
+    }
+
+    /// Whether this candidate was kept rather than reclaimed.
+    #[must_use]
+    pub const fn is_kept(&self) -> bool {
+        matches!(self, Self::Kept(_))
+    }
+
+    /// Stable metric/log label for this candidate state.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Fenced(_) => "fenced",
+            Self::Reclaimed(_) => "reclaimed",
+            Self::Kept(_) => "kept",
+        }
     }
 }
 
@@ -236,6 +314,35 @@ pub struct StepReport {
     pub budget_exhausted: bool,
 }
 
+impl StepReport {
+    /// Total candidates reclaimed across all collection bases in this step.
+    #[must_use]
+    pub fn total_reclaimed(&self) -> usize {
+        self.reclaimed.values().copied().sum()
+    }
+
+    /// Total bytes reclaimed across all collection bases in this step.
+    #[must_use]
+    pub fn total_reclaimed_bytes(&self) -> u64 {
+        self.reclaimed_bytes
+            .values()
+            .copied()
+            .fold(0_u64, u64::saturating_add)
+    }
+
+    /// Total candidates kept across all keep reasons in this step.
+    #[must_use]
+    pub fn total_kept(&self) -> usize {
+        self.kept.values().copied().sum()
+    }
+
+    /// Whether any store delete failed and was queued for retry in this step.
+    #[must_use]
+    pub const fn had_retries(&self) -> bool {
+        self.retry > 0
+    }
+}
+
 /// One collection: its mode, grace and planned candidates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CollectionManifest {
@@ -341,6 +448,61 @@ impl CollectionManifest {
     #[must_use]
     pub fn is_complete(&self) -> bool {
         self.entries.iter().all(|entry| entry.state.is_terminal())
+    }
+
+    /// Number of candidates still in [`CandidateState::Pending`].
+    #[must_use]
+    pub fn pending_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.state.is_pending())
+            .count()
+    }
+
+    /// Number of candidates currently in [`CandidateState::Fenced`].
+    #[must_use]
+    pub fn fenced_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.state.is_fenced())
+            .count()
+    }
+
+    /// Number of candidates reclaimed in this manifest.
+    #[must_use]
+    pub fn reclaimed_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.state.is_reclaimed())
+            .count()
+    }
+
+    /// Number of candidates kept in this manifest.
+    #[must_use]
+    pub fn kept_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.state.is_kept())
+            .count()
+    }
+
+    /// Total bytes across candidates still in [`CandidateState::Pending`].
+    #[must_use]
+    pub fn pending_bytes(&self) -> u64 {
+        self.entries
+            .iter()
+            .filter(|entry| entry.state.is_pending())
+            .map(|entry| entry.candidate.bytes)
+            .fold(0_u64, u64::saturating_add)
+    }
+
+    /// Total planned bytes across all candidates in this manifest.
+    #[must_use]
+    pub fn total_bytes(&self) -> u64 {
+        self.entries
+            .iter()
+            .map(|entry| entry.candidate.bytes)
+            .fold(0_u64, u64::saturating_add)
     }
 
     /// Runs one bounded step at `now_tick`, largest candidates first:
@@ -467,5 +629,82 @@ impl CollectionManifest {
         *report.reclaimed.entry(basis).or_default() += 1;
         *report.reclaimed_bytes.entry(basis).or_default() += entry.candidate.bytes;
         true
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn basis_mode_and_keep_reason_labels_are_stable() {
+        assert_eq!(CollectionBasis::Unreferenced.as_str(), "unreferenced");
+        assert_eq!(CollectionBasis::AdminOverride.as_str(), "admin_override");
+
+        assert_eq!(CollectorMode::Delete.as_str(), "delete");
+        assert!(CollectorMode::Delete.allows_delete());
+        assert_eq!(CollectorMode::NoDelete.as_str(), "no_delete");
+        assert!(!CollectorMode::NoDelete.allows_delete());
+
+        assert_eq!(KeepReason::Referenced.as_str(), "referenced");
+        assert_eq!(KeepReason::IntentPending.as_str(), "intent_pending");
+        assert_eq!(KeepReason::Leased.as_str(), "leased");
+        assert_eq!(KeepReason::GenerationMoved.as_str(), "generation_moved");
+        assert_eq!(KeepReason::Unknown.as_str(), "unknown");
+        assert_eq!(KeepReason::DeleteRefused.as_str(), "delete_refused");
+    }
+
+    #[test]
+    fn candidate_state_predicates_and_step_report_totals() {
+        let pending = CandidateState::Pending;
+        assert!(pending.is_pending());
+        assert!(!pending.is_terminal());
+        assert_eq!(pending.as_str(), "pending");
+
+        let kept = CandidateState::Kept(KeepReason::Leased);
+        assert!(kept.is_kept());
+        assert!(kept.is_terminal());
+        assert_eq!(kept.as_str(), "kept");
+
+        let mut report = StepReport::default();
+        assert_eq!(report.total_reclaimed(), 0);
+        assert_eq!(report.total_reclaimed_bytes(), 0);
+        assert_eq!(report.total_kept(), 0);
+        assert!(!report.had_retries());
+
+        report.reclaimed.insert(CollectionBasis::Unreferenced, 2);
+        report.reclaimed.insert(CollectionBasis::AdminOverride, 1);
+        report
+            .reclaimed_bytes
+            .insert(CollectionBasis::Unreferenced, 4_096);
+        report
+            .reclaimed_bytes
+            .insert(CollectionBasis::AdminOverride, 1_024);
+        report.kept.insert(KeepReason::Referenced, 3);
+        report.kept.insert(KeepReason::Leased, 1);
+        report.retry = 1;
+
+        assert_eq!(report.total_reclaimed(), 3);
+        assert_eq!(report.total_reclaimed_bytes(), 5_120);
+        assert_eq!(report.total_kept(), 4);
+        assert!(report.had_retries());
+    }
+
+    #[test]
+    fn empty_manifest_metrics_are_zero_and_complete() {
+        let manifest = CollectionManifest {
+            schema: MANIFEST_SCHEMA,
+            mode: CollectorMode::Delete,
+            grace_ticks: 10,
+            entries: Vec::new(),
+        };
+        assert!(manifest.is_complete());
+        assert_eq!(manifest.pending_count(), 0);
+        assert_eq!(manifest.fenced_count(), 0);
+        assert_eq!(manifest.reclaimed_count(), 0);
+        assert_eq!(manifest.kept_count(), 0);
+        assert_eq!(manifest.pending_bytes(), 0);
+        assert_eq!(manifest.total_bytes(), 0);
     }
 }
