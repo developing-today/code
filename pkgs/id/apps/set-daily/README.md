@@ -1,6 +1,6 @@
 # Set Daily (set-daily)
 
-A daily-style Set puzzle for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26202).
+A daily-style Set puzzle for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`, #26202).
 
 The app is pure: it reads no clock and no random source. A seed from 1 to 1000000 picks one of ten bank deals, each found by search to hold exactly six sets. The seed then renames the forms of each feature, which keeps every set a set, and shuffles the cards. Every deal therefore holds exactly six sets. The same seed and guesses give the same game on every platform.
 
