@@ -6270,6 +6270,20 @@
       "notes": "Binary-only SHA-256 verified release adapter tests (no install, clobber refusal)."
     },
     {
+      "id": "fleet-delivery.baseline-seeder",
+      "paths": ["scripts/test_seed_delivery_baselines.py", "scripts/seed_delivery_baselines.py"],
+      "invocation": "python3 -I scripts/test_seed_delivery_baselines.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28197],
+      "notes": "Seeds missing deploy-records/v1 baselines from workers.json and GitHub Releases while preserving existing ledger entries."
+    },
+    {
       "id": "id.roc.cart-runner.core",
       "paths": ["pkgs/id/apps/cart-runner/game/Game.roc"],
       "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/Game.roc",
