@@ -180,6 +180,18 @@ FrameDelta := {}.{
         }
     }
 
+    ## Read a v1 envelope and return only the requested reconstructed bytes.
+    ## A matching declared base length still does not identify the base.
+    decode_and_apply_window : List(U8), List(U8), U64, U64, U64 -> Try(List(U8), WindowFailure)
+    decode_and_apply_window = |old, encoded_delta, offset, length, max_bytes| {
+        if List.len(old) > budget(max_bytes) { Err(WindowFailure.InvalidDelta(Failure.OverBudget)) }
+        else { match decode(encoded_delta, max_bytes) {
+            Err(reason) => Err(WindowFailure.InvalidDelta(reason))
+            Ok(envelope) => if List.len(old) != envelope.size { Err(WindowFailure.InvalidDelta(Failure.LengthMismatch)) }
+                else { apply_window(old, envelope.edits, offset, length, max_bytes) }
+        } }
+    }
+
 }
 
 check_edits : List(U8), List(FrameDelta.Edit), U64 -> Try(U64, FrameDelta.Failure)

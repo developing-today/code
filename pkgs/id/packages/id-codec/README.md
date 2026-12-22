@@ -92,3 +92,8 @@ only a half-open output slice. All edits, including outside the slice, must
 be canonical replacements against the supplied base. The full base and
 edit list must fit the existing budget. A window at the end may be empty.
 This helper does not change the envelope or identify the base frame.
+
+`FrameDelta.decode_and_apply_window(old, encoded_delta, offset, length, max_bytes)`
+reads the existing v1 envelope and reconstructs a slice only. It checks
+the declared base length and validates even edits outside the slice.
+An equal length does not identify the correct base.
