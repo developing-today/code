@@ -88,3 +88,28 @@ expect match (
         Err(Runtime.RemainingFailure.DurationOutOfRange)) => Bool.True
     _ => Bool.False
 }
+
+balance_threshold_agrees : U64, U64, U64 -> Bool
+balance_threshold_agrees = |duration, load, fraction|
+    match Runtime.energy_for(duration, load, fraction) {
+        Err(_) => Bool.False
+        Ok(required) => if required == 0 { Bool.False }
+            else { match (
+                Runtime.remaining_energy(required, duration, load, fraction),
+                Runtime.remaining_energy(required - 1, duration, load, fraction),
+                Runtime.minutes(required, load, fraction),
+                Runtime.minutes(required - 1, load, fraction),
+            ) {
+                (Ok(0), Err(Runtime.RemainingFailure.InsufficientEnergy), Ok(at), Ok(below)) =>
+                    at >= duration and below < duration
+                _ => Bool.False
+            } }
+    }
+
+expect {
+    times = [1.U64, 2, 17, 59, 60, 121, 1000]
+    loads = [1.U64, 17, 60, 61, 200, 1000, 50_000]
+    fractions = [1.U64, 2, 83, 1333, 7333, 8000, 9999, 10000]
+    List.all(times, |duration| List.all(loads, |load| List.all(fractions, |fraction|
+        balance_threshold_agrees(duration, load, fraction))))
+}
