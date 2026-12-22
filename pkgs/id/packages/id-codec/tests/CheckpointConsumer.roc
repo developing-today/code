@@ -23,3 +23,39 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    window_initial : List(U8)
+    window_initial = [0, 0, 1, 2, 3, 0]
+    window_intermediate : List(U8)
+    window_intermediate = [7, 0, 1, 8, 3, 0]
+    window_final : List(U8)
+    window_final = [0, 0, 4, 8, 3, 9]
+    match (
+        Rle.encode(window_initial, 6),
+        FrameDelta.between(window_initial, window_intermediate, 6),
+        FrameDelta.between(window_intermediate, window_final, 6),
+    ) {
+        (Ok(checkpoint_runs), Ok(first_edits), Ok(second_edits)) => match Rle.decode(checkpoint_runs, 6) {
+            Err(_) => Bool.False
+            Ok(restored_base) => match (
+                FrameDelta.compose(restored_base, first_edits, second_edits, 6),
+                FrameDelta.apply(restored_base, first_edits, 6),
+                FrameDelta.encode_between(restored_base, window_final, 6),
+            ) {
+                (Ok(composed_edits), Ok(restored_middle), Ok(encoded_final)) => match (
+                    FrameDelta.apply(restored_middle, second_edits, 6),
+                    FrameDelta.apply_window(restored_base, composed_edits, 1, 4, 6),
+                    FrameDelta.decode_and_apply_window(restored_base, encoded_final, 1, 4, 6),
+                ) {
+                    (Ok(replayed_final), Ok(projected_window), Ok(wire_window)) =>
+                        replayed_final == window_final and List.len(composed_edits) == 3
+                        and projected_window == [0, 4, 8, 3] and wire_window == projected_window
+                    _ => Bool.False
+                }
+                _ => Bool.False
+            }
+        }
+        _ => Bool.False
+    }
+}
