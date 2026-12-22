@@ -260,6 +260,10 @@ impl RefreshingWorlds {
     /// must not replace it: the error goes back to the caller to log, and
     /// every later decision keeps reading the previous fold until a rebuild
     /// succeeds.
+    ///
+    /// # Errors
+    ///
+    /// Returns the rebuild error `E` unchanged without modifying the active fold.
     pub fn try_refresh<E>(&self, rebuilt: Result<FoldedWorlds, E>) -> Result<(), E> {
         match rebuilt {
             Ok(next) => {
@@ -684,5 +688,111 @@ mod tests {
         ));
         assert_eq!(refreshing.indexed_blob_count(), 2);
         assert!(refreshing.is_blob_indexed(&blob(8)));
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use std::collections::{BTreeSet, HashMap};
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn synthetic_hash(idx: u8) -> Hash {
+        Hash::from_bytes([idx; 32])
+    }
+
+    proptest! {
+        #[test]
+        fn hashseq_children_parses_exact_32_byte_chunks_and_rejects_ragged_or_empty(
+            bytes in prop::collection::vec(any::<u8>(), 0..256),
+        ) {
+            let children = hashseq_children(&bytes);
+            if bytes.is_empty() || !bytes.len().is_multiple_of(32) {
+                prop_assert!(children.is_empty());
+            } else {
+                prop_assert_eq!(children.len(), bytes.len() / 32);
+                let mut reassembled = Vec::with_capacity(bytes.len());
+                for h in children {
+                    reassembled.extend_from_slice(h.as_bytes());
+                }
+                prop_assert_eq!(reassembled, bytes);
+            }
+        }
+
+        #[test]
+        fn build_reference_index_is_transitive_and_cycle_safe(
+            seeds in prop::collection::vec((0u8..8u8, 0u8..4u8), 0..16),
+            edges in prop::collection::vec((0u8..8u8, 0u8..8u8), 0..20),
+        ) {
+            let mut adj: HashMap<Hash, Vec<Hash>> = HashMap::new();
+            for &(u, v) in &edges {
+                adj.entry(synthetic_hash(u))
+                    .or_default()
+                    .push(synthetic_hash(v));
+            }
+            let seed_refs: Vec<(Hash, String)> = seeds
+                .iter()
+                .map(|&(h, w)| (synthetic_hash(h), format!("world-{w}")))
+                .collect();
+
+            let index = build_reference_index(seed_refs.clone(), |h| {
+                adj.get(h).cloned().unwrap_or_default()
+            });
+
+            // Every seeded (hash, world) must appear in the index.
+            for (h, w) in &seed_refs {
+                prop_assert!(index.get(h).is_some_and(|set| set.contains(w)));
+            }
+            // Fixpoint: for every edge u -> v, every world referencing u also references v.
+            for &(u, v) in &edges {
+                let hu = synthetic_hash(u);
+                let hv = synthetic_hash(v);
+                if let Some(u_worlds) = index.get(&hu) {
+                    let v_worlds = index.get(&hv);
+                    for w in u_worlds {
+                        prop_assert!(v_worlds.is_some_and(|set| set.contains(w)));
+                    }
+                }
+            }
+            // An unreferenced node (idx 99) never appears in the index.
+            prop_assert!(!index.contains_key(&synthetic_hash(99)));
+        }
+
+        #[test]
+        fn refreshing_worlds_snapshot_isolation_and_try_refresh_atomicity(
+            initial_id in any::<u8>(),
+            next_id in any::<u8>(),
+            world_a in "[a-z][a-z0-9_-]{0,12}",
+            world_b in "[a-z][a-z0-9_-]{0,12}",
+        ) {
+            prop_assume!(initial_id != next_id);
+            let h_init = synthetic_hash(initial_id);
+            let h_next = synthetic_hash(next_id);
+
+            let gate = RefreshingWorlds::new(FoldedWorlds::new(
+                Worlds::empty(),
+                HashMap::from([(h_init, BTreeSet::from([world_a.clone()]))]),
+            ));
+            let snap = gate.snapshot().unwrap();
+            prop_assert_eq!(snap.worlds_referencing(&h_init), vec![world_a.clone()]);
+
+            // Failed rebuild keeps previous fold intact.
+            let failed: Result<FoldedWorlds, &str> = Err("transient io error");
+            prop_assert!(gate.try_refresh(failed).is_err());
+            prop_assert_eq!(gate.worlds_referencing(&h_init), vec![world_a.clone()]);
+            prop_assert!(gate.worlds_referencing(&h_next).is_empty());
+
+            // Successful rebuild swaps live fold while prior snapshot stays isolated.
+            let rebuilt: Result<FoldedWorlds, &str> = Ok(FoldedWorlds::new(
+                Worlds::empty(),
+                HashMap::from([(h_next, BTreeSet::from([world_b.clone()]))]),
+            ));
+            prop_assert!(gate.try_refresh(rebuilt).is_ok());
+            prop_assert_eq!(gate.worlds_referencing(&h_next), vec![world_b]);
+            prop_assert!(gate.worlds_referencing(&h_init).is_empty());
+            prop_assert_eq!(snap.worlds_referencing(&h_init), vec![world_a]);
+        }
     }
 }
