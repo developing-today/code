@@ -187,7 +187,7 @@ impl OriginQuery {
         if self.binding.initial_max_hops == 0 || self.binding.initial_max_hops > HOP_CEILING {
             return Err(QueryError::HopBound);
         }
-        if now >= self.binding.expires_at {
+        if self.binding.expires_at <= self.binding.issued_at || now >= self.binding.expires_at {
             return Err(QueryError::Expired);
         }
         Ok(())
