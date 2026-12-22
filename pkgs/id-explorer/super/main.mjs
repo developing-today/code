@@ -559,6 +559,12 @@ export function createChatTimestamps(clock = () => performance.now()) {
         submitToPaintMs: rec.submitTs != null && rec.paintTs != null ? Number((rec.paintTs - rec.submitTs).toFixed(2)) : null,
       }
     },
+    discard: key => {
+      const k = String(key)
+      entries.delete(k)
+      const idx = order.indexOf(k)
+      if (idx >= 0) order.splice(idx, 1)
+    },
     flush: () => { entries.clear(); order.length = 0 },
   }
 }
@@ -1260,6 +1266,7 @@ if (HAS_DOM) {
       chatTiming.markSubmit(submitKey,submitTs)
       if(api.chat(wireText)){log('chat',{action:'send'});dismiss()}
       else{
+        chatTiming.discard(submitKey)
         sendError.hidden=false
         sendError.textContent=api.online()?'Could not send. Try again.':'Offline · message not sent'
         const idx=pendingSubmitQueue.findIndex(item=>item.key===submitKey)
