@@ -277,10 +277,10 @@ minute_walk_span = |windows| {
     result = List.fold_with_index(slots, { run_start: 0.U64, run_length: 0.U64, best_start: 0.U64, best_length: 0.U64 },
         |state, _, index| {
             minute = index % 10_080
-            covered = List.any(windows, |window| {
-                from = window.starts.day * 1440 + window.starts.minute
-                if minute >= from { minute - from < window.length }
-                else { (10_080 - from) + minute < window.length }
+            covered = List.any(windows, |candidate_window| {
+                from = candidate_window.starts.day * 1440 + candidate_window.starts.minute
+                if minute >= from { minute - from < candidate_window.length }
+                else { (10_080 - from) + minute < candidate_window.length }
             })
             if !covered { { ..state, run_length: 0 } }
             else {
