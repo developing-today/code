@@ -11,7 +11,9 @@ import browser_shards as shards
 class Catalog(TestCase):
     def test_partition(self):
         parts = shards.groups(shards.ROOT)
-        expected = {p.parent.parent.name for p in (shards.ROOT / "apps").glob("*/web/build.sh")}
+        expected = {
+            p.parent.parent.name for p in (shards.ROOT / "apps").glob("*/web/build.sh")
+        }
         self.assertEqual(sorted(sum(parts, [])), sorted(expected))
         self.assertEqual(len(parts), 8)
         for i, heavy in enumerate(shards.HEAVY):
