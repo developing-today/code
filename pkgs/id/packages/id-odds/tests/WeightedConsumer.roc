@@ -39,3 +39,22 @@ expect {
         Err(_) => 99
     }) == [0, 1, 1, 2, 2, 2, 3, 3, 3, 3]
 }
+
+expect match (
+    WeightedTable.select_many([3, 0, 2], [4, 0, 5, 3, 4]),
+    WeightedTable.select_many([3, 0, 2], []),
+    WeightedTable.select_many([0], []),
+    WeightedTable.select_many([1], List.repeat(0, 129)),
+    WeightedTable.select_many([1], List.repeat(0, 128)),
+    WeightedTable.select_many([18446744073709551615, 1], [0]),
+) {
+    (Ok([Ok(2), Ok(0), Err(WeightedTable.Failure.Outside), Ok(2), Ok(2)]), Ok([]),
+        Err(WeightedTable.BatchFailure.InvalidWeights(WeightedTable.Failure.NoWeight)),
+        Err(WeightedTable.BatchFailure.TooManyTickets), Ok(at_cap),
+        Err(WeightedTable.BatchFailure.InvalidWeights(WeightedTable.Failure.WeightOverflow))) =>
+        List.len(at_cap) == 128 and List.all(at_cap, |entry| match entry {
+            Ok(0) => Bool.True
+            _ => Bool.False
+        })
+    _ => Bool.False
+}

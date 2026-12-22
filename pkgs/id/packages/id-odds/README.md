@@ -48,3 +48,9 @@ For a deterministic replay, interpret a stored ticket against the same
 ordered reward table used to record it. If rewards or weights change,
 retain the original table or its version so old tickets can still be
 interpreted. The ticket alone does not identify the original reward.
+
+`WeightedTable.select_many(weights, tickets)` resolves up to 128 tickets
+against one validated layout, retaining order and repeated tickets. A
+ticket outside the range fails only its own result; invalid weights or
+an oversized batch fail the outer request. An empty ticket list still
+validates the weights. The helper does not generate tickets.
