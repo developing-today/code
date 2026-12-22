@@ -382,3 +382,32 @@ expect {
             }
         }}))
 }
+
+expect {
+    marker_blocks = List.map_with_index(List.repeat(Bool.True, 16), |_, row|
+        Pdf.paragraph("Sample ${U64.to_str(row)}: café and a long line that wraps onto the next line."))
+    flow_doc = Pdf.doc_with_size("Pagination sample", { width: 190, height: 210 }, 20, List.concat([
+        Pdf.heading(1, "Automatic pagination"),
+        Pdf.bullet_list(["Short", "Longer line with words that should wrap in this narrow page"]),
+        Pdf.table(["Label", "Value"], [["alpha", "1"], ["beta", "2"]]),
+        Pdf.rule,
+    ], marker_blocks))
+    flow_budget = { nodes: 96, source_bytes: 4096 }
+    match (
+        Pdf.page_count_with_budget(flow_doc, flow_budget),
+        Pdf.render_with_budget(flow_doc, flow_budget),
+    ) {
+        (Ok(page_count), Ok(full_pdf)) => page_count > 1 and page_count < 40 and xref_consistent(full_pdf)
+            and List.all(List.map_with_index(List.repeat(Bool.True, page_count), |_, page_index| {
+                original_body = object_body_for_test(full_pdf, 7 + page_index * 2)
+                match Pdf.render_page_window(flow_doc, flow_budget, page_index, page_index + 1) {
+                    Ok(excerpt_pdf) => Str.contains(original_body, "stream")
+                        and original_body == object_body_for_test(excerpt_pdf, 7)
+                        and Str.contains(object_body_for_test(excerpt_pdf, 2), "/Count 1 >>")
+                        and xref_consistent(excerpt_pdf)
+                    _ => Bool.False
+                }
+            }), |matches| matches)
+        _ => Bool.False
+    }
+}
