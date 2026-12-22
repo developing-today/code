@@ -254,3 +254,19 @@ expect match (
             and List.map(linear_gaps, |gap| (gap.start, gap.stop)) == [(0, 1), (2, 10_080)]
     _ => Bool.False
 }
+
+expect {
+    weekend : WeekWindow.Window
+    weekend = { starts: { day: 6, minute: 1430 }, length: 20 }
+    match (
+        WeekWindow.longest_span([weekend, { starts: { day: 2, minute: 20 }, length: 15 }]),
+        WeekWindow.longest_span([weekend, { starts: { day: 2, minute: 20 }, length: 20 }]),
+        WeekWindow.longest_span([{ starts: { day: 3, minute: 31 }, length: 10_080 }]),
+        WeekWindow.longest_span([{ starts: { day: 7, minute: 0 }, length: 1 }]),
+    ) {
+        (Ok({ start: 10_070, length: 20 }), Ok({ start: 2900, length: 20 }),
+            Ok({ start: 0, length: 10_080 }),
+            Err(WeekWindow.ManyFailure.InvalidWindow(WeekWindow.Failure.InvalidStart))) => Bool.True
+        _ => Bool.False
+    }
+}
