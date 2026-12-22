@@ -373,3 +373,52 @@ expect {
         _ => Bool.False
     }
 }
+
+viewport_delta_pairs : List(Fog.Change) -> List((U64, U64, U64))
+viewport_delta_pairs = |delta_entries| List.map(delta_entries, |delta_entry| {
+    tile_value = match delta_entry.tile {
+        Fog.Tile.Unseen => 0
+        Fog.Tile.Explored => 1
+        Fog.Tile.Visible => 2
+    }
+    (delta_entry.cell.x, delta_entry.cell.y, tile_value)
+})
+
+viewport_delta_matches : Fog.State, Fog.State, List(Fog.Change), Fog.Region -> Bool
+viewport_delta_matches = |prior_view, updated_view, full_delta, view_rect| {
+    expected_view_delta = List.keep_if(full_delta, |entry|
+        entry.cell.x >= view_rect.x and entry.cell.x < view_rect.x + view_rect.width
+        and entry.cell.y >= view_rect.y and entry.cell.y < view_rect.y + view_rect.height)
+    exact_cap = List.len(expected_view_delta)
+    match Fog.changes_region(prior_view, updated_view, view_rect, exact_cap) {
+        Err(_) => Bool.False
+        Ok(actual_view_delta) => viewport_delta_pairs(actual_view_delta) == viewport_delta_pairs(expected_view_delta)
+            and if exact_cap == 0 { Bool.True }
+            else { match Fog.changes_region(prior_view, updated_view, view_rect, exact_cap - 1) {
+                Err(Fog.RegionDeltaFailure.ChangeLimit) => Bool.True
+                _ => Bool.False
+            } }
+    }
+}
+
+expect {
+    sight_cases = [[], [cell(0, 0)], [cell(0, 0), cell(2, 1)], [cell(1, 0), cell(2, 0), cell(1, 1)]]
+    match Fog.empty({ columns: 3, rows: 2 }) {
+        Err(_) => Bool.False
+        Ok(empty_view_fixture) => List.all(sight_cases, |first_sight| List.all(sight_cases, |next_sight|
+            match Fog.observe(empty_view_fixture, first_sight) {
+                Err(_) => Bool.False
+                Ok(prior_view) => match Fog.observe(prior_view, next_sight) {
+                    Err(_) => Bool.False
+                    Ok(updated_view) => match Fog.changes(prior_view, updated_view, 6) {
+                        Err(_) => Bool.False
+                        Ok(full_delta) => List.all([0.U64, 1, 2], |x| List.all([0.U64, 1], |y|
+                            List.all([1.U64, 2, 3], |width| List.all([1.U64, 2], |height|
+                                if x + width <= 3 and y + height <= 2 {
+                                    viewport_delta_matches(prior_view, updated_view, full_delta, { x, y, width, height })
+                                } else { Bool.True }))))
+                    }
+                }
+            }))
+    }
+}
