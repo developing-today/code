@@ -50,3 +50,8 @@ whole batches while protecting every reserve. Remaining numbers include
 reserved stock and preserve input order. It refuses the entire request
 if that many batches would draw on a reserve. A zero request still
 validates the ingredients and reserves.
+
+`Stock.shortages_reserving(ingredients, batches)` gives the additional
+stock needed for the chosen batches and each ingredient's protected
+reserve. A missing reserve is a shortfall even on an optional ingredient
+or at zero batches. An unrepresentable combined requirement is refused.

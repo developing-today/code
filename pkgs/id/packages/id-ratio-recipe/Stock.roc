@@ -95,4 +95,21 @@ Stock := {}.{
                 Ok(List.map(ingredients, |part| part.available - part.per_batch * batches))
             }
     }
+
+    ## Additional stock needed for the requested batches and reserves.
+    ## An underfunded reserve is reported as a shortfall, even at zero batches.
+    shortages_reserving : List(ReservedIngredient), U64 -> Try(List(U64), ShortageFailure)
+    shortages_reserving = |ingredients, batches| {
+        if List.len(ingredients) > 64 { Err(ShortageFailure.TooManyParts) }
+        else if !List.any(ingredients, |part| part.per_batch > 0) { Err(ShortageFailure.NoRequirement) }
+        else if List.any(ingredients, |part| part.per_batch > 0
+            and batches > (18446744073709551615.U64 - part.reserved) / part.per_batch) {
+            Err(ShortageFailure.Overflow)
+        } else {
+            Ok(List.map(ingredients, |part| {
+                required = part.reserved + part.per_batch * batches
+                if required > part.available { required - part.available } else { 0 }
+            }))
+        }
+    }
 }
