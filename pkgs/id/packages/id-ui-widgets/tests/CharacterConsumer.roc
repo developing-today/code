@@ -6,15 +6,22 @@ blank_draft : CharacterCard.Draft
 blank_draft = { name: "  ", archetype: CharacterCard.Choice.Unpicked, appearance: CharacterCard.Choice.Unpicked }
 
 expect match CharacterCard.project(blank_draft) {
-    Ok(card) => !card.ready and card.draft == blank_draft
-        and card.missing == [CharacterCard.Field.Name, CharacterCard.Field.Archetype, CharacterCard.Field.Appearance]
+    Ok(card) => match (card.draft.archetype, card.draft.appearance, card.missing) {
+        (CharacterCard.Choice.Unpicked, CharacterCard.Choice.Unpicked,
+            [CharacterCard.Field.Name, CharacterCard.Field.Archetype, CharacterCard.Field.Appearance]) =>
+            !card.ready and card.draft.name == blank_draft.name
+        _ => Bool.False
+    }
     Err(_) => Bool.False
 }
 
 expect match (CharacterCard.project({ ..blank_draft, name: "Renée", archetype: CharacterCard.Choice.Picked("Explorer") }),
     CharacterCard.project({ name: "Renée", archetype: CharacterCard.Choice.Picked("Explorer"), appearance: CharacterCard.Choice.Picked("Olive") })) {
-    (Ok(partial), Ok(complete)) => !partial.ready and partial.missing == [CharacterCard.Field.Appearance]
-        and complete.ready and complete.missing == [] and complete.draft.name == "Renée"
+    (Ok(partial), Ok(complete)) => match partial.missing {
+        [CharacterCard.Field.Appearance] => !partial.ready and complete.ready
+            and List.is_empty(complete.missing) and complete.draft.name == "Renée"
+        _ => Bool.False
+    }
     _ => Bool.False
 }
 
