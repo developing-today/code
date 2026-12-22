@@ -2,19 +2,19 @@
 
 Source: [Current packaged app roster](../reference/app-roster.md), `pkgs/id/apps/*/app.toml`, `pkgs/id-explorer/src/packaged.json`, `pkgs/id-explorer/catalog.py`, and `pkgs/id-explorer/player/`.
 
-This chapter summarizes the current state of the 285-app `pkgs/id/apps/` roster, the playable game engines and visual surfaces added in Launchpad, and the audited backlog for upgrading shallow utilities into durable, graph-backed software.
+This chapter summarizes the current state of the 353-app `pkgs/id/apps/` roster, the playable game engines and visual surfaces added in Launchpad, and the audited backlog for upgrading shallow utilities into durable, graph-backed software.
 
 ## Roster census and Store classification
 
-Verification across `pkgs/id/apps/` (checked via `pkgs/id/scripts/app_roster.py --check`) records **285 valid `app.toml` manifests**:
+Verification across `pkgs/id/apps/` (checked via `pkgs/id/scripts/app_roster.py --check`) records **353 valid `app.toml` manifests**:
 
 | Metric | Measured count | Notes |
 | --- | ---: | --- |
-| Total `app.toml` manifests | 285 | Synced with [Current packaged app roster](../reference/app-roster.md) |
-| `roc-world` programs | 282 | Plus 2 `local-service` apps (`atlas-notes`, `meeting-planner`) and 1 `roc-web-wasm` app |
-| `roc-web-wasm`-capable manifests | 281 | 284 packaged Store entries indexed in `pkgs/id-explorer/src/packaged.json` |
-| Web interface declarations | 283 | Plus 3 CLI interfaces (`atlas-notes`, `meeting-planner`, `codenames`) |
-| Impure vs pure programs | 70 / 213 | Plus 2 `(unset)` non-Roc services; 73 apps declare explicit `[platforms].permissions` |
+| Total `app.toml` manifests | 353 | Synced with [Current packaged app roster](../reference/app-roster.md) |
+| `roc-world` programs | 351 | Plus 2 `local-service` apps (`atlas-notes`, `meeting-planner`) |
+| `roc-web-wasm`-capable manifests | 349 | 352 packaged Store entries indexed in `pkgs/id-explorer/src/packaged.json` |
+| Web interface declarations | 351 | Plus 3 CLI interfaces (`atlas-notes`, `meeting-planner`, `codenames`) |
+| Impure vs pure programs | 80 / 271 | Plus 2 `(unset)` non-Roc services; 100 apps declare explicit `[platforms].permissions` |
 
 To prevent example fixtures from eclipsing finished games and tools, the Store catalog separates `Examples & Fixtures` from playable `Games` and utilities, and repairs applied in Wave 1 (`shogi`, `tunnel-digger`, `vector-tank`, plus 15 manifests) restored clean WASM bundling and interface declarations.
 
@@ -29,11 +29,11 @@ To make flagship titles responsive, challenging, and tactile in both browser and
 
 ## Roster quality audit: closing the toy/stub gap
 
-A line-of-code and capability census across all 285 apps identified two concrete classes of incomplete apps tracked for follow-up hardening:
+A line-of-code and capability census (originally taken across the 285-app baseline; roster now at 353 apps) identified two concrete classes of incomplete apps tracked for follow-up hardening:
 
 | Gap category | Observed evidence in `pkgs/id/apps/` | Upgrade target |
 | --- | --- | --- |
 | **Shallow `<250 LOC` apps (40 apps)** | 40 `roc-world` apps are under 250 total `.roc` lines (for example `bill-split` 171 LOC, `laundry-symbols` 173 LOC, `savings-goal` 175 LOC, `coffee-brew-ratio` 177 LOC, `summit-dice` 210 LOC, `paper-comet` 228 LOC, `glimmer-otter` 246 LOC, `faultline` 247 LOC), behaving like single-screen calculators or short fixed-turn demos | Graduate priority utilities into multi-step persistent workflows (saved presets, exports, history) and deepen thin games with progressive levels, scoring/leaderboards, audio feedback, and replayability |
-| **Graph-isolated productivity apps** | Flagship productivity apps (`checklist` 1,471 LOC, `obsidian` 712 LOC, `notebook` 1,965 LOC, `bookmarks` 1,034 LOC) declare `capabilities = []` / empty `[platforms].permissions` and only `[interfaces.web]`, storing state inside a single world instance without cross-world graph sync | Wire `graph` / `graph.read` capabilities, canonical export (`VTODO`/Markdown/links), and offline-first multi-device conflict resolution against `id-store` / `GraphLiveSubBridge` |
+| **Graph-isolated productivity apps** | Flagship productivity apps (`checklist` 1,756 LOC, `obsidian` 802 LOC, `notebook` 2,077 LOC, `bookmarks` 1,114 LOC) now declare `graph` and `graph.read` in `[platforms].permissions` (with `notebook` also declaring `exec.python` and `obsidian` declaring `notes` and `layout.self`) and `[interfaces.web]`, but full cross-world graph sync remains in progress | Complete durable cross-world graph persistence, canonical export (`VTODO`/Markdown/links), and offline-first multi-device conflict resolution against `id-store` / `GraphLiveSubBridge` (`#27712`) |
 
 Track these open workstreams alongside [Project plans and execution status](index.md) and [Launchpad web, Android and audio architecture](launchpad-platform.md).
