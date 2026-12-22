@@ -128,6 +128,22 @@ CivilDay := {}.{
         } }
     }
 
+    ## Look up one display cell without building the list of all dates.
+    month_cell_at : U64, U64, Recurrence.Weekday, MonthPosition -> Try(MonthCell, [InvalidDate, Outside, InvalidPosition])
+    month_cell_at = |year, month, first_weekday, position| match month_grid(year, month, first_weekday) {
+        Err(InvalidDate) => Err(InvalidDate)
+        Err(Outside) => Err(Outside)
+        Ok(grid) => if position.row >= grid.weeks or position.column >= 7 {
+            Err(InvalidPosition)
+        } else { match Recurrence.day_index(grid.first) {
+            Err(_) => Err(InvalidDate)
+            Ok(first) => {
+                date = Ordinal.date_at(first + position.row * 7 + position.column)
+                Ok({ date, in_month: date.month == month })
+            }
+        } }
+    }
+
 }
 
 collect_cells : U64, U64, U64 -> List(CivilDay.MonthCell)

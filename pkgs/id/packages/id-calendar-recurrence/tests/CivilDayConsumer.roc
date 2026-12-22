@@ -262,3 +262,31 @@ expect {
     List.all(years, |year| List.all(months, |month| List.all(starts, |week_start|
         month_position_agrees_with_cells(year, month, week_start, days))))
 }
+
+expect {
+    sunday = Recurrence.Weekday.Sunday
+    match (
+        CivilDay.month_cell_at(2024, 2, sunday, { row: 0, column: 0 }),
+        CivilDay.month_cell_at(2024, 2, sunday, { row: 4, column: 4 }),
+        CivilDay.month_cell_at(2024, 2, sunday, { row: 4, column: 6 }),
+    ) {
+        (Ok(left), Ok(leap), Ok(right)) =>
+            left.date.month == 1 and left.date.day == 28 and !left.in_month
+            and leap.date.month == 2 and leap.date.day == 29 and leap.in_month
+            and right.date.month == 3 and right.date.day == 2 and !right.in_month
+        _ => Bool.False
+    }
+}
+
+expect {
+    monday = Recurrence.Weekday.Monday
+    match (
+        CivilDay.month_cell_at(2021, 2, monday, { row: 4, column: 0 }),
+        CivilDay.month_cell_at(2021, 2, monday, { row: 0, column: 7 }),
+        CivilDay.month_cell_at(2021, 0, monday, { row: 0, column: 0 }),
+        CivilDay.month_cell_at(9999, 12, monday, { row: 0, column: 0 }),
+    ) {
+        (Err(InvalidPosition), Err(InvalidPosition), Err(InvalidDate), Err(Outside)) => Bool.True
+        _ => Bool.False
+    }
+}
