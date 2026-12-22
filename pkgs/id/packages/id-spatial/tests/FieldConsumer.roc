@@ -154,3 +154,45 @@ expect {
         _ => Bool.False
     }
 }
+
+shape_test_gap : U64, U64 -> U64
+shape_test_gap = |left, right| if left >= right { left - right } else { right - left }
+
+shape_oracle_matches : GridLine.Bounds, GridLine.Cell, U64, FieldOfView.Shape -> Bool
+shape_oracle_matches = |shape_grid, shape_origin, shape_radius, selected_shape| {
+    all_points = List.map_with_index(List.repeat(Bool.True, shape_grid.columns * shape_grid.rows), |_, i|
+        at(i % shape_grid.columns, i / shape_grid.columns))
+    shape_expected = List.keep_if(all_points, |point| {
+        dx = shape_test_gap(point.x, shape_origin.x)
+        dy = shape_test_gap(point.y, shape_origin.y)
+        match selected_shape {
+            FieldOfView.Shape.Square => dx <= shape_radius and dy <= shape_radius
+            FieldOfView.Shape.Diamond => dx + dy <= shape_radius
+        }
+    })
+    expected_budget = List.fold(shape_expected, 0.U64, |total, point| {
+        dx = shape_test_gap(point.x, shape_origin.x)
+        dy = shape_test_gap(point.y, shape_origin.y)
+        total + 1 + (if dx >= dy { dx } else { dy })
+    })
+    match (
+        FieldOfView.trace_budget_shape(shape_grid, shape_origin, shape_radius, selected_shape),
+        FieldOfView.scan_shape(shape_grid, shape_origin, shape_radius, selected_shape, expected_budget, |_| Bool.False),
+        FieldOfView.scan_shape(shape_grid, shape_origin, shape_radius, selected_shape, expected_budget - 1, |_| Bool.False),
+    ) {
+        (Ok(estimate), Ok(result), Err(FieldOfView.Failure.OverTraceBudget)) =>
+            estimate == expected_budget and result.trace_cells == expected_budget and coords(result.visible) == coords(shape_expected)
+        _ => Bool.False
+    }
+}
+
+expect {
+    shape_grids = [{ columns: 1.U64, rows: 1.U64 }, { columns: 3, rows: 2 }, { columns: 5, rows: 4 }]
+    List.all(shape_grids, |shape_grid| {
+        shape_origins = List.map_with_index(List.repeat(Bool.True, shape_grid.columns * shape_grid.rows), |_, i|
+            at(i % shape_grid.columns, i / shape_grid.columns))
+        List.all(shape_origins, |shape_origin| List.all([0.U64, 1, 2, 3, 16], |shape_radius|
+            List.all([FieldOfView.Shape.Diamond, FieldOfView.Shape.Square], |selected_shape|
+                shape_oracle_matches(shape_grid, shape_origin, shape_radius, selected_shape))))
+    })
+}
