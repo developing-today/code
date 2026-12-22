@@ -9,23 +9,7 @@ TempoMap := {}.{
     at = |changes, tick| {
         if tick > 12288 { Err(Failure.Outside) }
         else if !valid(changes) { Err(Failure.InvalidMap) }
-        else {
-            indices = List.map_with_index(changes, |_, index| index)
-            numerator = List.fold(indices, 0.U64, |elapsed, index| {
-                match List.get(changes, index) {
-                    Err(_) => elapsed
-                    Ok(current) => {
-                        end_tick = match List.get(changes, index + 1) {
-                            Ok(next) => if next.tick < tick { next.tick } else { tick }
-                            Err(_) => tick
-                        }
-                        if end_tick <= current.tick { elapsed }
-                        else { elapsed + (end_tick - current.tick) * (60000000 / current.bpm) }
-                    }
-                }
-            })
-            Ok(numerator / 16)
-        }
+        else { Ok(elapsed_at_valid(changes, tick)) }
     }
 
     ## Subtract rounded absolute boundaries so adjacent spans add exactly.
@@ -57,19 +41,31 @@ TempoMap := {}.{
     tick_at = |changes, microseconds, end_tick| match at(changes, end_tick) {
         Err(reason) => Err(reason)
         Ok(end_us) => if microseconds > end_us { Err(Failure.Outside) }
-            else { seek_tick(changes, microseconds, 0, end_tick) }
+            else { Ok(seek_tick(changes, microseconds, 0, end_tick)) }
     }
 }
 
-seek_tick : List(TempoMap.Change), U64, U64, U64 -> Try(U64, TempoMap.Failure)
-seek_tick = |changes, target, low, high| if low == high { Ok(low) }
+## Only called for a checked map and a tick within the limit. Accumulate
+## the unrounded numerator and round once, identically for lookup and seek.
+elapsed_at_valid : List(TempoMap.Change), U64 -> U64
+elapsed_at_valid = |changes, tick| {
+    numerator = List.fold_with_index(changes, 0.U64, |elapsed, current, index| {
+        end_tick = match List.get(changes, index + 1) {
+            Ok(next) => if next.tick < tick { next.tick } else { tick }
+            Err(_) => tick
+        }
+        if end_tick <= current.tick { elapsed }
+        else { elapsed + (end_tick - current.tick) * (60000000 / current.bpm) }
+    })
+    numerator / 16
+}
+
+seek_tick : List(TempoMap.Change), U64, U64, U64 -> U64
+seek_tick = |changes, target, low, high| if low == high { low }
     else {
         mid = low + (high - low + 1) / 2
-        match TempoMap.at(changes, mid) {
-            Err(reason) => Err(reason)
-            Ok(boundary) => if boundary <= target { seek_tick(changes, target, mid, high) }
-                else { seek_tick(changes, target, low, mid - 1) }
-        }
+        if elapsed_at_valid(changes, mid) <= target { seek_tick(changes, target, mid, high) }
+        else { seek_tick(changes, target, low, mid - 1) }
     }
 
 valid : List(TempoMap.Change) -> Bool
