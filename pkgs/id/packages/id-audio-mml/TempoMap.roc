@@ -51,7 +51,26 @@ TempoMap := {}.{
             Ok(active)
         }
     }
+    ## Greatest tick no later than the given elapsed microseconds.
+    ## Reject elapsed values past the caller's inclusive end boundary.
+    tick_at : List(Change), U64, U64 -> Try(U64, Failure)
+    tick_at = |changes, microseconds, end_tick| match at(changes, end_tick) {
+        Err(reason) => Err(reason)
+        Ok(end_us) => if microseconds > end_us { Err(Failure.Outside) }
+            else { seek_tick(changes, microseconds, 0, end_tick) }
+    }
 }
+
+seek_tick : List(TempoMap.Change), U64, U64, U64 -> Try(U64, TempoMap.Failure)
+seek_tick = |changes, target, low, high| if low == high { Ok(low) }
+    else {
+        mid = low + (high - low + 1) / 2
+        match TempoMap.at(changes, mid) {
+            Err(reason) => Err(reason)
+            Ok(boundary) => if boundary <= target { seek_tick(changes, target, mid, high) }
+                else { seek_tick(changes, target, low, mid - 1) }
+        }
+    }
 
 valid : List(TempoMap.Change) -> Bool
 valid = |changes| {
