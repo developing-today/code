@@ -470,3 +470,37 @@ expect {
         _ => Bool.False
     }
 }
+
+redraw_region_parity : Fog.State, Fog.State, Fog.Region -> Bool
+redraw_region_parity = |source_map, desired_map, view| {
+    final_status = tiles(desired_map)
+    oracle_tiles = List.map_with_index(tiles(source_map), |original_status, i| {
+        x = i % 3
+        y = i / 3
+        if x >= view.x and x < view.x + view.width and y >= view.y and y < view.y + view.height {
+            List.get(final_status, i) ?? original_status
+        } else { original_status }
+    })
+    match Fog.changes_region(source_map, desired_map, view, 6) {
+        Err(_) => Bool.False
+        Ok(oracle_patch) => match Fog.apply_changes_region(source_map, oracle_patch, view, 6) {
+            Err(_) => Bool.False
+            Ok(oracle_result) => tiles(oracle_result) == oracle_tiles
+        }
+    }
+}
+
+expect {
+    initial_tiles : List(Fog.Tile)
+    initial_tiles = [Fog.Tile.Visible, Fog.Tile.Explored, Fog.Tile.Unseen, Fog.Tile.Visible, Fog.Tile.Unseen, Fog.Tile.Explored]
+    updated_tiles : List(Fog.Tile)
+    updated_tiles = [Fog.Tile.Explored, Fog.Tile.Visible, Fog.Tile.Visible, Fog.Tile.Explored, Fog.Tile.Unseen, Fog.Tile.Visible]
+    oracle_before : Fog.State
+    oracle_before = { bounds, tiles: initial_tiles }
+    oracle_after : Fog.State
+    oracle_after = { bounds, tiles: updated_tiles }
+    List.all([0.U64, 1, 2], |x| List.all([0.U64, 1], |y|
+        List.all([1.U64, 2, 3], |width| List.all([1.U64, 2], |height|
+            if x + width > 3 or y + height > 2 { Bool.True }
+            else { redraw_region_parity(oracle_before, oracle_after, { x, y, width, height }) }))))
+}
