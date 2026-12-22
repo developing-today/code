@@ -84,3 +84,8 @@ days before or after the requested month. It uses the same error rules as
 month's display grid. Row and column are zero-based; the column counts
 from the requested first weekday. Invalid dates and incomplete boundary
 grids return errors.
+
+`CivilDay.month_cell_at(year, month, first_weekday, position)` retrieves
+one zero-based grid cell without allocating the full list. Its returned
+`in_month` flag distinguishes days visible from adjacent months.
+Out-of-grid coordinates return `InvalidPosition`.
