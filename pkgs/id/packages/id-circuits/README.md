@@ -1,53 +1,79 @@
 # ID circuits
 
-`Divider.unloaded(input_mv, upper_r, lower_r)` calculates the ideal unloaded
-output across the lower resistor. The two positive resistances must use
-the same unit; supply is in millivolts. The result is a reduced fraction
-`{ numerator, denominator }` in millivolts. For example, 9,000 mV across
-two equal resistors gives `4500/1` mV; 1,000 mV across a 2:1 divider gives
-`1000/3` mV, without rounding.
+Zero-dependency arithmetic models for ideal circuits. Exposes `Divider`, `Series`, `Runtime`, and `Parallel` (`package.roc`).
 
-The helper checks the resistance sum and reduces before multiplying; if
-the result still cannot fit in the integer representation, it returns
-`Overflow`. It does not model loads, tolerance, temperature, ratings,
-or safe installation. Existing calculator code is unchanged.
+All calculations are exact ideal-circuit arithmetic. They do not model component loads, tolerances, temperature, power ratings, heating, source losses, battery discharge curves, transient/variable loads, component selection, or electrical safety.
 
-`Series.resistance` returns the exact sum of 1–64 whole-ohm resistances,
-refusing overflow. Zero-ohm terms may be present. `Series.current`
-divides nonnegative microvolts by the total whole ohms and returns
-the whole microamps plus an exact remainder/denominator. A zero total
-resistance is an error even at zero voltage. This ideal arithmetic does
-not estimate component ratings, heating, source losses, or safety.
+## Public API
 
-Runtime.minutes accepts stored milliwatt-hours, constant positive
-milliwatts, and an effective fraction in basis points (1–10,000).
-It floors at whole minutes. Runtime.energy_for accepts required minutes,
-the same load and fraction, and rounds up stored milliwatt-hours.
-For example, 100 Wh at 50 W with an 80% effective fraction gives 96 minutes.
-The energy limit is 1,000,000,000,000 mWh; load is capped at 1,000,000,000
-mW and requested sizing duration at 1,000,000 minutes. This models only
-the supplied effective fraction, not product performance or sizing for
-safety-critical use. It does not estimate transient or variable loads.
+### `Divider` (`Divider.roc`)
 
-`Series.voltage_drops(microvolts, ohms)` gives an exact ideal-model
-voltage drop for each resistor in input order. Interpret every result
-as whole microvolts plus remainder divided by denominator. Individual
-zero-ohm entries have no drop; an all-zero chain is undefined. No
-component tolerances, power ratings, or physical safety limits are modeled.
+- Types:
+  - `Millivolts := { numerator : U64, denominator : U64 }`
+  - `Failure := [ZeroResistance, Overflow]`
+- `Divider.unloaded : U64, U64, U64 -> Try(Millivolts, Failure)`
+  - Call as `Divider.unloaded(input_mv, upper_r, lower_r)`.
+  - Computes the ideal unloaded output voltage across `lower_r` as a reduced fraction `{ numerator, denominator }` in millivolts. Both resistances must use the same unit; supply is in millivolts.
+  - Returns `Err(Failure.ZeroResistance)` if `upper_r == 0` or `lower_r == 0`.
+  - Checks `upper_r + lower_r` for `U64` overflow, reduces both `lower_r / (upper_r + lower_r)` and `input_mv / ratio_denominator` via GCD before multiplying, and returns `Err(Failure.Overflow)` if the sum or final product still exceeds `U64`.
+  - Examples: 9,000 mV across equal resistors yields `4500/1` mV; 1,000 mV across a 2:1 divider yields `1000/3` mV without rounding.
 
-`Runtime.load_for(energy_mwh, duration_min, effective_bps)` returns the
-highest whole-milliwatt load that can last the requested positive number of
-minutes in the same ideal model. Zero means no whole-milliwatt load fits.
-The result is capped at the model limit of 1,000,000,000 mW.
+### `Series` (`Series.roc`)
 
-`Runtime.remaining_energy(available_mwh, duration_min, load_mw, effective_bps)`
-subtracts the amount calculated by `energy_for`, rounding the required
-energy up to a whole mWh. It returns `InsufficientEnergy` if the segment
-does not fit, and does not model battery behavior outside the ideal model.
+- Types:
+  - `Failure := [Empty, TooManyResistors, Overflow, ZeroResistance]`
+  - `Current := { whole_microamps : U64, remainder : U64, denominator : U64 }`
+  - `Drop := { whole_microvolts : U64, remainder : U64, denominator : U64 }`
+- `Series.resistance : List(U64) -> Try(U64, Failure)`
+  - Returns the exact sum of 1–64 whole-ohm nonnegative resistances.
+  - Returns `Err(Failure.Empty)` for an empty list, `Err(Failure.TooManyResistors)` when `List.len(ohms) > 64`, and `Err(Failure.Overflow)` if the sum exceeds `U64`. Zero-ohm entries are allowed.
+- `Series.current : U64, List(U64) -> Try(Current, Failure)`
+  - Call as `Series.current(microvolts, ohms)`.
+  - Divides nonnegative `microvolts` by total whole ohms, returning `{ whole_microamps, remainder, denominator }` where `denominator` is the total resistance (non-reduced).
+  - Propagates `Series.resistance` errors and returns `Err(Failure.ZeroResistance)` if total resistance is zero (even when `microvolts == 0`).
+- `Series.voltage_drops : U64, List(U64) -> Try(List(Drop), Failure)`
+  - Call as `Series.voltage_drops(microvolts, ohms)`.
+  - Returns an exact ideal DC voltage drop `{ whole_microvolts, remainder, denominator }` for each resistor in input order, widening the intermediate product to `U128` before dividing by total resistance (`denominator`).
+  - Individual zero-ohm entries have a zero drop; an all-zero chain returns `Err(Failure.ZeroResistance)`.
 
-`Parallel.equivalent(first, second)` returns the reduced equivalent for
-two ideal parallel branches with whole-ohm inputs. For example, 6 Ω and
-9 Ω give 18/5 Ω. A zero-ohm branch gives 0/1 Ω. The helper widens the
-intermediate product and sum, then reports `Overflow` only if the reduced
-fraction cannot fit. This is ideal arithmetic, not component selection or
-an electrical safety check.
+### `Runtime` (`Runtime.roc`)
+
+- Types:
+  - `Failure := [EnergyOutOfRange, LoadOutOfRange, FractionOutOfRange, DurationOutOfRange]`
+  - `RemainingFailure := [EnergyOutOfRange, LoadOutOfRange, FractionOutOfRange, DurationOutOfRange, InsufficientEnergy]`
+- Model limits:
+  - Stored energy (`energy_mwh` / `available_mwh`): `0..=1_000_000_000_000` mWh
+  - Constant load (`load_mw`): `1..=1_000_000_000` mW
+  - Effective fraction (`effective_bps`): `1..=10_000` basis points
+  - Duration (`duration_min`): `0..=1_000_000` minutes (`1..=1_000_000` for `load_for`)
+- `Runtime.minutes : U64, U64, U64 -> Try(U64, Failure)`
+  - Call as `Runtime.minutes(energy_mwh, load_mw, effective_bps)`.
+  - Validates `load_mw` (`LoadOutOfRange`), `effective_bps` (`FractionOutOfRange`), then `energy_mwh` (`EnergyOutOfRange`). Floors to whole minutes; zero stored energy yields `0`. Example: 100 Wh (`100_000` mWh) at 50 W (`50_000` mW) with `8_000` bps (80%) gives `96` minutes.
+- `Runtime.energy_for : U64, U64, U64 -> Try(U64, Failure)`
+  - Call as `Runtime.energy_for(duration_min, load_mw, effective_bps)`.
+  - Validates `load_mw` (`LoadOutOfRange`), `effective_bps` (`FractionOutOfRange`), then `duration_min` (`DurationOutOfRange`), rounds the required stored energy up to whole mWh, and returns `Err(Failure.EnergyOutOfRange)` if the ceiling exceeds `1_000_000_000_000` mWh.
+- `Runtime.load_for : U64, U64, U64 -> Try(U64, Failure)`
+  - Call as `Runtime.load_for(energy_mwh, duration_min, effective_bps)`.
+  - Validates `duration_min` (`1..=1_000_000`, `DurationOutOfRange`), `effective_bps` (`FractionOutOfRange`), then `energy_mwh` (`EnergyOutOfRange`). Returns the highest whole-milliwatt load that lasts `duration_min`, capped at `1_000_000_000` mW (`0` means no positive whole-milliwatt load fits).
+- `Runtime.remaining_energy : U64, U64, U64, U64 -> Try(U64, RemainingFailure)`
+  - Call as `Runtime.remaining_energy(available_mwh, duration_min, load_mw, effective_bps)`.
+  - Checks `available_mwh <= 1_000_000_000_000` (`RemainingFailure.EnergyOutOfRange`), then delegates to `energy_for(duration_min, load_mw, effective_bps)`. Maps `Failure.LoadOutOfRange`, `Failure.FractionOutOfRange`, and `Failure.DurationOutOfRange` to the corresponding `RemainingFailure` variants, and maps both `Failure.EnergyOutOfRange` and `required > available_mwh` to `Err(RemainingFailure.InsufficientEnergy)`.
+
+### `Parallel` (`Parallel.roc`)
+
+- Types:
+  - `Ohms := { numerator : U64, denominator : U64 }`
+  - `Failure := [Overflow]`
+- `Parallel.equivalent : U64, U64 -> Try(Ohms, Failure)`
+  - Call as `Parallel.equivalent(first, second)`.
+  - Returns the reduced exact equivalent resistance `{ numerator, denominator }` for two ideal parallel branches with whole-ohm inputs (e.g., `6` and `9` give `18/5`).
+  - A zero-ohm branch shorts the pair and returns `Ok({ numerator: 0, denominator: 1 })`.
+  - Widens intermediate product and sum to `U128`, reduces by GCD, and returns `Err(Failure.Overflow)` only if the reduced numerator or denominator still exceeds `U64`.
+
+## Verification
+
+Run the consumer test package with the repository-pinned Roc compiler:
+
+```sh
+cd pkgs/id && roc test packages/id-circuits/tests/package.roc
+```
