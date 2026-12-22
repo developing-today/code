@@ -30,6 +30,12 @@ def nonempty_path(raw):
     return Path(raw)
 
 
+def consumer_manifest_name(raw):
+    if not re.fullmatch(r"(?:packages|scripts/roc-fixtures)/(?:[A-Za-z0-9_-]+/)+package\.roc", raw):
+        raise argparse.ArgumentTypeError("use an ID-relative consumer package.roc path")
+    return raw
+
+
 def new_destination(raw):
     path = nonempty_path(raw)
     if raw != raw.strip():
@@ -87,8 +93,11 @@ def parse_args(argv=None):
     inventory = commands.add_parser("packages", help="list known Roc packages and consumer fixtures", allow_abbrev=False)
     inventory.add_argument("--package", type=nonempty_slug,
                            help="show manifest and consumer fixtures for one exact package")
-    inventory.add_argument("--without-consumers", action="store_true",
+    consumers = inventory.add_mutually_exclusive_group()
+    consumers.add_argument("--without-consumers", action="store_true",
                            help="only show packages with no discovered consumer manifest (not a test verdict)")
+    consumers.add_argument("--consumer-manifest", type=consumer_manifest_name,
+                           help="only show packages referenced by this ID-relative consumer manifest")
     inventory.add_argument("--json", action="store_true")
 
     matrix = commands.add_parser("matrix", help="derive and verify 5-host compatibility matrix", allow_abbrev=False)
