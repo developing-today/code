@@ -270,3 +270,46 @@ expect {
         _ => Bool.False
     }
 }
+
+minute_walk_span : List(WeekWindow.Window) -> (U64, U64)
+minute_walk_span = |windows| {
+    slots = List.repeat(Bool.True, 20_160)
+    result = List.fold_with_index(slots, { run_start: 0.U64, run_length: 0.U64, best_start: 0.U64, best_length: 0.U64 },
+        |state, _, index| {
+            minute = index % 10_080
+            covered = List.any(windows, |candidate_window| {
+                from = candidate_window.starts.day * 1440 + candidate_window.starts.minute
+                if minute >= from { minute - from < candidate_window.length }
+                else { (10_080 - from) + minute < candidate_window.length }
+            })
+            if !covered { { ..state, run_length: 0 } }
+            else {
+                run_start = if state.run_length == 0 { minute } else { state.run_start }
+                next_length = state.run_length + 1
+                if next_length == 10_080 {
+                    { run_start, run_length: next_length, best_start: 0, best_length: 10_080 }
+                } else if next_length > 10_080 {
+                    { ..state, run_length: next_length }
+                } else if next_length > state.best_length or
+                    (next_length == state.best_length and run_start < state.best_start) {
+                    { run_start, run_length: next_length, best_start: run_start, best_length: next_length }
+                } else { { ..state, run_start, run_length: next_length } }
+            }
+        })
+    (result.best_start, result.best_length)
+}
+
+expect {
+    minute_walk_cases = [
+        [when(0, 0, 1)],
+        [when(6, 1439, 2), when(2, 0, 2)],
+        [when(6, 1435, 20), when(0, 14, 10), when(0, 23, 1)],
+        [when(0, 0, 5040), when(3, 720, 5040)],
+        [when(3, 720, 5039), when(0, 0, 5039)],
+        [when(2, 43, 10), when(0, 11, 10), when(2, 43, 10)],
+    ]
+    List.all(minute_walk_cases, |windows| match WeekWindow.longest_span(windows) {
+        Ok(span) => (span.start, span.length) == minute_walk_span(windows)
+        _ => Bool.False
+    })
+}
