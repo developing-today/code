@@ -613,6 +613,7 @@ export class SuperWorld {
     this.safety=openSafety(this.sql)
     this.registry=openRegistration(this.sql,{
       isActiveGuest:actor=>{
+        if(typeof actor!=='string')return false
         for(const s of this.ctx.getWebSockets()){
           if(s.readyState!==1)continue
           let att
@@ -1152,7 +1153,7 @@ export class SuperWorld {
       const seat=q.seat??this.controls.seat(q)
       if(seat?.x!==p.seat.x||seat.y!==p.seat.y)continue
       if(expired(a,now)||now-a.at>90000){
-        other.close(expired(a,now)?4003:1001,'Renew session')
+        try{other.close(expired(a,now)?4003:1001,'Renew session')}catch{}
         continue
       }
       delete p.seat
