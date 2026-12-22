@@ -235,17 +235,17 @@ expect match GridPath.flow_to({ columns: 3, rows: 0 }, line_goal, 3, [9, 2, 7]) 
 }
 
 expect {
-    bounds = { columns: 2, rows: 2 }
+    route_test_bounds = { columns: 2, rows: 2 }
     a = { x: 0, y: 0 }
     b = { x: 1, y: 0 }
     c = { x: 1, y: 1 }
     fees = [9.U64, 2, 0, 7]
     match (
-        GridPath.route_cost(bounds, [a], fees),
-        GridPath.route_cost(bounds, [a, b, a, b, c], fees),
-        GridPath.route_cost(bounds, [a, c], fees),
-        GridPath.route_cost(bounds, [a, { x: 0, y: 1 }], fees),
-        GridPath.route_cost(bounds, [a, { x: 2, y: 0 }], fees),
+        GridPath.route_cost(route_test_bounds, [a], fees),
+        GridPath.route_cost(route_test_bounds, [a, b, a, b, c], fees),
+        GridPath.route_cost(route_test_bounds, [a, c], fees),
+        GridPath.route_cost(route_test_bounds, [a, { x: 0, y: 1 }], fees),
+        GridPath.route_cost(route_test_bounds, [a, { x: 2, y: 0 }], fees),
     ) {
         (Ok(0), Ok(20), Err(GridPath.RouteCostFailure.NonCardinal), Err(GridPath.RouteCostFailure.Blocked),
             Err(GridPath.RouteCostFailure.Outside)) => Bool.True
