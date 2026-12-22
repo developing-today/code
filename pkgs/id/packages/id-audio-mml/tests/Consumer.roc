@@ -470,3 +470,19 @@ expect {
         List.all(all_seek_ticks, |tick_index| seek_boundary_round_trip(seek_check_map, tick_index, 512))
     })
 }
+
+expect {
+    dense_seek_map = List.map_with_index(List.repeat(Bool.True, 128), |_, i|
+        change(i * 24, if i % 2 == 0 { 137 } else { 293 }))
+    match (TempoMap.at(dense_seek_map, 12288), TempoMap.at(dense_seek_map, 3048)) {
+        (Ok(last_us), Ok(last_change_us)) => match (
+            TempoMap.tick_at(dense_seek_map, last_us, 12288),
+            TempoMap.tick_at(dense_seek_map, last_change_us - 1, 12288),
+            TempoMap.tick_at(dense_seek_map, last_change_us, 12288),
+        ) {
+            (Ok(12288), Ok(3047), Ok(3048)) => Bool.True
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
