@@ -428,20 +428,6 @@ impl NoteCheckpoints {
             .ok_or(CheckpointError::UnknownNote(event_id))
     }
 
-    /// Publishes one checkpoint of `note`: a signed revision naming the
-    /// parents the caller chose. Naming a head extends it; naming an
-    /// older revision forks from it, and the fork is a head of its own —
-    /// no checkpoint ever overwrites or retires another session's head.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CheckpointError::UnknownNote`] when the log has no
-    /// create event for `note`, [`CheckpointError::Note`] when the
-    /// revision breaks the note rules (no parents, a parent named
-    /// twice, too many parents, a content rule), and
-    /// [`CheckpointError::Fold`] when a parent is not a revision of
-    /// this note or the event ID is already in the log. On any error
-    /// the log is unchanged.
     /// Establishes a note with an access policy (see
     /// [`Self::create`], which records no policy: a note with none
     /// reads as [`NoteAccess::Public`]). The creator is recorded as the
@@ -517,7 +503,7 @@ impl NoteCheckpoints {
     /// log does not have and for a known note with no recorded policy
     /// — unlike [`Self::access`], which reports the latter as
     /// [`NoteAccess::Public`]. Callers that must tell those apart
-    /// (the #5678 resolution order in [`crate::read_authority` falls
+    /// (the #5678 resolution order in [`crate::read_authority`] falls
     /// a known note with no recorded policy through to the user
     /// default, then the server default) use this; callers that only
     /// need the effective policy use `access`.
@@ -721,6 +707,20 @@ impl NoteCheckpoints {
         self.checkpoint(note, event_id, author, content, heads)
     }
 
+    /// Publishes one checkpoint of `note`: a signed revision naming the
+    /// parents the caller chose. Naming a head extends it; naming an
+    /// older revision forks from it, and the fork is a head of its own —
+    /// no checkpoint ever overwrites or retires another session's head.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CheckpointError::UnknownNote`] when the log has no
+    /// create event for `note`, [`CheckpointError::Note`] when the
+    /// revision breaks the note rules (no parents, a parent named
+    /// twice, too many parents, a content rule), and
+    /// [`CheckpointError::Fold`] when a parent is not a revision of
+    /// this note or the event ID is already in the log. On any error
+    /// the log is unchanged.
     pub fn checkpoint(
         &mut self,
         note: Hash,
