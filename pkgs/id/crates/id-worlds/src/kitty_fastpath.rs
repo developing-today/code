@@ -198,8 +198,14 @@ impl FrameRect {
     fn validate(&self, root_width: u32, root_height: u32) -> Result<(), FastpathError> {
         let inside = self.width > 0
             && self.height > 0
-            && self.x.saturating_add(self.width) <= root_width
-            && self.y.saturating_add(self.height) <= root_height;
+            && self
+                .x
+                .checked_add(self.width)
+                .is_some_and(|end| end <= root_width)
+            && self
+                .y
+                .checked_add(self.height)
+                .is_some_and(|end| end <= root_height);
         if inside {
             Ok(())
         } else {
@@ -258,7 +264,9 @@ pub fn encode_placeholder_query(query_id: NonZeroU32) -> String {
 /// Precisely the two capabilities queried for placeholder placement.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PlaceholderSupport {
+    /// Whether the terminal supports Kitty Unicode placeholder placements (`U=1`).
     pub unicode_placeholders: bool,
+    /// Whether the terminal leaves the cursor unchanged on placement (`C=1`).
     pub unchanged_cursor: bool,
 }
 
@@ -723,5 +731,201 @@ mod tests {
         let plain =
             encode_frame_update(id(9), PixelFormat::Rgba, 8, 8, rect, 1, "AA==", false).unwrap();
         assert!(!plain.contains("2026"));
+    }
+
+    mod property_tests {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn pixel_format_strategy() -> impl Strategy<Value = PixelFormat> {
+            prop_oneof![
+                Just(PixelFormat::Png),
+                Just(PixelFormat::Rgba),
+                Just(PixelFormat::Rgb),
+            ]
+        }
+
+        proptest! {
+            #[test]
+            fn shm_transfer_accepts_valid_posix_names_and_encodes_exact_base64(
+                leading_slash in any::<bool>(),
+                body in "[A-Za-z0-9._-]{1,254}",
+                image_id in 1_u32..=u32::MAX,
+                format in pixel_format_strategy(),
+                width in any::<u32>(),
+                height in any::<u32>(),
+            ) {
+                let name = if leading_slash {
+                    format!("/{body}")
+                } else {
+                    body
+                };
+                prop_assume!(name.len() <= 255);
+                let id = NonZeroU32::new(image_id).unwrap();
+                let transfer = ShmTransfer::encode(id, format, width, height, &name).unwrap();
+                let expected_b64 = base64::engine::general_purpose::STANDARD.encode(name.as_bytes());
+                prop_assert_eq!(transfer.name, name);
+                prop_assert!(transfer.sequence.starts_with("\x1b_Ga=t,"));
+                prop_assert!(transfer.sequence.ends_with(&format!(";{expected_b64}\x1b\\")));
+                prop_assert!(transfer.sequence.contains(&format!("s={width},v={height},i={image_id}")));
+            }
+
+            #[test]
+            fn shm_transfer_rejects_interior_slashes_control_chars_and_overlong_names(
+                prefix in "[A-Za-z0-9_-]{1,20}",
+                suffix in "[A-Za-z0-9_-]{1,20}",
+                ctrl in prop_oneof![0_u8..=0x1f_u8, Just(0x7f_u8)],
+                extra in 256_usize..=320_usize,
+            ) {
+                let id = NonZeroU32::new(1).unwrap();
+                let interior_slash = format!("{prefix}/{suffix}");
+                prop_assert!(ShmTransfer::encode(id, PixelFormat::Rgba, 1, 1, &interior_slash).is_err());
+
+                let with_ctrl = format!("{prefix}{}{suffix}", char::from(ctrl));
+                prop_assert!(ShmTransfer::encode(id, PixelFormat::Rgba, 1, 1, &with_ctrl).is_err());
+
+                let overlong = "a".repeat(extra);
+                prop_assert!(ShmTransfer::encode(id, PixelFormat::Rgba, 1, 1, &overlong).is_err());
+            }
+
+            #[test]
+            fn frame_rect_validation_matches_u64_exact_bounds_including_u32_max(
+                root_width in any::<u32>(),
+                root_height in any::<u32>(),
+                x in any::<u32>(),
+                y in any::<u32>(),
+                width in any::<u32>(),
+                height in any::<u32>(),
+                sync in any::<bool>(),
+                frame_number in any::<u32>(),
+            ) {
+                let rect = FrameRect { x, y, width, height };
+                let expected_ok = width > 0
+                    && height > 0
+                    && u64::from(x) + u64::from(width) <= u64::from(root_width)
+                    && u64::from(y) + u64::from(height) <= u64::from(root_height);
+                let id = NonZeroU32::new(1).unwrap();
+                let res = encode_frame_update(
+                    id,
+                    PixelFormat::Rgba,
+                    root_width,
+                    root_height,
+                    rect,
+                    frame_number,
+                    "AA==",
+                    sync,
+                );
+                prop_assert_eq!(res.is_ok(), expected_ok);
+                if let Ok(encoded) = res {
+                    prop_assert_eq!(encoded.starts_with(SYNC_BEGIN), sync);
+                    prop_assert_eq!(encoded.ends_with(SYNC_END), sync);
+                    prop_assert!(encoded.contains(&encode_compose(id, frame_number, x, y)));
+                }
+            }
+
+            #[test]
+            fn frame_rect_rejects_u32_max_overflow_boundary(
+                width in 1_u32..=u32::MAX,
+                height in 1_u32..=u32::MAX,
+            ) {
+                let id = NonZeroU32::new(1).unwrap();
+                let overflow_x = FrameRect {
+                    x: u32::MAX,
+                    y: 0,
+                    width,
+                    height: 1,
+                };
+                prop_assert!(encode_frame(id, PixelFormat::Png, u32::MAX, u32::MAX, overflow_x, "").is_err());
+
+                let overflow_y = FrameRect {
+                    x: 0,
+                    y: u32::MAX,
+                    width: 1,
+                    height,
+                };
+                prop_assert!(encode_frame(id, PixelFormat::Png, u32::MAX, u32::MAX, overflow_y, "").is_err());
+            }
+
+            #[test]
+            fn parse_placeholder_reply_decodes_valid_flags_and_rejects_mismatched_ids(
+                query_id in 1_u32..=u32::MAX,
+                other_id in 1_u32..=u32::MAX,
+                u_flag in any::<Option<bool>>(),
+                c_flag in any::<Option<bool>>(),
+            ) {
+                let qid = NonZeroU32::new(query_id).unwrap();
+                let mut parts = vec![format!("i={query_id}"), "e=T".to_owned()];
+                if let Some(u) = u_flag {
+                    parts.push(format!("U={}", u8::from(u)));
+                }
+                if let Some(c) = c_flag {
+                    parts.push(format!("C={}", u8::from(c)));
+                }
+                let frame = format!("\x1b_G{};OK\x1b\\", parts.join(","));
+                let parsed = parse_placeholder_reply(frame.as_bytes(), qid);
+                prop_assert_eq!(
+                    parsed,
+                    Some(PlaceholderSupport {
+                        unicode_placeholders: u_flag.unwrap_or(false),
+                        unchanged_cursor: c_flag.unwrap_or(false),
+                    })
+                );
+                if other_id != query_id {
+                    let other = NonZeroU32::new(other_id).unwrap();
+                    prop_assert_eq!(parse_placeholder_reply(frame.as_bytes(), other), None);
+                }
+            }
+
+            #[test]
+            fn parse_sync_reply_matches_exactly_mode_2026_and_status_0_to_4(
+                mode in 0_u32..=4096_u32,
+                status in 0_u8..=15_u8,
+            ) {
+                let frame = format!("\x1b[?{mode};{status}$y");
+                let expected = if mode == 2026 {
+                    match status {
+                        0 => Some(SyncSupport::NotRecognised),
+                        1 => Some(SyncSupport::Set),
+                        2 => Some(SyncSupport::Reset),
+                        3 => Some(SyncSupport::PermanentlySet),
+                        4 => Some(SyncSupport::PermanentlyReset),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                prop_assert_eq!(parse_sync_reply(frame.as_bytes()), expected);
+            }
+
+            #[test]
+            fn parse_key_event_roundtrips_key_shifted_modifiers_and_event_kind(
+                key_code in any::<u32>(),
+                shifted in any::<Option<u32>>(),
+                modifiers in any::<u8>(),
+                kind_code in 1_u8..=3_u8,
+            ) {
+                let key_part = match shifted {
+                    Some(s) => format!("{key_code}:{s}"),
+                    None => format!("{key_code}"),
+                };
+                let encoded_mod = u32::from(modifiers) + 1;
+                let frame = format!("\x1b[{key_part};{encoded_mod}:{kind_code}u");
+                let expected_kind = match kind_code {
+                    1 => KeyEventKind::Press,
+                    2 => KeyEventKind::Repeat,
+                    _ => KeyEventKind::Release,
+                };
+                prop_assert_eq!(
+                    parse_key_event(frame.as_bytes()),
+                    Some(KeyEvent {
+                        key_code,
+                        shifted_code: shifted,
+                        modifiers,
+                        kind: expected_kind,
+                    })
+                );
+            }
+        }
     }
 }
