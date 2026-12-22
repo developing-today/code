@@ -164,3 +164,59 @@ fn validate_redirect_target(
     }
     Ok(next)
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn prop_validate_redirect_rejects_empty_allowlist(
+            path in "/[a-z0-9/_-]{0,32}",
+        ) {
+            let current = reqwest::Url::parse("https://example.com/start").unwrap();
+            let empty = BTreeSet::new();
+            let err = validate_redirect_target(&current, &path, &empty).unwrap_err();
+            prop_assert_eq!(err, CapError::bad_args_with("host_not_allowed"));
+        }
+
+        #[test]
+        fn prop_validate_redirect_rejects_unlisted_cross_host(
+            sub in "[a-z]{1,12}",
+            path in "/[a-z0-9_-]{1,24}",
+        ) {
+            let current = reqwest::Url::parse("https://example.com/start").unwrap();
+            let allowed = BTreeSet::from(["example.com".to_owned()]);
+            let location = format!("https://{sub}.other-domain.invalid{path}");
+            let err = validate_redirect_target(&current, &location, &allowed).unwrap_err();
+            prop_assert_eq!(err, CapError::bad_args_with("host_not_allowed"));
+        }
+
+        #[test]
+        fn prop_validate_redirect_allows_relative_on_allowlisted_host(
+            segment in "[a-z0-9_-]{1,24}",
+        ) {
+            let current = reqwest::Url::parse("https://example.com/start").unwrap();
+            let allowed = BTreeSet::from(["example.com".to_owned()]);
+            let location = format!("/{segment}");
+            let next = validate_redirect_target(&current, &location, &allowed).unwrap();
+            prop_assert_eq!(next.host_str(), Some("example.com"));
+            prop_assert_eq!(next.path(), location.as_str());
+        }
+
+        #[test]
+        fn prop_validate_redirect_rejects_non_http_schemes(
+            scheme in prop_oneof![Just("file"), Just("ftp"), Just("javascript"), Just("data")],
+            rest in "[a-z0-9/_-]{1,20}",
+        ) {
+            let current = reqwest::Url::parse("https://example.com/start").unwrap();
+            let allowed = BTreeSet::from(["example.com".to_owned()]);
+            let location = format!("{scheme}://{rest}");
+            let err = validate_redirect_target(&current, &location, &allowed).unwrap_err();
+            prop_assert_eq!(err, CapError::bad_args_with("host_not_allowed"));
+        }
+    }
+}
