@@ -167,6 +167,170 @@ export async function signedStandings(source,envelope,now=Date.now()) {
   return {game,build,mode,season,rows,expires:b.expires}
 }
 
+const MAX_BOARD_BODY_BYTES=65536
+const MAX_BOARD_ENVELOPE_BYTES=MAX_BOARD_BODY_BYTES+16384
+const BOARD_SIG_B64_RE=/^[A-Za-z0-9+/]{86}==$/
+const BOARD_SIG_B64URL_RE=/^[A-Za-z0-9_-]{86}(?:==)?$/
+
+async function cancelBody(response) {
+  try { await response?.body?.cancel?.() } catch {}
+}
+
+function decodeBoardSignature(raw) {
+  if (typeof raw!=='string') throw Error('Invalid board signature')
+  let std
+  if (BOARD_SIG_B64_RE.test(raw)) {
+    std=raw
+  } else if (BOARD_SIG_B64URL_RE.test(raw)) {
+    const core=raw.endsWith('==')?raw.slice(0,-2):raw
+    std=core.replaceAll('-','+').replaceAll('_','/')+'=='
+  } else {
+    throw Error('Invalid board signature')
+  }
+  const bin=atob(std)
+  if (bin.length!==64||btoa(bin)!==std) throw Error('Invalid board signature')
+  const out=new Uint8Array(64)
+  for (let i=0;i<64;i++) out[i]=bin.charCodeAt(i)
+  return out
+}
+
+async function readCappedBytes(response,maxBytes,abortSignal) {
+  const rawLen=response.headers?.get?.('content-length')
+  if (rawLen!=null&&rawLen!=='') {
+    const trimmed=rawLen.trim()
+    if (!/^\d+$/.test(trimmed)||Number(trimmed)>maxBytes) {
+      await cancelBody(response)
+      throw Error('Board response too large')
+    }
+  }
+  if (response.body&&typeof response.body.getReader==='function') {
+    const reader=response.body.getReader()
+    const chunks=[]
+    let total=0
+    try {
+      while (true) {
+        if (abortSignal?.aborted) {
+          await reader.cancel().catch(()=>{})
+          throw abortSignal.reason??Error('Board request aborted')
+        }
+        const {done,value}=await reader.read()
+        if (done) break
+        const chunk=value instanceof Uint8Array?value:new Uint8Array(value)
+        total+=chunk.byteLength
+        if (total>maxBytes) {
+          await reader.cancel().catch(()=>{})
+          throw Error('Board response too large')
+        }
+        chunks.push(chunk)
+      }
+    } finally {
+      reader.releaseLock?.()
+    }
+    const merged=new Uint8Array(total)
+    let offset=0
+    for (const chunk of chunks) {
+      merged.set(chunk,offset)
+      offset+=chunk.byteLength
+    }
+    return merged
+  }
+  const buf=new Uint8Array(await response.arrayBuffer())
+  if (buf.byteLength>maxBytes) throw Error('Board response too large')
+  return buf
+}
+
+function validateBoardUrl(raw,origin=globalThis.location?.origin) {
+  if (typeof raw!=='string'||!raw||raw!==raw.trim()||raw.length>2048||/[\u0000-\u001f\u007f\\]/.test(raw))
+    throw Error('Invalid board source URL')
+  if (typeof origin!=='string'||!origin)
+    throw Error('Invalid board source origin')
+  let base
+  try { base=new URL(origin) } catch { throw Error('Invalid board source origin') }
+  if (base.protocol!=='https:'||base.origin==='null')
+    throw Error('Board source requires an HTTPS origin')
+  let parsed
+  try { parsed=new URL(raw,base.origin) } catch { throw Error('Invalid board source URL') }
+  if (parsed.protocol!=='https:'||parsed.origin!==base.origin||parsed.username||parsed.password||parsed.hash)
+    throw Error('Board source URL must be same-origin HTTPS')
+  return parsed.href
+}
+
+// Construct a validated, host-pinned read-only boardSource for signedStandings.
+// Never accept keys or URLs from cabinet payloads, query strings, or local storage.
+export function createBoardSource(config,{fetchImpl=globalThis.fetch,origin=globalThis.location?.origin,subtle=globalThis.crypto?.subtle}={}) {
+  if (!config||typeof config!=='object'||Array.isArray(config)||hasProtoKey(config))
+    throw Error('Invalid board source configuration')
+  const {game,build,mode,season,key,url}=config
+  if (isPoolGame(game)) throw Error('Pool has no score or leaderboard')
+  if (!gameId(game)||![build,mode,season].every(label))
+    throw Error('Invalid board source metadata')
+  if (key?.type!=='public'||key.algorithm?.name!=='Ed25519'||
+      (typeof CryptoKey==='function'&&!(key instanceof CryptoKey))||
+      !Array.isArray(key.usages)||!key.usages.includes('verify'))
+    throw Error('Invalid board source key')
+  if (typeof fetchImpl!=='function') throw Error('Invalid board source fetch')
+  if (typeof subtle?.verify!=='function') throw Error('Board signature verification unavailable')
+  const href=validateBoardUrl(url,origin)
+  const doFetch=fetchImpl===globalThis.fetch?fetchImpl.bind(globalThis):fetchImpl
+  const enc=new TextEncoder()
+  const load=async abortSignal=>{
+    if (abortSignal!==undefined&&(typeof AbortSignal!=='function'||!(abortSignal instanceof AbortSignal)))
+      throw Error('Invalid abort signal')
+    if (abortSignal?.aborted) throw abortSignal.reason??Error('Board request aborted')
+    const response=await doFetch(href,{
+      method:'GET',
+      credentials:'omit',
+      cache:'no-store',
+      redirect:'error',
+      referrerPolicy:'no-referrer',
+      signal:abortSignal,
+      headers:{accept:'application/json'},
+    })
+    if (!response||response.status!==200||response.redirected||(response.url&&response.url!==href)) {
+      await cancelBody(response)
+      throw Error('Official results unavailable')
+    }
+    const headerSig=response.headers?.get?.('x-board-signature')
+    const hasHeaderSig=response.headers?.has?.('x-board-signature')===true||(headerSig!=null&&headerSig!=='')
+    if (hasHeaderSig) {
+      let signature
+      try { signature=decodeBoardSignature(headerSig) }
+      catch (err) { await cancelBody(response); throw err }
+      const bytes=await readCappedBytes(response,MAX_BOARD_BODY_BYTES,abortSignal)
+      const body=new TextDecoder('utf-8',{fatal:true}).decode(bytes)
+      return {body,signature}
+    }
+    const ct=(response.headers?.get?.('content-type')??'').split(';')[0].trim().toLowerCase()
+    if (ct!=='application/json') {
+      await cancelBody(response)
+      throw Error('Unexpected board response content type')
+    }
+    const bytes=await readCappedBytes(response,MAX_BOARD_ENVELOPE_BYTES,abortSignal)
+    const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)
+    const parsed=JSON.parse(text)
+    if (!parsed||typeof parsed!=='object'||Array.isArray(parsed)||
+        Object.getPrototypeOf(parsed)!==Object.prototype||hasProtoKey(parsed))
+      throw Error('Invalid board envelope')
+    const keys=Object.keys(parsed)
+    if (keys.length!==2||!Object.hasOwn(parsed,'body')||!Object.hasOwn(parsed,'signature')||
+        typeof parsed.body!=='string'||enc.encode(parsed.body).byteLength>MAX_BOARD_BODY_BYTES)
+      throw Error('Invalid board envelope')
+    return {body:parsed.body,signature:decodeBoardSignature(parsed.signature)}
+  }
+  return Object.freeze({game,build,mode,season,key,url:href,load})
+}
+
+export function resolveBoardSource(gameIdValue,registry=globalThis.__SUPER_BOARD_SOURCES__,opts={}) {
+  if (!registry||typeof registry!=='object'||Array.isArray(registry)) return undefined
+  if (!gameId(gameIdValue)) return undefined
+  if (!Object.hasOwn(registry,gameIdValue)) return undefined
+  const entry=registry[gameIdValue]
+  if (!entry||typeof entry!=='object'||Array.isArray(entry)||entry.game!==gameIdValue) return undefined
+  try { return createBoardSource(entry,opts) }
+  catch { return undefined }
+}
+
+
 const title=s=>s[0].toUpperCase()+s.slice(1)
 const duration=r=>(r.ticks/r.hz).toFixed(2)+' s'
 export function boards(api,game,transcript) {

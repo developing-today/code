@@ -22,7 +22,7 @@ import {backroom,createPoolAnimator,shoot} from './backroom.mjs'
 import {connect} from './sync.mjs'
 import {history as journal, createIdentityWatcher} from './history.mjs'
 import {wardrobe,skin,visit} from './wardrobe.mjs'
-import {boards} from './boards.mjs'
+import {boards,isPoolGame,resolveBoardSource} from './boards.mjs'
 import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
@@ -1157,7 +1157,8 @@ if (HAS_DOM) {
     seatFacing:()=>travel?.seat?.()?.facing??player.seat?.facing??null,
     recordGraph:entry=>log('fixture',{key:entry?.fixture??'chess',action:entry?.kind,mode:entry?.mode}),
     onRoomEmptyReload:room=>{say(room+' reset complete');if(room==='Arcade')refreshArcade?.();wake()},
-    sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args)}
+    sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args),
+    get boardSource(){return resolveBoardSource(api.currentGame?.id)}}
   function log(...args){api.log(...args)}
   function express(value){
     if(tube.riding()||player.emote==='fall'){close();return}
@@ -1234,7 +1235,16 @@ if (HAS_DOM) {
       input.focus()
     }))
     button(root,hide?'Show frozen players':'Hide frozen players',()=>{hide=!hide;save('hide',hide);menu()})
-    markPrivate(button(root,'Personal records',()=>boards(api)))
+    markPrivate(button(root,'Personal records',()=>{
+      boards(api)
+      const activeId=api.currentGame?.id
+      if(!api.boardSource&&!isPoolGame(activeId)){
+        const validScope=typeof activeId==='string'&&/^[a-z0-9][a-z0-9_-]{0,79}$/.test(activeId)
+        const note=add($('content'),'p','Official signed standings are unavailable for this session. ')
+        const a=link(note,'Launchpad league feed (unsigned JSON) ↗',validScope?'/try/league/api?scope='+encodeURIComponent(activeId)+'&trust=all':'/try/league/api?scope=all')
+        a.rel='noopener noreferrer'
+      }
+    }))
     markPrivate(button(root,'My friends',()=>friends(api,menu)),!api.contacts.unlock())
     markPrivate(button(root,'Room safety',()=>roomSafety(api,menu)))
     link(root,'Launchpad ↗','/try/store/')
