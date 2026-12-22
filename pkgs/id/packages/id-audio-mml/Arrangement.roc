@@ -325,6 +325,38 @@ Arrangement := {}.{
         } }
     }
 
+    ## Mirror the BPM intervals along with note intervals. An end marker
+    ## has no elapsed duration and does not become the opening tempo.
+    retrograde_with_tempos : Score -> Try(Score, TempoFailure)
+    retrograde_with_tempos = |score_to_reverse| match retrograde(score_to_reverse.timeline) {
+        Err(reason) => Err(TempoFailure.InvalidArrangement(reason))
+        Ok(timeline) => match TempoMap.at(score_to_reverse.tempos, 0) {
+            Err(_) => Err(TempoFailure.InvalidTempo)
+            Ok(_) => {
+                length = timeline.length_ticks
+                if List.any(score_to_reverse.tempos, |change| change.tick > length) {
+                    Err(TempoFailure.InvalidTempo)
+                } else if length == 0 {
+                    Ok({ timeline, tempos: score_to_reverse.tempos })
+                } else {
+                    tempos = List.fold_with_index(score_to_reverse.tempos, [], |acc, change, index| {
+                        next_tick = match List.get(score_to_reverse.tempos, index + 1) {
+                            Ok(next) => next.tick
+                            Err(_) => length
+                        }
+                        if next_tick == change.tick { acc }
+                        else {
+                            mirrored_change : TempoMap.Change
+                            mirrored_change = { tick: length - next_tick, bpm: change.bpm }
+                            List.prepend(acc, mirrored_change)
+                        }
+                    })
+                    Ok({ timeline, tempos })
+                }
+            }
+        }
+    }
+
 }
 
 validate : Track.Timeline -> Try(U64, Arrangement.Failure)

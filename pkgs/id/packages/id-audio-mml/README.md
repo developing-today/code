@@ -110,3 +110,8 @@ score. This preserves tempo directions and exact tick positions.
 timeline duration, swapping leading and trailing silence. Note pitches and
 durations are unchanged, and running it twice restores the original
 validated timeline. This does not transform a separate tempo map.
+
+`Arrangement.retrograde_with_tempos(score)` mirrors the intervals during
+which each BPM is active as well as the notes. Elapsed time for the whole
+score is preserved. A terminal marker has no interval and is dropped on
+nonempty scores; a zero-length score retains its opening tempo.
