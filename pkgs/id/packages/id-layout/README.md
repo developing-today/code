@@ -68,3 +68,11 @@ the same eligibility and `NotFound` result as `focus_step`.
 `Overflow` if the exact total cannot fit U64. The convenience
 `total_active_area` saturates at U64 max in that case. Both ignore
 inactive slots and count overlapping active areas separately.
+
+## Constructors, presets, queries, breakpoints, and JSON
+
+- **Constructors & depth bound**: `Layout.leaf(slot_id, app_id, session_id, title)` and `Layout.leaf_full(data)` construct leaf nodes; tree traversal is bounded by `Layout.max_depth` (`64`).
+- **Built-in presets**: `Layout.preset_names` lists the 12 presets (`single`, `split_v`, `split_h`, `quarters`, `thirds_v`, `thirds_h`, `1m3`, `2m3`, `side_panel`, `multi_side_panel`, `tabbed`, `id_default_home`). `Layout.preset(name)` resolves them (also accepting the `"id-default-home"` alias) and returns `UnknownPreset` otherwise; each preset is also exported directly as `Layout.preset_<name>`.
+- **Slot lookup & filtering**: `Layout.hit_test(slots, x, y)` and `Layout.find_slot(slots, slot_id)` return `Try(ResolvedSlot, [NotFound])`; `Layout.active_slots(slots)`, `Layout.focus_eligible(slot)`, and `Layout.collect_slots(node)` inspect active, focus-eligible, and leaf entries.
+- **Responsive breakpoints**: `Layout.breakpoint_px` (`XL >= 1280`, `LG >= 1024`, `MD >= 640`, else `SM`) and `Layout.breakpoint_cols` (`XL >= 120`, `LG >= 90`, `MD >= 60`, else `SM`) classify viewports; `Layout.split_for_breakpoint(node, bp)` splits a layout into switchable `PageView` pages while preserving `slot_id` and `session_id`.
+- **JSON serialization**: `Layout.encode(node)` and `Layout.decode(str)` (`Try(LayoutNode, [InvalidJson])`) round-trip layout trees.
