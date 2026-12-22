@@ -3917,7 +3917,12 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "utility",
@@ -4236,7 +4241,12 @@
       "Web",
       "roc-world",
       "roc-web-wasm",
-      "roc-stdio"
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
     ],
     "surface": "semantic",
     "category": "simulation",
@@ -8793,6 +8803,50 @@
     "qualityScore": 69,
     "cabinetIcon": "/try/store/cabinet-icons/lumber-boardfoot.svg",
     "screenshot": "/try/store/screenshots/lumber-boardfoot.png"
+  },
+  {
+    "id": "lunar-lander",
+    "title": "Lunar Lander",
+    "version": "0.1.0",
+    "description": "Fixed-point Q16.16 descent lander with tilt rotation, directional thrust, wind gusts, authored terrain heightfields, scored landing pads, and multi-stage progression.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/lunar-lander.svg",
+    "screenshot": "/try/store/screenshots/lunar-lander.png"
   },
   {
     "id": "mahjong-solitaire",
@@ -13784,6 +13838,50 @@
     "screenshot": "/try/store/screenshots/slitherlink.png"
   },
   {
+    "id": "snake-arena",
+    "title": "Snake Arena",
+    "version": "0.1.0",
+    "description": "Simultaneous-move 8x8 AI duel snake arena with tail-vacation collisions, 2-ply safe-pellet pathfinding, round progression, and deterministic replay.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/snake-arena.svg",
+    "screenshot": "/try/store/screenshots/snake-arena.png"
+  },
+  {
     "id": "sokoban",
     "title": "Sokoban Episodes",
     "version": "0.1.0",
@@ -14907,6 +15005,50 @@
     "qualityScore": 77,
     "cabinetIcon": "/try/store/cabinet-icons/telnet-viewer.svg",
     "screenshot": "/try/store/screenshots/telnet-viewer.png"
+  },
+  {
+    "id": "tempest-tunnel",
+    "title": "Tempest Tunnel",
+    "version": "0.1.0",
+    "description": "Fixed-timestep geometric tunnel-web rim shooter with lane-indexed flippers, tankers, spikers, superzapper, and wave warping.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text",
+    "category": "game",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/tempest-tunnel.svg",
+    "screenshot": "/try/store/screenshots/tempest-tunnel.png"
   },
   {
     "id": "tents-and-trees",
