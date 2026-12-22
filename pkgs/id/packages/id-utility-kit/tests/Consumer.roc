@@ -412,3 +412,25 @@ expect {
             }
     })
 }
+
+# Percent escapes written by a caller stay distinct from actual separators
+# and UTF-8 labels, with the human-facing names preserved as JSON values.
+expect {
+    ws = Workspace.initial(1)
+    match Workspace.save_preset(ws, "café", "2", "ok") {
+        Ok(first) => match Workspace.save_preset(first, "caf%C3%A9", "3", "also ok") {
+            Ok(both) => {
+                plain = Workspace.to_graph_records(both, "app:a")
+                escaped = Workspace.to_graph_records(both, "app%3Aa")
+                Str.contains(plain, "id.utility/v1:app%3Aa:preset:caf%C3%A9\tname\t\"café\"")
+                    and Str.contains(plain, "id.utility/v1:app%3Aa:preset:caf%25C3%25A9\tname\t\"caf%C3%A9\"")
+                    and Str.contains(escaped, "id.utility/v1:app%253Aa:preset:caf%C3%A9\tapp_id\t\"app%3Aa\"")
+                    and !Str.contains(escaped, "id.utility/v1:app%3Aa:")
+                    and List.len(split_lines(plain)) == 10
+                    and List.len(split_lines(escaped)) == 10
+            }
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+}
