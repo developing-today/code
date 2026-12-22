@@ -173,6 +173,11 @@ expect {
     # The input can use its full budget; resetting lower components frees
     # room for a carry. Do not reject just because input length was 512.
     long_lower = Str.repeat("9", 508)
-    Semver.bump_core(Str.concat("9.0.", long_lower), Semver.CorePart.Major) == Ok("10.0.0")
-        and Semver.bump_core(Str.concat("0.9.", long_lower), Semver.CorePart.Minor) == Ok("0.10.0")
+    match (
+        Semver.bump_core(Str.concat("9.0.", long_lower), Semver.CorePart.Major),
+        Semver.bump_core(Str.concat("0.9.", long_lower), Semver.CorePart.Minor),
+    ) {
+        (Ok("10.0.0"), Ok("0.10.0")) => Bool.True
+        _ => Bool.False
+    }
 }
