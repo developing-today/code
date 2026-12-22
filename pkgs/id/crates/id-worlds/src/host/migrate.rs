@@ -209,8 +209,10 @@ impl HostLifecycle {
             target_journal_digest,
             membership_reissue_required: true,
         };
-        std::fs::write(&receipt_path, serde_json::to_vec_pretty(&record)?)
-            .with_context(|| format!("write {}", receipt_path.display()))?;
+        let receipt_tmp = stage_root.join("candidate.json.tmp");
+        let receipt_bytes = serde_json::to_vec_pretty(&record)?;
+        id_core::durable_write::write_durable(&receipt_path, &receipt_tmp, &receipt_bytes)
+            .with_context(|| format!("durably write {}", receipt_path.display()))?;
         Ok(PreparedMigrationCandidate { record, world_dir })
     }
 }
