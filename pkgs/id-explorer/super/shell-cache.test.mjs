@@ -68,7 +68,7 @@ test('Shell manifest oracle • include every client dependency, omit network st
   const manifest=new Set(stores.get(name).keys())
   // These two release assets inline their dependencies during staging.
   const bundled=new Set([new URL('marks.mjs',root).href,new URL('../graph/pack.mjs',root).href])
-  const expected=new Set([root,root+'hotel.css'])
+  const expected=new Set([root,root+'hotel.css',root+'fixtures.css'])
   function visit(path,from){
     const url=new URL(path,from).href
     if(expected.has(url))return

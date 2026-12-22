@@ -41,14 +41,7 @@ export const game={
 }
 `)
 
-write('index.html',`
-<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Moonmail · ${slug}</title>
-<style>
-*{box-sizing:border-box}
+write('style.css',`*{box-sizing:border-box}
 body{margin:0 auto;padding:14px;max-width:460px;color:#f6f4ff;background:#100e24;font:16px/1.4 system-ui}
 h1{margin:0;color:#ffe398;letter-spacing:-.04em}p{margin:.6em 0}
 button,select,dialog{color:inherit;font:inherit;background:#2e2651;border:1px solid #685b90;border-radius:.8em;padding:8px}
@@ -62,7 +55,15 @@ section button{position:relative;height:100%;flex:1;display:flex;align-items:end
 section button[aria-pressed=true]{border:2px solid #85ffd9;box-shadow:inset 0 -46px #145453}
 b{color:#85ffd9}i{position:absolute;left:50%;transform:translateX(-50%);font:38px/1 system-ui;color:#fff1a3;text-shadow:0 3px #7b2549,0 0 8px #f77}
 dialog{background:#17132c;width:min(94%,440px)}dialog::backdrop{background:#090526cf}
-</style>
+`)
+
+write('index.html',`
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moonmail · ${slug}</title>
+<link rel="stylesheet" href="./style.css">
 <header><h1>☾ Moonmail</h1><label>Pace <select><option value="orbit">Orbit</option><option value="rush">Rush</option></select></label></header>
 <p>Catch 12 letters. Tap a lane or press 1, 2 or 3. Each catch in a row earns one more point.</p>
 <b id="score"></b>

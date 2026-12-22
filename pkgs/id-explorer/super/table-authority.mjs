@@ -102,7 +102,7 @@ function dualChess(previous,next,meta) {
   }
   if(next.mode==='chess') {
     if(!sameCheckers(next.checkers,prev.checkers))return null
-    const fresh=chessStart()
+    const fresh={...chessStart(),flipped:prev.chess.flipped}
     if(chessMatches(next.chess,fresh)) {
       const history=nextDualHistory(prev.history,next.history,'reset','chess',null,meta)
       if(!history)return null
