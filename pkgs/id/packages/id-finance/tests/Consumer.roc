@@ -99,3 +99,18 @@ expect match (
         and limit_purchase.packs == 18446744073709551615 and limit_purchase.cost_minor == 18446744073709551615
     _ => Bool.False
 }
+
+# Enumerate sufficient pack counts instead of reproducing the ceil formula.
+expect {
+    quantities = [1.U64, 2, 3, 4, 5, 7, 9]
+    requirements = [0.U64, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    candidates = [0.U64, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    List.all(quantities, |size| List.all(requirements, |needed| {
+        sufficient = List.keep_if(candidates, |count| count * size >= needed)
+        match (List.first(sufficient), UnitPrice.whole_pack_cost(offer(17, size), needed)) {
+            (Ok(minimum), Ok(result)) =>
+                result.packs == minimum and result.units == minimum * size and result.cost_minor == minimum * 17
+            _ => Bool.False
+        }
+    }))
+}
