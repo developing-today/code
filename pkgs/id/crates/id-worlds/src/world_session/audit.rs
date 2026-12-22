@@ -57,3 +57,103 @@ pub(super) fn audit_admin_frame(
         correlation_id: next_audit_correlation_id(),
     });
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn admin_frame_name_maps_non_admin_frames_to_unknown(
+            cap in ".{0,64}",
+            hash in "[0-9a-f]{0,64}",
+            data in "[A-Za-z0-9+/=]{0,64}",
+        ) {
+            let info = ClientFrame::Info { capability: cap };
+            prop_assert_eq!(admin_frame_name(&info), "Unknown");
+
+            let blob_put = ClientFrame::BlobPut {
+                hash,
+                data_base64: data,
+            };
+            prop_assert_eq!(admin_frame_name(&blob_put), "Unknown");
+        }
+
+        #[test]
+        fn admin_frame_name_preserves_stable_action_names_for_admin_variants(
+            token in ".{0,64}",
+            display_name in ".{0,64}",
+            expires_in_secs in proptest::option::of(any::<u64>()),
+            uses in proptest::option::of(any::<u32>()),
+            role in proptest::option::of(".{0,16}"),
+            total_bytes in any::<usize>(),
+            seed in any::<u64>(),
+            bundle_hex in "[0-9a-f]{0,64}",
+            approved in any::<bool>(),
+        ) {
+            let invite = ClientFrame::Invite {
+                admin_token: token.clone(),
+                display_name,
+                expires_in_secs,
+                uses,
+                role,
+            };
+            prop_assert_eq!(admin_frame_name(&invite), "Invite");
+
+            let compile = ClientFrame::Compile {
+                admin_token: token.clone(),
+                files: Vec::new(),
+                seed: Some(seed),
+                native: approved,
+            };
+            prop_assert_eq!(admin_frame_name(&compile), "Compile");
+
+            let create_world = ClientFrame::CreateWorld {
+                admin_token: token.clone(),
+            };
+            prop_assert_eq!(admin_frame_name(&create_world), "CreateWorld");
+
+            let list_worlds = ClientFrame::ListWorlds {
+                admin_token: token.clone(),
+            };
+            prop_assert_eq!(admin_frame_name(&list_worlds), "ListWorlds");
+
+            let install_begin = ClientFrame::InstallBegin {
+                admin_token: Some(token.clone()),
+                total_bytes,
+                module_hash: None,
+                signature: None,
+                seed,
+            };
+            prop_assert_eq!(admin_frame_name(&install_begin), "InstallBegin");
+
+            let history = ClientFrame::EventHistoryAdmin {
+                admin_token: token.clone(),
+            };
+            prop_assert_eq!(admin_frame_name(&history), "EventHistoryAdmin");
+
+            let discover = ClientFrame::DiscoverUpdates {
+                admin_token: Some(token.clone()),
+                offered: Vec::new(),
+            };
+            prop_assert_eq!(admin_frame_name(&discover), "DiscoverUpdates");
+
+            let apply = ClientFrame::ApplyUpdate {
+                admin_token: Some(token),
+                bundle_hex,
+                seed: Some(seed),
+                approved,
+            };
+            prop_assert_eq!(admin_frame_name(&apply), "ApplyUpdate");
+        }
+    }
+
+    #[test]
+    fn audit_now_ms_returns_positive_timestamp() {
+        let now = audit_now_ms();
+        assert!(now > 0);
+    }
+}
