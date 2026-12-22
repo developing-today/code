@@ -2,6 +2,26 @@ import util.Workspace
 
 Consumer := {}.{}
 
+# Stable sequence selections do not move to a new result after eviction.
+expect {
+    first = Workspace.record_entry(Workspace.initial(2), "first", "1", "one")
+    second = Workspace.record_entry(first, "second", "2", "two")
+    match Workspace.pin_recent(second, SlotA, 1) {
+        Ok(left) => {
+            latest = Workspace.record_entry(left, "third", "3", "three")
+            match Workspace.pin_recent(latest, SlotB, 2) {
+                Ok(both) =>
+                    both.slot_a == Pinned({ seq: 1, label: "first", input: "1", summary: "one" })
+                        and both.slot_b == Pinned({ seq: 2, label: "second", input: "2", summary: "two" })
+                        and Workspace.pin_recent(both, SlotB, 1) == Err(HistoryEntryNotFound)
+                        and Workspace.pin_recent(Workspace.clear_history(both), SlotA, 3) == Err(HistoryEntryNotFound)
+                Err(_) => Bool.False
+            }
+        }
+        Err(_) => Bool.False
+    }
+}
+
 # Oracle: initial workspace starts empty, with no presets, history, slots, or undo/redo entries.
 expect {
     ws = Workspace.initial(4)
