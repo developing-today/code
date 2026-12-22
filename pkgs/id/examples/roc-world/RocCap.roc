@@ -219,6 +219,33 @@ RocCap := {
 	is_empty : RocCap -> Bool
 	is_empty = |session| List.is_empty(session.pending)
 
+	## The number of outstanding requests in this session.
+	pending_count : RocCap -> U64
+	pending_count = |session| List.len(session.pending)
+
+	## Whether request `id` is currently outstanding.
+	has_pending : RocCap, Str -> Bool
+	has_pending = |session, id| List.any(session.pending, |entry| entry.id == id)
+
+	## Whether any outstanding request targets capability `cap`.
+	has_pending_cap : RocCap, Str -> Bool
+	has_pending_cap = |session, cap| List.any(session.pending, |entry| entry.cap == cap)
+
+	## All outstanding request ids targeting capability `cap`, in issue order.
+	pending_for_cap : RocCap, Str -> List(Str)
+	pending_for_cap = |session, cap|
+		List.map(List.keep_if(session.pending, |entry| entry.cap == cap), |entry| entry.id)
+
+	## Build the canonical v1 `wants` envelope for `subscriptions` and the
+	## session's outstanding requests, ready for `RocJson.encode`.
+	wants_document : RocCap, List(Str) -> RocJson
+	wants_document = |session, subscriptions|
+		RocJson.Object([
+			{ key: "v", value: RocJson.Number("1") },
+			{ key: "subscribe", value: RocJson.Array(List.map(subscriptions, |sub| RocJson.String(sub))) },
+			{ key: "requests", value: RocJson.Array(requests(session)) },
+		])
+
 	route : List({ id : Str, cap : Str, document : RocJson }), Str -> Str
 	route = |pending, id|
 		List.fold(pending, "", |found, entry| if found == "" and entry.id == id { entry.cap } else { found })
@@ -305,3 +332,42 @@ expect !RocCap.cap_state("{\"kind\":\"tick\",\"version\":1,\"granted\":{\"x\":{}
 expect !RocCap.cap_state("{\"kind\":\"cap_state\",\"version\":2,\"granted\":{},\"optional\":{}}").known
 expect !RocCap.cap_state("not json").known
 expect !RocCap.optional_granted(RocCap.no_grants, "forecast-cache")
+
+# --- Inline expect tests: session bookkeeping, wants_document, and beats ---
+
+expect {
+	s0 = RocCap.empty
+	s1_res = RocCap.issue(s0, "time.now")
+	s1 = RocCap.attach(s1_res.session, s1_res.id, RocCap.now_request(s1_res.id))
+	s2_res = RocCap.issue(s1, "world.info")
+	s2 = RocCap.attach(s2_res.session, s2_res.id, RocCap.world_request(s2_res.id))
+	s3 = RocCap.done(s2, s1_res.id)
+	RocCap.is_empty(s0)
+		and RocCap.pending_count(s2) == 2
+		and RocCap.counter(s2) == 2
+		and RocCap.has_pending(s2, "r0")
+		and RocCap.has_pending_cap(s2, "time.now")
+		and RocCap.pending_for_cap(s2, "world.info") == ["r1"]
+		and RocCap.answered(s2, "r0") == "time.now"
+		and RocCap.answered(s2, "missing") == ""
+		and !RocCap.has_pending(s3, "r0")
+		and RocCap.pending_count(s3) == 1
+		and !RocCap.has_pending_cap(s3, "time.now")
+}
+
+expect {
+	s1_res = RocCap.issue(RocCap.empty, "chat.say")
+	s1 = RocCap.attach(s1_res.session, s1_res.id, RocCap.chat_request(s1_res.id, "hi"))
+	rebuilt = RocCap.from_pending(RocCap.counter(s1), RocCap.requests(s1))
+	envelope = RocCap.wants_document(rebuilt, ["time.tick:500"])
+	RocCap.answered(rebuilt, "r0") == "chat.say"
+		and RocCap.number_text(envelope, "v") == "1"
+		and List.len(RocCap.list_field(envelope, "subscribe")) == 1
+		and List.len(RocCap.list_field(envelope, "requests")) == 1
+}
+
+expect RocCap.beat_subscription(Bool.True, 250) == "{\"v\":1,\"subscribe\":[\"time.tick:250\"],\"requests\":[]}"
+expect RocCap.beat_subscription(Bool.False, 250) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+expect RocCap.is_beat("tick") and RocCap.is_beat("time.tick")
+expect RocCap.is_beat("{\"cap\":\"time.tick\"}") and !RocCap.is_beat("{\"cap\":\"chat.say\"}")
+expect !RocCap.is_beat("hello")
