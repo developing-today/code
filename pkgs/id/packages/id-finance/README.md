@@ -24,3 +24,11 @@ of that single offer meet the requested quantity and reports purchased
 units and exact cost. For example, buying at least five units from a
 299-cent three-pack requires two packs, six units, and 598 cents.
 Unrepresentable totals are refused. It does not mix offers or add fees.
+
+`UnitPrice.cheapest_whole_pack(offers, required)` compares the exact
+totals when buying whole packs from just one offer. It returns the
+winning offer, its original index, and its total packs, units, and
+minor currency cost. The first offer wins an exact cost tie. Malformed
+or unrepresentable offers refuse the comparison with their input index.
+Cheapest per unit can differ from cheapest total; no mixed offers, fees,
+or real purchases are modeled.

@@ -114,3 +114,19 @@ expect {
         }
     }))
 }
+
+expect match (
+    UnitPrice.cheapest_whole_pack([offer(299, 3), offer(399, 4), offer(550, 5), offer(550, 6)], 5),
+    UnitPrice.cheapest_whole_pack([offer(299, 3), offer(100, 4)], 0),
+    UnitPrice.cheapest_whole_pack([], 4),
+    UnitPrice.cheapest_whole_pack([offer(0, 1), offer(0, 0)], 4),
+    UnitPrice.cheapest_whole_pack([offer(0, 1), offer(18446744073709551615, 1)], 4),
+) {
+    (Ok(best_pack), Ok(zero_demand), Err(UnitPrice.WholePackFailure.EmptyOffers),
+        Err(UnitPrice.WholePackFailure.InvalidOffer(1, UnitPrice.PurchaseFailure.ZeroQuantity)),
+        Err(UnitPrice.WholePackFailure.InvalidOffer(1, UnitPrice.PurchaseFailure.Overflow))) =>
+        best_pack.index == 2 and best_pack.offer.quantity == 5 and best_pack.total.packs == 1
+            and best_pack.total.units == 5 and best_pack.total.cost_minor == 550
+            and zero_demand.index == 0 and zero_demand.total.packs == 0 and zero_demand.total.cost_minor == 0
+    _ => Bool.False
+}
