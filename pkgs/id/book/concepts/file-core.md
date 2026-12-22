@@ -8,7 +8,7 @@ The store is iroh-blobs. On disk it is an `FsStore` (redb plus data files) in `.
 
 A hash is the only content identity the CLI exposes. Commands that take a hash take 64 hex characters: `id get-hash` takes a hash and an output path, `id put-hash` stores a single source hash-only, and the gallery commands reject a hash that is not 64 hex characters with `invalid hash: expected 64 hex characters`. Storing the same bytes twice produces the same hash and one stored blob. Two store modes exist for names: `id put` stores bytes and binds a name; `id put --hash-only` and `id put-hash <SOURCE>` store bytes with no named tag. In the second mode the hash is the only handle the caller holds.
 
-One hash fact is pinned in the surveys and one is not. The signed event chain in `id-store` computes an operation ID as BLAKE3 over the received event bytes (web-config survey §5.2). The surveys do not name the blob hash algorithm for the iroh-blobs store itself. This chapter therefore states the blob hash as the iroh-blobs hash, printed as 64 hex characters, and marks the algorithm name **unverified** against the survey sources.
+Both content and event digests use BLAKE3-256. The signed event chain in `id-store` computes an operation ID as BLAKE3 over the received event bytes, and the iroh-blobs content store uses unkeyed BLAKE3-256 (`raw-blake3-256`, `iroh_blobs::Hash::new` in `crates/id-store/src/content_store.rs`), printed as 64 lowercase hex characters.
 
 ## Names
 
