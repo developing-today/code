@@ -275,3 +275,17 @@ expect {
     List.all(shortage_cases, |left_stock| List.all(shortage_cases, |right_stock|
         List.all(shortage_small, |count_to_make| shortage_replenishment_matches(left_stock, right_stock, count_to_make))))
 }
+
+expect match (
+    Stock.fit_with_limits([{ per_batch: 3, available: 7 }, { per_batch: 0, available: 0 }, { per_batch: 2, available: 5 }]),
+    Stock.fit_with_limits([{ per_batch: 1, available: 0 }, { per_batch: 1, available: 9 }, { per_batch: 4, available: 3 }]),
+    Stock.fit_with_limits([{ per_batch: 1, available: 18446744073709551615 }]),
+    Stock.fit_with_limits([{ per_batch: 0, available: 0 }]),
+    Stock.fit_with_limits(List.repeat({ per_batch: 1, available: 1 }, 65)),
+) {
+    (Ok(tied), Ok(unavailable), Ok(at_max), Err(Stock.Failure.NoRequirement), Err(Stock.Failure.TooManyParts)) =>
+        tied.plan.batches == 2 and tied.plan.remaining == [1, 0, 1] and tied.limiting_indices == [0, 2]
+        and unavailable.plan.batches == 0 and unavailable.limiting_indices == [0, 2]
+        and at_max.plan.batches == 18446744073709551615 and at_max.limiting_indices == [0]
+    _ => Bool.False
+}
