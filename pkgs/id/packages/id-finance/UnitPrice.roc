@@ -37,6 +37,30 @@ UnitPrice := {}.{
         }
     }
 
+    WholePackPick := { offer : Offer, index : U64, total : Purchase }.{}
+    WholePackFailure := [EmptyOffers, InvalidOffer(U64, PurchaseFailure)].{}
+
+    ## Compare the total required to fulfill demand using one offer at a
+    ## time. Keep the first equal-cost offer and reject malformed or
+    ## unrepresentable proposals rather than skipping them.
+    cheapest_whole_pack : List(Offer), U64 -> Try(WholePackPick, WholePackFailure)
+    cheapest_whole_pack = |offers, required| {
+        start : Try(WholePackPick, WholePackFailure)
+        start = Err(WholePackFailure.EmptyOffers)
+        List.fold_with_index(offers, start, |previous, candidate, index| match previous {
+            Err(WholePackFailure.InvalidOffer(_, _)) => previous
+            Err(WholePackFailure.EmptyOffers) => match whole_pack_cost(candidate, required) {
+                Err(reason) => Err(WholePackFailure.InvalidOffer(index, reason))
+                Ok(total) => Ok({ offer: candidate, index, total })
+            }
+            Ok(best) => match whole_pack_cost(candidate, required) {
+                Err(reason) => Err(WholePackFailure.InvalidOffer(index, reason))
+                Ok(total) => if total.cost_minor < best.total.cost_minor { Ok({ offer: candidate, index, total }) }
+                    else { Ok(best) }
+            }
+        })
+    }
+
     ## Return True when a valid offer has zero cost.
     is_free : Offer -> Try(Bool, [ZeroQuantity])
     is_free = |offer|
