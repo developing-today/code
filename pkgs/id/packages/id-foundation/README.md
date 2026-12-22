@@ -23,16 +23,21 @@ expect Duration.format(3661) == "1:01:01"
 - **Ratio** compares two fractions exactly by Euclidean division, even where a
   cross product would overflow. `reduce` returns coprime terms and `nearest`
   rounds ties upward. A zero denominator returns an error.
-- **Duration** uses whole seconds. `parse` requires unsigned hours and two digits
-  each for minutes and seconds in 00–59, up to 26 total bytes. Hours can exceed 23.
-- **Tokens** splits literal spaces, dropping runs. Quotes and tabs are ordinary
-  characters. `arg` returns an empty string for missing arguments. `command`
-  checks the raw UTF-8 byte budget before splitting and excludes the command
-  name from the argument limit. Sanitize platform input before calling.
+- **Duration** uses whole seconds. `parts` decomposes elapsed seconds into
+  `{ hours, minutes, seconds }`, and `from_hms` validates minutes and seconds in
+  0–59 with overflow checking (`InvalidDuration` / `Overflow`). `parse` requires
+  unsigned hours and two digits each for minutes and seconds in 00–59, up to 26
+  total bytes. Hours can exceed 23.
+- **Tokens** splits literal spaces via `words`, dropping empty runs. Quotes and
+  tabs are ordinary characters. `arg` returns an empty string for missing
+  arguments. `command` checks the raw UTF-8 byte budget before splitting and
+  excludes the command name from the argument limit (`TooLong`,
+  `TooManyArguments`, `EmptyCommand`). Sanitize platform input before calling.
   `lines` handles CR, LF and CRLF.
-- **Summary** collects unsigned samples into a nonempty count, total, low and
-  high. Use `one` and `combine` for incremental or partitioned input, and
-  `mean` for rounded averages. Count and sum overflow return errors.
+- **Summary** collects unsigned samples into a nonempty `Stats` (`count`,
+  `total`, `low`, `high`). Use `collect` for a `List(U64)` (`Empty` / `Overflow`),
+  `one` and `combine` for incremental or partitioned input, and `mean` for
+  rounded averages. Count and sum overflow return errors.
 
 Run `roc test tests/package.roc` from this directory for the external consumer.
 
