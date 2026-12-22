@@ -50,7 +50,7 @@ Emit each supported constraint at most once, in the following order. Separate th
 | `view` | Kind-shaped label | Request a registered presentation or collection within that context. |
 | `rel` | Kind-shaped label | Request a registered graph relation for that view. |
 
-Launchpad's initial generator emits only `ns`, `prefix` and `rev` when supplied. Its parser can recognize `app`, `view` and `rel`, but the resolver declines these until it can enforce them. A constraint is mandatory if present. There is no “ignore unknown query keys” mode. If a client cannot enforce the complete request, preserve it for a capable reader and decline to open it. A UI may offer **Open the base object separately** as a new, explicit action, never to bypass an ID, scope or revision constraint.
+Launchpad emits `ns`, `prefix` and `rev` when supported. A typed user link can also pair `app` (a slug of up to 48 characters) with `view=profile`. This view accepts neither a revision nor a relation. Other combinations involving `app`, `view` or `rel` stay inert. A constraint is mandatory if present. There is no “ignore unknown query keys” mode. If a client cannot enforce the complete request, preserve it for a capable reader and decline to open it. A UI may offer **Open the base object separately** as a new, explicit action, never to bypass an ID, scope or revision constraint.
 
 ## 3. Reader contract
 
@@ -88,7 +88,9 @@ A metadata match on `rev` is only a preliminary filter. Before opening a pinned 
 
 ### Concrete graph and app extensions
 
-`id:user/checkers?app=checkers&view=profile` looks up the user first, then asks the Checkers handler for that user's game profile. A handler could offer recent games, visible replays and a link back to the underlying ID. Changing the installed app cannot change the selected user. This is a proposed view contract. Without a registered handler the link stays inert.
+`id:user/checkers?app=checkers&view=profile` selects the user named Checkers in the context of the Checkers app. The Store requires one visible built-in app with that exact slug. The general resolver must opt into the view by supplying a set of registered app IDs in `profileApps`. Without a handler, the link stays inert. The Store looks up private nicknames only on request. Copying a match replaces the nickname or prefix with the full user ID and retains the app and view.
+
+After confirmation, Launchpad opens the profile with the selected app's display-name settings. The profile links to the Store listing and the general profile. Recent activity still spans apps subject to the viewer's permissions. Game-specific history and replay views are future extensions. Changing the installed app cannot change the selected user.
 
 For a message by that user, select the exact visible message ID first. For example, the following proposed view lists forum posts that **quote** one message.
 
@@ -111,7 +113,7 @@ Adopt the overlap rule from [KDL 1](https://kdl.dev/spec-v1/) and [KDL 2](https:
 
 In the shared vectors, `read` lists normalized selectors, `reject` malformed input, and `inert` unsupported input. The empty kind denotes a local search. Each resolution case uses zero-based indices into the synthetic, already-authorized candidate list.
 
-The [compact codec](../../id-explorer/community/id-links.mjs) and [tests](../../id-explorer/test/id-links.test.mjs) define Launchpad's initial subset. Namespace federation, remote trust, automatic Willow conversion and game-specific views are design contracts here. They are not implied by parsing their syntax.
+The [compact codec](../../id-explorer/community/id-links.mjs) and [tests](../../id-explorer/test/id-links.test.mjs) define Launchpad's initial subset. Namespace federation, remote trust, automatic Willow conversion and game replay views are design contracts here. They are not implied by parsing their syntax.
 
 ### Repository lineage
 
