@@ -25,6 +25,7 @@ public final class NdefUriDecoderFixtureTest {
         handlesNullInputsBoundaryLengthsAndEmptyNamespaces();
         rejectsUnicodeFormatAndSpaceCharsAndPreservesDefensiveCopies();
         verifiesSharedIdUriFixtures();
+        verifiesValueSemanticsAndDecodeSingle();
         System.out.println("PASS: Android NDEF URI fixtures");
     }
 
@@ -258,6 +259,29 @@ public final class NdefUriDecoderFixtureTest {
                     throw new AssertionError(name + ": expected " + expected + " but got " + result);
                 }
             }
+        }
+    }
+
+    private static void verifiesValueSemanticsAndDecodeSingle() {
+        String uri = "id://user:secret@example.test/ns/item?token=hidden#frag";
+        NdefUriDecoder.Record r1 = uriRecord((byte) 0, bytes(uri));
+        NdefUriDecoder.Record r2 = uriRecord((byte) 0, bytes(uri));
+        if (!r1.equals(r2) || r1.hashCode() != r2.hashCode()) {
+            throw new AssertionError("identical Record values must be equal with matching hashCode");
+        }
+        NdefUriDecoder.Result single = NdefUriDecoder.decodeSingle(r1);
+        NdefUriDecoder.Result listRes = NdefUriDecoder.decode(List.of(r2));
+        if (!single.equals(listRes) || single.hashCode() != listRes.hashCode()) {
+            throw new AssertionError("decodeSingle must match decode(List.of(record)): " + single);
+        }
+        String text = single.toString();
+        if (text.contains("secret") || text.contains("hidden") || !text.contains("id://example.test/ns/item")) {
+            throw new AssertionError("Candidate.toString must redact secrets via previewText: " + text);
+        }
+        NdefUriDecoder.Result nullSingle = NdefUriDecoder.decodeSingle(null);
+        NdefUriDecoder.Rejected expectedNoRecord = new NdefUriDecoder.Rejected(NdefUriDecoder.Rejection.NO_RECORD);
+        if (!expectedNoRecord.equals(nullSingle) || !expectedNoRecord.toString().equals("Rejected[NO_RECORD]")) {
+            throw new AssertionError("decodeSingle(null) must yield Rejected[NO_RECORD]: " + nullSingle);
         }
     }
 
