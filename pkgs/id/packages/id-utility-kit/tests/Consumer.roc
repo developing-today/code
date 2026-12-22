@@ -314,3 +314,27 @@ split_lines = |text| {
         List.append(acc.lines, tail)
     }
 }
+
+# Independently enumerate the visible sequence window after repeated writes.
+# Clearing history must preserve the sequence even if no entries are retained.
+expect {
+    List.all([0, 1, 2, 3, 4, 5], |cap|
+        List.all([0, 1, 2, 3, 4, 5, 6, 7, 8], |count| {
+            timeline : List(U64)
+            timeline = [1, 2, 3, 4, 5, 6, 7, 8]
+            written = List.fold(List.keep_if(timeline, |seq| seq <= count), Workspace.initial(cap), |ws, seq|
+                Workspace.record_entry(ws, U64.to_str(seq), "in", "out"))
+            newest_first : List(U64)
+            newest_first = [8, 7, 6, 5, 4, 3, 2, 1]
+            expected = List.keep_if(newest_first, |seq| if seq <= count { count - seq < cap } else { Bool.False })
+            actual = List.map(Workspace.recent_entries(written), |entry| entry.seq)
+            cleared = Workspace.clear_history(written)
+            resumed = Workspace.record_entry(cleared, "after", "in", "out")
+            expected_resumed = if cap == 0 { [] } else { [count + 1] }
+            actual == expected and
+                cleared.next_seq == count + 1 and
+                Workspace.recent_entries(cleared) == [] and
+                List.map(Workspace.recent_entries(resumed), |entry| entry.seq) == expected_resumed and
+                resumed.next_seq == count + 2
+        }))
+}
