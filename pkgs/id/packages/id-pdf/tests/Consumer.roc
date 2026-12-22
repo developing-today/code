@@ -355,3 +355,30 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    oracle_labels = ["Alpha", "Beta", "Gamma", "Delta"]
+    oracle_doc = Pdf.doc_with_size("", { width: 600, height: 510 }, 36, [
+        Pdf.paragraph("Alpha"), Pdf.page_break,
+        Pdf.paragraph("Beta"), Pdf.page_break,
+        Pdf.paragraph("Gamma"), Pdf.page_break,
+        Pdf.paragraph("Delta"),
+    ])
+    oracle_budget = { nodes: 7, source_bytes: 19 }
+    List.all([0.U64, 1, 2, 3], |lo| List.all([1.U64, 2, 3, 4], |hi|
+        if lo >= hi { Bool.True }
+        else { match Pdf.render_page_window(oracle_doc, oracle_budget, lo, hi) {
+            Err(_) => Bool.False
+            Ok(excerpt) => {
+                expected = List.take_first(List.drop_first(oracle_labels, lo), hi - lo)
+                content_ids = List.map_with_index(expected, |label, i|
+                    Str.contains(object_body_for_test(excerpt, 7 + i * 2), "(${label}) Tj"))
+                visible = List.map_with_index(oracle_labels, |label, i|
+                    Str.contains(excerpt, "(${label}) Tj") == (i >= lo and i < hi))
+                List.all(content_ids, |valid| valid) and List.all(visible, |valid| valid)
+                    and Str.contains(object_body_for_test(excerpt, 2), "/Count ${U64.to_str(hi - lo)} >>")
+                    and Str.contains(object_body_for_test(excerpt, 6), "/MediaBox [0 0 600 510]")
+                    and xref_consistent(excerpt)
+            }
+        }}))
+}
