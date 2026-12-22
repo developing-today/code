@@ -155,6 +155,22 @@ Workspace := {}.{
     pin_slot_b : State, Entry -> State
     pin_slot_b = |ws, entry| { ..ws, slot_b: Pinned(entry) }
 
+    ## Pin retained history by stable sequence, independent of list position.
+    ## Missing, cleared or evicted entries do not change either slot.
+    pin_recent : State, [SlotA, SlotB], U64 -> Try(State, [HistoryEntryNotFound])
+    pin_recent = |ws, side, seq| {
+        found : Try(Entry, [HistoryEntryNotFound])
+        found = List.fold(ws.history, Err(HistoryEntryNotFound), |prior, entry|
+            if entry.seq == seq { Ok(entry) } else { prior })
+        match found {
+            Err(_) => Err(HistoryEntryNotFound)
+            Ok(entry) => match side {
+                SlotA => Ok(pin_slot_a(ws, entry))
+                SlotB => Ok(pin_slot_b(ws, entry))
+            }
+        }
+    }
+
     ## Clear both comparison slots A and B.
     clear_slots : State -> State
     clear_slots = |ws| { ..ws, slot_a: Empty, slot_b: Empty }

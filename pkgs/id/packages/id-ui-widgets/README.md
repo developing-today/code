@@ -134,3 +134,20 @@ the same pinned-first order as projected pages, without wrapping. Hidden,
 filtered-out, and missing anchors return the same `NotVisible` error.
 `Boundary` means the visible anchor has no adjacent row in the requested
 direction. The helper does not choose which quests a caller may see.
+
+### Preserve quest focus across updates
+
+Store the selected quest ID independently of the page index. After
+changing a filter, refreshing quest data, or reordering pinned rows,
+call `page_containing` with the current list and filter. On success,
+render the returned page and keep focus on that ID, even if its page
+changed. Pressing next or previous can use `adjacent` to pick the new
+ID, then `page_containing` to bring it into view; `Boundary` leaves
+the current focus in place.
+
+If the old ID is no longer visible, use `project_index` to clamp the
+requested page. Clear the stale selection and let the host decide
+whether to focus the first visible row or the filter controls. For
+an empty result, keep focus on the controls. A projection error is
+different from a missing selection; do not treat malformed data as
+an empty successful page.

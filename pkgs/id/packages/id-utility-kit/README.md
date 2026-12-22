@@ -38,8 +38,11 @@ saved_result = Workspace.finish_calculation(
 Commit only on a deliberate user action, not when rendering. A rejected
 input can show a validation message without committing or recording an
 entry. Undo restores the active snapshot only; it does not delete the
-history entry, preset, or comparison slot. Pin the entry returned from
-`Workspace.recent_entries` if it should remain visible even after eviction.
+history entry, preset, or comparison slot. Keep the sequence from
+`Workspace.recent_entries`, not its row index, and pass it to
+`Workspace.pin_recent(ws, SlotA, seq)` or `SlotB`. An evicted selection
+returns `Err(HistoryEntryNotFound)`. Once pinned, the snapshot remains
+visible after eviction.
 Choose a history cap of zero to retain no entries while still advancing
 sequence numbers. Use an app-specific snapshot/restore format for
 persistence; `Workspace.to_json` exports data but is not a restore API.
