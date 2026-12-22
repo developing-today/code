@@ -55,14 +55,17 @@ esac
 if [[ ! -f $id_root/examples/$platform/targets/wasm32/host.wasm ]]; then
   bash "$id_root/examples/$platform/build-host.sh"
 fi
-"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output="$out"
-# Chomper Maze's browser build has two >1.7 MiB functions. Full -Os
-# repeatedly lost the runner after codegen (#28909). Keep inexpensive
-# cleanup and the same strip/validation path without changing other guests.
+# Large generated functions can take hours in LLVM or exhaust the runner in
+# Binaryen -Os. The dev backend needs local simplification before validation.
+compiler=()
 passes=(-Os)
-if [[ $target == web && $id == chomper-maze ]]; then
-  passes=(--remove-unused-module-elements --vacuum)
-fi
+case "$target/$id" in
+  web/deck-delver|web/star-sector-bbs|web/chomper-maze)
+    compiler=(--opt=dev)
+    passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
+    ;;
+esac
+"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 "${compiler[@]}" --output="$out"
 echo "Optimizing $out ($(wc -c < "$out") bytes) with ${passes[*]}"
 "${WASM_OPT:-wasm-opt}" "${passes[@]}" --all-features "$out" -o "$out.opt"
 "${WASM_TOOLS:-wasm-tools}" strip "$out.opt" -o "$out"
