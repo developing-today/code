@@ -352,6 +352,7 @@ impl Supervisor {
 mod tests {
     use super::*;
     use crate::world::{JournalEntry, WorldScopes};
+    use proptest::prelude::*;
     use tempfile::TempDir;
 
     const OPERATOR: &str = "test-operator";
@@ -570,5 +571,89 @@ mod tests {
             journal,
             "an identical retry must not rewrite the staged target"
         );
+    }
+
+    proptest! {
+        #[test]
+        fn prop_migration_out_json_round_trips(
+            at_secs in any::<u64>(),
+            journal_entries in any::<u64>(),
+            digest_bytes in any::<[u8; 32]>(),
+            source_bytes in any::<[u8; 32]>(),
+            filename in "[a-z0-9_.-]{1,24}",
+        ) {
+            let marker = MigrationOut {
+                at_secs,
+                journal_entries,
+                journal_digest: crate::world::hex_encode(&digest_bytes),
+                source: crate::world::hex_encode(&source_bytes),
+                file: PathBuf::from(filename),
+            };
+            let json = serde_json::to_string(&marker).unwrap();
+            let decoded: MigrationOut = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded, marker);
+        }
+
+        #[test]
+        fn prop_migration_candidate_record_round_trips_and_denies_unknown_fields(
+            source_world_id in "[a-z0-9-]{1,16}",
+            target_world_id in "[a-z0-9-]{1,16}",
+            key_bytes in any::<[u8; 32]>(),
+            export_bytes in any::<[u8; 32]>(),
+            src_journal_bytes in any::<[u8; 32]>(),
+            tgt_journal_bytes in any::<[u8; 32]>(),
+            source_entries in any::<u64>(),
+            reissue in any::<bool>(),
+        ) {
+            let record = MigrationCandidateRecord {
+                format: "id.migration-candidate.v1".to_owned(),
+                source_world_id,
+                target_world_id,
+                source_public_key: crate::world::hex_encode(&key_bytes),
+                source_export_digest: crate::world::hex_encode(&export_bytes),
+                source_journal_digest: crate::world::hex_encode(&src_journal_bytes),
+                source_entries,
+                target_journal_digest: crate::world::hex_encode(&tgt_journal_bytes),
+                membership_reissue_required: reissue,
+            };
+            let mut value = serde_json::to_value(&record).unwrap();
+            let decoded: MigrationCandidateRecord = serde_json::from_value(value.clone()).unwrap();
+            prop_assert_eq!(decoded, record);
+
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("unexpected_extra".to_owned(), serde_json::json!(true));
+            }
+            prop_assert!(serde_json::from_value::<MigrationCandidateRecord>(value).is_err());
+        }
+
+        #[test]
+        fn prop_check_fence_blocks_all_non_archived_transitions_when_marker_present(
+            name in "[a-z0-9-]{1,16}",
+            at_secs in any::<u64>(),
+            journal_entries in any::<u64>(),
+            has_marker in any::<bool>(),
+            target_idx in 0_usize..3,
+        ) {
+            let target = LifecycleState::ALL[target_idx];
+            let mut record: WorldRecord = serde_json::from_str(r#"{"state":"archived"}"#).unwrap();
+            if has_marker {
+                record.migrated_out = Some(MigrationOut {
+                    at_secs,
+                    journal_entries,
+                    journal_digest: "aa".repeat(32),
+                    source: "bb".repeat(32),
+                    file: PathBuf::from("export.idexport"),
+                });
+            }
+
+            let res = check_fence(&name, &record, target);
+            if has_marker && target != LifecycleState::Archived {
+                let err = format!("{:#}", res.unwrap_err());
+                prop_assert!(err.contains("migrated out"));
+                prop_assert!(err.contains(&journal_entries.to_string()));
+            } else {
+                prop_assert!(res.is_ok());
+            }
+        }
     }
 }
