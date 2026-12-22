@@ -238,3 +238,28 @@ expect {
         _ => Bool.False
     }
 }
+
+window_matches_reconstructed : U64 -> Bool
+window_matches_reconstructed = |edit_mask| {
+    parity_frame_before = [8.U8, 44, 100, 0, 254, 127]
+    inc_bits = [1.U64, 2, 4, 8, 16, 32]
+    parity_frame_after = List.map_with_index(parity_frame_before, |sample, i|
+        if edit_mask / (List.get(inc_bits, i) ?? 1) % 2 == 0 { sample } else { sample + 1 })
+    match FrameDelta.between(parity_frame_before, parity_frame_after, 6) {
+        Err(_) => Bool.False
+        Ok(parity_edits) => match FrameDelta.apply(parity_frame_before, parity_edits, 6) {
+            Err(_) => Bool.False
+            Ok(reconstructed_frame) => reconstructed_frame == parity_frame_after
+                and List.all([0.U64, 1, 2, 3, 4, 5, 6], |window_offset|
+                    List.all([0.U64, 1, 2, 3, 4, 5, 6], |window_length|
+                        if window_offset + window_length > 6 { Bool.True }
+                        else { match FrameDelta.apply_window(parity_frame_before, parity_edits, window_offset, window_length, 6) {
+                            Err(_) => Bool.False
+                            Ok(window_bytes) => window_bytes ==
+                                List.take_first(List.drop_first(reconstructed_frame, window_offset), window_length)
+                        } }))
+        }
+    }
+}
+
+expect List.all(List.map_with_index(List.repeat(Bool.True, 64), |_, i| i), window_matches_reconstructed)
