@@ -45,7 +45,7 @@ impl Read for PinnedSnapshotReader {
             file.seek(SeekFrom::Start(self.position))?;
             file.read(buf)?
         };
-        self.position += read as u64;
+        self.position = self.position.saturating_add(read as u64);
         Ok(read)
     }
 }
@@ -586,13 +586,13 @@ impl FileJournal {
             if line == b"\n" {
                 // Empty lines carry no entry. Preserve their bytes so a
                 // later torn-tail repair cannot truncate past them.
-                good_len += read as u64;
+                good_len = good_len.saturating_add(read as u64);
                 continue;
             }
             match serde_json::from_slice::<JournalEntry>(&line) {
                 Ok(entry) if complete => {
                     entries.push(entry);
-                    good_len += read as u64;
+                    good_len = good_len.saturating_add(read as u64);
                 }
                 parsed => {
                     // An unterminated last line is a torn append: the crash
@@ -636,7 +636,10 @@ impl FileJournal {
             let len = serde_json::to_vec(entry)
                 .context("encode journal entry")?
                 .len() as u64;
-            total += len + 1;
+            total = total
+                .checked_add(len)
+                .and_then(|sum| sum.checked_add(1))
+                .context("world journal encoded length overflow")?;
         }
         Ok(total)
     }
@@ -667,7 +670,7 @@ impl FileJournal {
             JournalAckMode::Sync => sync_journal_write(&mut self.file, payload),
             JournalAckMode::Batched | JournalAckMode::Async => {
                 write_journal_line(&mut self.file, payload)?;
-                self.unsynced_appends += appends;
+                self.unsynced_appends = self.unsynced_appends.saturating_add(appends);
                 if self.ack_mode == JournalAckMode::Batched
                     && self.unsynced_appends >= JOURNAL_ACK_BATCH_SIZE
                 {
@@ -808,7 +811,10 @@ impl WorldJournal for FileJournal {
         // F12.18 journal-size bound (#560, option B): refuse the append
         // BEFORE writing when it would cross the byte cap, so the file
         // never exceeds the cap and no partial line lands.
-        let new_bytes = self.bytes + line.len() as u64;
+        let new_bytes = self
+            .bytes
+            .checked_add(line.len() as u64)
+            .context("world journal byte count overflow")?;
         ensure!(
             new_bytes <= self.max_bytes,
             "world journal {} would exceed its byte cap ({new_bytes} > {} bytes); append refused",
@@ -849,7 +855,10 @@ impl WorldJournal for FileJournal {
         }
         // The byte cap is checked on the batch total BEFORE writing, so a
         // refusal writes nothing - never a prefix of the batch.
-        let new_bytes = self.bytes + batch.len() as u64;
+        let new_bytes = self
+            .bytes
+            .checked_add(batch.len() as u64)
+            .context("world journal byte count overflow")?;
         ensure!(
             new_bytes <= self.max_bytes,
             "world journal {} would exceed its byte cap ({new_bytes} > {} bytes); append refused",
