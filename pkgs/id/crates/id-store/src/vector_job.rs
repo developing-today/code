@@ -110,6 +110,31 @@ pub enum JobPhase {
     DeadLettered,
 }
 
+impl JobPhase {
+    /// Stable lowercase metric/log label for this job phase.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Claimed => "claimed",
+            Self::Indexed => "indexed",
+            Self::DeadLettered => "dead_lettered",
+        }
+    }
+
+    /// Whether the job has reached a terminal phase (`Indexed` or `DeadLettered`).
+    #[must_use]
+    pub const fn is_terminal(self) -> bool {
+        matches!(self, Self::Indexed | Self::DeadLettered)
+    }
+
+    /// Whether a worker currently holds a claim on the job.
+    #[must_use]
+    pub const fn is_in_flight(self) -> bool {
+        matches!(self, Self::Claimed)
+    }
+}
+
 /// The outcome of an enqueue: a fresh job, or a duplicate delivery
 /// coalesced onto the existing one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +146,28 @@ pub enum EnqueueOutcome {
     Duplicate(JobKey),
 }
 
+impl EnqueueOutcome {
+    /// The job key targeted by this enqueue call.
+    #[must_use]
+    pub const fn key(&self) -> &JobKey {
+        match self {
+            Self::Queued(key) | Self::Duplicate(key) => key,
+        }
+    }
+
+    /// Whether this enqueue created a fresh queued job.
+    #[must_use]
+    pub const fn is_queued(&self) -> bool {
+        matches!(self, Self::Queued(_))
+    }
+
+    /// Whether this enqueue coalesced onto an existing job.
+    #[must_use]
+    pub const fn is_duplicate(&self) -> bool {
+        matches!(self, Self::Duplicate(_))
+    }
+}
+
 /// The outcome of a completion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IndexOutcome {
@@ -129,6 +176,28 @@ pub enum IndexOutcome {
     /// The job had already completed; the stored vector stands and
     /// no second vector was created.
     AlreadyIndexed(VectorRecord),
+}
+
+impl IndexOutcome {
+    /// The stored vector record for this completion.
+    #[must_use]
+    pub const fn record(&self) -> &VectorRecord {
+        match self {
+            Self::Indexed(record) | Self::AlreadyIndexed(record) => record,
+        }
+    }
+
+    /// Whether this completion newly indexed the vector.
+    #[must_use]
+    pub const fn is_indexed(&self) -> bool {
+        matches!(self, Self::Indexed(_))
+    }
+
+    /// Whether the job had already been indexed earlier.
+    #[must_use]
+    pub const fn is_already_indexed(&self) -> bool {
+        matches!(self, Self::AlreadyIndexed(_))
+    }
 }
 
 /// A stored vector: the rebuildable projection record, addressable
@@ -452,6 +521,67 @@ impl VectorJobQueue {
         self.vectors.len()
     }
 
+    /// The configured attempt budget before a job dead-letters.
+    #[must_use]
+    pub const fn max_attempts(&self) -> u32 {
+        self.max_attempts
+    }
+
+    /// Total number of tracked jobs across all phases.
+    #[must_use]
+    pub fn job_count(&self) -> usize {
+        self.jobs.len()
+    }
+
+    /// Whether the queue holds no jobs and no indexed vectors.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.jobs.is_empty() && self.vectors.is_empty()
+    }
+
+    /// Number of tracked jobs currently in `phase`.
+    #[must_use]
+    pub fn count_in_phase(&self, phase: JobPhase) -> usize {
+        self.jobs
+            .values()
+            .filter(|job| job.phase == phase)
+            .count()
+    }
+
+    /// Remaining attempts before `key` dead-letters, if the job exists.
+    #[must_use]
+    pub fn remaining_attempts(&self, key: &JobKey) -> Option<u32> {
+        self.jobs
+            .get(key)
+            .map(|job| self.max_attempts.saturating_sub(job.attempts))
+    }
+
+    /// Queued jobs waiting for a worker, in key order.
+    #[must_use]
+    pub fn queued_jobs(&self) -> Vec<&JobKey> {
+        self.jobs
+            .iter()
+            .filter(|(_, job)| job.phase == JobPhase::Queued)
+            .map(|(key, _)| key)
+            .collect()
+    }
+
+    /// Claimed in-flight jobs, in key order.
+    #[must_use]
+    pub fn claimed_jobs(&self) -> Vec<&JobKey> {
+        self.jobs
+            .iter()
+            .filter(|(_, job)| job.phase == JobPhase::Claimed)
+            .map(|(key, _)| key)
+            .collect()
+    }
+
+    /// Whether a vector is stored for `content_id` under `pipeline`.
+    #[must_use]
+    pub fn has_vector(&self, content_id: &ContentId, pipeline: &PipelineIdentity) -> bool {
+        self.vector(content_id, pipeline).is_some()
+    }
+
     /// The dead-lettered jobs, in key order.
     pub fn dead_lettered(&self) -> Vec<&JobKey> {
         self.jobs
@@ -459,5 +589,119 @@ impl VectorJobQueue {
             .filter(|(_, job)| job.phase == JobPhase::DeadLettered)
             .map(|(key, _)| key)
             .collect()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    struct AcceptAllVerifier;
+
+    impl ArtifactVerifier for AcceptAllVerifier {
+        fn verify(&self, artifact: &DerivedArtifact) -> bool {
+            artifact.signature.is_some()
+        }
+    }
+
+    fn sample_pipeline(rev: &str) -> PipelineIdentity {
+        PipelineIdentity {
+            provider: "bge".to_owned(),
+            model: "bge-m3".to_owned(),
+            model_revision: rev.to_owned(),
+            preprocess_revision: "v1".to_owned(),
+        }
+    }
+
+    #[test]
+    fn job_phase_labels_and_predicates_cover_all_variants() {
+        assert_eq!(JobPhase::Queued.as_str(), "queued");
+        assert_eq!(JobPhase::Claimed.as_str(), "claimed");
+        assert_eq!(JobPhase::Indexed.as_str(), "indexed");
+        assert_eq!(JobPhase::DeadLettered.as_str(), "dead_lettered");
+
+        assert!(!JobPhase::Queued.is_terminal());
+        assert!(!JobPhase::Claimed.is_terminal());
+        assert!(JobPhase::Indexed.is_terminal());
+        assert!(JobPhase::DeadLettered.is_terminal());
+
+        assert!(!JobPhase::Queued.is_in_flight());
+        assert!(JobPhase::Claimed.is_in_flight());
+        assert!(!JobPhase::Indexed.is_in_flight());
+        assert!(!JobPhase::DeadLettered.is_in_flight());
+    }
+
+    #[test]
+    fn queue_observability_tracks_phase_counts_and_remaining_attempts() {
+        let mut queue = VectorJobQueue::new(2);
+        assert_eq!(queue.max_attempts(), 2);
+        assert!(queue.is_empty());
+        assert_eq!(queue.job_count(), 0);
+
+        let content_id = [0x11; 32];
+        let pipeline = sample_pipeline("rev-1");
+        let first = queue
+            .enqueue(content_id, 1, pipeline.clone(), [0xAA; 32])
+            .unwrap();
+        assert!(first.is_queued());
+        assert!(!first.is_duplicate());
+        let key = first.key().clone();
+
+        let dup = queue
+            .enqueue(content_id, 1, pipeline.clone(), [0xAA; 32])
+            .unwrap();
+        assert!(dup.is_duplicate());
+        assert_eq!(dup.key(), &key);
+
+        assert!(!queue.is_empty());
+        assert_eq!(queue.job_count(), 1);
+        assert_eq!(queue.count_in_phase(JobPhase::Queued), 1);
+        assert_eq!(queue.queued_jobs(), vec![&key]);
+        assert!(queue.claimed_jobs().is_empty());
+        assert_eq!(queue.remaining_attempts(&key), Some(2));
+        assert!(!queue.has_vector(&content_id, &pipeline));
+
+        queue.claim(&key).unwrap();
+        assert_eq!(queue.count_in_phase(JobPhase::Claimed), 1);
+        assert_eq!(queue.claimed_jobs(), vec![&key]);
+        assert_eq!(queue.remaining_attempts(&key), Some(1));
+
+        let artifact = DerivedArtifact {
+            content_id,
+            source_version: 1,
+            pipeline: pipeline.clone(),
+            vector_digest: [0x22; 32],
+            signature: Some(ArtifactSignature {
+                signer: "embedder-prod".to_owned(),
+                signature: [0x33; 32],
+            }),
+        };
+        let indexed = queue.complete(&key, &artifact, &AcceptAllVerifier).unwrap();
+        assert!(indexed.is_indexed());
+        assert!(!indexed.is_already_indexed());
+        assert_eq!(indexed.record().vector_digest, [0x22; 32]);
+        assert!(queue.has_vector(&content_id, &pipeline));
+        assert_eq!(queue.count_in_phase(JobPhase::Indexed), 1);
+
+        let replay = queue.complete(&key, &artifact, &AcceptAllVerifier).unwrap();
+        assert!(replay.is_already_indexed());
+        assert_eq!(replay.record().vector_digest, [0x22; 32]);
+    }
+
+    #[test]
+    fn zero_max_attempts_clamps_to_one_and_tracks_dead_letter() {
+        let mut queue = VectorJobQueue::new(0);
+        assert_eq!(queue.max_attempts(), 1);
+        let key = queue
+            .enqueue([0x44; 32], 1, sample_pipeline("rev-2"), [0xBB; 32])
+            .unwrap()
+            .key()
+            .clone();
+        queue.claim(&key).unwrap();
+        assert_eq!(queue.remaining_attempts(&key), Some(0));
+        assert_eq!(queue.fail(&key).unwrap(), JobPhase::DeadLettered);
+        assert_eq!(queue.count_in_phase(JobPhase::DeadLettered), 1);
+        assert_eq!(queue.dead_lettered(), vec![&key]);
     }
 }
