@@ -67,13 +67,13 @@ From `id-events`: `attestation`, `event_store`, `event_sync`, `idset`, `local_cl
 
 From `id-store`: `admission`, `chain`, `chat`, `chat_anchor`, `documents`, `issuer_rotation`, `media`, `note_links`, `notes`, `search`, `store`, `tag_claims`, `tag_index`, `tags`, `turso`; plus `session_checkpoint` under `world`.
 
-From `id-sync`: `chained_message`, `dht`, `log_sync`, `transfer`; plus `sync_admission` (the `id_sync::admission` module, renamed at the facade to disambiguate it from `id_store::admission`). The `dht` module itself is feature-built inside `id-sync`.
+From `id-sync`: `chained_message`, `dht`, `log_sync`, `transfer`; plus `sync_admission` (the `id_sync::admission` module, renamed at the facade to disambiguate it from `id_store::admission`), and `world_dht` under `dht`. The `dht` module itself is feature-built inside `id-sync`.
 
 From `id-directory`: `keyset`, `invite`, `invites` unconditionally; `directory`, `directory_auth`, `directory_log`, `directory_mail`, `directory_view`, and `seitan` under `world`.
 
 From `id-caps`: `world_caps` unconditionally; `world_limits` and `world_manifest` under `world`.
 
-From `id-worlds`: `world_compile`, `world_hub`, and `input_framing` unconditionally; `shell_contract`, `world`, `world_cache`, `world_doctor`, `world_fixture`, `world_native`, `world_net`, `world_records`, `world_replication_net`, `world_session`, `world_store` under `world`; `guest_burn`, `sandbox`, and `world_dev` under `sandbox`; `world_ssh` under `ssh`.
+From `id-worlds`: `world_compile`, `world_hub`, and `input_framing` unconditionally; `program_bundle`, `release_preflight`, `shell_contract`, `shell_listing`, `world`, `world_cache`, `world_doctor`, `world_fixture`, `world_native`, `world_net`, `world_records`, `world_replication_net`, `world_session`, `world_store` under `world` (`world-state`); `guest_burn`, `sandbox`, and `world_dev` under `sandbox` (`sandbox-exec`); `world_ssh` under `ssh`.
 
 From `id-cli`, in one block: `aliases`, `app_manifest`, `chat_presence`, `cli`, `commands`, `helpers`, `local`, `match_audit`, `meta_client`, `protocol`, `publications`, `publications_runtime`, `repl`, `server_config`.
 
@@ -85,7 +85,7 @@ ARCHITECTURE.md lists the root's `id-core` re-exports as 12 modules and conclude
 
 Beyond whole modules, `src/lib.rs` re-exports individual items as the convenience surface:
 
-- From `id_core::discovery`, 17 items: `ANNOUNCE_INTERVAL`, `DEFAULT_TOPIC`, `DEFAULT_TOPIC_SECRET`, `Defaults`, `DefaultsMode`, `DefaultsProvenance`, `DefaultsSource`, `MAX_PEER_NAME_BYTES`, `MAX_PEERS`, `PeerAnnouncement`, `PeerDiscovery`, `PeerInfo`, `ResolvedConfig`, `STALE_CHECK_INTERVAL`, `STALE_THRESHOLD`, `defaults`, `defaults_provenance`, `resolve_config`. Note that `id::ResolvedConfig` is the discovery type from `id-core`. A second type with the same name, `id_config::ResolvedConfig`, exists in the workspace and is not exposed at `id::`.
+- From `id_core::discovery`, 18 items: `ANNOUNCE_INTERVAL`, `DEFAULT_TOPIC`, `DEFAULT_TOPIC_SECRET`, `Defaults`, `DefaultsMode`, `DefaultsProvenance`, `DefaultsSource`, `MAX_PEER_NAME_BYTES`, `MAX_PEERS`, `PeerAnnouncement`, `PeerDiscovery`, `PeerInfo`, `ResolvedConfig`, `STALE_CHECK_INTERVAL`, `STALE_THRESHOLD`, `defaults`, `defaults_provenance`, `resolve_config`. Note that `id::ResolvedConfig` is the discovery type from `id-core`. A second type with the same name, `id_config::ResolvedConfig`, exists in the workspace and is not exposed at `id::`.
 - From `id_cli::cli`: `Cli`, `Command`, `KeyCommand`, `KeysetCommand`, `TagCommand`.
 - From `id_cli::commands`: `PeekOptions`, `PeersOptions`, `ReplContext`, `ReplContextInner`, `SearchOptions`, `ServeInfo`, `ServeOptions`, and the functions `cmd_find`, `cmd_find_matches`, `cmd_get_local`, `cmd_get_multi`, `cmd_get_one`, `cmd_get_one_remote`, `cmd_gethash`, `cmd_id`, `cmd_list`, `cmd_list_remote`, `cmd_migrate_tags`, `cmd_peek`, `cmd_peers`, `cmd_put_hash`, `cmd_put_local_file`, `cmd_put_local_stdin`, `cmd_put_multi`, `cmd_put_one`, `cmd_put_one_remote`, `cmd_search`, `cmd_send`, `cmd_serve`, `cmd_show`, `cmd_tag`, `create_local_client_endpoint`, `create_serve_lock`, `get_serve_info`, `is_process_alive`, `remove_serve_lock`.
 - From `id_cli::helpers`: `download_output_path`, `parse_get_spec`, `parse_put_spec`, `print_match_cli`, `print_match_repl`, `print_matches_cli`.
@@ -97,7 +97,7 @@ Beyond whole modules, `src/lib.rs` re-exports individual items as the convenienc
 
 ## What the facade does not expose
 
-Nothing from five crates is available at `id::` paths: `id-config` (a dev-dependency of the facade only), `id-currency-registry` (consumed by the facade-internal `src/currency/gateway_poc.rs` under its own crate path), `id-render`, `id-import-notion`, `id-native-shell`, and `id-hw-shell`. A library consumer who wants those names the crates directly. The facade's role as the only public surface holds for the split family, not for these crates.
+Of the 36 workspace sub-members, only the 9 crates listed in the re-export surface above (plus `id-groups` via `src/groups/mod.rs`) are re-exported at `id::` paths. Nothing from the remaining 26 workspace sub-members is exposed at `id::` — including `id-config` (a dev-dependency of the facade only), `id-currency-registry` (consumed by the facade-internal `src/currency/gateway_poc.rs` under its own crate path), `id-render`, `id-import-notion`, `id-native-shell`, `id-hw-shell`, and the later purpose-built crates, `id-firmware`, and `flock-*` examples. A library consumer who wants those names the crates directly. The facade's role as the only public surface holds for the split family, not for these crates.
 
 An earlier documentation disagreement (LIB-15) is resolved: the `dht` feature comment in the root `Cargo.toml` used to state that `src/dht.rs` decides per server. It now states the implementation is in `id-sync` with the command wiring in `id-cli`, and no `src/dht.rs` exists in the facade; the module is `crates/id-sync/src/dht.rs`, re-exported as `id::dht`.
 
