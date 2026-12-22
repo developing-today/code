@@ -30,6 +30,9 @@ decisions.
   counts against the counts the export recorded in the copy's
   `_fleet_queue_backup_meta` table.
 - `bin/fq_common.py` — the shared clients and the dump builder.
+- `bin/delta_to_d1.py` — brings a D1 copy of a Turso store up to date for a
+  cutover after a full `export_to_d1.py` copy, with read-back row-count
+  verification.
 - `bin/export_d1_to_d1.py` — the active CF-3 leg (#14943): a full
   logical export of the live D1 `fleet-queue` plane into the backup
   D1 `fleet-queue-backup`, through `fq_common.D1SourceClient` (the D1
@@ -63,7 +66,12 @@ decisions.
   to origin/main (refusing a dirty tree; warning and continuing on a
   fetch failure), so the units follow main and never depend on a
   working directory. Install with `systemd/install-units.sh` from a
-  dedicated checkout on the laptop.
+  dedicated checkout on the laptop. The daily D1-to-D1 export is also
+  declared as a GitHub Actions workflow
+  (`.github/workflows/fleet-queue-backup-d1.yml`, `15 2 * * *` UTC +
+  `workflow_dispatch`, 45-minute timeout) so backups keep running even
+  when `amd-6` is offline. All schedules are tracked in
+  `doc/fleet-schedule-registry.md`.
 - `docs/RUNBOOK.md` — the restore path, the drill procedure, and the
   freshness target.
 - `tests/` — hermetic tests; sqlite3 is the oracle. Run every
