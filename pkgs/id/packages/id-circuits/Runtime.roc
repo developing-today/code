@@ -44,4 +44,20 @@ Runtime := {}.{
             Ok(if load > 1_000_000_000 { 1_000_000_000 } else { load })
         }
     }
+
+    RemainingFailure := [EnergyOutOfRange, LoadOutOfRange, FractionOutOfRange, DurationOutOfRange, InsufficientEnergy].{}
+
+    ## Conservative whole-mWh balance after a constant-load segment.
+    remaining_energy : U64, U64, U64, U64 -> Try(U64, RemainingFailure)
+    remaining_energy = |available_mwh, duration_min, load_mw, effective_bps| {
+        if available_mwh > 1_000_000_000_000 { Err(RemainingFailure.EnergyOutOfRange) }
+        else { match energy_for(duration_min, load_mw, effective_bps) {
+            Err(Failure.LoadOutOfRange) => Err(RemainingFailure.LoadOutOfRange)
+            Err(Failure.FractionOutOfRange) => Err(RemainingFailure.FractionOutOfRange)
+            Err(Failure.DurationOutOfRange) => Err(RemainingFailure.DurationOutOfRange)
+            Err(Failure.EnergyOutOfRange) => Err(RemainingFailure.InsufficientEnergy)
+            Ok(required) => if required > available_mwh { Err(RemainingFailure.InsufficientEnergy) }
+                else { Ok(available_mwh - required) }
+        } }
+    }
 }
