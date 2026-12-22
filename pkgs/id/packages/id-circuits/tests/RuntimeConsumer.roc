@@ -136,3 +136,29 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    charges = List.map_with_index(List.repeat(Bool.True, 17), |_, i| i)
+    budgets = List.map_with_index(List.repeat(Bool.True, 33), |_, i| i)
+    draws = [1.U64, 29, 60, 61, 149]
+    List.all([5000.U64, 7500, 10_000], |fraction| List.all(draws, |early_load| List.all(draws, |late_load| {
+        early_choices = List.keep_if(charges, |charge| charge * fraction * 60 >= early_load * 10_000)
+        late_choices = List.keep_if(charges, |charge| charge * fraction * 60 >= late_load * 20_000)
+        match (List.first(early_choices), List.first(late_choices)) {
+            (Ok(early_charge), Ok(late_charge)) => List.all(budgets, |budget| {
+                actual = Runtime.remaining_after(budget, fraction, [
+                    { duration_min: 1, load_mw: early_load },
+                    { duration_min: 2, load_mw: late_load },
+                ])
+                match actual {
+                    Ok(balance) => budget >= early_charge + late_charge and balance == budget - early_charge - late_charge
+                    Err(Runtime.SequenceFailure.SegmentFailed(index, Runtime.RemainingFailure.InsufficientEnergy)) =>
+                        if budget < early_charge { index == 0 }
+                        else { budget < early_charge + late_charge and index == 1 }
+                    _ => Bool.False
+                }
+            })
+            _ => Bool.False
+        }
+    })))
+}
