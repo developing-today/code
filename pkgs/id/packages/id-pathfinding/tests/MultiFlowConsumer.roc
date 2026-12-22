@@ -188,3 +188,31 @@ expect match (
         Err(GridPath.BatchRouteFailure.Field(GridPath.FlowRouteFailure.InvalidField))) => Bool.True
     _ => Bool.False
 }
+
+batch_matches_single : GridPath.Bounds, List(GridPath.Cell), List(GridPath.Flow), U64 -> Bool
+batch_matches_single = |grid, origins, field, limit|
+    match GridPath.routes_from_flow(grid, origins, limit, field) {
+        Err(_) => Bool.False
+        Ok(results) => List.len(results) == List.len(origins) and List.all(
+            List.map_with_index(origins, |origin, index|
+                match (GridPath.route_from_flow(grid, origin, limit, field), List.get(results, index)) {
+                    (Ok(single), Ok(Ok(batch))) =>
+                        single.cost == batch.cost and List.map(single.cells, |cell| (cell.x, cell.y))
+                            == List.map(batch.cells, |cell| (cell.x, cell.y))
+                    (Err(GridPath.FlowRouteFailure.Outside), Ok(Err(GridPath.FlowRouteFailure.Outside))) => Bool.True
+                    (Err(GridPath.FlowRouteFailure.Unreachable), Ok(Err(GridPath.FlowRouteFailure.Unreachable))) => Bool.True
+                    (Err(GridPath.FlowRouteFailure.SearchLimit), Ok(Err(GridPath.FlowRouteFailure.SearchLimit))) => Bool.True
+                    _ => Bool.False
+                }), |ok| ok)
+    }
+
+expect {
+    grid = { columns: 4, rows: 4 }
+    origins = List.concat(List.map_with_index(List.repeat(Bool.True, 15), |_, index|
+        { x: index % 4, y: index / 4 }), [{ x: 4, y: 0 }])
+    match GridPath.flow_to_any(grid, [{ x: 0, y: 0 }, { x: 3, y: 3 }], 16,
+        [3, 1, 0, 7, 1, 2, 0, 7, 0, 4, 1, 1, 5, 2, 0, 1]) {
+        Err(_) => Bool.False
+        Ok(field) => List.all([0.U64, 1, 2, 3, 16], |limit| batch_matches_single(grid, origins, field, limit))
+    }
+}
