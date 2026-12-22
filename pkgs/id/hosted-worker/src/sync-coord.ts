@@ -62,7 +62,7 @@ export class SyncCoord {
     if (!peerId || !peerId.trim() || !sessionId || !sessionId.trim()) {
       throw new Error("invalid sync peer or session id");
     }
-    const now = this.now();
+    const now = requireTimestamp(this.now());
     const prior = this.get(peerId);
     if (
       prior &&
@@ -89,7 +89,7 @@ export class SyncCoord {
     if (!prior || prior.session_id !== sessionId || prior.state !== "active") {
       throw new SyncCoordConflict();
     }
-    return this.persistActive(peerId, sessionId, watermark, prior.started_ms, this.now());
+    return this.persistActive(peerId, sessionId, watermark, prior.started_ms, requireTimestamp(this.now()));
   }
 
   private persistActive(
@@ -132,7 +132,7 @@ export class SyncCoord {
     this.sql.exec(
       `UPDATE sync_coord SET state = 'idle', updated_ms = ?
        WHERE tenant_id = ? AND peer_id = ? AND session_id = ? AND state = 'active'`,
-      this.now(),
+      requireTimestamp(this.now()),
       this.tenantId,
       peerId,
       sessionId,
@@ -154,7 +154,7 @@ export class SyncCoord {
 
   /** Count live, non-expired active peer sessions for this tenant in O(1) memory. */
   countActive(nowMs: number = this.now()): number {
-    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
+    const cutoff = requireTimestamp(nowMs) - LIVE_SESSION_TTL_MS;
     const rows = this.sql
       .exec(
         `SELECT COUNT(*) AS n FROM sync_coord
@@ -171,7 +171,7 @@ export class SyncCoord {
     const bounded = Number.isInteger(limit)
       ? Math.min(Math.max(limit, 1), MAX_ACTIVE_LIST_LIMIT)
       : DEFAULT_ACTIVE_LIST_LIMIT;
-    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
+    const cutoff = requireTimestamp(nowMs) - LIVE_SESSION_TTL_MS;
     const rows = this.sql
       .exec(
         `SELECT tenant_id, peer_id, session_id, state, watermark, started_ms, updated_ms
@@ -204,11 +204,21 @@ function parseSyncCoordRow(row: Record<string, unknown>): SyncCoordRow {
   };
 }
 
+function requireTimestamp(ms: number): number {
+  if (!Number.isFinite(ms)) throw new Error("invalid sync timestamp");
+  return ms;
+}
+
 function canonicalWatermark(watermark: SyncWatermark[]): SyncWatermark[] {
+  if (!Array.isArray(watermark)) throw new Error("invalid sync watermark");
   const seen = new Set<string>();
   const result = watermark.map((head) => {
     if (
+      head === null ||
+      typeof head !== "object" ||
+      Array.isArray(head) ||
       typeof head.author !== "string" ||
+      head.author.trim() === "" ||
       !Number.isSafeInteger(head.next_seq) ||
       head.next_seq < 0 ||
       (head.head !== null && typeof head.head !== "string")
