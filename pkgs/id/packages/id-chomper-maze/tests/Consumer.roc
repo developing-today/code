@@ -96,3 +96,16 @@ expect match turns(disconnected, [Maze.Direction.Wait, Maze.Direction.Wait]) {
     Ok(next) => next.player == 8 and next.ghost == 25 and next.points == 0 and Maze.remaining(next) == 1
     _ => Bool.False
 }
+
+expect match (Maze.from_map(normal), turns(one, [Maze.Direction.East]),
+    turns(normal, [Maze.Direction.East, Maze.Direction.East])) {
+    (Ok(origin), Ok(won_maze), Ok(lost_maze)) => match (
+        Maze.legal_moves(origin), Maze.legal_moves(won_maze), Maze.legal_moves(lost_maze),
+        Maze.legal_moves({ ..origin, player: 50 }), Maze.play(origin, Maze.Direction.North),
+    ) {
+        (Ok([Maze.Direction.East, Maze.Direction.South, Maze.Direction.Wait]), Ok([]), Ok([]),
+            Err(Maze.Failure.BadState), Err(Maze.Failure.Blocked)) => origin.points == 0 and origin.ghost == 12
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
