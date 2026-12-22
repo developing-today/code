@@ -90,8 +90,10 @@ class Catalog(unittest.TestCase):
                 self.assertTrue(any(sig.startswith(f"{method} : ") for sig in rows[0]["signatures"]))
 
     def test_exact_package_scope_respects_portable_discovery(self):
+        # Qualify the member: an unqualified "undo" can also match helpers
+        # such as can_undo or can_redo elsewhere in the History module.
         rows = json.loads(self.search("--package", "id-runtime", "--json",
-                                      "--matched-signatures", "undo").stdout)
+                                      "--matched-signatures", "History.undo").stdout)
         self.assertEqual([(row["package"], row["module"]) for row in rows],
                          [("id-runtime", "History")])
         self.assertEqual(rows[0]["signatures"], ["undo : State -> State"])
