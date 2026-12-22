@@ -10,7 +10,7 @@ await mkdir(dir)
 await cp('player',target,{recursive:true})
 await cp('community',dir+'/community',{recursive:true})
 await mkdir(target+'/apps',{recursive:true})
-for(const name of ['midway.mjs','renderer.mjs','runtime.mjs','live-session.mjs','styles.css'])
+for(const name of ['midway.mjs','renderer.mjs','runtime.mjs','live-session.mjs','run-replay.mjs','styles.css'])
   await copyFile('../id/examples/roc-web-wasm/web/'+name,target+'/'+name)
 const ids=['bricks','switchback']
 const games=JSON.parse(await readFile('src/packaged.json','utf8')).filter(g=>ids.includes(g.id))
