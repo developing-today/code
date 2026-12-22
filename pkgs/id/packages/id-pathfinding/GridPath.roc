@@ -137,6 +137,41 @@ GridPath := {}.{
         } }
     }
 
+    RouteCostFailure := [InvalidBounds, InvalidCosts, InvalidRouteLength, Outside, Blocked, NonCardinal].{}
+
+    ## Price a supplied route on the current grid without searching.
+    ## Valid walks of 1–256 cells may revisit cells and pay on each entry.
+    route_cost : Bounds, List(Cell), List(U64) -> Try(U64, RouteCostFailure)
+    route_cost = |bounds, route, costs| {
+        if !valid_flow_bounds(bounds) { Err(RouteCostFailure.InvalidBounds) }
+        else if List.len(costs) != bounds.rows * bounds.columns or List.any(costs, |fee| fee > 65_535) {
+            Err(RouteCostFailure.InvalidCosts)
+        } else if List.len(route) > 256 { Err(RouteCostFailure.InvalidRouteLength) }
+        else { match List.get(route, 0) {
+            Err(_) => Err(RouteCostFailure.InvalidRouteLength)
+            Ok(start) => {
+                rows = List.map_with_index(route, |cell, index| { cell, index })
+                priced = List.fold_until(rows, Ok({ prior: start, total: 0.U64 }), |acc, row| match acc {
+                    Err(reason) => Break(Err(reason))
+                    Ok(state) => if !inside(bounds, row.cell) { Break(Err(RouteCostFailure.Outside)) }
+                        else {
+                            at = key(bounds, row.cell)
+                            entry = List.get(costs, at) ?? 0
+                            if entry == 0 { Break(Err(RouteCostFailure.Blocked)) }
+                            else if row.index == 0 { Continue(acc) }
+                            else if !List.any(neighbors(bounds, key(bounds, state.prior)), |near| near == at) {
+                                Break(Err(RouteCostFailure.NonCardinal))
+                            } else { Continue(Ok({ prior: row.cell, total: state.total + entry })) }
+                        }
+                })
+                match priced {
+                    Ok(state) => Ok(state.total)
+                    Err(reason) => Err(reason)
+                }
+            }
+        } }
+    }
+
 }
 
 State : { queue : List(U64), index : U64, parents : Dict(U64, U64) }

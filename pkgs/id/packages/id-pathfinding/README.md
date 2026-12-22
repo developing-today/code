@@ -61,3 +61,9 @@ field for up to 16 starts. It returns per-start results in input order,
 with an independent cell budget for each route. An individual outside,
 unreachable, malformed route chain or over-budget start does not discard
 the others. Invalid shared bounds or field indexing fail the whole batch.
+
+`GridPath.route_cost(bounds, route, costs)` validates and prices a supplied
+walk on the current weighted grid without searching. The starting cell
+must be passable but costs nothing. Each later cardinal entry is charged,
+including revisits; length is limited to 1–256 cells. Empty, oversized,
+out-of-grid, blocked, and non-cardinal routes are refused.
