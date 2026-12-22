@@ -120,6 +120,25 @@ EditSpan := {}.{
         else { seek_utf16(Str.to_utf8(text), 0, offset) }
     }
 
+
+    ## Translate both endpoints of a half-open browser selection in one scan.
+    ## Reject reversed ranges and selections inside surrogate pairs.
+    utf16_range_to_bytes : Str, U64, U64 -> Try(ByteRange, ReplaceFailure)
+    utf16_range_to_bytes = |text, lo, hi| {
+        if Str.count_utf8_bytes(text) > 4096 { Err(ReplaceFailure.TooManyBytes) }
+        else if lo > hi { Err(ReplaceFailure.InvalidRange) }
+        else {
+            bytes = Str.to_utf8(text)
+            match seek_utf16(bytes, 0, lo) {
+                Err(reason) => Err(reason)
+                Ok(start) => match seek_utf16(bytes, start, hi - lo) {
+                    Err(reason) => Err(reason)
+                    Ok(stop) => Ok({ start, stop })
+                }
+            }
+        }
+    }
+
 }
 
 seek_utf16 : List(U8), U64, U64 -> Try(U64, EditSpan.ReplaceFailure)
