@@ -87,7 +87,12 @@ fn interval(
     ticks: &[u64],
     v0: CheckpointIntervalV0,
 ) -> Result<CheckpointInterval, AttestationReportError> {
-    let states = &ticks[..ticks.len() - 1];
+    if v0.end_tick < v0.start_tick {
+        return Err(AttestationReportError::UnknownCheckpoint(v0.end_tick));
+    }
+    let Some((_, states)) = ticks.split_last() else {
+        return Err(AttestationReportError::UnknownCheckpoint(v0.start_tick));
+    };
     let first = states
         .iter()
         .rposition(|tick| *tick == v0.start_tick)
@@ -493,6 +498,29 @@ mod tests {
         assert!(matches!(
             attestation_report(b"not a log", &verdict, context(&agreement)),
             Err(AttestationReportError::Undecodable)
+        ));
+    }
+
+    #[test]
+    fn inverted_or_empty_tick_intervals_are_refused() {
+        let non_monotonic = [0u64, 5, 2, 10];
+        let inverted = CheckpointIntervalV0 {
+            start_tick: 5,
+            end_tick: 2,
+        };
+        assert!(matches!(
+            super::interval(&non_monotonic, inverted),
+            Err(AttestationReportError::UnknownCheckpoint(2))
+        ));
+        assert!(matches!(
+            super::interval(
+                &[],
+                CheckpointIntervalV0 {
+                    start_tick: 0,
+                    end_tick: 0,
+                },
+            ),
+            Err(AttestationReportError::UnknownCheckpoint(0))
         ));
     }
 }
