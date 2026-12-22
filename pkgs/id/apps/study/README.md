@@ -46,6 +46,11 @@ and is due the next day. Remembering advances through fixed intervals of
 1, 2, 4, 7, and 14 days. This is a predictable practice aid, not a claim about
 optimal retention.
 
+`app.toml` declares all eight supported platforms: `roc-world`, `roc-web-wasm`,
+`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
+(`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/study-web.wasm"`,
+`purity = "pure"`, `permissions = []`).
+
 Build the world WebAssembly, browser WebAssembly, and native line-oriented stdio hosts with
 the `build.sh` scripts beside their respective `main.roc` files.
 
