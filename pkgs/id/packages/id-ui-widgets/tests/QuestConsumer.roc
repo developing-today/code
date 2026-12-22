@@ -138,3 +138,40 @@ expect {
         _ => Bool.False
     }
 }
+
+quest_navigation_agrees : List(QuestLog.Entry), QuestLog.Filter -> Bool
+quest_navigation_agrees = |nav_entries, nav_filter| match QuestLog.project(nav_entries, nav_filter, 0, 64) {
+    Err(_) => Bool.False
+    Ok(nav_page) => {
+        nav_row_ids = ids(nav_page)
+        direction_checks = List.map_with_index(nav_row_ids, |anchor_id, nav_index| {
+            next_ok = match (List.get(nav_row_ids, nav_index + 1),
+                QuestLog.adjacent(nav_entries, nav_filter, anchor_id, QuestLog.Direction.Next)) {
+                (Ok(expected_next), Ok(actual_next)) => actual_next.id == expected_next
+                (Err(_), Err(QuestLog.NavigateFailure.Boundary)) => Bool.True
+                _ => Bool.False
+            }
+            previous_offset = if nav_index == 0 { List.len(nav_row_ids) } else { nav_index - 1 }
+            previous_ok = match (List.get(nav_row_ids, previous_offset),
+                QuestLog.adjacent(nav_entries, nav_filter, anchor_id, QuestLog.Direction.Previous)) {
+                (Ok(expected_previous), Ok(actual_previous)) => actual_previous.id == expected_previous
+                (Err(_), Err(QuestLog.NavigateFailure.Boundary)) => Bool.True
+                _ => Bool.False
+            }
+            next_ok and previous_ok
+        })
+        List.all(direction_checks, |holds| holds) and List.all(nav_entries, |candidate_entry|
+            if List.any(nav_row_ids, |visible_id| visible_id == candidate_entry.id) { Bool.True }
+            else { match QuestLog.adjacent(nav_entries, nav_filter, candidate_entry.id, QuestLog.Direction.Next) {
+                Err(QuestLog.NavigateFailure.NotVisible) => Bool.True
+                _ => Bool.False
+            } })
+    }
+}
+
+expect {
+    reversed_quest_fixture = List.fold(fixtures, [], |acc, quest| List.prepend(acc, quest))
+    nav_filter_cases = [QuestLog.Filter.All, QuestLog.Filter.Current, QuestLog.Filter.Completed]
+    List.all([fixtures, reversed_quest_fixture, []], |nav_entries|
+        List.all(nav_filter_cases, |nav_filter| quest_navigation_agrees(nav_entries, nav_filter)))
+}
