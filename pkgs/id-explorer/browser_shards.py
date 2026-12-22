@@ -69,7 +69,12 @@ def collect(parts, source, dest, apps):
 def main(args):
     parts = groups(ROOT)
     if args == ["collect"]:
-        collect(parts, ROOT.parent / "id-explorer/roc-inputs", WEB / "web/apps", ROOT / "apps")
+        collect(
+            parts,
+            ROOT.parent / "id-explorer/roc-inputs",
+            WEB / "web/apps",
+            ROOT / "apps",
+        )
     elif (
         len(args) == 2 and args[0] == "build" and args[1] in map(str, range(len(parts)))
     ):
