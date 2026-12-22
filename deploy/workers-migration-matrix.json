@@ -10,8 +10,8 @@
     "excluded_wrangler_configs": 5,
     "census_live_only": 2,
     "companion_configs": 6,
-    "baseline_missing_workers": 15,
-    "baseline_missing_registered_workers": 7,
+    "baseline_missing_workers": 14,
+    "baseline_missing_registered_workers": 6,
     "promote_before_health": 4,
     "distinct_secret_names": 31,
     "by_family": {
@@ -21,8 +21,8 @@
       "d-external": 11
     },
     "by_status": {
-      "bespoke": 8,
-      "bespoke-baseline-missing": 6,
+      "bespoke": 9,
+      "bespoke-baseline-missing": 5,
       "census-live-no-source": 2,
       "excluded": 5,
       "source-preserved-no-workflow": 4,
@@ -44,7 +44,6 @@
     "muse-agent-handoff",
     "pm-console-edge",
     "queue-transport-alert",
-    "voice-line",
     "webhook-gateway",
     "webhook-gateway-sink"
   ],
@@ -968,7 +967,7 @@
     {
       "unit_id": "voice-line",
       "family": "b-bespoke",
-      "secondary_families": ["e-baseline-missing"],
+      "secondary_families": [],
       "source_kind": "worker",
       "wrangler_config": "pm-stack/voice-line-worker/wrangler.toml",
       "current_workflow": ".github/workflows/voice-line-worker-deploy.yml",
@@ -979,14 +978,14 @@
       "protected_environments": ["dynamic-expr"],
       "health_url": "https://voice-line.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": null,
-      "baseline_missing": true,
+      "last_deployed_commit": "7e2bab0bca66e0c573155eb82582f36f86a46d5c",
+      "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_VOICE_LINE_PROMOTION_TOKEN", "CLOUDFLARE_VOICE_LINE_UPLOAD_TOKEN"],
       "target_adapter": "fleet-deploy-cf-protected-env",
       "migration_issue": 28194,
-      "migration_action": "Seed verified baseline (#28197); preserve dynamic upload/promote protected environments and scoped tokens; add delivery path (#16852).",
-      "status": "bespoke-baseline-missing",
-      "notes": "lastDeployedCommit is null in workers.json (#28197). Dispatch-only upload/promote pair with dynamic environment expressions and separate upload/promotion CF tokens (#16852)."
+      "migration_action": "Preserve dynamic upload/promote protected environments and scoped tokens; add delivery path (#16852).",
+      "status": "bespoke",
+      "notes": "lastDeployedCommit recorded in workers.json (7e2bab0bca66e0c573155eb82582f36f86a46d5c, #16852 cutover). Dispatch-only upload/promote pair with dynamic environment expressions and separate upload/promotion CF tokens."
     },
     {
       "unit_id": "webhook-gateway",

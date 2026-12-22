@@ -510,3 +510,136 @@ test("oracle (PBT): manifest() and discoverManifest() reject invalid/poisoned sh
     }));
   }
 });
+
+const storeUiSource = readFileSync(resolve(here, "../store/store.mjs"), "utf8");
+const helperStart = storeUiSource.indexOf("// BEGIN_DISCOVERY_HELPERS");
+const helperEnd = storeUiSource.indexOf("// END_DISCOVERY_HELPERS", helperStart);
+assert.ok(helperStart >= 0 && helperEnd > helperStart, "missing discovery helper markers in store/store.mjs");
+const helperCode = storeUiSource.slice(helperStart, helperEnd) +
+  "\nexport { MOOD_CHIPS, becauseYouPlayed, dailyFeaturedChallenge, isReplayCapable, isSuperHosted, matchesMood, pickRandomApp, replayOverlayURL, superDeepLink, utcDateKey };";
+const discovery = await import("data:text/javascript;base64," + Buffer.from(helperCode).toString("base64"));
+
+test("oracle: dailyFeaturedChallenge is deterministic per UTC date and invariant to input order", () => {
+  const catalog = [
+    { id: "asteroids", title: "Asteroids", namespace: "id", kind: "app", category: "game", genres: ["arcade"], hasReplayOverlay: true },
+    { id: "sokoban", title: "Sokoban", namespace: "id", kind: "app", category: "game", genres: ["puzzle"], featured: true },
+    { id: "driftline", title: "Driftline", namespace: "id", kind: "app", category: "game", genres: ["racing"], hasReplayOverlay: true },
+    { id: "garden", title: "Garden", namespace: "id", kind: "app", category: "simulation", genres: ["cozy"] },
+    { id: "bricks", title: "Bricks", namespace: "id", kind: "app", category: "game", genres: ["arcade"] },
+    { id: "hidden-game", title: "Hidden", namespace: "id", kind: "app", hidden: true, category: "game", genres: ["arcade"] },
+    { id: "web-wasm", title: "Platform", namespace: "id", kind: "platform" },
+    { id: "super", title: "Super", namespace: "id", kind: "app" },
+  ];
+  assert.equal(discovery.dailyFeaturedChallenge([], "2026-12-22"), null);
+  assert.equal(discovery.dailyFeaturedChallenge(null, "2026-12-22"), null);
+
+  const d1 = discovery.dailyFeaturedChallenge(catalog, "2026-12-22");
+  const d1Reversed = discovery.dailyFeaturedChallenge([...catalog].reverse(), "2026-12-22");
+  assert.ok(d1);
+  assert.deepEqual(d1.id, d1Reversed.id);
+  assert.equal(d1.seed, d1Reversed.seed);
+  assert.equal(d1.date, "2026-12-22");
+  assert.equal(d1.label, "Daily challenge · 2026-12-22");
+  assert.ok(d1.seed >= 1);
+  assert.ok(!["hidden-game", "web-wasm", "super"].includes(d1.id));
+
+  // Across a year of dates, determinism holds and multiple titles rotate.
+  const seen = new Set();
+  for (let month = 1; month <= 12; month++) {
+    for (const day of [1, 10, 20]) {
+      const dateStr = `2026-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const a = discovery.dailyFeaturedChallenge(catalog, dateStr);
+      const b = discovery.dailyFeaturedChallenge(catalog, dateStr);
+      assert.equal(a.id, b.id);
+      assert.equal(a.seed, b.seed);
+      seen.add(a.id);
+    }
+  }
+  assert.ok(seen.size >= 3, `expected daily rotation across >=3 titles, got ${seen.size}`);
+});
+
+test("oracle: becauseYouPlayed excludes played, empty, non-matching, hidden, and platform items and ranks by overlap", () => {
+  const catalog = [
+    { id: "sokoban", title: "Sokoban", namespace: "id", kind: "app", category: "game", genres: ["puzzle"], mechanics: ["grid", "push"], playStyle: "turn-based" },
+    { id: "nonogram", title: "Nonogram", namespace: "id", kind: "app", category: "game", genres: ["puzzle"], mechanics: ["grid", "deduction"], playStyle: "turn-based" },
+    { id: "sudoku", title: "Sudoku", namespace: "id", kind: "app", category: "game", genres: ["puzzle"], mechanics: ["logic"] },
+    { id: "asteroids", title: "Asteroids", namespace: "id", kind: "app", category: "game", genres: ["arcade"], mechanics: ["shooter"], playStyle: "realtime" },
+    { id: "bill-split", title: "Bill Split", namespace: "id", kind: "app", category: "tool", playStyle: "tool" },
+    { id: "hidden-puzzle", title: "Hidden Puzzle", namespace: "id", kind: "app", hidden: true, category: "game", genres: ["puzzle"], mechanics: ["grid", "push"] },
+    { id: "web-wasm", title: "Platform", namespace: "id", kind: "platform", category: "game", genres: ["puzzle"] },
+  ];
+  assert.deepEqual(discovery.becauseYouPlayed(catalog, [], 6), []);
+  assert.deepEqual(discovery.becauseYouPlayed(catalog, ["does-not-exist"], 6), []);
+  assert.deepEqual(discovery.becauseYouPlayed(catalog, ["bill-split"], 6), []);
+
+  const recs = discovery.becauseYouPlayed(catalog, ["sokoban"], 5);
+  assert.deepEqual(recs.map(r => r.id), ["nonogram", "sudoku", "asteroids"]);
+  assert.equal(recs.some(r => r.id === "sokoban"), false);
+  assert.equal(recs.some(r => r.id === "bill-split"), false);
+  assert.equal(recs.some(r => r.id === "hidden-puzzle"), false);
+  assert.equal(recs.some(r => r.id === "web-wasm"), false);
+  assert.equal(discovery.becauseYouPlayed(catalog, ["sokoban"], 1).length, 1);
+});
+
+test("oracle: mood filter chips, Store-to-Super deep links, replay links, and random picker behave accurately", () => {
+  assert.deepEqual(
+    discovery.MOOD_CHIPS.map(c => c.label),
+    ["Quick (<5m)", "Puzzle", "Arcade", "Cozy"],
+  );
+  const quickGame = { id: "bricks", title: "Bricks", description: "Fast arcade break-out", category: "game", genres: ["arcade"] };
+  const puzzleGame = { id: "nonogram-picross", title: "Nonogram", description: "Grid logic deduction", category: "game", genres: ["puzzle"] };
+  const cozyGame = { id: "garden", title: "Garden", description: "Relaxing shared flowers", category: "simulation", genres: ["cozy"] };
+  const calcTool = { id: "bill-split", title: "Bill Split", description: "Split restaurant receipts", category: "tool", playStyle: "tool" };
+
+  assert.equal(discovery.matchesMood(quickGame, "quick"), true);
+  assert.equal(discovery.matchesMood(calcTool, "quick"), false);
+  assert.equal(discovery.matchesMood(puzzleGame, "puzzle"), true);
+  assert.equal(discovery.matchesMood(quickGame, "puzzle"), false);
+  assert.equal(discovery.matchesMood(quickGame, "arcade"), true);
+  assert.equal(discovery.matchesMood(cozyGame, "arcade"), false);
+  assert.equal(discovery.matchesMood(cozyGame, "cozy"), true);
+  assert.equal(discovery.matchesMood(quickGame, "cozy"), false);
+  assert.equal(discovery.matchesMood(calcTool, ""), true);
+
+  assert.equal(
+    discovery.superDeepLink({ id: "sky-courier", namespace: "id", kind: "app", launch: "/try/haven/" }),
+    "/try/super/?goto=sky-courier",
+  );
+  assert.equal(discovery.superDeepLink({ id: "super", namespace: "id", kind: "app", launch: "/try/super/" }), "");
+  assert.equal(discovery.superDeepLink({ id: "ext-app", namespace: "u-abc", kind: "app", launch: "https://example.com" }), "");
+  assert.equal(discovery.superDeepLink({ id: "web-wasm", namespace: "id", kind: "platform", launch: "/try/" }), "");
+
+  assert.equal(
+    discovery.replayOverlayURL({ id: "driftline", hasReplayOverlay: true }),
+    "/try/player/replays/?app=driftline&overlay=1",
+  );
+  assert.equal(
+    discovery.replayOverlayURL({ id: "rally" }),
+    "/try/player/replays/?app=rally&overlay=1",
+  );
+  assert.equal(discovery.replayOverlayURL({ id: "pool", hasReplayOverlay: true }), "");
+  assert.equal(discovery.replayOverlayURL({ id: "super-backroom-pool", verified: true }), "");
+  assert.equal(discovery.replayOverlayURL({ id: "bill-split" }), "");
+
+  assert.equal(discovery.pickRandomApp([], ""), null);
+  assert.equal(discovery.pickRandomApp([quickGame], "bricks").id, "bricks");
+  for (let i = 0; i < 20; i++) {
+    assert.notEqual(discovery.pickRandomApp([quickGame, puzzleGame], "bricks").id, "bricks");
+  }
+});
+
+test("oracle: zero inline <style> tags or runtime <style> injection across store/ and super/", () => {
+  const checked = [
+    "../store/index.html",
+    "../store/store.mjs",
+    "../super/index.html",
+    "../super/main.mjs",
+    "../super/cabinet.mjs",
+  ];
+  for (const rel of checked) {
+    const content = readFileSync(resolve(here, rel), "utf8");
+    assert.equal(/<style[\s>]/i.test(content), false, `inline <style> found in ${rel}`);
+    assert.equal(/createElement\s*\(\s*['"`]style['"`]\s*\)/i.test(content), false, `runtime <style> injection found in ${rel}`);
+  }
+});
+

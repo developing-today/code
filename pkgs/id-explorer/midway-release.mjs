@@ -11,7 +11,10 @@ const arcade = await build({
   entryPoints:[join(dir,"player/player.mjs")], format:"iife", bundle:true, minify:true,
   write:false, define:{MIDWAY_EDITION:JSON.stringify({catalog:games,wasm:modules})},
 });
-const playerCss = await read("player/player.css","utf8")+"\n"+await read("player/boards.css","utf8");
+const playerCss =
+  await read("player/player.css","utf8")+"\n"+
+  await read("player/boards.css","utf8")+"\n"+
+  await read("community/audio.css","utf8");
 const shell = offlinePlayer(await read("player/index.html","utf8"))
   .replace("</head>",()=>`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
     <style>*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui}
