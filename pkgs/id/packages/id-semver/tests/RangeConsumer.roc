@@ -249,3 +249,21 @@ expect match (
         Err(VersionRange.CompareFailure.CandidateLimit), Err(VersionRange.CompareFailure.InvalidCandidate), Ok([])) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    compare_range_set = ["*", "^0.2.0", "~1.2.0", "1.2 - 1.4", ">=1.2.3-rc.1 <1.2.3 || 3.x", "2.0.0+linux"]
+    compare_values = ["0.2.1", "0.3.0", "1.2.3-rc.7", "1.2.3+ci", "1.4.9", "2.0.0+darwin", "3.2.0", "1.2.3+ci"]
+    List.all(compare_range_set, |left_range| List.all(compare_range_set, |right_range|
+        match VersionRange.compare_bounded(left_range, right_range, compare_values, List.len(compare_values)) {
+            Err(_) => Bool.False
+            Ok(checked_rows) => List.map(checked_rows, |row| row.candidate) == compare_values
+                and List.all(checked_rows, |row| match (
+                    VersionRange.satisfies_any(left_range, row.candidate),
+                    VersionRange.satisfies_any(right_range, row.candidate),
+                ) {
+                    (Ok(left_matches), Ok(right_matches)) =>
+                        left_matches == row.before_matches and right_matches == row.after_matches
+                    _ => Bool.False
+                })
+        }))
+}
