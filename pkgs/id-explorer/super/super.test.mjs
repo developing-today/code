@@ -12,6 +12,7 @@ import {
   makeChatEntry,
   parseGotoTarget,
   locateCabinetByGameId,
+  createChatTimestamps,
 } from './main.mjs'
 import { isReplayCapable, replayOverlayURL } from './cabinet.mjs'
 import { alcoholStage } from './atmosphere.mjs'
@@ -270,3 +271,16 @@ test('cabinet replay oracle • Watch all runs URL only emitted for replay-capab
   assert.equal(replayOverlayURL({ id: 'notes' }), null)
 })
 
+test('chatTiming oracle • discard() removes failed submits without corrupting prior entries (#28182)', () => {
+  const timing = createChatTimestamps(() => 100)
+  timing.markSubmit('ok-1', 10)
+  timing.markEcho('ok-1', 35)
+  timing.markSubmit('failed-2', 50)
+  assert.equal(timing.latest()?.key, 'failed-2')
+  timing.discard('failed-2')
+  assert.equal(timing.get('failed-2'), null)
+  assert.equal(timing.latest()?.key, 'ok-1')
+  assert.equal(timing.summary()?.submitToEchoMs, 25)
+  timing.discard('missing')
+  assert.equal(timing.latest()?.key, 'ok-1')
+})
