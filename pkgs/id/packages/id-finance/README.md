@@ -13,3 +13,8 @@ is undefined. The portable `id-foundation` ratio implementation handles
 integer boundary values without a cross-product overflow. No exchange
 rate, tax, shipping, discount, or unit conversions are applied here.
 Existing apps have not yet migrated.
+
+`UnitPrice.cheapest_indexed(offers)` returns the lowest exact unit price's
+offer and its zero-based input index so a caller can highlight the original
+row. It keeps the first equal-price offer and rejects the entire list if
+any quantity is zero. Use `cheapest` if only the offer is needed.
