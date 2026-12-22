@@ -67,3 +67,8 @@ walk on the current weighted grid without searching. The starting cell
 must be passable but costs nothing. Each later cardinal entry is charged,
 including revisits; length is limited to 1–256 cells. Empty, oversized,
 out-of-grid, blocked, and non-cardinal routes are refused.
+
+`GridPath.route_prefix(bounds, walk, costs, budget)` returns the longest
+affordable prefix of a supplied walk, including the free starting cell.
+It validates the whole walk before returning a preview, including steps
+beyond the budget. It never searches for a different or cheaper route.

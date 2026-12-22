@@ -172,6 +172,22 @@ GridPath := {}.{
         } }
     }
 
+
+    ## Return the longest affordable prefix of a supplied walk. Validate
+    ## every step first, including the steps outside the returned preview.
+    route_prefix : Bounds, List(Cell), List(U64), U64 -> Try(WeightedPath, RouteCostFailure)
+    route_prefix = |bounds, route, costs, budget| match route_cost(bounds, route, costs) {
+        Err(reason) => Err(reason)
+        Ok(full_cost) => if full_cost <= budget { Ok({ cells: route, cost: full_cost }) }
+            else {
+                prefix = List.fold_until(List.drop_first(route, 1), { count: 1.U64, spent: 0.U64 }, |state, cell| {
+                    entry = List.get(costs, key(bounds, cell)) ?? 0
+                    if entry > budget - state.spent { Break(state) }
+                    else { Continue({ count: state.count + 1, spent: state.spent + entry }) }
+                })
+                Ok({ cells: List.take_first(route, prefix.count), cost: prefix.spent })
+            }
+    }
 }
 
 State : { queue : List(U64), index : U64, parents : Dict(U64, U64) }
