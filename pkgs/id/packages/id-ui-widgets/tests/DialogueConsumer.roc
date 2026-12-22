@@ -97,14 +97,14 @@ expect {
 }
 
 expect {
-    choices = [
+    focus_rows = [
         { id: "locked", label: "Locked", availability: Dialogue.Availability.Disabled("Needs a key") },
         { id: "ask", label: "Ask", availability: Dialogue.Availability.Enabled },
         { id: "leave", label: "Leave", availability: Dialogue.Availability.Enabled },
     ]
     match (
-        Dialogue.project("Speak", choices, "", Dialogue.Cursor.Stay),
-        Dialogue.project("Speak", choices, "ask", Dialogue.Cursor.Next),
+        Dialogue.project("Speak", focus_rows, "", Dialogue.Cursor.Stay),
+        Dialogue.project("Speak", focus_rows, "ask", Dialogue.Cursor.Next),
         Dialogue.project("Speak", [], "", Dialogue.Cursor.Stay),
     ) {
         (Ok(first), Ok(next), Ok(empty)) => match (
