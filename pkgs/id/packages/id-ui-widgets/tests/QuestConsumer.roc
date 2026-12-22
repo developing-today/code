@@ -115,3 +115,26 @@ expect match (
     (Err(QuestLog.Failure.BadPageSize), Err(QuestLog.Failure.DuplicateId)) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    nav_quest_fixture : List(QuestLog.Entry)
+    nav_quest_fixture = [
+        { id: "ordinary", title: "Ordinary", status: QuestLog.Status.Active, pinned: Bool.False, objectives_done: 0, objectives_total: 1 },
+        { id: "done", title: "Done", status: QuestLog.Status.Done, pinned: Bool.True, objectives_done: 1, objectives_total: 1 },
+        { id: "hidden", title: "Hidden", status: QuestLog.Status.Hidden, pinned: Bool.True, objectives_done: 0, objectives_total: 0 },
+        { id: "pinned", title: "Pinned", status: QuestLog.Status.Ready, pinned: Bool.True, objectives_done: 1, objectives_total: 1 },
+    ]
+    match (
+        QuestLog.adjacent(nav_quest_fixture, QuestLog.Filter.Current, "pinned", QuestLog.Direction.Next),
+        QuestLog.adjacent(nav_quest_fixture, QuestLog.Filter.Current, "ordinary", QuestLog.Direction.Previous),
+        QuestLog.adjacent(nav_quest_fixture, QuestLog.Filter.Current, "pinned", QuestLog.Direction.Previous),
+        QuestLog.adjacent(nav_quest_fixture, QuestLog.Filter.Current, "ordinary", QuestLog.Direction.Next),
+        QuestLog.adjacent(nav_quest_fixture, QuestLog.Filter.Current, "done", QuestLog.Direction.Next),
+        QuestLog.adjacent(nav_quest_fixture, QuestLog.Filter.All, "hidden", QuestLog.Direction.Next),
+    ) {
+        (Ok(nav_second), Ok(nav_first), Err(QuestLog.NavigateFailure.Boundary), Err(QuestLog.NavigateFailure.Boundary),
+            Err(QuestLog.NavigateFailure.NotVisible), Err(QuestLog.NavigateFailure.NotVisible)) =>
+                nav_second.id == "ordinary" and nav_first.id == "pinned"
+        _ => Bool.False
+    }
+}
