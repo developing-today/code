@@ -39,17 +39,24 @@ can reach the gate naming no current catalog entry.
   `#5956` §5 worked example — and `standard-negative-not-requested`),
   plus the transitive-closure row
   (`transitive-negative-not-on-platform`).
-- **Scratch-filesystem / host-read / outbound-network negatives** —
+- **Scratch-filesystem / host-read negatives** —
   specified in §4 as "make executable when the provider exists". No
-  file or network provider exists in the current catalog, so today
-  these requirements name no catalog entry and the gate refuses them
-  as `unknown_requirement` (`scratch-fs-negative`,
-  `host-read-negative`, `net-negative`). When the providers land, the
-  oracles move to `not_on_platform` against the standard-only surface;
-  until then the fixtures pin the current, specific refusal — never a
-  generic compile failure.
+  file provider exists in the current catalog (`2026-11`), so today
+  `fs.read` and `fs.host_read` name no catalog entry and the gate
+  refuses them as `unknown_requirement` (`scratch-fs-negative`,
+  `host-read-negative`). When those providers land, the oracles move to
+  `not_on_platform` against the standard-only surface; until then the
+  fixtures pin the current, specific refusal — never a generic compile
+  failure.
+- **Outbound-network negative** — `net-negative` is executable against
+  the current catalog: `net.connect` is registered in the catalog but
+  absent from `standard_surface`, so the gate refuses it as
+  `not_on_platform`.
 - **URL provenance** (`#5956` §4) — `url-declared-only-refused` /
   `url-declared-only-allowed` pin the declared-not-checked rule and
   the checked-requirements policy.
 - **Declaration mismatch** (`#5956` §3 check 3) —
   `declaration-mismatch` pins discovered-used ⊄ declared.
+- **Uncertified used set** — `uncertified-empty-used-set` pins that an
+  uncertified empty discovered-used set cannot prove zero capability
+  use and is refused as `uncertified_used_set` (`excess: []`).
