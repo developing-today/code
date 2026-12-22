@@ -76,3 +76,9 @@ A small selected range does not bypass the source budget: source
 outside the selection still contributes to validation and can affect
 where the selected pages break. File naming, saving, and downloading
 the resulting bytes remain the caller's responsibility.
+
+`Pdf.page_geometry(document)` reports the effective width, height, and
+margin in points without laying out content. Each page dimension is at
+least 72 points, and the margin is limited to one third of the shorter
+effective dimension, rounding down. Use this to make a paper preview
+match the renderer before requesting the page count or PDF.
