@@ -25,23 +25,29 @@ class Catalog(TestCase):
             root = Path(directory)
             dest = root / "apps"
             src = root / "inputs"
+            apps = root / "sources"
             parts = [["a"], ["b"]]
             for i, name in enumerate("ab"):
+                (apps / name / "web").mkdir(parents=True)
                 folder = src / f"roc-web-{i}"
                 folder.mkdir(parents=True)
                 (folder / f"{name}-web.wasm").write_bytes(b"wasm")
             b = folder / "b-web.wasm"
             b.rename(folder / "wrong.wasm")
             with self.assertRaises(ValueError):
-                shards.collect(parts, src, dest)
+                shards.collect(parts, src, dest, apps)
             (folder / "wrong.wasm").rename(b)
             validate.side_effect = RuntimeError
             with self.assertRaises(RuntimeError):
-                shards.collect(parts, src, dest)
+                shards.collect(parts, src, dest, apps)
             self.assertFalse(dest.exists())
+            self.assertFalse(list(apps.rglob("*.wasm")))
             validate.reset_mock(side_effect=True)
-            shards.collect(parts, src, dest)
+            shards.collect(parts, src, dest, apps)
             self.assertEqual(validate.call_count, 2)
+            for name in "ab":
+                local = apps / name / "web" / f"{name}-web.wasm"
+                self.assertEqual(local.read_bytes(), (dest / local.name).read_bytes())
             self.assertEqual({p.name for p in dest.iterdir()}, shards.outputs("ab"))
 
 
