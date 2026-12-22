@@ -167,6 +167,32 @@ Fog := {}.{
         }
     }
 
+    ApplyRegionFailure := [Apply(ApplyFailure), InvalidRegion, OutsideRegion].{}
+
+    ## Apply a canonical redraw only within an explicit half-open viewport.
+    ## The caller must still match the viewport's original base state.
+    apply_changes_region : State, List(Change), Region, U64 -> Try(State, ApplyRegionFailure)
+    apply_changes_region = |base, update, viewport, maximum| {
+        bounds = base.bounds
+        if !valid(bounds) { Err(ApplyRegionFailure.Apply(ApplyFailure.InvalidBounds)) }
+        else if List.len(base.tiles) != bounds.columns * bounds.rows {
+            Err(ApplyRegionFailure.Apply(ApplyFailure.InvalidState))
+        } else if viewport.width == 0 or viewport.height == 0
+            or viewport.x >= bounds.columns or viewport.y >= bounds.rows
+            or viewport.width > bounds.columns - viewport.x
+            or viewport.height > bounds.rows - viewport.y { Err(ApplyRegionFailure.InvalidRegion) }
+        else if List.len(update) > maximum or List.len(update) > viewport.width * viewport.height {
+            Err(ApplyRegionFailure.Apply(ApplyFailure.ChangeLimit))
+        } else if List.any(update, |change| change.cell.x < viewport.x
+            or change.cell.x >= viewport.x + viewport.width
+            or change.cell.y < viewport.y or change.cell.y >= viewport.y + viewport.height) {
+            Err(ApplyRegionFailure.OutsideRegion)
+        } else { match apply_changes(base, update, maximum) {
+            Err(reason) => Err(ApplyRegionFailure.Apply(reason))
+            Ok(updated) => Ok(updated)
+        } }
+    }
+
     History := { bounds : GridLine.Bounds, explored : List(Bool) }.{}
 
     ## A durable projection stores exploration, not live sight.

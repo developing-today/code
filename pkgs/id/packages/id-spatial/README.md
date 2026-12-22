@@ -127,3 +127,9 @@ For a team view, pass the shaped group's `visible` cells to
 remaining authorized group and observe that new union. Tiles still seen
 stay visible, while tiles no longer seen become explored. Never replace
 the fog with a fresh map just because the observer list changed.
+
+`Fog.apply_changes_region(base, update, region, maximum)` applies a
+canonical redraw to one nonempty viewport. It rejects changes outside
+that viewport and preserves all off-screen tiles. As with
+`Fog.apply_changes`, the caller must match the original base state and
+authorize disclosure independently; this is not a synchronization protocol.
