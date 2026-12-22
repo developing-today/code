@@ -130,3 +130,8 @@ not BPM; both validate the full map.
 tick whose rounded elapsed time is no greater than the requested time.
 The end boundary is inclusive; requests past it return `Outside`.
 The timing and rounding convention is the same as `TempoMap.at`.
+
+`TempoMap.spans(changes, start, stop)` returns tempo intervals clipped to
+the half-open tick range, keeping absolute tick positions. It retains
+explicit equal-tempo boundaries, rejects malformed maps even for an
+empty range, and does not play or rewrite the score.
