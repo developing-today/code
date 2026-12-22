@@ -215,3 +215,75 @@ pub(super) async fn records_session<I: SessionIo>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn record_page_entry_size_saturates_and_exceeds_inputs(
+            key_len in any::<usize>(),
+            value_len in any::<usize>(),
+        ) {
+            let size = record_page_entry_size(key_len, value_len);
+            prop_assert!(size >= 8);
+            prop_assert!(size >= key_len);
+            prop_assert!(size >= value_len);
+            if let Some(exact) = key_len.checked_add(value_len).and_then(|n| n.checked_add(8)) {
+                prop_assert_eq!(size, exact);
+            } else {
+                prop_assert_eq!(size, usize::MAX);
+            }
+        }
+
+        #[test]
+        fn record_page_entry_size_is_monotonic_in_both_arguments(
+            k1 in 0usize..=1_000_000,
+            k_delta in 0usize..=1_000_000,
+            v1 in 0usize..=1_000_000,
+            v_delta in 0usize..=1_000_000,
+        ) {
+            let base = record_page_entry_size(k1, v1);
+            let grown = record_page_entry_size(k1 + k_delta, v1 + v_delta);
+            prop_assert_eq!(grown, base + k_delta + v_delta);
+        }
+
+        #[test]
+        fn page_budget_saturation_never_wraps_on_large_entries(
+            used in 0usize..=MAX_RECORDS_PAGE_BYTES,
+            key_len in any::<usize>(),
+            value_len in any::<usize>(),
+        ) {
+            let size = record_page_entry_size(key_len, value_len);
+            let total = used.saturating_add(size);
+            prop_assert!(total >= used);
+            prop_assert!(total >= size);
+            if size > MAX_RECORDS_PAGE_BYTES {
+                prop_assert!(total > MAX_RECORDS_PAGE_BYTES);
+            }
+        }
+
+        #[test]
+        fn selected_record_outcome_serializes_id_and_status(
+            id in ".{1,64}",
+            status in prop_oneof![
+                Just(SelectedRecordStatus::Granted),
+                Just(SelectedRecordStatus::Missing),
+                Just(SelectedRecordStatus::OverBudget),
+                Just(SelectedRecordStatus::Denied),
+            ],
+        ) {
+            let outcome = SelectedRecordOutcome {
+                id: id.clone(),
+                status,
+            };
+            let val = serde_json::to_value(&outcome).unwrap();
+            prop_assert_eq!(val.get("id").and_then(serde_json::Value::as_str), Some(id.as_str()));
+            prop_assert!(val.get("status").and_then(serde_json::Value::as_str).is_some());
+        }
+    }
+}
