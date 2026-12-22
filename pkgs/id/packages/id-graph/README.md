@@ -89,3 +89,11 @@ of public parent relationships.
 ## Run records and leaderboards (`RunGraph`)
 
 `RunGraph` builds pure `id.run/v1` headers (`plan_run_header`), bounded frame batches (`plan_run_frames`), and `id.leaderboard/v1` claims (`plan_leaderboard_entry`). `plan_leaderboard_entry` enforces `is_leaderboard_excluded` (refusing `"pool"` and `"super-backroom-pool"` with `LeaderboardExcluded` while allowing `"pool-chemistry"`), rejects `next_tick_assisted` runs (`AssistedRun`), and validates provenance labels before constructing any graph plan.
+## Exported functions and nominal types
+
+- `Graph`
+  - Types: `GraphQuery(row)`, `GraphFrame := [RowAdded(List(U8)), RowRemoved(Str), Reset]`, `GraphDelta(row) := [Added(row), Removed(Str), ResetRequired]`, `GraphBatch(row) := [BatchDeltas(List(GraphDelta(row))), BatchResetRequired]`, `GraphPage := { prior : U64, through : U64, frames : List(GraphFrame) }`, `Operation`.
+  - Query and feed decoding: `query`, `decode_delta`, `decode_batch`, `decode_batch_with_limits`, `decode_page`, `decode_pages`, `decode_pages_with_budget`, `decode_pages_with_limits`, `decode_pages_with_page_limit`, `decode_to_expected_cursor`, `remaining_payload_budget`, `remaining_frame_budget`.
+  - Proposal planning and encoding: `is_descriptor_id`, `plan`, `plan_with_budget`, `plan_with_limits`, `raw_fields_fit`, `encode_operation`.
+- `RunGraph`
+  - Functions: `is_leaderboard_excluded`, `plan_run_header`, `plan_run_frames`, `plan_leaderboard_entry`.
