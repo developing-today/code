@@ -26,7 +26,7 @@
 //! resolved inside the app folder at read time, so a symlink cannot reach
 //! outside it. Like runs, these routes answer loopback clients only (§4.7).
 
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::path::Path as FsPath;
 use std::sync::Arc;
 
@@ -67,6 +67,29 @@ pub enum Pages {
     Single,
 }
 
+impl Pages {
+    /// Returns the lowercase wire name (`"multi"` or `"single"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Multi => "multi",
+            Self::Single => "single",
+        }
+    }
+
+    /// Returns `true` when the app is served as a single HTML document.
+    #[must_use]
+    pub const fn is_single(self) -> bool {
+        matches!(self, Self::Single)
+    }
+}
+
+impl fmt::Display for Pages {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// One declared asset as the manifest lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AssetEntry {
@@ -87,6 +110,26 @@ pub struct Asset {
     pub entry: AssetEntry,
     /// The file's bytes.
     pub bytes: Vec<u8>,
+}
+
+impl Asset {
+    /// Returns the byte length of this asset.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    /// Returns `true` when the asset has zero bytes.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
+    /// Returns `true` when this asset's declared content type is HTML.
+    #[must_use]
+    pub fn is_html(&self) -> bool {
+        self.entry.content_type.eq_ignore_ascii_case("text/html")
+    }
 }
 
 /// The content type served for `path`, from its extension.
@@ -292,6 +335,38 @@ pub enum BundleFormat {
     Zip,
 }
 
+impl BundleFormat {
+    /// Returns the wire/query format name (`"tar.zst"` or `"zip"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TarZst => "tar.zst",
+            Self::Zip => "zip",
+        }
+    }
+
+    /// Returns the HTTP `Content-Type` header value for this archive format.
+    #[must_use]
+    pub const fn content_type(self) -> &'static str {
+        match self {
+            Self::TarZst => "application/zstd",
+            Self::Zip => "application/zip",
+        }
+    }
+
+    /// Returns the file extension (without leading dot) for downloads.
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        self.as_str()
+    }
+}
+
+impl fmt::Display for BundleFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BundleParams {
@@ -347,10 +422,8 @@ async fn bundle_handler(
         Ok(bytes) => bytes,
         Err(err) => return io_response(&err),
     };
-    let (content_type, extension) = match params.format {
-        BundleFormat::TarZst => ("application/zstd", "tar.zst"),
-        BundleFormat::Zip => ("application/zip", "zip"),
-    };
+    let content_type = params.format.content_type();
+    let extension = params.format.extension();
     let filename = bundle_filename(&manifest.app, &manifest.version, extension);
     let disposition = format!(
         "attachment; filename=\"{}\"; filename*=UTF-8''{}",
@@ -1176,5 +1249,57 @@ mod tests {
             assert!(!disposition.contains('\\'), "{disposition}");
             assert!(!disposition.contains('\u{0001}'), "{disposition}");
         }
+    }
+
+    #[test]
+    fn pages_helpers_and_display() {
+        assert_eq!(Pages::Multi.as_str(), "multi");
+        assert_eq!(Pages::Single.as_str(), "single");
+        assert!(!Pages::Multi.is_single());
+        assert!(Pages::Single.is_single());
+        assert_eq!(Pages::Multi.to_string(), "multi");
+        assert_eq!(Pages::Single.to_string(), "single");
+    }
+
+    #[test]
+    fn bundle_format_helpers_and_display() {
+        assert_eq!(BundleFormat::TarZst.as_str(), "tar.zst");
+        assert_eq!(BundleFormat::TarZst.extension(), "tar.zst");
+        assert_eq!(BundleFormat::TarZst.content_type(), "application/zstd");
+        assert_eq!(BundleFormat::TarZst.to_string(), "tar.zst");
+
+        assert_eq!(BundleFormat::Zip.as_str(), "zip");
+        assert_eq!(BundleFormat::Zip.extension(), "zip");
+        assert_eq!(BundleFormat::Zip.content_type(), "application/zip");
+        assert_eq!(BundleFormat::Zip.to_string(), "zip");
+    }
+
+    #[test]
+    fn asset_len_empty_and_html_helpers() {
+        let html_asset = Asset {
+            entry: AssetEntry {
+                path: "index.html".to_owned(),
+                url: "/v1/apps/demo/assets/index.html?v=0000000000000000".to_owned(),
+                content_type: "text/html".to_owned(),
+                hash: "0000000000000000".to_owned(),
+            },
+            bytes: b"<h1>ok</h1>".to_vec(),
+        };
+        assert_eq!(html_asset.len(), 11);
+        assert!(!html_asset.is_empty());
+        assert!(html_asset.is_html());
+
+        let empty_css = Asset {
+            entry: AssetEntry {
+                path: "empty.css".to_owned(),
+                url: "/v1/apps/demo/assets/empty.css?v=0000000000000000".to_owned(),
+                content_type: "text/css".to_owned(),
+                hash: "0000000000000000".to_owned(),
+            },
+            bytes: Vec::new(),
+        };
+        assert_eq!(empty_css.len(), 0);
+        assert!(empty_css.is_empty());
+        assert!(!empty_css.is_html());
     }
 }
