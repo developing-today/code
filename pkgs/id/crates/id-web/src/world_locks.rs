@@ -59,6 +59,8 @@ fn credentials(headers: &HeaderMap) -> serde_json::Map<String, Value> {
         headers
             .get(name)
             .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
             .map(str::to_owned)
     };
     let mut fields = serde_json::Map::new();
@@ -97,6 +99,7 @@ async fn answer(
         Err(AdmissionHttpError::Lease(error)) => lease_failure_response(&error),
         Err(AdmissionHttpError::Refused(error)) => (
             refusal_status(&error),
+            [(header::CACHE_CONTROL, "no-store")],
             Json(json!({ "error": format!("{error:#}") })),
         )
             .into_response(),
@@ -122,6 +125,7 @@ async fn set_lock(
         Err(error) => {
             return (
                 StatusCode::BAD_REQUEST,
+                [(header::CACHE_CONTROL, "no-store")],
                 Json(json!({ "error": format!("invalid lock: {error}") })),
             )
                 .into_response();
@@ -146,6 +150,18 @@ struct TestQuery {
     scopes: Option<String>,
 }
 
+/// Splits a comma-separated `scopes` query string into trimmed,
+/// non-empty, deduplicated scope names while preserving first-seen order.
+fn parse_scopes(raw: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for scope in raw.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+        if !out.contains(&scope) {
+            out.push(scope);
+        }
+    }
+    out
+}
+
 async fn test_lock(
     State(state): State<WorldWebState>,
     headers: HeaderMap,
@@ -154,11 +170,7 @@ async fn test_lock(
 ) -> Response {
     let mut frame = json!({"type": "test_world_lock", "verb": verb, "subject": subject});
     if let Some(scopes) = query.scopes {
-        let names: Vec<&str> = scopes
-            .split(',')
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .collect();
+        let names = parse_scopes(&scopes);
         frame["scopes"] = json!(names);
     }
     answer(state, &headers, &world, frame).await
@@ -323,5 +335,68 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let (status, _) = call(&app, "GET", "/api/world/nowhere/locks", Some("secret"), "").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn parse_scopes_trims_skips_empty_and_deduplicates_in_order() {
+        assert_eq!(parse_scopes(""), Vec::<&str>::new());
+        assert_eq!(parse_scopes(" , , "), Vec::<&str>::new());
+        assert_eq!(
+            parse_scopes(" alpha, beta ,alpha, ,gamma, beta "),
+            vec!["alpha", "beta", "gamma"]
+        );
+    }
+
+    #[test]
+    fn credentials_ignores_blank_signed_headers() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-id-key", "   ".parse().unwrap());
+        headers.insert("x-id-at", "1700000000".parse().unwrap());
+        headers.insert("x-id-nonce", "n1".parse().unwrap());
+        headers.insert("x-id-signature", "sig".parse().unwrap());
+        assert!(!credentials(&headers).contains_key("signed"));
+
+        headers.insert("x-id-key", " key-1 ".parse().unwrap());
+        let fields = credentials(&headers);
+        assert_eq!(fields["signed"]["key"], "key-1");
+        assert_eq!(fields["signed"]["at"], 1_700_000_000_u64);
+    }
+
+    #[tokio::test]
+    async fn refusal_and_bad_lock_responses_include_no_store_cache_control() {
+        let app = app();
+        let refusal = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/world/lobby/locks")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(refusal.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            refusal.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
+
+        let bad_lock = app
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/world/lobby/locks/speak")
+                    .header("x-world-admin-token", "secret")
+                    .body(Body::from("{not json"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_lock.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            bad_lock.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store"
+        );
     }
 }
