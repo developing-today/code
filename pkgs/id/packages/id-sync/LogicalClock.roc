@@ -60,4 +60,39 @@ LogicalClock := {}.{
         Same => a
         Later => a
     }
+
+    ## Return the lesser of two stamps under the total order.
+    min : Stamp, Stamp -> Stamp
+    min = |a, b| match compare(a, b) {
+        Earlier => a
+        Same => a
+        Later => b
+    }
+
+    ## True when both stamps were issued by the same writer.
+    same_writer : Stamp, Stamp -> Bool
+    same_writer = |a, b| a.writer == b.writer
+
+    ## Number of additional ticks available before `advance` or `reserve` returns `Exhausted`.
+    remaining_ticks : Stamp -> U64
+    remaining_ticks = |local| 18446744073709551615 - local.tick
+
+    ## Timestamp a batch receive strictly after `local` and every stamp in `remotes`,
+    ## preserving `local.writer`.
+    receive_all : Stamp, List(Stamp) -> Try(Stamp, [Exhausted])
+    receive_all = |local, remotes| {
+        highest = List.fold(remotes, local.tick, |best, remote| if remote.tick > best { remote.tick } else { best })
+        advance({ tick: highest, writer: local.writer })
+    }
 }
+
+expect LogicalClock.min({ tick: 2, writer: 9 }, { tick: 5, writer: 1 }) == { tick: 2, writer: 9 }
+expect LogicalClock.min({ tick: 5, writer: 2 }, { tick: 5, writer: 7 }) == { tick: 5, writer: 2 }
+expect LogicalClock.max({ tick: 5, writer: 2 }, { tick: 5, writer: 7 }) == { tick: 5, writer: 7 }
+expect LogicalClock.same_writer(LogicalClock.zero(4), { tick: 9, writer: 4 }) == Bool.True
+expect LogicalClock.same_writer(LogicalClock.zero(4), { tick: 9, writer: 5 }) == Bool.False
+expect LogicalClock.remaining_ticks(LogicalClock.zero(1)) == 18446744073709551615
+expect LogicalClock.remaining_ticks({ tick: 18446744073709551615, writer: 1 }) == 0
+expect LogicalClock.receive_all({ tick: 3, writer: 7 }, []) == Ok({ tick: 4, writer: 7 })
+expect LogicalClock.receive_all({ tick: 3, writer: 7 }, [{ tick: 10, writer: 2 }, { tick: 6, writer: 9 }]) == Ok({ tick: 11, writer: 7 })
+expect LogicalClock.receive_all({ tick: 3, writer: 7 }, [{ tick: 18446744073709551615, writer: 2 }]) == Err(Exhausted)
