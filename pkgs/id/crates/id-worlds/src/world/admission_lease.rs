@@ -474,4 +474,156 @@ mod tests {
             Err(AdmissionLeaseError::UnsupportedVersion)
         );
     }
+
+    mod admission_lease_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn issue_enforces_duration_bounds_and_half_open_validity_window(
+                key_bytes in proptest::array::uniform32(any::<u8>()),
+                world_id in "[a-z0-9_-]{1,32}",
+                issued_at in 0u64..=(u64::MAX - MAX_ADMISSION_LEASE_DURATION_MS),
+                duration in 1u64..=MAX_ADMISSION_LEASE_DURATION_MS,
+                offset_frac in 0u64..=1000,
+            ) {
+                let key = SigningKey::from_bytes(&key_bytes);
+                let pinned = *key.verifying_key().as_bytes();
+                let signed = SignedAdmissionLease::issue(&world_id, &key, issued_at, duration).unwrap();
+
+                prop_assert_eq!(signed.lease.duration_ms(), duration);
+                prop_assert_eq!(signed.lease.expires_at_unix_ms, issued_at + duration);
+
+                // Every instant inside [issued_at, expires_at) must verify.
+                let inside_offset = (u128::from(duration - 1) * u128::from(offset_frac) / 1000) as u64;
+                let inside = issued_at + inside_offset;
+                prop_assert_eq!(signed.verify(pinned, &world_id, inside), Ok(()));
+                prop_assert!(signed.admits_new_spectator(pinned, &world_id, inside));
+                prop_assert_eq!(signed.remaining_ms(inside), signed.lease.expires_at_unix_ms - inside);
+
+                // At exact expiry and after, verification must fail with Expired.
+                prop_assert_eq!(
+                    signed.verify(pinned, &world_id, signed.lease.expires_at_unix_ms),
+                    Err(AdmissionLeaseError::Expired)
+                );
+                prop_assert_eq!(signed.remaining_ms(signed.lease.expires_at_unix_ms), 0);
+
+                // Strictly before issuance must fail with NotYetValid.
+                if issued_at > 0 {
+                    prop_assert_eq!(
+                        signed.verify(pinned, &world_id, issued_at - 1),
+                        Err(AdmissionLeaseError::NotYetValid)
+                    );
+                }
+
+                // JSON round-trip preserves exact verification behavior.
+                let json = serde_json::to_string(&signed).unwrap();
+                let decoded: SignedAdmissionLease = serde_json::from_str(&json).unwrap();
+                prop_assert_eq!(&decoded, &signed);
+                prop_assert_eq!(decoded.verify(pinned, &world_id, inside), Ok(()));
+            }
+
+            #[test]
+            fn issue_rejects_zero_excessive_and_overflowing_durations(
+                key_bytes in proptest::array::uniform32(any::<u8>()),
+                now_ms in any::<u64>(),
+                extra in 1u64..=1_000_000,
+            ) {
+                let key = SigningKey::from_bytes(&key_bytes);
+                prop_assert!(SignedAdmissionLease::issue("w", &key, now_ms, 0).is_none());
+                prop_assert!(
+                    SignedAdmissionLease::issue(
+                        "w",
+                        &key,
+                        now_ms,
+                        MAX_ADMISSION_LEASE_DURATION_MS.saturating_add(extra)
+                    )
+                    .is_none()
+                );
+                prop_assert!(SignedAdmissionLease::issue("w", &key, u64::MAX, 1).is_none());
+            }
+
+            #[test]
+            fn verify_fails_closed_on_tampered_fields_or_wrong_pin(
+                key_bytes in proptest::array::uniform32(any::<u8>()),
+                other_key_bytes in proptest::array::uniform32(any::<u8>()),
+                issued_at in 1u64..=(u64::MAX - MAX_ADMISSION_LEASE_DURATION_MS),
+                duration in 2u64..=MAX_ADMISSION_LEASE_DURATION_MS,
+            ) {
+                let key = SigningKey::from_bytes(&key_bytes);
+                let pinned = *key.verifying_key().as_bytes();
+                let signed = SignedAdmissionLease::issue("world-a", &key, issued_at, duration).unwrap();
+
+                // Wrong world
+                prop_assert_eq!(
+                    signed.verify(pinned, "world-b", issued_at),
+                    Err(AdmissionLeaseError::WrongWorld)
+                );
+
+                // Wrong pinned source
+                let other_pinned = *SigningKey::from_bytes(&other_key_bytes).verifying_key().as_bytes();
+                if other_pinned != pinned {
+                    prop_assert_eq!(
+                        signed.verify(other_pinned, "world-a", issued_at),
+                        Err(AdmissionLeaseError::WrongSource)
+                    );
+                }
+
+                // Extending expires_at by 1ms invalidates signature
+                let mut extended = signed.clone();
+                extended.lease.expires_at_unix_ms = extended.lease.expires_at_unix_ms.saturating_add(1);
+                if extended.lease.duration_ms() <= MAX_ADMISSION_LEASE_DURATION_MS {
+                    prop_assert_eq!(
+                        extended.verify(pinned, "world-a", issued_at),
+                        Err(AdmissionLeaseError::BadSignature)
+                    );
+                }
+
+                // Flipping a signature byte invalidates signature
+                let mut bad_sig = signed;
+                bad_sig.signature[0] ^= 0x01;
+                prop_assert_eq!(
+                    bad_sig.verify(pinned, "world-a", issued_at),
+                    Err(AdmissionLeaseError::BadSignature)
+                );
+            }
+
+            #[test]
+            fn replica_admission_gate_always_admits_existing_and_gates_new_spectators(
+                key_bytes in proptest::array::uniform32(any::<u8>()),
+                existing_id in 1u64..1000,
+                new_id in 1000u64..2000,
+                issued_at in 0u64..=(u64::MAX - MAX_ADMISSION_LEASE_DURATION_MS),
+                duration in 1u64..=MAX_ADMISSION_LEASE_DURATION_MS,
+            ) {
+                let key = SigningKey::from_bytes(&key_bytes);
+                let pinned = *key.verifying_key().as_bytes();
+                let lease = SignedAdmissionLease::issue("w", &key, issued_at, duration).unwrap();
+                let expires_at = lease.lease.expires_at_unix_ms;
+
+                let mut present = BTreeSet::new();
+                present.insert(existing_id);
+
+                let gate_with_lease = ReplicaAdmissionGate::new(Some(lease), pinned, "w", present.clone());
+                prop_assert!(gate_with_lease.is_existing(existing_id));
+                prop_assert!(!gate_with_lease.is_existing(new_id));
+                // Existing participant is admitted even after lease expiry.
+                prop_assert_eq!(gate_with_lease.admit(existing_id, expires_at), Ok(()));
+                // New spectator is admitted during window and refused at expiry.
+                prop_assert_eq!(gate_with_lease.admit(new_id, issued_at), Ok(()));
+                prop_assert_eq!(
+                    gate_with_lease.admit(new_id, expires_at),
+                    Err(AdmissionLeaseError::Expired)
+                );
+
+                let gate_no_lease = ReplicaAdmissionGate::new(None, pinned, "w", present);
+                prop_assert_eq!(gate_no_lease.admit(existing_id, issued_at), Ok(()));
+                prop_assert_eq!(
+                    gate_no_lease.admit(new_id, issued_at),
+                    Err(AdmissionLeaseError::NoLease)
+                );
+            }
+        }
+    }
 }
