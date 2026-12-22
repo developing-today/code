@@ -537,7 +537,9 @@ Pdf := {}.{
     ## Escape a string for PDF literal text `(...)`:
     ## - `\` -> `\\`, `(` -> `\(`, `)` -> `\)`
     ## - printable ASCII 0x20..0x7E kept verbatim
-    ## - tabs normalized to spaces, control bytes stripped, non-ASCII UTF-8 safely mapped to `?`
+    ## - tabs normalized to spaces and control bytes stripped
+    ## - the U+00C0–U+00FF WinAnsi subset emitted as three-digit octal
+    ## - other non-ASCII UTF-8 safely mapped to `?`
     pdf_escape : Str -> Str
     pdf_escape = |text| {
         bytes = Str.to_utf8(text)
@@ -563,6 +565,10 @@ Pdf := {}.{
                 pdf_escape_loop(bytes, idx + 1, len, List.append(acc, b))
             } else if b < 32 or b == 127 {
                 pdf_escape_loop(bytes, idx + 1, len, acc)
+            } else if b == 195 and byte_at(bytes, idx + 1) >= 128 and byte_at(bytes, idx + 1) <= 191 {
+                value = byte_at(bytes, idx + 1) + 64
+                literal = [92, 48 + value / 64, 48 + value / 8 % 8, 48 + value % 8]
+                pdf_escape_loop(bytes, idx + 2, len, List.concat(acc, literal))
             } else if b >= 192 and b <= 223 {
                 pdf_escape_loop(bytes, idx + 2, len, List.append(acc, 63.U8))
             } else if b >= 224 and b <= 239 {

@@ -195,3 +195,12 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    accent_doc = Pdf.doc("", [Pdf.paragraph("À café ÿ 🙂 (done)"), Pdf.page_break, Pdf.paragraph("mañana")])
+    accent_output = Pdf.render_str(accent_doc)
+    Str.contains(accent_output, "(\\300 caf\\351 \\377 ? \\(done\\)) Tj")
+        and Str.contains(accent_output, "(ma\\361ana) Tj")
+        and xref_consistent(accent_output)
+        and List.all(Str.to_utf8(accent_output), |byte| byte < 128)
+}
