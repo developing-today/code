@@ -81,3 +81,17 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match (
+    Grid.candidates(4, small, spots([], 1), 0),
+    Grid.candidates(4, small, spots([], 1), 2),
+    Grid.candidates(4, small, spots([0, 6], 1), 1),
+    Grid.candidates(4, small, solved, 0),
+    Grid.candidates(4, small, solved, 16),
+    Grid.candidates(4, small, spots([0, 1], 1), 5),
+) {
+    (Ok([1, 2]), Ok([3, 4]), Ok([2]), Err(Grid.CandidateFailure.Occupied),
+        Err(Grid.CandidateFailure.Outside),
+        Err(Grid.CandidateFailure.InvalidInput(Grid.Failure.Duplicate(1)))) => Bool.True
+    _ => Bool.False
+}
