@@ -101,16 +101,16 @@ machines:
       last_seen: '2026-12-07T15:24:04Z'
       status: unreachable
       checks:
-        reported_at: '2026-12-22T02:23:59Z'
+        reported_at: '2026-12-22T02:54:01Z'
         reachable:
           state: failed
           ssh: true
           opencode_server_http: null
         load_headroom:
           state: ok
-          load15: 0.56
+          load15: 0.61
           cpu_cores: 16
-          load15_per_core: 0.035
+          load15_per_core: 0.038
         disk_headroom:
           state: ok
           volume: worktree (home)
