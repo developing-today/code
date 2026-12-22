@@ -1322,7 +1322,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
       "Unexpected league parameters.");
     check(wake || game === "pacifism" || hasSoloBoard(game) || hasSuperBoard(game) || midway.has(game), "Select a league game.");
     const validBoard = wake ? true : game === "pacifism" ? /^2[1-8]$/.test(level ?? "") :
-      level === "2" || (midway.get(game)?.playhouse && ["1", "3"].includes(level));
+      level === "2" || (midway.get(game)?.keys.some(([key]) => key === "v") && ["1", "3"].includes(level));
     check(validBoard, "Select a league board.");
     check(filter == null || filter === "1" || filter === "0", "Invalid following filter.");
     const difficulty = Number(level);

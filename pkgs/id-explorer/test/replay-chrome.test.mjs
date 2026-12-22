@@ -42,7 +42,7 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     mkdirSync(join(playerDir, "apps"), { recursive: true });
     cpSync("player", playerDir, { recursive: true });
     cpSync("community", join(tryRoot, "community"), { recursive: true });
-    for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "midway.mjs", "styles.css"]) {
+    for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
       cpSync(join("../id/examples/roc-web-wasm/web", file), join(playerDir, file));
     }
     writeFileSync(join(playerDir, "apps/switchback-web.wasm"), wasmBytes);
@@ -387,7 +387,7 @@ test("Oracle: real Chrome notebook preserves DOM/draft on #replay-exit (R5-CHAL2
     mkdirSync(join(playerDir, "apps"), { recursive: true });
     cpSync("player", playerDir, { recursive: true });
     cpSync("community", join(tryRoot, "community"), { recursive: true });
-    for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "midway.mjs", "styles.css"]) {
+    for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
       cpSync(join("../id/examples/roc-web-wasm/web", file), join(playerDir, file));
     }
     // Wrap runtime.mjs only inside the temp stage dir to expose a synthetic NB1 guest
