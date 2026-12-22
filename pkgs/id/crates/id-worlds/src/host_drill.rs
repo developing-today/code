@@ -282,7 +282,7 @@ pub fn read_drill_records(root: &Path) -> Result<Vec<DrillRecord>> {
             continue;
         }
         let record: DrillRecord = serde_json::from_str(line)
-            .with_context(|| format!("parsing {} line {}", path.display(), index + 1))?;
+            .with_context(|| format!("parsing {} line {}", path.display(), index.saturating_add(1)))?;
         records.push(record);
     }
     Ok(records)
@@ -449,7 +449,7 @@ pub fn drill_freshness(
         .map(|record| record.at_secs)
         .max();
     let last_attempt = mine.max_by_key(|record| record.at_secs);
-    let fresh = last_pass_at_secs.is_some_and(|at| now_secs - at <= max_age_secs);
+    let fresh = last_pass_at_secs.is_some_and(|at| now_secs.saturating_sub(at) <= max_age_secs);
     let tombstone = tombstone_for(records, world);
     DrillFreshness {
         world: world.to_owned(),
