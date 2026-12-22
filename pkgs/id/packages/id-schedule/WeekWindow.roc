@@ -128,7 +128,32 @@ WeekWindow := {}.{
             } else { Ok(final.gaps) }
         }
     }
+
+    Span := { start : U64, length : U64 }.{}
+
+    ## Return the longest repeating open span, joining across Sunday
+    ## midnight. Equal lengths choose the earliest start in the week.
+    longest_span : List(Window) -> Try(Span, ManyFailure)
+    longest_span = |windows| match open_ranges(windows) {
+        Err(reason) => Err(reason)
+        Ok(ranges) => {
+            best = List.fold(ranges, { start: 0.U64, length: 0.U64 }, |current, range|
+                longer_span(current, { start: range.start, length: range.stop - range.start }))
+            count = List.len(ranges)
+            if count < 2 { Ok(best) }
+            else match (List.first(ranges), List.get(ranges, count - 1)) {
+                (Ok(first), Ok(last)) => if first.start == 0 and last.stop == 10_080 {
+                    Ok(longer_span(best, { start: last.start, length: 10_080 - last.start + first.stop }))
+                } else { Ok(best) }
+                _ => Ok(best)
+            }
+        }
+    }
 }
+
+longer_span : WeekWindow.Span, WeekWindow.Span -> WeekWindow.Span
+longer_span = |left, right|
+    if right.length > left.length or (right.length == left.length and right.start < left.start) { right } else { left }
 
 covered_between : List(WeekWindow.Window), U64, U64 -> U64
 covered_between = |windows, start, stop| {

@@ -75,3 +75,9 @@ This is a resume preview; it neither starts a timer nor reads a clock.
 weekly availability, with the same Monday-origin coordinates and
 validation as `open_ranges`. A fully covered week has no gaps. The
 preview does not read a clock or schedule anything.
+
+`WeekWindow.longest_span(windows)` returns the longest continuous open
+span, joining coverage across Sunday midnight where appropriate.
+`start` is a minute since Monday midnight and `length` is in civil
+minutes; an equal-length tie keeps the earliest start, and a fully
+covered week is reported from minute zero. This schedules nothing.
