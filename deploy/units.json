@@ -1508,6 +1508,7 @@
       "paths": [
         "infra/github-backup/**",
         "infra/fleet-queue-backup/**",
+        "infra/fleet-converge/**",
         "infra/laptop-db-backup/**",
         "infra/turso-mesh-backup/**",
         "infra/worktree-janitor/**",
