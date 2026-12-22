@@ -95,3 +95,19 @@ expect List.all([1.U64, 4, 128], |segments|
         }
     )
 )
+
+expect {
+    transition_limits = { critical_bps: 2000, warning_bps: 5000 }
+    match (Meter.project(30, 100, transition_limits, 5), Meter.project(110, 100, transition_limits, 5),
+        Meter.project(110, 200, transition_limits, 4)) {
+        (Ok(low_meter), Ok(over_meter), Ok(scaled_meter)) => {
+            filling = Meter.transition(low_meter, over_meter)
+            rescaled = Meter.transition(over_meter, scaled_meter)
+            unchanged = Meter.transition(low_meter, low_meter)
+            filling.change_bps == 7000 and filling.band_changed and filling.overflow_changed and !filling.scale_changed
+            and rescaled.change_bps == -4500 and rescaled.band_changed and rescaled.overflow_changed and rescaled.scale_changed
+            and unchanged.change_bps == 0 and !unchanged.band_changed and !unchanged.overflow_changed and !unchanged.scale_changed
+        }
+        _ => Bool.False
+    }
+}

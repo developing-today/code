@@ -123,3 +123,8 @@ the underlying encounter is changed.
 `Dialogue.focused_row(panel)` returns the one-based displayed index for
 the focused enabled choice. Disabled entries keep their display position.
 This reports focus only; use `choose_row` with fresh choices to activate.
+
+`Meter.transition(before, after)` reports the signed change in displayed
+fill basis points and separate changes in semantic band, overflow, and
+display scale. A capacity or segment change is flagged so a renderer may
+reset rather than animate against the old scale.
