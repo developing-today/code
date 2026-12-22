@@ -233,3 +233,33 @@ expect match GridPath.flow_to({ columns: 3, rows: 0 }, line_goal, 3, [9, 2, 7]) 
     Err(GridPath.WeightedFailure.InvalidBounds) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    route_test_bounds = { columns: 2, rows: 2 }
+    a = { x: 0, y: 0 }
+    b = { x: 1, y: 0 }
+    c = { x: 1, y: 1 }
+    fees = [9.U64, 2, 0, 7]
+    match (
+        GridPath.route_cost(route_test_bounds, [a], fees),
+        GridPath.route_cost(route_test_bounds, [a, b, a, b, c], fees),
+        GridPath.route_cost(route_test_bounds, [a, c], fees),
+        GridPath.route_cost(route_test_bounds, [a, { x: 0, y: 1 }], fees),
+        GridPath.route_cost(route_test_bounds, [a, { x: 2, y: 0 }], fees),
+    ) {
+        (Ok(0), Ok(20), Err(GridPath.RouteCostFailure.NonCardinal), Err(GridPath.RouteCostFailure.Blocked),
+            Err(GridPath.RouteCostFailure.Outside)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (
+    GridPath.route_cost({ columns: 1, rows: 1 }, [], [1]),
+    GridPath.route_cost({ columns: 1, rows: 1 }, List.repeat({ x: 0, y: 0 }, 257), [1]),
+    GridPath.route_cost({ columns: 1, rows: 1 }, [{ x: 0, y: 0 }], [65536]),
+    GridPath.route_cost({ columns: 0, rows: 1 }, [{ x: 0, y: 0 }], []),
+) {
+    (Err(GridPath.RouteCostFailure.InvalidRouteLength), Err(GridPath.RouteCostFailure.InvalidRouteLength),
+        Err(GridPath.RouteCostFailure.InvalidCosts), Err(GridPath.RouteCostFailure.InvalidBounds)) => Bool.True
+    _ => Bool.False
+}
