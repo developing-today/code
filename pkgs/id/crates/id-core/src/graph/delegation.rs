@@ -752,6 +752,11 @@ impl GrantV2 {
         {
             return Err(DelegationError::Malformed("empty area time range"));
         }
+        if self.grant.grantor_key == self.grant.grantee_key
+            || parent.grant.grantor_key == parent.grant.grantee_key
+        {
+            return Err(DelegationError::DelegationCycle);
+        }
         if self.grant.predecessor != Some(parent_id)
             || parent.grant.grantee_key != self.grant.grantor_key
         {
@@ -808,6 +813,26 @@ fn check_record(
     }
     if envelope.body.context != DELEGATION_PROFILE {
         return Err(DelegationError::WrongDomain(envelope.body.context.clone()));
+    }
+    if envelope.body.subject.is_some() {
+        return Err(DelegationError::Malformed(
+            "delegation envelope must omit subject",
+        ));
+    }
+    if envelope.body.graph.is_some() {
+        return Err(DelegationError::Malformed(
+            "delegation envelope must omit graph",
+        ));
+    }
+    if envelope.body.predecessor.is_some() {
+        return Err(DelegationError::Malformed(
+            "delegation envelope must omit predecessor",
+        ));
+    }
+    if envelope.body.payload_id.content_id().profile() != ID_PROFILE {
+        return Err(DelegationError::Malformed(
+            "delegation payload must use raw-blake3-256",
+        ));
     }
     envelope.verify(dispatch)?;
     Ok(())
