@@ -80,4 +80,19 @@ Stock := {}.{
             }
         }
     }
+
+    ReservedConsumeFailure := [TooManyParts, NoRequirement, ReserveExceedsStock, InsufficientStock].{}
+
+    ## Spend exactly the requested batch count while preserving every reserve.
+    consume_reserving : List(ReservedIngredient), U64 -> Try(List(U64), ReservedConsumeFailure)
+    consume_reserving = |ingredients, batches| match fit_reserving(ingredients) {
+        Err(ReserveFailure.TooManyParts) => Err(ReservedConsumeFailure.TooManyParts)
+        Err(ReserveFailure.NoRequirement) => Err(ReservedConsumeFailure.NoRequirement)
+        Err(ReserveFailure.ReserveExceedsStock) => Err(ReservedConsumeFailure.ReserveExceedsStock)
+        Ok(plan) => if batches > plan.batches { Err(ReservedConsumeFailure.InsufficientStock) }
+            else {
+                # The fit guarantees each product is no more than spendable stock.
+                Ok(List.map(ingredients, |part| part.available - part.per_batch * batches))
+            }
+    }
 }
