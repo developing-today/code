@@ -65,3 +65,33 @@ expect {
         _ => Bool.False
     })
 }
+
+repriced_searches_agree : List(U64), GridPath.Cell, GridPath.Cell -> Bool
+repriced_searches_agree = |repricing_fees, origin_cell, goal_cell| {
+    repricing_grid = { columns: 2, rows: 2 }
+    match (
+        GridPath.cheapest(repricing_grid, origin_cell, goal_cell, 4, repricing_fees),
+        GridPath.cheapest_astar(repricing_grid, origin_cell, goal_cell, 4, repricing_fees),
+    ) {
+        (Ok(dijkstra), Ok(astar)) => match (
+            GridPath.route_cost(repricing_grid, dijkstra.cells, repricing_fees),
+            GridPath.route_cost(repricing_grid, astar.cells, repricing_fees),
+        ) {
+            (Ok(dijkstra_total), Ok(astar_total)) => dijkstra_total == astar_total
+                and dijkstra_total == dijkstra.cost and astar_total == astar.cost
+            _ => Bool.False
+        }
+        (Err(GridPath.WeightedFailure.BlockedEndpoint), Err(GridPath.WeightedFailure.BlockedEndpoint)) => Bool.True
+        (Err(GridPath.WeightedFailure.Unreachable), Err(GridPath.WeightedFailure.Unreachable)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    repricing_fee_values = [0.U64, 1, 7, 65_535]
+    repricing_cells = [p(0, 0), p(1, 0), p(0, 1), p(1, 1)]
+    List.all(repricing_fee_values, |northwest| List.all(repricing_fee_values, |northeast|
+        List.all(repricing_fee_values, |southwest| List.all(repricing_fee_values, |southeast|
+            List.all(repricing_cells, |origin_cell| List.all(repricing_cells, |goal_cell|
+                repriced_searches_agree([northwest, northeast, southwest, southeast], origin_cell, goal_cell)))))))
+}
