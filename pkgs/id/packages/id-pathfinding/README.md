@@ -72,3 +72,24 @@ out-of-grid, blocked, and non-cardinal routes are refused.
 affordable prefix of a supplied walk, including the free starting cell.
 It validates the whole walk before returning a preview, including steps
 beyond the budget. It never searches for a different or cheaper route.
+
+### Preview a walk with a movement allowance
+
+On a one-row grid with entry costs `[9, 2, 7, 1]`, the walk from the
+first cell through the fourth costs 10: it charges 2, 7, and 1, but not
+the starting cell's 9.
+
+- With a movement allowance of 8, `route_prefix` returns the first two
+  cells and cost 2. It stops before the third cell because entering
+  it would bring the total to 9. It cannot skip the third cell to
+  reach the cheap fourth cell.
+- With allowance 9, the prefix includes the third cell. This is still
+  a preview of the supplied route, not a new search.
+- Use `reachable` to highlight every cell the unit could reach on a
+  different walk, or `cheapest` to find a new route to one destination.
+  Their separate settlement budget limits search work, not movement
+  cost. A settlement refusal does not mean that the unit ran out of
+  movement.
+
+Keep the grid snapshot consistent between display and any later move.
+If the map changes, validate the route again against current costs.
