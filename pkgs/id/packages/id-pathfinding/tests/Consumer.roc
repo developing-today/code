@@ -318,8 +318,12 @@ expect {
         GridPath.route_prefix(bounds_at_cap, at_cap, costs_at_cap, 16_711_424),
     ) {
         (Ok(total), Ok(full), Ok(short)) =>
-            total == 16_711_425 and full.cost == total and full.cells == at_cap
-                and short.cost == 16_645_890 and short.cells == List.take_first(at_cap, 255)
+            total == 16_711_425 and full.cost == total
+                and List.map(full.cells, |cell| cell.x) == List.map(at_cap, |cell| cell.x)
+                and List.all(full.cells, |cell| cell.y == 0)
+                and short.cost == 16_645_890
+                and List.map(short.cells, |cell| cell.x) == List.map(List.take_first(at_cap, 255), |cell| cell.x)
+                and List.all(short.cells, |cell| cell.y == 0)
         _ => Bool.False
     }
 }
