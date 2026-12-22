@@ -1398,7 +1398,10 @@ pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_CONSTITUTION;
 /// carried-program-state entry requires version 22. An
 /// `http.fetch` capture entry requires version 23. A chat-refusal
 /// audit entry requires version 24. A safety-report or block audit
-/// entry requires version 25.
+/// entry requires version 25. An install-policy entry requires version 26,
+/// membership admission/expulsion entries require version 27, governance
+/// grant entries require version 28, admission-lock and tag entries require
+/// version 29, and charter adoption entries require version 30.
 ///
 /// Any entry that records a program-bundle install additionally requires
 /// [`JOURNAL_VERSION_PROGRAM_BUNDLE`].
@@ -1882,10 +1885,10 @@ impl JournalSnapshotSource {
     /// [`WorldJournal::replication_snapshot_source`] default); durable file
     /// journals override it with a pinned deferred source instead.
     pub(crate) fn from_bytes(snapshot: JournalSnapshot) -> Self {
-        let bytes = Arc::new(snapshot.bytes);
+        let bytes: Arc<[u8]> = Arc::from(snapshot.bytes);
         let byte_len = bytes.len() as u64;
         Self::from_opener(snapshot.header_version, byte_len, move || {
-            Ok(Box::new(Cursor::new((*bytes).clone())) as Box<dyn Read + Send>)
+            Ok(Box::new(Cursor::new(Arc::clone(&bytes))) as Box<dyn Read + Send>)
         })
     }
 
