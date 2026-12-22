@@ -188,10 +188,11 @@ test('ORA-TUBE-ADDR • S12.26 signed integer grammar, -0 normalization and 2-di
     }
   }
   const src=readFileSync(new URL('./tube.mjs',import.meta.url),'utf8')
+  const fixturesCss=readFileSync(new URL('./fixtures.css',import.meta.url),'utf8')
   assert.match(src,/aria-label="X" type="text" inputmode="text" autocomplete="off" spellcheck="false" required/)
   assert.match(src,/aria-label="Y" type="text" inputmode="text" autocomplete="off" spellcheck="false" required/)
   assert.doesNotMatch(src,/maxlength="12"/)
-  assert.match(src,/width:calc\(2ch \+ 10px\)/)
+  assert.match(fixturesCss,/width:calc\(2ch \+ 10px\)/)
 })
 
 test('ORA-TUBE-SMOOSH • S12.11 large avatars smoosh to tube width while small, medium and unknown stay uncompressed',()=>{

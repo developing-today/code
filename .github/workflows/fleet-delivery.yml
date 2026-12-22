@@ -345,6 +345,8 @@ jobs:
           BATCH_SHA: ${{ needs.gate.outputs.batch_sha }}
           UNITS_FILTER: ${{ needs.gate.outputs.units }}
           FLEET_VERSION: ${{ needs.bootstrap-fleet.outputs.fleet_version }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           chmod +x "fleet-in/fleet-bootstrap/fleet-x86_64-linux-musl"
@@ -354,8 +356,21 @@ jobs:
           # Fetch deploy records via M2 (`fleet release records --format json` emits deploy-records/v1).
           # Missing ledger or older bootstrap binary falls back to an empty deploy-records/v1 document.
           RECORDS_ARGS=(--records "deploy-records.json")
-          if ! "$FLEET_BIN" release records --format json --repo-dir "." >deploy-records.json 2>/dev/null; then
-            echo '{"schema":"deploy-records/v1","units":{}}' >deploy-records.json
+          if ! "$FLEET_BIN" release records --format json --repo-dir "." >ledger-records.json 2>/dev/null; then
+            echo '{"schema":"deploy-records/v1","units":{}}' >ledger-records.json
+          fi
+
+          # Seed missing baselines from workers.json and GitHub Releases (#28197).
+          # Existing ledger entries always win untouched; fall back safely on seeder failure.
+          gh api "repos/${REPO}/releases?per_page=100" >releases.json 2>/dev/null || echo '[]' >releases.json
+          if ! python3 -I scripts/seed_delivery_baselines.py \
+            --registry deploy/units.json \
+            --workers-json pm-stack/platform/workers.json \
+            --ledger-records ledger-records.json \
+            --releases-json releases.json \
+            --out deploy-records.json; then
+            echo "::warning::seed_delivery_baselines.py failed; falling back to unseeded ledger records"
+            cp ledger-records.json deploy-records.json
           fi
 
           PLAN_ARGS=(

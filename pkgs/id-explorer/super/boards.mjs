@@ -5,8 +5,10 @@ import {verifyRun} from './sdk.mjs'
 const enabledKey='records.enabled.v1', dataKey='records.personal.v1'
 const POOL_IDS=new Set(['pool','super-backroom-pool','backroom-pool','super-pool','pool-table','backroom-pool-table','super-pool-table','super-backroom-pool-table'])
 const POOL_IDS_FLAT=new Set([...POOL_IDS].map(id=>id.replace(/-/g,'')))
-const POOL_FAST_STRIP_RE=/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g
-const POOL_STRIP_RE=/[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u2800\u3164\uffa0]+/gu
+const POOL_FAST_STRIP_RE=/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u200b-\u200f\u202a-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0]+/g
+const POOL_STRIP_RE=/[\p{M}\p{Cc}\p{Cf}\u00ad\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]+/gu
+const POOL_SEP_RE=/[\s_./\\:\-+\p{Pd}\u2043\u2212\u3002\uff61]+/gu
+const MAX_PERCENT_DECODE_ROUNDS=16
 const stripPoolChars=v=>v.replace(POOL_FAST_STRIP_RE,'').replace(POOL_STRIP_RE,'')
 const PROTO_KEYS=new Set(['__proto__','constructor','prototype'])
 const RESERVED_GAME_KEYS=new Set(['__proto__','constructor','prototype','tostring','valueof','hasownproperty'])
@@ -14,20 +16,25 @@ const INVALID_NAME_RE=/[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u03
 const TRUST_VALUES=new Set(['audited','verified','self_reported','offline'])
 const PORTRAIT_LIMITS=[36,16,12,12,8,8,10,16]
 function normPoolToken(v) {
-  if (typeof v!=='string') return ''
+  if (typeof v!=='string') return {norm:'',residualPercent:false}
   let s=stripPoolChars(v)
-  for (let i=0;i<8 && s.includes('%');i++) {
+  for (let i=0;i<MAX_PERCENT_DECODE_ROUNDS && s.includes('%');i++) {
     try {
       const d=decodeURIComponent(s)
       if (d===s) break
       s=stripPoolChars(d)
     } catch { break }
   }
-  s=s.replace(/[\s_./\\-]+/g,'-').replace(/^-+|-+$/g,'')
-  return stripPoolChars(stripPoolChars(s.normalize('NFD')).normalize('NFKC')).trim().toLowerCase().replace(/[\s_./\\-]+/g,'-').replace(/^-+|-+$/g,'')
+  const residualPercent=s.includes('%')
+  s=s.replace(POOL_SEP_RE,'-').replace(/^-+|-+$/g,'')
+  const norm=stripPoolChars(stripPoolChars(s.normalize('NFD')).normalize('NFKC')).trim().toLowerCase().replace(POOL_SEP_RE,'-').replace(/^-+|-+$/g,'')
+  return {norm,residualPercent}
 }
 export const isPoolGame=v=>{
-  const norm=normPoolToken(v)
+  if (typeof v!=='string') return false
+  if (typeof v.isWellFormed==='function' && !v.isWellFormed()) return true
+  const {norm,residualPercent}=normPoolToken(v)
+  if (residualPercent) return true
   return POOL_IDS.has(norm)||POOL_IDS_FLAT.has(norm.replace(/-/g,''))
 }
 const validPortraitCode=v=>typeof v==='string' && /^p2:[0-9a-z]{8}$/.test(v) &&

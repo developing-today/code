@@ -1086,8 +1086,16 @@ function mount(room,embed) {
                 }
               }
               if (dropped.size) {
+                const droppedKeys = new Set([...dropped].map(x =>
+                  x?.payload?.nonce ? `n:${x.room}:${x.viewer}:${x.payload.nonce}` : `j:${JSON.stringify(x)}`
+                ));
+                const latest = JSON.parse(localStorage.getItem("id.launchpad.outbox.v1") || "[]");
+                const base = Array.isArray(latest) ? latest : allQueued;
                 localStorage.setItem("id.launchpad.outbox.v1", JSON.stringify(
-                  allQueued.filter(x => !dropped.has(x)).slice(-20),
+                  base.filter(x => {
+                    const key = x?.payload?.nonce ? `n:${x.room}:${x.viewer}:${x.payload.nonce}` : `j:${JSON.stringify(x)}`;
+                    return !droppedKeys.has(key);
+                  }).slice(-20),
                 ));
               }
             }

@@ -14,12 +14,12 @@ try {
   for(const f of ['new-cabinet.mjs','boards.mjs','sdk.mjs'])await copyFile(new URL(f,import.meta.url),join(dir,f))
   execFileSync(process.execPath,[join(dir,'new-cabinet.mjs'),'moonmail'],{cwd:dir})
   const files=new Map()
-  for(const file of ['sdk.mjs','boards.mjs','moonmail/index.html','moonmail/game.mjs','moonmail/play.mjs'])
+  for(const file of ['sdk.mjs','boards.mjs','moonmail/index.html','moonmail/style.css','moonmail/game.mjs','moonmail/play.mjs'])
     files.set('/'+file,await readFile(join(dir,file)))
   server=createServer((req,res)=>{
     const file=req.url==='/moonmail/'?'/moonmail/index.html':req.url
     if(!files.has(file))return res.writeHead(404).end()
-    res.writeHead(200,{'content-type':file.endsWith('.html')?'text/html':'text/javascript'})
+    res.writeHead(200,{'content-type':file.endsWith('.html')?'text/html':file.endsWith('.css')?'text/css':'text/javascript'})
     res.end(files.get(file))
   })
   server.listen(0,'127.0.0.1')
