@@ -88,25 +88,26 @@ The REPL tag commands accept no value-encoding flags. `--value-hex` and `--value
 
 ## Search commands and their hand-parsed flags
 
-`find` and `search` share one hand parser. `show` and `peek` have their own, smaller flag sets.
+`find`, `search`, and `show`/`view` all share one hand parser (`parse_find_args` in `runner.rs`). `peek` uses its own parser (`parse_peek_args`). In `show`/`view`, `--count`, `--dir`, `--format`, and `--file` are accepted by `parse_find_args` (and invalid `--format` values still error) but are ignored when rendering match content.
 
-| Flag                           | `find` / `search`             | `show` / `view` | `peek`           |
-| ------------------------------ | ----------------------------- | --------------- | ---------------- |
-| `--name`                       | yes                           | yes             | —                |
-| `--all`                        | yes                           | yes             | yes              |
-| `--first [N]`                  | yes                           | yes             | yes              |
-| `--last [N]`                   | yes                           | yes             | yes              |
-| `--count`                      | yes                           | —               | —                |
-| `--exclude <PAT>`              | yes                           | yes             | yes              |
-| `--dir <DIR>`                  | yes (`find` output directory) | —               | —                |
-| `--format <tag\|group\|union>` | yes                           | —               | —                |
-| `--file`                       | yes                           | —               | —                |
-| `>FILE` redirect token         | yes                           | —               | yes              |
-| `-o <FILE>`                    | —                             | yes             | yes              |
-| `--lines <N>` / `-n <N>`       | —                             | —               | yes; default `5` |
-| `--head-only` / `--tail-only`  | —                             | —               | yes              |
-| `--chars` / `--words`          | —                             | —               | yes              |
-| `--quiet` / `-q`               | —                             | —               | yes              |
+| Flag                                                    | `find` / `search`             | `show` / `view`         | `peek`                                  |
+| ------------------------------------------------------- | ----------------------------- | ----------------------- | --------------------------------------- |
+| `--name`                                                | yes                           | yes                     | yes                                     |
+| `--all` (`--out`, `--export`, `--save`, `--full`)       | yes (all 5 spellings)         | yes (all 5 spellings)   | `--all` only                            |
+| `--first [N]`                                           | yes (default `1`)             | yes (default `1`)       | yes (default `1`)                       |
+| `--last [N]`                                            | yes (default `1`)             | yes (default `1`)       | yes (default `1`)                       |
+| `--count`                                               | yes                           | parsed, ignored         | —                                       |
+| `--exclude <PAT>`                                       | yes                           | yes                     | yes                                     |
+| `--dir <DIR>`                                           | yes (`find` output directory) | parsed, ignored         | —                                       |
+| `--format <tag\|group\|union>`                          | yes                           | validated, ignored      | —                                       |
+| `--tag` / `--group` / `--union`                         | yes (shorthand for `--format`) | parsed, ignored        | —                                       |
+| `--file`                                                | yes                           | parsed, ignored         | —                                       |
+| `>FILE` redirect token                                  | yes                           | yes                     | yes                                     |
+| `-o <FILE>` / `--output <FILE>`                         | yes                           | yes                     | yes                                     |
+| `--lines <N>` / `-n <N>`                                | —                             | —                       | yes; default `5`, must be `>= 1`        |
+| `--head-only` / `--head`, `--tail-only` / `--tail`      | —                             | —                       | yes (mutually exclusive)                |
+| `--chars` / `--words`                                   | —                             | —                       | yes (mutually exclusive)                |
+| `--quiet` / `-q`                                        | —                             | —                       | yes                                     |
 
 Queries are case-insensitive. Match quality is exact, then prefix, then contains, over name and hash. There is no glob matching.
 
