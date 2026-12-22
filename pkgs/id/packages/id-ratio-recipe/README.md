@@ -44,3 +44,9 @@ zero batches returns all original amounts unchanged.
 `reserved` amount for each ingredient. It returns all remaining stock,
 including reserves, in the original order. A reserve larger than available
 stock is invalid, including for an optional ingredient.
+
+`Stock.consume_reserving(ingredients, batches)` spends exactly that many
+whole batches while protecting every reserve. Remaining numbers include
+reserved stock and preserve input order. It refuses the entire request
+if that many batches would draw on a reserve. A zero request still
+validates the ingredients and reserves.

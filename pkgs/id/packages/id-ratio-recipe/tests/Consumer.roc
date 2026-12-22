@@ -201,3 +201,23 @@ expect {
         List.all(requirements, |per_a| List.all(requirements, |per_b|
             reserve_plan_is_maximal(a, b, reserve_a, reserve_b, per_a, per_b)))))))
 }
+
+expect {
+    stock = [{ per_batch: 3, available: 11, reserved: 2 }, { per_batch: 2, available: 8, reserved: 2 },
+        { per_batch: 0, available: 5, reserved: 5 }]
+    match (Stock.consume_reserving(stock, 0), Stock.consume_reserving(stock, 2),
+        Stock.consume_reserving(stock, 3), Stock.consume_reserving(stock, 4)) {
+        (Ok([11, 8, 5]), Ok([5, 4, 5]), Ok([2, 2, 5]), Err(Stock.ReservedConsumeFailure.InsufficientStock)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (
+    Stock.consume_reserving([{ per_batch: 1, available: 1, reserved: 2 }], 0),
+    Stock.consume_reserving([{ per_batch: 0, available: 2, reserved: 2 }], 0),
+    Stock.consume_reserving([{ per_batch: 18446744073709551615, available: 18446744073709551615, reserved: 1 }], 2),
+) {
+    (Err(Stock.ReservedConsumeFailure.ReserveExceedsStock), Err(Stock.ReservedConsumeFailure.NoRequirement),
+        Err(Stock.ReservedConsumeFailure.InsufficientStock)) => Bool.True
+    _ => Bool.False
+}
