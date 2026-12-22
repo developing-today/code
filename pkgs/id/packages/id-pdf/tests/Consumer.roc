@@ -329,3 +329,29 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    slice_source = Pdf.doc("", [
+        Pdf.paragraph("One"), Pdf.page_break,
+        Pdf.paragraph("Two"), Pdf.page_break,
+        Pdf.paragraph("Three"),
+    ])
+    slice_budget = { nodes: 5, source_bytes: 11 }
+    match (
+        Pdf.render_page_window(slice_source, slice_budget, 1, 3),
+        Pdf.render_page_window(slice_source, slice_budget, 0, 3),
+        Pdf.render_page_window(slice_source, slice_budget, 2, 2),
+        Pdf.render_page_window(slice_source, slice_budget, 1, 4),
+        Pdf.render_page_window(slice_source, { ..slice_budget, source_bytes: 10 }, 0, 3),
+    ) {
+        (Ok(excerpt), Ok(full_output), Err(Pdf.PageWindowFailure.InvalidWindow),
+            Err(Pdf.PageWindowFailure.Outside(3)),
+            Err(Pdf.PageWindowFailure.SourceBudgetExceeded(TextBudgetExceeded))) =>
+                !Str.contains(excerpt, "(One) Tj")
+                and Str.contains(object_body_for_test(excerpt, 7), "(Two) Tj")
+                and Str.contains(object_body_for_test(excerpt, 9), "(Three) Tj")
+                and Str.contains(object_body_for_test(excerpt, 2), "/Kids [6 0 R 8 0 R] /Count 2")
+                and xref_consistent(excerpt) and full_output == Pdf.render_str(slice_source)
+        _ => Bool.False
+    }
+}
