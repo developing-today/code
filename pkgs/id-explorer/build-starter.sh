@@ -36,7 +36,7 @@ cp super/room-text.mjs "$dest/super/"
 node_modules/.bin/esbuild super/marks.mjs --bundle --minify --format=esm --outfile="$dest/super/marks.mjs"
 cp super/{index.html,hotel.css,sw.mjs,main.mjs,camera.mjs,controls.mjs,touch.mjs,walk.mjs,cabinet.mjs,cabinet-registry.mjs,cards.mjs,art.mjs,boards.mjs,wardrobe.mjs,atmosphere.mjs,backroom.mjs,curation.mjs,events.mjs,floor.mjs,history.mjs,labels.mjs,music-jukebox.mjs,play.mjs,postcards.mjs,rally.mjs,lanterns.mjs,scores.mjs,sdk.mjs,segments.mjs,safety.mjs,sync.mjs,theme-dag.mjs,tube.mjs} "$dest/super/"
 mkdir -p "$dest/store"
-cp store/{index.html,store.mjs,collections.mjs,showcase.mjs,account.mjs,device-id.mjs,google.mjs,google-android.png,store.css,publish.mjs,publish.css,sw.js,manifest.webmanifest,icon.svg,wasm-preview.mjs} "$dest/store/"
+cp store/{index.html,store.mjs,collections.mjs,showcase.mjs,account.mjs,pairing-recovery.mjs,device-id.mjs,google.mjs,google-android.png,store.css,publish.mjs,publish.css,sw.js,manifest.webmanifest,icon.svg,wasm-preview.mjs} "$dest/store/"
 if [[ -d store/cabinet-icons ]]; then
   cp -r store/cabinet-icons "$dest/store/cabinet-icons"
 fi
@@ -63,6 +63,7 @@ node realms/pack-hollow.mjs "$dest"
 cp realms/{vale-game.mjs,vale-walk.mjs,vale-land.mjs,vale-art.mjs,vale-rules.mjs,vale-peers.mjs,vale.css,vale-look.mjs,vale-look.css,vale-bonds.mjs,vale-plots.mjs,vale-social.mjs,vale-circuit.mjs} "$dest/realms/"
 cp realms/{expedition.html,trail.css,trail.mjs,cavern.mjs} ../id/apps/loomdeep/trail/trail.wasm "$dest/realms/"
 cp realms/{index.html,style.css,app.mjs,map-art.mjs,party.mjs,party-engine.mjs,party.css,journeys.mjs,journeys.css} ../id/apps/loomdeep/realm/realm.wasm "$dest/realms/"
+cp store/pairing-recovery.mjs "$dest/realms/"
 sed 's|fetch("./auth"|fetch("/try/store/auth"|; s/Sign in to publish/Sign in to play/' store/account.mjs >"$dest/realms/account.mjs"
 wall=../id/examples/tutorials/notes-wall/web
 bash "$wall/build.sh"
