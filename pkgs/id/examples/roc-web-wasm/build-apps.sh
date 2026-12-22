@@ -31,7 +31,9 @@ fi
 
 # A blocked compiler must not consume the entire catalog job. GNU timeout
 # terminates the build process group, including the compiler and optimizer.
-deadline=${ID_WEB_BUILD_SECONDS:-90}
+# The full Abyss Ledger release build has taken 33 minutes on hosted
+# runners (#28909). Allow slower runners and bound long attempts separately.
+deadline=${ID_WEB_BUILD_SECONDS:-3600}
 [[ $deadline =~ ^[1-9][0-9]*$ ]] || { echo "Invalid ID_WEB_BUILD_SECONDS" >&2; exit 2; }
 timer=$(command -v timeout || command -v gtimeout || true)
 if [[ -z $timer && -n ${CI:-} ]]; then
@@ -42,6 +44,7 @@ fi
 build_one() (
   cd "../../apps/$1/web" || exit 1
   if [[ -z $timer ]]; then exec bash ./build.sh; fi
+  local started=$SECONDS
   for attempt in 1 2; do
     # Never stage output left by a killed attempt, even on a no-op retry.
     rm -f -- "$1-web.wasm" || exit 1
@@ -51,6 +54,8 @@ build_one() (
       124|137) echo "Build deadline or kill for $1 (attempt $attempt, limit ${deadline}s, exit $status)" >&2 ;;
       *) exit "$status" ;;
     esac
+    # Repeating a long compile would starve the rest of the catalog.
+    if (( SECONDS - started >= 300 )); then exit "$status"; fi
   done
   exit "$status"
 )

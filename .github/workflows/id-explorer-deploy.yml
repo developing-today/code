@@ -157,7 +157,8 @@ jobs:
     needs: candidate
     name: "apps: build and check browser assets"
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # #28909 measured 33 minutes for a single app before the remaining catalog.
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -183,6 +184,7 @@ jobs:
           python3 catalog.py --write
           for script in store/*.mjs player/*.mjs platforms/*.mjs; do node --check "$script"; done
           node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
+          bash ../id/examples/roc-web-wasm/test-build-deadline.sh
           nix-shell starter-tools.nix --run 'bash build-starter.sh'
           npm install --no-save --no-audit --no-fund playwright-core@1.63.0
           nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node --experimental-transform-types test/checklist-localization-browser.mjs'
