@@ -4,7 +4,7 @@
 //!
 //! A bundle holds the payload (the program), a manifest stating the D1
 //! identity (author key, name, version, content hash), the F12.7 ABI
-//! descriptor, fork lineage, and two Ed25519 signatures by the author:
+//! descriptor, fork lineage, and Ed25519 signatures by the author (two required, one optional):
 //!
 //! - the **bundle signature** over the exact manifest bytes and the payload,
 //!   so neither can change without breaking provenance (D2, D3: lineage is
@@ -61,8 +61,8 @@ const RELEASE_PROOF_SIGNING_DOMAIN: &[u8] = b"developing-today/id-program-releas
 /// Largest manifest segment accepted, in bytes.
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
-/// Largest seal segment accepted, in bytes. Two hex signatures and their
-/// field names fit in far less.
+/// Largest seal segment accepted, in bytes. Two required hex signatures,
+/// an optional release proof signature, and their field names fit in far less.
 const MAX_SEAL_BYTES: usize = 1024;
 
 /// Most ancestors a lineage may name. A fork of a fork carries the whole
@@ -108,7 +108,10 @@ pub const PLAZA_COMPILER_DIALECT_VERSION: u32 = 1;
 /// `examples/roc-world/ABI.md`.
 pub const PLAZA_STATE_CODEC: &str = "utf8-text-v1";
 
-/// Viewer identity carried by the negotiated Plaza projection entrypoints.
+/// Pre-v2 tagged JSON viewer identity reserved for future viewer-scoped
+/// Plaza projection entrypoints (`examples/roc-world/ABI.md`). Plaza ABI v1
+/// has no viewer-scoped projection exports; defining this wire value does
+/// not enable or negotiate ABI v2.
 ///
 /// This is a projection selector, not an authentication witness: callers must
 /// derive it from the authenticated world session before calling a guest.
