@@ -48,10 +48,16 @@ pub enum Admission {
 
 /// Decides whether `op` may be processed on `state`. Does not change the state.
 pub fn admit(state: &GroupState, op: &AuthOperation) -> Admission {
+    // An operation can never causally precede itself; reject self-cycles fail-closed
+    // instead of parking them permanently in `Admission::Wait`.
+    if op.dependencies.contains(&op.id) {
+        return Admission::Reject(Rejection::GroupAbsent);
+    }
+    let mut seen_missing = HashSet::new();
     let missing: Vec<Hash> = op
         .dependencies
         .iter()
-        .filter(|dep| !state.inner.operations.contains_key(dep))
+        .filter(|dep| !state.inner.operations.contains_key(dep) && seen_missing.insert(**dep))
         .copied()
         .collect();
     if !missing.is_empty() {
@@ -283,6 +289,51 @@ mod tests {
         assert_eq!(
             admit(&state, &sequential),
             Admission::Reject(Rejection::GroupExists)
+        );
+    }
+
+    #[test]
+    fn test_a_self_referential_non_create_is_rejected_instead_of_waiting() {
+        let state = state_with_group(10);
+        let self_dep = op(
+            21,
+            group(10),
+            &[10, 21],
+            GroupAction::Add {
+                member: GroupMember::Individual(key(3)),
+                access: Access::read(),
+            },
+        );
+        assert_eq!(
+            admit(&state, &self_dep),
+            Admission::Reject(Rejection::GroupAbsent)
+        );
+    }
+
+    #[test]
+    fn test_a_self_referential_create_is_rejected_instead_of_waiting() {
+        let mut self_create = create(10, &[1]);
+        self_create.dependencies = vec![self_create.id];
+        assert_eq!(
+            admit(&Graph::init(), &self_create),
+            Admission::Reject(Rejection::GroupAbsent)
+        );
+    }
+
+    #[test]
+    fn test_duplicate_missing_dependencies_are_deduplicated_in_order() {
+        let add = op(
+            21,
+            group(10),
+            &[99, 98, 99, 98, 99],
+            GroupAction::Add {
+                member: GroupMember::Individual(key(3)),
+                access: Access::read(),
+            },
+        );
+        assert_eq!(
+            admit(&state_with_group(10), &add),
+            Admission::Wait(vec![Hash::digest([99]), Hash::digest([98])])
         );
     }
 }
