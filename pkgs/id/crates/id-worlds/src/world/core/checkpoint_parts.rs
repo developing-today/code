@@ -65,7 +65,7 @@ pub(super) fn split_checkpoint_snapshot(
                     .saturating_add(MAX_CHECKPOINT_PART_BYTES)
                     .min(snapshot.len()),
             );
-            let mut low = start + 1;
+            let mut low = start.saturating_add(1);
             let mut high = max_end;
             let mut best_end = start;
             while low <= high {
@@ -147,17 +147,17 @@ pub(super) fn split_checkpoint_events(
         let event_len = serde_json::to_vec(event)
             .context("serialize checkpoint event")?
             .len()
-            + 1;
+            .saturating_add(1);
         ensure!(
-            overhead + event_len <= MAX_CHECKPOINT_PART_BYTES,
+            overhead.saturating_add(event_len) <= MAX_CHECKPOINT_PART_BYTES,
             "one event cannot fit in a checkpoint part"
         );
-        if current_len + event_len > MAX_CHECKPOINT_PART_BYTES {
+        if current_len.saturating_add(event_len) > MAX_CHECKPOINT_PART_BYTES {
             chunks.push(std::mem::take(&mut current));
             current_len = overhead;
         }
         current.push(event.clone());
-        current_len += event_len;
+        current_len = current_len.saturating_add(event_len);
     }
     if !current.is_empty() || chunks.is_empty() {
         chunks.push(current);
@@ -186,7 +186,7 @@ pub(super) fn split_checkpoint_events(
 
 fn floor_char_boundary(text: &str, mut index: usize) -> usize {
     while !text.is_char_boundary(index) {
-        index -= 1;
+        index = index.saturating_sub(1);
     }
     index
 }
