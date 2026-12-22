@@ -43,4 +43,18 @@ Meter := {}.{
         }
     }
 
+
+    Transition := { change_bps : I64, band_changed : Bool, overflow_changed : Bool, scale_changed : Bool }.{}
+
+    ## Compare rendered snapshots. Positive delta means a higher fill ratio.
+    ## The scale flag lets callers reset animation on capacity changes.
+    transition : Projection, Projection -> Transition
+    transition = |before, after| {
+        old_fill = if before.basis_points > 10_000 { 10_000 } else { before.basis_points }
+        new_fill = if after.basis_points > 10_000 { 10_000 } else { after.basis_points }
+        { change_bps: U64.to_i64_wrap(new_fill) - U64.to_i64_wrap(old_fill),
+            band_changed: before.band != after.band,
+            overflow_changed: before.overflow != after.overflow,
+            scale_changed: before.capacity != after.capacity or before.segments != after.segments }
+    }
 }
