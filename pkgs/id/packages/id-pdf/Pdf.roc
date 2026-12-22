@@ -219,6 +219,26 @@ Pdf := {}.{
         }
     }
 
+    PageWindowFailure := [SourceBudgetExceeded(BudgetError), InvalidWindow, Outside(U64)].{}
+
+    ## Render a nonempty zero-based page interval [start, stop) after
+    ## source admission and full layout. Rebuild object IDs for the slice.
+    render_page_window : Document, Budget, U64, U64 -> Try(Str, PageWindowFailure)
+    render_page_window = |source, limit, start, stop| match source_usage(source, limit) {
+        Err(reason) => Err(PageWindowFailure.SourceBudgetExceeded(reason))
+        Ok(_) => if start >= stop { Err(PageWindowFailure.InvalidWindow) }
+            else {
+                layout = layout_document(source)
+                all_pages = finalize_page_ops(layout.flow)
+                count = List.len(all_pages)
+                if stop > count { Err(PageWindowFailure.Outside(count)) }
+                else {
+                    selected = List.take_first(List.drop_first(all_pages, start), stop - start)
+                    Ok(assemble_pdf(layout.width, layout.height, List.map(selected, |ops| Str.join_with(ops, "\n"))))
+                }
+            }
+    }
+
     layout_document : Document -> { width : U32, height : U32, flow : FlowState }
     layout_document = |document| {
         raw_w = if document.page_size.width < 72.U32 { 72.U32 } else { document.page_size.width }

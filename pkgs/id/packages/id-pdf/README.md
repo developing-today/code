@@ -55,3 +55,9 @@ the source budget first, then refuses oversized page counts before
 assembling PDF objects or streams. It reports the actual rejected count.
 Accepted output is the same as ordinary rendering. This bounds the
 page count of returned files, not the layout effort or PDF bytes.
+
+`Pdf.render_page_window(document, source_limit, start, stop)` serializes
+only the laid-out pages in the nonempty zero-based interval
+`[start, stop)`. It lays out the entire admitted document so page
+breaks match the full PDF. Output gets its own page tree and cross
+references. Requesting pages beyond the end returns the actual page count.
