@@ -169,3 +169,21 @@ expect match (
         and List.map(full_week, |r| (r.start, r.stop)) == [(0, 10080)]
     _ => Bool.False
 }
+
+expect {
+    range_cap_slots = List.repeat(Bool.True, 64)
+    reversed_range_cap_windows = List.map_with_index(range_cap_slots, |_, i| {
+        start = (63 - i) * 157 + 1
+        when(start / 1440, start % 1440, 3)
+    })
+    independently_ordered_ranges = List.map_with_index(range_cap_slots, |_, i| (i * 157 + 1, i * 157 + 4))
+    match (
+        WeekWindow.open_ranges(reversed_range_cap_windows),
+        WeekWindow.covered_minutes(reversed_range_cap_windows),
+        WeekWindow.open_ranges(List.append(reversed_range_cap_windows, when(0, 0, 1))),
+    ) {
+        (Ok(capped_ranges), Ok(192), Err(WeekWindow.ManyFailure.InvalidCount)) =>
+            List.map(capped_ranges, |r| (r.start, r.stop)) == independently_ordered_ranges
+        _ => Bool.False
+    }
+}
