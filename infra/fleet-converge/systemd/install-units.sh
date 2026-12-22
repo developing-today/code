@@ -69,76 +69,76 @@ SEEN_REPO_ROOT=0
 while [[ $# -gt 0 ]]; do
   arg="$1"
   case "$arg" in
-    --dry-run)
-      if [[ $SEEN_DRY_RUN -ne 0 ]]; then
-        usage_err "duplicate option: --dry-run"
-      fi
-      SEEN_DRY_RUN=1
-      DRY_RUN=1
-      shift
-      ;;
-    -h | --help)
-      if [[ $SEEN_HELP -ne 0 ]]; then
-        usage_err "duplicate option: $arg"
-      fi
-      SEEN_HELP=1
-      SHOW_HELP=1
-      shift
-      ;;
-    --unit-dir)
-      if [[ $SEEN_UNIT_DIR -ne 0 ]]; then
-        usage_err "duplicate option: --unit-dir"
-      fi
-      if [[ $# -lt 2 ]]; then
-        usage_err "--unit-dir requires a value"
-      fi
-      if [[ -z $2 ]]; then
-        usage_err "--unit-dir requires a non-empty value"
-      fi
-      SEEN_UNIT_DIR=1
-      UNIT_DIR="$2"
-      shift 2
-      ;;
-    --state-dir)
-      if [[ $SEEN_STATE_DIR -ne 0 ]]; then
-        usage_err "duplicate option: --state-dir"
-      fi
-      if [[ $# -lt 2 ]]; then
-        usage_err "--state-dir requires a value"
-      fi
-      if [[ -z $2 ]]; then
-        usage_err "--state-dir requires a non-empty value"
-      fi
-      SEEN_STATE_DIR=1
-      STATE_DIR="$2"
-      shift 2
-      ;;
-    --repo-root)
-      if [[ $SEEN_REPO_ROOT -ne 0 ]]; then
-        usage_err "duplicate option: --repo-root"
-      fi
-      if [[ $# -lt 2 ]]; then
-        usage_err "--repo-root requires a value"
-      fi
-      if [[ -z $2 ]]; then
-        usage_err "--repo-root requires a non-empty value"
-      fi
-      SEEN_REPO_ROOT=1
-      REPO_ROOT="$2"
-      shift 2
-      ;;
-    --*=*)
-      usage_err "--opt=value form is not supported: $arg"
-      ;;
-    --)
-      usage_err "unexpected argument: --"
-      ;;
-    -*)
-      usage_err "unknown option: $arg"
-      ;;
-    *)
-      usage_err "unexpected positional argument: $arg"
-      ;;
+  --dry-run)
+    if [[ $SEEN_DRY_RUN -ne 0 ]]; then
+      usage_err "duplicate option: --dry-run"
+    fi
+    SEEN_DRY_RUN=1
+    DRY_RUN=1
+    shift
+    ;;
+  -h | --help)
+    if [[ $SEEN_HELP -ne 0 ]]; then
+      usage_err "duplicate option: $arg"
+    fi
+    SEEN_HELP=1
+    SHOW_HELP=1
+    shift
+    ;;
+  --unit-dir)
+    if [[ $SEEN_UNIT_DIR -ne 0 ]]; then
+      usage_err "duplicate option: --unit-dir"
+    fi
+    if [[ $# -lt 2 ]]; then
+      usage_err "--unit-dir requires a value"
+    fi
+    if [[ -z $2 ]]; then
+      usage_err "--unit-dir requires a non-empty value"
+    fi
+    SEEN_UNIT_DIR=1
+    UNIT_DIR="$2"
+    shift 2
+    ;;
+  --state-dir)
+    if [[ $SEEN_STATE_DIR -ne 0 ]]; then
+      usage_err "duplicate option: --state-dir"
+    fi
+    if [[ $# -lt 2 ]]; then
+      usage_err "--state-dir requires a value"
+    fi
+    if [[ -z $2 ]]; then
+      usage_err "--state-dir requires a non-empty value"
+    fi
+    SEEN_STATE_DIR=1
+    STATE_DIR="$2"
+    shift 2
+    ;;
+  --repo-root)
+    if [[ $SEEN_REPO_ROOT -ne 0 ]]; then
+      usage_err "duplicate option: --repo-root"
+    fi
+    if [[ $# -lt 2 ]]; then
+      usage_err "--repo-root requires a value"
+    fi
+    if [[ -z $2 ]]; then
+      usage_err "--repo-root requires a non-empty value"
+    fi
+    SEEN_REPO_ROOT=1
+    REPO_ROOT="$2"
+    shift 2
+    ;;
+  --*=*)
+    usage_err "--opt=value form is not supported: $arg"
+    ;;
+  --)
+    usage_err "unexpected argument: --"
+    ;;
+  -*)
+    usage_err "unknown option: $arg"
+    ;;
+  *)
+    usage_err "unexpected positional argument: $arg"
+    ;;
   esac
 done
 

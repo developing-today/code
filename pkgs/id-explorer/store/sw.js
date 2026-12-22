@@ -127,12 +127,7 @@ function isBypassed(request, url, decodedPath) {
   if (decodedPath !== "/try" && !decodedPath.startsWith("/try/")) return true;
   if (url.pathname.endsWith(".download") || decodedPath.endsWith(".download")) return true;
   if (request.headers.get("upgrade")) return true;
-  if (
-    DYNAMIC_PREFIXES.some(
-      (prefix) => url.pathname.startsWith(prefix) || decodedPath.startsWith(prefix),
-    )
-  )
-    return true;
+  if (DYNAMIC_PREFIXES.some((prefix) => url.pathname.startsWith(prefix) || decodedPath.startsWith(prefix))) return true;
   if (OVERRIDE_KEYS.some((key) => url.searchParams.has(key))) return true;
   return false;
 }

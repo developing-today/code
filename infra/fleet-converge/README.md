@@ -9,6 +9,7 @@ This directory is registered in [`doc/fleet-schedule-registry.md`](../../doc/fle
 The shipped [`systemd/fleet-converge.service`](systemd/fleet-converge.service) runs in **dry-run mode** (`--dry-run --format json`): it computes and logs a deterministic convergence plan without downloading artifacts, running an apply hook, or mutating `state.json`.
 
 Cut over to live pulls only after:
+
 1. A verified release manifest producer is writing `~/.local/state/fleet-converge/manifest.json` (with valid 40-hex `sha`, `sha256:...` `asset_digest`, `verified: true`, and `https://` or `file://` `artifact_url`).
 2. A local download directory (`--download-dir`) and optional executable apply hook (`--apply-cmd`) are provisioned and tested.
 3. The operator explicitly replaces `--dry-run` with `--apply --download-dir <dir> [--apply-cmd <path>]` in a local override drop-in (`systemctl --user edit fleet-converge.service`) or reviewed unit update.
@@ -17,12 +18,12 @@ Cut over to live pulls only after:
 
 ## Files and State Paths
 
-| Path | Purpose |
-| --- | --- |
-| `~/.config/systemd/user/fleet-converge.service` | Rendered oneshot unit invoking `scripts/laptop_converge.py` |
-| `~/.config/systemd/user/fleet-converge.timer` | 15-minute user timer (`OnBootSec=5min`, `OnUnitActiveSec=15min`, `RandomizedDelaySec=2m`, `Persistent=true`) |
-| `~/.local/state/fleet-converge/manifest.json` | Verified release manifest JSON (initialized to `{"units": {}}` only if absent) |
-| `~/.local/state/fleet-converge/state.json` | Local installed-state JSON (initialized to `{"units": {}}` only if absent; never clobbered on reinstall) |
+| Path                                            | Purpose                                                                                                      |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `~/.config/systemd/user/fleet-converge.service` | Rendered oneshot unit invoking `scripts/laptop_converge.py`                                                  |
+| `~/.config/systemd/user/fleet-converge.timer`   | 15-minute user timer (`OnBootSec=5min`, `OnUnitActiveSec=15min`, `RandomizedDelaySec=2m`, `Persistent=true`) |
+| `~/.local/state/fleet-converge/manifest.json`   | Verified release manifest JSON (initialized to `{"units": {}}` only if absent)                               |
+| `~/.local/state/fleet-converge/state.json`      | Local installed-state JSON (initialized to `{"units": {}}` only if absent; never clobbered on reinstall)     |
 
 ## Installation
 
@@ -39,6 +40,7 @@ Install and enable the timer from the primary checkout:
 ```
 
 Supported flags (strict `#3352` contract — unknown, duplicate, empty, `--opt=value`, and stray positionals exit `2`):
+
 - `--dry-run`: print planned writes and `systemctl --user` commands without mutating anything or calling `systemctl`.
 - `--unit-dir <dir>`: override target unit directory (default: `$HOME/.config/systemd/user`).
 - `--state-dir <dir>`: override state directory (default: `$HOME/.local/state/fleet-converge`).

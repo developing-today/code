@@ -91,9 +91,7 @@ class ReleaseCandidate:
 def is_valid_sha40(value: Any) -> bool:
     """Return True iff value is a valid, non-zero 40-char lowercase hex SHA."""
     return (
-        isinstance(value, str)
-        and bool(RE_SHA40.match(value))
-        and value != ("0" * 40)
+        isinstance(value, str) and bool(RE_SHA40.match(value)) and value != ("0" * 40)
     )
 
 
