@@ -151,3 +151,16 @@ whether to focus the first visible row or the filter controls. For
 an empty result, keep focus on the controls. A projection error is
 different from a missing selection; do not treat malformed data as
 an empty successful page.
+
+### Character creation draft
+
+`CharacterCard.project(draft)` reports ordered missing fields (name,
+archetype, appearance) for a draft that can still be displayed. Pass
+`CharacterCard.Choice.Unpicked` until a choice exists. A picked label
+cannot be empty or ASCII-space-only. A name may be blank while editing,
+but it does not count toward readiness. Names are limited to 80 UTF-8
+bytes and picked labels to 96; ASCII control characters are refused.
+
+Use the returned `ready` to control the visual state of a create button,
+not to authorize creation. The host still verifies availability, avatar
+and class rules, and confirmation. The card renders no content itself.
