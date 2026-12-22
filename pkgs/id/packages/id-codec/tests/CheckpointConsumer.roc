@@ -59,3 +59,21 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    summary_runs : List(Rle.Run)
+    summary_runs = [{ value: 7, count: 2 }, { value: 7, count: 1 }, { value: 9, count: 4 }, { value: 7, count: 2 }]
+    match (
+        Rle.summarize(summary_runs, 9),
+        Rle.normalize(summary_runs, 9),
+        Rle.summarize([], 0),
+        Rle.summarize(summary_runs, 8),
+        Rle.summarize([{ value: 7, count: 2 }, { value: 7, count: 0 }], 9),
+    ) {
+        (Ok(run_summary), Ok(canonical), Ok(empty_summary), Err(Rle.Failure.OverByteBudget), Err(Rle.Failure.EmptyRun)) =>
+            run_summary.expanded_bytes == 9 and run_summary.input_runs == 4 and run_summary.canonical_runs == 3
+            and run_summary.canonical_runs == List.len(canonical)
+            and empty_summary.expanded_bytes == 0 and empty_summary.input_runs == 0 and empty_summary.canonical_runs == 0
+        _ => Bool.False
+    }
+}

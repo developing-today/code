@@ -44,6 +44,23 @@ Rle := {}.{
         }
     }
 
+    Summary := { expanded_bytes : U64, input_runs : U64, canonical_runs : U64 }.{}
+
+    ## Inspect validated run counts without expanding or normalizing data.
+    summarize : List(Run), U64 -> Try(Summary, Failure)
+    summarize = |runs, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(expanded_bytes) => match List.first(runs) {
+            Err(_) => Ok({ expanded_bytes, input_runs: 0, canonical_runs: 0 })
+            Ok(first) => {
+                counted = List.fold(List.drop_first(runs, 1), { value: first.value, count: 1.U64 }, |state, next|
+                    if state.value == next.value { state }
+                    else { value: next.value, count: state.count + 1 })
+                Ok({ expanded_bytes, input_runs: List.len(runs), canonical_runs: counted.count })
+            }
+        }
+    }
+
     ## Canonicalize repeated runs without constructing the expanded bytes.
     normalize : List(Run), U64 -> Try(List(Run), Failure)
     normalize = |runs, max_bytes| match decoded_len(runs, max_bytes) {

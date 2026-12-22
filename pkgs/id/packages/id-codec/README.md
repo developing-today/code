@@ -97,3 +97,8 @@ This helper does not change the envelope or identify the base frame.
 reads the existing v1 envelope and reconstructs a slice only. It checks
 the declared base length and validates even edits outside the slice.
 An equal length does not identify the correct base.
+
+`Rle.summarize(runs, max_bytes)` reports expanded bytes, input runs, and
+the number of canonical runs after adjacent equal values are coalesced.
+It validates the complete stream but does not allocate decoded bytes or
+a normalized run list. The counts do not imply a serialized wire size.
