@@ -263,3 +263,20 @@ window_matches_reconstructed = |edit_mask| {
 }
 
 expect List.all(List.map_with_index(List.repeat(Bool.True, 64), |_, i| i), window_matches_reconstructed)
+
+expect {
+    encoded_window_base = [10.U8, 20, 30]
+    encoded_window_wire = [1.U8, 3, 0, 2, 0, 0, 0, 11, 2, 0, 31]
+    match (
+        FrameDelta.decode_and_apply_window(encoded_window_base, encoded_window_wire, 1, 2, 3),
+        FrameDelta.decode_and_apply_window([10, 20], encoded_window_wire, 1, 1, 3),
+        FrameDelta.decode_and_apply_window([10, 20, 31], encoded_window_wire, 0, 1, 3),
+        FrameDelta.decode_and_apply_window(encoded_window_base, encoded_window_wire, 3, 1, 3),
+        FrameDelta.decode_and_apply_window(encoded_window_base, List.append(encoded_window_wire, 0), 0, 1, 3),
+    ) {
+        (Ok([20, 31]), Err(FrameDelta.WindowFailure.InvalidDelta(FrameDelta.Failure.LengthMismatch)),
+            Err(FrameDelta.WindowFailure.InvalidDelta(FrameDelta.Failure.Malformed)), Err(FrameDelta.WindowFailure.Outside),
+            Err(FrameDelta.WindowFailure.InvalidDelta(_))) => Bool.True
+        _ => Bool.False
+    }
+}
