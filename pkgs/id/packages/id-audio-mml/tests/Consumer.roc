@@ -486,3 +486,18 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    preview_changes = [change(0, 120), change(4, 80), change(8, 80), change(12, 170)]
+    match (
+        TempoMap.spans(preview_changes, 2, 12), TempoMap.spans(preview_changes, 4, 4),
+        TempoMap.spans(preview_changes, 12, 13), TempoMap.spans(preview_changes, 14, 13),
+        TempoMap.spans(preview_changes, 0, 12289), TempoMap.spans([change(0, 120), change(9, 0)], 0, 0),
+    ) {
+        (Ok(rows), Ok([]), Ok(last), Err(TempoMap.Failure.Reversed),
+            Err(TempoMap.Failure.Outside), Err(TempoMap.Failure.InvalidMap)) =>
+                List.map(rows, |row| (row.start, row.stop, row.bpm)) == [(2, 4, 120), (4, 8, 80), (8, 12, 80)]
+                and List.map(last, |row| (row.start, row.stop, row.bpm)) == [(12, 13, 170)]
+        _ => Bool.False
+    }
+}
