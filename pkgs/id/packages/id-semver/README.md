@@ -94,3 +94,8 @@ prerelease and build metadata; for example, a patch bump from `1.2.3-rc.1`
 is `1.2.4`, not promotion to `1.2.3`. Decimal carry is exact even beyond
 machine-sized integers, and the result must still fit the 512-byte
 version limit. This does not choose a bump, create a tag, or publish.
+
+`Semver.release_core(text)` returns the strictly validated numeric core
+with prerelease and build metadata removed, without incrementing a field.
+For example, `1.2.3-rc.1+ci.7` previews as `1.2.3`, whereas a patch
+`bump_core` previews `1.2.4`. Neither API tags or publishes anything.
