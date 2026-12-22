@@ -238,3 +238,19 @@ expect {
         }
     }))
 }
+
+expect match (
+    WeekWindow.closed_ranges([
+        { starts: { day: 6, minute: 1430 }, length: 20 },
+        { starts: { day: 0, minute: 30 }, length: 10 },
+        { starts: { day: 0, minute: 40 }, length: 10 },
+    ]),
+    WeekWindow.closed_ranges([{ starts: { day: 3, minute: 31 }, length: 10_080 }]),
+    WeekWindow.closed_ranges([{ starts: { day: 0, minute: 1 }, length: 1 }]),
+    WeekWindow.closed_ranges([]),
+) {
+    (Ok(wrapped_gaps), Ok([]), Ok(linear_gaps), Err(WeekWindow.ManyFailure.InvalidCount)) =>
+        List.map(wrapped_gaps, |gap| (gap.start, gap.stop)) == [(10, 30), (50, 10_070)]
+            and List.map(linear_gaps, |gap| (gap.start, gap.stop)) == [(0, 1), (2, 10_080)]
+    _ => Bool.False
+}

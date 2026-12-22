@@ -70,3 +70,8 @@ segments relative to the supplied elapsed time. It removes completed
 segments, clips an active segment at the current position, and keeps the
 original block numbers. A completed plan has no remaining segments.
 This is a resume preview; it neither starts a timer nor reads a clock.
+
+`WeekWindow.closed_ranges(windows)` reports sorted half-open gaps in
+weekly availability, with the same Monday-origin coordinates and
+validation as `open_ranges`. A fully covered week has no gaps. The
+preview does not read a clock or schedule anything.
