@@ -243,3 +243,35 @@ expect match (
     (Err(Stock.ShortageFailure.Overflow), Ok([18446744073709551615]), Err(Stock.ShortageFailure.NoRequirement)) => Bool.True
     _ => Bool.False
 }
+
+shortage_replenishment_matches : Stock.ReservedIngredient, Stock.ReservedIngredient, U64 -> Bool
+shortage_replenishment_matches = |left_stock, right_stock, count_to_make|
+    match Stock.shortages_reserving([left_stock, right_stock], count_to_make) {
+        Err(Stock.ShortageFailure.NoRequirement) => left_stock.per_batch == 0 and right_stock.per_batch == 0
+        Err(_) => Bool.False
+        Ok([left_needed, right_needed]) => {
+            left_use = left_stock.per_batch * count_to_make
+            right_use = right_stock.per_batch * count_to_make
+            match Stock.consume_reserving([
+                { ..left_stock, available: left_stock.available + left_needed },
+                { ..right_stock, available: right_stock.available + right_needed },
+            ], count_to_make) {
+                Ok([left_remains, right_remains]) =>
+                    left_remains >= left_stock.reserved and right_remains >= right_stock.reserved
+                    and (left_needed == 0 or left_remains == left_stock.reserved)
+                    and (right_needed == 0 or right_remains == right_stock.reserved)
+                    and left_remains + left_use == left_stock.available + left_needed
+                    and right_remains + right_use == right_stock.available + right_needed
+                _ => Bool.False
+            }
+        }
+        _ => Bool.False
+    }
+
+expect {
+    shortage_small = [0.U64, 1, 2, 3]
+    shortage_cases = List.map_with_index(List.repeat(Bool.True, 64), |_, i|
+        { available: i % 4, reserved: (i / 4) % 4, per_batch: i / 16 })
+    List.all(shortage_cases, |left_stock| List.all(shortage_cases, |right_stock|
+        List.all(shortage_small, |count_to_make| shortage_replenishment_matches(left_stock, right_stock, count_to_make))))
+}
