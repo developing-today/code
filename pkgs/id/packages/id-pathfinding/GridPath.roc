@@ -188,6 +188,27 @@ GridPath := {}.{
                 Ok({ cells: List.take_first(route, prefix.count), cost: prefix.spent })
             }
     }
+    WalkStop := [Fits, NeedMore(U64)].{}
+    WalkBudget := { affordable : WeightedPath, remaining : U64, stop : WalkStop }.{}
+
+    ## Report spare allowance and the additional cost of the first
+    ## unaffordable entry. The supplied walk is still validated in full.
+    walk_budget : Bounds, List(Cell), List(U64), U64 -> Try(WalkBudget, RouteCostFailure)
+    walk_budget = |bounds, route, costs, budget| match route_prefix(bounds, route, costs, budget) {
+        Err(reason) => Err(reason)
+        Ok(affordable) => {
+            remaining = budget - affordable.cost
+            stop = match List.get(route, List.len(affordable.cells)) {
+                Err(_) => WalkStop.Fits
+                Ok(cell) => {
+                    entry = List.get(costs, key(bounds, cell)) ?? 0
+                    WalkStop.NeedMore(entry - remaining)
+                }
+            }
+            Ok({ affordable, remaining, stop })
+        }
+    }
+
 }
 
 State : { queue : List(U64), index : U64, parents : Dict(U64, U64) }
