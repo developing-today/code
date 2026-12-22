@@ -99,6 +99,41 @@ Fog := {}.{
         }
     }
 
+    RegionDeltaFailure := [InvalidBounds, InvalidState, DifferentBounds, InvalidRegion, ChangeLimit].{}
+
+    ## Row-major replacements for the requested half-open viewport only.
+    ## Changes outside it do not spend the caller's redraw budget.
+    changes_region : State, State, Region, U64 -> Try(List(Change), RegionDeltaFailure)
+    changes_region = |prior_map, next_map, viewport, maximum| {
+        bounds = prior_map.bounds
+        if !valid(bounds) or !valid(next_map.bounds) { Err(RegionDeltaFailure.InvalidBounds) }
+        else if bounds.columns != next_map.bounds.columns or bounds.rows != next_map.bounds.rows {
+            Err(RegionDeltaFailure.DifferentBounds)
+        } else if List.len(prior_map.tiles) != bounds.columns * bounds.rows
+            or List.len(next_map.tiles) != bounds.columns * bounds.rows { Err(RegionDeltaFailure.InvalidState) }
+        else if viewport.width == 0 or viewport.height == 0
+            or viewport.x >= bounds.columns or viewport.y >= bounds.rows
+            or viewport.width > bounds.columns - viewport.x
+            or viewport.height > bounds.rows - viewport.y { Err(RegionDeltaFailure.InvalidRegion) }
+        else {
+            indices = List.map_with_index(List.repeat(Bool.True, viewport.width * viewport.height), |_, i| i)
+            List.fold_until(indices, Ok([]), |acc, local_index| match acc {
+                Err(reason) => Break(Err(reason))
+                Ok(found) => {
+                    cell : GridLine.Cell
+                    cell = { x: viewport.x + local_index % viewport.width, y: viewport.y + local_index / viewport.width }
+                    index = cell.y * bounds.columns + cell.x
+                    match (List.get(prior_map.tiles, index), List.get(next_map.tiles, index)) {
+                        (Ok(old), Ok(tile)) => if same_tile(old, tile) { Continue(acc) }
+                            else if List.len(found) >= maximum { Break(Err(RegionDeltaFailure.ChangeLimit)) }
+                            else { Continue(Ok(List.append(found, { cell, tile }))) }
+                        _ => Break(Err(RegionDeltaFailure.InvalidState))
+                    }
+                }
+            })
+        }
+    }
+
     ApplyFailure := [InvalidBounds, InvalidState, ChangeLimit, Outside, Unordered, Unchanged].{}
 
     ## Apply a canonical list of status changes to the caller's known
