@@ -117,6 +117,11 @@ impl LanGameHostController {
 
     /// Restores a previously persisted [`HostedLanGame`] into the controller
     /// and its underlying pool, preserving the exact `instance_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LanHostError::Pool`] if the underlying pool rejects restoring
+    /// the instance descriptor.
     pub fn restore_hosted_game(&mut self, hosted: HostedLanGame) -> Result<(), LanHostError> {
         self.pool.restore_instance(hosted.instance.clone())?;
         self.hosted
@@ -153,6 +158,14 @@ impl LanGameHostController {
     ///
     /// Strictly atomic: any validation, pool, signing, or directory error
     /// leaves `self` completely unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LanHostError::Graduation`] if `world_id` or `journal_schema`
+    /// is blank, [`LanHostError::InvalidRelayUrl`] if any custom relay URL
+    /// fails validation, [`LanHostError::Pool`] if spawning the instance fails,
+    /// or [`LanHostError::Ticket`] if ticket signing, URI encoding, or
+    /// directory admission fails.
     pub fn host_game_on_lan(
         &mut self,
         req: LanHostRequest,
@@ -250,6 +263,15 @@ impl LanGameHostController {
     ///
     /// Strictly atomic: any validation, signing, or directory error leaves
     /// `self.pool`, `self.directory`, and `self.hosted` completely unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LanHostError::InvalidRelayUrl`] if any updated relay URL
+    /// fails validation, [`LanHostError::HostedInstanceNotFound`] if
+    /// `instance_id` is unknown, [`LanHostError::Graduation`] if graduation
+    /// invariants are violated, [`LanHostError::Pool`] if updating the pool
+    /// shape fails, or [`LanHostError::Ticket`] if re-minting or publishing
+    /// the ticket fails.
     pub fn graduate_instance_shape(
         &mut self,
         instance_id: &str,
@@ -335,6 +357,11 @@ impl LanGameHostController {
 
     /// Records a live path upgrade or fallback (for example,
     /// `EncryptedRelay -> LanDirect`) for a hosted instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LanHostError::HostedInstanceNotFound`] if `instance_id` is
+    /// not managed by this controller.
     pub fn observe_instance_path(
         &mut self,
         instance_id: &str,
