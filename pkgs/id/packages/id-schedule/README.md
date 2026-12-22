@@ -126,3 +126,9 @@ saved elapsed value. On resume, add only the time the host has chosen to
 count since that resume, and derive all three views from that same value.
 If the host wants laptop sleep to advance the timer, it must record and
 apply that policy itself.
+
+`WeekWindow.longest_gap(windows)` reports the longest continuous
+closed span in the repeating civil week, joining Sunday to Monday
+when needed. The start is a minute since Monday midnight; equal
+lengths choose the earliest start. Fully covered weeks return
+`NoGap`. This is a preview and does not schedule anything.
