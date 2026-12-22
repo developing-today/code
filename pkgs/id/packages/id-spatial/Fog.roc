@@ -57,13 +57,25 @@ Fog := {}.{
         if !valid(bounds) { Err(RegionFailure.State(Failure.InvalidBounds)) }
         else if List.len(state.tiles) != bounds.columns * bounds.rows {
             Err(RegionFailure.State(Failure.InvalidState))
-        } else if region.width == 0 or region.height == 0
-            or region.x >= bounds.columns or region.y >= bounds.rows {
-            Err(RegionFailure.InvalidRegion)
-        } else if region.width > bounds.columns - region.x or region.height > bounds.rows - region.y {
-            Err(RegionFailure.InvalidRegion)
-        } else {
-            Ok(tally_region(state, region, 0, 0, zero_summary))
+        } else if !valid_viewport(bounds, region) { Err(RegionFailure.InvalidRegion) }
+        else { Ok(tally_region(state, region, 0, 0, zero_summary)) }
+    }
+
+    ## Project only the viewport's statuses in local row-major order.
+    ## No terrain payload, map identity, or access decision is included.
+    view_region : State, Region -> Try(List(Tile), RegionFailure)
+    view_region = |state, region| {
+        bounds = state.bounds
+        if !valid(bounds) { Err(RegionFailure.State(Failure.InvalidBounds)) }
+        else if List.len(state.tiles) != bounds.columns * bounds.rows {
+            Err(RegionFailure.State(Failure.InvalidState))
+        } else if !valid_viewport(bounds, region) { Err(RegionFailure.InvalidRegion) }
+        else {
+            Ok(List.map_with_index(List.repeat(Bool.True, region.width * region.height), |_, index| {
+                row = region.y + index / region.width
+                column = region.x + index % region.width
+                List.get(state.tiles, row * bounds.columns + column) ?? Tile.Unseen
+            }))
         }
     }
 
@@ -263,6 +275,12 @@ valid = |bounds| bounds.columns > 0 and bounds.rows > 0 and bounds.rows <= 4096 
 inside : GridLine.Bounds, GridLine.Cell -> Bool
 inside = |bounds, cell| cell.x < bounds.columns and cell.y < bounds.rows
 
+
+valid_viewport : GridLine.Bounds, Fog.Region -> Bool
+valid_viewport = |bounds, region|
+    region.width > 0 and region.height > 0
+    and region.x < bounds.columns and region.y < bounds.rows
+    and region.width <= bounds.columns - region.x and region.height <= bounds.rows - region.y
 
 same_tile : Fog.Tile, Fog.Tile -> Bool
 same_tile = |left, right| match (left, right) {

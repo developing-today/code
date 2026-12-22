@@ -504,3 +504,20 @@ expect {
             if x + width > 3 or y + height > 2 { Bool.True }
             else { redraw_region_parity(oracle_before, oracle_after, { x, y, width, height }) }))))
 }
+
+expect {
+    view_seed : Fog.State
+    view_seed = { bounds, tiles: [Fog.Tile.Visible, Fog.Tile.Explored, Fog.Tile.Unseen,
+        Fog.Tile.Unseen, Fog.Tile.Visible, Fog.Tile.Explored] }
+    view_area : Fog.Region
+    view_area = { x: 1, y: 0, width: 2, height: 2 }
+    match (
+        Fog.view_region(view_seed, view_area),
+        Fog.view_region(view_seed, { ..view_area, x: 2 }),
+        Fog.view_region({ ..view_seed, tiles: [] }, view_area),
+    ) {
+        (Ok([Fog.Tile.Explored, Fog.Tile.Unseen, Fog.Tile.Visible, Fog.Tile.Explored]),
+            Err(Fog.RegionFailure.InvalidRegion), Err(Fog.RegionFailure.State(Fog.Failure.InvalidState))) => Bool.True
+        _ => Bool.False
+    }
+}
