@@ -239,16 +239,24 @@ Pdf := {}.{
             }
     }
 
+    ## Report effective dimensions and margins without flowing any content.
+    page_geometry : Document -> { width : U32, height : U32, margin : U32 }
+    page_geometry = |document| {
+        width = if document.page_size.width < 72.U32 { 72.U32 } else { document.page_size.width }
+        height = if document.page_size.height < 72.U32 { 72.U32 } else { document.page_size.height }
+        max_m = (if width < height { width } else { height }) / 3.U32
+        margin = if document.margin > max_m { max_m } else { document.margin }
+        { width, height, margin }
+    }
+
     layout_document : Document -> { width : U32, height : U32, flow : FlowState }
     layout_document = |document| {
-        raw_w = if document.page_size.width < 72.U32 { 72.U32 } else { document.page_size.width }
-        raw_h = if document.page_size.height < 72.U32 { 72.U32 } else { document.page_size.height }
-        max_m = (if raw_w < raw_h { raw_w } else { raw_h }) / 3.U32
-        margin_u32 = if document.margin > max_m { max_m } else { document.margin }
-
+        geometry = page_geometry(document)
+        raw_w = geometry.width
+        raw_h = geometry.height
         page_w = U32.to_i64(raw_w)
         page_h = U32.to_i64(raw_h)
-        margin = U32.to_i64(margin_u32)
+        margin = U32.to_i64(geometry.margin)
 
         init_flow : FlowState
         init_flow = {

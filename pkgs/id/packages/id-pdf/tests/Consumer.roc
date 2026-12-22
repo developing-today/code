@@ -56,6 +56,20 @@ xref_consistent = |source| {
     }
 }
 
+
+expect {
+    tiny = Pdf.doc_with_size("", { width: 0, height: 60 }, 99, [])
+    landscape = Pdf.doc_with_size("", { width: 500, height: 100 }, 99, [])
+    geometry_tiny = Pdf.page_geometry(tiny)
+    geometry_wide = Pdf.page_geometry(landscape)
+    normal = Pdf.page_geometry(Pdf.doc("", []))
+    geometry_tiny.width == 72 and geometry_tiny.height == 72 and geometry_tiny.margin == 24
+        and geometry_wide.width == 500 and geometry_wide.height == 100 and geometry_wide.margin == 33
+        and normal.width == 612 and normal.height == 792 and normal.margin == 54
+        and Str.contains(Pdf.render_str(tiny), "/MediaBox [0 0 72 72]")
+}
+
+
 expect xref_consistent(Pdf.render_str(document))
 
 expect {
