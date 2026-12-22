@@ -93,7 +93,7 @@ pub(super) fn world_command(line: &str) -> Option<WorldCommand> {
     })
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct WorldLineBuffer {
     line: Vec<u8>,
     overflow: bool,
@@ -101,7 +101,7 @@ pub(super) struct WorldLineBuffer {
     escape: WorldEscape,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 enum WorldEscape {
     #[default]
     None,
@@ -235,7 +235,7 @@ pub(super) fn render_records_value(
             let key = serde_json::to_string(key).unwrap_or_else(|_| "\"?\"".to_owned());
             let value = serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned());
             let line = format!("{key} = {value}\n");
-            if output.len() + line.len() + 32 > MAX_RECORDS_TERMINAL_BYTES {
+            if output.len().saturating_add(line.len()).saturating_add(32) > MAX_RECORDS_TERMINAL_BYTES {
                 output.push_str("[page display truncated]\n");
                 break;
             }
@@ -394,5 +394,123 @@ impl Explorer {
             key: self.caller.key.clone(),
             ..caller
         };
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn prop_world_line_buffer_chunk_split_invariance(
+            payload in proptest::collection::vec(any::<u8>(), 0..256),
+            split in 0_usize..=256,
+        ) {
+            let mut whole = WorldLineBuffer::default();
+            let expected = whole.push(&payload);
+
+            let at = split.min(payload.len());
+            let mut chunked = WorldLineBuffer::default();
+            let mut actual = chunked.push(&payload[..at]);
+            actual.extend(chunked.push(&payload[at..]));
+
+            prop_assert_eq!(actual, expected);
+        }
+
+        #[test]
+        fn prop_world_line_buffer_strips_csi_escapes_and_dedups_crlf(
+            text in "[a-zA-Z0-9]{1,32}",
+            csi_param in "[0-9;]{0,8}",
+            use_crlf in any::<bool>(),
+        ) {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(b"\x1b[");
+            bytes.extend_from_slice(csi_param.as_bytes());
+            bytes.push(b'm');
+            bytes.extend_from_slice(text.as_bytes());
+            if use_crlf {
+                bytes.extend_from_slice(b"\r\n");
+            } else {
+                bytes.push(b'\n');
+            }
+            let mut buf = WorldLineBuffer::default();
+            let cmds = buf.push(&bytes);
+            prop_assert_eq!(cmds, vec![WorldCommand::Chat(text)]);
+        }
+
+        #[test]
+        fn prop_world_line_buffer_discards_overflow_and_recovers(
+            extra in 1_usize..=64,
+            after in "[a-z]{1,16}",
+        ) {
+            let mut bytes = vec![b'a'; MAX_WORLD_TERMINAL_LINE + extra];
+            bytes.push(b'\n');
+            bytes.extend_from_slice(after.as_bytes());
+            bytes.push(b'\n');
+            let mut buf = WorldLineBuffer::default();
+            let cmds = buf.push(&bytes);
+            prop_assert_eq!(cmds, vec![WorldCommand::Chat(after)]);
+        }
+
+        #[test]
+        fn prop_render_documents_listing_invariants(
+            names in proptest::collection::vec("[a-z0-9._-]{1,16}", 0..16),
+            truncated in any::<bool>(),
+        ) {
+            let rendered = render_documents_listing(&names, truncated);
+            prop_assert!(rendered.starts_with("public named files:\n"));
+            prop_assert!(rendered.ends_with("View UTF-8 .txt/.md/.markdown files with /document <name>.\n"));
+            prop_assert_eq!(rendered.contains("(none)\n"), names.is_empty());
+            prop_assert_eq!(rendered.contains("[listing truncated]\n"), truncated);
+            for name in &names {
+                prop_assert!(rendered.contains(name));
+            }
+        }
+
+        #[test]
+        fn prop_render_records_value_respects_budget_and_footer(
+            entries in proptest::collection::btree_map("[a-z0-9_]{1,12}", "[a-z0-9 ]{0,40}", 0..24),
+            sequence in any::<u64>(),
+            next_after in proptest::option::of("[a-z0-9_]{1,12}"),
+        ) {
+            let map: serde_json::Map<String, serde_json::Value> = entries
+                .into_iter()
+                .map(|(k, v)| (k, serde_json::Value::String(v)))
+                .collect();
+            let rendered = render_records_value(Some(&map), sequence, next_after.as_deref());
+            prop_assert!(rendered.starts_with(&format!("records at sequence {sequence}:\n")));
+            prop_assert_eq!(
+                rendered.contains("more records; fetching next page\n"),
+                next_after.is_some()
+            );
+            prop_assert!(rendered.len() <= MAX_RECORDS_TERMINAL_BYTES + 64);
+        }
+
+        #[test]
+        fn prop_records_cursor_total_partition(
+            produced_by in "[a-z]{0,8}",
+            cursor in "[a-z]{0,8}",
+            kind in 0_u8..4,
+        ) {
+            let value = match kind {
+                0 => None,
+                1 => Some(serde_json::Value::Null),
+                2 => Some(serde_json::Value::String(cursor.clone())),
+                _ => Some(serde_json::Value::from(42_u64)),
+            };
+            let res = records_cursor(value.as_ref(), &produced_by);
+            match kind {
+                0 | 1 => prop_assert_eq!(res, RecordsCursor::End),
+                2 if cursor.as_str() > produced_by.as_str() => {
+                    prop_assert_eq!(res, RecordsCursor::Advance(cursor));
+                }
+                2 => prop_assert_eq!(res, RecordsCursor::Stalled),
+                _ => prop_assert_eq!(res, RecordsCursor::Malformed),
+            }
+        }
     }
 }
