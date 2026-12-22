@@ -290,3 +290,30 @@ expect {
         _ => Bool.False
     }
 }
+
+direct_cell_lookup_agrees_with_grid : U64, U64, Recurrence.Weekday -> Bool
+direct_cell_lookup_agrees_with_grid = |year, month, first_weekday|
+    match CivilDay.month_cells(year, month, first_weekday) {
+        Err(_) => Bool.False
+        Ok(cells) => {
+            checked = List.fold(cells, { index: 0.U64, ok: Bool.True }, |acc, expected| {
+                position = { row: acc.index / 7, column: acc.index % 7 }
+                equal = match CivilDay.month_cell_at(year, month, first_weekday, position) {
+                    Ok(actual) => actual.date.year == expected.date.year and actual.date.month == expected.date.month
+                        and actual.date.day == expected.date.day and actual.in_month == expected.in_month
+                    Err(_) => Bool.False
+                }
+                { index: acc.index + 1, ok: acc.ok and equal }
+            })
+            checked.ok and checked.index >= 28 and checked.index <= 42
+        }
+    }
+
+expect {
+    years = [4.U64, 100, 400, 1900, 2000, 2024]
+    months = [1.U64, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    starts = [Recurrence.Weekday.Monday, Recurrence.Weekday.Tuesday, Recurrence.Weekday.Wednesday,
+        Recurrence.Weekday.Thursday, Recurrence.Weekday.Friday, Recurrence.Weekday.Saturday, Recurrence.Weekday.Sunday]
+    List.all(years, |year| List.all(months, |month| List.all(starts, |start|
+        direct_cell_lookup_agrees_with_grid(year, month, start))))
+}
