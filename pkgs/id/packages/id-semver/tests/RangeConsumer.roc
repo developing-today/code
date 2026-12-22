@@ -177,3 +177,25 @@ expect List.all(["*", "1.x", "^1.2.0", "1.1 - 2.0", ">=1.3.0-dev.1 <1.4.0", "2.0
         }
     )
 )
+
+expect match VersionRange.explain_bounded("1.x || 2.0.0-dev.2",
+    ["1.2.0+first", "1.4.0-dev.2", "3.0.0", "2.0.0-dev.2+ci", "1.2.0+first"], 5) {
+    Ok([
+        { candidate: "1.2.0+first", explanation: VersionRange.Explanation.Matched },
+        { candidate: "1.4.0-dev.2", explanation: VersionRange.Explanation.PrereleaseExcluded },
+        { candidate: "3.0.0", explanation: VersionRange.Explanation.OutsideRange },
+        { candidate: "2.0.0-dev.2+ci", explanation: VersionRange.Explanation.Matched },
+        { candidate: "1.2.0+first", explanation: VersionRange.Explanation.Matched },
+    ]) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    VersionRange.explain_bounded("1.x || nope", ["bad"], 0),
+    VersionRange.explain_bounded("1.x", ["1.2.0", "bad"], 1),
+    VersionRange.explain_bounded("1.x", ["1.2.0", "bad"], 2),
+    VersionRange.explain_bounded("1.x", [], 0),
+) {
+    (Err(InvalidRange), Err(CandidateBudgetExceeded), Err(InvalidVersion), Ok([])) => Bool.True
+    _ => Bool.False
+}
