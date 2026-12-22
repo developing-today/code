@@ -217,3 +217,42 @@ expect {
         _ => Bool.False
     }
 }
+
+mixed_group_parity : GridLine.Cell, GridLine.Cell, Bool -> Bool
+mixed_group_parity = |first_origin, second_origin, blockers| {
+    parity_grid = { columns: 3, rows: 3 }
+    parity_opacity = |point| blockers and point.x == 1 and point.y == 1
+    parity_first : FieldOfView.ShapedObserver
+    parity_first = { cell: first_origin, radius: 1, shape: FieldOfView.Shape.Diamond }
+    parity_second : FieldOfView.ShapedObserver
+    parity_second = { cell: second_origin, radius: 2, shape: FieldOfView.Shape.Square }
+    match (
+        FieldOfView.scan_shape(parity_grid, first_origin, 1, FieldOfView.Shape.Diamond, 100, parity_opacity),
+        FieldOfView.scan_shape(parity_grid, second_origin, 2, FieldOfView.Shape.Square, 100, parity_opacity),
+    ) {
+        (Ok(individual_first), Ok(individual_second)) => {
+            expected_budget = individual_first.trace_cells + individual_second.trace_cells
+            row_major_points = List.map_with_index(List.repeat(Bool.True, 9), |_, i| (i % 3, i / 3))
+            both_visible = List.concat(coords(individual_first.visible), coords(individual_second.visible))
+            expected_union = List.keep_if(row_major_points, |candidate| List.any(both_visible, |visible_pos| visible_pos == candidate))
+            match (
+                FieldOfView.trace_budget_many_shapes(parity_grid, [parity_first, parity_second]),
+                FieldOfView.scan_many_shapes(parity_grid, [parity_first, parity_second], expected_budget, parity_opacity),
+                FieldOfView.scan_many_shapes(parity_grid, [parity_second, parity_first], expected_budget, parity_opacity),
+            ) {
+                (Ok(estimate), Ok(ordered_union), Ok(reversed_union)) => estimate == expected_budget
+                    and ordered_union.trace_cells == expected_budget and reversed_union.trace_cells == expected_budget
+                    and coords(ordered_union.visible) == expected_union and coords(reversed_union.visible) == expected_union
+                _ => Bool.False
+            }
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    all_group_origins = List.map_with_index(List.repeat(Bool.True, 9), |_, i| at(i % 3, i / 3))
+    List.all(all_group_origins, |first_origin| List.all(all_group_origins, |second_origin|
+        mixed_group_parity(first_origin, second_origin, Bool.False)
+            and mixed_group_parity(first_origin, second_origin, Bool.True)))
+}
