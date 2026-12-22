@@ -195,7 +195,7 @@ pub struct ViewSection {
 
 impl ViewSection {
     fn push(&mut self, entry: TransparencyEntry, max: usize) {
-        self.total += 1;
+        self.total = self.total.saturating_add(1);
         if max == 0 {
             self.truncated = true;
             return;
@@ -374,7 +374,7 @@ pub fn replay_with_appeals<R: BufRead>(
     let mut buf = Vec::new();
     let mut line = 0_u64;
     loop {
-        line += 1;
+        line = line.saturating_add(1);
         let Some(terminated) = next_line(&mut journal, &mut buf, limits.max_line_bytes, line)?
         else {
             break;
@@ -479,7 +479,7 @@ fn next_line<R: BufRead>(
         return Ok(None);
     }
     let terminated = buf.last() == Some(&b'\n');
-    if buf.len() > max || (!terminated && read as u64 == cap) {
+    if buf.len() > max || (!terminated && u64::try_from(read).unwrap_or(u64::MAX) == cap) {
         return Err(TransparencyError::OversizedLine { line });
     }
     Ok(Some(terminated))
