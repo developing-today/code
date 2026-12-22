@@ -134,3 +134,32 @@ the same pinned-first order as projected pages, without wrapping. Hidden,
 filtered-out, and missing anchors return the same `NotVisible` error.
 `Boundary` means the visible anchor has no adjacent row in the requested
 direction. The helper does not choose which quests a caller may see.
+## Exported constants, helpers, and nominal types
+
+The prose above covers the primary projection and transition entry points. Each
+module also exports the following helpers, constants, and nominal types:
+
+- `Meter`
+  - Types: `Thresholds := { critical_bps, warning_bps }`, `Band := [Empty, Critical, Low, Normal, Full]`, `Projection`, `Failure := [BadCapacity, BadThresholds, BadSegments]`, `Segmented := { meter, fills }`, `Transition := { change_bps, band_changed, overflow_changed, scale_changed }`.
+- `QuestLog`
+  - Constants: `max_entries : U64`, `max_page_size : U64`.
+  - Helpers: `has_more : Page -> Bool`, `visible_total : Page -> U64`, `is_empty_page : Page -> Bool`, `objectives_complete : Entry -> Bool`.
+  - Types: `Status := [Hidden, Active, Ready, Done]`, `Filter := [Current, Completed, All]`, `Entry`, `Page`, `Failure := [TooManyEntries, BadPageSize, BadEntry, DuplicateId]`, `LocatedPage := { offset, page }`, `LocateFailure := [Projection(Failure), NotVisible]`, `IndexedPage := { index, page_count, offset, page }`, `Direction := [Next, Previous]`, `NavigateFailure := [Projection(Failure), NotVisible, Boundary]`.
+- `Dialogue`
+  - Constants: `max_choices : U64`.
+  - Helpers: `enabled_count : Panel -> U64`, `disabled_count : Panel -> U64`, `has_enabled_choices : Panel -> Bool`, `focused_id : Panel -> Try(Str, [NoFocus])`.
+  - Types: `Availability := [Enabled, Disabled(Str)]`, `Choice := { id, label, availability }`, `Cursor := [Stay, Next, Previous]`, `Focus := [None, On(Str)]`, `Panel := { prompt, choices, focus }`, `Failure := [BadPrompt, TooManyChoices, BadChoice, DuplicateId, Unavailable]`.
+- `TurnOrder`
+  - Constants: `max_entries : U64`.
+  - Helpers: `has_active : Panel -> Bool`, `active_entry : Panel -> Try(Entry, [NoActive])`, `waiting_count : Panel -> U64`, `out_count : Panel -> U64`.
+  - Types: `Status := [Ready, Waiting, Out]`, `Entry := { id, label, status }`, `Row`, `Panel := { round, rows, ready }`, `Failure := [BadRound, TooManyEntries, BadEntry, DuplicateId, InvalidActive]`, `StatusChange := { id, before, after }`, `Transition`.
+- `Composer`
+  - Constants: `max_limit : U64`.
+  - Helpers: `can_send : Panel -> Bool`, `is_blocked : Panel -> Bool`, `is_overflowing : Panel -> Bool`.
+  - Types: `Access := [Writable, NoConversation, ReadOnly, Sending]`, `Status := [Ready, NoConversation, ReadOnly, AlreadySending, Empty, TooLong]`, `Panel := { bytes, remaining, overflow, status }`, `Failure := [BadLimit]`, `ReplacementBudget := { bytes, remaining, overflow }`, `ReplacementFailure := [BadLimit, InvalidRange, SplitCodepoint]`.
+- `TradeReview`
+  - Helpers: `total_units : List(Line) -> U64`, `give_units : Offer -> U64`, `receive_units : Offer -> U64`, `line_count : Offer -> U64`, `matches : Review, Offer -> Bool`.
+  - Types: `Line := { item, units }`, `Offer := { trade_id, revision, give, receive }`, `Review`, `Failure := [BadTradeId, EmptySide, TooManyItems, BadLine, DuplicateItem, ChangedOffer]`, `Change := { item, previous, current }`, `Difference := { revision_changed, give, receive }`.
+- `Equipment`
+  - Helpers: `is_equipped : Row -> Bool`, `has_alternatives : Row -> Bool`, `equipped_count : List(Row) -> U64`, `empty_slot_count : List(Row) -> U64`, `find_row : List(Row), Str -> Try(Row, [NotFound])`.
+  - Types: `Slot := { id, label }`, `Gear := { id, label, slot }`, `Assignment := { slot, gear }`, `Occupant := [Empty, Equipped(Gear)]`, `Row`, `Failure := [TooManyRows, BadText, DuplicateSlot, DuplicateGear, InvalidAssignment]`, `Selection`, `Preview := { slot, before, after }`, `PreviewFailure := [Unchanged, MissingAlternative]`.
