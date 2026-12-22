@@ -136,18 +136,32 @@ WeekWindow := {}.{
     longest_span : List(Window) -> Try(Span, ManyFailure)
     longest_span = |windows| match open_ranges(windows) {
         Err(reason) => Err(reason)
-        Ok(ranges) => {
-            best = List.fold(ranges, { start: 0.U64, length: 0.U64 }, |current, range|
-                longer_span(current, { start: range.start, length: range.stop - range.start }))
-            count = List.len(ranges)
-            if count < 2 { Ok(best) }
-            else match (List.first(ranges), List.get(ranges, count - 1)) {
-                (Ok(first), Ok(last)) => if first.start == 0 and last.stop == 10_080 {
-                    Ok(longer_span(best, { start: last.start, length: 10_080 - last.start + first.stop }))
-                } else { Ok(best) }
-                _ => Ok(best)
-            }
-        }
+        Ok(ranges) => Ok(longest_in_ranges(ranges))
+    }
+
+    Gap := [NoGap, ClosedSpan(Span)].{}
+
+    ## Return the longest continuous closed span over the repeating week.
+    ## Join the week boundary and choose the earliest start on ties.
+    longest_gap : List(Window) -> Try(Gap, ManyFailure)
+    longest_gap = |windows| match closed_ranges(windows) {
+        Err(reason) => Err(reason)
+        Ok(ranges) => if List.is_empty(ranges) { Ok(Gap.NoGap) }
+            else { Ok(Gap.ClosedSpan(longest_in_ranges(ranges))) }
+    }
+}
+
+longest_in_ranges : List(WeekWindow.Range) -> WeekWindow.Span
+longest_in_ranges = |ranges| {
+    best = List.fold(ranges, { start: 0.U64, length: 0.U64 }, |current, range|
+        longer_span(current, { start: range.start, length: range.stop - range.start }))
+    count = List.len(ranges)
+    if count < 2 { best }
+    else match (List.first(ranges), List.get(ranges, count - 1)) {
+        (Ok(first), Ok(last)) => if first.start == 0 and last.stop == 10_080 {
+            longer_span(best, { start: last.start, length: 10_080 - last.start + first.stop })
+        } else { best }
+        _ => best
     }
 }
 

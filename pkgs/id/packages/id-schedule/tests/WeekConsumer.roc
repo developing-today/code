@@ -313,3 +313,16 @@ expect {
         _ => Bool.False
     })
 }
+
+expect match (
+    WeekWindow.longest_gap([when(1, 0, 60)]),
+    WeekWindow.longest_gap([when(0, 0, 60), when(3, 720, 60)]),
+    WeekWindow.longest_gap([when(0, 0, 5040), when(3, 720, 5040)]),
+    WeekWindow.longest_gap([]),
+) {
+    (Ok(WeekWindow.Gap.ClosedSpan(wrapped_gap)), Ok(WeekWindow.Gap.ClosedSpan(tied_gap)),
+        Ok(WeekWindow.Gap.NoGap), Err(WeekWindow.ManyFailure.InvalidCount)) =>
+            wrapped_gap.start == 1500 and wrapped_gap.length == 10020
+                and tied_gap.start == 60 and tied_gap.length == 4980
+    _ => Bool.False
+}
