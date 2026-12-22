@@ -224,3 +224,10 @@ expect {
     List.all(glyph_checks, |is_correct| is_correct)
         and Str.contains(Pdf.render_str(Pdf.doc("", [Pdf.paragraph("¿Ā")])), "(??) Tj")
 }
+
+expect {
+    punctuation_pdf = Pdf.render_str(Pdf.doc("", [Pdf.paragraph("“A” – ‘B’ — … • 🙂")]))
+    Str.contains(punctuation_pdf, "(\\223A\\224 \\226 \\221B\\222 \\227 \\205 \\225 ?) Tj")
+        and xref_consistent(punctuation_pdf)
+        and List.all(Str.to_utf8(punctuation_pdf), |byte| byte < 128)
+}

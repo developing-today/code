@@ -39,3 +39,7 @@ Text preserves printable ASCII and the U+00C0–U+00FF subset of WinAnsi
 characters in this subset are encoded as ASCII PDF octal escapes.
 Unsupported Unicode, such as emoji, still renders as `?`; this is not
 general Unicode font support.
+
+Common smart single and double quotes, en and em dashes, ellipsis and
+bullet also use the existing WinAnsi fonts. The byte assignments follow
+[Adobe's PDF Reference 1.7, Appendix D](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf#page=998).
