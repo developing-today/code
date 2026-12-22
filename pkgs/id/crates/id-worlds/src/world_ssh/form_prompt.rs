@@ -34,7 +34,11 @@ pub(super) fn terminal_form_prompt(form: &crate::world_presentation::FormSurface
                 FormActionKind::Submit => "submit",
                 FormActionKind::Cancel => "cancel",
             };
-            format!("{} — {} ({kind})", action.id, action.label)
+            format!(
+                "{} — {} ({kind})",
+                terminal_text(&action.id),
+                terminal_text(&action.label)
+            )
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -155,11 +159,13 @@ pub(super) fn terminal_form_answer_frame(
         if object.len() != 2 || !object.contains_key("action") || !object.contains_key("values") {
             return Err("form response requires exactly action and values".to_owned());
         }
-        let action = object["action"]
-            .as_str()
+        let action = object
+            .get("action")
+            .and_then(serde_json::Value::as_str)
             .ok_or_else(|| "form response action must be a string".to_owned())?;
-        let values = object["values"]
-            .as_object()
+        let values = object
+            .get("values")
+            .and_then(serde_json::Value::as_object)
             .cloned()
             .ok_or_else(|| "form response values must be an object".to_owned())?;
         (action.to_owned(), values)
