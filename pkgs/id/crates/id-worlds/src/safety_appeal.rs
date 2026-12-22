@@ -333,7 +333,7 @@ impl AppealLog {
     /// File an appeal: check it against the operator's `view` and the
     /// caller's `standing`, then append it, writing the line under
     /// `operator_dir` when given. Filing the same signed appeal twice
-    /// returns the fact already logged. `open` lists the ids of appeals
+    /// returns the fact already logged. `decided` reports which appeal ids are
     /// already decided (pass the closure log), so one appellant has at
     /// most one open appeal per action.
     ///
