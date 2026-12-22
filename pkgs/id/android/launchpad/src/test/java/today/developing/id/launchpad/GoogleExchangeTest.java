@@ -64,10 +64,12 @@ public class GoogleExchangeTest {
         assertThrows(JSONException.class, () -> new GoogleExchange.Login(body, COOKIE));
     }
 
-    @Test public void nullInputsFailSafelyWithCheckedExceptionsOrFallbackMessage() {
+    @Test public void nullInputsFailSafelyWithCheckedExceptionsOrFallbackMessage() throws Exception {
         assertTrue(GoogleExchange.messageFor(null).contains("Launchpad"));
         assertThrows(JSONException.class, () -> new GoogleExchange.Challenge(null));
+        assertThrows(JSONException.class, () -> new GoogleExchange.Challenge(new JSONObject().put("ticket", 123)));
         assertThrows(JSONException.class, () -> new GoogleExchange.Login(null, COOKIE));
+        assertThrows(JSONException.class, () -> new GoogleExchange.Login(new JSONObject().put("id", 42), COOKIE));
         assertThrows(JSONException.class, () -> GoogleExchange.finish(null, "tok"));
     }
 }

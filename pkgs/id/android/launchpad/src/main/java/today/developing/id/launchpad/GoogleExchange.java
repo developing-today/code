@@ -35,10 +35,18 @@ final class GoogleExchange {
 
         Challenge(JSONObject data) throws JSONException, Rejected {
             if (data == null) throw new JSONException("Invalid Google challenge");
-            ticket = data.getString("ticket");
-            JSONObject options = data.getJSONObject("options");
-            if (!WEB_CLIENT_ID.equals(options.getString("clientId"))) throw new Rejected("google_client");
-            nonce = options.getString("nonce");
+            Object rawTicket = data.opt("ticket");
+            if (!(rawTicket instanceof String)) throw new JSONException("Invalid Google challenge");
+            ticket = (String) rawTicket;
+            JSONObject options = data.optJSONObject("options");
+            if (options == null) throw new JSONException("Invalid Google challenge");
+            Object rawClientId = options.opt("clientId");
+            if (!(rawClientId instanceof String) || !WEB_CLIENT_ID.equals(rawClientId)) {
+                throw new Rejected("google_client");
+            }
+            Object rawNonce = options.opt("nonce");
+            if (!(rawNonce instanceof String)) throw new JSONException("Invalid Google challenge");
+            nonce = (String) rawNonce;
             if (!HEX.matcher(ticket).matches() || !HEX.matcher(nonce).matches()) {
                 throw new JSONException("Invalid Google challenge");
             }
@@ -50,7 +58,9 @@ final class GoogleExchange {
 
         Login(JSONObject body, String header) throws JSONException {
             if (body == null) throw new JSONException("Invalid Launchpad session");
-            id = body.getString("id");
+            Object rawId = body.opt("id");
+            if (!(rawId instanceof String)) throw new JSONException("Invalid Launchpad session");
+            id = (String) rawId;
             if (!USER_ID.matcher(id).matches() || header == null || !COOKIE.matcher(header).matches()) {
                 throw new JSONException("Invalid Launchpad session");
             }
@@ -63,7 +73,9 @@ final class GoogleExchange {
     }
 
     static Login finish(Challenge challenge, String token) throws IOException, JSONException {
-        if (challenge == null || challenge.ticket == null) throw new JSONException("Invalid Google challenge");
+        if (challenge == null || challenge.ticket == null || !HEX.matcher(challenge.ticket).matches()) {
+            throw new JSONException("Invalid Google challenge");
+        }
         if (token == null || token.isEmpty() || token.length() > 16384) throw new JSONException("Invalid token");
         return post(new JSONObject().put("op", "finish").put("ticket", challenge.ticket)
                 .put("response", new JSONObject().put("id", token)), Login::new);
