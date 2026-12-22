@@ -114,3 +114,30 @@ expect same(
     Weekly.preview(year_turn_rule(2, Weekly.Ending.Until(year_turn_day(14))), year_turn_day(6), year_turn_day(37), 20),
     [20240108], Bool.False,
 )
+
+expect {
+    rule = {
+        start: { year: 2024, month: 1, day: 1 },
+        interval: 1,
+        weekdays: [Recurrence.Weekday.Monday, Recurrence.Weekday.Wednesday],
+        ending: Weekly.Ending.Count(4),
+        excluded: [{ year: 2024, month: 1, day: 3 }],
+    }
+    on_mon = match Weekly.occurs_on(rule, { year: 2024, month: 1, day: 1 }) {
+        Ok(hit) => hit
+        Err(_) => Bool.False
+    }
+    excluded_wed = match Weekly.occurs_on(rule, { year: 2024, month: 1, day: 3 }) {
+        Ok(hit) => !hit
+        Err(_) => Bool.False
+    }
+    next_after_tue = match Weekly.next_on_or_after(rule, { year: 2024, month: 1, day: 2 }, { year: 2024, month: 1, day: 31 }) {
+        Ok(Weekly.Next.On(d)) => d.year == 2024 and d.month == 1 and d.day == 8
+        _ => Bool.False
+    }
+    past_count = match Weekly.next_on_or_after(rule, { year: 2024, month: 1, day: 15 }, { year: 2024, month: 1, day: 31 }) {
+        Ok(Weekly.Next.None) => Bool.True
+        _ => Bool.False
+    }
+    on_mon and excluded_wed and next_after_tue and past_count
+}
