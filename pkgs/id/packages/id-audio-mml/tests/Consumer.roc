@@ -417,3 +417,28 @@ expect match (
     (Err(TempoMap.Failure.InvalidMap), Err(TempoMap.Failure.InvalidMap), Err(TempoMap.Failure.Outside)) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    seek_map_fixture = [change(0, 120), change(4, 60)]
+    match (
+        TempoMap.tick_at(seek_map_fixture, 0, 6),
+        TempoMap.tick_at(seek_map_fixture, 124999, 6),
+        TempoMap.tick_at(seek_map_fixture, 125000, 6),
+        TempoMap.tick_at(seek_map_fixture, 187499, 6),
+        TempoMap.tick_at(seek_map_fixture, 187500, 6),
+        TempoMap.tick_at(seek_map_fixture, 250000, 6),
+        TempoMap.tick_at(seek_map_fixture, 250001, 6),
+    ) {
+        (Ok(0), Ok(3), Ok(4), Ok(4), Ok(5), Ok(6), Err(TempoMap.Failure.Outside)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (
+    TempoMap.tick_at([change(0, 120)], 0, 0),
+    TempoMap.tick_at([change(1, 120)], 0, 0),
+    TempoMap.tick_at([change(0, 120)], 0, 12289),
+) {
+    (Ok(0), Err(TempoMap.Failure.InvalidMap), Err(TempoMap.Failure.Outside)) => Bool.True
+    _ => Bool.False
+}

@@ -120,3 +120,8 @@ nonempty scores; a zero-length score retains its opening tempo.
 A tempo change is active at its exact tick and stays active until the next
 change. The independent `TempoMap.at` API returns elapsed microseconds,
 not BPM; both validate the full map.
+
+`TempoMap.tick_at(changes, microseconds, end_tick)` returns the greatest
+tick whose rounded elapsed time is no greater than the requested time.
+The end boundary is inclusive; requests past it return `Outside`.
+The timing and rounding convention is the same as `TempoMap.at`.
