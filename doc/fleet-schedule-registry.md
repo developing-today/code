@@ -507,6 +507,20 @@ and cadences preserved. OpenChamber scheduled tasks remain on the configured
 `opencode-route` / `workhorse` route. The separate #3026 claimant / executor
 remains on its own protocol.
 
+Surface 2a repo drift audit 2026-12-22 (main `605cf76f9c`, Refs #20792,
+#4988, #16851, #20225): verified all 33 rows (27 enabled, 6 disabled;
+all `America/Chicago`, `opencode-route / workhorse`) match the dated
+snapshot `doc/2026-12-14_1334_openchamber-schedules.json` (which records
+25 `sent`, 6 disabled `success`, and 2 enabled `error` runs:
+`oc-code-02`, `oc-code-03`), verified `f1b4a33b-14d5-4a69-9ad6-d221e42e3ac9`
+against `pm-stack/opencode-claimant/install.mjs` (`*/5 * * * *`,
+`opencode-route/workhorse`, `build`, `pm-stack/opencode-claimant/prompt.md`,
+`bin/scratch-worktree.mjs`), and verified `9b450f41-69ec-4dfd-9717-c48f2d89d446`
+against `doc/fleet-schedules/openchamber-conductor.prompt.md`
+(`--cadence-minutes 20`, `pkgs/fleet/conductor-hosted/client/conductor.ts`).
+Live laptop OpenChamber store state after `2026-12-14T00:52:07Z` is not
+readable from the repository.
+
 Surface 1 shift roster reconciled 2026-11-26 (#15341): the 22
 `repo-queue-worker-shift*` rows in Surface 1 are the pilot-project
 generation (2026-11-03 census); the current generation in the cron
