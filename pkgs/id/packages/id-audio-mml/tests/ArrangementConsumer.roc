@@ -343,3 +343,31 @@ expect match (Arrangement.retrograde({ length_ticks: 12, events: [] }),
         silent_score.length_ticks == 12 and List.len(silent_score.events) == 0
     _ => Bool.False
 }
+
+expect {
+    tempo_mirror_input : Arrangement.Score
+    tempo_mirror_input = { timeline: { length_ticks: 12, events: [{ start_tick: 2, duration_ticks: 4, midi: 64 }] },
+        tempos: [{ tick: 0, bpm: 120 }, { tick: 4, bpm: 90 }, { tick: 10, bpm: 150 }, { tick: 12, bpm: 200 }] }
+    match Arrangement.retrograde_with_tempos(tempo_mirror_input) {
+        Err(_) => Bool.False
+        Ok(tempo_mirrored_score) => match (
+            TempoMap.at(tempo_mirror_input.tempos, 12),
+            TempoMap.at(tempo_mirrored_score.tempos, 12),
+        ) {
+            (Ok(before_duration), Ok(after_duration)) => before_duration == after_duration
+                and tempo_pairs(tempo_mirrored_score) == [(0, 150), (2, 90), (8, 120)]
+                and List.map(tempo_mirrored_score.timeline.events, |note| note.start_tick) == [6]
+            _ => Bool.False
+        }
+    }
+}
+
+expect match (
+    Arrangement.retrograde_with_tempos({ timeline: { length_ticks: 0, events: [] }, tempos: [{ tick: 0, bpm: 120 }] }),
+    Arrangement.retrograde_with_tempos({ timeline: { length_ticks: 0, events: [] },
+        tempos: [{ tick: 0, bpm: 120 }, { tick: 1, bpm: 90 }] }),
+) {
+    (Ok(empty_reversed_score), Err(Arrangement.TempoFailure.InvalidTempo)) =>
+        tempo_pairs(empty_reversed_score) == [(0, 120)]
+    _ => Bool.False
+}
