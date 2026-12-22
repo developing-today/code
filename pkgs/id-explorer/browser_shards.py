@@ -43,7 +43,7 @@ def outputs(names):
     return {name + "-web.wasm" for name in names}
 
 
-def collect(parts, source, dest):
+def collect(parts, source, dest, apps):
     expected = {
         source / f"roc-web-{i}" / name
         for i, group in enumerate(parts)
@@ -61,12 +61,15 @@ def collect(parts, source, dest):
     dest.mkdir(parents=True, exist_ok=True)
     for path in expected:
         shutil.copyfile(path, dest / path.name)
+        # Match build-apps.sh for consumers that load the app-local build.
+        app = path.name.removesuffix("-web.wasm")
+        shutil.copyfile(path, apps / app / "web" / path.name)
 
 
 def main(args):
     parts = groups(ROOT)
     if args == ["collect"]:
-        collect(parts, ROOT.parent / "id-explorer/roc-inputs", WEB / "web/apps")
+        collect(parts, ROOT.parent / "id-explorer/roc-inputs", WEB / "web/apps", ROOT / "apps")
     elif (
         len(args) == 2 and args[0] == "build" and args[1] in map(str, range(len(parts)))
     ):
