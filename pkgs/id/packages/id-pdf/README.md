@@ -2,7 +2,7 @@
 
 Render structured content to a PDF 1.4 document in memory. File writing and download belong to the caller.
 
-- `Pdf`: compose documents from blocks such as paragraphs and explicit page breaks, then render the result. The consumer checks page count and independently compares the cross-reference table with actual byte positions.
+- `Pdf`: compose documents (`doc`, `doc_with_size`, `letter`, `a4`, `default_margin`) from blocks (`heading`, `paragraph`, `bullet_list`, `numbered_list`, `table`, `rule`, `spacer`, `page_break`), then render (`render_str`, `render_bytes`, `render_with_budget`, `render_with_page_limit`) or inspect budgets (`source_usage`, `page_count_with_budget`). The consumer checks page count and independently compares the cross-reference table with actual byte positions.
 
 The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
 
