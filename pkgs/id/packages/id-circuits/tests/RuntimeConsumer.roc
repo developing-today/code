@@ -113,3 +113,26 @@ expect {
     List.all(times, |duration| List.all(loads, |load| List.all(fractions, |fraction|
         balance_threshold_agrees(duration, load, fraction))))
 }
+
+expect {
+    first_load : Runtime.LoadSegment
+    first_load = { duration_min: 1, load_mw: 61 }
+    later_load : Runtime.LoadSegment
+    later_load = { duration_min: 2, load_mw: 60 }
+    match (
+        Runtime.remaining_after(9, 10_000, [first_load, later_load]),
+        Runtime.remaining_after(3, 10_000, [first_load, later_load, { ..first_load, load_mw: 0 }]),
+        Runtime.remaining_after(10, 10_000, [first_load, { ..first_load, load_mw: 0 }]),
+        Runtime.remaining_after(9, 10_000, []),
+        Runtime.remaining_after(9, 0, []),
+        Runtime.remaining_after(1_000_000_000_001, 10_000, []),
+        Runtime.remaining_after(0, 10_000, List.repeat({ ..first_load, duration_min: 0 }, 64)),
+        Runtime.remaining_after(9, 10_000, List.repeat(first_load, 65)),
+    ) {
+        (Ok(5), Err(Runtime.SequenceFailure.SegmentFailed(1, Runtime.RemainingFailure.InsufficientEnergy)),
+            Err(Runtime.SequenceFailure.SegmentFailed(1, Runtime.RemainingFailure.LoadOutOfRange)), Ok(9),
+            Err(Runtime.SequenceFailure.FractionOutOfRange), Err(Runtime.SequenceFailure.EnergyOutOfRange),
+            Ok(0), Err(Runtime.SequenceFailure.TooManySegments)) => Bool.True
+        _ => Bool.False
+    }
+}
