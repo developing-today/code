@@ -164,3 +164,16 @@ bytes and picked labels to 96; ASCII control characters are refused.
 Use the returned `ready` to control the visual state of a create button,
 not to authorize creation. The host still verifies availability, avatar
 and class rules, and confirmation. The card renders no content itself.
+
+### Refresh an equipment preview
+
+Keep the slot ID and selected gear ID in view state, not indices from the
+previous list. After gear or assignments change, call `Equipment.project`
+again and recover the slot with `Equipment.find_row`. Pass only that
+fresh row to `Equipment.preview`. If the row or alternative disappeared,
+discard the preview and ask the player to choose again. An unchanged
+preview needs no equipment command.
+
+On confirmation, use the same stable IDs with the host's equipment
+command and render its result. The preview does not reserve the item or
+check whether the host can still equip it.
