@@ -6301,6 +6301,39 @@
     ],
     "title": "Lumber Board-Foot"
   },
+  "lunar-lander": {
+    "cabinetIcon": "/try/store/cabinet-icons/lunar-lander.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "lunar-lander",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/lunar-lander.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Lunar Lander"
+  },
   "mahjong-solitaire": {
     "cabinetIcon": "/try/store/cabinet-icons/mahjong-solitaire.svg",
     "category": "game",
@@ -9885,6 +9918,39 @@
     ],
     "title": "Slitherlink"
   },
+  "snake-arena": {
+    "cabinetIcon": "/try/store/cabinet-icons/snake-arena.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "snake-arena",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/snake-arena.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Snake Arena"
+  },
   "sokoban": {
     "cabinetIcon": "/try/store/cabinet-icons/sokoban.svg",
     "category": "game",
@@ -10668,6 +10734,39 @@
       "world"
     ],
     "title": "Telnet Viewer"
+  },
+  "tempest-tunnel": {
+    "cabinetIcon": "/try/store/cabinet-icons/tempest-tunnel.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "tempest-tunnel",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/tempest-tunnel.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Tempest Tunnel"
   },
   "tents-and-trees": {
     "cabinetIcon": "/try/store/cabinet-icons/tents-and-trees.svg",
