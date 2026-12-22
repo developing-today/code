@@ -20,9 +20,9 @@ import {warehouse,WAREHOUSE_HALF_W,WAREHOUSE_W,WAREHOUSE_H,directory as warehous
 import {atmosphere,alcoholStage,CHAT_CHANNELS,parseChatChannel,canHearMessage} from './atmosphere.mjs'
 import {backroom,createPoolAnimator,shoot} from './backroom.mjs'
 import {connect} from './sync.mjs'
-import {history as journal} from './history.mjs'
+import {history as journal, createIdentityWatcher} from './history.mjs'
 import {wardrobe,skin,visit} from './wardrobe.mjs'
-import {boards} from './boards.mjs'
+import {boards,isPoolGame,resolveBoardSource} from './boards.mjs'
 import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
@@ -909,11 +909,100 @@ if (HAS_DOM) {
   let submitSeq=0
   let exits=[], scope='guest', till=0, notice='', active, emoteUntil=0, hide=false, atmo, tube, travel, session
   let rafId=0, idleTimer=0, scheduler=null, lastWorkMs=null, lastIdleVisualSig=''
+  let identityWatcher=null, identityListeners=[], identityLocked=false
   const motionMedia=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   let mediaReduced=Boolean(motionMedia?.matches)
   const isReduced=()=>Boolean(mediaReduced||(atmo?.prefs?atmo.prefs.gentle:api.stage?.()?.still))
+  function setIdentityLocked(locked){
+    identityLocked=Boolean(locked)
+    if(canvas?.dataset){
+      if(identityLocked)canvas.dataset.identityLocked='true'
+      else delete canvas.dataset.identityLocked
+    }
+    if(dialog?.dataset){
+      if(identityLocked)dialog.dataset.identityLocked='true'
+      else delete dialog.dataset.identityLocked
+    }
+    const privateTriggers=dialog?.querySelectorAll?.('[data-private-control]')??[]
+    for(const el of privateTriggers){
+      el.disabled=identityLocked||el.dataset.baseDisabled==='true'
+    }
+  }
+  function markPrivate(el,baseDisabled=false){
+    if(!el)return el
+    if(el.dataset){
+      el.dataset.privateControl='true'
+      el.dataset.baseDisabled=String(Boolean(baseDisabled))
+    }
+    el.disabled=Boolean(baseDisabled||identityLocked)
+    return el
+  }
+  function invalidateSessionState(){
+    pendingSubmitQueue.length=0
+    chatTiming.flush()
+    bubbles.delete?.(player.id)
+    bubbleSpeakers.clear()
+    offscreenSpeakers.clear()
+    chat.length=0
+    concealPrivate()
+    api.contacts?.lock?.()
+  }
+  function disposeIdentityWatcher(){
+    for(const [target,type,fn] of identityListeners.splice(0)){
+      target?.removeEventListener?.(type,fn)
+    }
+    identityWatcher?.dispose?.()
+    identityWatcher=null
+  }
+  function attachIdentityWatcher(){
+    disposeIdentityWatcher()
+    const probe=async()=>{
+      if(typeof navigator!=='undefined'&&navigator.onLine===false)
+        return {ok:false,transient:true,status:0,reason:'offline'}
+      const res=await fetch('/try/player/profile',{mode:'same-origin',credentials:'same-origin',
+        redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)})
+      if(!res.ok)return {ok:false,transient:true,status:res.status}
+      const data=await res.json()
+      if(!data||!Object.hasOwn(data,'id'))return {ok:false,transient:true,status:200,reason:'malformed'}
+      if(data.id===null)return 'guest'
+      if(account(data.id))return data.id
+      return {ok:false,transient:true,status:200,reason:'invalid-id'}
+    }
+    identityWatcher=createIdentityWatcher({
+      initialScope:scope,
+      probe,
+      minIntervalMs:5000,
+      onStateChange:st=>{
+        if(roomClosed)return
+        if(scope==='guest'&&st.status==='transient')return
+        setIdentityLocked(st.privateControlsLocked)
+      },
+      onTransientError:()=>{
+        if(roomClosed||scope==='guest')return
+        setIdentityLocked(true)
+      },
+      onScopeChange:({to})=>{
+        if(roomClosed)return
+        scope=to
+        setIdentityLocked(true)
+        invalidateSessionState()
+        accountChanged()
+        disposeIdentityWatcher()
+      },
+    })
+    const onVisibility=()=>{if(!document.hidden&&!roomClosed)void identityWatcher?.check('visibility')}
+    const onFocus=()=>{if(!roomClosed)void identityWatcher?.check('focus')}
+    const onOnline=()=>{if(!roomClosed)void identityWatcher?.check('online')}
+    const onStorage=e=>{if(!roomClosed&&e&&'key' in e)void identityWatcher?.notifyStorage(e.key)}
+    const listen=(target,type,fn)=>{target?.addEventListener?.(type,fn);identityListeners.push([target,type,fn])}
+    listen(document,'visibilitychange',onVisibility)
+    listen(window,'focus',onFocus)
+    listen(window,'online',onOnline)
+    listen(window,'storage',onStorage)
+    return identityWatcher
+  }
   function local(k,fallback){try{return JSON.parse(localStorage.getItem(storageKey(scope,place,k)))??fallback}catch{return fallback}}
-  function save(k,v){try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}catch{say('Device storage full')}}
+  function save(k,v){if(identityLocked&&scope!=='guest')return;try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}catch{say('Device storage full')}}
   function clearIdlePoll(){if(idleTimer){clearTimeout(idleTimer);idleTimer=0}}
   function scheduleIdlePoll(){
     if(!idleTimer&&!rafId&&!roomClosed&&!document.hidden&&scheduler){
@@ -1031,8 +1120,10 @@ if (HAS_DOM) {
     if(dialog.open)close()
   }
   function accountChanged(){
+    setIdentityLocked(true)
+    disposeIdentityWatcher()
     if(place){roomClosed=true;canvas.hidden=true;session?.stop()}
-    concealPrivate()
+    invalidateSessionState()
     const root=panel('Account changed')
     $('exit').hidden=true
     dialog.oncancel=e=>e.preventDefault()
@@ -1043,6 +1134,7 @@ if (HAS_DOM) {
   const baseLabels=new WeakMap()
   function roomDenied(reason=''){
     roomClosed=true
+    disposeIdentityWatcher()
     concealPrivate()
     session?.stop()
     canvas.hidden=true
@@ -1065,7 +1157,8 @@ if (HAS_DOM) {
     seatFacing:()=>travel?.seat?.()?.facing??player.seat?.facing??null,
     recordGraph:entry=>log('fixture',{key:entry?.fixture??'chess',action:entry?.kind,mode:entry?.mode}),
     onRoomEmptyReload:room=>{say(room+' reset complete');if(room==='Arcade')refreshArcade?.();wake()},
-    sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args)}
+    sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args),
+    get boardSource(){return resolveBoardSource(api.currentGame?.id)}}
   function log(...args){api.log(...args)}
   function express(value){
     if(tube.riding()||player.emote==='fall'){close();return}
@@ -1097,7 +1190,7 @@ if (HAS_DOM) {
   function readRoom(){openRoomText(api,()=>({nearby,active,seated:!!travel.seat(),riding:tube.riding()}))}
   function menu(){
     const root=panel((api.rooms.current()?.name||'Super')+' · '+player.name)
-    button(root,'Rooms',()=>rooms(api))
+    markPrivate(button(root,'Rooms',()=>rooms(api)))
     button(root,'Random cabinet',()=>{
       const pool=(api.catalog??[]).filter(g=>g?.id&&g.id!=='super')
       if(!pool.length)return
@@ -1125,8 +1218,8 @@ if (HAS_DOM) {
     button(root,atmo.muted()?'Sound on':'Mute',()=>{atmo.mute();log('settings',{key:'audio',value:!atmo.muted()});menu()})
     button(root,'Sound & light',()=>atmo.settings())
     button(root,'Settings',showSettings)
-    button(root,'Route journal',()=>session.show())
-    button(root,'Change name',()=>{
+    markPrivate(button(root,'Route journal',()=>session.show()))
+    markPrivate(button(root,'Change name',()=>{
       const rootPanel=panel('Public display name')
       const form=document.createElement('form')
       const input=add(form,'input','')
@@ -1134,21 +1227,31 @@ if (HAS_DOM) {
       const submit=add(form,'button','Save');submit.type='submit'
       form.onsubmit=e=>{
         e.preventDefault()
+        if(identityLocked&&scope!=='guest')return
         const s=input.value.trim()
         if(s){player.name=s;save('name',s);save('nameEdited',true);api.pose();close()}
       }
       rootPanel.append(form)
       input.focus()
-    })
+    }))
     button(root,hide?'Show frozen players':'Hide frozen players',()=>{hide=!hide;save('hide',hide);menu()})
-    button(root,'Personal records',()=>boards(api))
-    button(root,'My friends',()=>friends(api,menu)).disabled=!api.contacts.unlock()
-    button(root,'Room safety',()=>roomSafety(api,menu))
+    markPrivate(button(root,'Personal records',()=>{
+      boards(api)
+      const activeId=api.currentGame?.id
+      if(!api.boardSource&&!isPoolGame(activeId)){
+        const validScope=typeof activeId==='string'&&/^[a-z0-9][a-z0-9_-]{0,79}$/.test(activeId)
+        const note=add($('content'),'p','Official signed standings are unavailable for this session. ')
+        const a=link(note,'Launchpad league feed (unsigned JSON) ↗',validScope?'/try/league/api?scope='+encodeURIComponent(activeId)+'&trust=all':'/try/league/api?scope=all')
+        a.rel='noopener noreferrer'
+      }
+    }))
+    markPrivate(button(root,'My friends',()=>friends(api,menu)),!api.contacts.unlock())
+    markPrivate(button(root,'Room safety',()=>roomSafety(api,menu)))
     link(root,'Launchpad ↗','/try/store/')
     add(root,'h3',(place?'In the room · ':'In the hotel · ')+(api.people().length+1))
     for(const p of api.people()){
       const line=add(root,'div',api.contacts.label(p)+' · '+api.room(p.x,p.y)+' ');line.className='people'
-      button(line,'Private contact',()=>editContact(api,menu,p)).disabled=!api.contacts.unlock()
+      markPrivate(button(line,'Private contact',()=>editContact(api,menu,p)),!api.contacts.unlock())
       if(p.game==='rally'&&p.view&&api.read('rally',{}).turn===p.id)button(line,'Watch Rally',()=>launch(api.catalog[0],true))
       if(p.game)button(line,'Open '+p.game,()=>launch(api.catalog.find(g=>g.id===p.game)))
       const k='mute.'+p.id
@@ -1212,7 +1315,7 @@ if (HAS_DOM) {
         const root=panel('Reception')
         add(root,'p','Welcome to Super. Walk north for the arcade, east to the pitches, or around the corner for the bar. Press X near an object to use it.')
         button(root,'Meet people',menu)
-        button(root,'Postcards',()=>postcards(api))
+        markPrivate(button(root,'Postcards',()=>postcards(api)))
         button(root,'Bar',()=>atmo.act({kind:'bar'}))
         const discuss=button(root,'Public feedback',()=>launch({id:'irc',title:'Public feedback · Super',
           launch:'/try/player/?app=irc&room=links&target=id%3Aapp%2Fsuper'}))
@@ -1303,7 +1406,7 @@ if (HAS_DOM) {
       }
     })
     addEventListener('blur',()=>{release();wake()})
-    addEventListener('pagehide',e=>{clearIdlePoll();release();poolAnimator?.stop(false);if(!e.persisted){roomClosed=true;clean();atmo?.dispose?.();log('end',{game:'super'});session?.stop();api.stop?.()}})
+    addEventListener('pagehide',e=>{clearIdlePoll();release();poolAnimator?.stop(false);if(!e.persisted){roomClosed=true;clean();atmo?.dispose?.();log('end',{game:'super'});session?.stop();disposeIdentityWatcher();api.stop?.()}})
     addEventListener('pageshow',e=>{if(e.persisted&&!document.hidden&&!roomClosed)wake()})
     addEventListener('resize',wake)
     document.addEventListener('visibilitychange',()=>{
@@ -1778,6 +1881,7 @@ if (HAS_DOM) {
     const store=await fetch('/try/store/api',{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).catch(()=>null)
     scope=hotelScope(store?.actor)
     if(destination&&(destination.invalid||!account(scope)||!navigator.onLine))return roomDenied()
+    attachIdentityWatcher()
     const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({id,title,launch,namespace,featured})=>({id,title,launch,namespace,featured:featured===true}))
     if(listings?.length)save('catalog',listings)
     const available=listings?.length?listings:local('catalog',[])

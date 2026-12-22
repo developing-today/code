@@ -220,6 +220,8 @@ public final class GraphActivity extends Activity {
         super.onDestroy();
     }
 
+    // Fallback for API 26-32 (and API 33-35 when manifest predictive-back opt-in is absent).
+    // androidx.activity is not a dependency, so API 33+ uses OnBackInvokedCallback directly.
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { back(); }
 

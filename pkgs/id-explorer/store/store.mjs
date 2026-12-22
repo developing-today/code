@@ -13,6 +13,19 @@ import { accountDialog, manageIDs, signOut, approveAndroid } from "./account.mjs
 import { publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
 import { getSharedAudio } from "../community/audio.mjs";
+import {
+  COLLECTIONS_STORAGE_KEY,
+  MAX_COLLECTION_ITEMS,
+  MAX_COLLECTIONS,
+  addToCollection,
+  createCollection,
+  decodeCollectionObject,
+  decodeCollectionShareFragment,
+  encodeCollectionShareFragment,
+  exportPortableSaves,
+  importPortableSaves,
+  removeFromCollection,
+} from "./collections.mjs";
 
 const $ = selector => document.querySelector(selector);
 function el(tag, content, cls) {
@@ -23,6 +36,7 @@ function el(tag, content, cls) {
 }
 function button(label, action, id, cls) {
   const b = el("button",label,cls);
+  b.type = "button";
   if (id) b.id = id;
   b.onclick = async () => {
     b.disabled = true;
@@ -622,6 +636,26 @@ function matchesMood(x, moodId) {
   ].filter(Boolean).join(" ");
   return re.test(text);
 }
+const VERIFIED_CENSUS_STATES = new Set(["verified", "audited", "pass"]);
+
+function isVerifiedListing(x) {
+  if (!x || typeof x !== "object" || x.hidden) return false;
+  const id = String(x.id || "").trim().toLowerCase();
+  if (!id || REPLAY_EXCLUDED_IDS.has(id)) return false;
+  if (x.verified === false || x.census?.verified === false) return false;
+  if (typeof x.censusStatus === "string") {
+    const st = x.censusStatus.trim().toLowerCase();
+    if (st && !VERIFIED_CENSUS_STATES.has(st)) return false;
+    if (VERIFIED_CENSUS_STATES.has(st)) return true;
+  }
+  if (typeof x.census?.status === "string") {
+    const st = x.census.status.trim().toLowerCase();
+    if (st && !VERIFIED_CENSUS_STATES.has(st)) return false;
+    if (VERIFIED_CENSUS_STATES.has(st)) return true;
+  }
+  if (x.census?.verified === true || x.verified === true) return true;
+  return false;
+}
 // END_DISCOVERY_HELPERS
 
 export {
@@ -630,11 +664,117 @@ export {
   dailyFeaturedChallenge,
   isReplayCapable,
   isSuperHosted,
+  isVerifiedListing,
   matchesMood,
   pickRandomApp,
   replayOverlayURL,
   superDeepLink,
   utcDateKey,
+};
+
+// BEGIN_FILTER_A11Y_HELPERS
+const FILTER_NAV_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+]);
+
+function isFilterButtonEnabled(btn) {
+  if (!btn || typeof btn !== "object") return false;
+  if (btn.disabled || btn.hidden) return false;
+  if (typeof btn.hasAttribute === "function") {
+    if (btn.hasAttribute("disabled") || btn.hasAttribute("hidden")) return false;
+  }
+  if (typeof btn.getAttribute === "function") {
+    if (btn.getAttribute("aria-hidden") === "true") return false;
+    if (btn.getAttribute("aria-disabled") === "true") return false;
+  }
+  return true;
+}
+
+function nextFilterIndex(buttons, currentIndex, key, { rtl = false } = {}) {
+  if (!Array.isArray(buttons) || !buttons.length || !FILTER_NAV_KEYS.has(key)) return -1;
+  const enabled = [];
+  for (let i = 0; i < buttons.length; i++) {
+    if (isFilterButtonEnabled(buttons[i])) enabled.push(i);
+  }
+  if (!enabled.length) return -1;
+  if (key === "Home") return enabled[0];
+  if (key === "End") return enabled[enabled.length - 1];
+  const step =
+    key === "ArrowRight" ? (rtl ? -1 : 1) :
+    key === "ArrowLeft" ? (rtl ? 1 : -1) :
+    key === "ArrowDown" ? 1 : -1;
+  const pos = enabled.indexOf(currentIndex);
+  if (pos === -1) return step > 0 ? enabled[0] : enabled[enabled.length - 1];
+  return enabled[(pos + step + enabled.length) % enabled.length];
+}
+
+function ensureFilterButtonType(btn) {
+  if (!btn || typeof btn !== "object") return;
+  const hasTypeAttr = typeof btn.getAttribute === "function" ? btn.getAttribute("type") === "button" : btn.type === "button";
+  if (!hasTypeAttr && typeof btn.setAttribute === "function") btn.setAttribute("type", "button");
+  if (btn.type !== "button") {
+    try { btn.type = "button"; } catch { /* read-only in minimal double */ }
+  }
+}
+
+function syncPressedStates(buttons, isPressed) {
+  if (!buttons) return;
+  for (const btn of buttons) {
+    if (!btn) continue;
+    ensureFilterButtonType(btn);
+    if (typeof btn.setAttribute === "function") {
+      btn.setAttribute("aria-pressed", String(Boolean(isPressed(btn))));
+    }
+  }
+}
+
+const filterNavContainers = new WeakSet();
+
+function installFilterArrowNav(container, selector = "button", { onMove, getDirection } = {}) {
+  if (!container || typeof container.addEventListener !== "function") return null;
+  if (filterNavContainers.has(container)) return null;
+  const handler = event => {
+    if (!event || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!FILTER_NAV_KEYS.has(event.key)) return;
+    const buttons = Array.from(container.querySelectorAll(selector));
+    if (!buttons.length) return;
+    const target = event.target && typeof event.target.closest === "function"
+      ? event.target.closest(selector)
+      : event.target;
+    const currentIndex = buttons.indexOf(target);
+    if (currentIndex === -1) return;
+    const rtl = typeof getDirection === "function"
+      ? getDirection(target) === "rtl"
+      : typeof globalThis.getComputedStyle === "function"
+        ? globalThis.getComputedStyle(target)?.direction === "rtl"
+        : false;
+    const next = nextFilterIndex(buttons, currentIndex, event.key, { rtl });
+    if (next === -1) return;
+    event.preventDefault?.();
+    buttons[next]?.focus?.();
+    if (typeof onMove === "function") onMove(buttons[next], next);
+  };
+  container.addEventListener("keydown", handler);
+  filterNavContainers.add(container);
+  return () => {
+    container.removeEventListener?.("keydown", handler);
+    filterNavContainers.delete(container);
+  };
+}
+// END_FILTER_A11Y_HELPERS
+
+export {
+  FILTER_NAV_KEYS,
+  ensureFilterButtonType,
+  installFilterArrowNav,
+  isFilterButtonEnabled,
+  nextFilterIndex,
+  syncPressedStates,
 };
 function directoryTagList(x) {
   const out = new Set([...(x.genres ?? []), ...(x.tags ?? [])]);
@@ -917,14 +1057,18 @@ function ensureDiscoveryChrome() {
     strip.setAttribute("role", "group");
     strip.setAttribute("aria-label", "Filter by playtime or mood");
     for (const chip of MOOD_CHIPS) {
-      const b = button(chip.label, () => {
+      const b = el("button", chip.label, "mood-chip");
+      b.type = "button";
+      b.id = "mood-" + chip.id;
+      b.dataset.mood = chip.id;
+      b.setAttribute("aria-pressed", String(activeMood === chip.id));
+      b.onclick = () => {
         activeMood = activeMood === chip.id ? "" : chip.id;
         browse();
-      }, "mood-" + chip.id, "mood-chip");
-      b.dataset.mood = chip.id;
-      b.setAttribute("aria-pressed", "false");
+      };
       strip.append(b);
     }
+    installFilterArrowNav(strip, "button[data-mood]");
     tools.after(strip);
   }
   const layout = $(".layout");
@@ -945,9 +1089,10 @@ function ensureDiscoveryChrome() {
 }
 function renderDiscoveryChrome() {
   ensureDiscoveryChrome();
-  for (const b of document.querySelectorAll("#mood-chips button[data-mood]")) {
-    b.setAttribute("aria-pressed", String(activeMood === b.dataset.mood));
-  }
+  syncPressedStates(
+    document.querySelectorAll("#mood-chips button[data-mood]"),
+    b => activeMood === b.dataset.mood,
+  );
   const dailyEl = $("#daily-challenge");
   if (dailyEl) {
     const challenge = dailyFeaturedChallenge(data.listings);
@@ -998,6 +1143,249 @@ function renderDiscoveryChrome() {
   }
 }
 
+let collectionsCache = null;
+let activeCollectionId = "";
+let collectionStatus = "";
+const shareFallbackUrls = new Map();
+
+function readCollections() {
+  if (collectionsCache) return collectionsCache;
+  try {
+    const raw = JSON.parse(localStorage.getItem(COLLECTIONS_STORAGE_KEY) || "[]");
+    if (Array.isArray(raw)) {
+      const valid = [];
+      for (const entry of raw) {
+        try { valid.push(decodeCollectionObject(entry)); } catch { /* Skip corrupt entry. */ }
+        if (valid.length >= MAX_COLLECTIONS) break;
+      }
+      collectionsCache = valid;
+    } else {
+      collectionsCache = [];
+    }
+  } catch {
+    collectionsCache = [];
+  }
+  if (!activeCollectionId && collectionsCache.length) activeCollectionId = collectionsCache[0].id;
+  return collectionsCache;
+}
+
+function writeCollections(next) {
+  collectionsCache = next.slice(0, MAX_COLLECTIONS);
+  if (!collectionsCache.some(c => c.id === activeCollectionId)) {
+    activeCollectionId = collectionsCache[0]?.id || "";
+  }
+  try {
+    localStorage.setItem(COLLECTIONS_STORAGE_KEY, JSON.stringify(collectionsCache));
+    globalThis.idSaveChanged?.("app", COLLECTIONS_STORAGE_KEY);
+  } catch {
+    collectionStatus = "Device storage unavailable; changes last for this tab.";
+  }
+}
+
+function upsertCollection(col) {
+  const list = readCollections().slice();
+  const idx = list.findIndex(item => item.id.toLowerCase() === col.id.toLowerCase());
+  if (idx >= 0) list[idx] = col;
+  else {
+    if (list.length >= MAX_COLLECTIONS) throw new RangeError(`Limit of ${MAX_COLLECTIONS} collections reached.`);
+    list.unshift(col);
+  }
+  activeCollectionId = col.id;
+  writeCollections(list);
+}
+
+function addItemToActiveCollection(itemId) {
+  const list = readCollections().slice();
+  let target = list.find(c => c.id === activeCollectionId) || list[0];
+  if (!target) {
+    target = createCollection({ title: "My collection", items: [itemId], owner: data?.actor?.guest ? "local" : data?.actor?.id });
+    upsertCollection(target);
+    collectionStatus = `Created "${target.title}" with ${itemId}.`;
+  } else {
+    const updatedCol = addToCollection(target, itemId);
+    upsertCollection(updatedCol);
+    collectionStatus = `Saved ${itemId} to "${updatedCol.title}" (${updatedCol.items.length}/${MAX_COLLECTION_ITEMS}).`;
+  }
+  renderCollectionsChrome();
+  const panel = $("#collections-panel");
+  if (panel) panel.open = true;
+}
+
+function ensureCollectionsChrome() {
+  const layout = $(".layout");
+  if (!layout || $("#collections-panel")) return;
+  const panel = el("details", null, "collections-panel");
+  panel.id = "collections-panel";
+  const summary = el("summary", "Collections & portable saves");
+  const body = el("div", null, "collections-body");
+  body.id = "collections-body";
+  panel.append(summary, body);
+  layout.after(panel);
+}
+
+function renderCollectionsChrome() {
+  ensureCollectionsChrome();
+  const body = $("#collections-body");
+  if (!body) return;
+  const cols = readCollections();
+  const createRow = el("form", null, "collections-create");
+  const titleInput = el("input");
+  titleInput.id = "collection-title";
+  titleInput.placeholder = "New collection title";
+  titleInput.maxLength = 80;
+  titleInput.setAttribute("aria-label", "Collection title");
+  const descInput = el("input");
+  descInput.id = "collection-desc";
+  descInput.placeholder = "Optional note";
+  descInput.maxLength = 280;
+  descInput.setAttribute("aria-label", "Collection description");
+  const createBtn = el("button", "Create", "primary");
+  createBtn.type = "submit";
+  createRow.onsubmit = event => {
+    event.preventDefault();
+    try {
+      const col = createCollection({
+        title: titleInput.value,
+        description: descInput.value,
+        owner: data?.actor?.guest ? "local" : data?.actor?.id,
+      });
+      upsertCollection(col);
+      collectionStatus = `Created collection "${col.title}".`;
+      renderCollectionsChrome();
+    } catch (err) {
+      collectionStatus = err.message;
+      renderCollectionsChrome();
+    }
+  };
+  createRow.append(titleInput, descInput, createBtn);
+
+  const listWrap = el("div", null, "collections-list");
+  if (!cols.length) {
+    listWrap.append(el("small", "No collections yet. Create one or click + Collection on any app."));
+  } else {
+    for (const col of cols) {
+      const card = el("section", null, "collection-card");
+      card.dataset.collectionId = col.id;
+      if (col.id === activeCollectionId) card.classList.add("is-active");
+      const head = el("div", null, "collection-head");
+      const nameBtn = button(col.title, () => {
+        activeCollectionId = col.id;
+        renderCollectionsChrome();
+      }, "", "collection-select");
+      head.append(nameBtn, el("small", `${col.items.length}/${MAX_COLLECTION_ITEMS}`));
+      const shareFallback = el("input");
+      shareFallback.readOnly = true;
+      shareFallback.className = "collection-share-out";
+      shareFallback.setAttribute("aria-label", "Share link for " + col.title);
+      const savedShare = shareFallbackUrls.get(col.id) || "";
+      shareFallback.hidden = !savedShare;
+      shareFallback.value = savedShare;
+      const cur = selected();
+      if (cur && !cur.hidden) {
+        head.append(button("+ Current", () => {
+          const updatedCol = addToCollection(col, cur.id);
+          upsertCollection(updatedCol);
+          collectionStatus = `Added ${cur.id} to "${updatedCol.title}".`;
+          renderCollectionsChrome();
+        }, "", "collection-add-current"));
+      }
+      const shareBtn = button("Share", async () => {
+        const frag = encodeCollectionShareFragment(col);
+        const url = new URL("/try/store/" + frag, location.origin).href;
+        try {
+          await navigator.clipboard.writeText(url);
+          shareFallbackUrls.delete(col.id);
+          collectionStatus = `Copied share link for "${col.title}".`;
+        } catch {
+          shareFallbackUrls.set(col.id, url);
+          collectionStatus = `Copy the share link for "${col.title}" below.`;
+        }
+        renderCollectionsChrome();
+      }, "", "collection-share");
+      const delBtn = button("Delete", () => {
+        shareFallbackUrls.delete(col.id);
+        writeCollections(readCollections().filter(c => c.id !== col.id));
+        collectionStatus = `Removed collection "${col.title}".`;
+        renderCollectionsChrome();
+      }, "", "collection-delete");
+      head.append(shareBtn, delBtn);
+      card.append(head);
+      if (col.description) card.append(el("small", col.description, "collection-desc"));
+      const chips = el("div", null, "collection-items");
+      if (!col.items.length) {
+        chips.append(el("small", "Empty collection"));
+      } else {
+        for (const itemId of col.items) {
+          const chip = el("span", null, "collection-item");
+          chip.append(
+            button(itemId, () => jumpToListing(itemId), "", "collection-jump"),
+            button("×", () => {
+              const updatedCol = removeFromCollection(col, itemId);
+              upsertCollection(updatedCol);
+              collectionStatus = `Removed ${itemId} from "${updatedCol.title}".`;
+              renderCollectionsChrome();
+            }, "", "collection-remove"),
+          );
+          chips.append(chip);
+        }
+      }
+      card.append(chips, shareFallback);
+      listWrap.append(card);
+    }
+  }
+
+  const ioRow = el("div", null, "collections-io");
+  const importInput = el("input");
+  importInput.id = "collection-import";
+  importInput.placeholder = "Paste #collection=… link or portable saves JSON";
+  importInput.setAttribute("aria-label", "Import collection share link or portable saves JSON");
+  const importBtn = button("Import", () => {
+    const raw = importInput.value.trim();
+    if (!raw) return;
+    try {
+      if (raw.includes("#collection=") || raw.startsWith("collection=")) {
+        const col = decodeCollectionShareFragment(raw);
+        upsertCollection(col);
+        collectionStatus = `Imported collection "${col.title}" (${col.items.length} items).`;
+      } else {
+        const bundle = importPortableSaves(raw);
+        for (const col of bundle.collections) upsertCollection(col);
+        if (bundle.recentIds.length) {
+          const merged = [...new Set([...bundle.recentIds, ...readRecentPlays()])].slice(0, 20);
+          try { localStorage.setItem(RECENT_PLAY_KEY, JSON.stringify(merged)); } catch { /* Storage optional. */ }
+        }
+        collectionStatus = `Imported ${bundle.collections.length} collections and ${bundle.recentIds.length} recent apps.`;
+      }
+      renderCollectionsChrome();
+    } catch (err) {
+      collectionStatus = `Import failed: ${err.message}`;
+      renderCollectionsChrome();
+    }
+  }, "collection-import-btn");
+  const exportBtn = button("Export saves", () => {
+    try {
+      const bundle = exportPortableSaves({ collections: readCollections(), recentIds: readRecentPlays() });
+      const json = JSON.stringify(bundle, null, 2);
+      const blob = new Blob([json], { type: "application/json" });
+      const a = el("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "id-launchpad-saves.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      collectionStatus = `Exported ${bundle.collections.length} collections and ${bundle.recentIds.length} recent apps.`;
+      renderCollectionsChrome();
+    } catch (err) {
+      collectionStatus = `Export failed: ${err.message}`;
+      renderCollectionsChrome();
+    }
+  }, "collection-export-btn");
+  ioRow.append(importInput, importBtn, exportBtn);
+
+  const statusLine = el("small", collectionStatus, "collections-status");
+  statusLine.setAttribute("role", "status");
+  body.replaceChildren(createRow, listWrap, ioRow, statusLine);
+}
+
 const starters = ["irc","phpbb","obsidian","checklist"];
 function browse(prefer = app.snapshot()) {
   scanCopies();
@@ -1009,11 +1397,12 @@ function browse(prefer = app.snapshot()) {
   const library = $("#shelf");
   library.hidden = tab !== "saved";
   const signedIn = !data.actor.guest;
-  for (const b of library.querySelectorAll("button")) {
+  const shelfButtons = library.querySelectorAll("button[data-shelf]");
+  for (const b of shelfButtons) {
     b.hidden = !signedIn && !["saved","device"].includes(b.dataset.shelf);
-    b.setAttribute("aria-pressed",String(b.dataset.shelf===shelf));
     if (b.dataset.shelf === "updates") b.textContent = "Updates · "+data.listings.filter(updated).length;
   }
+  syncPressedStates(shelfButtons, b => b.dataset.shelf === shelf);
   $("#sync-label").textContent = shelf === "device" ? "Apps with progress saved for this ID on this device." :
     !signedIn ? (document.body.hasAttribute("data-private-saves") ? "Bookmarks use your device ID while signed out." : "Guest bookmarks stay in this browser.") :
     shelf === "following" ? "All releases from publishers you follow. Your follows are private to this ID." :
@@ -1052,20 +1441,32 @@ function browse(prefer = app.snapshot()) {
   $("#cards").replaceChildren(...visible.map(x=>{
     const b = button("",()=>choose("select\t"+x.id));
     b.dataset.id = x.id;
+    const isFeatured = Boolean(x.featured || x.qualityTier === "featured");
+    if (isFeatured) b.classList.add("featured-card");
+    const art = artwork(x,true);
+    if (isFeatured) art.append(el("span",null,"preview-strip"));
     const label = el("span");
     const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only")+" · "+short(x.namespace) :
       x.kind === "platform" ? "Browser platform" : category(x);
-    label.append(el("strong",x.title),el("small",resumable(x) ? "Resume · "+caption : caption));
-    b.append(artwork(x,true), label);
+    const titleRow = el("strong",x.title);
+    if (isVerifiedListing(x)) {
+      const badge = el("span","✓ Verified","verified-badge");
+      badge.title = "Verified in Store census";
+      label.append(titleRow,badge,el("small",resumable(x) ? "Resume · "+caption : caption));
+    } else {
+      label.append(titleRow,el("small",resumable(x) ? "Resume · "+caption : caption));
+    }
+    b.append(art, label);
     if (updated(x)) b.append(el("span","New","star"));
     else if (x.featured) b.append(el("span","★","star"));
     return b;
   }));
   revealCovers();
-  for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed",String(tab === b.dataset.tab));
+  syncPressedStates(document.querySelectorAll("[data-tab]"), b => tab === b.dataset.tab);
   $("#step-listing").hidden = visible.length < 2;
   $("#prev").disabled = $("#next").disabled = visible.length < 2;
   show();
+  renderCollectionsChrome();
   const cards = $("#cards"), current = cards.querySelector("[aria-current=true]");
   if (current) {
     const parent = cards.getBoundingClientRect(), rect = current.getBoundingClientRect();
@@ -1234,6 +1635,11 @@ function show() {
   const meta = el("div",null,"tags");
   if (x.hidden) meta.append(el("b","Hidden by admin"));
   if (x.featured) meta.append(el("b","★ Featured"));
+  if (isVerifiedListing(x)) {
+    const badge = el("b","✓ Verified","verified-badge");
+    badge.title = "Verified in Store census";
+    meta.append(badge);
+  }
   meta.append(el("span",builtIn ? category(x) : x.kind));
   if (compact) {
     const heading = el("div",null,"app-heading");
@@ -1310,6 +1716,9 @@ function show() {
       watch.id = "watch-all-runs";
       watch.className = "action-link replay-link";
       actions.append(watch);
+    }
+    if (!REPLAY_EXCLUDED_IDS.has(String(x.id || "").trim().toLowerCase())) {
+      actions.append(button("+ Collection", () => addItemToActiveCollection(x.id), "add-collection"));
     }
   }
   body.append(actions);
@@ -1625,13 +2034,22 @@ async function start() {
     if (bookmarks) libraryState();
     if (bookmarks || shelf==="device") browse();
   });
-  for (const button of $("#shelf").querySelectorAll("button")) {
-    button.onclick = ()=>{
-      shelf = button.dataset.shelf;
-      $("#search").value = $("#platform").value = "";
-      browse();
-    };
+  const shelfEl = $("#shelf");
+  if (shelfEl) {
+    const shelfBtns = shelfEl.querySelectorAll("button[data-shelf]");
+    syncPressedStates(shelfBtns, b => b.dataset.shelf === shelf);
+    installFilterArrowNav(shelfEl, "button[data-shelf]");
+    for (const btn of shelfBtns) {
+      btn.onclick = () => {
+        shelf = btn.dataset.shelf;
+        $("#search").value = $("#platform").value = "";
+        browse();
+      };
+    }
   }
+  const publisherEl = $("#publisher");
+  if (publisherEl) installFilterArrowNav(publisherEl, "button");
+  ensureFilterButtonType($("#directory-reset"));
   $("#notice").textContent = "";
   if (params.has("publisher")) {
     const ns = params.get("publisher");
@@ -1754,18 +2172,10 @@ async function start() {
   };
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");
+  const browseNav = $(".tools nav");
   const browseFilters = [...document.querySelectorAll(".tools nav button[data-tab]")];
-  for (const [index, button] of browseFilters.entries()) {
-    button.addEventListener("keydown", event => {
-      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      event.preventDefault();
-      const rtl = getComputedStyle(button).direction === "rtl";
-      const step = (event.key === "ArrowRight" ? 1 : -1) * (rtl ? -1 : 1);
-      const next = (index + step + browseFilters.length) % browseFilters.length;
-      browseFilters[next].focus();
-    });
-  }
+  syncPressedStates(browseFilters, b => tab === b.dataset.tab);
+  if (browseNav) installFilterArrowNav(browseNav, "button[data-tab]");
   for (const b of browseFilters) b.onclick = ()=>{
     publisher = "";
     tab = b.dataset.tab;
@@ -1811,7 +2221,19 @@ async function start() {
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
     openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""));
   }
-  if (!document.querySelector("dialog[open]")) showID.fragment(incomingID);
+  if (incomingID.startsWith("#collection=")) {
+    try {
+      const sharedCol = decodeCollectionShareFragment(incomingID);
+      upsertCollection(sharedCol);
+      collectionStatus = `Imported shared collection "${sharedCol.title}" (${sharedCol.items.length} items).`;
+      renderCollectionsChrome();
+      const panel = $("#collections-panel");
+      if (panel) panel.open = true;
+      $("#notice").textContent = collectionStatus;
+    } catch (err) {
+      $("#notice").textContent = "Invalid collection share link: " + err.message;
+    }
+  } else if (!document.querySelector("dialog[open]")) showID.fragment(incomingID);
   // Refresh counters in place. Discard reads overtaken by a user action.
   let resume = false, readError;
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) resume = true; });
