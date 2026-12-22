@@ -27,12 +27,20 @@ Semver := {}.{
     ## Build metadata is not retained on Version and is therefore omitted.
     format : Version -> Str
     format = |version| {
-        core = Str.join_with([version.major, version.minor, version.patch], ".")
+        core = format_core(version)
         if List.is_empty(version.prerelease) {
             core
         } else {
             Str.concat(Str.concat(core, "-"), Str.join_with(version.prerelease, "."))
         }
+    }
+
+    ## Return the same validated numeric core, without prerelease or build.
+    ## This is a preview string, not a bump or a release action.
+    release_core : Str -> Try(Str, [InvalidVersion])
+    release_core = |text| match parse_version(text) {
+        Err(reason) => Err(reason)
+        Ok(version) => Ok(format_core(version))
     }
 
     ## True when the parsed version includes one or more prerelease identifiers.
@@ -84,6 +92,9 @@ Semver := {}.{
         }
     }
 }
+
+format_core : Version -> Str
+format_core = |version| Str.join_with([version.major, version.minor, version.patch], ".")
 
 increment_digits : Str -> Str
 increment_digits = |text| {

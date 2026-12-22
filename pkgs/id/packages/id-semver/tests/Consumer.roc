@@ -136,3 +136,15 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match (
+    Semver.release_core("1.2.3-rc.8+ci.11"),
+    Semver.release_core("0.2.3+build.6"),
+    Semver.release_core("18446744073709551616.9.99-rc.1"),
+    Semver.release_core("1.2.3-01"),
+    Semver.release_core("1.2.3+"),
+) {
+    (Ok("1.2.3"), Ok("0.2.3"), Ok("18446744073709551616.9.99"), Err(InvalidVersion), Err(InvalidVersion)) =>
+        Semver.compare("1.2.3-rc.8+ci.11", "1.2.3") == Ok(Older)
+    _ => Bool.False
+}
