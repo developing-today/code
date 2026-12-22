@@ -34,20 +34,30 @@ UnitPrice := {}.{
         Ok(Equal) => Ok(left)
     }
 
-    ## Return the first offer with the lowest unit price in a non-empty list.
-    cheapest : List(Offer) -> Try(Offer, [EmptyOffers, ZeroQuantity])
-    cheapest = |offers| List.fold(offers, Err(EmptyOffers), |acc, candidate| match acc {
+    Pick := { offer : Offer, index : U64 }.{}
+
+    ## Return the first lowest-priced offer and its zero-based input index.
+    ## Invalid quantities refuse the full list, even after finding a winner.
+    cheapest_indexed : List(Offer) -> Try(Pick, [EmptyOffers, ZeroQuantity])
+    cheapest_indexed = |offers| List.fold_with_index(offers, Err(EmptyOffers), |acc, candidate, index| match acc {
         Err(ZeroQuantity) => Err(ZeroQuantity)
         Err(EmptyOffers) =>
             if candidate.quantity == 0 { Err(ZeroQuantity) }
-            else { Ok(candidate) }
-        Ok(best) => match compare_offers(best, candidate) {
+            else { Ok({ offer: candidate, index }) }
+        Ok(best) => match compare_offers(best.offer, candidate) {
             Err(ZeroQuantity) => Err(ZeroQuantity)
-            Ok(Greater) => Ok(candidate)
+            Ok(Greater) => Ok({ offer: candidate, index })
             Ok(Less) => Ok(best)
             Ok(Equal) => Ok(best)
         }
     })
+
+    ## Return the first offer with the lowest unit price in a non-empty list.
+    cheapest : List(Offer) -> Try(Offer, [EmptyOffers, ZeroQuantity])
+    cheapest = |offers| match cheapest_indexed(offers) {
+        Ok(pick) => Ok(pick.offer)
+        Err(reason) => Err(reason)
+    }
 }
 
 compare_offers : UnitPrice.Offer, UnitPrice.Offer -> Try([Less, Equal, Greater], [ZeroQuantity])

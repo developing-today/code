@@ -69,3 +69,15 @@ expect match (
             and tie.cost_minor == 600 and tie.quantity == 4
     _ => Bool.False
 }
+
+expect match (
+    UnitPrice.cheapest_indexed([offer(400, 4), offer(199, 2), offer(398, 4), offer(501, 5)]),
+    UnitPrice.cheapest_indexed([offer(0, 3), offer(1, 5), offer(0, 7)]),
+    UnitPrice.cheapest_indexed([offer(0, 3), offer(1, 0)]),
+    UnitPrice.cheapest_indexed([]),
+) {
+    (Ok(tied_choice), Ok(free_choice), Err(ZeroQuantity), Err(EmptyOffers)) =>
+        tied_choice.index == 1 and tied_choice.offer.cost_minor == 199 and tied_choice.offer.quantity == 2
+        and free_choice.index == 0 and free_choice.offer.quantity == 3
+    _ => Bool.False
+}
