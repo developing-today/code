@@ -75,7 +75,7 @@ try {
     return {label:button.getAttribute("aria-label"),width:rect.width,height:rect.height,top:rect.top,bottom:rect.bottom};
   }));
   assert.ok(extraGeometry.every(button => button.label && button.width > 0 && button.height > 0 &&
-    button.top >= 0 && button.bottom <= innerHeight),
+    button.top >= 0 && button.bottom <= geometry.height),
   "one More tap exposes every formatting command within the 390px viewport");
   await more.tap();
   assert.equal(await more.getAttribute("aria-expanded"), "false");
