@@ -537,3 +537,38 @@ expect match (
             List.len(at_max) == 64 and List.get(at_max, 63) == Ok(63)
     _ => Bool.False
 }
+
+expect {
+    page_ordinals = [1.U64, 2, 3, 4, 5, 6]
+    List.all(page_ordinals, |lo_a| List.all(page_ordinals, |hi_a|
+        List.all(page_ordinals, |lo_b| List.all(page_ordinals, |hi_b| {
+            actual = Pdf.indices_from_ranges(6, [{ first: lo_a, last: hi_a }, { first: lo_b, last: hi_b }])
+            ordered = lo_a <= hi_a and hi_a < lo_b and lo_b <= hi_b
+            match actual {
+                Ok(indices) => ordered and indices == List.map(List.keep_if(page_ordinals, |ordinal|
+                    (ordinal >= lo_a and ordinal <= hi_a) or (ordinal >= lo_b and ordinal <= hi_b)), |ordinal| ordinal - 1)
+                Err(Pdf.PageRangesFailure.InvalidRange) => !ordered
+                _ => Bool.False
+            }
+        }))))
+}
+
+expect {
+    full_list = List.map_with_index(List.repeat(Bool.True, 64), |_, i| {
+        ordinal = i * 2 + 1
+        { first: ordinal, last: ordinal }
+    })
+    max_ordinal = 18446744073709551615.U64
+    match (
+        Pdf.indices_from_ranges(128, full_list),
+        Pdf.indices_from_ranges(129, List.append(full_list, { first: 129, last: 129 })),
+        Pdf.indices_from_ranges(max_ordinal, [{ first: max_ordinal, last: max_ordinal }]),
+        Pdf.indices_from_ranges(max_ordinal, [{ first: 1, last: max_ordinal }]),
+        Pdf.indices_from_ranges(6, []),
+    ) {
+        (Ok(full_indices), Err(Pdf.PageRangesFailure.TooManyPages), Ok([18446744073709551614]),
+            Err(Pdf.PageRangesFailure.TooManyPages), Err(Pdf.PageRangesFailure.InvalidRange)) =>
+                List.len(full_indices) == 64 and List.get(full_indices, 63) == Ok(126)
+        _ => Bool.False
+    }
+}
