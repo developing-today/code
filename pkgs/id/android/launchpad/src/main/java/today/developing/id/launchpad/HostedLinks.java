@@ -14,7 +14,7 @@ final class HostedLinks {
             "/try/(?:[a-z0-9][a-z0-9_-]*+/)*+(?:[a-z0-9][a-z0-9_-]*+\\.html)?");
     private static final Pattern GRAPH_ID = Pattern.compile("content/raw-blake3-256\\.[0-9a-f]{64}");
     private static final Pattern DIR_ALIAS = Pattern.compile(
-            "/try(?:/(?:live|sprites|reach|haven|crew|signal|flight|peers|store|pages|"
+            "/try(?:/(?:super|live|sprites|reach|haven|crew|signal|flight|peers|store|pages|"
             + "community|graph|player|tables|realms|platforms))?");
     private static final Pattern HEX_64 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern HEX_32 = Pattern.compile("[0-9a-f]{32}");
@@ -63,8 +63,9 @@ final class HostedLinks {
         if (value == null || (value.length() > 8192 && storeID(value) == null)) return null;
         try {
             URI uri = URI.create(value);
+            int port = uri.getPort();
             if ("https".equals(uri.getScheme()) && uri.getHost() != null && uri.getRawUserInfo() == null
-                    && uri.getPort() <= 65535) return uri;
+                    && (port == -1 || (port >= 1 && port <= 65535))) return uri;
         } catch (IllegalArgumentException invalid) {
             // An unrecognised link is not a destination.
         }

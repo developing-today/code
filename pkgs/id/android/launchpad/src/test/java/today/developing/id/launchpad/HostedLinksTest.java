@@ -244,4 +244,13 @@ public class HostedLinksTest {
         assertFalse(HostedLinks.irohRelayPing(hosted, "https://use1-1.relay.n0.iroh.link/ping#frag"));
         assertFalse(HostedLinks.irohRelayPing(hosted, null));
     }
+
+    @Test public void superDirectoryAliasCanonicalizesAndPortZeroIsRejected() {
+        assertEquals(ROOT + "super/", HostedLinks.canonical(ROOT + "super"));
+        assertEquals(ROOT + "super/", HostedLinks.incoming(ROOT + "super?token=secret#local"));
+        assertEquals(ROOT + "super/", HostedLinks.share(ROOT + "super/index.html?invite=1"));
+        assertNotNull(HostedLinks.https(Catalog.ORIGIN + ":443/try/"));
+        assertNull(HostedLinks.https(Catalog.ORIGIN + ":0/try/"));
+        assertNull(HostedLinks.https("https://example.org:0/try/"));
+    }
 }
