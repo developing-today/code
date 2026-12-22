@@ -388,6 +388,7 @@ mod tests {
     use std::time::Duration;
 
     use anyhow::Result;
+    use proptest::prelude::*;
     use iroh::{
         Endpoint,
         endpoint::{RelayMode, presets},
@@ -763,5 +764,50 @@ mod tests {
         let err = read_err(&store, &host.blobs).await;
         assert!(err.contains("4096"), "{err}");
         host.shutdown().await;
+    }
+
+    proptest! {
+        #[test]
+        fn prop_doc_key_and_record_key_round_trip(key in "\PC{0,256}") {
+            let encoded = doc_key(&key);
+            prop_assert_eq!(encoded.len(), key.len() + 1);
+            prop_assert_eq!(encoded.last().copied(), Some(0_u8));
+            prop_assert_eq!(record_key(&encoded), Some(key.as_str()));
+        }
+
+        #[test]
+        fn prop_record_key_rejects_missing_terminator_and_invalid_utf8(
+            prefix in proptest::collection::vec(1_u8..=255_u8, 0..128),
+            bad_byte in 0x80_u8..=0xbf_u8,
+        ) {
+            prop_assert_eq!(record_key(&prefix), None);
+            let mut invalid_utf8 = vec![0xff_u8, bad_byte, 0_u8];
+            prop_assert_eq!(record_key(&invalid_utf8), None);
+            invalid_utf8.clear();
+            prop_assert_eq!(record_key(&invalid_utf8), None);
+        }
+
+        #[test]
+        fn prop_program_publish_facts_ignores_non_prefixed_keys_and_rejects_malformed_prefixed(
+            plain_keys in proptest::collection::vec("[a-z0-9_-]{1,24}", 0..8),
+            suffix in "[a-z0-9_-]{1,16}",
+            bad_num in any::<i64>(),
+        ) {
+            let mut records = Records::new();
+            for key in &plain_keys {
+                if !key.starts_with(crate::program_publish_state::RECORD_KEY_PREFIX) {
+                    records.insert(key.clone(), serde_json::json!(bad_num));
+                }
+            }
+            prop_assert!(program_publish_facts(&records).unwrap().is_empty());
+
+            let bad_key = format!(
+                "{}{}",
+                crate::program_publish_state::RECORD_KEY_PREFIX,
+                suffix
+            );
+            records.insert(bad_key, serde_json::json!(bad_num));
+            prop_assert!(program_publish_facts(&records).is_err());
+        }
     }
 }
