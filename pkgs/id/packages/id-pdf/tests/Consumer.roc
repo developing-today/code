@@ -293,3 +293,22 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    repeated = [Pdf.paragraph(Str.repeat("word ", 50))]
+    wide_doc = Pdf.doc("Wrap", repeated)
+    tight_doc = Pdf.doc_with_size("Wrap", { width: 72, height: 96 }, 18, repeated)
+    layout_limit = { nodes: 1, source_bytes: 254 }
+    match (
+        Pdf.page_count_with_budget(wide_doc, layout_limit),
+        Pdf.page_count_with_budget(tight_doc, layout_limit),
+        Pdf.render_with_budget(tight_doc, layout_limit),
+    ) {
+        (Ok(1), Ok(tight_pages), Ok(tight_pdf)) =>
+            tight_pages > 1
+                and Str.contains(object_body_for_test(tight_pdf, 2), "/Count ${U64.to_str(tight_pages)} >>")
+                and Str.contains(object_body_for_test(tight_pdf, 6), "/MediaBox [0 0 72 96]")
+                and xref_consistent(tight_pdf)
+        _ => Bool.False
+    }
+}
