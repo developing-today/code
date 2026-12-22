@@ -88,7 +88,7 @@ apply_token = |model, cmd|
 
 draw_row : Model, I64 -> Str
 draw_row = |model, row| {
-    cells = List.filter(model.cells, |c| c.r == row)
+    cells = List.fold(model.cells, [], |acc, c| if c.r == row { List.append(acc, c) } else { acc })
     Str.join_with(List.map(cells, |c| {
         n = cell_index(c) + 1
         if c.owner != "" { "${c.owner}${c.axis}" }
