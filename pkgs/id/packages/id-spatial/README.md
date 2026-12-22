@@ -133,3 +133,8 @@ canonical redraw to one nonempty viewport. It rejects changes outside
 that viewport and preserves all off-screen tiles. As with
 `Fog.apply_changes`, the caller must match the original base state and
 authorize disclosure independently; this is not a synchronization protocol.
+
+`Fog.view_region(state, region)` returns the viewport's statuses in
+local row-major order, suitable for an initial redraw before applying
+region changes. It refuses empty or out-of-bounds rectangles and
+contains no terrain data or access decision.
