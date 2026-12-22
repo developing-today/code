@@ -197,6 +197,8 @@ def show_packages(root, args):
         rows = selected
     if args.without_consumers:
         rows = [row for row in rows if not row["consumer_manifests"]]
+    elif args.consumer_manifest:
+        rows = [row for row in rows if args.consumer_manifest in row["consumer_manifests"]]
     if args.json:
         print(json.dumps(rows, indent=2))
     else:

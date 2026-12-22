@@ -240,6 +240,27 @@ package [Consumer] {
         self.assertEqual(json.loads(unknown.stdout), [])
         self.assertIn("Unknown Roc package", unknown.stderr)
 
+    def test_consumer_lookup_reuses_inventory_shape_and_scope(self):
+        fixture = "packages/id-starter-witness/package.roc"
+        def run(*args):
+            return subprocess.run([sys.executable, str(TOOL), "packages", "--json", *args],
+                                  text=True, capture_output=True)
+        full = run()
+        reverse = run("--consumer-manifest", fixture)
+        scoped = run("--consumer-manifest", fixture, "--package", "id-calculator")
+        for result in (full, reverse, scoped):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        expected = [row for row in json.loads(full.stdout) if fixture in row["consumer_manifests"]]
+        self.assertEqual(json.loads(reverse.stdout), expected)
+        self.assertEqual([row["package"] for row in json.loads(scoped.stdout)], ["id-calculator"])
+        unknown_fixture = run("--consumer-manifest", "packages/missing-fixture/package.roc")
+        self.assertEqual(unknown_fixture.returncode, 0, unknown_fixture.stderr)
+        self.assertEqual(json.loads(unknown_fixture.stdout), [])
+        for options in (("--consumer-manifest", "../package.roc"),
+                        ("--consumer-manifest", fixture, "--without-consumers")):
+            invalid = run(*options)
+            self.assertEqual(invalid.returncode, 2, invalid.stderr)
+
     def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
         result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],
                                 text=True, capture_output=True)
