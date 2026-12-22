@@ -20,15 +20,19 @@ Use `util: "../package.roc"` in a sibling consumer such as [the tests](tests/pac
 
 ## Wire one calculation into a utility
 
-Keep the calculator itself pure. When calculation succeeds, commit the
-input and summary that the user sees, then record that result in history:
+Keep the calculator itself pure. When calculation succeeds, call
+`Workspace.finish_calculation` once. It commits the input and summary
+that the user sees and records the same result in history:
 
 ```roc
 import util.Workspace
 
 initial_workspace = Workspace.initial(32)
-committed = Workspace.commit(initial_workspace, { input: "two lots of 3", summary: "6" })
-saved_result = Workspace.record_entry(committed, "Count", "two lots of 3", "6")
+saved_result = Workspace.finish_calculation(
+    initial_workspace,
+    "Count",
+    { input: "two lots of 3", summary: "6" },
+)
 ```
 
 Commit only on a deliberate user action, not when rendering. A rejected
