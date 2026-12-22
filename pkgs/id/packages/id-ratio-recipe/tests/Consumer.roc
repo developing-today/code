@@ -289,3 +289,21 @@ expect match (
         and at_max.plan.batches == 18446744073709551615 and at_max.limiting_indices == [0]
     _ => Bool.False
 }
+
+expect match (
+    Stock.fit_reserving_with_limits([
+        { per_batch: 3, available: 10, reserved: 5 },
+        { per_batch: 0, available: 4, reserved: 4 },
+        { per_batch: 2, available: 4, reserved: 2 },
+        { per_batch: 1, available: 6, reserved: 0 },
+    ]),
+    Stock.fit_reserving_with_limits([{ per_batch: 3, available: 7, reserved: 7 }]),
+    Stock.fit_reserving_with_limits([{ per_batch: 0, available: 1, reserved: 2 }]),
+    Stock.fit_reserving_with_limits([{ per_batch: 0, available: 7, reserved: 7 }]),
+) {
+    (Ok(tied), Ok(fully_reserved), Err(Stock.ReserveFailure.ReserveExceedsStock), Err(Stock.ReserveFailure.NoRequirement)) =>
+        tied.plan.batches == 1 and tied.plan.remaining == [7, 4, 2, 5] and tied.limiting_indices == [0, 2]
+        and fully_reserved.plan.batches == 0 and fully_reserved.plan.remaining == [7]
+        and fully_reserved.limiting_indices == [0]
+    _ => Bool.False
+}

@@ -63,3 +63,9 @@ both indices are limiting because each supports exactly two batches.
 Optional ingredients are excluded even when their stock is zero.
 Restock every limiting ingredient to raise the current batch ceiling;
 use `shortages` to calculate quantities for a chosen target.
+
+Use `Stock.fit_reserving_with_limits` when stock includes protected
+reserves. Capacity is calculated from stock above the reserve, while
+the returned remaining stock includes the reserve. An ingredient may
+be limiting even when plenty remains on the shelf. If there is no
+reserve, this reports the same limiting indices as `fit_with_limits`.
