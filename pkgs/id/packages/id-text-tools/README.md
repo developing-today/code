@@ -82,3 +82,10 @@ longest prefix of whole words whose hyphenated form fits. For
 one omitted word. It stops at the first nonfitting word rather than
 skipping ahead. A zero output budget still validates the whole input.
 This is a preview, not a uniqueness or reserved-name check.
+
+Use `EditSpan.utf16_to_byte` before passing browser selection offsets
+to byte-based edit helpers. Use `byte_to_utf16` to return positions
+to the browser. For `aé🙂z`, the byte boundaries 0, 1, 3, 7, 8 map to
+UTF-16 positions 0, 1, 2, 4, 5. UTF-16 position 3 is inside a
+surrogate pair and is rejected. The 4,096-byte input limit applies;
+neither conversion tries to detect visual grapheme boundaries.

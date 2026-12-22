@@ -282,3 +282,25 @@ expect {
         _ => Bool.False
     })
 }
+
+expect {
+    browser_text = "aé🙂z"
+    boundaries = [(0.U64, 0.U64), (1, 1), (3, 2), (7, 4), (8, 5)]
+    List.all(boundaries, |(bytes_at, units_at)|
+        match (EditSpan.byte_to_utf16(browser_text, bytes_at), EditSpan.utf16_to_byte(browser_text, units_at)) {
+            (Ok(actual_units), Ok(actual_bytes)) => actual_units == units_at and actual_bytes == bytes_at
+            _ => Bool.False
+        })
+        and match (
+            EditSpan.byte_to_utf16(browser_text, 2),
+            EditSpan.byte_to_utf16(browser_text, 9),
+            EditSpan.utf16_to_byte(browser_text, 3),
+            EditSpan.utf16_to_byte(browser_text, 6),
+            EditSpan.utf16_to_byte("", 0),
+            EditSpan.utf16_to_byte("€", 1),
+        ) {
+            (Err(EditSpan.ReplaceFailure.SplitScalar), Err(EditSpan.ReplaceFailure.InvalidRange),
+                Err(EditSpan.ReplaceFailure.SplitScalar), Err(EditSpan.ReplaceFailure.InvalidRange), Ok(0), Ok(3)) => Bool.True
+            _ => Bool.False
+        }
+}
