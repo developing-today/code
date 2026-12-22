@@ -99,3 +99,10 @@ version limit. This does not choose a bump, create a tag, or publish.
 with prerelease and build metadata removed, without incrementing a field.
 For example, `1.2.3-rc.1+ci.7` previews as `1.2.3`, whereas a patch
 `bump_core` previews `1.2.4`. Neither API tags or publishes anything.
+
+`VersionRange.compare_bounded(before, after, candidates, maximum)` reports
+whether each supplied version matches the old and new expressions. Rows
+preserve input order, metadata and repeated candidates. It validates both
+expressions before checking the candidate budget and rejects the whole
+comparison on malformed versions. This is not a claim that two ranges are
+equivalent for versions outside the supplied list.
