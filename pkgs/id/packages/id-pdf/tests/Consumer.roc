@@ -425,3 +425,25 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    dimensions = [0.U32, 71, 72, 73, 612, 792]
+    margins = [0.U32, 1, 23, 24, 25, 100, 4294967295]
+    List.all(dimensions, |input_width| List.all(dimensions, |input_height| List.all(margins, |input_margin| {
+        geom_doc = Pdf.doc_with_size("", { width: input_width, height: input_height }, input_margin, [])
+        page = Pdf.page_geometry(geom_doc)
+        effective_margin = U32.to_u64(page.margin)
+        meets_width = page.width >= 72 and page.width >= input_width
+            and (page.width == 72 or page.width == input_width)
+        meets_height = page.height >= 72 and page.height >= input_height
+            and (page.height == 72 or page.height == input_height)
+        meets_margin = page.margin <= input_margin
+            and effective_margin * 3 <= U32.to_u64(page.width)
+            and effective_margin * 3 <= U32.to_u64(page.height)
+            and (page.margin == input_margin
+                or (effective_margin + 1) * 3 > U32.to_u64(page.width)
+                or (effective_margin + 1) * 3 > U32.to_u64(page.height))
+        media_box = "/MediaBox [0 0 ${U64.to_str(U32.to_u64(page.width))} ${U64.to_str(U32.to_u64(page.height))}]"
+        meets_width and meets_height and meets_margin and Str.contains(Pdf.render_str(geom_doc), media_box)
+    })))
+}
