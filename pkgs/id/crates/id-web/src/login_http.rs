@@ -131,36 +131,62 @@ async fn serve_route(
     if !is_login_wire(&headers) {
         return (
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            [(header::CACHE_CONTROL, "no-store")],
             format!("login routes take {}", login_wire::CONTENT_TYPE),
         )
             .into_response();
     }
     let request = match login_wire::decode_request(route, &body) {
         Ok(request) => request,
-        Err(error) => return (StatusCode::BAD_REQUEST, format!("{error:#}")).into_response(),
+        Err(error) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                [(header::CACHE_CONTROL, "no-store")],
+                format!("{error:#}"),
+            )
+                .into_response();
+        }
     };
     let now = unix_now();
     let answered = tokio::task::spawn_blocking(move || authorizer.dispatch(request, now)).await;
     match answered {
         Ok(Ok(response)) => match login_wire::encode_response(&response) {
-            Ok(bytes) => {
-                ([(header::CONTENT_TYPE, login_wire::CONTENT_TYPE)], bytes).into_response()
-            }
+            Ok(bytes) => (
+                [
+                    (header::CONTENT_TYPE, login_wire::CONTENT_TYPE),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                bytes,
+            )
+                .into_response(),
             Err(error) => {
                 tracing::warn!(
                     path = route.path(),
                     "login response did not encode: {error:#}"
                 );
-                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    [(header::CACHE_CONTROL, "no-store")],
+                )
+                    .into_response()
             }
         },
         Ok(Err(error)) => {
             tracing::debug!(path = route.path(), "login refused: {error:#}");
-            (StatusCode::FORBIDDEN, "login refused").into_response()
+            (
+                StatusCode::FORBIDDEN,
+                [(header::CACHE_CONTROL, "no-store")],
+                "login refused",
+            )
+                .into_response()
         }
         Err(error) => {
             tracing::warn!(path = route.path(), "login dispatch failed: {error}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                [(header::CACHE_CONTROL, "no-store")],
+            )
+                .into_response()
         }
     }
 }
@@ -425,5 +451,40 @@ mod tests {
         // OIDC is not configured on this authorizer: refused, not a crash.
         let (status, _) = call(&router, &LoginRequest::OidcLoginStart).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn login_responses_forbid_caching() {
+        let directory = tempdir().unwrap();
+        let router = router(&directory);
+        let route = LoginRoute::IssueChallenge;
+
+        let wrong_type = Request::builder()
+            .method(Method::POST)
+            .uri(route.path())
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+        let resp_415 = router.clone().oneshot(wrong_type).await.unwrap();
+        assert_eq!(resp_415.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(resp_415.headers()[header::CACHE_CONTROL], "no-store");
+
+        let resp_400 = router
+            .clone()
+            .oneshot(wire_request(route, vec![0xff, 0x00]))
+            .await
+            .unwrap();
+        assert_eq!(resp_400.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(resp_400.headers()[header::CACHE_CONTROL], "no-store");
+
+        let (oidc_route, oidc_body) =
+            login_wire::encode_request(&LoginRequest::OidcLoginStart).unwrap();
+        let resp_403 = router
+            .clone()
+            .oneshot(wire_request(oidc_route, oidc_body))
+            .await
+            .unwrap();
+        assert_eq!(resp_403.status(), StatusCode::FORBIDDEN);
+        assert_eq!(resp_403.headers()[header::CACHE_CONTROL], "no-store");
     }
 }
