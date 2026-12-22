@@ -28,3 +28,8 @@ document = Pdf.doc("", [
 text bytes without laying out or rendering pages. It uses the same limits
 and rejection reasons as `Pdf.render_with_budget`. The counts do not
 estimate the output byte length, page count, or memory used by rendering.
+
+Each block costs one node, including rules, spacers and page breaks.
+Each list item and table row, header cell and body cell costs one more
+node, including empty items and rows. Text costs its UTF-8 byte length,
+including the title; the title itself costs no structural node.

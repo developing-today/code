@@ -166,3 +166,32 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    budget_blocks = [
+        (Pdf.heading(1, "é"), 1.U64, 2.U64),
+        (Pdf.paragraph("🙂"), 1, 4),
+        (Pdf.bullet_list(["A", ""]), 3, 1),
+        (Pdf.numbered_list(["中", "de"]), 3, 5),
+        (Pdf.table(["a", "é"], [["🙂", "b"], [], [""]]), 9, 8),
+        (Pdf.rule, 1, 0),
+        (Pdf.spacer(0), 1, 0),
+        (Pdf.page_break, 1, 0),
+    ]
+    charge_doc = Pdf.doc("e\u(0301)", List.map(budget_blocks, |(block, _, _)| block))
+    List.all(budget_blocks, |(block, expected_nodes, expected_bytes)| {
+        block_doc = Pdf.doc("", [block])
+        match (Pdf.source_usage(block_doc, { nodes: expected_nodes, source_bytes: expected_bytes }),
+            Pdf.source_usage(block_doc, { nodes: expected_nodes - 1, source_bytes: expected_bytes })) {
+            (Ok(block_usage), Err(NodeBudgetExceeded)) =>
+                block_usage.nodes == expected_nodes and block_usage.source_bytes == expected_bytes
+            _ => Bool.False
+        }
+    }) and match (
+        Pdf.source_usage(charge_doc, { nodes: 20, source_bytes: 23 }),
+        Pdf.source_usage(charge_doc, { nodes: 20, source_bytes: 22 }),
+    ) {
+        (Ok(total_usage), Err(TextBudgetExceeded)) => total_usage.nodes == 20 and total_usage.source_bytes == 23
+        _ => Bool.False
+    }
+}
