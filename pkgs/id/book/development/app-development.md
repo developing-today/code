@@ -163,6 +163,26 @@ requests, or use hardware. If a later feature needs a provider, declare the
 request and handle refusal separately. A manifest request is not a grant.
 For the implemented guest-to-host `wants` JSON schema, duplicate-key rejection, `MAX_LOC_WATCHES`, and refusal event shape, see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (web layout capability routes emit `"error": "cap_denied"` alongside `"cap_denied": true` on denials).
 
+### Top-level `app.toml` sections accepted by `AppManifest`
+
+`pkgs/id/crates/id-cli/src/app_manifest.rs` enforces `#[serde(deny_unknown_fields)]` on every manifest struct, so unknown or misspelled keys fail `parse_app_manifest` immediately. The table below lists every top-level section currently parsed by `AppManifest` (with adoption counts across the 338 checked-in `pkgs/id/apps/*/app.toml` manifests as of `5d12ea6f`):
+
+| Section | Key fields | Purpose & current packaged adoption |
+| --- | --- | --- |
+| `[app]` (required) | `id`, `name`, `version`, optional `description`, `purity`, `default_composition_mode` | Identity (`id` must be kebab-case and match the folder name). Required in all 338 apps. |
+| `[program]` | `kind`, and exactly one of `source` or `module_hash` | Guest program binding (`source` relative path or 1–64 hex `module_hash`). |
+| `[interfaces]` | `[interfaces.cli]` (`commands`), `[interfaces.web]` (`mode`, `route`, optional `socket`, `context_menu`, `assets`, `pages`), `[interfaces.input]` (`native`, `web`, `tui`, `android` event allowlists) | Surface entry points; at least one of `cli`/`web` is required unless the app declares only `roc-world` with no web bundle. `[interfaces.input]` currently has 0 packaged adopters. |
+| `[capabilities]` | `request`, optional `expr` (alias `requirements`) | Capability requests and bounded requirement expressions (`IDEA-0446` / `IDEA-0536`). Currently 0 packaged apps declare `[capabilities]`. |
+| `[resources]` | `files` (folder-confined relative paths; empty `[]` legal) | Packaged static files for the app folder (used in 2 apps: `atlas-notes`, `meeting-planner`). |
+| `[platforms]` | `supported`, `default_surface`, `line_mode`, `wasm_bundle`, `purity`, `permissions`, plus `[platforms.transport]` | Multi-platform target declarations and advisory transport suitability (`#21549`; `[platforms.transport]` used in 1 app: `orbit`). |
+| `[accessibility]` | `input_modalities`, `timing_pressure`, `colour_dependence`, `text_alternatives` | Participant accessibility disclosure (`#18854` / `IDEA-0511`, audited by `pkgs/id/accessibility/gate.py`; used in 3 apps: `chip8`, `copper-current`, `loom-loop`). |
+| `[curator]` | `namespace`, `kinds`, `quota` | Curator creation-grant request validated by `id_platform_gemini::curator` (`#18845` / `IDEA-0487`; used in 1 app: `gemini-viewer`). |
+| `[bridge]` | `namespace`, `kinds`, `quota`, `channels`, `capture_ttl_seconds` | Bridge channel source set and creation-grant request validated by `id_bridge_irc::bridge` (`#18845`; used in 1 app: `irc`). |
+| `[specializations]` | `SpecializationManifest` (`schema_version`, `portable_core`, `default_equivalence`, `entries`) | Platform specialization declarations (`IDEA-0447` / `IDEA-0533`; 0 packaged apps yet, tutorial keeps sidecar `specializations.toml`). |
+| `[purity]` | `level` (`PurityLevel`), optional `composition_mode`, `max_envelope_level` | Structured Track G purity declaration (`IDEA-0451` / `IDEA-0536`; 0 packaged apps yet). |
+| `[performance]` | `max_blob_bytes`, `max_entity_count`, `max_audio_sources`, `complexity_tier` (`low` / `medium` / `high`) | Optional app-wide static performance budget ceilings (schema only; 0 packaged apps yet). |
+| `[assets]` | `default_pack` (BLAKE3), `slots` (`AssetSlot` list), optional `fallbacks` | Asset slot contract declarations (`#21983`; declarations only, 0 packaged apps yet). |
+
 ## Write down what a replay needs
 
 The level is a set of input classes, not a ladder. Add a class when a rerun needs that input, and record outward effects separately. In a world manifest that supports this declaration, the optional `[level]` table records `classes` and `outward`. A declaration is not a capability grant or proof of reproducibility. The bundle install gate compares it against the used-capability scan and refuses declarations that omit a required class or outward effects, or whose derivation cannot be certified. See [Capabilities, ceilings and providers](../concepts/capabilities.md) and #18744.
