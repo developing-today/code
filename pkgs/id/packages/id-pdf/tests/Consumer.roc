@@ -231,3 +231,17 @@ expect {
         and xref_consistent(punctuation_pdf)
         and List.all(Str.to_utf8(punctuation_pdf), |byte| byte < 128)
 }
+
+expect {
+    # Two columns with one glyph of estimated width in each cell.
+    narrow_doc = Pdf.doc_with_size("", { width: 72, height: 144 }, 24,
+        [Pdf.table(["“A", "B"], [["éZ", "🙂X"], ["•U", "—V"]])])
+    narrow_output = Pdf.render_str(narrow_doc)
+    Str.contains(narrow_output, "(\\223) Tj")
+        and Str.contains(narrow_output, "(\\351) Tj")
+        and Str.contains(narrow_output, "(?) Tj")
+        and Str.contains(narrow_output, "(\\225) Tj")
+        and Str.contains(narrow_output, "(\\227) Tj")
+        and !Str.contains(narrow_output, "(\\351Z)")
+        and xref_consistent(narrow_output)
+}
