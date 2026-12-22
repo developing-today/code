@@ -1,5 +1,6 @@
 import circuits.Divider
 import circuits.Series
+import circuits.Parallel
 
 Consumer := {}.{}
 
@@ -102,3 +103,28 @@ expect List.all([0.U64, 1, 9876543, 18446744073709551615], |source|
     List.all([0.U64, 1, 2, 17, 10000], |a|
         List.all([0.U64, 1, 2, 17, 10000], |b|
             List.all([0.U64, 1, 2, 17, 10000], |c| voltage_conserved(source, a, b, c)))))
+
+expect match (
+    Parallel.equivalent(6, 9),
+    Parallel.equivalent(9, 6),
+    Parallel.equivalent(3, 6),
+    Parallel.equivalent(0, 0),
+    Parallel.equivalent(9, 0),
+) {
+    (Ok(forward), Ok(swapped), Ok(whole), Ok(both_zero), Ok(one_zero)) =>
+        forward.numerator == 18 and forward.denominator == 5
+        and swapped.numerator == 18 and swapped.denominator == 5
+        and whole.numerator == 2 and whole.denominator == 1
+        and both_zero.numerator == 0 and both_zero.denominator == 1
+        and one_zero.numerator == 0 and one_zero.denominator == 1
+    _ => Bool.False
+}
+
+expect {
+    parallel_max = 18_446_744_073_709_551_615.U64
+    match (Parallel.equivalent(parallel_max, parallel_max), Parallel.equivalent(parallel_max, parallel_max - 1)) {
+        (Ok(equal_pair), Err(Parallel.Failure.Overflow)) =>
+            equal_pair.numerator == parallel_max and equal_pair.denominator == 2
+        _ => Bool.False
+    }
+}

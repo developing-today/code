@@ -44,3 +44,10 @@ The result is capped at the model limit of 1,000,000,000 mW.
 subtracts the amount calculated by `energy_for`, rounding the required
 energy up to a whole mWh. It returns `InsufficientEnergy` if the segment
 does not fit, and does not model battery behavior outside the ideal model.
+
+`Parallel.equivalent(first, second)` returns the reduced equivalent for
+two ideal parallel branches with whole-ohm inputs. For example, 6 Ω and
+9 Ω give 18/5 Ω. A zero-ohm branch gives 0/1 Ω. The helper widens the
+intermediate product and sum, then reports `Overflow` only if the reduced
+fraction cannot fit. This is ideal arithmetic, not component selection or
+an electrical safety check.
