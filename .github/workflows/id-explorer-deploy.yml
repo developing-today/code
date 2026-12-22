@@ -216,6 +216,7 @@ jobs:
           bash ../id/examples/roc-web-wasm/test-build-deadline.sh
           python3 test/browser_shards_test.py
           nix-shell starter-tools.nix --run 'ID_BROWSER_SHARDS=1 bash build-starter.sh'
+          node test/large-guest-replay.mjs
           npm install --no-save --no-audit --no-fund playwright-core@1.63.0
           nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node --experimental-transform-types test/checklist-localization-browser.mjs'
           ID_CANDIDATE_SHA="$(git rev-parse HEAD)" nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/unit-price-browser.mjs'
