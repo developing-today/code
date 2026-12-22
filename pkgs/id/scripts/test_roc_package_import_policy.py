@@ -143,6 +143,19 @@ class PackageImportPolicy(unittest.TestCase):
         self.assertEqual(reg_err, [])
         self.assertIn(("id-sim-sdk", "unclassified", []), reg_rows)
 
+    def test_cli_refuses_malformed_required_names_before_inventory(self):
+        for name in ("layout", "id-Layout", "id-layout ", "id-a/b", "id-", "id-a--b", "id-a_b"):
+            with (
+                self.subTest(name=name),
+                patch("roc_package_import_policy.inspect_packages") as inspect,
+                redirect_stderr(StringIO()) as err,
+                self.assertRaises(SystemExit) as raised,
+            ):
+                main(["--json", "--require-zero-dependency", name])
+            self.assertEqual(raised.exception.code, 2)
+            self.assertIn("lower-kebab-case id-* package name", err.getvalue())
+            inspect.assert_not_called()
+
     def test_cli_3352_refuses_empty_require_and_abbreviated_flags(self):
         # Oracle: #3352 usage errors exit 2 before reading packages.
         for bad in (["--require-zero-dependency", ""], ["--require-zero-dependency="], ["--jso"], ["extra"]):
