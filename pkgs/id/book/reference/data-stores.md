@@ -1,6 +1,6 @@
 # Data stores and schemas
 
-Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/event_types.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-events/src/event_store/mod.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/tags.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-sync/src/fileops.rs, https://github.com/developing-today/code/blob/main/pkgs/id/test-vectors/schema.json, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0001_tenancy_baseline.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0002_identity_link.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/identity-link.ts
+Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/event_types.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-events/src/event_store/mod.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-store/src/tags.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-sync/src/fileops.rs, https://github.com/developing-today/code/blob/main/pkgs/id/test-vectors/schema.json, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0001_tenancy_baseline.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0002_identity_link.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0003_d1_database_id.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0004_event_log_residency.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/tenancy/migrations/0005_tenant_worker_activation.sql, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/identity-link.ts
 
 This chapter is the inventory of named, versioned formats a reader, operator or implementer will meet on disk or on the wire: about 35 of them. Paths are relative to the data directory unless stated; the data directory itself is covered in [Configuration and environment](configuration.md).
 
@@ -261,7 +261,7 @@ Two related proof-of-concept schemas, neither a production format:
 
 ## The central tenancy database
 
-The hosted control plane's database (schema home: `pkgs/id/hosted-worker/tenancy/`): one Turso/SQLite database holding the account registry, the binding pointers, the tenant/database registry, role grants, peer policy, publish records, credential metadata and the SSO identity links — and nothing else. The standing invariant (tenancy design §2.3, "never central") is that it holds no user content, no keys and no token values; `test/tenancy-schema.test.ts` applies the migrations and fails if a content/key/token column ever appears. The schema is numbered, append-only migrations applied in order; `meta` is a name/value table whose `schema_version` records the applied version — `2` once both migrations below have run. In the scaffold, the `TenantOpsDO`'s own SQLite storage with these migrations applied is the local model of the database (see [The hosted edition](../concepts/hosted.md)).
+The hosted control plane's database (schema home: `pkgs/id/hosted-worker/tenancy/`): one Turso/SQLite database holding the account registry, the binding pointers, the tenant/database registry, role grants, peer policy, publish records, credential metadata and the SSO identity links — and nothing else. The standing invariant (tenancy design §2.3, "never central") is that it holds no user content, no keys and no token values; `test/tenancy-schema.test.ts` applies the migrations and fails if a content/key/token column ever appears. The schema is numbered, append-only migrations applied in order; `meta` is a name/value table whose `schema_version` records the applied version — `5` once all five migrations below (`0001` through `0005`) have run. In the scaffold, the `TenantOpsDO`'s own SQLite storage with these migrations applied is the local model of the database (see [The hosted edition](../concepts/hosted.md)).
 
 Migration `0001_tenancy_baseline.sql` (E1 of #9083):
 
@@ -290,6 +290,14 @@ Migration `0002_identity_link.sql` (H2 of #9086) adds the SSO relying-party link
 The table-level `UNIQUE (door, provider_sub)` spans **all** rows, active and historical — one account per door-identity, ever. A door-identity an account has unlinked is not free for another account; the owning account re-linking the same door-identity reactivates its retained row instead of inserting a second one.
 
 `identity_link_event` is the append-only audit trail: one row per link and per unlink (`event_id`, `link_id`, `account_id`, `door`, `action` — `linked` or `unlinked` — `actor_binding_id`, `at`). Rows are never updated or deleted. The link/unlink API that maintains both tables, and the ceremony it enforces, are covered in [The hosted edition](../concepts/hosted.md) and [The hosted Worker API](hosted-worker.md).
+
+Migrations `0003` through `0005` extend `tenant_db` for per-tenant D1 provisioning, event-log residency tracking, and WFP activation proofs while preserving the never-central invariant (identifiers, timestamps, and activation proofs only — no content or credentials):
+
+| Migration | `schema_version` | Columns added to `tenant_db` | Purpose |
+| --- | --- | --- | --- |
+| `0003_d1_database_id.sql` (#15538) | `3` | `database_id TEXT` | Records the tenant's D1 database identifier when `backend = 'd1'` (leaving legacy Turso columns NULL); older rows keep their Turso columns with `database_id` NULL. |
+| `0004_event_log_residency.sql` (#15538) | `4` | `event_log TEXT NOT NULL DEFAULT 'do' CHECK (event_log IN ('do', 'd1'))`, `event_log_rehomed_at TEXT` | Tracks whether a tenant's event log is DO-resident (`'do'`) or D1-resident (`'d1'`), plus the timestamp of the verified rehome flip used to gate DO table drain after one retention interval. |
+| `0005_tenant_worker_activation.sql` (#20353) | `5` | `tenant_worker_activation TEXT` | Records the verified target activation proof required before front-door dispatch switches to a D1 tenant's WFP UserDO. |
 
 ## Program bundles and world formats
 
