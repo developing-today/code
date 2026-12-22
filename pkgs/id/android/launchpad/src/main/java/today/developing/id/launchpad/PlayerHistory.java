@@ -8,7 +8,7 @@ import java.util.Set;
 
 /** Only IDs of installed apps cross an Activity restart. */
 final class PlayerHistory {
-    private static final int LIMIT = 32;
+    static final int MAX_ENTRIES = 32;
     private final Set<String> installed;
     private final ArrayList<String> ids = new ArrayList<>();
 
@@ -32,7 +32,7 @@ final class PlayerHistory {
         String id = OfflineAssets.pageId(page, installed);
         if (id == null) return false;
         if (!id.equals(current())) {
-            if (ids.size() >= LIMIT) ids.remove(0);
+            if (ids.size() >= MAX_ENTRIES) ids.remove(0);
             ids.add(id);
         }
         return true;
@@ -52,6 +52,22 @@ final class PlayerHistory {
         String id = OfflineAssets.pageId(page, installed);
         // Reject a click racing a navigation. Only the ID is public.
         return id != null && id.equals(current()) ? "/try/player/?app=" + id : null;
+    }
+
+    String peekPrevious() {
+        return ids.size() < 2 ? null : ids.get(ids.size() - 2);
+    }
+
+    boolean isInstalled(String id) {
+        return id != null && installed.contains(id);
+    }
+
+    boolean contains(String id) {
+        return id != null && ids.contains(id);
+    }
+
+    void clear() {
+        ids.clear();
     }
 
     boolean canGoBack() { return ids.size() >= 2; }
