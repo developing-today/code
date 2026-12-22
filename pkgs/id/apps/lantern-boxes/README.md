@@ -9,3 +9,16 @@ Completing one or two boxes gives the same player another turn. After all twelve
 Both players share the controls without seat reservations or a clock. Send `reset` to start again. All seeds have the same starting layout. Version 1 saves store the cursor and the order of up to twelve claimed edges.
 
 At seed 0 play `xxxdxxxxxxxxx` one letter at a time. Leave the upper middle vertical string for last. **B** takes the two lower lanterns, then closes both upper squares at once to win 4 to 0.
+
+## Platforms & build
+
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]` with
+`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lantern-boxes-web.wasm"`,
+`purity = "pure"`, and `permissions = []`.
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

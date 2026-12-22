@@ -14,3 +14,16 @@ Use `example` for the sample or `reset` to clear it. Saved inputs restore the la
 - `undo` / `redo`
 - `export csv` / `export md` / `export json` / `export graph`
 
+## Platforms & build
+
+`app.toml` declares all eight supported platforms: `roc-world`, `roc-web-wasm`,
+`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
+(`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/drive-time-web.wasm"`,
+`purity = "pure"`, `permissions = []`).
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```
