@@ -521,3 +521,30 @@ expect {
         _ => Bool.False
     }
 }
+
+view_matches_filter : Fog.State, Fog.Region -> Bool
+view_matches_filter = |board, area| {
+    samples = List.map_with_index(tiles(board), |status, index| {
+        { col: index % board.bounds.columns, row: index / board.bounds.columns, status }
+    })
+    filtered = List.keep_if(samples, |sample|
+        sample.col >= area.x and sample.col < area.x + area.width and
+        sample.row >= area.y and sample.row < area.y + area.height)
+    match Fog.view_region(board, area) {
+        Ok(projected) => tiles({ ..board, tiles: projected }) == List.map(filtered, |sample| sample.status)
+        Err(_) => Bool.False
+    }
+}
+
+expect {
+    asymmetric : Fog.State
+    asymmetric = { bounds: { columns: 4, rows: 3 }, tiles: [
+        Fog.Tile.Visible, Fog.Tile.Unseen, Fog.Tile.Explored, Fog.Tile.Unseen,
+        Fog.Tile.Explored, Fog.Tile.Visible, Fog.Tile.Unseen, Fog.Tile.Visible,
+        Fog.Tile.Unseen, Fog.Tile.Explored, Fog.Tile.Visible, Fog.Tile.Explored,
+    ] }
+    List.all([0.U64, 1, 2, 3], |x| List.all([0.U64, 1, 2], |y|
+        List.all([1.U64, 2, 3, 4], |width| List.all([1.U64, 2, 3], |height|
+            if x + width > 4 or y + height > 3 { Bool.True }
+            else { view_matches_filter(asymmetric, { x, y, width, height }) }))))
+}
