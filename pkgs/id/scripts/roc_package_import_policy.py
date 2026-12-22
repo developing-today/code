@@ -5,7 +5,8 @@ validated strictly with ``allow_abbrev=False`` before reading any files or
 performing package checks; unaccounted or malformed options exit with status 2.
 
 This is a source guard for the shipped syntax and package roster, not a Roc
-parser, an effects analyzer, or a runtime capability grant.
+parser, an effects analyzer, or a runtime capability grant. The default audit
+requires the designated pure SDKs; callers can require additional packages.
 """
 import argparse
 import json
@@ -108,7 +109,8 @@ def main(argv=None):
     root = Path(__file__).resolve().parents[1] / "packages"
     rows, violations = inspect_packages(root)
     by_name = {name: label for name, label, _ in rows}
-    for name in dict.fromkeys(args.require_zero_dependency):
+    required = [*sorted(REQUIRED_ZERO_DEPENDENCY), *args.require_zero_dependency]
+    for name in dict.fromkeys(required):
         if name not in by_name:
             violations.append(f"{name}: required zero-dependency package is missing")
             continue
