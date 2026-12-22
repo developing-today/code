@@ -1168,12 +1168,25 @@ export default {
             el.after('<link rel="stylesheet" href="/try/community/people.css">', { html: true });
           },
         });
-      if (everyday)
+      if (everyday) {
         rewrite.on("noscript", {
           element(el) {
             el.setInnerContent("Enable JavaScript to use these apps.");
           },
         });
+        rewrite.on("#hosted-note", {
+          element(el) {
+            const href = (path: string) => withTarget(path, url).replaceAll("&", "&amp;");
+            el.setInnerContent(
+              `Open the <a href="${href("/try/player/?app=file-explorer")}">file browser</a>, ` +
+                `<a href="${href("/try/player/?app=obsidian")}">notes</a> or ` +
+                `<a href="${href("/try/graph/")}">connection map</a> in your browser. ` +
+                `Your work stays on this device unless you export or publish it.`,
+              { html: true },
+            );
+          },
+        });
+      }
       const path = url.pathname.slice(5).split("/").filter(Boolean);
       const room = path[0] === "graph" ? "connections" : path[0] === "services" ? path[1] : path[0];
       if (room === "store" && !hasOverride(url.searchParams))
