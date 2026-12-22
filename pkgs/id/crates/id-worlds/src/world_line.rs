@@ -19,15 +19,24 @@ pub enum WorldLine {
     /// `/input <hex>`: an opaque participant input, hex-encoded.
     Input(String),
     /// `/records [prefix]`: read the world's structured records.
-    Records { prefix: Option<String> },
+    Records {
+        /// Optional record key prefix filter.
+        prefix: Option<String>,
+    },
     /// `/documents [prefix]`: list public documents.
-    Documents { prefix: Option<String> },
+    Documents {
+        /// Optional document name prefix filter.
+        prefix: Option<String>,
+    },
     /// `/document <name>`: read one public document.
     Document(String),
     /// `/stats`: the world's module, capability and profile state.
     Stats,
     /// `/logs [seconds]`: tail the world's events.
-    Logs { seconds: Option<u64> },
+    Logs {
+        /// Optional lookback window in seconds.
+        seconds: Option<u64>,
+    },
     /// `/caps`: the world's capability report.
     Caps,
     /// `/anchor <target> [type]`: anchor the current conversation to an
@@ -172,6 +181,11 @@ pub fn parse_line(line: &str) -> Option<WorldLine> {
     }
     if let Some(rest) = line.strip_prefix("/anchor ") {
         let rest = rest.trim();
+        if rest.is_empty() {
+            return Some(WorldLine::Message(
+                "usage: /anchor <target> [type] | /anchor confirm <n> | /anchor list".to_owned(),
+            ));
+        }
         if rest == "list" {
             return Some(WorldLine::AnchorList);
         }
