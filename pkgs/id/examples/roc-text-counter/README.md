@@ -4,9 +4,11 @@ The no-Screen legacy-text world program used by `id`'s multiplayer service.
 Unlike `../roc-counter`, it imports no platform modules at all: `view` and
 `layout` return the plain UTF-8 text `count=N`, which the host presents as-is
 rather than as a screen document. The host owns the authoritative state; guests
-send `inc`, and every participant sees the returned `count=N` presentation over
-either Iroh or WebSocket. It also demonstrates the `records` export
-(structured data mirroring).
+send exact `inc` (no whitespace trimming, unlike `../roc-counter` which uses
+`RocText.trim`), and every participant sees the returned `count=N` presentation
+over either Iroh or WebSocket. It also demonstrates the `records` export
+(structured data mirroring), returns `{}` from `wants`, and snapshots/restores
+the counter as a decimal `I64` (invalid snapshot text restores `count: 0`).
 
 This example is deliberately minimal: it exists so the legacy text
 presentation path — a world that never imports `Screen` — stays covered
@@ -26,8 +28,13 @@ ROC=/path/to/roc ZIG=zig ./build.sh
 The world platform lives once in `../roc-world` and is shared by every example
 app (see `../roc-world/README.md`). The checked-in `roc_platform_abi.zig` there
 is generated Roc ABI code; keep the compiler build pinned when regenerating.
-`build.sh` builds the freestanding Zig host, compiles `main.roc` against it,
-then validates the result with `wasm-tools`.
+`build.sh` sources `../roc-toolchain.sh` (enforcing the compiler version pinned
+in `../../nix/roc-version`), builds the freestanding Zig host, compiles
+`main.roc` with `--target=wasm32 --wasm-memory=8454144`, optimizes with
+`wasm-opt -Os --all-features` and strips DWARF/custom sections via
+`wasm-tools strip` (keeping the name section so trap traces resolve and
+keeping the checked-in module `<= 1 MiB`, #555), then validates the result with
+`wasm-tools validate`.
 
 ## Run a hosted world
 
