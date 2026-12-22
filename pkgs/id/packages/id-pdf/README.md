@@ -33,3 +33,9 @@ Each block costs one node, including rules, spacers and page breaks.
 Each list item and table row, header cell and body cell costs one more
 node, including empty items and rows. Text costs its UTF-8 byte length,
 including the title; the title itself costs no structural node.
+
+Text preserves printable ASCII and the U+00C0–U+00FF subset of WinAnsi
+(for example, the accented letters in café and mañana). Extended
+characters in this subset are encoded as ASCII PDF octal escapes.
+Unsupported Unicode, such as emoji, still renders as `?`; this is not
+general Unicode font support.
