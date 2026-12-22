@@ -121,3 +121,9 @@ up to 16 observers whose individual shape can be `Diamond` or
 `Square`. Each observer's full ray budget counts separately, even for
 overlapping targets. The result is a row-major unique union.
 Existing group APIs remain diamond-only.
+
+For a team view, pass the shaped group's `visible` cells to
+`Fog.observe` on the previous fog state. If an observer leaves, scan the
+remaining authorized group and observe that new union. Tiles still seen
+stay visible, while tiles no longer seen become explored. Never replace
+the fog with a fresh map just because the observer list changed.

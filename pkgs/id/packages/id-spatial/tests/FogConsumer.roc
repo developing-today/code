@@ -422,3 +422,26 @@ expect {
             }))
     }
 }
+
+expect {
+    handoff_square : FieldOfView.ShapedObserver
+    handoff_square = { cell: cell(0, 0), radius: 1, shape: FieldOfView.Shape.Square }
+    handoff_diamond : FieldOfView.ShapedObserver
+    handoff_diamond = { cell: cell(2, 1), radius: 1, shape: FieldOfView.Shape.Diamond }
+    match (
+        Fog.empty(bounds),
+        FieldOfView.scan_many_shapes(bounds, [handoff_square, handoff_diamond], 100, |_| Bool.False),
+        FieldOfView.scan_many_shapes(bounds, [handoff_diamond], 100, |_| Bool.False),
+    ) {
+        (Ok(fresh_fog), Ok(two_observers), Ok(one_observer)) =>
+            match Fog.observe(fresh_fog, two_observers.visible) {
+                Ok(first_fog) => match Fog.observe(first_fog, one_observer.visible) {
+                    Ok(second_fog) => tiles(first_fog) == [2, 2, 2, 2, 2, 2]
+                        and tiles(second_fog) == [1, 1, 2, 1, 2, 2]
+                    _ => Bool.False
+                }
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}
