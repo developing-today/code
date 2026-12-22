@@ -90,8 +90,10 @@ class Catalog(unittest.TestCase):
                 self.assertTrue(any(sig.startswith(f"{method} : ") for sig in rows[0]["signatures"]))
 
     def test_exact_package_scope_respects_portable_discovery(self):
+        # Qualify the member: an unqualified "undo" can also match helpers
+        # such as can_undo or can_redo elsewhere in the History module.
         rows = json.loads(self.search("--package", "id-runtime", "--json",
-                                      "--matched-signatures", "undo").stdout)
+                                      "--matched-signatures", "History.undo").stdout)
         self.assertEqual([(row["package"], row["module"]) for row in rows],
                          [("id-runtime", "History")])
         self.assertEqual(rows[0]["signatures"], ["undo : State -> State"])
@@ -219,6 +221,24 @@ package [Consumer] {
                 encoding="utf-8",
             )
             self.assertEqual(package_alias(entry), "authored")
+
+    def test_missing_consumer_filter_preserves_inventory_shape(self):
+        def run(*args):
+            return subprocess.run([sys.executable, str(TOOL), "packages", "--json", *args],
+                                  text=True, capture_output=True)
+        full = run()
+        selected = run("--without-consumers")
+        known = run("--package", "id-qr", "--without-consumers")
+        unknown = run("--package", "id-qrr", "--without-consumers")
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        self.assertEqual(json.loads(selected.stdout),
+                         [row for row in json.loads(full.stdout) if not row["consumer_manifests"]])
+        self.assertEqual(known.returncode, 0, known.stderr)
+        self.assertEqual(json.loads(known.stdout), [])
+        self.assertEqual(unknown.returncode, 1, unknown.stderr)
+        self.assertEqual(json.loads(unknown.stdout), [])
+        self.assertIn("Unknown Roc package", unknown.stderr)
 
     def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
         result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],

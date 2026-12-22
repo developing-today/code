@@ -195,6 +195,8 @@ def show_packages(root, args):
                   file=sys.stderr)
             return 1
         rows = selected
+    if args.without_consumers:
+        rows = [row for row in rows if not row["consumer_manifests"]]
     if args.json:
         print(json.dumps(rows, indent=2))
     else:
