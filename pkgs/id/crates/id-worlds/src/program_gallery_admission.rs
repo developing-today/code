@@ -368,7 +368,7 @@ impl TransparencyList {
         let end = start
             .saturating_add(limit.min(MAX_TRANSPARENCY_PAGE))
             .min(self.entries.len());
-        &self.entries[start..end]
+        self.entries.get(start..end).unwrap_or_default()
     }
 
     /// The latest decision about the record with `content_hash`.
@@ -917,7 +917,7 @@ fn tombstone_message(tombstone_json: &str) -> Vec<u8> {
 }
 
 fn is_lower_hex_of_len(text: &str, bytes: usize) -> bool {
-    text.len() == bytes * 2
+    bytes.checked_mul(2).is_some_and(|expected| text.len() == expected)
         && text
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -1297,7 +1297,7 @@ impl TombstoneSet {
         let mut changed = 0_usize;
         for stored in other.entries.values() {
             if next.apply(stored.signed.clone(), trusted_operators)? {
-                changed += 1;
+                changed = changed.saturating_add(1);
             }
         }
         if changed > 0 {
@@ -1438,11 +1438,11 @@ impl TombstoneSet {
         };
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(
-            &mut std::io::Read::take(file, MAX_TOMBSTONES_FILE_BYTES + 1),
+            &mut std::io::Read::take(file, MAX_TOMBSTONES_FILE_BYTES.saturating_add(1)),
             &mut bytes,
         )
         .map_err(|e| TombstoneError::Storage(format!("{}: {e}", path.display())))?;
-        let file_bytes = bytes.len() as u64;
+        let file_bytes = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         if file_bytes > MAX_TOMBSTONES_FILE_BYTES {
             return Err(TombstoneError::Storage(format!(
                 "{} exceeds {MAX_TOMBSTONES_FILE_BYTES} bytes",
@@ -1457,10 +1457,10 @@ impl TombstoneSet {
             if line.trim().is_empty() {
                 continue;
             }
-            non_empty_lines += 1;
+            non_empty_lines = non_empty_lines.saturating_add(1);
             let signed: SignedProgramTombstone =
                 id_core::json_unique::from_slice_without_duplicate_keys(line.as_bytes()).map_err(
-                    |e| TombstoneError::Invalid(format!("{}:{}: {e}", path.display(), idx + 1)),
+                    |e| TombstoneError::Invalid(format!("{}:{}: {e}", path.display(), idx.saturating_add(1))),
                 )?;
             set.apply(signed, trusted_operators)?;
         }
@@ -1515,7 +1515,7 @@ impl TombstoneSet {
         } else {
             false
         };
-        let mut out = Vec::with_capacity(line.len() + 2);
+        let mut out = Vec::with_capacity(line.len().saturating_add(2));
         if needs_leading_newline {
             out.push(b'\n');
         }
