@@ -57,3 +57,21 @@ using the same 4,096-byte limit and scalar-boundary checks as
 `replace_range`. An empty slice is allowed at a valid boundary. Unlike
 `contained_window`, it refuses split scalars rather than rounding
 endpoints inward.
+
+### Record and reverse one edit
+
+For a change from `xéz` to `x🙂z`, `between` reports start 1,
+old end 3, and new end 5. The endpoints differ because the replaced
+scalars occupy two and four UTF-8 bytes, respectively.
+
+- Save `slice_exact(old, 1, 3)` as the undo text and
+  `slice_exact(new, 1, 5)` as the redo text.
+- Apply redo with `replace_range(old, 1, 3, redo_text)`. Apply undo
+  to the new text with `replace_range(new, 1, 5, undo_text)`.
+- Pair the stored ranges with the corresponding text revisions.
+  If another edit intervenes, an offset can remain scalar-aligned
+  but refer to different text. Reject a stale base or use an
+  editor-specific rebase before applying the span.
+
+These offsets are UTF-8 bytes, not JavaScript string indexes or
+visual cursor positions.
