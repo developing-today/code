@@ -150,3 +150,21 @@ expect match (
         and no_stock.packs == 0 and exact_max.packs == 1 and exact_max.cost_minor == 18446744073709551615
     _ => Bool.False
 }
+
+expect {
+    pack_candidates = [0.U64, 1, 2, 3, 4, 5, 6]
+    List.all([1.U64, 2, 7], |size|
+        List.all([0.U64, 1, 3, 5, 11], |fee|
+            List.all([0.U64, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 30, 66], |budget|
+                List.all(pack_candidates, |cap| {
+                    possible = List.keep_if(pack_candidates, |candidate| candidate <= cap and candidate * fee <= budget)
+                    by_enumeration = List.fold(possible, 0.U64, |largest, candidate|
+                        if candidate > largest { candidate } else { largest })
+                    match UnitPrice.affordable_whole_packs(offer(fee, size), budget, cap) {
+                        Ok(total) => total.packs == by_enumeration
+                            and total.units == by_enumeration * size
+                            and total.cost_minor == by_enumeration * fee
+                        _ => Bool.False
+                    }
+                }))))
+}
