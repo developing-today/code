@@ -6,7 +6,7 @@ Inch values are computed from the millimetre dimensions (inches = mm / 25.4) in 
 
 ## Hosts and checks
 
-Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which contains the original inputs in plain text.
+Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program (`purity = "pure"`, `permissions = []`) across all eight declared platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) on the `semantic` default surface (`line_mode = true`, browser bundle `web/paper-size-ref-web.wasm`). A host can save the snapshot string, which contains the original inputs in plain text.
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 
