@@ -133,4 +133,37 @@ public final class UpdateReleaseTest {
             assertFalse(unsafe, UpdateRelease.trusted(new URL(unsafe)));
         }
     }
+
+    @Test public void exposesReleaseMetadataHelpersScheduleDelayAndNullByteGuard() throws Exception {
+        UpdateRelease first = UpdateRelease.parse(fixture().toString());
+        UpdateRelease duplicate = UpdateRelease.parse(fixture().put("extra", true).toString());
+        UpdateRelease newer = UpdateRelease.parse(fixture().put("versionCode", 8).put("versionName", "0.8.0").toString());
+
+        assertEquals("https://github.com/developing-today/code/releases/download/id-launchpad-android/latest.json",
+                UpdateRelease.channelUrl());
+        assertEquals("id-launchpad-v0.7.0", first.tag());
+        assertEquals("ID-Launchpad-0.7.0.apk", first.fileName());
+        assertTrue(first.isNewerThan(6));
+        assertFalse(first.isNewerThan(7));
+        assertFalse(first.isNewerThan(0));
+        assertFalse(first.isNewerThan(-1));
+
+        assertEquals(first, duplicate);
+        assertEquals(first.hashCode(), duplicate.hashCode());
+        assertNotEquals(first, newer);
+        assertTrue(first.toString().contains("0.7.0"));
+        assertEquals("", UpdateRelease.hex(null));
+
+        long start = 10_000_000L;
+        assertEquals(-1L, UpdateRelease.nextCheckDelayMs(false, start, 0, 0));
+        assertEquals(0L, UpdateRelease.nextCheckDelayMs(true, start, 0, 0));
+        assertEquals(UpdateRelease.DAILY_INTERVAL_MS - 500L,
+                UpdateRelease.nextCheckDelayMs(true, start + 500L, start, start));
+        assertEquals(UpdateRelease.RETRY_INTERVAL_MS - 500L,
+                UpdateRelease.nextCheckDelayMs(true, start + 500L, start, start - 1L));
+        assertEquals(0L, UpdateRelease.nextCheckDelayMs(true, start - 1L, start, start));
+
+        assertFalse(UpdateRelease.trusted(
+                new URL("https://github.com/developing-today/code/releases/download/id-launchpad-v0.7.0/a%00.apk")));
+    }
 }
