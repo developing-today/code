@@ -372,3 +372,23 @@ expect {
         _ => Bool.False
     }
 }
+
+# Calculator adapters need one successful action to update the active snapshot
+# and record the exact same result, even when history retention is disabled.
+expect {
+    initial : Workspace.Snapshot
+    initial = { input: "before", summary: "1" }
+    result : Workspace.Snapshot
+    result = { input: "2 + 3", summary: "5" }
+    List.all([0.U64, 1, 4], |cap| {
+        ws = Workspace.with_caps(initial, cap, 1)
+        finished = Workspace.finish_calculation(ws, "addition", result)
+        expected = if cap == 0 { [] } else { [{ seq: 1.U64, label: "addition", input: "2 + 3", summary: "5" }] }
+        finished.active == result and finished.next_seq == 2
+            and Workspace.recent_entries(finished) == expected
+            and match Workspace.undo(finished) {
+                Ok(back) => back.active == initial and Workspace.recent_entries(back) == expected
+                Err(_) => Bool.False
+            }
+    })
+}

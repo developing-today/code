@@ -132,6 +132,12 @@ Workspace := {}.{
         { ..ws, history: next_history, next_seq: ws.next_seq + 1 }
     }
 
+    ## Commit and record the same successful calculation snapshot.
+    ## A render or rejected calculation should leave the workspace unchanged.
+    finish_calculation : State, Str, Snapshot -> State
+    finish_calculation = |ws, label, next|
+        record_entry(commit(ws, next), label, next.input, next.summary)
+
     ## Return history entries newest-first.
     recent_entries : State -> List(Entry)
     recent_entries = |ws| reverse_list(ws.history)
