@@ -18,6 +18,28 @@ Use `util: "../package.roc"` in a sibling consumer such as [the tests](tests/pac
   - `to_json(ws)`: Canonical `id.utility-workspace/v1` JSON object.
   - `to_graph_records(ws, app_id)`: Newline-delimited ID-graph triple lines (`subject<TAB>predicate<TAB>json_object`) for all presets and the latest recorded history entry, using injective percent-encoding on subject components so whitespace and punctuation cannot split lines or collide.
 
+## Wire one calculation into a utility
+
+Keep the calculator itself pure. When calculation succeeds, commit the
+input and summary that the user sees, then record that result in history:
+
+```roc
+import util.Workspace
+
+initial_workspace = Workspace.initial(32)
+committed = Workspace.commit(initial_workspace, { input: "two lots of 3", summary: "6" })
+saved_result = Workspace.record_entry(committed, "Count", "two lots of 3", "6")
+```
+
+Commit only on a deliberate user action, not when rendering. A rejected
+input can show a validation message without committing or recording an
+entry. Undo restores the active snapshot only; it does not delete the
+history entry, preset, or comparison slot. Pin the entry returned from
+`Workspace.recent_entries` if it should remain visible even after eviction.
+Choose a history cap of zero to retain no entries while still advancing
+sequence numbers. Use an app-specific snapshot/restore format for
+persistence; `Workspace.to_json` exports data but is not a restore API.
+
 ## Tests
 
 ```sh
