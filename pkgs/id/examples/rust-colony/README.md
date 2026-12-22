@@ -13,7 +13,7 @@ The two ore are conserved across the board, the pack and the stockpile. Deliveri
 
 The colony asks the host for no timer or other capability, and host events (participant 0) never drive it. `records` publishes the domain state in the vector's own keys plus the last `outcome`. `snapshot` adds a version and the bounded list of folded event ids, which is replay memory rather than domain state. Restoring a snapshot into a fresh instance gives byte-identical records, view and snapshot. A snapshot that describes an unreachable colony (ore under the worker, ore not conserved, a phase that does not match the stockpile) restores the starting layout. The view is presentation only: the grid, the pack and stockpile counts, a legend, then the phase and last outcome.
 
-The pure domain (`Colony::step`) is kept apart from the Plaza entry points, so the oracle tests check it directly as well as through the guest.
+The pure domain (`Colony::step`) is kept apart from the [Plaza ABI v1](../roc-world/ABI.md) entry points (`plaza_sdk::plaza_guest!`, exporting the 14 core `plaza_*` symbols plus `memory` and omitting the two optional paired guest-profile getters `plaza_compiler_dialect_version` and `plaza_state_codec_version` under legacy unprofiled admission), so the oracle tests check it directly as well as through the guest.
 
 ## Build and verify
 
