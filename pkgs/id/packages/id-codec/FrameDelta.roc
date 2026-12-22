@@ -192,6 +192,28 @@ FrameDelta := {}.{
         Ok(edits) => encode({ size: List.len(old), edits }, max_bytes)
     }
 
+    WindowFailure := [InvalidDelta(Failure), Outside].{}
+
+    ## Validate every edit against the actual caller-supplied base,
+    ## then rebuild only the specified half-open output window.
+    apply_window : List(U8), List(Edit), U64, U64, U64 -> Try(List(U8), WindowFailure)
+    apply_window = |old, edits, offset, length, max_bytes| match invert(old, edits, max_bytes) {
+        Err(reason) => Err(WindowFailure.InvalidDelta(reason))
+        Ok(_) => {
+            size = List.len(old)
+            if offset > size or length > size - offset { Err(WindowFailure.Outside) }
+            else {
+                slice = List.take_first(List.drop_first(old, offset), length)
+                local_edits = List.map(List.keep_if(edits, |edit| edit.index >= offset and edit.index < offset + length),
+                    |edit| { index: edit.index - offset, byte: edit.byte })
+                match apply(slice, local_edits, max_bytes) {
+                    Err(reason) => Err(WindowFailure.InvalidDelta(reason))
+                    Ok(bytes) => Ok(bytes)
+                }
+            }
+        }
+    }
+
 }
 
 budget : U64 -> U64
