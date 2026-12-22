@@ -2,6 +2,7 @@ import mml.Arrangement
 import mml.Track
 import mml.Midi
 import mml.TempoMap
+import mml.Source
 
 ArrangementConsumer := {}.{}
 
@@ -370,4 +371,22 @@ expect match (
     (Ok(empty_reversed_score), Err(Arrangement.TempoFailure.InvalidTempo)) =>
         tempo_pairs(empty_reversed_score) == [(0, 120)]
     _ => Bool.False
+}
+
+expect match Source.parse_with_tempos("c8&t60 c8 r8", 120) {
+    Err(_) => Bool.False
+    Ok(tied_source) => match Arrangement.clip_with_tempos({ timeline: tied_source.timeline, tempos: tied_source.tempos }, 4, 20) {
+        Err(_) => Bool.False
+        Ok(tied_clip) => match (
+            TempoMap.span(tied_source.tempos, 4, 20),
+            TempoMap.at(tied_clip.tempos, 16),
+            Midi.encode_with_tempos(tied_clip.timeline, tied_clip.tempos),
+        ) {
+            (Ok(875000), Ok(875000), Ok(tied_midi)) => tied_clip.timeline.length_ticks == 16
+                and List.map(tied_clip.timeline.events, |note| (note.start_tick, note.duration_ticks, note.midi)) == [(0, 12, 60)]
+                and List.map(tied_clip.tempos, |change| (change.tick, change.bpm)) == [(0, 120), (4, 60)]
+                and List.take_first(tied_midi, 4) == [77, 84, 104, 100]
+            _ => Bool.False
+        }
+    }
 }

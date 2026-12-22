@@ -29,8 +29,9 @@ whole source and report zero-based byte offsets for bad symbols or
 lengths. A note may have one immediate sharp (# or +) or flat (-) before
 its length; the pitch is normalized into the adjacent octave where needed
 without changing the running octave. Out-of-range pitches fail at the
-accidental byte. Inputs are capped at 512 bytes and 128 tokens. Tempo
-controls, ties, and playback are not implemented.
+accidental byte. Inputs are capped at 512 bytes and 128 tokens. This
+constant-tempo parser rejects tempo controls and ties; use the score parser
+below for those. Neither parser schedules playback.
 
 Midi.encode returns Standard MIDI File format 0 bytes for one monophonic Track.Timeline. It preserves leading and trailing silence, sets constant tempo, and rejects invalid or overlapping events. Reference: https://midi.org/standard-midi-files .
 
@@ -56,6 +57,10 @@ beyond the track are rejected as `BadTempo`. `Midi.encode` stays compatible.
 (case insensitive). A directive applies at the current tick, after preceding notes
 and rests; the last directive at a tick wins. It returns both timeline and tempo
 map for `Midi.encode_with_tempos`; `Source.parse` keeps the older grammar.
+The score parser also joins adjacent notes of the same normalized pitch
+with `&`. For example, `c8&t60 c8 r8` at 120 BPM is one held note with
+a tempo change at its midpoint, followed by a rest. A tie across a rest
+or a different pitch is rejected with the tie's byte offset.
 
 Arrangement.repeat copies a normalized, monophonic timeline from one to
 128 times. It keeps the original phrase's leading/trailing silence and
