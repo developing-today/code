@@ -86,3 +86,9 @@ envelope in order with `decode_and_apply`. It checks declared base length,
 but cannot tell apart two different bases of equal length. See the tested
 `tests/CheckpointConsumer.roc` for a checkpoint followed by one update
 and a refused wrong-length base. No application uses this arrangement by default.
+
+`FrameDelta.apply_window(old, edits, offset, length, max_bytes)` rebuilds
+only a half-open output slice. All edits, including outside the slice, must
+be canonical replacements against the supplied base. The full base and
+edit list must fit the existing budget. A window at the end may be empty.
+This helper does not change the envelope or identify the base frame.

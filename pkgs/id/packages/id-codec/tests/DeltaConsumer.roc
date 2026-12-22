@@ -221,3 +221,20 @@ measurement_case = |seed| {
 }
 
 expect List.all(List.map_with_index(List.repeat(Bool.True, 256), |_, index| index), measurement_case)
+
+expect {
+    slice_base_bytes = [10.U8, 20, 30, 40, 50]
+    slice_delta_edits = [{ index: 0, byte: 11 }, { index: 2, byte: 31 }, { index: 4, byte: 51 }]
+    match (
+        FrameDelta.apply_window(slice_base_bytes, slice_delta_edits, 1, 3, 5),
+        FrameDelta.apply_window(slice_base_bytes, slice_delta_edits, 5, 0, 5),
+        FrameDelta.apply_window(slice_base_bytes, slice_delta_edits, 4, 2, 5),
+        FrameDelta.apply_window(slice_base_bytes, slice_delta_edits, 1, 1, 4),
+        FrameDelta.apply_window(slice_base_bytes, [{ index: 4, byte: 50 }], 0, 1, 5),
+    ) {
+        (Ok([20, 31, 40]), Ok([]), Err(FrameDelta.WindowFailure.Outside),
+            Err(FrameDelta.WindowFailure.InvalidDelta(FrameDelta.Failure.OverBudget)),
+            Err(FrameDelta.WindowFailure.InvalidDelta(FrameDelta.Failure.Malformed))) => Bool.True
+        _ => Bool.False
+    }
+}
