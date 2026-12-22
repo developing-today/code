@@ -138,3 +138,20 @@ authorize disclosure independently; this is not a synchronization protocol.
 local row-major order, suitable for an initial redraw before applying
 region changes. It refuses empty or out-of-bounds rectangles and
 contains no terrain data or access decision.
+
+### Keep a viewport redraw tied to its base
+
+1. Fill the viewport with `Fog.view_region(state, viewport)`. Keep its
+   rectangle and the matching map revision with the display buffer.
+2. When observations change but the rectangle stays the same, use
+   `Fog.changes_region(previous, current, viewport, maximum)`. The
+   returned changes use map coordinates, not buffer offsets. For
+   example, cell `(11, 5)` in a viewport starting at `(10, 4)` with
+   width 3 has local offset 4 in the row-major buffer.
+3. If the patch exceeds its budget, the base revision is unavailable,
+   or the camera moves, rebuild from `view_region` on the current
+   rectangle. A patch for the old rectangle cannot include tiles the
+   camera has just revealed, even if the two rectangles overlap.
+
+The display buffer stores only visibility statuses. It does not imply
+permission to fetch any corresponding terrain or entity data.
