@@ -195,8 +195,8 @@ test("Oracle: replay-worker enforces zero imports, replays mocked effects synchr
   assert.equal(opts.length, 3);
 
   // Trust tier classification matches all four UI states
-  assert.equal(classifyRunTrust(bundle, { receiptChecked: true, receiptTrust: "audited" }).key, "audited");
-  assert.equal(classifyRunTrust(bundle, { receiptChecked: true, receiptTrust: "verified" }).key, "verified");
+  assert.equal(classifyRunTrust(bundle, { verified: true, receiptChecked: true, receiptTrust: "audited" }).key, "audited");
+  assert.equal(classifyRunTrust(bundle, { verified: true, receiptChecked: true, receiptTrust: "verified" }).key, "verified");
   assert.equal(classifyRunTrust(bundle, { verified: true }).key, "client_simulated");
   assert.equal(classifyRunTrust({ header: { offline: true }, frames: [] }, null).key, "offline");
   assert.equal(classifyRunTrust({ header: { offline: false }, frames: [] }, null).key, "self_reported");
@@ -224,4 +224,26 @@ test("Oracle: replay-worker enforces zero imports, replays mocked effects synchr
   await panel.refreshCacheMeter();
   assert.doesNotMatch(doc.getElementById("cache-status").textContent, /Checking local storage/);
   assert.match(doc.getElementById("cache-status").textContent, /^Measured /);
+});
+
+test("only matching local issuer, guest and runtime can carry a server badge", async () => {
+  const { classifyRunTrust, replayVerificationPlan } = await import("../player/replay-viewer.mjs");
+  for (const mode of ["live", "replay"]) for (const peer of [true,false])
+    for (const original of [true,false]) for (const archived of [true,false]) {
+      const digest = original ? "a" : "b";
+      const proof = { mode, receiptChecked: true, revision: "r1" };
+      const entry = { validatorId: digest, revision: archived ? "r1" : "r2" };
+      const plan = replayVerificationPlan(proof, digest, "a", entry, peer, false);
+      const expected = !peer && original && archived ? (mode === "live" ? "audited" : "verified") : null;
+      assert.equal(plan.receiptTrust, expected);
+      assert.equal(plan.revision, entry.revision);
+      assert.equal(plan.comparison, !original || !archived);
+      const imported = { summary: { trust: "audited" } };
+      assert.equal(classifyRunTrust(imported).key, "self_reported");
+      assert.equal(classifyRunTrust(imported, { ...plan, verified: false, receiptChecked: true }).key, "self_reported");
+      assert.equal(classifyRunTrust(imported, { ...plan, verified: true,
+        receiptChecked: true, peerSigned: peer }).key, expected ?? "client_simulated");
+    }
+  assert.deepEqual(replayVerificationPlan({ receiptChecked:true, mode:"live", revision:"r1" },
+    "a", "a", null, true, true), { revision:null, comparison:true, receiptTrust:null });
 });

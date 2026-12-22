@@ -203,6 +203,9 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       assert.match(await page.locator("#check").textContent(), /Peer signature checked · claimed host https:\/\/other.invalid/);
       assert.match(await page.locator("#check").textContent(), /Computed score 50/);
       assert.ok(calls.slice(before).every(c => c.method === "GET" && c.path.startsWith("/try/validators/")));
+      const peerText = await page.locator("#check").textContent();
+      assert.match(peerText, /Locally checked · client-simulated/);
+      assert.doesNotMatch(peerText, /Live server-verified|Server-replayed/);
       console.log("Peer replay checked locally with foreign pin and historical validator");
       assert.deepEqual(errors, []);
       console.log("Release Bricks", digest, "accepted offline and live, 50 points,", live.observation.batches,
