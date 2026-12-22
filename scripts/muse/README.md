@@ -53,10 +53,16 @@ gone. Run the script with `HOME=/home/hatch` (it warns otherwise) so the
 tools, token, tailnet state and fleet all land there. The `persist` phase
 saves a copy of the script as `~/tools/muse-bootstrap.sh`, writes
 `~/tools/muse-boot.sh`, and hooks it into the top of `~/tools/init.sh`,
-which already runs on every boot. Each boot then restarts `tailscaled`
-from its saved state (no new auth key, same "muse" node) and keeps fleet
-linked; it takes about a second when everything is already up. Log:
-`~/logs/muse-boot.log`.
+which already runs on every boot. When present beside the script, it also
+installs `scripts/fleet/op-bws-reconcile/seat-init.sh` as
+`~/tools/op-bws-reconcile-seat-init.sh` (invoked from `~/tools/muse-boot.sh`
+with a 3600s timeout; registered as `op-bws-reconcile-seat-init` in
+`doc/fleet-schedule-registry.md`, #17142) and installs `pkgs/deploy/restore.py`
+as `~/tools/deploy-restore.py` hooked into `~/tools/init.sh` to re-link
+activated deploy-target systemd units such as `quota-recorder.timer` after a
+recycle (#5770). Each boot then restarts `tailscaled` from its saved state
+(no new auth key, same "muse" node) and keeps fleet linked; it takes about a
+second when everything is already up. Log: `~/logs/muse-boot.log`.
 
 To add this to a box set up before the `persist` phase existed:
 
@@ -184,7 +190,9 @@ live binary, service, or schedule changes.
 Every run appends one line to
 `~/.local/state/fleet/fleet-binary-keeper.log` (matches included), so
 a keeper that silently stopped running is visible in the log's
-timestamps. Run it every 15 minutes from cron or a systemd timer —
+timestamps, and atomically writes one census-readable state line to
+`~/.local/state/fleet/fleet-binary-keeper.state` (override with
+`--state-file`) for the drift census (#14134, #18344). Run it every 15 minutes from cron or a systemd timer —
 that is the alignment-standard cadence, and it is what makes a
 bootstrap pin reinstalling a stale binary at boot a 15-minute
 condition instead of a permanent one.

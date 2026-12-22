@@ -31,7 +31,13 @@ that exact version at 100% afterward. No Boolean input can stand in for
 stage evidence. Production traffic remains unchanged until promotion passes
 those checks and the protected production environment is approved.
 
-Both workflows intentionally have no pull-request trigger. Cloudflare
+Routine hermetic test verification runs in
+`.github/workflows/muse-handoff-worker-tests.yml` (`schedule: "13 6 * * *"`
+daily at 06:13 UTC and `workflow_dispatch`, #17896), which executes the three
+`node --test` suites (`release-contract.test.mjs`, `version.test.mjs`, and
+`workflow-guards.test.mjs`) with no network or credentials.
+
+All three workflows intentionally have no pull-request trigger. Cloudflare
 credentials are available only through the `muse-handoff-staging` and
 `muse-handoff-production` GitHub environments. Before enabling the flow,
 configure both environments with required reviewers and these environment
@@ -56,8 +62,10 @@ and do not grant OIDC permissions.
 
 The existing production bindings/settings are retained: `muse-agent-handoff`,
 compatibility date `2026-11-21`, workers.dev enabled, preview URLs and
-observability disabled, the `HANDOFFS` binding to SQLite `Handoff`, and the
-`ADMIN_TOKEN` and `HANDOFF_ENCRYPTION_KEY` secret bindings. The source contract
+observability disabled, `vars.VERSION` (`"unknown"` locally; stamped at build
+time by `cloudflare.config.ts` for `GET /version`, #15793), the `HANDOFFS`
+binding to SQLite `Handoff`, and the `ADMIN_TOKEN` and `HANDOFF_ENCRYPTION_KEY`
+secret bindings. The source contract
 also guards the existing `v1` SQLite migration. Upload never reads secret
 values. Cloudflare does not issue Version URLs for Workers that implement
 Durable Objects, so staged parity is checked on the isolated Worker before
@@ -169,7 +177,11 @@ there is no task available on this pass; it is not an enrollment failure.
 ## Source files
 
 - `worker/src/index.js`: Worker API and per-link Durable Object.
-- `worker/wrangler.jsonc`: deployment binding and migration.
+- `worker/src/version.js`: `GET /version` handler returning the stamped commit (#15793).
+- `worker/wrangler.jsonc`: deployment binding, `VERSION` var, and migration.
+- `worker/cloudflare.config.ts`: `cf` CLI build/deploy configuration.
+- `worker/release-contract.mjs`, `worker/stage-smoke.mjs`: staging smoke and release-provenance helpers used by the upload/promote workflows.
+- `worker/release-contract.test.mjs`, `worker/version.test.mjs`, `worker/workflow-guards.test.mjs`: `node --test` suites run daily by `.github/workflows/muse-handoff-worker-tests.yml` (#17896).
 - `deploy.sh`: bootstrap the Worker and configure its secrets without writing
   them to Git.
 - `create-url.py`: laptop-side hidden-input URL generator.
