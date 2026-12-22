@@ -76,19 +76,38 @@ EditSpan := {}.{
         replacement_bytes = Str.to_utf8(replacement)
         size = List.len(original_bytes)
         replacement_size = List.len(replacement_bytes)
-        if size > 4096 or replacement_size > 4096 { Err(ReplaceFailure.TooManyBytes) }
-        else if lo > hi or hi > size { Err(ReplaceFailure.InvalidRange) }
-        else if is_continuation(original_bytes, lo) or is_continuation(original_bytes, hi) {
-            Err(ReplaceFailure.SplitScalar)
-        } else if size - (hi - lo) + replacement_size > 4096 { Err(ReplaceFailure.TooManyBytes) }
-        else {
-            prefix = List.take_first(original_bytes, lo)
-            suffix = List.drop_first(original_bytes, hi)
-            # All three portions are complete valid UTF-8 scalar sequences.
-            Ok(Str.from_utf8_lossy(List.concat(List.concat(prefix, replacement_bytes), suffix)))
+        if replacement_size > 4096 { Err(ReplaceFailure.TooManyBytes) }
+        else { match checked_range(original_bytes, lo, hi) {
+            Err(reason) => Err(reason)
+            Ok(_) => if size - (hi - lo) + replacement_size > 4096 { Err(ReplaceFailure.TooManyBytes) }
+                else {
+                    prefix = List.take_first(original_bytes, lo)
+                    suffix = List.drop_first(original_bytes, hi)
+                    # All three portions are complete valid UTF-8 scalar sequences.
+                    Ok(Str.from_utf8_lossy(List.concat(List.concat(prefix, replacement_bytes), suffix)))
+                }
+        } }
+    }
+
+    ## Read a half-open slice without rounding either endpoint.
+    slice_exact : Str, U64, U64 -> Try(Str, ReplaceFailure)
+    slice_exact = |text, lo, hi| {
+        bytes = Str.to_utf8(text)
+        match checked_range(bytes, lo, hi) {
+            Err(reason) => Err(reason)
+            Ok(_) => Ok(Str.from_utf8_lossy(List.take_first(List.drop_first(bytes, lo), hi - lo)))
         }
     }
 
+}
+
+checked_range : List(U8), U64, U64 -> Try({}, EditSpan.ReplaceFailure)
+checked_range = |bytes, lo, hi| {
+    size = List.len(bytes)
+    if size > 4096 { Err(EditSpan.ReplaceFailure.TooManyBytes) }
+    else if lo > hi or hi > size { Err(EditSpan.ReplaceFailure.InvalidRange) }
+    else if is_continuation(bytes, lo) or is_continuation(bytes, hi) { Err(EditSpan.ReplaceFailure.SplitScalar) }
+    else { Ok({}) }
 }
 
 is_continuation : List(U8), U64 -> Bool

@@ -51,3 +51,9 @@ half-open scalar-aligned UTF-8 replacement. An empty range inserts text;
 an empty replacement deletes it. Inputs and output must each fit 4,096
 bytes. Ranges splitting a scalar are refused rather than rounded. This
 does not enforce grapheme boundaries or merge concurrent edits.
+
+`EditSpan.slice_exact(text, start, stop)` reads a half-open byte slice
+using the same 4,096-byte limit and scalar-boundary checks as
+`replace_range`. An empty slice is allowed at a valid boundary. Unlike
+`contained_window`, it refuses split scalars rather than rounding
+endpoints inward.

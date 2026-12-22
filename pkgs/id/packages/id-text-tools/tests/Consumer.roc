@@ -204,3 +204,18 @@ expect {
     cap_start = Str.repeat("a", 4092)
     span_round_trip(Str.join_with([cap_start, "🙂"], ""), Str.join_with([cap_start, "🙃"], ""))
 }
+
+expect match (
+    EditSpan.slice_exact("aé🙂中z", 1, 10),
+    EditSpan.slice_exact("aé🙂中z", 3, 7),
+    EditSpan.slice_exact("aé🙂中z", 11, 11),
+    EditSpan.slice_exact("aé🙂中z", 2, 2),
+    EditSpan.slice_exact("aé🙂中z", 3, 6),
+    EditSpan.slice_exact("aé🙂中z", 8, 12),
+    EditSpan.slice_exact(Str.repeat("a", 4097), 0, 0),
+) {
+    (Ok("é🙂中"), Ok("🙂"), Ok(""), Err(EditSpan.ReplaceFailure.SplitScalar),
+        Err(EditSpan.ReplaceFailure.SplitScalar), Err(EditSpan.ReplaceFailure.InvalidRange),
+        Err(EditSpan.ReplaceFailure.TooManyBytes)) => Bool.True
+    _ => Bool.False
+}
