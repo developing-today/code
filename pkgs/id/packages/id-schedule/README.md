@@ -87,3 +87,21 @@ needed to complete a target number of work seconds, including completed
 intervening breaks. At the end of a block it returns the instant before
 the following break. An impossible target is refused. This reads no
 clock and does not start a timer.
+
+### Worked example: availability across midnight
+
+A window starting at Sunday 23:00 (day 6, minute 1380) with length
+120 covers Sunday 23:00 through Monday 01:00, excluding 01:00 itself.
+
+- `open_ranges` shows two pieces: `[0, 60)` and `[10020, 10080)`.
+  `closed_ranges` shows the remaining gap, `[60, 10020)`.
+- `covered_by_day` counts 60 minutes on Monday and 60 on Sunday.
+  `longest_span` still reports one continuous span starting at minute
+  10020 with length 120.
+- At Sunday 23:30, `next_slot` for 90 minutes returns `Wait(0)`:
+  the slot ends exactly at Monday 01:00. For 91 minutes it returns
+  `Wait(10050)`, because fitting it requires waiting for Sunday 23:00
+  in the next weekly cycle.
+
+These values are for a civil-week preview. The host is responsible for
+mapping the selected slot to real instants if it wants to set a timer.
