@@ -106,3 +106,9 @@ preserve input order, metadata and repeated candidates. It validates both
 expressions before checking the candidate budget and rejects the whole
 comparison on malformed versions. This is not a claim that two ranges are
 equivalent for versions outside the supplied list.
+
+`VersionRange.compare_counts_bounded` summarizes those same bounded
+candidates as added, removed, retained, or excluded by both ranges.
+Repeated candidates count separately. The same validation order and
+errors apply, and this does not establish compatibility for versions
+outside the candidate set.

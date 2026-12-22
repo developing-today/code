@@ -92,6 +92,25 @@ VersionRange := {}.{
         }
     }
 
+    ComparisonCounts := { added : U64, removed : U64, retained : U64, excluded : U64 }.{}
+
+    ## Count how the two ranges treat supplied candidates. Duplicates
+    ## count separately; this is not a proof of general range compatibility.
+    compare_counts_bounded : Str, Str, List(Str), U64 -> Try(ComparisonCounts, CompareFailure)
+    compare_counts_bounded = |before, after, candidates, maximum| match compare_bounded(before, after, candidates, maximum) {
+        Err(reason) => Err(reason)
+        Ok(rows) => {
+            zero : ComparisonCounts
+            zero = { added: 0, removed: 0, retained: 0, excluded: 0 }
+            Ok(List.fold(rows, zero, |counts, row| match (row.before_matches, row.after_matches) {
+                (Bool.False, Bool.True) => { ..counts, added: counts.added + 1 }
+                (Bool.True, Bool.False) => { ..counts, removed: counts.removed + 1 }
+                (Bool.True, Bool.True) => { ..counts, retained: counts.retained + 1 }
+                (Bool.False, Bool.False) => { ..counts, excluded: counts.excluded + 1 }
+            }))
+        }
+    }
+
     ## Return every qualifying input in original order, including build metadata.
     ## Branch overlap contributes once per input; malformed inputs reject the batch.
     matching_any : Str, List(Str) -> Try(List(Str), Failure)

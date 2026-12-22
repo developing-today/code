@@ -267,3 +267,19 @@ expect {
                 })
         }))
 }
+
+expect match (
+    VersionRange.compare_counts_bounded("1.x || 3.x", ">=1.4.0-beta.1 <1.4.0 || 2.x || 3.x",
+        ["1.1.0+a", "1.4.0-beta.2", "2.0.0", "3.2.1", "4.0.0", "1.1.0+a"], 6),
+    VersionRange.compare_counts_bounded("1.x", "2.x", [], 0),
+    VersionRange.compare_counts_bounded("1.x", "2.x", ["1.1.0", "bad"], 1),
+    VersionRange.compare_counts_bounded("1.x", "2.x", ["1.1.0", "bad"], 2),
+    VersionRange.compare_counts_bounded("1.x", "nope", [], 0),
+) {
+    (Ok({ added: 2, removed: 2, retained: 1, excluded: 1 }),
+        Ok({ added: 0, removed: 0, retained: 0, excluded: 0 }),
+        Err(VersionRange.CompareFailure.CandidateLimit),
+        Err(VersionRange.CompareFailure.InvalidCandidate),
+        Err(VersionRange.CompareFailure.InvalidAfter)) => Bool.True
+    _ => Bool.False
+}
