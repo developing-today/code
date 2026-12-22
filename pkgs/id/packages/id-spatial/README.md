@@ -104,3 +104,8 @@ reports the first blocker together with the unblocked ray prefix for
 previews. It includes the origin but omits an obstructed interior tile
 or a corner-blocked step. A clear ray includes its endpoint. The full
 trace must fit the budget; it is not a partial or field-of-view scan.
+
+`Fog.changes_region(before, after, region, maximum)` reports only status
+changes inside a nonempty in-bounds viewport, in global row-major
+coordinates. Off-screen changes do not count against the budget.
+This is a redraw helper, not a complete map synchronization delta.

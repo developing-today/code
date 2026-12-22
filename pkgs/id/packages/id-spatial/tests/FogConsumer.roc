@@ -347,3 +347,29 @@ expect match (
      Err(Fog.RegionFailure.InvalidRegion), Err(Fog.RegionFailure.State(Fog.Failure.InvalidState))) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    delta_demo_bounds = { columns: 3, rows: 2 }
+    delta_demo_old : Fog.State
+    delta_demo_old = { bounds: delta_demo_bounds, tiles: List.repeat(Fog.Tile.Unseen, 6) }
+    delta_demo_new : Fog.State
+    delta_demo_new = { bounds: delta_demo_bounds, tiles: [
+        Fog.Tile.Visible, Fog.Tile.Explored, Fog.Tile.Unseen,
+        Fog.Tile.Visible, Fog.Tile.Unseen, Fog.Tile.Visible,
+    ] }
+    delta_demo_view = { x: 1, y: 0, width: 2, height: 2 }
+    match (
+        Fog.changes_region(delta_demo_old, delta_demo_new, delta_demo_view, 2),
+        Fog.changes_region(delta_demo_old, delta_demo_new, delta_demo_view, 1),
+        Fog.changes_region(delta_demo_old, delta_demo_new, { x: 2, y: 1, width: 2, height: 1 }, 2),
+        Fog.changes_region(delta_demo_old, delta_demo_old, delta_demo_view, 0),
+    ) {
+        (Ok([delta_first, delta_last]), Err(Fog.RegionDeltaFailure.ChangeLimit), Err(Fog.RegionDeltaFailure.InvalidRegion), Ok([])) =>
+            delta_first.cell.x == 1 and delta_first.cell.y == 0 and delta_last.cell.x == 2 and delta_last.cell.y == 1
+            and match (delta_first.tile, delta_last.tile) {
+                (Fog.Tile.Explored, Fog.Tile.Visible) => Bool.True
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}
