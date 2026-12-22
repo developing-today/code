@@ -98,8 +98,8 @@ def parse_args(argv=None):
                         metavar="PACKAGE", help="require a clean documented package; repeat as needed")
     args = parser.parse_args(argv)
     for name in args.require_zero_dependency:
-        if not name.strip() or "\x00" in name:
-            parser.error("--require-zero-dependency must be a non-empty package name")
+        if re.fullmatch(r"id-[a-z0-9]+(?:-[a-z0-9]+)*", name) is None:
+            parser.error("--require-zero-dependency expects a lower-kebab-case id-* package name")
     return args
 
 
