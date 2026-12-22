@@ -195,8 +195,8 @@ test("Oracle: replay-worker enforces zero imports, replays mocked effects synchr
   assert.equal(opts.length, 3);
 
   // Trust tier classification matches all four UI states
-  assert.equal(classifyRunTrust(bundle, { receiptChecked: true, receiptTrust: "audited" }).key, "audited");
-  assert.equal(classifyRunTrust(bundle, { receiptChecked: true, receiptTrust: "verified" }).key, "verified");
+  assert.equal(classifyRunTrust(bundle, { verified: true, receiptChecked: true, receiptTrust: "audited" }).key, "audited");
+  assert.equal(classifyRunTrust(bundle, { verified: true, receiptChecked: true, receiptTrust: "verified" }).key, "verified");
   assert.equal(classifyRunTrust(bundle, { verified: true }).key, "client_simulated");
   assert.equal(classifyRunTrust({ header: { offline: true }, frames: [] }, null).key, "offline");
   assert.equal(classifyRunTrust({ header: { offline: false }, frames: [] }, null).key, "self_reported");
@@ -240,6 +240,7 @@ test("only matching local issuer, guest and runtime can carry a server badge", a
       assert.equal(plan.comparison, !original || !archived);
       const imported = { summary: { trust: "audited" } };
       assert.equal(classifyRunTrust(imported).key, "self_reported");
+      assert.equal(classifyRunTrust(imported, { ...plan, verified: false, receiptChecked: true }).key, "self_reported");
       assert.equal(classifyRunTrust(imported, { ...plan, verified: true,
         receiptChecked: true, peerSigned: peer }).key, expected ?? "client_simulated");
     }

@@ -769,7 +769,7 @@ export function classifyRunTrust(bundle, verification = null) {
   const frames = Array.isArray(bundle?.frames) ? bundle.frames : [];
   const offline = Boolean(header?.offline || verification?.offline || frames.some((f) => f.offline));
   // Imported summary metadata is never evidence of this host's decision.
-  const receiptTrust = verification?.receiptChecked && !verification.peerSigned &&
+  const receiptTrust = verification?.verified === true && verification.receiptChecked && !verification.peerSigned &&
     verification.status !== "comparison" && verification.status !== "diverged"
     ? verification.receiptTrust : null;
   if (receiptTrust === "audited") {
@@ -844,11 +844,10 @@ function replayDetails(bundle) {
   const receipt = summary?.receipt;
   const lines = [
     header.appId + " · " + header.runId,
-    "Trust tier " + classifyRunTrust(bundle, null).label,
     "Recorded on device " + new Date(header.startedAt).toLocaleString(),
     "Build " + header.buildSha256,
     "Original validator " + (receipt?.validatorId ?? receipt?.validatorSha256 ?? header.buildSha256),
-    "Validator revision " + (receipt?.revision ?? "unpinned"),
+    "Recorded validator revision " + (receipt?.revision ?? "unpinned"),
     "Recorded score " + (receipt?.score ?? summary?.score ?? "unavailable"),
     "Mode " + (receipt?.gameMode ?? header.modeRoot ?? "unspecified"),
     "Elapsed " + (receipt?.elapsedMs ?? elapsed) + " ms",
