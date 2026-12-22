@@ -203,6 +203,22 @@ Pdf := {}.{
         Ok(_) => Ok(List.len(finalize_page_ops(layout_document(source).flow)))
     }
 
+    RenderLimitFailure := [SourceBudgetExceeded(BudgetError), PageLimitExceeded(U64)].{}
+
+    ## Apply source limits first, then refuse a PDF above the page ceiling
+    ## before assembling streams and objects. Layout itself is still performed.
+    render_with_page_limit : Document, Budget, U64 -> Try(Str, RenderLimitFailure)
+    render_with_page_limit = |source, limit, maximum_pages| match source_usage(source, limit) {
+        Err(reason) => Err(RenderLimitFailure.SourceBudgetExceeded(reason))
+        Ok(_) => {
+            layout = layout_document(source)
+            pages = finalize_page_ops(layout.flow)
+            page_count = List.len(pages)
+            if page_count > maximum_pages { Err(RenderLimitFailure.PageLimitExceeded(page_count)) }
+            else { Ok(assemble_pdf(layout.width, layout.height, List.map(pages, |ops| Str.join_with(ops, "\n")))) }
+        }
+    }
+
     layout_document : Document -> { width : U32, height : U32, flow : FlowState }
     layout_document = |document| {
         raw_w = if document.page_size.width < 72.U32 { 72.U32 } else { document.page_size.width }

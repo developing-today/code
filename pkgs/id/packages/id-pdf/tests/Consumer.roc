@@ -312,3 +312,20 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    page_limit_doc = Pdf.doc("", [Pdf.paragraph("a"), Pdf.page_break, Pdf.paragraph("b")])
+    source_limit = { nodes: 3, source_bytes: 2 }
+    match (
+        Pdf.render_with_page_limit(page_limit_doc, source_limit, 1),
+        Pdf.render_with_page_limit(page_limit_doc, source_limit, 2),
+        Pdf.render_with_page_limit(page_limit_doc, { ..source_limit, nodes: 2 }, 0),
+        Pdf.render_with_page_limit(Pdf.doc("", []), { nodes: 0, source_bytes: 0 }, 0),
+    ) {
+        (Err(Pdf.RenderLimitFailure.PageLimitExceeded(2)), Ok(exact_output),
+            Err(Pdf.RenderLimitFailure.SourceBudgetExceeded(NodeBudgetExceeded)),
+            Err(Pdf.RenderLimitFailure.PageLimitExceeded(1))) =>
+                exact_output == Pdf.render_str(page_limit_doc) and xref_consistent(exact_output)
+        _ => Bool.False
+    }
+}
