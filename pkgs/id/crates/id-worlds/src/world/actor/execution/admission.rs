@@ -247,3 +247,120 @@ impl WorldActor {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    struct NoopAdmissionProgram;
+
+    impl WorldProgram for NoopAdmissionProgram {
+        fn snapshot(&mut self) -> Result<Option<String>> {
+            Ok(Some("{}".to_owned()))
+        }
+    }
+
+    struct RecordingAdmissionJournal {
+        entries: Arc<Mutex<Vec<JournalEntry>>>,
+    }
+
+    impl WorldJournal for RecordingAdmissionJournal {
+        fn append(&mut self, entry: &JournalEntry) -> Result<()> {
+            self.entries.lock().unwrap().push(entry.clone());
+            Ok(())
+        }
+    }
+
+    fn make_admission_actor() -> (WorldActor, Arc<Mutex<Vec<JournalEntry>>>) {
+        let clock = Arc::new(crate::world::ManualClock::new(10_000));
+        let core =
+            WorldCore::new_with_clock("admission-prop", WorldLimits::default(), clock).unwrap();
+        let entries = Arc::new(Mutex::new(Vec::new()));
+        let journal: Box<dyn WorldJournal> = Box::new(RecordingAdmissionJournal {
+            entries: entries.clone(),
+        });
+        let actor = WorldActor::for_test(core, Box::new(NoopAdmissionProgram), Some(journal));
+        (actor, entries)
+    }
+
+    proptest! {
+        #[test]
+        fn prop_set_and_clear_world_lock_round_trip(
+            verb_idx in 0_usize..Verb::ALL.len(),
+            allow_all in any::<bool>(),
+            repeats in 1_u64..=4,
+        ) {
+            let (mut actor, entries) = make_admission_actor();
+            let verb = Verb::ALL[verb_idx];
+            let lock = if allow_all {
+                LockExpr::AllOf(Vec::new())
+            } else {
+                LockExpr::AnyOf(Vec::new())
+            };
+
+            let mut prev_version = 0_u64;
+            for _ in 0..repeats {
+                let version = actor
+                    .set_world_lock(&Authority::Admin, verb, lock.clone())
+                    .unwrap();
+                prop_assert!(version > prev_version);
+                prev_version = version;
+            }
+
+            let locks = actor.world_locks(&Authority::Admin).unwrap();
+            prop_assert_eq!(locks.len(), 1);
+            prop_assert_eq!(locks[0].verb, verb);
+            prop_assert_eq!(locks[0].version, prev_version);
+
+            prop_assert!(actor.clear_world_lock(&Authority::Admin, verb).unwrap());
+            prop_assert!(!actor.clear_world_lock(&Authority::Admin, verb).unwrap());
+            prop_assert!(actor.world_locks(&Authority::Admin).unwrap().is_empty());
+            prop_assert_eq!(entries.lock().unwrap().len(), (repeats as usize) + 1);
+        }
+
+        #[test]
+        fn prop_lock_mutations_refused_when_replica_or_storage_failed(
+            verb_idx in 0_usize..Verb::ALL.len(),
+            read_only in any::<bool>(),
+            storage_failed in any::<bool>(),
+        ) {
+            prop_assume!(read_only || storage_failed);
+            let (mut actor, entries) = make_admission_actor();
+            actor.read_only = read_only;
+            actor.storage_failed = storage_failed;
+            let verb = Verb::ALL[verb_idx];
+
+            prop_assert!(
+                actor
+                    .set_world_lock(&Authority::Admin, verb, LockExpr::AllOf(Vec::new()))
+                    .is_err()
+            );
+            prop_assert!(actor.clear_world_lock(&Authority::Admin, verb).is_err());
+            prop_assert!(entries.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn prop_unknown_account_tag_and_test_lock_refused_without_journaling(
+            subject in "[a-z0-9_-]{3,16}",
+            tag in "[a-z]{2,10}",
+            verb_idx in 0_usize..Verb::ALL.len(),
+        ) {
+            let (mut actor, entries) = make_admission_actor();
+            let verb = Verb::ALL[verb_idx];
+
+            prop_assert!(actor.add_tag(&Authority::Admin, &subject, &tag).is_err());
+            prop_assert!(
+                actor
+                    .test_world_lock(&Authority::Admin, verb, &subject, None)
+                    .is_err()
+            );
+            prop_assert!(!actor.remove_tag(&Authority::Admin, &subject, &tag).unwrap());
+            prop_assert!(entries.lock().unwrap().is_empty());
+        }
+    }
+}
