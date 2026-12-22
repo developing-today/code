@@ -198,3 +198,23 @@ expect {
         })
     })
 }
+
+expect {
+    ceiling_plan : Focus.Plan
+    ceiling_plan = { work_seconds: 86_400, break_seconds: 86_400, blocks: 31 }
+
+    focus_totals(ceiling_plan, 5_097_600) == (2_592_000, 2_505_600, 30, 172_800)
+        and focus_totals(ceiling_plan, 5_184_000) == (2_592_000, 2_592_000, 30, 86_400)
+        and focus_totals(ceiling_plan, 5_270_399) == (2_678_399, 2_592_000, 30, 1)
+        and focus_totals(ceiling_plan, 5_270_400) == (2_678_400, 2_592_000, 31, 0)
+        and focus_totals(ceiling_plan, 18446744073709551615) == (2_678_400, 2_592_000, 31, 0)
+        and match (
+            Focus.elapsed_for_work(ceiling_plan, 2_592_000),
+            Focus.elapsed_for_work(ceiling_plan, 2_592_001),
+            Focus.elapsed_for_work(ceiling_plan, 2_678_400),
+            Focus.elapsed_for_work(ceiling_plan, 2_678_401),
+        ) {
+            (Ok(5_097_600), Ok(5_184_001), Ok(5_270_400), Err(Focus.WorkTargetFailure.BeyondWorkTotal)) => Bool.True
+            _ => Bool.False
+        }
+}
