@@ -304,3 +304,43 @@ expect {
             _ => Bool.False
         }
 }
+
+expect {
+    # ASCII, two-byte combining mark, three-byte symbol, then a ZWJ emoji.
+    mixed_text = "é€👩‍💻!"
+    boundaries = [(0.U64, 0.U64), (1, 1), (3, 2), (6, 3), (10, 5), (13, 6), (17, 8), (18, 9)]
+    byte_offsets = List.map_with_index(List.repeat(Bool.True, 19), |_, offset| offset)
+    unit_offsets = List.map_with_index(List.repeat(Bool.True, 10), |_, offset| offset)
+    List.all(byte_offsets, |offset| {
+        matches = List.keep_if(boundaries, |(bytes_at, _)| bytes_at == offset)
+        match (List.first(matches), EditSpan.byte_to_utf16(mixed_text, offset)) {
+            (Ok((_, expected_units)), Ok(actual_units)) => expected_units == actual_units
+            (Err(_), Err(EditSpan.ReplaceFailure.SplitScalar)) => Bool.True
+            _ => Bool.False
+        }
+    }) and List.all(unit_offsets, |offset| {
+        matches = List.keep_if(boundaries, |(_, units_at)| units_at == offset)
+        match (List.first(matches), EditSpan.utf16_to_byte(mixed_text, offset)) {
+            (Ok((expected_bytes, _)), Ok(actual_bytes)) => expected_bytes == actual_bytes
+            (Err(_), Err(EditSpan.ReplaceFailure.SplitScalar)) => Bool.True
+            _ => Bool.False
+        }
+    })
+}
+
+expect {
+    exactly_max = Str.join_with(List.repeat("🙂", 1024), "")
+    oversized = Str.concat(exactly_max, "z")
+    match (
+        EditSpan.utf16_to_byte(exactly_max, 2048),
+        EditSpan.byte_to_utf16(exactly_max, 4096),
+        EditSpan.utf16_to_byte(exactly_max, 2047),
+        EditSpan.byte_to_utf16(exactly_max, 4095),
+        EditSpan.utf16_to_byte(oversized, 0),
+        EditSpan.byte_to_utf16(oversized, 0),
+    ) {
+        (Ok(4096), Ok(2048), Err(EditSpan.ReplaceFailure.SplitScalar), Err(EditSpan.ReplaceFailure.SplitScalar),
+            Err(EditSpan.ReplaceFailure.TooManyBytes), Err(EditSpan.ReplaceFailure.TooManyBytes)) => Bool.True
+        _ => Bool.False
+    }
+}
