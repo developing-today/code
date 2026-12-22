@@ -7,6 +7,59 @@ use anyhow::{Context, Result, bail};
 
 use super::WorldClient;
 
+fn validate_admission_reply(
+    reply: serde_json::Value,
+    expected: &str,
+    refused: &str,
+) -> Result<serde_json::Value> {
+    if reply["type"] != expected {
+        bail!("{}", reply["message"].as_str().unwrap_or(refused));
+    }
+    Ok(reply)
+}
+
+fn extract_lock_version(reply: &serde_json::Value) -> Result<u64> {
+    reply["version"]
+        .as_u64()
+        .context("host sent no lock version")
+}
+
+fn extract_cleared_flag(reply: &serde_json::Value) -> Result<bool> {
+    reply["cleared"]
+        .as_bool()
+        .context("host sent no cleared flag")
+}
+
+fn extract_locks_array(reply: &mut serde_json::Value) -> Result<Vec<serde_json::Value>> {
+    match reply["locks"].take() {
+        serde_json::Value::Array(locks) => Ok(locks),
+        _ => bail!("host sent no lock list"),
+    }
+}
+
+fn strip_lock_test_envelope(mut reply: serde_json::Value) -> serde_json::Value {
+    if let Some(fields) = reply.as_object_mut() {
+        fields.remove("type");
+        fields.remove("world");
+    }
+    reply
+}
+
+fn extract_changed_flag(reply: &serde_json::Value) -> Result<bool> {
+    reply["changed"]
+        .as_bool()
+        .context("host sent no changed flag")
+}
+
+fn build_tag_frame(admin_token: &str, subject: &str, tag: &str, add: bool) -> serde_json::Value {
+    serde_json::json!({
+        "type": if add { "add_tag" } else { "remove_tag" },
+        "admin_token": admin_token,
+        "subject": subject,
+        "tag": tag,
+    })
+}
+
 impl WorldClient {
     /// Send one admission frame and return the reply, which must have
     /// the `expected` type; otherwise fail with the host's message or
@@ -22,10 +75,7 @@ impl WorldClient {
             .recv_json()
             .await?
             .context("host closed without replying")?;
-        if reply["type"] != expected {
-            bail!("{}", reply["message"].as_str().unwrap_or(refused));
-        }
-        Ok(reply)
+        validate_admission_reply(reply, expected, refused)
     }
 
     /// Set the world's admission lock for `verb` (`enter`, `use`,
@@ -55,9 +105,7 @@ impl WorldClient {
                 "host refused the lock",
             )
             .await?;
-        reply["version"]
-            .as_u64()
-            .context("host sent no lock version")
+        extract_lock_version(&reply)
     }
 
     /// Clear the world's admission lock for `verb`. Returns `false` when
@@ -78,9 +126,7 @@ impl WorldClient {
                 "host refused to clear the lock",
             )
             .await?;
-        reply["cleared"]
-            .as_bool()
-            .context("host sent no cleared flag")
+        extract_cleared_flag(&reply)
     }
 
     /// The world's admission locks, each `{verb, lock, version}`.
@@ -99,10 +145,7 @@ impl WorldClient {
                 "host refused to list locks",
             )
             .await?;
-        match reply["locks"].take() {
-            serde_json::Value::Array(locks) => Ok(locks),
-            _ => bail!("host sent no lock list"),
-        }
+        extract_locks_array(&mut reply)
     }
 
     /// Dry-run the world's `verb` lock against the account `subject`
@@ -121,7 +164,7 @@ impl WorldClient {
         subject: &str,
         scopes: Option<&[String]>,
     ) -> Result<serde_json::Value> {
-        let mut reply = self
+        let reply = self
             .admission_request(
                 serde_json::json!({
                     "type": "test_world_lock",
@@ -134,11 +177,7 @@ impl WorldClient {
                 "host refused the lock test",
             )
             .await?;
-        if let Some(fields) = reply.as_object_mut() {
-            fields.remove("type");
-            fields.remove("world");
-        }
-        Ok(reply)
+        Ok(strip_lock_test_envelope(reply))
     }
 
     /// Put `tag` on the account `subject`, or take it off when `add` is
@@ -157,18 +196,11 @@ impl WorldClient {
     ) -> Result<bool> {
         let reply = self
             .admission_request(
-                serde_json::json!({
-                    "type": if add { "add_tag" } else { "remove_tag" },
-                    "admin_token": admin_token,
-                    "subject": subject,
-                    "tag": tag,
-                }),
+                build_tag_frame(admin_token, subject, tag, add),
                 "tag",
                 "host refused the tag change",
             )
             .await?;
-        reply["changed"]
-            .as_bool()
-            .context("host sent no changed flag")
+        extract_changed_flag(&reply)
     }
 }
