@@ -77,3 +77,23 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    rle_masks = List.map_with_index(List.repeat(Bool.True, 32), |_, i| i)
+    List.all(rle_masks, |mask| {
+        a = U64.to_u8_wrap(mask % 2)
+        b = U64.to_u8_wrap((mask / 2) % 2)
+        c = U64.to_u8_wrap((mask / 4) % 2)
+        d = U64.to_u8_wrap((mask / 8) % 2)
+        e = U64.to_u8_wrap((mask / 16) % 2)
+        expanded_fixture = [a, a, b, c, c, d, e, e]
+        source_runs : List(Rle.Run)
+        source_runs = [{ value: a, count: 2 }, { value: b, count: 1 }, { value: c, count: 2 },
+            { value: d, count: 1 }, { value: e, count: 2 }]
+        match (Rle.summarize(source_runs, 8), Rle.encode(expanded_fixture, 8), Rle.summarize(source_runs, 7)) {
+            (Ok(summary), Ok(expected_runs), Err(Rle.Failure.OverByteBudget)) =>
+                summary.expanded_bytes == 8 and summary.input_runs == 5 and summary.canonical_runs == List.len(expected_runs)
+            _ => Bool.False
+        }
+    })
+}
