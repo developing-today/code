@@ -288,7 +288,7 @@ fn is_sha256_hex(s: &str) -> bool {
 }
 
 fn non_empty(field: &str, value: &str) -> Result<()> {
-    if value.is_empty() {
+    if value.trim().is_empty() {
         return Err(refuse(format!("attestation: {field} must not be empty")));
     }
     Ok(())
@@ -372,6 +372,11 @@ impl BatchStatement {
         non_empty("scanner version", &predicate.classification.scanner_version)?;
         non_empty("scan verdict", &predicate.classification.scan_verdict)?;
         non_empty("scan evidence", &predicate.classification.scan_evidence)?;
+        if predicate.batch.outcome == BatchOutcome::Rejected && !self.subject.is_empty() {
+            return Err(refuse(
+                "attestation: rejected batch must have an empty subject list",
+            ));
+        }
         if let Some(prior) = &predicate.prior_attestation {
             if !is_sha256_hex(prior) {
                 return Err(refuse(format!(
@@ -682,6 +687,44 @@ mod tests {
             statement.canonical_bytes().is_err(),
             "uppercase hex is not a lowercase digest"
         );
+    }
+
+    /// #6045 §2/§4 & #13766 (FDR-0013): a rejected batch never writes corpus
+    /// rows, so validation and canonical decoding must refuse any rejected
+    /// statement that carries non-empty `subject[]`.
+    #[test]
+    fn rejected_batch_with_non_empty_subject_is_refused() {
+        let tampered = BatchStatement::new(
+            vec![subject("shard-0:chunk-1", 0x11)],
+            vec![material("repo@abc:path", 0x22)],
+            predicate(BatchOutcome::Rejected),
+        );
+        assert!(tampered.validate().is_err());
+        assert!(tampered.canonical_bytes().is_err());
+
+        // Construct canonical JSON directly (bypassing `canonical_bytes`) to
+        // verify `from_canonical_bytes` also refuses a tampered rejected batch.
+        let value = serde_json::to_value(&tampered).unwrap();
+        let raw = canonical_json(&value).into_bytes();
+        assert!(BatchStatement::from_canonical_bytes(&raw).is_err());
+    }
+
+    /// Whitespace-only identifiers and timestamps must fail validation rather
+    /// than passing `non_empty` as blank strings.
+    #[test]
+    fn whitespace_only_required_fields_are_refused() {
+        let mut blank_subject = BatchStatement::new(
+            vec![subject("   ", 0x11)],
+            vec![],
+            predicate(BatchOutcome::Published),
+        );
+        assert!(blank_subject.validate().is_err());
+        blank_subject.subject[0].uri = "shard-0:chunk-1".to_owned();
+        blank_subject.predicate.batch.batch_id = "\t \n".to_owned();
+        assert!(blank_subject.validate().is_err());
+        blank_subject.predicate.batch.batch_id = "batch-1".to_owned();
+        blank_subject.predicate.batch.finished_at = "   ".to_owned();
+        assert!(blank_subject.validate().is_err());
     }
 
     proptest! {
