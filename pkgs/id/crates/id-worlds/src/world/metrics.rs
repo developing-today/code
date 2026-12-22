@@ -119,10 +119,12 @@ impl HistogramSnapshot {
         if self.count == 0 {
             return None;
         }
-        let target = self.count * percentile / 100 + 1;
+        let target =
+            u64::try_from(u128::from(self.count) * u128::from(percentile) / 100 + 1)
+                .unwrap_or(u64::MAX);
         let mut cumulative = 0_u64;
         for (index, bucket) in self.buckets.iter().enumerate() {
-            cumulative += bucket;
+            cumulative = cumulative.saturating_add(*bucket);
             if cumulative >= target {
                 return Some(
                     self.bucket_bounds_us
@@ -317,7 +319,10 @@ impl SessionQueueMetrics {
             self.oldest_queued_since_ms
                 .store(unix_time_ms().max(1), Ordering::Relaxed);
         }
-        let current = self.queued_bytes.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        let current = self
+            .queued_bytes
+            .fetch_add(bytes, Ordering::Relaxed)
+            .saturating_add(bytes);
         self.max_queued_bytes.fetch_max(current, Ordering::Relaxed);
         SendTicket {
             bytes,
@@ -426,9 +431,17 @@ impl HostCapacitySnapshot {
             ..Self::default()
         };
         for world in worlds {
-            host.durable_appends_total += world.journal_appends_total;
-            host.durable_append_latency.count += world.journal_append_latency.count;
-            host.durable_append_latency.sum_us += world.journal_append_latency.sum_us;
+            host.durable_appends_total = host
+                .durable_appends_total
+                .saturating_add(world.journal_appends_total);
+            host.durable_append_latency.count = host
+                .durable_append_latency
+                .count
+                .saturating_add(world.journal_append_latency.count);
+            host.durable_append_latency.sum_us = host
+                .durable_append_latency
+                .sum_us
+                .saturating_add(world.journal_append_latency.sum_us);
             if host.durable_append_latency.bucket_bounds_us.is_empty() {
                 host.durable_append_latency.bucket_bounds_us =
                     world.journal_append_latency.bucket_bounds_us.clone();
@@ -441,20 +454,40 @@ impl HostCapacitySnapshot {
                 .iter_mut()
                 .zip(&world.journal_append_latency.buckets)
             {
-                *total += part;
+                *total = total.saturating_add(*part);
             }
-            host.sessions += world.sessions;
-            host.delivered_frame_bytes += world.frame_bytes_total;
-            host.outbound.queued_frames += world.outbound.queued_frames;
-            host.outbound.queued_bytes += world.outbound.queued_bytes;
+            host.sessions = host.sessions.saturating_add(world.sessions);
+            host.delivered_frame_bytes = host
+                .delivered_frame_bytes
+                .saturating_add(world.frame_bytes_total);
+            host.outbound.queued_frames = host
+                .outbound
+                .queued_frames
+                .saturating_add(world.outbound.queued_frames);
+            host.outbound.queued_bytes = host
+                .outbound
+                .queued_bytes
+                .saturating_add(world.outbound.queued_bytes);
             host.outbound.max_queued_bytes = host
                 .outbound
                 .max_queued_bytes
                 .max(world.outbound.max_queued_bytes);
-            host.outbound.delivered_frames += world.outbound.delivered_frames;
-            host.outbound.delivered_bytes += world.outbound.delivered_bytes;
-            host.outbound.coalesced_frames += world.outbound.coalesced_frames;
-            host.outbound.refused_frames += world.outbound.refused_frames;
+            host.outbound.delivered_frames = host
+                .outbound
+                .delivered_frames
+                .saturating_add(world.outbound.delivered_frames);
+            host.outbound.delivered_bytes = host
+                .outbound
+                .delivered_bytes
+                .saturating_add(world.outbound.delivered_bytes);
+            host.outbound.coalesced_frames = host
+                .outbound
+                .coalesced_frames
+                .saturating_add(world.outbound.coalesced_frames);
+            host.outbound.refused_frames = host
+                .outbound
+                .refused_frames
+                .saturating_add(world.outbound.refused_frames);
             merge_histogram(
                 &mut host.outbound.send_latency,
                 &world.outbound.send_latency,
@@ -463,8 +496,12 @@ impl HostCapacitySnapshot {
                 .outbound
                 .oldest_queued_age_ms
                 .max(world.outbound.oldest_queued_age_ms);
-            host.outbound_sessions_count += world.outbound_sessions.len() as u64;
-            host.outbound_sessions_overflow += world.outbound_sessions_overflow;
+            host.outbound_sessions_count = host
+                .outbound_sessions_count
+                .saturating_add(world.outbound_sessions.len() as u64);
+            host.outbound_sessions_overflow = host
+                .outbound_sessions_overflow
+                .saturating_add(world.outbound_sessions_overflow);
             for session in &world.outbound_sessions {
                 host.max_session_queued_bytes =
                     host.max_session_queued_bytes.max(session.max_queued_bytes);
@@ -486,10 +523,10 @@ fn merge_histogram(total: &mut HistogramSnapshot, part: &HistogramSnapshot) {
     {
         return;
     }
-    total.count += part.count;
-    total.sum_us += part.sum_us;
+    total.count = total.count.saturating_add(part.count);
+    total.sum_us = total.sum_us.saturating_add(part.sum_us);
     for (bucket, count) in total.buckets.iter_mut().zip(&part.buckets) {
-        *bucket += count;
+        *bucket = bucket.saturating_add(*count);
     }
 }
 
@@ -962,5 +999,149 @@ mod tests {
         assert_eq!(snapshot.hotness.samples, 3);
         let json = serde_json::to_value(&snapshot).unwrap();
         assert_eq!(json["hotness"]["band"], "warning");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn histogram_quantiles_are_monotonic(
+            buckets in prop::collection::vec(0_u64..=10_000, 1..=16),
+        ) {
+            let count: u64 = buckets.iter().copied().sum();
+            let bucket_bounds_us: Vec<u64> = (1..=buckets.len() as u64)
+                .map(|i| i * 100)
+                .collect();
+            let snap = HistogramSnapshot {
+                count,
+                sum_us: count.saturating_mul(50),
+                bucket_bounds_us,
+                buckets,
+            };
+            if count == 0 {
+                prop_assert_eq!(snap.p50_us(), None);
+                prop_assert_eq!(snap.p95_us(), None);
+                prop_assert_eq!(snap.p99_us(), None);
+            } else {
+                let p50 = snap.p50_us().unwrap();
+                let p95 = snap.p95_us().unwrap();
+                let p99 = snap.p99_us().unwrap();
+                prop_assert!(p50 <= p95);
+                prop_assert!(p95 <= p99);
+            }
+        }
+
+        #[test]
+        fn histogram_quantile_large_count_never_overflows(
+            count in (u64::MAX / 100)..=u64::MAX,
+            bucket_a in 0_u64..=u64::MAX,
+            bucket_b in 0_u64..=u64::MAX,
+        ) {
+            let snap = HistogramSnapshot {
+                count,
+                sum_us: u64::MAX,
+                bucket_bounds_us: vec![100, 1_000],
+                buckets: vec![bucket_a, bucket_b],
+            };
+            let p50 = snap.p50_us().unwrap();
+            let p95 = snap.p95_us().unwrap();
+            let p99 = snap.p99_us().unwrap();
+            prop_assert!(p50 <= p95);
+            prop_assert!(p95 <= p99);
+        }
+
+        #[test]
+        fn histogram_snapshot_json_round_trip(
+            count in any::<u64>(),
+            sum_us in any::<u64>(),
+            bounds in prop::collection::vec(any::<u64>(), 0..=8),
+            buckets in prop::collection::vec(any::<u64>(), 0..=8),
+        ) {
+            let snap = HistogramSnapshot {
+                count,
+                sum_us,
+                bucket_bounds_us: bounds,
+                buckets,
+            };
+            let json = serde_json::to_string(&snap).unwrap();
+            let decoded: HistogramSnapshot = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded, snap);
+        }
+
+        #[test]
+        fn region_hash_is_non_zero_and_deterministic(region in ".*") {
+            let first = region_hash(&region);
+            let second = region_hash(&region);
+            prop_assert_ne!(first, 0);
+            prop_assert_eq!(first, second);
+        }
+
+        #[test]
+        fn session_queue_metrics_conserves_frames_and_bytes(
+            ops in prop::collection::vec((0_u64..=65_536, any::<bool>()), 0..=32),
+        ) {
+            let metrics = SessionQueueMetrics::default();
+            let mut expected_delivered_frames = 0_u64;
+            let mut expected_delivered_bytes = 0_u64;
+            let mut expected_refused_frames = 0_u64;
+            let mut max_single = 0_u64;
+            for (bytes, deliver) in ops {
+                max_single = max_single.max(bytes);
+                let ticket = metrics.enqueue(bytes);
+                if deliver {
+                    metrics.deliver(ticket);
+                    expected_delivered_frames += 1;
+                    expected_delivered_bytes = expected_delivered_bytes.saturating_add(bytes);
+                } else {
+                    metrics.refuse(ticket);
+                    expected_refused_frames += 1;
+                }
+            }
+            let snap = metrics.snapshot();
+            prop_assert_eq!(snap.queued_frames, 0);
+            prop_assert_eq!(snap.queued_bytes, 0);
+            prop_assert_eq!(snap.delivered_frames, expected_delivered_frames);
+            prop_assert_eq!(snap.delivered_bytes, expected_delivered_bytes);
+            prop_assert_eq!(snap.refused_frames, expected_refused_frames);
+            prop_assert!(snap.max_queued_bytes >= max_single);
+        }
+
+        #[test]
+        fn host_capacity_aggregate_saturates_totals(
+            worlds in prop::collection::vec(
+                (any::<u64>(), any::<u64>(), any::<u64>()),
+                0..=8,
+            ),
+        ) {
+            let snapshots: Vec<MetricsSnapshot> = worlds
+                .iter()
+                .map(|&(appends, sessions, bytes)| {
+                    let mut snap = WorldMetrics::default().snapshot(sessions);
+                    snap.journal_appends_total = appends;
+                    snap.frame_bytes_total = bytes;
+                    snap
+                })
+                .collect();
+            let host = HostCapacitySnapshot::aggregate(&snapshots);
+            let expected_appends = worlds
+                .iter()
+                .fold(0_u64, |acc, &(a, _, _)| acc.saturating_add(a));
+            let expected_sessions = worlds
+                .iter()
+                .fold(0_u64, |acc, &(_, s, _)| acc.saturating_add(s));
+            let expected_bytes = worlds
+                .iter()
+                .fold(0_u64, |acc, &(_, _, b)| acc.saturating_add(b));
+            prop_assert_eq!(host.active_worlds, snapshots.len() as u64);
+            prop_assert_eq!(host.durable_appends_total, expected_appends);
+            prop_assert_eq!(host.sessions, expected_sessions);
+            prop_assert_eq!(host.delivered_frame_bytes, expected_bytes);
+        }
     }
 }
