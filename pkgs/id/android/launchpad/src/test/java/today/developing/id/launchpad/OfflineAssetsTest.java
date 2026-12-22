@@ -83,4 +83,34 @@ public class OfflineAssetsTest {
         assertFalse(OfflineAssets.isValidId("../chess"));
         assertFalse(OfflineAssets.isValidId("a".repeat(81)));
     }
+
+    @Test public void pageAndModuleBuildersFailClosedOnInvalidInputs() {
+        assertNull(OfflineAssets.page(null));
+        assertNull(OfflineAssets.page(""));
+        assertNull(OfflineAssets.page("chess&room=1"));
+        assertNull(OfflineAssets.page("../chess"));
+
+        assertEquals(ROOT + "?app=chess&offline=1&seed=42", OfflineAssets.page("chess", "42"));
+        assertEquals("try/player/index.html", OfflineAssets.resolve(OfflineAssets.page("chess", "42"), true, IDS));
+        assertNull(OfflineAssets.page("chess", null));
+        assertNull(OfflineAssets.page("chess", ""));
+        assertNull(OfflineAssets.page("chess", "abc"));
+        assertNull(OfflineAssets.page("chess", "12345678901234567"));
+        assertNull(OfflineAssets.page("Upper", "42"));
+
+        assertEquals(ROOT + "apps/chess-web.wasm", OfflineAssets.moduleUrl("chess"));
+        assertEquals("try/player/apps/chess-web.wasm", OfflineAssets.resolve(OfflineAssets.moduleUrl("chess"), false, IDS));
+        assertNull(OfflineAssets.moduleUrl(null));
+        assertNull(OfflineAssets.moduleUrl("../chess"));
+
+        assertTrue(OfflineAssets.isCommunityAsset("https://appassets.androidplatform.net/try/community/audio.mjs"));
+        assertFalse(OfflineAssets.isCommunityAsset("https://appassets.androidplatform.net/try/community/other.mjs"));
+        assertFalse(OfflineAssets.isCommunityAsset(null));
+
+        assertEquals("application/wasm", OfflineAssets.mime("try/player/apps/CHESS-WEB.WASM"));
+        assertEquals("text/html", OfflineAssets.mime("try/player/INDEX.HTML"));
+        assertEquals("text/javascript", OfflineAssets.mime("try/player/PLAYER.MJS"));
+        assertEquals("text/css", OfflineAssets.mime("try/player/STYLES.CSS"));
+        assertEquals("application/json", OfflineAssets.mime("try/player/CATALOG.JSON"));
+    }
 }
