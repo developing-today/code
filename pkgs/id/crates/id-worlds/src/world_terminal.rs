@@ -2451,4 +2451,52 @@ mod tests {
             assert_eq!(a.finish(), b.finish(), "{name}: restore differs");
         }
     }
+
+    mod world_terminal_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn parse_transcript_never_panics_and_replay_never_exceeds_input(
+                raw in proptest::collection::vec(any::<u8>(), 0..256),
+            ) {
+                let outcome = parse_transcript(&raw);
+                prop_assert!(outcome.replay.len() <= raw.len());
+            }
+
+            #[test]
+            fn plain_bytes_without_escape_pass_through_parse_transcript_unchanged(
+                raw in proptest::collection::vec(any::<u8>().prop_filter("no ESC", |&b| b != 0x1b), 0..256),
+            ) {
+                let outcome = parse_transcript(&raw);
+                prop_assert_eq!(&outcome.replay, &raw);
+                prop_assert!(!outcome.conflicted);
+            }
+
+            #[test]
+            fn probe_demux_chunking_matches_full_transcript_replay(
+                raw in proptest::collection::vec(any::<u8>(), 0..192),
+                chunk_sizes in proptest::collection::vec(1usize..=24, 1..24),
+            ) {
+                let whole = parse_transcript(&raw);
+                let mut demux = ProbeDemux::new();
+                let mut streamed = Vec::new();
+                let mut pos = 0usize;
+                for &sz in &chunk_sizes {
+                    if pos >= raw.len() {
+                        break;
+                    }
+                    let end = pos.saturating_add(sz).min(raw.len());
+                    streamed.extend_from_slice(&demux.push(&raw[pos..end]));
+                    pos = end;
+                }
+                if pos < raw.len() {
+                    streamed.extend_from_slice(&demux.push(&raw[pos..]));
+                }
+                streamed.extend_from_slice(&demux.expire());
+                prop_assert_eq!(streamed, whole.replay);
+            }
+        }
+    }
 }
