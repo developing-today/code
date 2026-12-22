@@ -159,24 +159,12 @@ impl ForwardingSink {
     /// and — when a group frontier is installed — except peers the
     /// frontier does not authorize for the envelope's group.
     fn next_targets(&self, forwarded: &RelayedMessage) -> Vec<(String, EndpointAddr)> {
-        // This relay's own hop is last; its previous hop is the arrival
-        // neighbour. A direct delivery (no hops, or this relay's first
-        // hop) arrived from the origin.
-        let arrival = forwarded
-            .hops
-            .last()
-            .and_then(|hop| hop.previous_hop.as_deref())
-            .unwrap_or(forwarded.envelope.origin.as_str());
-        self.peers
-            .next_peers()
-            .into_iter()
-            .filter(|(relay, _)| relay.as_str() != arrival && relay != &self.self_id)
-            .filter(|(relay, _)| {
-                self.group_frontier
-                    .as_ref()
-                    .is_none_or(|frontier| frontier.is_authorized(relay, &forwarded.envelope.group))
-            })
-            .collect()
+        filter_next_targets(
+            &self.self_id,
+            self.peers.next_peers(),
+            self.group_frontier.as_deref(),
+            forwarded,
+        )
     }
 
     fn check_boundary(&self, origin: &str) -> Option<Outcome> {
@@ -198,6 +186,31 @@ impl ForwardingSink {
         }
         forward_message(&self.endpoint, target, msg).await
     }
+}
+
+/// Pure target-selection filter backing [`ForwardingSink::next_targets`].
+fn filter_next_targets(
+    self_id: &str,
+    peers: Vec<(String, EndpointAddr)>,
+    group_frontier: Option<&dyn MembershipFrontier>,
+    forwarded: &RelayedMessage,
+) -> Vec<(String, EndpointAddr)> {
+    // This relay's own hop is last; its previous hop is the arrival
+    // neighbour. A direct delivery (no hops, or this relay's first
+    // hop) arrived from the origin.
+    let arrival = forwarded
+        .hops
+        .last()
+        .and_then(|hop| hop.previous_hop.as_deref())
+        .unwrap_or(forwarded.envelope.origin.as_str());
+    peers
+        .into_iter()
+        .filter(|(relay, _)| relay.as_str() != arrival && relay.as_str() != self_id)
+        .filter(|(relay, _)| {
+            group_frontier
+                .is_none_or(|frontier| frontier.is_authorized(relay, &forwarded.envelope.group))
+        })
+        .collect()
 }
 
 impl std::fmt::Debug for ForwardingSink {
@@ -496,5 +509,188 @@ mod tests {
 
         sink.deliver(&msg);
         assert_eq!(checks.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use std::collections::BTreeSet;
+
+    use ed25519_dalek::SigningKey;
+    use iroh::EndpointAddr;
+    use iroh_base::SecretKey;
+    use proptest::prelude::*;
+
+    use super::{DropLocal, LocalSink, NextPeers, filter_next_targets};
+    use crate::chained_message::{ChainedContent, ChainedEnvelope, HopRecord, RelayedMessage};
+    use crate::hex::hex_encode;
+    use crate::relay_gate::MembershipFrontier;
+
+    struct SetFrontier {
+        group: String,
+        allowed: BTreeSet<String>,
+    }
+
+    impl MembershipFrontier for SetFrontier {
+        fn is_authorized(&self, actor: &str, group: &str) -> bool {
+            group == self.group && self.allowed.contains(actor)
+        }
+    }
+
+    fn key(seed: u8) -> SigningKey {
+        SigningKey::from_bytes(&[seed; 32])
+    }
+
+    fn key_id(seed: u8) -> String {
+        hex_encode(&key(seed).verifying_key().to_bytes())
+    }
+
+    fn dummy_addr(seed: u8) -> EndpointAddr {
+        EndpointAddr::from(SecretKey::from_bytes(&[seed; 32]).public())
+    }
+
+    fn make_envelope(origin_seed: u8, group: &str) -> ChainedEnvelope {
+        ChainedEnvelope::signed(
+            &key(origin_seed),
+            group,
+            0,
+            Vec::new(),
+            "durable",
+            ChainedContent::Inline {
+                bytes: b"ping".to_vec(),
+            },
+            1_000,
+        )
+        .unwrap()
+    }
+
+    proptest! {
+        #[test]
+        fn filter_next_targets_excludes_self_and_origin_on_direct_delivery(
+            self_seed in 1u8..=16,
+            origin_seed in 1u8..=16,
+            peer_seeds in proptest::collection::vec(1u8..=16, 0..=16),
+            with_direct_hop in any::<bool>(),
+        ) {
+            let self_id = key_id(self_seed);
+            let origin_id = key_id(origin_seed);
+            let peers: Vec<(String, EndpointAddr)> = peer_seeds
+                .iter()
+                .map(|&s| (key_id(s), dummy_addr(s)))
+                .collect();
+            let hops = if with_direct_hop {
+                vec![HopRecord {
+                    relay: self_id.clone(),
+                    previous_hop: None,
+                    received_at: 1_000,
+                    signature: String::new(),
+                }]
+            } else {
+                Vec::new()
+            };
+            let msg = RelayedMessage {
+                envelope: make_envelope(origin_seed, "group-direct"),
+                hops,
+            };
+
+            let targets = filter_next_targets(&self_id, peers.clone(), None, &msg);
+            let expected: Vec<String> = peers
+                .iter()
+                .filter(|(id, _)| id != &self_id && id != &origin_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            let actual: Vec<String> = targets.iter().map(|(id, _)| id.clone()).collect();
+
+            prop_assert_eq!(actual, expected);
+            prop_assert!(!targets.iter().any(|(id, _)| id == &self_id || id == &origin_id));
+        }
+
+        #[test]
+        fn filter_next_targets_excludes_last_previous_hop_on_multihop_delivery(
+            self_seed in 1u8..=16,
+            origin_seed in 1u8..=16,
+            arrival_seed in 1u8..=16,
+            peer_seeds in proptest::collection::vec(1u8..=16, 0..=16),
+        ) {
+            let self_id = key_id(self_seed);
+            let arrival_id = key_id(arrival_seed);
+            let peers: Vec<(String, EndpointAddr)> = peer_seeds
+                .iter()
+                .map(|&s| (key_id(s), dummy_addr(s)))
+                .collect();
+            let msg = RelayedMessage {
+                envelope: make_envelope(origin_seed, "group-hop"),
+                hops: vec![
+                    HopRecord {
+                        relay: arrival_id.clone(),
+                        previous_hop: None,
+                        received_at: 1_000,
+                        signature: String::new(),
+                    },
+                    HopRecord {
+                        relay: self_id.clone(),
+                        previous_hop: Some(arrival_id.clone()),
+                        received_at: 1_001,
+                        signature: String::new(),
+                    },
+                ],
+            };
+
+            let targets = filter_next_targets(&self_id, peers.clone(), None, &msg);
+            let expected: Vec<String> = peers
+                .iter()
+                .filter(|(id, _)| id != &self_id && id != &arrival_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            let actual: Vec<String> = targets.iter().map(|(id, _)| id.clone()).collect();
+
+            prop_assert_eq!(actual, expected);
+            prop_assert!(!targets.iter().any(|(id, _)| id == &self_id || id == &arrival_id));
+        }
+
+        #[test]
+        fn filter_next_targets_enforces_group_frontier_authorization(
+            self_seed in 1u8..=12,
+            origin_seed in 1u8..=12,
+            peer_seeds in proptest::collection::vec(1u8..=12, 0..=12),
+            allowed_seeds in proptest::collection::btree_set(1u8..=12, 0..=12),
+        ) {
+            let self_id = key_id(self_seed);
+            let origin_id = key_id(origin_seed);
+            let peers: Vec<(String, EndpointAddr)> = peer_seeds
+                .iter()
+                .map(|&s| (key_id(s), dummy_addr(s)))
+                .collect();
+            let frontier = SetFrontier {
+                group: "group-auth".to_owned(),
+                allowed: allowed_seeds.iter().map(|&s| key_id(s)).collect(),
+            };
+            let msg = RelayedMessage {
+                envelope: make_envelope(origin_seed, "group-auth"),
+                hops: Vec::new(),
+            };
+
+            let targets = filter_next_targets(&self_id, peers, Some(&frontier), &msg);
+            for (id, _) in &targets {
+                prop_assert_ne!(id, &self_id);
+                prop_assert_ne!(id, &origin_id);
+                prop_assert!(frontier.is_authorized(id, "group-auth"));
+            }
+        }
+
+        #[test]
+        fn drop_local_and_vec_next_peers_preserve_contract(
+            peer_seeds in proptest::collection::vec(1u8..=16, 0..=8),
+            origin_seed in 1u8..=16,
+        ) {
+            let peers: Vec<(String, EndpointAddr)> = peer_seeds
+                .iter()
+                .map(|&s| (key_id(s), dummy_addr(s)))
+                .collect();
+            prop_assert_eq!(peers.next_peers(), peers);
+
+            let msg = RelayedMessage::new(make_envelope(origin_seed, "group-drop"));
+            DropLocal.deliver(&msg);
+        }
     }
 }
