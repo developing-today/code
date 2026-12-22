@@ -13,6 +13,19 @@ import { accountDialog, manageIDs, signOut, approveAndroid } from "./account.mjs
 import { publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
 import { getSharedAudio } from "../community/audio.mjs";
+import {
+  COLLECTIONS_STORAGE_KEY,
+  MAX_COLLECTION_ITEMS,
+  MAX_COLLECTIONS,
+  addToCollection,
+  createCollection,
+  decodeCollectionObject,
+  decodeCollectionShareFragment,
+  encodeCollectionShareFragment,
+  exportPortableSaves,
+  importPortableSaves,
+  removeFromCollection,
+} from "./collections.mjs";
 
 const $ = selector => document.querySelector(selector);
 function el(tag, content, cls) {
@@ -622,6 +635,26 @@ function matchesMood(x, moodId) {
   ].filter(Boolean).join(" ");
   return re.test(text);
 }
+const VERIFIED_CENSUS_STATES = new Set(["verified", "audited", "pass"]);
+
+function isVerifiedListing(x) {
+  if (!x || typeof x !== "object" || x.hidden) return false;
+  const id = String(x.id || "").trim().toLowerCase();
+  if (!id || REPLAY_EXCLUDED_IDS.has(id)) return false;
+  if (x.verified === false || x.census?.verified === false) return false;
+  if (typeof x.censusStatus === "string") {
+    const st = x.censusStatus.trim().toLowerCase();
+    if (st && !VERIFIED_CENSUS_STATES.has(st)) return false;
+    if (VERIFIED_CENSUS_STATES.has(st)) return true;
+  }
+  if (typeof x.census?.status === "string") {
+    const st = x.census.status.trim().toLowerCase();
+    if (st && !VERIFIED_CENSUS_STATES.has(st)) return false;
+    if (VERIFIED_CENSUS_STATES.has(st)) return true;
+  }
+  if (x.census?.verified === true || x.verified === true) return true;
+  return false;
+}
 // END_DISCOVERY_HELPERS
 
 export {
@@ -630,6 +663,7 @@ export {
   dailyFeaturedChallenge,
   isReplayCapable,
   isSuperHosted,
+  isVerifiedListing,
   matchesMood,
   pickRandomApp,
   replayOverlayURL,
@@ -998,6 +1032,249 @@ function renderDiscoveryChrome() {
   }
 }
 
+let collectionsCache = null;
+let activeCollectionId = "";
+let collectionStatus = "";
+const shareFallbackUrls = new Map();
+
+function readCollections() {
+  if (collectionsCache) return collectionsCache;
+  try {
+    const raw = JSON.parse(localStorage.getItem(COLLECTIONS_STORAGE_KEY) || "[]");
+    if (Array.isArray(raw)) {
+      const valid = [];
+      for (const entry of raw) {
+        try { valid.push(decodeCollectionObject(entry)); } catch { /* Skip corrupt entry. */ }
+        if (valid.length >= MAX_COLLECTIONS) break;
+      }
+      collectionsCache = valid;
+    } else {
+      collectionsCache = [];
+    }
+  } catch {
+    collectionsCache = [];
+  }
+  if (!activeCollectionId && collectionsCache.length) activeCollectionId = collectionsCache[0].id;
+  return collectionsCache;
+}
+
+function writeCollections(next) {
+  collectionsCache = next.slice(0, MAX_COLLECTIONS);
+  if (!collectionsCache.some(c => c.id === activeCollectionId)) {
+    activeCollectionId = collectionsCache[0]?.id || "";
+  }
+  try {
+    localStorage.setItem(COLLECTIONS_STORAGE_KEY, JSON.stringify(collectionsCache));
+    globalThis.idSaveChanged?.("app", COLLECTIONS_STORAGE_KEY);
+  } catch {
+    collectionStatus = "Device storage unavailable; changes last for this tab.";
+  }
+}
+
+function upsertCollection(col) {
+  const list = readCollections().slice();
+  const idx = list.findIndex(item => item.id.toLowerCase() === col.id.toLowerCase());
+  if (idx >= 0) list[idx] = col;
+  else {
+    if (list.length >= MAX_COLLECTIONS) throw new RangeError(`Limit of ${MAX_COLLECTIONS} collections reached.`);
+    list.unshift(col);
+  }
+  activeCollectionId = col.id;
+  writeCollections(list);
+}
+
+function addItemToActiveCollection(itemId) {
+  const list = readCollections().slice();
+  let target = list.find(c => c.id === activeCollectionId) || list[0];
+  if (!target) {
+    target = createCollection({ title: "My collection", items: [itemId], owner: data?.actor?.guest ? "local" : data?.actor?.id });
+    upsertCollection(target);
+    collectionStatus = `Created "${target.title}" with ${itemId}.`;
+  } else {
+    const updatedCol = addToCollection(target, itemId);
+    upsertCollection(updatedCol);
+    collectionStatus = `Saved ${itemId} to "${updatedCol.title}" (${updatedCol.items.length}/${MAX_COLLECTION_ITEMS}).`;
+  }
+  renderCollectionsChrome();
+  const panel = $("#collections-panel");
+  if (panel) panel.open = true;
+}
+
+function ensureCollectionsChrome() {
+  const layout = $(".layout");
+  if (!layout || $("#collections-panel")) return;
+  const panel = el("details", null, "collections-panel");
+  panel.id = "collections-panel";
+  const summary = el("summary", "Collections & portable saves");
+  const body = el("div", null, "collections-body");
+  body.id = "collections-body";
+  panel.append(summary, body);
+  layout.after(panel);
+}
+
+function renderCollectionsChrome() {
+  ensureCollectionsChrome();
+  const body = $("#collections-body");
+  if (!body) return;
+  const cols = readCollections();
+  const createRow = el("form", null, "collections-create");
+  const titleInput = el("input");
+  titleInput.id = "collection-title";
+  titleInput.placeholder = "New collection title";
+  titleInput.maxLength = 80;
+  titleInput.setAttribute("aria-label", "Collection title");
+  const descInput = el("input");
+  descInput.id = "collection-desc";
+  descInput.placeholder = "Optional note";
+  descInput.maxLength = 280;
+  descInput.setAttribute("aria-label", "Collection description");
+  const createBtn = el("button", "Create", "primary");
+  createBtn.type = "submit";
+  createRow.onsubmit = event => {
+    event.preventDefault();
+    try {
+      const col = createCollection({
+        title: titleInput.value,
+        description: descInput.value,
+        owner: data?.actor?.guest ? "local" : data?.actor?.id,
+      });
+      upsertCollection(col);
+      collectionStatus = `Created collection "${col.title}".`;
+      renderCollectionsChrome();
+    } catch (err) {
+      collectionStatus = err.message;
+      renderCollectionsChrome();
+    }
+  };
+  createRow.append(titleInput, descInput, createBtn);
+
+  const listWrap = el("div", null, "collections-list");
+  if (!cols.length) {
+    listWrap.append(el("small", "No collections yet. Create one or click + Collection on any app."));
+  } else {
+    for (const col of cols) {
+      const card = el("section", null, "collection-card");
+      card.dataset.collectionId = col.id;
+      if (col.id === activeCollectionId) card.classList.add("is-active");
+      const head = el("div", null, "collection-head");
+      const nameBtn = button(col.title, () => {
+        activeCollectionId = col.id;
+        renderCollectionsChrome();
+      }, "", "collection-select");
+      head.append(nameBtn, el("small", `${col.items.length}/${MAX_COLLECTION_ITEMS}`));
+      const shareFallback = el("input");
+      shareFallback.readOnly = true;
+      shareFallback.className = "collection-share-out";
+      shareFallback.setAttribute("aria-label", "Share link for " + col.title);
+      const savedShare = shareFallbackUrls.get(col.id) || "";
+      shareFallback.hidden = !savedShare;
+      shareFallback.value = savedShare;
+      const cur = selected();
+      if (cur && !cur.hidden) {
+        head.append(button("+ Current", () => {
+          const updatedCol = addToCollection(col, cur.id);
+          upsertCollection(updatedCol);
+          collectionStatus = `Added ${cur.id} to "${updatedCol.title}".`;
+          renderCollectionsChrome();
+        }, "", "collection-add-current"));
+      }
+      const shareBtn = button("Share", async () => {
+        const frag = encodeCollectionShareFragment(col);
+        const url = new URL("/try/store/" + frag, location.origin).href;
+        try {
+          await navigator.clipboard.writeText(url);
+          shareFallbackUrls.delete(col.id);
+          collectionStatus = `Copied share link for "${col.title}".`;
+        } catch {
+          shareFallbackUrls.set(col.id, url);
+          collectionStatus = `Copy the share link for "${col.title}" below.`;
+        }
+        renderCollectionsChrome();
+      }, "", "collection-share");
+      const delBtn = button("Delete", () => {
+        shareFallbackUrls.delete(col.id);
+        writeCollections(readCollections().filter(c => c.id !== col.id));
+        collectionStatus = `Removed collection "${col.title}".`;
+        renderCollectionsChrome();
+      }, "", "collection-delete");
+      head.append(shareBtn, delBtn);
+      card.append(head);
+      if (col.description) card.append(el("small", col.description, "collection-desc"));
+      const chips = el("div", null, "collection-items");
+      if (!col.items.length) {
+        chips.append(el("small", "Empty collection"));
+      } else {
+        for (const itemId of col.items) {
+          const chip = el("span", null, "collection-item");
+          chip.append(
+            button(itemId, () => jumpToListing(itemId), "", "collection-jump"),
+            button("×", () => {
+              const updatedCol = removeFromCollection(col, itemId);
+              upsertCollection(updatedCol);
+              collectionStatus = `Removed ${itemId} from "${updatedCol.title}".`;
+              renderCollectionsChrome();
+            }, "", "collection-remove"),
+          );
+          chips.append(chip);
+        }
+      }
+      card.append(chips, shareFallback);
+      listWrap.append(card);
+    }
+  }
+
+  const ioRow = el("div", null, "collections-io");
+  const importInput = el("input");
+  importInput.id = "collection-import";
+  importInput.placeholder = "Paste #collection=… link or portable saves JSON";
+  importInput.setAttribute("aria-label", "Import collection share link or portable saves JSON");
+  const importBtn = button("Import", () => {
+    const raw = importInput.value.trim();
+    if (!raw) return;
+    try {
+      if (raw.includes("#collection=") || raw.startsWith("collection=")) {
+        const col = decodeCollectionShareFragment(raw);
+        upsertCollection(col);
+        collectionStatus = `Imported collection "${col.title}" (${col.items.length} items).`;
+      } else {
+        const bundle = importPortableSaves(raw);
+        for (const col of bundle.collections) upsertCollection(col);
+        if (bundle.recentIds.length) {
+          const merged = [...new Set([...bundle.recentIds, ...readRecentPlays()])].slice(0, 20);
+          try { localStorage.setItem(RECENT_PLAY_KEY, JSON.stringify(merged)); } catch { /* Storage optional. */ }
+        }
+        collectionStatus = `Imported ${bundle.collections.length} collections and ${bundle.recentIds.length} recent apps.`;
+      }
+      renderCollectionsChrome();
+    } catch (err) {
+      collectionStatus = `Import failed: ${err.message}`;
+      renderCollectionsChrome();
+    }
+  }, "collection-import-btn");
+  const exportBtn = button("Export saves", () => {
+    try {
+      const bundle = exportPortableSaves({ collections: readCollections(), recentIds: readRecentPlays() });
+      const json = JSON.stringify(bundle, null, 2);
+      const blob = new Blob([json], { type: "application/json" });
+      const a = el("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "id-launchpad-saves.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      collectionStatus = `Exported ${bundle.collections.length} collections and ${bundle.recentIds.length} recent apps.`;
+      renderCollectionsChrome();
+    } catch (err) {
+      collectionStatus = `Export failed: ${err.message}`;
+      renderCollectionsChrome();
+    }
+  }, "collection-export-btn");
+  ioRow.append(importInput, importBtn, exportBtn);
+
+  const statusLine = el("small", collectionStatus, "collections-status");
+  statusLine.setAttribute("role", "status");
+  body.replaceChildren(createRow, listWrap, ioRow, statusLine);
+}
+
 const starters = ["irc","phpbb","obsidian","checklist"];
 function browse(prefer = app.snapshot()) {
   scanCopies();
@@ -1052,11 +1329,22 @@ function browse(prefer = app.snapshot()) {
   $("#cards").replaceChildren(...visible.map(x=>{
     const b = button("",()=>choose("select\t"+x.id));
     b.dataset.id = x.id;
+    const isFeatured = Boolean(x.featured || x.qualityTier === "featured");
+    if (isFeatured) b.classList.add("featured-card");
+    const art = artwork(x,true);
+    if (isFeatured) art.append(el("span",null,"preview-strip"));
     const label = el("span");
     const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only")+" · "+short(x.namespace) :
       x.kind === "platform" ? "Browser platform" : category(x);
-    label.append(el("strong",x.title),el("small",resumable(x) ? "Resume · "+caption : caption));
-    b.append(artwork(x,true), label);
+    const titleRow = el("strong",x.title);
+    if (isVerifiedListing(x)) {
+      const badge = el("span","✓ Verified","verified-badge");
+      badge.title = "Verified in Store census";
+      label.append(titleRow,badge,el("small",resumable(x) ? "Resume · "+caption : caption));
+    } else {
+      label.append(titleRow,el("small",resumable(x) ? "Resume · "+caption : caption));
+    }
+    b.append(art, label);
     if (updated(x)) b.append(el("span","New","star"));
     else if (x.featured) b.append(el("span","★","star"));
     return b;
@@ -1066,6 +1354,7 @@ function browse(prefer = app.snapshot()) {
   $("#step-listing").hidden = visible.length < 2;
   $("#prev").disabled = $("#next").disabled = visible.length < 2;
   show();
+  renderCollectionsChrome();
   const cards = $("#cards"), current = cards.querySelector("[aria-current=true]");
   if (current) {
     const parent = cards.getBoundingClientRect(), rect = current.getBoundingClientRect();
@@ -1234,6 +1523,11 @@ function show() {
   const meta = el("div",null,"tags");
   if (x.hidden) meta.append(el("b","Hidden by admin"));
   if (x.featured) meta.append(el("b","★ Featured"));
+  if (isVerifiedListing(x)) {
+    const badge = el("b","✓ Verified","verified-badge");
+    badge.title = "Verified in Store census";
+    meta.append(badge);
+  }
   meta.append(el("span",builtIn ? category(x) : x.kind));
   if (compact) {
     const heading = el("div",null,"app-heading");
@@ -1310,6 +1604,9 @@ function show() {
       watch.id = "watch-all-runs";
       watch.className = "action-link replay-link";
       actions.append(watch);
+    }
+    if (!REPLAY_EXCLUDED_IDS.has(String(x.id || "").trim().toLowerCase())) {
+      actions.append(button("+ Collection", () => addItemToActiveCollection(x.id), "add-collection"));
     }
   }
   body.append(actions);
@@ -1811,7 +2108,19 @@ async function start() {
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
     openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""));
   }
-  if (!document.querySelector("dialog[open]")) showID.fragment(incomingID);
+  if (incomingID.startsWith("#collection=")) {
+    try {
+      const sharedCol = decodeCollectionShareFragment(incomingID);
+      upsertCollection(sharedCol);
+      collectionStatus = `Imported shared collection "${sharedCol.title}" (${sharedCol.items.length} items).`;
+      renderCollectionsChrome();
+      const panel = $("#collections-panel");
+      if (panel) panel.open = true;
+      $("#notice").textContent = collectionStatus;
+    } catch (err) {
+      $("#notice").textContent = "Invalid collection share link: " + err.message;
+    }
+  } else if (!document.querySelector("dialog[open]")) showID.fragment(incomingID);
   // Refresh counters in place. Discard reads overtaken by a user action.
   let resume = false, readError;
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) resume = true; });
