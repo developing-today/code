@@ -26,8 +26,9 @@ the shell paints it in whichever presentation mode the session
 negotiated — alternate screen, primary, or low-write text
 (#14936/#14937). The game never changes when the mode does.
 
-Records are published as JSON: `{"score":120,"lives":3,
-"wave":1,"phase":"playing","aliens_left":17,"ticks":42}`,
+Records are published as JSON with `score`, `lives`, `wave`, `phase`,
+`aliens_left`, `ticks`, `ship_x`, and an `app_result` object (`app_id`,
+`result_kind: "score"`, `players`, `score`, `outcome`, `summary`),
 so `id world records` and `id world mirror` show the game state
 and can replicate it peer-to-peer. Snapshots are the same model as
 one JSON object; `restore` reads it back with per-field defaults
@@ -44,7 +45,8 @@ ROC=/path/to/roc ZIG=zig ./build.sh
 ## Run
 
 ```sh
-id serve --world --world-admin-token "$WORLD_ADMIN" --world-module program/space-invaders.wasm
+id serve --world --world-admin-token "$WORLD_ADMIN" \
+  --world-module program/space-invaders.wasm --world-cap time.tick
 id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
 id world join HOST_NODE --capability TOKEN       # then: arrow keys / A/D, Space to fire
 ```
@@ -62,15 +64,23 @@ Each green run publishes this directory — including
 workflow artifact, so other machines pull the binary instead of
 rebuilding.
 
-## Standalone browser WASM (`roc-web-wasm`)
+## Manifest and multi-platform targets (`app.toml`)
+
+- **Route & bundle:** `[interfaces.web]` serves `/space-invaders` (`mode = "adapter"`)
+  using `wasm_bundle = "web/space-invaders-web.wasm"`.
+- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-html",
+  "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh", "roc-stdio"]`,
+  with `default_surface = "screen"` and `line_mode = false`.
+- **Capabilities:** `purity = "impure"`, `permissions = ["time.tick"]`;
+  `game/Game.roc` unconditionally subscribes to `time.tick:1000` in `wants`.
 
 All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
-shared between `program/main.roc` (`roc-world` for `id` CLI/server) and
-`web/main.roc` (`../../examples/roc-web-wasm/` for direct browser execution):
+shared across `program/main.roc` (`roc-world`), `web/main.roc` (`roc-web-wasm`),
+and `stdio/main.roc` (`roc-stdio`; build with `stdio/build.sh`):
 
 ```sh
 cd web
 ROC=/path/to/roc ZIG=zig ./build.sh
-# Or build and stage all four browser games together:
-bash ../../examples/roc-web-wasm/build-apps.sh
+# Or build and stage this app (or all packaged web apps) via build-apps.sh:
+bash ../../examples/roc-web-wasm/build-apps.sh space-invaders
 ```
