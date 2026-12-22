@@ -7,6 +7,7 @@ import {
 } from "./runtime.mjs";
 import { renderPlainText, renderScreen, renderSurface } from "./renderer.mjs";
 import { WasmSessionPool, registerRocWasmApp } from "./embed.mjs";
+import { createHostingPersistenceClient } from "./hosting-persistence-client.mjs";
 
 registerRocWasmApp();
 
@@ -723,6 +724,82 @@ btnLoad.addEventListener("click", () => {
   screenHost.focus();
   setStatus(`Restored ${activeAppMeta.name} snapshot (${snap.length} bytes).`);
 });
+
+const nodePersistenceClient = createHostingPersistenceClient();
+if (btnSave?.parentElement && typeof document.createElement === "function") {
+  const btnSaveNode = document.createElement("button");
+  btnSaveNode.type = "button";
+  btnSaveNode.id = "btn-save-node";
+  btnSaveNode.className = "btn";
+  btnSaveNode.textContent = "Save to Node";
+  const btnLoadNode = document.createElement("button");
+  btnLoadNode.type = "button";
+  btnLoadNode.id = "btn-load-node";
+  btnLoadNode.className = "btn";
+  btnLoadNode.textContent = "Load from Node";
+  btnSave.parentElement.append(btnSaveNode, btnLoadNode);
+
+  btnSaveNode.addEventListener("click", async () => {
+    if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+    const snap = sessionPool.getSnapshot(activeSessionId);
+    const instanceId = `wasm-${activeAppMeta.id}`;
+    try {
+      let epoch = 1;
+      try {
+        const existing = await nodePersistenceClient.getInstance(instanceId);
+        epoch = existing.instance?.write_lease_epoch ?? 1;
+      } catch (err) {
+        if (err?.status === 404) {
+          await nodePersistenceClient.createInstance({
+            instanceId,
+            appId: activeAppMeta.id,
+            policy: "autosaved",
+            writeLeaseEpoch: 1,
+          });
+        } else {
+          throw err;
+        }
+      }
+      const saved = await nodePersistenceClient.putAutoSave(instanceId, {
+        tick: Date.now(),
+        writeLeaseEpoch: epoch,
+        state: snap,
+        milestone: true,
+      });
+      setStatus(`Saved ${activeAppMeta.name} to node (${instanceId} seq=${saved.seq}).`);
+    } catch (err) {
+      localStorage.setItem(`roc-web-wasm:snapshot:${activeAppMeta.id}`, snap);
+      setStatus(`Node save unavailable (${err.message}); saved locally instead.`);
+    }
+  });
+
+  btnLoadNode.addEventListener("click", async () => {
+    if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
+    const instanceId = `wasm-${activeAppMeta.id}`;
+    try {
+      const latest = await nodePersistenceClient.getLatestAutoSave(instanceId);
+      const snap = latest.state_utf8;
+      if (!snap) {
+        setStatus(`Node snapshot for ${activeAppMeta.name} is empty.`);
+        return;
+      }
+      sessionPool.restoreSnapshot(activeSessionId, snap);
+      render();
+      screenHost.focus();
+      setStatus(`Loaded ${activeAppMeta.name} from node (seq=${latest.checkpoint?.seq}).`);
+    } catch (err) {
+      const fallback = localStorage.getItem(`roc-web-wasm:snapshot:${activeAppMeta.id}`);
+      if (fallback) {
+        sessionPool.restoreSnapshot(activeSessionId, fallback);
+        render();
+        screenHost.focus();
+        setStatus(`Node load unavailable (${err.message}); restored local snapshot.`);
+      } else {
+        setStatus(`No node or local snapshot for ${activeAppMeta.name}.`);
+      }
+    }
+  });
+}
 
 renderCategoryTabs();
 const initialHash = window.location.hash.replace(/^#/, "");
