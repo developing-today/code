@@ -143,6 +143,24 @@ nav button {
 nav [aria-pressed="true"] {
   background: var(--id-raised, #173431);
   color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent), inset 0 0 0 1px var(--accent);
+}
+.tools nav button:focus-visible,
+#shelf button:focus-visible,
+.mood-chip:focus-visible,
+#publisher button:focus-visible,
+#clear-filters:focus-visible {
+  outline: 3px solid var(--id-warm, #ffd58a);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--id-bg, #0b111c);
+  position: relative;
+  z-index: 1;
+}
+.tools nav button[aria-pressed="true"]:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--id-bg, #0b111c),
+    inset 0 -2px 0 var(--accent),
+    inset 0 0 0 1px var(--accent);
 }
 #notice:not(:empty) {
   padding: 15px;
@@ -867,7 +885,13 @@ dialog::backdrop {
 #shelf [aria-pressed="true"] {
   color: var(--accent);
   background: var(--id-raised, #173431);
-  border-color: var(--id-border, #387c6a);
+  border-color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+#shelf [aria-pressed="true"]:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--id-bg, #0b111c),
+    inset 0 -2px 0 var(--accent);
 }
 .update {
   color: var(--id-warm, #ffce98);
@@ -1294,6 +1318,28 @@ dialog::backdrop {
   background: var(--id-raised, #173431);
   border-color: var(--accent);
   color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.mood-chip[aria-pressed="true"]:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--id-bg, #0b111c),
+    inset 0 0 0 1px var(--accent);
+}
+@media (forced-colors: active) {
+  .tools nav button[aria-pressed="true"],
+  #shelf [aria-pressed="true"],
+  .mood-chip[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .tools nav button:focus-visible,
+  #shelf button:focus-visible,
+  .mood-chip:focus-visible,
+  #publisher button:focus-visible,
+  #clear-filters:focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
 }
 .daily-challenge {
   display: flex;

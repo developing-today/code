@@ -36,6 +36,7 @@ function el(tag, content, cls) {
 }
 function button(label, action, id, cls) {
   const b = el("button",label,cls);
+  b.type = "button";
   if (id) b.id = id;
   b.onclick = async () => {
     b.disabled = true;
@@ -670,6 +671,111 @@ export {
   superDeepLink,
   utcDateKey,
 };
+
+// BEGIN_FILTER_A11Y_HELPERS
+const FILTER_NAV_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+]);
+
+function isFilterButtonEnabled(btn) {
+  if (!btn || typeof btn !== "object") return false;
+  if (btn.disabled || btn.hidden) return false;
+  if (typeof btn.hasAttribute === "function") {
+    if (btn.hasAttribute("disabled") || btn.hasAttribute("hidden")) return false;
+  }
+  if (typeof btn.getAttribute === "function") {
+    if (btn.getAttribute("aria-hidden") === "true") return false;
+    if (btn.getAttribute("aria-disabled") === "true") return false;
+  }
+  return true;
+}
+
+function nextFilterIndex(buttons, currentIndex, key, { rtl = false } = {}) {
+  if (!Array.isArray(buttons) || !buttons.length || !FILTER_NAV_KEYS.has(key)) return -1;
+  const enabled = [];
+  for (let i = 0; i < buttons.length; i++) {
+    if (isFilterButtonEnabled(buttons[i])) enabled.push(i);
+  }
+  if (!enabled.length) return -1;
+  if (key === "Home") return enabled[0];
+  if (key === "End") return enabled[enabled.length - 1];
+  const step =
+    key === "ArrowRight" ? (rtl ? -1 : 1) :
+    key === "ArrowLeft" ? (rtl ? 1 : -1) :
+    key === "ArrowDown" ? 1 : -1;
+  const pos = enabled.indexOf(currentIndex);
+  if (pos === -1) return step > 0 ? enabled[0] : enabled[enabled.length - 1];
+  return enabled[(pos + step + enabled.length) % enabled.length];
+}
+
+function ensureFilterButtonType(btn) {
+  if (!btn || typeof btn !== "object") return;
+  const hasTypeAttr = typeof btn.getAttribute === "function" ? btn.getAttribute("type") === "button" : btn.type === "button";
+  if (!hasTypeAttr && typeof btn.setAttribute === "function") btn.setAttribute("type", "button");
+  if (btn.type !== "button") {
+    try { btn.type = "button"; } catch { /* read-only in minimal double */ }
+  }
+}
+
+function syncPressedStates(buttons, isPressed) {
+  if (!buttons) return;
+  for (const btn of buttons) {
+    if (!btn) continue;
+    ensureFilterButtonType(btn);
+    if (typeof btn.setAttribute === "function") {
+      btn.setAttribute("aria-pressed", String(Boolean(isPressed(btn))));
+    }
+  }
+}
+
+const filterNavContainers = new WeakSet();
+
+function installFilterArrowNav(container, selector = "button", { onMove, getDirection } = {}) {
+  if (!container || typeof container.addEventListener !== "function") return null;
+  if (filterNavContainers.has(container)) return null;
+  const handler = event => {
+    if (!event || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!FILTER_NAV_KEYS.has(event.key)) return;
+    const buttons = Array.from(container.querySelectorAll(selector));
+    if (!buttons.length) return;
+    const target = event.target && typeof event.target.closest === "function"
+      ? event.target.closest(selector)
+      : event.target;
+    const currentIndex = buttons.indexOf(target);
+    if (currentIndex === -1) return;
+    const rtl = typeof getDirection === "function"
+      ? getDirection(target) === "rtl"
+      : typeof globalThis.getComputedStyle === "function"
+        ? globalThis.getComputedStyle(target)?.direction === "rtl"
+        : false;
+    const next = nextFilterIndex(buttons, currentIndex, event.key, { rtl });
+    if (next === -1) return;
+    event.preventDefault?.();
+    buttons[next]?.focus?.();
+    if (typeof onMove === "function") onMove(buttons[next], next);
+  };
+  container.addEventListener("keydown", handler);
+  filterNavContainers.add(container);
+  return () => {
+    container.removeEventListener?.("keydown", handler);
+    filterNavContainers.delete(container);
+  };
+}
+// END_FILTER_A11Y_HELPERS
+
+export {
+  FILTER_NAV_KEYS,
+  ensureFilterButtonType,
+  installFilterArrowNav,
+  isFilterButtonEnabled,
+  nextFilterIndex,
+  syncPressedStates,
+};
 function directoryTagList(x) {
   const out = new Set([...(x.genres ?? []), ...(x.tags ?? [])]);
   if (x.hasReplayOverlay) out.add("replay-overlay");
@@ -951,14 +1057,18 @@ function ensureDiscoveryChrome() {
     strip.setAttribute("role", "group");
     strip.setAttribute("aria-label", "Filter by playtime or mood");
     for (const chip of MOOD_CHIPS) {
-      const b = button(chip.label, () => {
+      const b = el("button", chip.label, "mood-chip");
+      b.type = "button";
+      b.id = "mood-" + chip.id;
+      b.dataset.mood = chip.id;
+      b.setAttribute("aria-pressed", String(activeMood === chip.id));
+      b.onclick = () => {
         activeMood = activeMood === chip.id ? "" : chip.id;
         browse();
-      }, "mood-" + chip.id, "mood-chip");
-      b.dataset.mood = chip.id;
-      b.setAttribute("aria-pressed", "false");
+      };
       strip.append(b);
     }
+    installFilterArrowNav(strip, "button[data-mood]");
     tools.after(strip);
   }
   const layout = $(".layout");
@@ -979,9 +1089,10 @@ function ensureDiscoveryChrome() {
 }
 function renderDiscoveryChrome() {
   ensureDiscoveryChrome();
-  for (const b of document.querySelectorAll("#mood-chips button[data-mood]")) {
-    b.setAttribute("aria-pressed", String(activeMood === b.dataset.mood));
-  }
+  syncPressedStates(
+    document.querySelectorAll("#mood-chips button[data-mood]"),
+    b => activeMood === b.dataset.mood,
+  );
   const dailyEl = $("#daily-challenge");
   if (dailyEl) {
     const challenge = dailyFeaturedChallenge(data.listings);
@@ -1286,11 +1397,12 @@ function browse(prefer = app.snapshot()) {
   const library = $("#shelf");
   library.hidden = tab !== "saved";
   const signedIn = !data.actor.guest;
-  for (const b of library.querySelectorAll("button")) {
+  const shelfButtons = library.querySelectorAll("button[data-shelf]");
+  for (const b of shelfButtons) {
     b.hidden = !signedIn && !["saved","device"].includes(b.dataset.shelf);
-    b.setAttribute("aria-pressed",String(b.dataset.shelf===shelf));
     if (b.dataset.shelf === "updates") b.textContent = "Updates · "+data.listings.filter(updated).length;
   }
+  syncPressedStates(shelfButtons, b => b.dataset.shelf === shelf);
   $("#sync-label").textContent = shelf === "device" ? "Apps with progress saved for this ID on this device." :
     !signedIn ? (document.body.hasAttribute("data-private-saves") ? "Bookmarks use your device ID while signed out." : "Guest bookmarks stay in this browser.") :
     shelf === "following" ? "All releases from publishers you follow. Your follows are private to this ID." :
@@ -1350,7 +1462,7 @@ function browse(prefer = app.snapshot()) {
     return b;
   }));
   revealCovers();
-  for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed",String(tab === b.dataset.tab));
+  syncPressedStates(document.querySelectorAll("[data-tab]"), b => tab === b.dataset.tab);
   $("#step-listing").hidden = visible.length < 2;
   $("#prev").disabled = $("#next").disabled = visible.length < 2;
   show();
@@ -1922,13 +2034,22 @@ async function start() {
     if (bookmarks) libraryState();
     if (bookmarks || shelf==="device") browse();
   });
-  for (const button of $("#shelf").querySelectorAll("button")) {
-    button.onclick = ()=>{
-      shelf = button.dataset.shelf;
-      $("#search").value = $("#platform").value = "";
-      browse();
-    };
+  const shelfEl = $("#shelf");
+  if (shelfEl) {
+    const shelfBtns = shelfEl.querySelectorAll("button[data-shelf]");
+    syncPressedStates(shelfBtns, b => b.dataset.shelf === shelf);
+    installFilterArrowNav(shelfEl, "button[data-shelf]");
+    for (const btn of shelfBtns) {
+      btn.onclick = () => {
+        shelf = btn.dataset.shelf;
+        $("#search").value = $("#platform").value = "";
+        browse();
+      };
+    }
   }
+  const publisherEl = $("#publisher");
+  if (publisherEl) installFilterArrowNav(publisherEl, "button");
+  ensureFilterButtonType($("#directory-reset"));
   $("#notice").textContent = "";
   if (params.has("publisher")) {
     const ns = params.get("publisher");
@@ -2051,18 +2172,10 @@ async function start() {
   };
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");
+  const browseNav = $(".tools nav");
   const browseFilters = [...document.querySelectorAll(".tools nav button[data-tab]")];
-  for (const [index, button] of browseFilters.entries()) {
-    button.addEventListener("keydown", event => {
-      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      event.preventDefault();
-      const rtl = getComputedStyle(button).direction === "rtl";
-      const step = (event.key === "ArrowRight" ? 1 : -1) * (rtl ? -1 : 1);
-      const next = (index + step + browseFilters.length) % browseFilters.length;
-      browseFilters[next].focus();
-    });
-  }
+  syncPressedStates(browseFilters, b => tab === b.dataset.tab);
+  if (browseNav) installFilterArrowNav(browseNav, "button[data-tab]");
   for (const b of browseFilters) b.onclick = ()=>{
     publisher = "";
     tab = b.dataset.tab;
