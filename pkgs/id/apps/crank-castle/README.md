@@ -24,3 +24,14 @@ aj.x.dl.dl.m.
 d.x.aj.j.m.
 dl.m.aj.j.x.
 ```
+## Platforms & Capabilities
+
+`app.toml` declares the runtime contract for `crank-castle` (web adapter route `/crank-castle`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
+- **WebAssembly bundle:** `web/crank-castle-web.wasm`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:1200"],"requests":[]}` while active, and `{}` when `idle(m)` or `over(m)` is true.
+
+Build each target from `pkgs/id` using `bash apps/crank-castle/program/build.sh`, `bash apps/crank-castle/web/build.sh`, and `bash apps/crank-castle/stdio/build.sh`.
