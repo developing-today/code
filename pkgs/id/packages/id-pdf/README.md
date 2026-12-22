@@ -49,3 +49,9 @@ pages the same document would render, including one page for an empty
 document. It first applies the same source limits as bounded rendering,
 then lays out pages without assembling PDF objects or cross references.
 The result is not an output byte or memory limit.
+
+`Pdf.render_with_page_limit(document, source_limit, maximum_pages)` applies
+the source budget first, then refuses oversized page counts before
+assembling PDF objects or streams. It reports the actual rejected count.
+Accepted output is the same as ordinary rendering. This bounds the
+page count of returned files, not the layout effort or PDF bytes.
