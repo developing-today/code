@@ -67,6 +67,49 @@ Commands := {}.{
         }
     }
 
+    ## Report whether a raw input line decodes to a recognized host control.
+    is_control : Str -> Bool
+    is_control = |raw| match parse_host_control(raw) {
+        Unknown => Bool.False
+        _ => Bool.True
+    }
+
+    ## Serialize a HostControl into its canonical single-line text form so
+    ## Android, web, desktop, and CLI hosts share one control representation.
+    format_host_control : HostControl -> Try(Str, [UnknownControl])
+    format_host_control = |control| match control {
+        Pause => Ok("pause")
+        Resume => Ok("resume")
+        NextTick => Ok("next_tick")
+        Restart(seed) => Ok(Str.concat("restart ", seed.to_str()))
+        SettingsDelta(delta) => {
+            trimmed = Str.trim(delta)
+            if trimmed == "" {
+                Err(UnknownControl)
+            } else {
+                Ok(Str.concat("settings ", trimmed))
+            }
+        }
+        Tick(dt) => Ok(Str.concat("tick ", dt.to_str()))
+        FrameStep(step) =>
+            Ok(
+                Str.concat(
+                    "frame ",
+                    Str.concat(
+                        step.one.to_str(),
+                        Str.concat(
+                            " ",
+                            Str.concat(
+                                step.two.to_str(),
+                                Str.concat(" ", step.steps.to_str()),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        Unknown => Err(UnknownControl)
+    }
+
     ## For apps in which missing and empty arguments are equivalent.
     arg : List(Str), U64 -> Str
     arg = |words, index| Tokens.arg(words, index)
@@ -104,14 +147,19 @@ parse_json_control = |raw| match RocJson.decode(raw) {
                 }
             }
         } else if cmd == "tick" {
-            dt = match RocJson.get(doc, "dt") {
-                Ok(v) => json_u64(v) ?? 0
+            match RocJson.get(doc, "dt") {
+                Ok(v) => match json_u64(v) {
+                    Ok(dt) => Tick(dt)
+                    Err(_) => Unknown
+                }
                 Err(_) => match RocJson.get(doc, "interval") {
-                    Ok(v) => json_u64(v) ?? 0
-                    Err(_) => 0
+                    Ok(v) => match json_u64(v) {
+                        Ok(dt) => Tick(dt)
+                        Err(_) => Unknown
+                    }
+                    Err(_) => Tick(0)
                 }
             }
-            Tick(dt)
         } else if cmd == "settings" {
             match RocJson.get(doc, "settings") {
                 Ok(sub) => match RocJson.encode(sub) {
@@ -222,3 +270,21 @@ expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":\"0\",\"two\":\"4
 expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":1,\"two\":2}") == Unknown
 expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":-1,\"two\":2,\"steps\":3}") == Unknown
 expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":\"01\",\"two\":2,\"steps\":3}") == Unknown
+
+# Parity: JSON tick rejects malformed dt/interval like text tick, restart, and frame.
+expect Commands.parse_host_control("tick") == Tick(0)
+expect Commands.parse_host_control("tick 16") == Tick(16)
+expect Commands.parse_host_control("{\"cmd\":\"tick\"}") == Tick(0)
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":16}") == Tick(16)
+expect Commands.parse_host_control("{\"cap\":\"time.tick\",\"interval\":33}") == Tick(33)
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":-1}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":\"01\"}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"interval\":\"bad\"}") == Unknown
+expect Commands.is_control("pause") == Bool.True
+expect Commands.is_control("not_a_control") == Bool.False
+expect Commands.format_host_control(Pause) == Ok("pause")
+expect Commands.format_host_control(Tick(16)) == Ok("tick 16")
+expect Commands.format_host_control(Restart(42)) == Ok("restart 42")
+expect Commands.format_host_control(FrameStep({ one: 1, two: 2, steps: 3 })) == Ok("frame 1 2 3")
+expect Commands.format_host_control(Unknown) == Err(UnknownControl)
+expect Commands.format_host_control(SettingsDelta("   ")) == Err(UnknownControl)
