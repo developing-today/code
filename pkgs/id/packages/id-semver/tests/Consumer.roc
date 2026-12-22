@@ -115,3 +115,24 @@ expect {
         }
     }))
 }
+
+expect match (
+    Semver.bump_core("1.9.99-rc.1+build", Semver.CorePart.Major),
+    Semver.bump_core("1.9.99-rc.1+build", Semver.CorePart.Minor),
+    Semver.bump_core("1.9.99-rc.1+build", Semver.CorePart.Patch),
+    Semver.bump_core("18446744073709551699.9.9", Semver.CorePart.Major),
+    Semver.bump_core("0.0.0", Semver.CorePart.Patch),
+    Semver.bump_core("01.2.3", Semver.CorePart.Patch),
+) {
+    (Ok("2.0.0"), Ok("1.10.0"), Ok("1.9.100"), Ok("18446744073709551700.0.0"),
+        Ok("0.0.1"), Err(Semver.BumpFailure.InvalidVersion)) => Bool.True
+    _ => Bool.False
+}
+
+expect {
+    carrying_input = Str.join_with(["1.2.", Str.repeat("9", 508)], "")
+    match Semver.bump_core(carrying_input, Semver.CorePart.Patch) {
+        Err(Semver.BumpFailure.ResultTooLong) => Bool.True
+        _ => Bool.False
+    }
+}

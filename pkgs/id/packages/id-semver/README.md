@@ -87,3 +87,10 @@ reasons for a batch, preserving original order, metadata and repeated
 inputs. It validates the whole range first and rejects an oversized list
 before parsing candidates. A malformed candidate rejects the batch without
 partial results.
+
+`Semver.bump_core(text, CorePart.Major|Minor|Patch)` previews an explicit
+numeric increment and resets lower core components to zero. It drops
+prerelease and build metadata; for example, a patch bump from `1.2.3-rc.1`
+is `1.2.4`, not promotion to `1.2.3`. Decimal carry is exact even beyond
+machine-sized integers, and the result must still fit the 512-byte
+version limit. This does not choose a bump, create a tag, or publish.
