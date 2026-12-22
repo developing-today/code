@@ -168,3 +168,36 @@ expect match (
     (Err(Stock.ReserveFailure.ReserveExceedsStock), Err(Stock.ReserveFailure.NoRequirement)) => Bool.True
     _ => Bool.False
 }
+
+reserve_plan_is_maximal : U64, U64, U64, U64, U64, U64 -> Bool
+reserve_plan_is_maximal = |available_a, available_b, reserve_a, reserve_b, per_a, per_b|
+    match Stock.fit_reserving([
+        { per_batch: per_a, available: available_a, reserved: reserve_a },
+        { per_batch: per_b, available: available_b, reserved: reserve_b },
+    ]) {
+        Err(Stock.ReserveFailure.ReserveExceedsStock) => reserve_a > available_a or reserve_b > available_b
+        Err(Stock.ReserveFailure.NoRequirement) =>
+            per_a == 0 and per_b == 0 and reserve_a <= available_a and reserve_b <= available_b
+        Err(_) => Bool.False
+        Ok(plan) => if reserve_a > available_a or reserve_b > available_b or (per_a == 0 and per_b == 0) or plan.batches > 5 {
+            Bool.False
+        } else {
+            next = plan.batches + 1
+            maximal = per_a * next + reserve_a > available_a or per_b * next + reserve_b > available_b
+            maximal and match Stock.consume([
+                    { per_batch: per_a, available: available_a },
+                    { per_batch: per_b, available: available_b },
+                ], plan.batches) {
+                    Ok([left_a, left_b]) => left_a >= reserve_a and left_b >= reserve_b and plan.remaining == [left_a, left_b]
+                    _ => Bool.False
+                }
+        }
+    }
+
+expect {
+    stock = [0.U64, 1, 2, 3, 4, 5]
+    requirements = [0.U64, 1, 2, 3]
+    List.all(stock, |a| List.all(stock, |b| List.all(stock, |reserve_a| List.all(stock, |reserve_b|
+        List.all(requirements, |per_a| List.all(requirements, |per_b|
+            reserve_plan_is_maximal(a, b, reserve_a, reserve_b, per_a, per_b)))))))
+}
