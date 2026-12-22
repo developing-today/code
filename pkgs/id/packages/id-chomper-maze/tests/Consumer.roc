@@ -109,3 +109,42 @@ expect match (Maze.from_map(normal), turns(one, [Maze.Direction.East]),
     }
     _ => Bool.False
 }
+
+input_code : Maze.Direction -> U8
+input_code = |direction| match direction {
+    Maze.Direction.North => 0
+    Maze.Direction.East => 1
+    Maze.Direction.South => 2
+    Maze.Direction.West => 3
+    Maze.Direction.Wait => 4
+}
+
+input_preview_agrees : Maze.State -> Bool
+input_preview_agrees = |board| match Maze.legal_moves(board) {
+    Err(_) => Bool.False
+    Ok(available) => List.all([
+        Maze.Direction.North, Maze.Direction.East, Maze.Direction.South, Maze.Direction.West, Maze.Direction.Wait,
+    ], |direction| {
+        shown = List.any(available, |option| input_code(option) == input_code(direction))
+        match Maze.play(board, direction) {
+            Ok(_) => shown
+            Err(Maze.Failure.Blocked) | Err(Maze.Failure.Finished) => !shown
+            _ => Bool.False
+        }
+    })
+}
+
+expect {
+    states = [
+        Maze.from_map(normal),
+        turns(normal, [Maze.Direction.East]),
+        turns(normal, [Maze.Direction.East, Maze.Direction.East]),
+        turns(normal, [Maze.Direction.South, Maze.Direction.South]),
+        Maze.from_map(one),
+        turns(one, [Maze.Direction.East]),
+    ]
+    List.all(states, |state| match state {
+        Err(_) => Bool.False
+        Ok(board) => input_preview_agrees(board)
+    })
+}
