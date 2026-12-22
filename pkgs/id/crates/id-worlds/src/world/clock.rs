@@ -66,9 +66,14 @@ impl ManualClock {
         }
     }
 
-    /// Advance both faces of the clock by `ms` milliseconds.
+    /// Advance both faces of the clock by `ms` milliseconds, saturating at
+    /// `u64::MAX` so the offset never wraps backward.
     pub fn advance(&self, ms: u64) {
-        self.offset_ms.fetch_add(ms, Ordering::SeqCst);
+        let _ = self
+            .offset_ms
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
+                Some(current.saturating_add(ms))
+            });
     }
 }
 
