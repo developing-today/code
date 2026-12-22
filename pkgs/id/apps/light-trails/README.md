@@ -28,13 +28,21 @@ grid cells, then the seed. One that play could not leave (a rider count
 outside two to four, a riding rider off their own trail, or a trail of a
 rider not in the race) restores a new game.
 
+## Platforms & capabilities (`app.toml`)
+
+- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- Surface & mode: `default_surface = "text"`, `line_mode = false`
+- Purity & permissions: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` subscribes to `time.tick:100`)
+
 ## Build and test
 
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+roc test game/main.roc
+(cd program && ROC=/path/to/roc ZIG=zig ./build.sh)
+(cd web && ./build.sh)
 ```
+
+`game/Game.roc` holds the 28 `expect` tests (`program/main.roc` is a thin adapter); `stdio/main.roc` wraps `game/Game.roc` for `roc-stdio`.
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
 workflow's board-games job.
