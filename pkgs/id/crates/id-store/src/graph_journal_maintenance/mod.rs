@@ -805,7 +805,7 @@ pub(crate) fn bisect_to_seq_with_maintenance(
             return Ok(None);
         }
         cur = next_entry;
-        hops += 1;
+        hops = hops.saturating_add(1);
     }
 
     if cur.entry.seq == target_seq {
@@ -967,7 +967,7 @@ fn verify_maintenance_tables(
     let mut expected_archive_count = 0usize;
     for (rec, res) in &resolutions {
         for eid in &res.payload.archived_branch_receipt.archived_entry_ids {
-            expected_archive_count += 1;
+            expected_archive_count = expected_archive_count.saturating_add(1);
             let key = (rec.resolution_id, *eid.content_id().digest());
             if archived_by_key.get(&key) != Some(&res.payload.fork_proof_digest) {
                 return Err(JournalMaintenanceError::CorruptRecord(
@@ -985,4 +985,62 @@ fn verify_maintenance_tables(
     }
 
     Ok(())
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use id_core::id_shape::{ContentId, HashProfile};
+    use proptest::prelude::*;
+    use tempfile::tempdir;
+
+    fn arb_bytes32() -> impl Strategy<Value = [u8; 32]> {
+        prop::array::uniform32(any::<u8>())
+    }
+
+    fn arb_journal_id() -> impl Strategy<Value = JournalId> {
+        arb_bytes32().prop_map(|d| {
+            EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, d))
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        #[test]
+        fn empty_store_maintenance_queries_return_empty_or_false(
+            journal_id in arb_journal_id(),
+            signer in arb_bytes32(),
+            pin_id in "[a-z0-9._-]{1,32}",
+        ) {
+            let dir = tempdir().unwrap();
+            let store = GraphJournalStore::open(dir.path().join("gj.redb")).unwrap();
+            let maint = GraphJournalMaintenanceStore::new(&store);
+
+            prop_assert!(!has_maintenance_state(&store, &journal_id).unwrap());
+            prop_assert!(maint.list_handovers(&journal_id).unwrap().is_empty());
+            prop_assert!(maint.list_retention_pins(&journal_id).unwrap().is_empty());
+            prop_assert!(maint.list_writer_fences(&journal_id).unwrap().is_empty());
+            prop_assert!(!maint.is_writer_fenced(&journal_id, &signer).unwrap());
+            prop_assert!(maint.list_fork_resolutions(&journal_id).unwrap().is_empty());
+            prop_assert!(maint.list_archived_fork_entries(&journal_id).unwrap().is_empty());
+            prop_assert_eq!(maint.get_prune_tombstone(&journal_id).unwrap(), None);
+            prop_assert!(!maint.unpin_retention(&journal_id, &pin_id).unwrap());
+        }
+
+        #[test]
+        fn missing_genesis_queries_fail_closed_with_genesis_not_found(
+            journal_id in arb_journal_id(),
+        ) {
+            let dir = tempdir().unwrap();
+            let store = GraphJournalStore::open(dir.path().join("gj.redb")).unwrap();
+            let maint = GraphJournalMaintenanceStore::new(&store);
+
+            let policy_err = maint.active_checkpoint_policy(&journal_id).unwrap_err();
+            prop_assert!(matches!(policy_err, JournalMaintenanceError::GenesisNotFound(_)));
+
+            let fork_err = maint.inspect_fork(&journal_id).unwrap_err();
+            prop_assert!(matches!(fork_err, JournalMaintenanceError::GenesisNotFound(_)));
+        }
+    }
 }
