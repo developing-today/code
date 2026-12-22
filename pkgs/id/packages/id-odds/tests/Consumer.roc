@@ -117,3 +117,22 @@ expect match (
     }
     _ => Bool.False
 }
+
+expect {
+    List.all([2.U64, 3, 4, 7, 8, 15, 16], |dice_count|
+        List.all([2.U64, 3, 4, 6, 10, 12], |face_count|
+            match DiceSum.distribution(dice_count, face_count) {
+                Err(_) => Bool.False
+                Ok(histogram) => {
+                    twice_center = dice_count * (face_count + 1)
+                    center_floor = twice_center / 2
+                    central_sums = if twice_center % 2 == 0 { [center_floor] }
+                        else { [center_floor, center_floor + 1] }
+                    found_peak = DiceSum.modal_sums(histogram)
+                    found_peak.sums == central_sums and found_peak.ways_per_sum > 0
+                        and List.all(central_sums, |central_sum|
+                            DiceSum.count_at(histogram, central_sum) == found_peak.ways_per_sum)
+                        and List.all(histogram.counts, |ways| ways <= found_peak.ways_per_sum)
+                }
+            }))
+}
