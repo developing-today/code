@@ -64,3 +64,9 @@ that can fit the requested positive number of civil minutes in continuous
 weekly coverage. `Wait(0)` means it fits now; `NoSlot` means no start in the
 repeating week can fit. The calculation can retain coverage across Sunday
 midnight. It schedules nothing and does not account for clock changes.
+
+`Focus.remaining_timeline(plan, elapsed)` projects the remaining
+segments relative to the supplied elapsed time. It removes completed
+segments, clips an active segment at the current position, and keeps the
+original block numbers. A completed plan has no remaining segments.
+This is a resume preview; it neither starts a timer nor reads a clock.
