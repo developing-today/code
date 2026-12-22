@@ -146,9 +146,9 @@ expect {
         [grey(255), grey(0), grey(117), grey(118), grey(119)],
         [grey(50), grey(120), grey(200)],
     ]
-    targets = [Contrast.Target.AaNormal, Contrast.Target.AaLarge, Contrast.Target.AaaNormal, Contrast.Target.AaaLarge]
+    thresholds = [Contrast.Target.AaNormal, Contrast.Target.AaLarge, Contrast.Target.AaaNormal, Contrast.Target.AaaLarge]
     List.all(surfaces8, |surface_a| List.all(surfaces8, |surface_b|
-        List.all(candidate_sets, |palette| List.all(targets, |standard| {
+        List.all(candidate_sets, |palette| List.all(thresholds, |standard| {
             qualified = List.keep_if(palette, |entry| match (
                 Contrast.first_meeting(surface_a, [entry], standard),
                 Contrast.first_meeting(surface_b, [entry], standard),
