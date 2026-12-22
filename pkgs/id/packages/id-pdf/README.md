@@ -43,3 +43,9 @@ general Unicode font support.
 Common smart single and double quotes, en and em dashes, ellipsis and
 bullet also use the existing WinAnsi fonts. The byte assignments follow
 [Adobe's PDF Reference 1.7, Appendix D](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf#page=998).
+
+`Pdf.page_count_with_budget(document, limit)` reports the exact number of
+pages the same document would render, including one page for an empty
+document. It first applies the same source limits as bounded rendering,
+then lays out pages without assembling PDF objects or cross references.
+The result is not an output byte or memory limit.
