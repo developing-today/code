@@ -221,3 +221,25 @@ expect match (
         Err(Stock.ReservedConsumeFailure.InsufficientStock)) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    reserve_shopping_fixture = [
+        { per_batch: 3, available: 5, reserved: 2 },
+        { per_batch: 2, available: 9, reserved: 1 },
+        { per_batch: 0, available: 2, reserved: 5 },
+    ]
+    match (Stock.shortages_reserving(reserve_shopping_fixture, 3),
+        Stock.shortages_reserving(reserve_shopping_fixture, 0)) {
+        (Ok([6, 0, 3]), Ok([0, 0, 3])) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (
+    Stock.shortages_reserving([{ per_batch: 1, available: 0, reserved: 18446744073709551615 }], 1),
+    Stock.shortages_reserving([{ per_batch: 1, available: 0, reserved: 18446744073709551614 }], 1),
+    Stock.shortages_reserving([{ per_batch: 0, available: 0, reserved: 1 }], 1),
+) {
+    (Err(Stock.ShortageFailure.Overflow), Ok([18446744073709551615]), Err(Stock.ShortageFailure.NoRequirement)) => Bool.True
+    _ => Bool.False
+}
