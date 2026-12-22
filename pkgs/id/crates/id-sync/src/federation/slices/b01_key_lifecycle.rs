@@ -38,6 +38,7 @@ pub type LogicalTime = u64;
 /// during which it may sign, and its place in the lineage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyGeneration {
+    /// Monotonically increasing 1-based generation number in this lineage.
     pub generation: Generation,
     /// Ed25519 verifying-key bytes; also the key's identity.
     pub verifying_key: [u8; 32],
@@ -58,6 +59,7 @@ impl KeyGeneration {
     /// Stable fingerprint of the verifying key: lowercase hex of the
     /// full key bytes. Attribution names a generation by number and
     /// fingerprint together, so two lineages can never blur.
+    #[must_use]
     pub fn fingerprint(&self) -> String {
         let mut out = String::with_capacity(64);
         for b in self.verifying_key {
@@ -67,15 +69,18 @@ impl KeyGeneration {
     }
 
     /// Whether this generation may sign at `at`.
+    #[must_use]
     pub fn covers(&self, at: LogicalTime) -> bool {
-        at >= self.valid_from && self.valid_until.map_or(true, |until| at < until)
+        at >= self.valid_from && self.valid_until.is_none_or(|until| at < until)
     }
 }
 
 /// Successful verification: the event is authentic and attributable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attribution {
+    /// Generation number of the signing key that verified the event.
     pub generation: Generation,
+    /// Lowercase hex fingerprint of the signing key.
     pub fingerprint: String,
 }
 
@@ -91,7 +96,9 @@ pub enum LifecycleError {
     /// Rotation time is not strictly after the current generation's
     /// start; generations must move forward.
     NonMonotonicRotation {
+        /// Start time of the current generation.
         current_from: LogicalTime,
+        /// Requested rotation time that was not strictly after `current_from`.
         at: LogicalTime,
     },
     /// No generation in the lineage holds this verifying key.
@@ -99,7 +106,9 @@ pub enum LifecycleError {
     /// The key exists but its generation window does not cover the
     /// signing time (not yet valid, or past its overlap window).
     KeyNotValidAtTime {
+        /// Generation number whose signing window did not cover `at`.
         generation: Generation,
+        /// Signing time that fell outside the generation's window.
         at: LogicalTime,
     },
     /// The window covers the time but the signature does not verify.
@@ -135,6 +144,8 @@ pub struct KeyLineage {
 }
 
 impl KeyLineage {
+    /// Create an empty, unenrolled key lineage.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -142,11 +153,13 @@ impl KeyLineage {
     /// The explicit lineage, oldest generation first. Every entry
     /// names its predecessor and successor, so the chain can be
     /// audited without trusting this type's internals.
+    #[must_use]
     pub fn generations(&self) -> &[KeyGeneration] {
         &self.generations
     }
 
     /// The current (newest) generation, if any.
+    #[must_use]
     pub fn current(&self) -> Option<&KeyGeneration> {
         self.generations.last()
     }
@@ -204,8 +217,8 @@ impl KeyLineage {
             .last_mut()
             .ok_or(LifecycleError::NotEnrolled)?;
         outgoing.valid_until = Some(at.saturating_add(overlap));
-        outgoing.superseded_by = Some(outgoing.generation + 1);
-        let generation = outgoing.generation + 1;
+        let generation = outgoing.generation.saturating_add(1);
+        outgoing.superseded_by = Some(generation);
         let supersedes = outgoing.generation;
         self.generations.push(KeyGeneration {
             generation,
