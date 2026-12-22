@@ -5,6 +5,49 @@ WeekWindow := {}.{
     Position := [Open(U64), Closed(U64), Always].{}
     Failure := [InvalidStart, InvalidLength, InvalidNow].{}
 
+    ## Civil-week domain constants shared across window queries and range conversions.
+    minutes_per_day : U64
+    minutes_per_day = 1440
+
+    minutes_per_week : U64
+    minutes_per_week = 10_080
+
+    max_windows : U64
+    max_windows = 64
+
+    ## Report whether a local civil time lies within Monday (0)..Sunday (6) and 0..1439.
+    is_valid_time : Time -> Bool
+    is_valid_time = |time| valid(time)
+
+    ## Convert a valid local civil time into its Monday-origin week minute (0..10_079).
+    to_week_minute : Time -> Try(U64, [InvalidTime])
+    to_week_minute = |time| {
+        if valid(time) { Ok(minute_in_week(time)) }
+        else { Err(InvalidTime) }
+    }
+
+    ## Convert a Monday-origin week minute (0..10_079) back into day (0..6) and minute (0..1439).
+    from_week_minute : U64 -> Try(Time, [OutOfWeek])
+    from_week_minute = |minute| {
+        if minute >= minutes_per_week { Err(OutOfWeek) }
+        else { Ok({ day: minute / minutes_per_day, minute: minute % minutes_per_day }) }
+    }
+
+    ## Report whether a resolved position is currently open (either finite Open or Always).
+    is_open : Position -> Bool
+    is_open = |pos| match pos {
+        Position.Open(_) => Bool.True
+        Position.Always => Bool.True
+        Position.Closed(_) => Bool.False
+    }
+
+    ## Report whether a resolved position covers the entire repeating week with no gaps.
+    is_always : Position -> Bool
+    is_always = |pos| match pos {
+        Position.Always => Bool.True
+        _ => Bool.False
+    }
+
     ## Monday is day zero; minutes are counted from local midnight.
     ## Countdown values are nominal civil minutes, not elapsed SI time.
     position : Window, Time -> Try(Position, Failure)
@@ -40,7 +83,14 @@ WeekWindow := {}.{
     covered_minutes : List(Window) -> Try(U64, ManyFailure)
     covered_minutes = |windows| match combined(windows, { day: 0, minute: 0 }) {
         Err(reason) => Err(reason)
-        Ok(_) => Ok(covered_between(windows, 0, 10_080))
+        Ok(_) => Ok(covered_between(windows, 0, minutes_per_week))
+    }
+
+    ## Sum uncovered (closed) civil minutes in one week as the complement of covered_minutes.
+    uncovered_minutes : List(Window) -> Try(U64, ManyFailure)
+    uncovered_minutes = |windows| match covered_minutes(windows) {
+        Err(reason) => Err(reason)
+        Ok(covered) => Ok(minutes_per_week - covered)
     }
 
     ## Covered civil minutes for each day, in Monday-through-Sunday order.
@@ -208,3 +258,30 @@ change_at = |windows, minute, edge, active, current_best| {
     if distance < current_best and any_open(windows, edge) != active { distance }
     else { current_best }
 }
+
+expect WeekWindow.minutes_per_day == 1440
+    and WeekWindow.minutes_per_week == 10_080
+    and WeekWindow.max_windows == 64
+
+expect WeekWindow.is_valid_time({ day: 0, minute: 0 })
+    and WeekWindow.is_valid_time({ day: 6, minute: 1439 })
+    and !WeekWindow.is_valid_time({ day: 7, minute: 0 })
+    and !WeekWindow.is_valid_time({ day: 0, minute: 1440 })
+
+expect WeekWindow.to_week_minute({ day: 0, minute: 0 }) == Ok(0)
+    and WeekWindow.to_week_minute({ day: 6, minute: 1439 }) == Ok(10_079)
+    and WeekWindow.to_week_minute({ day: 7, minute: 0 }) == Err(InvalidTime)
+
+expect WeekWindow.from_week_minute(0) == Ok({ day: 0, minute: 0 })
+    and WeekWindow.from_week_minute(10_079) == Ok({ day: 6, minute: 1439 })
+    and WeekWindow.from_week_minute(10_080) == Err(OutOfWeek)
+
+expect WeekWindow.is_open(WeekWindow.Position.Open(30))
+    and WeekWindow.is_open(WeekWindow.Position.Always)
+    and !WeekWindow.is_open(WeekWindow.Position.Closed(15))
+    and WeekWindow.is_always(WeekWindow.Position.Always)
+    and !WeekWindow.is_always(WeekWindow.Position.Open(30))
+
+expect WeekWindow.uncovered_minutes([{ starts: { day: 0, minute: 0 }, length: 600 }]) == Ok(9_480)
+    and WeekWindow.uncovered_minutes([{ starts: { day: 0, minute: 0 }, length: 10_080 }]) == Ok(0)
+    and WeekWindow.uncovered_minutes([]) == Err(WeekWindow.ManyFailure.InvalidCount)
