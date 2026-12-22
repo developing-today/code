@@ -104,51 +104,209 @@ pub async fn send_file(
     };
     meta_conn.close(0u32.into(), b"done");
 
-    let replaced = match existing {
-        Some(existing_hash) if existing_hash == hash => {
-            return Ok(TransferReceipt {
-                hash,
-                source_name: source_name.to_owned(),
-                dest_name: dest_name.to_owned(),
-                dest: dest_id,
-                already_present: true,
-                replaced: false,
-            });
+    let action = decide_conflict_action(existing, hash, dest_name, replace)?;
+    match action {
+        ConflictAction::AlreadyPresent => {
+            return Ok(receipt_for(action, hash, source_name, dest_name, dest_id));
         }
-        Some(_) if !replace => {
-            bail!(
-                "destination already has a different file named {dest_name:?}; \
-                 refusing to replace it (retry with replacement enabled to \
-                 archive the existing file and replace it)"
-            );
+        ConflictAction::Create => {
+            // Bytes before name, confirmed before success: push_and_name
+            // pushes the complete blob and returns only after the
+            // destination's Put response confirms registration, so a failure
+            // here leaves no visible name behind.
+            push_and_name(store, endpoint, dest, dest_name, hash)
+                .await
+                .context("pushing the blob to the destination and registering its name")?;
         }
-        Some(_) => true,
-        None => false,
-    };
-
-    if !replaced {
-        // Bytes before name, confirmed before success: push_and_name
-        // pushes the complete blob and returns only after the
-        // destination's Put response confirms registration, so a failure
-        // here leaves no visible name behind.
-        push_and_name(store, endpoint, dest, dest_name, hash)
-            .await
-            .context("pushing the blob to the destination and registering its name")?;
-    } else {
-        // Bytes are confirmed before the server archives and installs this
-        // exact hash. No ordinary filename is borrowed as staging, and there
-        // is no cleanup that can delete another transfer's or user's file.
-        push_and_replace(store, endpoint, dest, dest_name, hash)
-            .await
-            .context("pushing the blob and committing the hash-bound replacement")?;
+        ConflictAction::Replace => {
+            // Bytes are confirmed before the server archives and installs this
+            // exact hash. No ordinary filename is borrowed as staging, and there
+            // is no cleanup that can delete another transfer's or user's file.
+            push_and_replace(store, endpoint, dest, dest_name, hash)
+                .await
+                .context("pushing the blob and committing the hash-bound replacement")?;
+        }
     }
 
-    Ok(TransferReceipt {
+    Ok(receipt_for(action, hash, source_name, dest_name, dest_id))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConflictAction {
+    AlreadyPresent,
+    Create,
+    Replace,
+}
+
+fn decide_conflict_action(
+    existing: Option<Hash>,
+    hash: Hash,
+    dest_name: &str,
+    replace: bool,
+) -> Result<ConflictAction> {
+    match existing {
+        Some(existing_hash) if existing_hash == hash => Ok(ConflictAction::AlreadyPresent),
+        Some(_) if !replace => bail!(
+            "destination already has a different file named {dest_name:?}; \
+             refusing to replace it (retry with replacement enabled to \
+             archive the existing file and replace it)"
+        ),
+        Some(_) => Ok(ConflictAction::Replace),
+        None => Ok(ConflictAction::Create),
+    }
+}
+
+fn receipt_for(
+    action: ConflictAction,
+    hash: Hash,
+    source_name: &str,
+    dest_name: &str,
+    dest: EndpointId,
+) -> TransferReceipt {
+    TransferReceipt {
         hash,
         source_name: source_name.to_owned(),
         dest_name: dest_name.to_owned(),
-        dest: dest_id,
-        already_present: false,
-        replaced,
-    })
+        dest,
+        already_present: matches!(action, ConflictAction::AlreadyPresent),
+        replaced: matches!(action, ConflictAction::Replace),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use iroh_base::SecretKey;
+    use proptest::prelude::*;
+
+    fn hash_from(bytes: [u8; 32]) -> Hash {
+        Hash::from_bytes(bytes)
+    }
+
+    fn endpoint_from(bytes: [u8; 32]) -> EndpointId {
+        SecretKey::from_bytes(&bytes).public()
+    }
+
+    proptest! {
+        #[test]
+        fn same_hash_is_always_idempotent_regardless_of_replace(
+            hash_bytes in any::<[u8; 32]>(),
+            dest_bytes in any::<[u8; 32]>(),
+            source_name in ".*",
+            dest_name in ".*",
+            replace in any::<bool>(),
+        ) {
+            let hash = hash_from(hash_bytes);
+            let dest = endpoint_from(dest_bytes);
+            let action = decide_conflict_action(Some(hash), hash, &dest_name, replace)
+                .expect("matching destination hash must succeed idempotently");
+            prop_assert_eq!(action, ConflictAction::AlreadyPresent);
+
+            let receipt = receipt_for(action, hash, &source_name, &dest_name, dest);
+            prop_assert!(receipt.already_present);
+            prop_assert!(!receipt.replaced);
+            prop_assert_eq!(receipt.hash, hash);
+            prop_assert_eq!(receipt.source_name, source_name);
+            prop_assert_eq!(receipt.dest_name, dest_name);
+            prop_assert_eq!(receipt.dest, dest);
+        }
+
+        #[test]
+        fn different_hash_without_replace_always_refuses_naming_dest(
+            existing_bytes in any::<[u8; 32]>(),
+            target_bytes in any::<[u8; 32]>(),
+            dest_name in ".*",
+        ) {
+            prop_assume!(existing_bytes != target_bytes);
+            let existing = hash_from(existing_bytes);
+            let target = hash_from(target_bytes);
+            let err = decide_conflict_action(Some(existing), target, &dest_name, false)
+                .expect_err("conflicting hash without replace must be refused");
+            let msg = err.to_string();
+            prop_assert!(msg.contains(&format!("{dest_name:?}")));
+            prop_assert!(msg.contains("refusing to replace it"));
+        }
+
+        #[test]
+        fn different_hash_with_replace_selects_replacement(
+            existing_bytes in any::<[u8; 32]>(),
+            target_bytes in any::<[u8; 32]>(),
+            dest_bytes in any::<[u8; 32]>(),
+            source_name in ".*",
+            dest_name in ".*",
+        ) {
+            prop_assume!(existing_bytes != target_bytes);
+            let existing = hash_from(existing_bytes);
+            let target = hash_from(target_bytes);
+            let dest = endpoint_from(dest_bytes);
+            let action = decide_conflict_action(Some(existing), target, &dest_name, true)
+                .expect("conflicting hash with replace=true must select Replace");
+            prop_assert_eq!(action, ConflictAction::Replace);
+
+            let receipt = receipt_for(action, target, &source_name, &dest_name, dest);
+            prop_assert!(!receipt.already_present);
+            prop_assert!(receipt.replaced);
+            prop_assert_eq!(receipt.hash, target);
+            prop_assert_eq!(receipt.source_name, source_name);
+            prop_assert_eq!(receipt.dest_name, dest_name);
+            prop_assert_eq!(receipt.dest, dest);
+        }
+
+        #[test]
+        fn absent_destination_always_creates_never_marks_replaced(
+            target_bytes in any::<[u8; 32]>(),
+            dest_bytes in any::<[u8; 32]>(),
+            source_name in ".*",
+            dest_name in ".*",
+            replace in any::<bool>(),
+        ) {
+            let target = hash_from(target_bytes);
+            let dest = endpoint_from(dest_bytes);
+            let action = decide_conflict_action(None, target, &dest_name, replace)
+                .expect("absent destination name must create cleanly");
+            prop_assert_eq!(action, ConflictAction::Create);
+
+            let receipt = receipt_for(action, target, &source_name, &dest_name, dest);
+            prop_assert!(!receipt.already_present);
+            prop_assert!(!receipt.replaced);
+            prop_assert_eq!(receipt.hash, target);
+            prop_assert_eq!(receipt.source_name, source_name);
+            prop_assert_eq!(receipt.dest_name, dest_name);
+            prop_assert_eq!(receipt.dest, dest);
+        }
+
+        #[test]
+        fn receipt_flags_are_mutually_exclusive_across_all_inputs(
+            existing_opt in prop::option::of(any::<[u8; 32]>()),
+            target_bytes in any::<[u8; 32]>(),
+            dest_bytes in any::<[u8; 32]>(),
+            source_name in ".*",
+            dest_name in ".*",
+            replace in any::<bool>(),
+        ) {
+            let existing = existing_opt.map(hash_from);
+            let target = hash_from(target_bytes);
+            let dest = endpoint_from(dest_bytes);
+            if let Ok(action) = decide_conflict_action(existing, target, &dest_name, replace) {
+                let receipt = receipt_for(action, target, &source_name, &dest_name, dest);
+                prop_assert!(!(receipt.already_present && receipt.replaced));
+            }
+        }
+    }
+
+    #[test]
+    fn boundary_hashes_all_zero_and_all_ff_are_distinct() {
+        let zero = hash_from([0u8; 32]);
+        let ff = hash_from([0xFFu8; 32]);
+        assert!(decide_conflict_action(Some(zero), ff, "boundary.bin", false).is_err());
+        assert_eq!(
+            decide_conflict_action(Some(zero), ff, "boundary.bin", true).unwrap(),
+            ConflictAction::Replace
+        );
+        assert_eq!(
+            decide_conflict_action(Some(zero), zero, "boundary.bin", false).unwrap(),
+            ConflictAction::AlreadyPresent
+        );
+    }
 }
