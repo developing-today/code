@@ -32,15 +32,35 @@ Panel := {}.{
     with_actions : Data, Str, List(Action) -> Str
     with_actions = |data, example_label, extra| render(data, List.concat(standard_actions(example_label), extra))
 
+    ## Construct a successful panel payload with result lines and a status message.
+    ok_panel : Str, Str, List(Str), Str -> Data
+    ok_panel = |app_id, title, lines, message| { app_id, title, lines, message, ok: Bool.True }
+
+    ## Construct an error panel payload while optionally retaining previous result lines.
+    error_panel : Str, Str, List(Str), Str -> Data
+    error_panel = |app_id, title, lines, message| { app_id, title, lines, message, ok: Bool.False }
+
     ## Report whether the panel carries any result lines.
     has_results : Data -> Bool
     has_results = |data| !List.is_empty(data.lines)
+
+    ## Number of result lines currently carried by the panel.
+    line_count : Data -> U64
+    line_count = |data| List.len(data.lines)
+
+    ## Report whether the panel represents an error state.
+    is_error : Data -> Bool
+    is_error = |data| !data.ok
+
+    ## Report whether with_help will append the "How to use" action.
+    needs_help : Data -> Bool
+    needs_help = |data| !(data.ok and List.is_empty(data.lines))
 
     ## Initial panels already explain usage. Offer help again after an
     ## attempt, when results or an error have replaced the instructions.
     with_help : Data, Str -> Str
     with_help = |data, example_label| {
-        if data.ok and List.is_empty(data.lines) {
+        if !needs_help(data) {
             standard(data, example_label)
         } else {
             render(data, List.append(standard_actions(example_label), Ui.action("help", "help", "How to use")))
@@ -103,3 +123,23 @@ standard_actions = |label| [
     Ui.action("example", "example", label),
     Ui.action("reset", "reset", "Start over"),
 ]
+
+# Unit expectations for Panel constructors, queries, and text/record projections.
+expect {
+    initial = Panel.ok_panel("demo", "Demo", [], "Enter a value.")
+    solved = Panel.ok_panel("demo", "Demo", ["Row 1", "Row 2"], "Done")
+    failed = Panel.error_panel("demo", "Demo", ["Row 1"], "Bad input")
+    !Panel.has_results(initial)
+        and Panel.line_count(initial) == 0
+        and !Panel.is_error(initial)
+        and !Panel.needs_help(initial)
+        and Panel.has_results(solved)
+        and Panel.line_count(solved) == 2
+        and !Panel.is_error(solved)
+        and Panel.needs_help(solved)
+        and Panel.is_error(failed)
+        and Panel.needs_help(failed)
+        and Str.contains(Panel.text(failed), "Error: Bad input")
+        and Str.contains(Panel.text(failed), "Previous result")
+        and Str.contains(Panel.records(solved), "\"app_id\":\"demo\"")
+}
