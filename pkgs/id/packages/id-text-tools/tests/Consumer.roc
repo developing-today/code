@@ -260,3 +260,25 @@ expect match (
         and uncapped.slug == "a-b" and uncapped.omitted_words == 0
     _ => Bool.False
 }
+
+expect {
+    fixture_texts = ["", "---", "blue", "short verylong x", "HTTPServer2Mode", "a—b_2", "A_B-C.D", "room42Next"]
+    budgets = List.map_with_index(List.repeat(Bool.True, 31), |_, i| i)
+    List.all(fixture_texts, |source_text| match AsciiWords.split(source_text, 64) {
+        Ok(words) => {
+            lengths = List.map_with_index(List.repeat(Bool.True, List.len(words) + 1), |_, i| i)
+            List.all(budgets, |byte_cap| {
+                whole_prefix = List.fold(lengths, 0.U64, |best_count, candidate_count| {
+                    candidate_slug = Str.join_with(List.take_first(words, candidate_count), "-")
+                    if Str.count_utf8_bytes(candidate_slug) <= byte_cap { candidate_count } else { best_count }
+                })
+                match AsciiWords.slug_preview(source_text, 64, byte_cap) {
+                    Ok(preview) => preview.slug == Str.join_with(List.take_first(words, whole_prefix), "-")
+                        and preview.omitted_words == List.len(words) - whole_prefix
+                    _ => Bool.False
+                }
+            })
+        }
+        _ => Bool.False
+    })
+}
