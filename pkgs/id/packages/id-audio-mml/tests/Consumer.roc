@@ -396,3 +396,24 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+expect {
+    bpm_fixture = [change(0, 120), change(4, 90), change(12, 200)]
+    match (
+        TempoMap.bpm_at(bpm_fixture, 0), TempoMap.bpm_at(bpm_fixture, 3),
+        TempoMap.bpm_at(bpm_fixture, 4), TempoMap.bpm_at(bpm_fixture, 11),
+        TempoMap.bpm_at(bpm_fixture, 12), TempoMap.bpm_at(bpm_fixture, 12288),
+    ) {
+        (Ok(120), Ok(120), Ok(90), Ok(90), Ok(200), Ok(200)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (
+    TempoMap.bpm_at([change(0, 120), change(4, 120), change(4, 90)], 0),
+    TempoMap.bpm_at([change(0, 120), change(10, 401)], 0),
+    TempoMap.bpm_at([change(0, 120)], 12289),
+) {
+    (Err(TempoMap.Failure.InvalidMap), Err(TempoMap.Failure.InvalidMap), Err(TempoMap.Failure.Outside)) => Bool.True
+    _ => Bool.False
+}

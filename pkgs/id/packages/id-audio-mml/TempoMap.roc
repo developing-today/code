@@ -38,6 +38,19 @@ TempoMap := {}.{
             (_, Err(reason)) => Err(reason)
         } }
     }
+    ## Return the BPM in effect at the requested tick, including an
+    ## exact change boundary. Validate the entire map first.
+    bpm_at : List(Change), U64 -> Try(U64, Failure)
+    bpm_at = |changes, tick| {
+        if tick > 12288 { Err(Failure.Outside) }
+        else if !valid(changes) { Err(Failure.InvalidMap) }
+        else {
+            # A valid map starts at zero, so the fold always sees a tempo.
+            active = List.fold_until(changes, 0.U64, |current, entry|
+                if entry.tick > tick { Break(current) } else { Continue(entry.bpm) })
+            Ok(active)
+        }
+    }
 }
 
 valid : List(TempoMap.Change) -> Bool

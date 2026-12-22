@@ -115,3 +115,8 @@ validated timeline. This does not transform a separate tempo map.
 which each BPM is active as well as the notes. Elapsed time for the whole
 score is preserved. A terminal marker has no interval and is dropped on
 nonempty scores; a zero-length score retains its opening tempo.
+
+`TempoMap.bpm_at(changes, tick)` returns the BPM in effect at the tick.
+A tempo change is active at its exact tick and stays active until the next
+change. The independent `TempoMap.at` API returns elapsed microseconds,
+not BPM; both validate the full map.
