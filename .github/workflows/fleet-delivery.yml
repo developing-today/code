@@ -537,10 +537,20 @@ jobs:
                 go)
                   if command -v go >/dev/null 2>&1; then
                     build_mode="go-build"
-                    if go build -o "out/${UNIT}/${artifact_name}" "$build_target" >"out/${UNIT}/build.log" 2>&1; then
+                    out_bin="${PWD}/out/${UNIT}/${artifact_name}"
+                    if [[ -f "${build_target}/go.mod" && -d "${build_target}/cmd/${artifact_name}" ]]; then
+                      if GOTOOLCHAIN=auto go -C "$build_target" build -o "$out_bin" "./cmd/${artifact_name}" >"out/${UNIT}/build.log" 2>&1; then
+                        build_conclusion="success"
+                        built_file="out/${UNIT}/${artifact_name}"
+                      else
+                        cat "out/${UNIT}/build.log" >&2 || true
+                        build_conclusion="failure"
+                      fi
+                    elif GOTOOLCHAIN=auto go build -o "$out_bin" "$build_target" >"out/${UNIT}/build.log" 2>&1; then
                       build_conclusion="success"
                       built_file="out/${UNIT}/${artifact_name}"
                     else
+                      cat "out/${UNIT}/build.log" >&2 || true
                       build_conclusion="failure"
                     fi
                   else
