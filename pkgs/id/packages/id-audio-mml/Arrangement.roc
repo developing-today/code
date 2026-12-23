@@ -480,9 +480,9 @@ expect {
     !Arrangement.is_silent(phrase)
         and Arrangement.is_silent(silent)
         and Arrangement.note_count(phrase) == 2
-        and Arrangement.sounding_ticks(phrase) == Ok(10)
-        and Arrangement.sounding_ticks(silent) == Ok(0)
-        and Arrangement.sounding_ticks(bad) == Err(Arrangement.Failure.BadEvent(0))
+        and (match Arrangement.sounding_ticks(phrase) { Ok(got__) => got__ == 10, _ => Bool.False })
+        and (match Arrangement.sounding_ticks(silent) { Ok(got__) => got__ == 0, _ => Bool.False })
+        and (match Arrangement.sounding_ticks(bad) { Err(Arrangement.Failure.BadEvent(0)) => Bool.True, _ => Bool.False })
 }
 
 expect {

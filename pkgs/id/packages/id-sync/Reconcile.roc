@@ -50,10 +50,9 @@ expect Reconcile.has_conflict("v1", "local", "remote")
 expect match Reconcile.field("v1", "mine", "theirs") {
     Ok(_) => Bool.False
     Err(conflict) =>
-        Reconcile.resolve_local(conflict, "theirs") == Ok("mine")
-            and Reconcile.resolve_remote(conflict, "theirs") == Ok("theirs")
-            and Reconcile.resolve_local(conflict, "newer")
-                == Err({ base: "theirs", local: "mine", remote: "newer" })
+        (match Reconcile.resolve_local(conflict, "theirs") { Ok(got__) => got__ == "mine", _ => Bool.False })
+            and (match Reconcile.resolve_remote(conflict, "theirs") { Ok(got__) => got__ == "theirs", _ => Bool.False })
+            and (match Reconcile.resolve_local(conflict, "newer") { Err(got__) => got__ == { base: "theirs", local: "mine", remote: "newer" }, _ => Bool.False })
 }
 
 expect {
