@@ -228,6 +228,33 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
      UNIQUE (author, seq, kind))`,
   // #22870 slice 2: consumer-group cursors live beside the log.
   ...CONSUMER_SCHEMA,
+  // The stored-bytes meter, kept by triggers so the storage ladder
+  // reads one row instead of summing every event on every write. The
+  // triggers live in the database, so every writer keeps it, whatever
+  // code it runs. A waiting row replaced in place (INSERT OR REPLACE)
+  // subtracts the old bytes first: REPLACE fires no delete trigger.
+  `CREATE TRIGGER IF NOT EXISTS bridge_bytes_events_ins AFTER INSERT ON bridge_events BEGIN
+     UPDATE bridge_meta SET value = value + LENGTH(NEW.bytes) WHERE key = 'stored_bytes'; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_bytes_events_del AFTER DELETE ON bridge_events BEGIN
+     UPDATE bridge_meta SET value = value - LENGTH(OLD.bytes) WHERE key = 'stored_bytes'; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_bytes_proofs_ins AFTER INSERT ON bridge_proof_headers BEGIN
+     UPDATE bridge_meta SET value = value + LENGTH(NEW.bytes) WHERE key = 'stored_bytes'; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_bytes_proofs_del AFTER DELETE ON bridge_proof_headers BEGIN
+     UPDATE bridge_meta SET value = value - LENGTH(OLD.bytes) WHERE key = 'stored_bytes'; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_bytes_waiting_pre BEFORE INSERT ON bridge_waiting BEGIN
+     UPDATE bridge_meta SET value = value - COALESCE((SELECT LENGTH(bytes) FROM bridge_waiting WHERE id = NEW.id), 0)
+      WHERE key = 'stored_bytes'; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_bytes_waiting_ins AFTER INSERT ON bridge_waiting BEGIN
+     UPDATE bridge_meta SET value = value + LENGTH(NEW.bytes) WHERE key = 'stored_bytes'; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_bytes_waiting_del AFTER DELETE ON bridge_waiting BEGIN
+     UPDATE bridge_meta SET value = value - LENGTH(OLD.bytes) WHERE key = 'stored_bytes'; END`,
+  // Seeded once, from the rows already present, after the triggers exist.
+  `INSERT INTO bridge_meta (key, value)
+     SELECT 'stored_bytes',
+            (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_events)
+          + (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_waiting)
+          + (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_proof_headers)
+      WHERE NOT EXISTS (SELECT 1 FROM bridge_meta WHERE key = 'stored_bytes')`,
 ];
 
 /** One entry of the log's commit order (#22870). */
@@ -607,6 +634,18 @@ export class D1BridgeStore {
    * ladder (#15538) — `BridgeStore.storedBytes`, measured the same
    * way: the signed bytes of stored, waiting and proof-header events. */
   async storedBytes(): Promise<number> {
+    await this.ensureSchemaOnce();
+    const meter = await this.db
+      .prepare("SELECT value FROM bridge_meta WHERE key = 'stored_bytes'")
+      .bind()
+      .first<{ value: unknown }>();
+    if (meter !== null) return Number(meter.value);
+    return this.sumStoredBytes();
+  }
+
+  /** The stored-bytes meter recomputed from every row: the check the
+   * trigger-kept meter must always agree with. */
+  async sumStoredBytes(): Promise<number> {
     const row = await this.db
       .prepare(
         `SELECT
