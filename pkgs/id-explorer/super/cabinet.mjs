@@ -1,3 +1,5 @@
+import {hasArcadeControls} from './arcade-games.mjs'
+
 // A game URL stays on the current Launchpad origin. Keep app, room and variant
 // routing intact. Feedback retains the ordinary discussion UI.
 export function cabinetURL(game,origin){
@@ -236,7 +238,7 @@ export function cabinetPreviewMeta(game={}){
   let kind='cli'
   if(explicit==='gui'||explicit==='form'||explicit==='cli'){
     kind=explicit
-  }else if(surface==='screen'||surface==='html'||GUI_IDS.has(id)||GUI_LAUNCH.test(launch)){
+  }else if(GUI_IDS.has(id)||GUI_LAUNCH.test(launch)||(surface!=='semantic'&&hasArcadeControls(game))){
     kind='gui'
   }else if(surface==='semantic'||game?.service===true||FORM_HINTS.test(id)||FORM_HINTS.test(String(game?.title||''))){
     kind='form'
