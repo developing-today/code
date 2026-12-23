@@ -317,3 +317,36 @@ test('Shared trace oracle • height clears a low tabletop only, never the hotel
   assert.ok(validateTrace(start,[{...end,jump:25}],150,blocked))
   assert.equal(validateTrace({x:-250,y:2670,n:0},[{...end,y:2620,jump:58}],150,blocked),null)
 })
+
+import {atmosphere} from './atmosphere.mjs'
+test('Door oracle • continuous gamepad movement enters and exits via the ordinary server-approved door edit',()=>{
+  for(const side of [-1,1])for(const scaleClass of ['small','medium','large']){
+    const {p,api,states,feet,blocked}=hotel({x:-72+side*80,y:1310,scaleClass})
+    states.breakroom=true
+    let edits=0
+    const authority=controls(api.read)
+    api.online=()=>true
+    api.people=()=>[]
+    api.write=(key,value)=>{
+      if(key!=='breakroom')return false
+      assert.equal(authority.check(key,value,p,[p]),'')
+      assert.equal(value,false)
+      states[key]=value
+      edits++
+      return true
+    }
+    const env=atmosphere(api)
+    const input={x:-side,y:0}
+    env.step(1/60)
+    env.approachDoor(input)
+    assert.ok(states.breakroom)
+    for(let i=0;i<66;i++){
+      env.step(1/60)
+      env.approachDoor(input)
+      feet.step(1/60,input,api.objects)
+      assert.equal(Boolean(blocked(p)),false)
+    }
+    assert.equal(edits,1)
+    assert.ok((p.x+72)*side<0)
+  }
+})

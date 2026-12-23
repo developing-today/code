@@ -13,7 +13,7 @@ This supplement synthesizes the OpenTelemetry Collector Contrib [`tailsamplingpr
 
 - **Trace-ID affinity**: All spans belonging to a given trace **must** arrive at the same collector instance for tail-based sampling decisions to be accurate. Multi-replica deployments require a trace-ID-routing tier (such as `loadbalancingexporter`) upstream of the tail-sampling collectors.
 - **No `groupbytraceprocessor` needed**: `tailsamplingprocessor` aggregates spans by trace ID internally and does not require `groupbytraceprocessor` ahead of it.
-- **Context-loss ordering**: Because `tailsamplingprocessor` buffers and reassembles spans into new batches, original incoming request/client context is lost. It **must** be placed *after* any processor that relies on incoming connection context (such as `k8sattributesprocessor`).
+- **Context-loss ordering**: Because `tailsamplingprocessor` buffers and reassembles spans into new batches, original incoming request/client context is lost. It **must** be placed _after_ any processor that relies on incoming connection context (such as `k8sattributesprocessor`).
 
 ## 3. Buffering Parameters and Policy Evaluators (`G200`)
 

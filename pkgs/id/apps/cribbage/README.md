@@ -1,6 +1,6 @@
 # Cribbage (cribbage)
 
-Two-seat Cribbage on `roc-world`, `roc-web-wasm` and `roc-stdio`, played to 121 with a hidden crib, pegging and the show. Part of the card games in the hidden-information game suite (#21455).
+Two-seat Cribbage on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, played to 121 with a hidden crib, pegging and the show. Part of the card games in the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
 

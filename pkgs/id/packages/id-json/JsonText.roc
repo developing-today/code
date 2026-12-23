@@ -34,6 +34,40 @@ JsonText := {}.{
     ## JSON object, returning its exact JSON value text.
     member : Str, Str -> Try(Str, [NotFound])
     member = |text, name| member_of(text, name)
+
+    ## True when `text` is a valid JSON object containing top-level key `name`.
+    has_member : Str, Str -> Bool
+    has_member = |text, name| match member_of(text, name) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Look up the first top-level member with decoded key `name` and decode
+    ## JSON string escapes via `plain`; non-string values are returned verbatim.
+    member_plain : Str, Str -> Try(Str, [NotFound])
+    member_plain = |text, name| match member_of(text, name) {
+        Ok(raw) => Ok(plain_text(raw))
+        Err(NotFound) => Err(NotFound)
+    }
+
+    ## Top-level decoded keys of a valid JSON object in source order, or `[]`
+    ## when `text` is not a valid object.
+    keys : Str -> List(Str)
+    keys = |text| List.map(members_of(text), |entry| entry.key)
+
+    ## True when `text` is a valid JSON document whose root value is an object.
+    is_object : Str -> Bool
+    is_object = |text| match compact_text(text) {
+        Ok(compacted) => Str.starts_with(compacted, "{")
+        Err(_) => Bool.False
+    }
+
+    ## True when `text` is a valid JSON document whose root value is an array.
+    is_array : Str -> Bool
+    is_array = |text| match compact_text(text) {
+        Ok(compacted) => Str.starts_with(compacted, "[")
+        Err(_) => Bool.False
+    }
 }
 
 format_lines : Str -> Try(List(Str), { at : U64, why : Str })
@@ -397,3 +431,17 @@ expect JsonText.is_valid("[1,]") == Bool.False
 expect JsonText.member("{\"alg\":\"HS256\",\"exp\":1893456000}", "alg") == Ok("\"HS256\"")
 expect JsonText.member("{\"alg\":\"HS256\"}", "missing") == Err(NotFound)
 expect JsonText.member("[1,2]", "alg") == Err(NotFound)
+
+expect JsonText.has_member("{\"alg\":\"HS256\",\"exp\":1893456000}", "alg") == Bool.True
+expect JsonText.has_member("{\"alg\":\"HS256\"}", "missing") == Bool.False
+expect JsonText.member_plain("{\"name\":\"caf\\u00e9\",\"n\":42}", "name") == Ok("café")
+expect JsonText.member_plain("{\"name\":\"caf\\u00e9\",\"n\":42}", "n") == Ok("42")
+expect JsonText.member_plain("{\"name\":\"caf\\u00e9\"}", "missing") == Err(NotFound)
+expect JsonText.keys("{\"b\":1,\"a\":2}") == ["b", "a"]
+expect JsonText.keys("[1,2]") == []
+expect JsonText.is_object(" { \"a\" : 1 } ") == Bool.True
+expect JsonText.is_object("[1, 2]") == Bool.False
+expect JsonText.is_object("{\"a\":}") == Bool.False
+expect JsonText.is_array(" [ 1 , 2 ] ") == Bool.True
+expect JsonText.is_array("{\"a\":1}") == Bool.False
+expect JsonText.is_array("[1,]") == Bool.False

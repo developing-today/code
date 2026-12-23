@@ -53,6 +53,39 @@ Entities := {}.{
         _ => Err(NotLive)
     }
 
+    ## Hard upper bound on registry capacity supported by empty.
+    max_limit : U64
+    max_limit = 65536
+
+    ## Total number of slot records allocated so far (live, recycled, and exhausted).
+    allocated_slots : Registry -> U64
+    allocated_slots = |registry| List.len(registry.slots)
+
+    ## Resolve a raw slot ID to its current live Handle, or NotLive if absent/retired/exhausted.
+    handle_of : Registry, U64 -> Try(Handle, [NotLive])
+    handle_of = |registry, id| match List.get(registry.slots, id) {
+        Ok(Slot.Alive(generation)) => Ok({ id, generation })
+        _ => Err(NotLive)
+    }
+
+    ## Structural equality check for two generational handles.
+    same_handle : Handle, Handle -> Bool
+    same_handle = |left, right| left.id == right.id and left.generation == right.generation
+
+    ## Inspect the full lifecycle status of a raw slot ID within the registry bounds.
+    slot_status : Registry, U64 -> [Alive(U64), Available(U64), Exhausted, Unallocated, OutOfBounds]
+    slot_status = |registry, id|
+        if id >= registry.limit {
+            OutOfBounds
+        } else {
+            match List.get(registry.slots, id) {
+                Ok(Slot.Alive(generation)) => Alive(generation)
+                Ok(Slot.Available(generation)) => Available(generation)
+                Ok(Slot.Exhausted) => Exhausted
+                Err(_) => Unallocated
+            }
+        }
+
     is_live : Registry, Handle -> Bool
     is_live = |registry, handle| match List.get(registry.slots, handle.id) {
         Ok(Slot.Alive(current)) => current == handle.generation
@@ -188,4 +221,36 @@ expect match Entities.retire(exhaustion_fixture, { id: 0, generation: 1844674407
             and Entities.recycled_count(released) == 0
             and Entities.remaining_capacity(released) == 0
             and Entities.is_full(released)
+}
+
+expect {
+    reg0 = Entities.empty(3) ?? crash "valid limit"
+    s1 = Entities.spawn(reg0) ?? crash "first spawn"
+    s2 = Entities.spawn(s1.registry) ?? crash "second spawn"
+    after_retire = Entities.retire(s2.registry, s1.handle) ?? crash "retire first"
+    resolved_ok = match Entities.handle_of(after_retire, s2.handle.id) {
+        Ok(h) => Entities.same_handle(h, s2.handle)
+        Err(_) => Bool.False
+    }
+    resolved_retired = match Entities.handle_of(after_retire, s1.handle.id) {
+        Err(NotLive) => Bool.True
+        Ok(_) => Bool.False
+    }
+    statuses_ok = match (
+        Entities.slot_status(after_retire, 0),
+        Entities.slot_status(after_retire, 1),
+        Entities.slot_status(after_retire, 2),
+        Entities.slot_status(after_retire, 3),
+    ) {
+        (Available(2), Alive(1), Unallocated, OutOfBounds) => Bool.True
+        _ => Bool.False
+    }
+    Entities.max_limit == 65536
+        and Entities.allocated_slots(reg0) == 0
+        and Entities.allocated_slots(after_retire) == 2
+        and resolved_ok
+        and resolved_retired
+        and Entities.same_handle(s1.handle, { id: 0, generation: 1 })
+        and !Entities.same_handle(s1.handle, s2.handle)
+        and statuses_ok
 }

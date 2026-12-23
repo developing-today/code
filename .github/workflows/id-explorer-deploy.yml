@@ -61,6 +61,13 @@ on:
       - "pkgs/id/scripts/graph/**"
       - ".github/workflows/id-explorer-deploy.yml"
 
+# Keep the active build and only the latest pending main push. Each build
+# compiles the full catalog, so a newer main already includes earlier fixes.
+# Tagged releases and explicit dispatches must each keep their own place.
+concurrency:
+  group: id-launchpad-build-${{ github.event_name == 'push' && 'main' || github.run_id }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -270,7 +277,7 @@ jobs:
   publish:
     name: "publish: release and verify the public Launchpad"
     needs: apps
-    # Builds can finish in either order. Protect only the public write and
+    # Push, tag and manual builds can finish in either order. Protect only the public write and
     # its census, retaining queued candidates for the ancestry check below.
     concurrency:
       group: id-launchpad-public-publisher

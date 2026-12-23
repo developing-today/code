@@ -1,3 +1,4 @@
+import { readRunKeys } from "../club/score-proof.mjs";
 import { mountReplayLibrary } from "../replay-library.mjs";
 import { inspect } from "../replay-inspect.mjs";
 import { createLocalRunStore, mountReplayPanel } from "../replay-viewer.mjs";
@@ -72,7 +73,7 @@ function showRoutes(pin) {
 
 async function start() {
   const [registry, profile] = await Promise.all([
-    get("/.well-known/id-run-keys.json").then(r => r.json()),
+    readRunKeys(path => get(path).then(r => r.json())),
     get("/try/player/profile").then(r => r.json()).catch(() => null),
   ]);
   const key = registry.keys?.[0];

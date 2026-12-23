@@ -13,3 +13,22 @@ WASD moves the cursor (`+`). X builds a tower for 10 gold on open ground, or rai
 Each tower aims at the walker in reach that is closest to the exit. Wave N has 3 + N walkers, one every two beats, and walkers step every two beats. A kill pays 3 gold and clearing a wave pays 5 + N. You start with 30 gold and 10 lives. V before play picks Easy (walkers have fewer hit points and step every three beats), Normal or Hard (5 lives).
 
 The score is 10 per kill, plus 20 per life left and the gold left over on a win. The rocks come from the seed and every rule is deterministic, so the same inputs always replay the same way. Saves replay at most 900 inputs, beats included. In the terminal, enter `tick` for one beat while a wave is running.
+
+## Manifest, capabilities, and protocol
+
+Declared in `app.toml` and implemented in `game/Game.roc`:
+
+- **Web route:** `/tower-defense-grid` (`mode = "adapter"`, `wasm_bundle = "web/tower-defense-grid-web.wasm"`).
+- **Platforms:** `roc-world`, `roc-web-wasm`, and `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
+- **Purity & capabilities:** `purity = "impure"`, `permissions = ["time.tick"]`. `wants` subscribes to `time.tick:500` via `RocCap.beat_subscription` only while a wave is running and `phase == "in_progress"`, clearing between waves and once the run ends.
+- **Additional commands:** `reset` restarts the current seed on Normal difficulty; in `stdio` mode (`stdio/main.roc`), entering `records` switches the view to the JSON records snapshot until the next input.
+- **Records & snapshots:** `records` emits `seat`, `humans`, `difficulty`, `cpu`, `score`, `p1`, `wave`, `lives`, `kills`, `gold`, `towers`, `beats`, and `app_result` (`app_id: "tower-defense-grid"`, `result_kind: "completion"`). Snapshots use the `TD1<seed+10><difficulty><path>` replay format (up to 900 inputs, `.` per beat) and fall back to `init(0)` if tampered.
+
+## Build and test
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

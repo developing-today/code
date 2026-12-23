@@ -1135,6 +1135,18 @@ export function atmosphere(api) {
       }
     }
   }
+  // A joystick push into the opening is as deliberate as the action key.
+  // Keep the regular fixture edit path (including alarm and server checks).
+  const serviceDoor=autoCloseObjects.find(o=>o.key==='breakroom')
+  let retryDoorAt=0
+  function approachDoor(input){
+    const o=serviceDoor,p=api.player
+    if(!o?.solid||!p||ms<retryDoorAt||Math.abs(p.y-o.y)>o.h/2-14)return
+    const dx=o.x-p.x
+    if(Math.abs(dx)>62||!(Math.sign(dx)*input?.x>=.2))return
+    retryDoorAt=ms+800
+    act(o)
+  }
   function stepAutoClose(){
     if(!autoCloseObjects.length)return
     const people=actorList()
@@ -1152,7 +1164,8 @@ export function atmosphere(api) {
         continue
       }
       if(isClosed)continue
-      const someoneInThreshold=people.some(p=>inside(p,o,12))
+      const someoneInThreshold=people.some(p=>inside(p,o,12)||
+        (key==='breakroom'&&Math.abs(p.y-o.y)<o.h/2&&Math.abs(p.x-o.x)<62))
       if(someoneInThreshold){
         openSince.delete(key)
         nextCloseAttemptAt.delete(key)
@@ -1546,7 +1559,7 @@ export function atmosphere(api) {
     }
   }
   return {
-    settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,setSkin:a.setSkin,step,draw,effects,act,kick,canKick,drunk,
+    settings,stage:()=>stage,night:()=>weather.night,weather:skySummary,ballSignature,sound:a.sound,setSkin:a.setSkin,step,draw,effects,act,approachDoor,kick,canKick,drunk,
     mute:a.mute,muted:a.muted,
     reducedMotionIndicator:()=>reducedMotionIndicator(drunk(),a.gentle()),
     roomLightLevel,alarmState,triggerAlarm,

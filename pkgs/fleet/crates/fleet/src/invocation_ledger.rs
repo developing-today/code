@@ -72,7 +72,10 @@ fn ensure_regular_or_absent(path: &Path) -> std::io::Result<Option<std::fs::Meta
             if meta.file_type().is_symlink() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    format!("refusing to follow symlinked ledger path: {}", path.display()),
+                    format!(
+                        "refusing to follow symlinked ledger path: {}",
+                        path.display()
+                    ),
                 ));
             }
             if !meta.file_type().is_file() {
@@ -129,7 +132,10 @@ pub fn append(path: &Path, value: &serde_json::Value) -> std::io::Result<()> {
     if !file.metadata()?.file_type().is_file() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            format!("opened ledger path is not a regular file: {}", path.display()),
+            format!(
+                "opened ledger path is not a regular file: {}",
+                path.display()
+            ),
         ));
     }
     writeln!(file, "{value}")

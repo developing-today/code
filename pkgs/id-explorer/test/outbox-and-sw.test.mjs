@@ -96,7 +96,24 @@ test("store/sw.js bypasses APIs, player, downloads, upgrades, non-GET, and overr
   }
 });
 
-test("store/sw.js uses offline fallback for navigations and stale-while-revalidate for static assets", async () => {
+test("store/sw.js refreshes code even on a cache hit and retains offline UI", async () => {
+  for (const online of [true, false]) {
+    const { listeners, stores } = loadServiceWorker({ online });
+    for (const path of ["store/account.mjs", "store/store.mjs", "community/panel.css", "community/panel.mjs", "store/icon.svg"]) {
+      const url = "https://launchpad.test/try/" + path;
+      stores.set("id-launchpad-assets-v3", new Map([[url, new Response("old")]]));
+      let response;
+      listeners.get("fetch")({
+        request: { method: "GET", url, mode: "cors", headers: new Headers() },
+        respondWith: (p) => { response = p; },
+        waitUntil: () => {},
+      });
+      assert.equal(await (await response).text(), online && !path.endsWith(".svg") ? "live:" + url : "old");
+    }
+  }
+});
+
+test("store/sw.js uses offline fallback for navigations and revalidates UI assets", async () => {
   const offlineMap = new Map([
     ["https://launchpad.test/try/store/", new Response("cached-store", { status: 200 })],
     ["https://launchpad.test/try/graph/", new Response("cached-graph", { status: 200 })],
@@ -119,7 +136,7 @@ test("store/sw.js uses offline fallback for navigations and stale-while-revalida
   });
   assert.equal(await (await graphResp).text(), "cached-graph");
 
-  // Online static asset caches and serves fresh response, then serves cached response on second call.
+  // Online code requests revalidate on each visit.
   const onlineSw = loadServiceWorker({ online: true });
   const bgTasks = [];
   let firstAsset, secondAsset;

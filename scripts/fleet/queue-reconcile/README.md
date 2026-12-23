@@ -107,8 +107,10 @@ report names the failed repo in an ERRORS section.
 
 ## Schedule
 
-`systemd/queue-coverage-reconcile.{service,timer}`: hourly at :41,
-persistent. The service runs **observe-only** until `import` is written
+`systemd/queue-coverage-reconcile.{service,timer}`: hourly at `:41`
+(`OnCalendar=*-*-* *:41:00`, `Persistent=true`, `RandomizedDelaySec=5m`;
+tracked in `../../../doc/fleet-schedule-registry.md`). The service runs
+**observe-only** until `import` is written
 to `~/.config/queue-reconcile/mode` — the same two-step rollout the
 sweeper's revalidator uses, so the first cycles can be reviewed before
 anything is enqueued automatically.
@@ -140,6 +142,9 @@ systemctl --user enable --now queue-coverage-reconcile.timer
 ```bash
 python3 -I scripts/fleet/queue-reconcile/test_check_coverage.py
 ```
+
+Also run daily in CI inside `.github/workflows/scripts-test.yml`
+(`17 7 * * *` UTC + `workflow_dispatch`, #8028).
 
 Offline: `--fixture` replaces both the GitHub enumeration and the broker
 call, and a stub `fleet` binary records enqueues, so no live access and

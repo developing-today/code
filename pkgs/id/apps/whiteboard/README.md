@@ -1,6 +1,6 @@
 # Whiteboard (whiteboard)
 
-A shared board of sticky notes, frames and labelled links for `roc-world`, `roc-web-wasm` and `roc-stdio`, part of the everyday utility suite (#23164).
+A shared board of sticky notes, frames and labelled links for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, part of the everyday utility suite (#23164).
 
 The app is pure: it reads no clock and no random source.
 

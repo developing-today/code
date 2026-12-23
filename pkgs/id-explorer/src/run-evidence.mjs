@@ -13,6 +13,9 @@ const prefix = "replay-objects/v1/";
 const quarantinePrefix = "replay-objects/v1/quarantine/";
 export const evidencePath = "/try/" + prefix;
 export const keysPath = "/.well-known/id-run-keys.json";
+// The Android WebView permits same-origin /try/ resources. Both key URLs
+// use exactly the same issuer check, read-only handler and no-store policy.
+export const playerKeysPath = "/try/player/run-keys.json";
 const algorithm = "Ed25519";
 // Preserve the original deployment's durable key. An origin change must
 // never carry the previous issuer's authority over signed replay objects.
@@ -172,7 +175,7 @@ export async function evidenceResponse(request, env, actor, admit) {
   if (!env.runKey || !env.PACKAGES) return fail(503);
   const url = new URL(request.url);
   const read = request.method === "GET";
-  if (url.pathname === keysPath) return read
+  if (url.pathname === keysPath || url.pathname === playerKeysPath) return read
     ? Response.json({ issuer: env.RUN_ISSUER, keys: [await env.runKey()] }, { headers: noStore })
     : fail(405);
   const id = url.pathname.slice(evidencePath.length);

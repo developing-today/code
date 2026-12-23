@@ -556,7 +556,10 @@ mod tests {
         assert!(read_artifact(&bundle, "../outside.pem").is_err());
         assert!(read_artifact(&bundle, outside.to_str().unwrap()).is_err());
         assert!(read_artifact(&bundle, "public/unindexed.pem").is_err());
-        assert_eq!(read_artifact(&bundle, "public/cert.pem").unwrap(), b"cert-bytes");
+        assert_eq!(
+            read_artifact(&bundle, "public/cert.pem").unwrap(),
+            b"cert-bytes"
+        );
 
         // Post-load tampering on disk must be caught on read_artifact.
         std::fs::write(bundle_dir.join("public/cert.pem"), b"tampered!!").unwrap();

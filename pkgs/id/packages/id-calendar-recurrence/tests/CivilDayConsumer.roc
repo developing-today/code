@@ -317,3 +317,48 @@ expect {
     List.all(years, |year| List.all(months, |month| List.all(starts, |start|
         direct_cell_lookup_agrees_with_grid(year, month, start))))
 }
+
+expect match CivilDay.next_day({ year: 2024, month: 2, day: 28 }) {
+    Ok(d) => d.year == 2024 and d.month == 2 and d.day == 29
+    Err(_) => Bool.False
+}
+
+expect match CivilDay.prev_day({ year: 2024, month: 3, day: 1 }) {
+    Ok(d) => d.year == 2024 and d.month == 2 and d.day == 29
+    Err(_) => Bool.False
+}
+
+expect match CivilDay.prev_day({ year: 1, month: 1, day: 1 }) {
+    Err(Outside) => Bool.True
+    _ => Bool.False
+}
+
+expect match CivilDay.next_day({ year: 9999, month: 12, day: 31 }) {
+    Err(Outside) => Bool.True
+    _ => Bool.False
+}
+
+expect match CivilDay.is_before({ year: 2026, month: 12, day: 21 }, { year: 2026, month: 12, day: 22 }) {
+    Ok(result) => result
+    Err(_) => Bool.False
+}
+
+expect match CivilDay.is_before({ year: 2026, month: 12, day: 22 }, { year: 2026, month: 12, day: 22 }) {
+    Ok(result) => !result
+    Err(_) => Bool.False
+}
+
+expect {
+    # 2024-01-07 is Sunday; 2024-01-08 is Monday.
+    sun = { year: 2024, month: 1, day: 7 }
+    mon = { year: 2024, month: 1, day: 8 }
+    mon_anchored = match CivilDay.is_same_week(sun, mon, Recurrence.Weekday.Monday) {
+        Ok(same) => !same
+        Err(_) => Bool.False
+    }
+    sun_anchored = match CivilDay.is_same_week(sun, mon, Recurrence.Weekday.Sunday) {
+        Ok(same) => same
+        Err(_) => Bool.False
+    }
+    mon_anchored and sun_anchored
+}

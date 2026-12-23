@@ -17,14 +17,15 @@ content integrity (`Content-Digest`) from full-representation integrity
 
 ## 2. RFC 9530 Header Taxonomy (`C70`)
 
-| Header | Scope | Structured Field Representation |
-| --- | --- | --- |
-| **`Content-Digest`** | Digest of the exact **HTTP message content** transferred in this message (e.g., the compressed bytes or `206` partial range payload) | Dictionary of `alg=:base64:` byte sequences, e.g., `Content-Digest: sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:` |
-| **`Repr-Digest`** | Digest of the **selected representation** as a whole (independent of `206` range slicing or `HEAD` empty body) | Dictionary of `alg=:base64:` byte sequences; survives range requests and `HEAD` metadata checks |
-| **`Want-Content-Digest`** | Sender's algorithm preferences for `Content-Digest` | Dictionary of `alg=<priority 0..10>` integers (e.g., `Want-Content-Digest: sha-256=8, sha-512=3`) |
-| **`Want-Repr-Digest`** | Sender's algorithm preferences for `Repr-Digest` | Dictionary of `alg=<priority 0..10>` integers (`0` = explicitly not wanted) |
+| Header                    | Scope                                                                                                                                | Structured Field Representation                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| **`Content-Digest`**      | Digest of the exact **HTTP message content** transferred in this message (e.g., the compressed bytes or `206` partial range payload) | Dictionary of `alg=:base64:` byte sequences, e.g., `Content-Digest: sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:` |
+| **`Repr-Digest`**         | Digest of the **selected representation** as a whole (independent of `206` range slicing or `HEAD` empty body)                       | Dictionary of `alg=:base64:` byte sequences; survives range requests and `HEAD` metadata checks                             |
+| **`Want-Content-Digest`** | Sender's algorithm preferences for `Content-Digest`                                                                                  | Dictionary of `alg=<priority 0..10>` integers (e.g., `Want-Content-Digest: sha-256=8, sha-512=3`)                           |
+| **`Want-Repr-Digest`**    | Sender's algorithm preferences for `Repr-Digest`                                                                                     | Dictionary of `alg=<priority 0..10>` integers (`0` = explicitly not wanted)                                                 |
 
 Primary references:
+
 - IETF RFC 9530 -- Digest Fields (`Content-Digest`, `Repr-Digest`, `Want-Content-Digest`, `Want-Repr-Digest`): https://www.rfc-editor.org/info/rfc9530/
 
 ## 3. Integrity vs. Authenticity & Proxy Pitfalls (`C71`)

@@ -40,3 +40,21 @@ Each resolved night earns ten points. Surviving earns another 100 plus one per r
 The pure Roc program takes one order at a time and uses no timers. All players in a shared world operate the same gate panel. Hosts serialize their inputs. Records include water balances, the gate mask, the first district to go dry and a completion result for the keeper. Outcomes are `in_progress`, `dry` and `survived`.
 
 A C1 save contains the festival offset, cursor, two decimal digits per night's gate mask and the pending mask. Set bits 1, 2, 4 and 8 open the Mill, Port, Hall and Farm respectively. Saves are at most 30 ASCII bytes. Restore replays the committed settings and checks for an exact re-encoding. Bad saves fall back to seed zero.
+
+## Platforms and manifest
+
+Declared in `app.toml` (`id = "cistern-keep"`, `version = "0.1.0"`, web route `/cistern-keep`):
+
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/cistern-keep-web.wasm`), `roc-stdio` (`stdio/main.roc`)
+- **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
+
+## Build and test
+
+From the repository root (remote CI is the supported verification path):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/cistern-keep/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/cistern-keep/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cistern-keep/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cistern-keep/stdio/build.sh
+```

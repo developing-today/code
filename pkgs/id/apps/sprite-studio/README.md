@@ -122,3 +122,12 @@ For another page, pass the same search options and `cursor: next` while `next` i
 Use `prepare` for asynchronous conversion, and return `false` from the synchronous `apply` callback if the game cannot accept a result. Use `onOpen` and `onClose` to pause and resume play. Call `picker.destroy()` on unmount. Use [Roc requests and bindings](../../packages/id-sprites/ROC.md) to send validated, indexed frames into the Roc model. Keep simulation, hit boxes and authority independent of appearance.
 
 Public descriptors carry a content-addressed blob, dimensions, frame count, slot, SHA-256 and a remix edge when applicable. Publishing excludes device paths, account credentials and editing history.
+## Platforms & Capabilities
+
+`app.toml` declares the runtime contract for `sprite-studio` (web adapter route `/sprite-studio`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input mode:** `default_surface = "screen"`, `line_mode = true`
+- **WebAssembly bundle:** `web/sprite-studio-web.wasm`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (pixel editing itself stays pure inside the Roc model, while playback requests the host timer capability)
+- **Host capability subscription (`wants`):** `core/App.roc` emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.playing` is true, and `{"v":1,"subscribe":[],"requests":[]}` when stopped.

@@ -30,7 +30,9 @@ pkgs/id/apps/<game>/
     build.sh      # Builds `<game>-web.wasm` for standalone browser execution
 ```
 
-The four packaged apps currently wired to both platforms are:
+`build-apps.sh` automatically discovers every packaged app under
+`pkgs/id/apps/*/web/build.sh` (currently **334** apps with `web/main.roc`).
+Representative starter apps wired to both platforms include:
 
 - `pkgs/id/apps/chess`
 - `pkgs/id/apps/checkers`
@@ -43,10 +45,10 @@ With the pinned Roc nightly (`pkgs/id/nix/roc-version`), Zig (`pkgs/id/nix/zig-v
 `wasm-opt`, and `wasm-tools` on `PATH` (for example via `nix develop ./pkgs/id`):
 
 ```bash
-# 1. Build the freestanding wasm32 host + all 4 games and stage them into web/apps/
-bash pkgs/id/examples/roc-web-wasm/build-apps.sh
+# 1. Build the freestanding wasm32 host + discovered apps (or pass specific app IDs) and stage into web/apps/
+bash pkgs/id/examples/roc-web-wasm/build-apps.sh chess checkers space-invaders tic-tac-toe
 
-# 2. Run the end-to-end Node.js smoke suite against all 4 built *-web.wasm modules
+# 2. Run the end-to-end Node.js smoke suite against the built *-web.wasm modules
 node pkgs/id/examples/roc-web-wasm/test/smoke.mjs
 ```
 

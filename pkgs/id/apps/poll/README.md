@@ -26,10 +26,19 @@ The same line protocol works on every surface:
 
 The first participant to configure the poll owns it. Only the owner can change the setup, close, reopen or reset, and the setup is locked once the first ballot is cast so no ballot can come to mean something else. The shared records hold the counts but not who voted for what.
 
+## Manifest contract (`app.toml`)
+
+- **App:** `id = "poll"`, `name = "Poll"`, `version = "0.1.0"`
+- **Program:** `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `mode = "adapter"`, `route = "/poll"`
+- **Platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/poll-web.wasm"`
+- **Capabilities:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants` returns `"{}"`)
+
 ## Build and test
 
 ```sh
-roc test core/main.roc
+roc test core/main.roc  # 40 inline expects in core/App.roc
 bash program/build.sh   # roc-world module for id serve
 bash web/build.sh       # standalone roc-web-wasm module
 bash stdio/build.sh     # native roc-stdio binary

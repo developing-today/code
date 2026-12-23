@@ -93,6 +93,33 @@ Focus := {}.{
     ## Return the last enabled control in the mask, or None when all are disabled.
     last_enabled : List(Bool) -> [None, At(U64)]
     last_enabled = |enabled| backward(enabled, List.len(enabled))
+
+    ## Shorthand for advancing focus to the next enabled control.
+    next : List(Bool), [None, At(U64)], Bool -> [None, At(U64)]
+    next = |enabled, current, wrap| Focus.move(enabled, current, Next, wrap)
+
+    ## Shorthand for moving focus to the previous enabled control.
+    previous : List(Bool), [None, At(U64)], Bool -> [None, At(U64)]
+    previous = |enabled, current, wrap| Focus.move(enabled, current, Previous, wrap)
+
+    ## Count how many controls in the mask are currently disabled.
+    disabled_count : List(Bool) -> U64
+    disabled_count = |enabled| List.len(enabled) - Focus.enabled_count(enabled)
+
+    ## Return Bool.True when advancing focus changes the cursor position.
+    can_move_next : List(Bool), [None, At(U64)], Bool -> Bool
+    can_move_next = |enabled, current, wrap| Focus.move(enabled, current, Next, wrap) != current
+
+    ## Return Bool.True when moving backward changes the cursor position.
+    can_move_previous : List(Bool), [None, At(U64)], Bool -> Bool
+    can_move_previous = |enabled, current, wrap| Focus.move(enabled, current, Previous, wrap) != current
+
+    ## Return Bool.True when `current` points to an in-bounds enabled control.
+    is_valid_cursor : List(Bool), [None, At(U64)] -> Bool
+    is_valid_cursor = |enabled, current| match current {
+        None => Bool.False
+        At(index) => List.get(enabled, index) ?? Bool.False
+    }
 }
 
 retain : List(Bool), U64 -> [None, At(U64)]
@@ -126,3 +153,16 @@ expect Focus.first_enabled([Bool.False, Bool.True, Bool.True]) == At(1)
 expect Focus.last_enabled([Bool.False, Bool.True, Bool.True, Bool.False]) == At(2)
 expect Focus.reconcile([Bool.True, Bool.False, Bool.True], At(1)) == At(2)
 expect Focus.move([Bool.True, Bool.False, Bool.True], At(2), Next, Bool.True) == At(0)
+expect Focus.next([Bool.True, Bool.False, Bool.True], At(0), Bool.False) == At(2)
+expect Focus.previous([Bool.True, Bool.False, Bool.True], At(0), Bool.True) == At(2)
+expect Focus.disabled_count([Bool.False, Bool.True, Bool.False, Bool.True]) == 2
+expect Focus.disabled_count([]) == 0
+expect Focus.can_move_next([Bool.True, Bool.False, Bool.True], At(2), Bool.False) == Bool.False
+expect Focus.can_move_next([Bool.True, Bool.False, Bool.True], At(2), Bool.True) == Bool.True
+expect Focus.can_move_next([Bool.False, Bool.True, Bool.False], At(1), Bool.True) == Bool.False
+expect Focus.can_move_previous([Bool.True, Bool.False, Bool.True], At(0), Bool.False) == Bool.False
+expect Focus.can_move_previous([Bool.True, Bool.False, Bool.True], At(0), Bool.True) == Bool.True
+expect Focus.is_valid_cursor([Bool.False, Bool.True], At(1)) == Bool.True
+expect Focus.is_valid_cursor([Bool.False, Bool.True], At(0)) == Bool.False
+expect Focus.is_valid_cursor([Bool.False, Bool.True], At(5)) == Bool.False
+expect Focus.is_valid_cursor([Bool.False, Bool.True], None) == Bool.False

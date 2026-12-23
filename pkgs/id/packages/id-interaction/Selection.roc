@@ -150,6 +150,21 @@ Selection := {}.{
             Selected({ anchor: row, cursor: row })
         }
     }
+
+    ## Return Bool.True when the normalized selection covers zero rows.
+    is_empty : U64, [Empty, Selected(Range)] -> Bool
+    is_empty = |total, current| match Selection.resize(total, current) {
+        Empty => Bool.True
+        Selected(_) => Bool.False
+    }
+
+    ## Collapse a normalized selection down to its cursor row.
+    collapse_to_cursor : U64, [Empty, Selected(Range)] -> [Empty, Selected(Range)]
+    collapse_to_cursor = |total, current| Selection.collapse(total, current, ToCursor)
+
+    ## Collapse a normalized selection down to its anchor row.
+    collapse_to_anchor : U64, [Empty, Selected(Range)] -> [Empty, Selected(Range)]
+    collapse_to_anchor = |total, current| Selection.collapse(total, current, ToAnchor)
 }
 
 remove_endpoint : U64, U64, U64, U64 -> U64
@@ -176,4 +191,21 @@ remove_range_endpoint = |endpoint, other, start, past, remaining| {
     } else {
         start
     }
+}
+
+expect Selection.select_all(0) == Empty
+expect Selection.is_empty(5, Empty) == Bool.True
+expect Selection.is_empty(0, Selected({ anchor: 0, cursor: 2 })) == Bool.True
+expect Selection.is_empty(5, Selection.select_all(5)) == Bool.False
+expect Selection.count(5, Selection.select_all(5)) == 5
+expect Selection.count(5, Selected({ anchor: 4, cursor: 2 })) == 3
+expect Selection.contains(5, Selected({ anchor: 4, cursor: 2 }), 3) == Bool.True
+expect Selection.contains(5, Selected({ anchor: 4, cursor: 2 }), 1) == Bool.False
+expect {
+    collapsed = Selection.collapse_to_cursor(5, Selected({ anchor: 1, cursor: 4 }))
+    Selection.count(5, collapsed) == 1 and Selection.contains(5, collapsed, 4) == Bool.True
+}
+expect {
+    collapsed = Selection.collapse_to_anchor(5, Selected({ anchor: 1, cursor: 4 }))
+    Selection.count(5, collapsed) == 1 and Selection.contains(5, collapsed, 1) == Bool.True
 }

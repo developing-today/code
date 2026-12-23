@@ -112,3 +112,23 @@ candidates as added, removed, retained, or excluded by both ranges.
 Repeated candidates count separately. The same validation order and
 errors apply, and this does not establish compatibility for versions
 outside the candidate set.
+
+## Additional exported helpers and nominal types
+
+- `Semver.compare_parsed(left, right)`: compares two already-parsed `Version`
+  values without string reparsing and returns `Precedence` (`Older`, `Same`,
+  `Newer`).
+- `Semver` nominal types: `CorePart` (`Major`, `Minor`, `Patch`),
+  `BumpFailure` (`InvalidVersion`, `ResultTooLong`), and `ChangeKind`
+  (`Major`, `Minor`, `Patch`, `Prerelease`, `Equivalent`).
+- `VersionRange.highest_bounded(range, candidates, maximum)` and
+  `VersionRange.lowest_bounded(range, candidates, maximum)`: validate every
+  range alternative first, then enforce the caller's candidate budget before
+  selecting the highest or lowest matching candidate (returning
+  `Try(Selection, CandidateBudgetFailure)`).
+- `VersionRange` nominal types: `Explanation` (`Matched`, `OutsideRange`,
+  `PrereleaseExcluded`), `ExplainedCandidate` (`{ candidate, explanation }`),
+  `ComparedCandidate` (`{ candidate, before_matches, after_matches }`),
+  `CompareFailure` (`InvalidBefore`, `InvalidAfter`, `InvalidCandidate`,
+  `CandidateLimit`), and `ComparisonCounts` (`{ added, removed, retained,
+  excluded }`).

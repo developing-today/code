@@ -1,5 +1,7 @@
-// Seed-zero playthroughs shared by the host oracles and the store preview builder.
-// A dot sends a tick with the interval requested by the game.
+// Seed-zero playthroughs shared by the host oracles (`../ABI.md` `web_*` ABI v1
+// and `../../roc-world/ABI.md` `plaza_init(0)`, `plaza_update`, `plaza_records`,
+// `plaza_wants`) and the store preview builder. A dot sends a `time.tick` with
+// the interval requested by the game.
 const bends = Array.from({length:32}, (_, i) =>
   (i < 4 || i >= 28 ? "d" : i >= 12 && i < 20 ? "a" : i % 16 === 9 ? "x" : "") + "."
 ).join("");

@@ -416,6 +416,32 @@ oats, honey
 
 Failure shapes: no matches fails with `no matches found for: <queries>` (exit 1). `--lines 0` is a value-parser error (exit 2). `--head-only` with `--tail-only`, `--chars` with `--words`, and `--first` with `--last` are clap conflicts (exit 2).
 
+## `compact`
+
+Run a one-shot retention pass over the local event store (`events.redb`), permanently reclaiming caller-declared live-class message bytes under a `CompactionPolicy` while preserving durable kinds, checkpoints, and each author's recent applied history (#2056, #5534). Compacted events keep their presence, applied verdict, and causal edges as residue in the `compacted` table. Source: `Command::Compact` in `pkgs/id/crates/id-cli/src/cli/mod.rs` and `pkgs/id/crates/id-cli/src/commands/compact.rs`.
+
+```
+id compact [--retain-recent <N>] [--json]
+```
+
+| Flag              | Argument | Default | Meaning                                                                   |
+| ----------------- | -------- | ------- | ------------------------------------------------------------------------- |
+| `--retain-recent` | `u32`    | `100`   | How many of each author's most recent applied events are always retained. |
+| `--json`          | switch   | off     | Print one JSON object (with `command` first) instead of a summary line.   |
+
+Behaviour notes:
+
+- The node-wide default live class is `CHAT_MESSAGE_KIND`; retention is opt-in, so any kind not declared live by the policy is retained.
+- Default output prints `compact reclaimed=<N> retain_recent=<N> live_kind=<KIND>`.
+- Local-only: the store directory admits one opener, so `id compact` fails clearly (exit 1) if `id serve` currently holds the store lock rather than blocking on it.
+
+Worked example:
+
+```
+$ id compact
+$ id compact --retain-recent 50 --json
+```
+
 ## Exit behaviour for this chapter
 
 All commands in this chapter follow the process-wide rules in [The id command line](cli.md): success exits 0, a handler error prints `Error: <message>` on stderr and exits 1, and a clap parse error (unknown flag, conflict, invalid value) exits 2. The multi-file commands `put` and `get` aggregate partial failures into a single exit-1 error (`some puts failed:` / `some gets failed:`) rather than exiting on the first failure.
