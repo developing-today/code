@@ -83,17 +83,18 @@ has conformance coverage for these rules.
 | Key encoding  | Big-endian, so one author's events sort in sequence order.                                                                                                               |
 | Chain rows    | A fixed 41-byte encoding: next sequence (big-endian `u64`) ‖ head hash (32 bytes) ‖ frozen flag (`0`/`1`).                                                               |
 
-### Tables: 19
+### Tables: 20
 
 ```text
 events            hashes            chains            forks
 groups (multimap) proof_ids         proof_headers     waiting
 waiting_by_dep (multimap)           meta              blocks
 writer_set_bodies actions           device_ops        applied
-bodies            tag_fold          compacted         first_receipts
+bodies            talk_body_material                  tag_fold
+compacted         first_receipts
 ```
 
-`compacted` and `first_receipts` are created lazily on first compaction or receipt write (`crates/id-events/src/event_store/mod.rs`), so older v9 stores gain them without a format version bump.
+`talk_body_material` (`crates/id-events/src/event_store/body_material.rs`) stores opaque commitment-keyed talk salt/body material independently of event payload bodies and is added on open without a format version bump. `compacted` and `first_receipts` are created lazily on first compaction or receipt write (`crates/id-events/src/event_store/mod.rs`), so older v9 stores gain them without a format version bump.
 
 The `blocks` table holds the operator block list. It is data, not configuration: no server-config key writes it (see [Configuration and environment](configuration.md)).
 

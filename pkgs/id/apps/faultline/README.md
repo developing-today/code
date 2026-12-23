@@ -71,7 +71,7 @@ Unknown commands, invalid digits, out-of-range stage/shift/cleared values, and p
 Declared in `app.toml`:
 
 - **App ID / Route**: `faultline` (`version = "0.1.0"`, web adapter route `/faultline`, `wasm_bundle = "web/faultline-web.wasm"`).
-- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]` (`default_surface = "text"`, `line_mode = true`, `layout` switches from stacked `view` to a side-by-side status panel at `width >= 76`).
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`, `layout` switches from stacked `view` to a side-by-side status panel at `width >= 76`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 
 Build and test commands (from `pkgs/id/`):
