@@ -293,7 +293,7 @@ test('composer receipt oracle (#27709) • manual retry after a lost acknowledgm
   if(!h)return
   await h.consent()
   const element=tag=>({
-    tag,style:{},children:[],append(child){this.children.push(child)},
+    tag,value:'',style:{},children:[],append(child){this.children.push(child)},
     replaceChildren(){this.children=[]},focus(){},setAttribute(){},
     get childElementCount(){return this.children.length},
   })
