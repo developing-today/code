@@ -13,7 +13,7 @@ Use `roguelike: "../package.roc"` in a sibling consumer such as
   - Persistent attempt ledger (`empty`, `record`, `append`) tracking sequential
     attempt number, player id, seed, depth reached, score, duration ticks,
     death cause, death position `(floor, x, y)`, loadout tag list, and outcome
-    (`Cleared`, `Failed`, `Abandoned`).
+    (`Cleared`, `Failed`, `Abandoned`) with canonical lowercase labels via `outcome_label`.
   - Aggregate stats (`compute_stats`, `stats_for_player`): total runs, wins,
     losses, abandoned, `win_rate_bps`, `current_streak`, `best_streak`,
     `deepest_floor`, `best_score`, `total_ticks`, and deterministic
@@ -28,13 +28,16 @@ Use `roguelike: "../package.roc"` in a sibling consumer such as
   - Meta-currency profile (`empty_profile`, `earn_currency`, `spend_currency`)
     and unlock checks (`purchase_unlock`, `is_unlocked`, `unlock_list`) for
     classes, relics, and perks, rejecting empty ids, duplicates, and
-    insufficient balance.
-  - Ascension/heat levels `0..=20` (`heat_modifiers`, `advance_ascension`,
+    insufficient balance, plus canonical lowercase labels via `kind_label`
+    (`Class`, `Relic`, `Perk`).
+  - Ascension/heat levels `0..=20` (`max_ascension_level`, `heat_modifiers`, `advance_ascension`,
     `apply_score_multiplier`, `compute_meta_reward`) with monotonic enemy,
     hazard, shop, healing, and score multiplier curves in basis points.
   - Built-in xorshift64 seeded encounter/floor generator (`next_word`,
     `derive_floor_seed`, `generate_floor`) producing 4–7 rooms per floor with
-    guaranteed `Boss` rooms on every 5th floor.
+    guaranteed `Boss` rooms on every 5th floor and canonical lowercase
+    encounter labels via `encounter_label` (`Combat`, `Elite`, `Treasure`,
+    `Shrine`, `Shop`, `Boss`).
   - Canonical JSON encoders (`encode_profile_json`, `encode_heat_json`,
     `encode_floor_json`).
 

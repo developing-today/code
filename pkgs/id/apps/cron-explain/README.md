@@ -35,3 +35,17 @@ Runs are searched up to twelve years ahead; `0 0 31 2 *` has none.
 
 Time zones in `OnCalendar`, `~` last-day dates, `L`, `W` and `#` cron
 extensions, and seconds or year fields in cron lines.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/cron-explain` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/cron-explain-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```

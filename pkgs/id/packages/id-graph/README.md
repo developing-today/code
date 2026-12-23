@@ -15,10 +15,16 @@ The fixture imports the package and checks typed decoded rows, invalid row
 inputs, and the deliberate distinction between removal and reset. It sends
 no requests and does not test a live graph.
 
-`decode_batch` preserves the order of an accepted list of frames. An invalid
-row returns an error without a partial result. A reset anywhere in the list
-wins over all other frames and asks the consumer for a new authorized
-projection. This helper does not accumulate snapshots or manage a connection.
+Build a typed query with `Graph.query(descriptor, decode_row)` and decode
+frames with `Graph.decode_delta`, `Graph.decode_batch`, or
+`Graph.decode_batch_with_limits`. `decode_batch` preserves the order of an
+accepted list of frames. An invalid row returns an error without a partial
+result. A reset anywhere in the list wins over all other frames and asks the
+consumer for a new authorized projection. This helper does not accumulate
+snapshots or manage a connection. For paged feeds, `Graph` also exposes
+`decode_page`, `decode_pages`, `decode_pages_with_budget`,
+`decode_pages_with_limits`, `decode_pages_with_page_limit`,
+`remaining_payload_budget`, and `remaining_frame_budget`.
 
 ## Resume a bounded feed at a saved cursor
 
@@ -69,7 +75,8 @@ Use `Document(label, text)` to propose an inline UTF-8 document. The native host
 `Link` takes source, relation, target, note and a flag for a single
 undirected fact. Any descriptor, including a link, can be the subject
 of a property or either endpoint. Integer property values must fit the
-portable safe-integer range. `Graph.plan` returns `Ok(json)` or an error
+portable safe-integer range. `Graph.plan` (along with `plan_with_budget`, `plan_with_limits`,
+`raw_fields_fit`, and `encode_operation`) returns `Ok(json)` or an error
 for more than 1,024 operations or more than 8 MiB of JSON. It emits a
 proposal and performs no I/O. The native host checks the actual descriptor
 IDs, value domains and references.
@@ -89,3 +96,11 @@ of public parent relationships.
 ## Run records and leaderboards (`RunGraph`)
 
 `RunGraph` builds pure `id.run/v1` headers (`plan_run_header`), bounded frame batches (`plan_run_frames`), and `id.leaderboard/v1` claims (`plan_leaderboard_entry`). `plan_leaderboard_entry` enforces `is_leaderboard_excluded` (refusing `"pool"` and `"super-backroom-pool"` with `LeaderboardExcluded` while allowing `"pool-chemistry"`), rejects `next_tick_assisted` runs (`AssistedRun`), and validates provenance labels before constructing any graph plan.
+## Exported functions and nominal types
+
+- `Graph`
+  - Types: `GraphQuery(row)`, `GraphFrame := [RowAdded(List(U8)), RowRemoved(Str), Reset]`, `GraphDelta(row) := [Added(row), Removed(Str), ResetRequired]`, `GraphBatch(row) := [BatchDeltas(List(GraphDelta(row))), BatchResetRequired]`, `GraphPage := { prior : U64, through : U64, frames : List(GraphFrame) }`, `Operation`.
+  - Query and feed decoding: `query`, `decode_delta`, `decode_batch`, `decode_batch_with_limits`, `decode_page`, `decode_pages`, `decode_pages_with_budget`, `decode_pages_with_limits`, `decode_pages_with_page_limit`, `decode_to_expected_cursor`, `remaining_payload_budget`, `remaining_frame_budget`.
+  - Proposal planning and encoding: `is_descriptor_id`, `plan`, `plan_with_budget`, `plan_with_limits`, `raw_fields_fit`, `encode_operation`.
+- `RunGraph`
+  - Functions: `is_leaderboard_excluded`, `plan_run_header`, `plan_run_frames`, `plan_leaderboard_entry`.

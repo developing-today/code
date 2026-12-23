@@ -3,6 +3,8 @@ id = "cells"
 name = "Cells"
 version = "0.1.0"
 description = "Conway's Game of Life (B3/S23 Moore-8 dead-exterior) cellular automaton."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

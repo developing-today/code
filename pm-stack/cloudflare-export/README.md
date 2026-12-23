@@ -139,8 +139,10 @@ bash pm-stack/cloudflare-export/install-laptop.sh   # run ON the laptop
 ```
 
 Installs exporter + wrapper to `~/atlas/cloudflare-export/`, the
-systemd user service + 15-minute timer to `~/.config/systemd/user/`,
-and starts one run immediately.
+systemd user units (`cloudflare-quota-export.service` +
+`cloudflare-quota-export.timer`: `OnCalendar=*:0/15`,
+`RandomizedDelaySec=20`, `Persistent=true`) to
+`~/.config/systemd/user/`, and starts one run immediately.
 
 Manual run / debugging:
 

@@ -20,12 +20,24 @@ the board and can replicate it peer-to-peer. A snapshot is the 42-character
 board; one that play could not reach (a floating piece, or the wrong count of
 X and O) restores a new game.
 
-## Build and test
+## Platforms, build, and test
+
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
+(`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/connect-four-web.wasm"`,
+`purity = "pure"`, `permissions = []`). All 32 `expect` tests live in `game/Game.roc`.
 
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+# Unit tests (game/Game.roc via game/main.roc)
+roc test game/main.roc
+
+# roc-world module (program/connect-four.wasm)
+bash program/build.sh
+
+# roc-web-wasm bundle (web/connect-four-web.wasm)
+bash web/build.sh
+
+# native roc-stdio binary (stdio/connect-four-stdio)
+bash stdio/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

@@ -6316,6 +6316,20 @@
       "notes": "Offline tests for laptop pull-based fleet-converge systemd unit installer (strict arg contract, dry-run, symlink anchor, mock systemctl)."
     },
     {
+      "id": "fleet-delivery.live-workers-drift",
+      "paths": ["scripts/test_check_live_workers_drift.py", "scripts/check_live_workers_drift.py"],
+      "invocation": "python3 -I scripts/test_check_live_workers_drift.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28196],
+      "notes": "Offline contract and PBT suite verifying live Cloudflare Workers drift reconciliation against deploy/units.json."
+    },
+    {
       "id": "id.roc.cart-runner.core",
       "paths": ["pkgs/id/apps/cart-runner/game/Game.roc"],
       "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/Game.roc",

@@ -10,8 +10,10 @@ different key is flagged as a clash, so a look-alike cannot borrow a
 trusted name.
 
 The app is pure (L1, `permissions = []`): it asks the host for nothing.
-One `core/App.roc` drives every surface (roc-world, roc-web-wasm and
-roc-stdio, plus the line-mode text surfaces).
+One `core/App.roc` drives every surface declared in `app.toml`
+(`default_surface = "semantic"`, `line_mode = true`, `web/contacts-web.wasm`):
+`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`,
+`roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
 ## Commands
 

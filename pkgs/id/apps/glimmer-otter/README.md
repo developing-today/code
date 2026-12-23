@@ -46,3 +46,16 @@ Stage 1 (Mossy Creek, 24 steps):    dddswddaawwawaddddwdddzdd
 Stage 2 (Whirlpool Bend, 29 steps): wwdddddssddsssdssdwwwawwdwzddd
 Stage 3 (Rapids Gorge, 50 steps):   ssssddddwaaawwddddwddsdwddwwxsssaasxaawaawwaaxaadwzaaa
 ```
+
+## Platforms and verification
+
+`app.toml` declares `route = "/glimmer-otter"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/glimmer-otter-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`).
+
+From this app's directory inside the pinned `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

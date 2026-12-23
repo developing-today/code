@@ -1,6 +1,6 @@
 # Pinochle (pinochle)
 
-Four-seat partnership Pinochle on `roc-world`, `roc-web-wasm` and `roc-stdio`, played to 150 with the 48-card pinochle deck. Seats bid for the right to name trump, every seat shows its meld, and twelve tricks decide the counters. Part of the card games in the hidden-information game suite.
+Four-seat partnership Pinochle on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`), played to 150 with the 48-card pinochle deck. Seats bid for the right to name trump, every seat shows its meld, and twelve tricks decide the counters. Part of the card games in the hidden-information game suite.
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
 

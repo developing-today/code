@@ -161,7 +161,7 @@ never a state that persists by default.
 | workflow-lint             | none                                | yes    |
 | pm-console-android        | main push, path gated               | yes    |
 | proxy-port-fallbacks      | none                                | yes    |
-| fleet-search-parity-guard | none                                | yes    |
+| fleet-search-parity-guard | main push, path gated               | yes    |
 | fleet-rust-tests          | nightly schedule                    | yes    |
 | pmo-contract-conformance  | nightly schedule                    | yes    |
 | fleet-smoke               | main push, path gated               | yes    |
@@ -201,7 +201,9 @@ Decision (2026-11-24, queue task 23293): keep **Magic Nix Cache**
 
 Reasons:
 
-- It is wired into every nix-building workflow already (13 uses on main);
+- It is wired into every nix-building workflow already (46 uses across 29
+  workflows on main as of 2026-12-22 at `65a4ce2`; 13 uses at the time of
+  the 2026-11-24 decision);
   Cachix would need a new secret and a rewrite of each job with no measured
   gain for this repo's CI shape.
 - The known failure (HTTP 418 throttling under load, #774) is handled by
@@ -220,22 +222,25 @@ workflow can build/publish, `.github/scripts/release-gate.sh` requires the
 tag's commit to be the current `main` head and requires a completed
 `success` verdict from every main-tier workflow listed in
 `.github/workflows/main-broken.yml`'s `workflow_run.workflows` trigger,
-judged by trigger class (verified against the workflow files on main,
-2026-11-13):
+judged by trigger class in `.github/scripts/release-gate.sh` (updated
+2026-11-16 under the nightly main CI ruling; verified at `65a4ce2`):
 
-- Unfiltered push workflows (`id`): the latest push-to-main run on the
-  exact release SHA. An older run never judges newer code (Codex P1 on
-  PR #4636).
-- Path-filtered push workflows (`mcpx`, `mcpx conformance`, `mcpx nix
-build`, `go modules build`, `identity build`, `map build`, `id bench`):
-  an exact-SHA push run when one exists, else the latest push-to-main
-  run — a commit outside their paths legitimately never triggered them.
-- Non-push workflows (`nix ci`, `pm-console nightly`, schedule/workflow_dispatch only): the
-  latest completed run on main, of any event, whose head SHA is the
-  release SHA or an ancestor of it (decision on #1782, 2026-11-13,
-  option (b) of issue note 6782949534). The judged code is always
-  contained in the release; these workflows have no push runs, so a
-  push-only rule would refuse every tag release permanently.
+- Unfiltered push workflows (currently none in `release-gate.sh`; formerly
+  `id`): the latest push-to-main run on the exact release SHA. An older
+  run never judges newer code (Codex P1 on PR #4636).
+- Path-filtered push workflows (`PATH_FILTERED_WORKFLOWS` is empty since
+  2026-11-16; formerly `mcpx`, `mcpx conformance`, `mcpx nix build`,
+  `go modules build`, `identity build`, `map build`, `id bench`): an
+  exact-SHA push run when one exists, else the latest push-to-main run —
+  a commit outside their paths legitimately never triggered them.
+- Non-push workflows (`NON_PUSH_WORKFLOWS` — currently all ten watched
+  workflows: `nix ci`, `id`, `mcpx`, `mcpx conformance`, `mcpx nix build`,
+  `go modules build`, `identity build`, `map build`, `id bench`,
+  `pm-console nightly`): the latest completed run on main, of any event,
+  whose head SHA is the release SHA or an ancestor of it (decision on
+  #1782, 2026-11-13, option (b) of issue note 6782949534). The two push
+  rules remain in `release-gate.sh` for any watched workflow that regains
+  a push trigger.
 
 The script keeps its watched-workflow lists in sync with
 `main-broken.yml` and the workflow triggers explicitly; its

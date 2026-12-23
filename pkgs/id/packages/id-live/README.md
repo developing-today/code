@@ -80,9 +80,12 @@ only apply the payload when `accepted` is true. A gap reports `missed`
 intermediate sequence numbers. The first valid number establishes a baseline.
 For stateless comparisons use `Sequence.newer(previous, incoming)`.
 
-The 16-bit numbers wrap from 65535 to 0 with `Sequence.next`. The forward
-window is 1 through 32767. Duplicates, ambiguous half-cycle jumps and older
-numbers are ignored. Start a new stream after a disconnect or a gap that
+The 16-bit numbers wrap from 65535 to 0 with `Sequence.next` (or multi-step
+`Sequence.advance_by`, both returning `OutOfRange` above 65535). `Sequence.delta`
+computes the signed wrapped distance (returning `OutOfRange` or `Ambiguous`),
+and `Sequence.is_duplicate` checks whether an incoming number matches a known
+cursor. The forward window is 1 through 32767. Duplicates, ambiguous half-cycle
+jumps and older numbers are ignored. Start a new stream after a disconnect or a gap that
 may span half a cycle. Periodic full masks repair losses of held state.
 Use reliable ordered delivery for one-shot app actions and durable writes.
 These cursors provide ordering only. Authentication, membership, traffic
@@ -93,16 +96,18 @@ Maintain remote snapshots ordered by the authority's tick time. Use
 estimate a delayed display time in the authority's timeline. Select the two
 snapshots that bracket it. `Interpolate.phase(older_ms, newer_ms, target_ms)`
 returns 0 through 1000 or an error for equal or reversed endpoints.
-Apply the phase to each unsigned coordinate with `blend` or use
-`wrapped(extent, first, last, phase)` on a circular axis. The latter chooses
-the shortest path in the half-open range from 0 to extent, taking the direct
-path on a tie. Motion freezes at the latest known sample during a stall.
+Apply the phase to each unsigned coordinate with `blend` (optionally eased via
+`smoothstep`), move toward a target by a fixed budget with `step_toward`, or use
+`wrapped(extent, first, last, phase)` and `wrapped_distance(extent, first, last)`
+on a circular axis (both returning `Outside` when coordinates fall outside the
+half-open range from 0 to extent). `wrapped` chooses the shortest path, taking
+the direct path on a tie. Motion freezes at the latest known sample during a stall.
 Never feed interpolated pixels back into authoritative simulation state.
 
 ## Seed and run lifecycle (`Seed`, `TickLoop`)
 
-- `Seed.from_u64`, `Seed.next_u64`, `Seed.bounded`, `Seed.split`, `Seed.encode_json`, and `Seed.decode_json` provide deterministic PRNG state and total JSON serialization without external imports.
-- `TickLoop` separates continuous `step_play` (`Playing` only) from single-step `step_next_tick` (`Paused` only, remaining paused and setting `next_tick_assisted`), preserves settings revisions across `restart`, and emits `id.run/v1` metadata via `encode_state_json` and `encode_event_json`.
+- `Seed` provides deterministic xorshift64 PRNG state (`recovery_seed`, `step_fallback`, `from_u64`, `reset`, `advance`, `split`), draws (`next_u64`, `next_bool`, `bounded` with `EmptyRange`, `range_u64` with `InvalidRange`, `pick` with `EmptyList`), and total JSON serialization (`encode_json`, `decode_json` with `InvalidSeed`) without external imports.
+- `TickLoop` manages run lifecycle state (`start`, `pause` with `AlreadyPaused`/`AlreadyEnded`, `resume` with `NotPaused`/`AlreadyEnded`, `end` with `AlreadyEnded`, `apply_settings` with `AlreadyEnded`, `mark_offline`, `is_paused`, `run_mode_label`, `step_mode_label`), separates continuous `step_play` (`Playing` only) from single-step `step_next_tick` (`Paused` only, both returning `WrongRunMode` otherwise, with `step_next_tick` remaining paused and setting `next_tick_assisted`), preserves settings revisions across `restart` (returning `AlreadyEnded` if ended), and emits `id.run/v1` metadata via `encode_state_json` and `encode_event_json`.
 
 Run `roc test packages/id-live/tests/package.roc` from `pkgs/id` on Fleet
 with the pinned compiler to exercise the public contracts.

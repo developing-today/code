@@ -67,6 +67,44 @@ Commands := {}.{
         }
     }
 
+    ## Report whether a parsed host control is recognized (not Unknown).
+    is_known_control : HostControl -> Bool
+    is_known_control = |control| match control {
+        Unknown => Bool.False
+        _ => Bool.True
+    }
+
+    ## Report whether a host control advances simulation or frame state.
+    is_step_control : HostControl -> Bool
+    is_step_control = |control| match control {
+        NextTick => Bool.True
+        Tick(_) => Bool.True
+        FrameStep(_) => Bool.True
+        _ => Bool.False
+    }
+
+    ## Report whether a host control changes app run lifecycle (pause, resume, restart).
+    is_lifecycle_control : HostControl -> Bool
+    is_lifecycle_control = |control| match control {
+        Pause => Bool.True
+        Resume => Bool.True
+        Restart(_) => Bool.True
+        _ => Bool.False
+    }
+
+    ## Canonical wire name for a decoded HostControl value.
+    control_name : HostControl -> Str
+    control_name = |control| match control {
+        Pause => "pause"
+        Resume => "resume"
+        NextTick => "next_tick"
+        Restart(_) => "restart"
+        SettingsDelta(_) => "settings"
+        Tick(_) => "tick"
+        FrameStep(_) => "frame"
+        Unknown => "unknown"
+    }
+
     ## For apps in which missing and empty arguments are equivalent.
     arg : List(Str), U64 -> Str
     arg = |words, index| Tokens.arg(words, index)
@@ -222,3 +260,18 @@ expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":\"0\",\"two\":\"4
 expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":1,\"two\":2}") == Unknown
 expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":-1,\"two\":2,\"steps\":3}") == Unknown
 expect Commands.parse_host_control("{\"cmd\":\"frame\",\"one\":\"01\",\"two\":2,\"steps\":3}") == Unknown
+
+# HostControl classification and canonical naming expectations.
+expect Commands.is_known_control(Commands.parse_host_control("pause")) == Bool.True
+expect Commands.is_known_control(Commands.parse_host_control("not_a_cmd")) == Bool.False
+expect Commands.is_step_control(Commands.parse_host_control("next_tick")) == Bool.True
+expect Commands.is_step_control(Commands.parse_host_control("tick 16")) == Bool.True
+expect Commands.is_step_control(Commands.parse_host_control("frame 1 2 3")) == Bool.True
+expect Commands.is_step_control(Commands.parse_host_control("pause")) == Bool.False
+expect Commands.is_lifecycle_control(Commands.parse_host_control("pause")) == Bool.True
+expect Commands.is_lifecycle_control(Commands.parse_host_control("resume")) == Bool.True
+expect Commands.is_lifecycle_control(Commands.parse_host_control("restart 42")) == Bool.True
+expect Commands.is_lifecycle_control(Commands.parse_host_control("tick 16")) == Bool.False
+expect Commands.control_name(Commands.parse_host_control("{\"cmd\":\"resume\"}")) == "resume"
+expect Commands.control_name(Commands.parse_host_control("settings mode=timed")) == "settings"
+expect Commands.control_name(Commands.parse_host_control("invalid")) == "unknown"

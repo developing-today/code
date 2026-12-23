@@ -20,14 +20,9 @@ use crate::wire_frame::{
     ErrorCode, FLAG_FRAGMENTED, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES, SCHEMA_MAJOR,
 };
 
-/// TLV key carrying the 1-byte [`WireProfile`] discriminant.
-pub const EXT_WIRE_PROFILE: u16 = 0x0020;
-/// TLV key carrying the 1-byte [`QosTier`] discriminant (`S3.21`).
-pub const EXT_QOS_TIER: u16 = 0x0021;
-/// TLV key carrying the 1-byte [`SyncState`] discriminant (`S3.22`).
-pub const EXT_SYNC_STATE: u16 = 0x0022;
-/// TLV key carrying a canonical postcard-encoded [`InterestScope`] (`S3.20`).
-pub const EXT_INTEREST_SCOPE: u16 = 0x0023;
+pub use id_wire::{
+    EXT_INTEREST_SCOPE, EXT_QOS_TIER, EXT_SYNC_STATE, EXT_WIRE_PROFILE,
+};
 /// TLV key reserved for [`crate::server_profile::ChunkHeader`] (`S3.19`).
 pub const EXT_CHUNK_META: u16 = 0x0024;
 
@@ -36,7 +31,7 @@ pub const EXT_CHUNK_META: u16 = 0x0024;
 pub const MAX_NEGOTIATION_PAYLOAD_BYTES: usize = 1024;
 
 /// Maximum byte length of a room identifier inside [`InterestScope`].
-pub const MAX_ROOM_ID_LEN: usize = 128;
+pub const MAX_ROOM_ID_LEN: usize = id_wire::THIN_MAX_ROOM_ID_BYTES;
 
 /// Maximum UTF-8 byte length of a rejection reason string.
 pub const MAX_REJECT_REASON_LEN: usize = 256;
@@ -354,48 +349,12 @@ impl InterestScope {
     }
 }
 
-/// Returns true if `ch` is an ASCII/Unicode control, BiDi override/isolate,
-/// zero-width space, or BOM character forbidden in wire identifiers.
-pub(crate) fn is_forbidden_id_char(ch: char) -> bool {
-    ch.is_control()
-        || matches!(
-            ch,
-            '\u{00ad}'
-                | '\u{061c}'
-                | '\u{200b}'
-                | '\u{200c}'
-                | '\u{200d}'
-                | '\u{200e}'
-                | '\u{200f}'
-                | '\u{202a}'..='\u{202e}'
-                | '\u{2060}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{feff}'
-        )
-}
+pub(crate) use id_wire::is_forbidden_id_char;
 
 /// Validates a room identifier for bounded length and safe characters.
 pub fn validate_room_id(room_id: &str) -> Result<(), NegotiationError> {
-    if room_id.is_empty() {
-        return Err(NegotiationError::InterestViolation(
-            "room_id must not be empty".to_owned(),
-        ));
-    }
-    if room_id.len() > MAX_ROOM_ID_LEN {
-        return Err(NegotiationError::InterestViolation(format!(
-            "room_id length {} exceeds {MAX_ROOM_ID_LEN}",
-            room_id.len()
-        )));
-    }
-    if room_id
-        .chars()
-        .any(|ch| is_forbidden_id_char(ch) || ch.is_whitespace())
-    {
-        return Err(NegotiationError::InterestViolation(
-            "room_id must not contain control, BiDi, or whitespace characters".to_owned(),
-        ));
-    }
-    Ok(())
+    id_wire::validate_room_id(room_id)
+        .map_err(|err| NegotiationError::InterestViolation(err.to_string()))
 }
 
 /// Per-frame profile, QoS, sync-state, and interest metadata stored in TLVs `0x0020..=0x0023`.

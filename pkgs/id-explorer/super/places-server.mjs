@@ -302,6 +302,18 @@ export function visible(place,actor){
   return out
 }
 
+// Apply the same evidence requirements to arrivals and connected guests.
+// A balance check is read-only. Only the authority supplies entitlements.
+function missingEntitlement(place,actor,context){
+  if(place.minCoins>0){
+    const coins=context?.coinBalance?.(actor)
+    if(!Number.isSafeInteger(coins)||coins<place.minCoins)return {allowed:false,ticket:null,reason:'coins_required'}
+  }
+  if(place.requiredAchievements?.some(id=>context?.hasAchievement?.(actor,id)!==true))return {allowed:false,ticket:null,reason:'achievement_required'}
+  if(place.requiredTitles?.some(title=>context?.hasTitle?.(actor,title)!==true))return {allowed:false,ticket:null,reason:'title_required'}
+  return null
+}
+
 export function evaluateAccess(place,actor,credentials={},context={}){
   if(typeof actor==='string'&&(isNpcId(actor)||isReservedServiceId(actor)))
     return {allowed:false,ticket:null,reason:'npc_forbidden'}
@@ -329,20 +341,8 @@ export function evaluateAccess(place,actor,credentials={},context={}){
       if(!verifyPassword(rawPw,place.passwordHash))return {allowed:false,ticket:null,reason:'password_invalid'}
     }
   }
-  if(place.minCoins>0){
-    const coins=Number(context?.coinBalance?.(actor)??0)
-    if(!Number.isFinite(coins)||coins<place.minCoins)return {allowed:false,ticket:null,reason:'coins_required'}
-  }
-  if(Array.isArray(place.requiredAchievements)&&place.requiredAchievements.length){
-    for(const id of place.requiredAchievements){
-      if(context?.hasAchievement?.(actor,id)!==true)return {allowed:false,ticket:null,reason:'achievement_required'}
-    }
-  }
-  if(Array.isArray(place.requiredTitles)&&place.requiredTitles.length){
-    for(const title of place.requiredTitles){
-      if(context?.hasTitle?.(actor,title)!==true)return {allowed:false,ticket:null,reason:'title_required'}
-    }
-  }
+  const refusal=missingEntitlement(place,actor,context)
+  if(refusal)return refusal
   return {allowed:true,ticket:inviteOk?place.epoch:0,pwEpoch:place.pwEpoch??0,reason:'ok'}
 }
 
@@ -380,14 +380,7 @@ export function permits(place,actor,ticket,context){
   }else if(place.passwordHash&&(place.pwEpoch??0)>0){
     return false
   }
-  if(place.minCoins>0&&context?.coinBalance&&(Number(context.coinBalance(actor)??0)<place.minCoins))return false
-  if(Array.isArray(place.requiredAchievements)&&place.requiredAchievements.length&&context?.hasAchievement){
-    if(place.requiredAchievements.some(id=>context.hasAchievement(actor,id)!==true))return false
-  }
-  if(Array.isArray(place.requiredTitles)&&place.requiredTitles.length&&context?.hasTitle){
-    if(place.requiredTitles.some(t=>context.hasTitle(actor,t)!==true))return false
-  }
-  return true
+  return context?.roleDenied!==true&&!missingEntitlement(place,actor,context)
 }
 
 export function admitted(place,actor,hash,credentials={},context={}){

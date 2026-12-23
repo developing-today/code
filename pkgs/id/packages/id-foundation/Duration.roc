@@ -58,6 +58,26 @@ Duration := {}.{
             }
         }
     }
+
+    ## Whether an elapsed duration is zero seconds.
+    is_zero : U64 -> Bool
+    is_zero = |seconds| seconds == 0
+
+    ## Add two durations in seconds, clamping to U64 maximum instead of overflowing.
+    add_saturating : U64, U64 -> U64
+    add_saturating = |a, b| if a > 18446744073709551615 - b { 18446744073709551615 } else { a + b }
+
+    ## Subtract `b` from `a` in seconds, clamping at zero.
+    sub_saturating : U64, U64 -> U64
+    sub_saturating = |a, b| if a > b { a - b } else { 0 }
+
+    ## Convert whole minutes to elapsed seconds, failing on U64 overflow.
+    from_minutes : U64 -> Try(U64, [Overflow])
+    from_minutes = |minutes| if minutes > 18446744073709551615 / 60 { Err(Overflow) } else { Ok(minutes * 60) }
+
+    ## Convert whole hours to elapsed seconds, failing on U64 overflow.
+    from_hours : U64 -> Try(U64, [Overflow])
+    from_hours = |hours| if hours > 18446744073709551615 / 3600 { Err(Overflow) } else { Ok(hours * 3600) }
 }
 
 combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
@@ -95,3 +115,20 @@ from_parts = |hours, minutes, seconds| {
 
 two : U64 -> Str
 two = |n| if n < 10 { Str.concat("0", n.to_str()) } else { n.to_str() }
+
+expect Duration.is_zero(0)
+expect !Duration.is_zero(1)
+expect Duration.format(0) == "0:00:00"
+expect Duration.format(3661) == "1:01:01"
+expect Duration.format_compact(65) == "1:05"
+expect Duration.format_compact(3661) == "1:01:01"
+expect Duration.parse("25:04:09") == Ok(90249)
+expect Duration.parse("1:60:00") == Err(InvalidDuration)
+expect Duration.from_hms(1, 2, 3) == Ok(3723)
+expect Duration.from_hms(0, 60, 0) == Err(InvalidDuration)
+expect Duration.from_minutes(5) == Ok(300)
+expect Duration.from_hours(2) == Ok(7200)
+expect Duration.add_saturating(10, 25) == 35
+expect Duration.add_saturating(18446744073709551615, 5) == 18446744073709551615
+expect Duration.sub_saturating(10, 4) == 6
+expect Duration.sub_saturating(4, 10) == 0

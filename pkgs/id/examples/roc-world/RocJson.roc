@@ -1,5 +1,14 @@
 ## A small, dependency-free JSON value type for portable world programs.
 ## Number stores the exact JSON number lexeme, avoiding implicit float loss.
+##
+## ABI contract (`ABI.md`, Capability protocol): `RocJson` is a pure
+## platform module exposed to Roc source (not a runtime capability
+## provider) for UTF-8 JSON payloads crossing `plaza_wants`,
+## `plaza_records`, `plaza_update`, and `plaza_snapshot` / `plaza_restore`.
+## Default bounds: `max_input_bytes = 65536`, `max_output_bytes = 65536`,
+## `max_nesting_depth = 64` (use `decode_bounded` / `encode_document` for
+## host-bounded local documents). Exposed by `platform.roc`,
+## `platform-pure.roc`, `platform-no-caps.roc`, and `package.roc`.
 DecodeError := [InvalidJson, InputTooLarge, NestingTooDeep, OutputTooLarge, InvalidNumber, MissingField, WrongType]
 
 decode_error_code : DecodeError -> U8
@@ -114,6 +123,59 @@ RocJson := [Null, Bool(Bool), Number(Str), String(Str), Array(List(RocJson)), Ob
 	as_object = |value| match value {
 		Object(fields) => Ok(fields)
 		_ => Err(DecodeError.WrongType)
+	}
+
+	## Whether the JSON value is `null`.
+	is_null : RocJson -> Bool
+	is_null = |value| match value {
+		Null => Bool.True
+		_ => Bool.False
+	}
+
+	## Whether `value` is an object containing `key`.
+	has_key : RocJson, Str -> Bool
+	has_key = |value, key| Outcome.is_ok(get(value, key))
+
+	## Field names of a JSON object in document order, or `[]` for non-objects.
+	keys : RocJson -> List(Str)
+	keys = |value| match value {
+		Object(fields) => List.map(fields, |field| field.key)
+		_ => []
+	}
+
+	## Look up `key` on a JSON object and require a string value.
+	get_string : RocJson, Str -> Outcome(Str)
+	get_string = |value, key| match get(value, key) {
+		Ok(found) => as_string(found)
+		Err(error) => Err(error)
+	}
+
+	## Look up `key` on a JSON object and require a number lexeme.
+	get_number : RocJson, Str -> Outcome(Str)
+	get_number = |value, key| match get(value, key) {
+		Ok(found) => as_number(found)
+		Err(error) => Err(error)
+	}
+
+	## Look up `key` on a JSON object and require a boolean value.
+	get_bool : RocJson, Str -> Outcome(Bool)
+	get_bool = |value, key| match get(value, key) {
+		Ok(found) => as_bool(found)
+		Err(error) => Err(error)
+	}
+
+	## Look up `key` on a JSON object and require an array value.
+	get_array : RocJson, Str -> Outcome(List(RocJson))
+	get_array = |value, key| match get(value, key) {
+		Ok(found) => as_array(found)
+		Err(error) => Err(error)
+	}
+
+	## Look up `key` on a JSON object and require a nested object value.
+	get_object : RocJson, Str -> Outcome(List({ key : Str, value : RocJson }))
+	get_object = |value, key| match get(value, key) {
+		Ok(found) => as_object(found)
+		Err(error) => Err(error)
 	}
 
 	parse_value : List(U8), U64, U64 -> Outcome({ value : RocJson, next : U64 })
@@ -662,3 +724,28 @@ expect Outcome.is_ok(RocJson.encode_document(RocJson.String(RocJson.bytes_to_str
 expect Outcome.error_is(RocJson.decode_bounded(RocJson.depth_text(65), 1048576), DecodeError.NestingTooDeep)
 expect Outcome.error_is(RocJson.encode_document(RocJson.nested_value(65, RocJson.Null)), DecodeError.NestingTooDeep)
 expect Outcome.error_is(RocJson.encode_document(RocJson.Number("01")), DecodeError.InvalidNumber)
+
+# Typed object accessors and predicates
+expect RocJson.is_null(RocJson.Null)
+expect !RocJson.is_null(RocJson.Bool(Bool.False))
+expect {
+	obj = RocJson.Object([
+		{ key: "name", value: RocJson.String("super") },
+		{ key: "count", value: RocJson.Number("42") },
+		{ key: "ready", value: RocJson.Bool(Bool.True) },
+		{ key: "tags", value: RocJson.Array([RocJson.String("android")]) },
+		{ key: "meta", value: RocJson.Object([{ key: "v", value: RocJson.Number("1") }]) },
+	])
+	RocJson.has_key(obj, "name")
+	and !RocJson.has_key(obj, "missing")
+	and RocJson.keys(obj) == ["name", "count", "ready", "tags", "meta"]
+	and RocJson.keys(RocJson.Array([])) == []
+	and Outcome.value_or(RocJson.get_string(obj, "name"), "") == "super"
+	and Outcome.value_or(RocJson.get_number(obj, "count"), "") == "42"
+	and Outcome.value_or(RocJson.get_bool(obj, "ready"), Bool.False)
+	and Outcome.is_ok(RocJson.get_array(obj, "tags"))
+	and Outcome.is_ok(RocJson.get_object(obj, "meta"))
+	and Outcome.error_is(RocJson.get_string(obj, "missing"), DecodeError.MissingField)
+	and Outcome.error_is(RocJson.get_string(obj, "count"), DecodeError.WrongType)
+	and Outcome.error_is(RocJson.get_bool(obj, "name"), DecodeError.WrongType)
+}

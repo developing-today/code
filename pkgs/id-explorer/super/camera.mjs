@@ -79,7 +79,14 @@ export function cameraFrame(previous,player,hotel,{
   const minY=p.y+(H/2-yMax)/z,maxY=p.y+(H/2-yMin)/z
   tx=clamp(tx,p.x-xRange,p.x+xRange)
   ty=clamp(ty,minY,maxY)
-  const rawBounds=p.y>=220&&!riding?hotel.bounds(p.x,p.y):null
+  let rawBounds=p.y>=220&&!riding?hotel.bounds(p.x,p.y):null
+  if(rawBounds?.name==='Arcade'){
+    // The open south aisle continues into the Atrium. Follow across it
+    // without pushing the view a half-screen north. Ease in the eastern
+    // partition only as we approach the Backroom door (y=1250..1370).
+    const aisle=clamp((p.y-1370)/(rawBounds.bottom-1370),0,1)
+    rawBounds={...rawBounds,bottom:exterior.bottom,right:rawBounds.right+w/2*aisle}
+  }
   const pinBackroomEast=Boolean(rawBounds&&isBackroomBounds(rawBounds)&&w>rawBounds.right-rawBounds.left)
   const roomBounds=reduced&&!pinBackroomEast?null:rawBounds
   if(roomBounds){

@@ -367,8 +367,9 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
         if(!command) throw new Error("No move");
         job=null;
         message="";
-        if(pairedGame) selectPlayer(2);
-        send(command);
+        // A separate seat change repaints Black's turn, which immediately
+        // schedules another job and blocks this move. Claim and play together.
+        send(command,false,pairedGame ? 2 : undefined);
         if(pairedGame && ended(id,current().records())) selectPlayer(1);
       } catch {
         if(cancelled()) return;
@@ -459,7 +460,9 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
       "Black "+(r.board.split("X").length-1)+"  ·  White "+(r.board.split("O").length-1);
     if(!message && pairedGame && !over) {
       const other=id==="chess"?"White":"Red";
-      note.textContent=other+" · "+(r.white_player??r.red_player)+"     Black · "+r.black_player;
+      note.textContent=mode==="shared"
+        ? other+" · "+(r.white_player??r.red_player)+"     Black · "+r.black_player
+        : "You · "+other+"     Computer · Black";
     }
     body.append(note);
     const actions=el("div","board-actions");

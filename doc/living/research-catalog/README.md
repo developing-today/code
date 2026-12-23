@@ -1,7 +1,7 @@
 ---
 created: 2026-12-20
-last-modified: 2026-12-20
-revision: 2
+last-modified: 2026-12-23
+revision: 3
 ---
 
 # Research Catalog
@@ -22,15 +22,16 @@ Living, cross-domain research section covering every game/platform, software/too
 
 ## Categories
 
-| Category                         | Index                                                            | Current Entries                                                                                                                                                                                                                                                           |
-| -------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Games / Platforms / Systems**  | [`games/README.md`](games/README.md)                             | Pointer to canonical `doc/roc-arcade-program/games/` (1,214 unique entries + 199 tags in `#28437`)                                                                                                                                                                        |
-| **Software / Tools / Libraries** | [`software-tools/README.md`](software-tools/README.md)           | 11 entries: `roc`, `iroh`, `cloudflare-workerd`, `turso-libsql`, `prosemirror`, `mcpx`, `agent-fs`, `llm-wiki`, `openfeature-otel`, `mml-webaudio-chiptune` (draft), `accesskit-aria-canvas` (draft)                                                                      |
-| **Protocols / Standards**        | [`protocols-standards/README.md`](protocols-standards/README.md) | 10 entries: `id-graph-v1`, `id-run-v1`, `id-leaderboard-v1`, `id-wants-protocol`, `drive-patch-exchange-v2`, `prosemirror-collab-steps`, `webtransport-webrtc` (draft), `wasi-preview2-component-model` (draft), `hrana-sqlite-wal` (draft), `bbs-doorsys-fossil` (draft) |
-| **Topics / Concepts**            | [`topics-concepts/README.md`](topics-concepts/README.md)         | 7 entries: `deterministic-replay-overlays`, `multi-transport-carriers`, `signed-validators-offline-audit`, `graph-sharding-100m-to-1b`, `version-algebra-git-tags`, `crdts-vs-operational-transform` (draft), `zkvm-lockstep-replay-formats` (draft)                      |
-| **Crosscutting Concerns**        | [`crosscutting/README.md`](crosscutting/README.md)               | `latency-ladder`, `ux-mobile-accessibility`, `security-fail-closed-jurisdictions`, `offline-sync-revalidation`, `testing-doctrine-pbt-mbt`, `declarative-cf-turso-deploy`                                                                                                 |
+| Category                         | Index                                                            | Current Entries                                                                                                                                                                                                                                                                                                                          |
+| -------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Games / Platforms / Systems**  | [`games/README.md`](games/README.md)                             | Pointer to canonical `doc/roc-arcade-program/games/` (1,214 unique entries + 199 tags in `#28437`)                                                                                                                                                                                                                                       |
+| **Software / Tools / Libraries** | [`software-tools/README.md`](software-tools/README.md)           | 12 entries: `roc`, `iroh`, `cloudflare-workerd`, `turso-libsql`, `prosemirror`, `mcpx`, `agent-fs`, `llm-wiki`, `openfeature-otel`, `mml-webaudio-chiptune` (draft), `accesskit-aria-canvas` (draft), `wfp-dynamic-dispatch-isolation` (draft)                                                                                           |
+| **Protocols / Standards**        | [`protocols-standards/README.md`](protocols-standards/README.md) | 12 entries: `id-graph-v1`, `id-run-v1`, `id-leaderboard-v1`, `id-wants-protocol`, `drive-patch-exchange-v2`, `prosemirror-collab-steps`, `webtransport-webrtc` (draft), `wasi-preview2-component-model` (draft), `hrana-sqlite-wal` (draft), `bbs-doorsys-fossil` (draft), `gopher-gemini-spartan` (draft), `quic-masque-relays` (draft) |
+| **Topics / Concepts**            | [`topics-concepts/README.md`](topics-concepts/README.md)         | 9 entries: `deterministic-replay-overlays`, `multi-transport-carriers`, `signed-validators-offline-audit`, `graph-sharding-100m-to-1b`, `version-algebra-git-tags`, `crdts-vs-operational-transform` (draft), `zkvm-lockstep-replay-formats` (draft), `ecs-archetype-rollback` (draft), `content-addressed-bao-merkle` (draft)           |
+| **Crosscutting Concerns**        | [`crosscutting/README.md`](crosscutting/README.md)               | `latency-ladder`, `ux-mobile-accessibility`, `security-fail-closed-jurisdictions`, `offline-sync-revalidation`, `testing-doctrine-pbt-mbt`, `declarative-cf-turso-deploy`                                                                                                                                                                |
 
 ## Change log
 
 - r1 (2026-12-20): Created living Research Catalog structure with template, five category indexes, and 26 initial entries grounded in verified repo state.
 - r2 (2026-12-20): Wave 5 recursive exploration Passes 1 & 2 under Root Epic `#28659` — **34 total entries** (+8 starter drafts, 5 next-wave discoveries queued in `program-status-tracker/README.md`).
+- r3 (2026-12-23): Pass 3 recursive exploration under `#29321` / `#28659` — **39 total entries** (+5 starter drafts: `gopher-gemini-spartan`, `quic-masque-relays`, `ecs-archetype-rollback`, `content-addressed-bao-merkle`, `wfp-dynamic-dispatch-isolation`).

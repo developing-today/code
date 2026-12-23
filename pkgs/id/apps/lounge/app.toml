@@ -3,6 +3,8 @@ id = "lounge"
 name = "Lounge"
 version = "0.1.0"
 description = "Presence and capabilities lounge app welcoming arrivals via chat.say and polling time.now across roc-world, roc-web-wasm, and roc-stdio."
+primary_genre = "social"
+genres = ["social", "collaboration"]
 
 [program]
 kind = "roc-world"

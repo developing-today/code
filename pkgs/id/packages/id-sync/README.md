@@ -112,3 +112,20 @@ node examples/roc-web-wasm/test/ordered-log.mjs
 Set `ID_LOG_BASELINE` to a directory containing both prior `*-web.wasm` files
 to run the same checks against them for smaller inputs. Timings are single
 samples for inspection and do not gate correctness.
+## Exported functions and nominal types
+
+- `Cursor`
+  - Functions: `inspect`, `contiguous_through`, `contiguous_in_window`, `advance`, `resume`, `replay_window`.
+- `LogicalClock`
+  - Types: `Stamp := { tick : U64, writer : U64 }`.
+  - Functions: `zero`, `advance`, `reserve`, `receive`, `compare`, `is_before`, `is_after`, `max`.
+- `OrderedLog`
+  - Functions: `normalize`, `merge`, `merge_all`, `high_water`.
+- `Outbox`
+  - Functions: `restore`, `enqueue`, `replay`, `replay_after`, `acknowledge`, `acknowledge_sent`.
+- `Reconcile`
+  - Types: `Conflict := { base : Str, local : Str, remote : Str }`.
+  - Functions: `field`, `resolve`.
+- `Register`
+  - Types: `Entry := { stamp : LogicalClock.Stamp, content : [Present(Str), Deleted] }`.
+  - Functions: `merge`, `merge_all`, `merge_checked` (caps batch size up to 256), `merge_checked_with_limits` (adds UTF-8 `text_bytes` budget check).
