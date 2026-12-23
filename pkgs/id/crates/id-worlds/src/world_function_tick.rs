@@ -219,7 +219,12 @@ pub enum FunctionTickDriverCheckpointError {
     ZeroStrikeLimit,
     /// A checkpoint listed one (user, binding) record more than once.
     #[error("function tick checkpoint repeats binding {user}/{name}")]
-    DuplicateBinding { user: String, name: String },
+    DuplicateBinding {
+        /// The user owning the duplicated binding.
+        user: String,
+        /// The duplicated binding name.
+        name: String,
+    },
 }
 
 impl FunctionTickDriver {
@@ -646,5 +651,172 @@ mod tests {
         assert_eq!(alice.strikes, 0);
         assert!(driver.unbind("nobody", NAME));
         assert!(!driver.unbind("nobody", NAME));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn ident_strategy() -> impl Strategy<Value = String> {
+        "[a-z][a-z0-9_-]{0,11}"
+    }
+
+    proptest! {
+        #[test]
+        fn step_orders_bindings_by_sorted_key_rotated_by_tick(
+            pairs in prop::collection::btree_set((ident_strategy(), ident_strategy()), 0..=8),
+            tick in any::<u64>(),
+        ) {
+            let mut driver = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+            for (user, name) in &pairs {
+                driver.bind(user, name);
+            }
+
+            let mut asked = Vec::new();
+            let log = driver.step(tick, |user, name| {
+                asked.push((user.to_owned(), name.to_owned()));
+                Vec::new()
+            });
+
+            let mut expected: Vec<(String, String)> = pairs.into_iter().collect();
+            let start = rotation_start(tick, expected.len());
+            expected.rotate_left(start);
+
+            let observed: Vec<(String, String)> = log
+                .bindings
+                .iter()
+                .map(|b| (b.user.clone(), b.name.clone()))
+                .collect();
+
+            prop_assert_eq!(log.tick, tick);
+            prop_assert_eq!(observed, expected.clone());
+            prop_assert_eq!(asked, expected);
+            for entry in &log.bindings {
+                prop_assert_eq!(&entry.row, &OutcomeRow::NotPublished);
+                prop_assert_eq!(&entry.intent, &TickIntent::Default);
+                prop_assert_eq!(entry.fuel, 0);
+                prop_assert_eq!(entry.strikes, 0);
+                prop_assert!(!entry.suspended);
+            }
+        }
+
+        #[test]
+        fn bind_unbind_resume_and_strike_limit_invariants(
+            user in ident_strategy(),
+            name in ident_strategy(),
+            limit in any::<u32>(),
+        ) {
+            let mut driver = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+            driver.set_strike_limit(limit);
+            prop_assert_eq!(driver.checkpoint().strike_limit, limit.max(1));
+
+            prop_assert_eq!(driver.record(&user, &name), None);
+            prop_assert!(!driver.resume(&user, &name));
+            prop_assert!(!driver.unbind(&user, &name));
+
+            driver.bind(&user, &name);
+            driver.bind(&user, &name);
+            prop_assert_eq!(driver.record(&user, &name), Some(BindingRecord::default()));
+            prop_assert!(driver.resume(&user, &name));
+            prop_assert!(driver.unbind(&user, &name));
+            prop_assert!(!driver.unbind(&user, &name));
+            prop_assert_eq!(driver.record(&user, &name), None);
+        }
+
+        #[test]
+        fn checkpoint_json_roundtrip_and_validation_guards(
+            pairs in prop::collection::btree_set((ident_strategy(), ident_strategy()), 1..=6),
+            limit in 1_u32..=100,
+        ) {
+            let mut driver = FunctionTickDriver::new(FunctionHost::new(SandboxLimits::default()));
+            driver.set_strike_limit(limit);
+            for (user, name) in &pairs {
+                driver.bind(user, name);
+            }
+
+            let checkpoint = driver.checkpoint();
+            let encoded = serde_json::to_vec(&checkpoint).unwrap();
+            let decoded: FunctionTickDriverCheckpoint = serde_json::from_slice(&encoded).unwrap();
+            prop_assert_eq!(&decoded, &checkpoint);
+
+            let restored = FunctionTickDriver::from_checkpoint(
+                SandboxLimits::default(),
+                decoded.clone(),
+                |_| None,
+            )
+            .unwrap();
+            prop_assert_eq!(restored.checkpoint(), checkpoint);
+
+            let mut zero_limit = decoded.clone();
+            zero_limit.strike_limit = 0;
+            let zero_err = FunctionTickDriver::from_checkpoint(
+                SandboxLimits::default(),
+                zero_limit,
+                |_| None,
+            );
+            prop_assert!(matches!(
+                zero_err,
+                Err(FunctionTickDriverCheckpointError::ZeroStrikeLimit)
+            ));
+
+            let mut dup = decoded;
+            let first = dup.bindings[0].clone();
+            dup.bindings.push(first.clone());
+            let dup_err = FunctionTickDriver::from_checkpoint(
+                SandboxLimits::default(),
+                dup,
+                |_| None,
+            );
+            prop_assert!(matches!(
+                dup_err,
+                Err(FunctionTickDriverCheckpointError::DuplicateBinding { user, name })
+                    if user == first.user && name == first.name
+            ));
+        }
+
+        #[test]
+        fn outcome_row_strike_classification_is_consistent(
+            version in any::<u64>(),
+            msg in "[a-z ]{0,24}",
+        ) {
+            prop_assert_eq!(OutcomeRow::Success { version }.strike(), Some(false));
+            prop_assert_eq!(
+                OutcomeRow::FuelExhausted {
+                    version,
+                    message: msg.clone(),
+                }
+                .strike(),
+                Some(true)
+            );
+            prop_assert_eq!(
+                OutcomeRow::Crash {
+                    version,
+                    message: msg.clone(),
+                }
+                .strike(),
+                Some(true)
+            );
+            prop_assert_eq!(OutcomeRow::AwaitingRecovery { version }.strike(), Some(true));
+            prop_assert_eq!(
+                OutcomeRow::InputRefused {
+                    version,
+                    message: msg,
+                }
+                .strike(),
+                None
+            );
+            prop_assert_eq!(
+                OutcomeRow::BudgetExhausted {
+                    scope: BudgetScope::World,
+                }
+                .strike(),
+                None
+            );
+            prop_assert_eq!(OutcomeRow::NotPublished.strike(), None);
+            prop_assert_eq!(OutcomeRow::Suspended.strike(), None);
+        }
     }
 }
