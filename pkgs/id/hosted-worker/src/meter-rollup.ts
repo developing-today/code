@@ -25,6 +25,7 @@ export const METER_ROLLUP_PATH = "/v1/meter/rollup";
 export const METER_DRIVER_NAME = "meter_rollup_driver";
 export const DEFAULT_METER_BINDINGS_PER_PAGE = 50;
 export const DEFAULT_METER_BINDINGS_PER_TICK = 200;
+export const DEFAULT_METER_CONCURRENCY = 8;
 
 export type UserStubFor = (bindingId: string, jurisdiction: Jurisdiction) => { fetch(req: Request): Promise<Response> };
 
@@ -89,14 +90,22 @@ async function writeState(db: TenancyDatabase, state: DriverState): Promise<void
   await stmt.run();
 }
 
+function requirePositiveInt(name: string, value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new RangeError(`${name} must be a positive safe integer (got ${String(value)})`);
+  }
+  return value;
+}
+
 /** Read one binding's rollup from its UserDO. Throws on any failure. */
 export async function readBindingRollup(
   env: MeterDriverEnv,
   userStubFor: UserStubFor,
   bindingId: string,
   day: string,
+  registry: TenancyRegistry = new TenancyRegistry(env.TENANCY_DB),
 ): Promise<MeterRollup> {
-  const binding = await new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
+  const binding = await registry.binding(bindingId);
   if (binding === null || binding.tenantJurisdiction === null || binding.tenantJurisdiction === undefined) {
     throw new Error("binding has no central tenant jurisdiction");
   }
@@ -142,13 +151,15 @@ export async function readBindingRollup(
 export async function meterTick(
   env: MeterDriverEnv,
   userStubFor: UserStubFor,
-  opts: { now?: Date; bindings?: number; maxBindings?: number } = {},
+  opts: { now?: Date; bindings?: number; maxBindings?: number; concurrency?: number } = {},
 ): Promise<DriverState | null> {
   const db = env.TENANCY_DB;
   if (db === undefined) return null;
   const day = (opts.now ?? new Date()).toISOString().slice(0, 10);
-  const page = opts.bindings ?? DEFAULT_METER_BINDINGS_PER_PAGE;
-  let budget = opts.maxBindings ?? DEFAULT_METER_BINDINGS_PER_TICK;
+  const page = requirePositiveInt("bindings", opts.bindings ?? DEFAULT_METER_BINDINGS_PER_PAGE);
+  let budget = requirePositiveInt("maxBindings", opts.maxBindings ?? DEFAULT_METER_BINDINGS_PER_TICK);
+  const concurrency = requirePositiveInt("concurrency", opts.concurrency ?? DEFAULT_METER_CONCURRENCY);
+  const registry = new TenancyRegistry(db);
   const state = await readState(db, day);
   while (!state.done && budget > 0) {
     const limit = Math.min(page, budget);
@@ -162,24 +173,33 @@ export async function meterTick(
           .bind(state.after, limit)
           .all<{ binding_id: string }>()
       ).results ?? [];
-    for (const row of rows) {
-      const bindingId = String(row.binding_id);
-      try {
-        const rollup = await readBindingRollup(env, userStubFor, bindingId, day);
-        const stmt = (
-          db.prepare(
-            "UPDATE account SET meter_rollup = ? WHERE account_id = (SELECT account_id FROM binding WHERE binding_id = ?)",
-          ) as unknown as ListStatement
-        ).bind(JSON.stringify(rollup), bindingId);
-        if (typeof stmt.run !== "function") throw new Error("tenancy registry cannot write");
-        await stmt.run();
-        state.written++;
-      } catch {
-        // A binding that cannot report keeps yesterday's rollup; the
-        // failure count tells an operator how many were missed today.
-        state.failures++;
+    for (let offset = 0; offset < rows.length; offset += concurrency) {
+      const chunk = rows.slice(offset, offset + concurrency);
+      const outcomes = await Promise.all(
+        chunk.map(async (row) => {
+          const bindingId = String(row.binding_id);
+          try {
+            const rollup = await readBindingRollup(env, userStubFor, bindingId, day, registry);
+            const stmt = (
+              db.prepare(
+                "UPDATE account SET meter_rollup = ? WHERE account_id = (SELECT account_id FROM binding WHERE binding_id = ?)",
+              ) as unknown as ListStatement
+            ).bind(JSON.stringify(rollup), bindingId);
+            if (typeof stmt.run !== "function") throw new Error("tenancy registry cannot write");
+            await stmt.run();
+            return { bindingId, ok: true };
+          } catch {
+            // A binding that cannot report keeps yesterday's rollup; the
+            // failure count tells an operator how many were missed today.
+            return { bindingId, ok: false };
+          }
+        }),
+      );
+      for (const outcome of outcomes) {
+        if (outcome.ok) state.written++;
+        else state.failures++;
+        state.after = outcome.bindingId;
       }
-      state.after = bindingId;
     }
     budget -= rows.length;
     if (rows.length < limit) state.done = true;
