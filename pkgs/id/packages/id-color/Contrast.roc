@@ -1,6 +1,9 @@
 ## Opaque sRGB contrast using the existing color utility's integer lookup table.
 Contrast := {}.{
-    Color := { r : U8, g : U8, b : U8 }.{}
+    Color := { r : U8, g : U8, b : U8 }.{
+        is_eq : Color, Color -> Bool
+        is_eq = |a, b| a.r == b.r and a.g == b.g and a.b == b.b
+    }
     Report := {
         ratio_hundredths : U64,
         aa_normal : Bool,
@@ -57,7 +60,18 @@ Contrast := {}.{
         if large_text { report.aaa_large } else { report.aaa_normal }
     }
 
-    Target := [AaNormal, AaLarge, AaaNormal, AaaLarge].{}
+    Target := [AaNormal, AaLarge, AaaNormal, AaaLarge].{
+        is_eq : Target, Target -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : Target -> U64
+        rank = |value| match value {
+            AaNormal => 0
+            AaLarge => 1
+            AaaNormal => 2
+            AaaLarge => 3
+        }
+    }
     Selection := [NoMatch, Chosen(Color)].{}
     PaletteFailure := [TooManyCandidates].{}
 
@@ -230,8 +244,8 @@ Contrast := {}.{
     is_dark = |c| !is_light(c)
 
     ## Check whether an evaluated report satisfies a named WCAG `Target`.
-    meets_target : Report, Target -> Bool
-    meets_target = |report, target| match target {
+    report_meets : Report, Target -> Bool
+    report_meets = |report, target| match target {
         Target.AaNormal => report.aa_normal
         Target.AaLarge => report.aa_large
         Target.AaaNormal => report.aaa_normal
@@ -324,7 +338,7 @@ expect Contrast.to_hex(Contrast.black) == "#000000"
 expect Contrast.to_hex(Contrast.white) == "#ffffff"
 expect Contrast.is_dark(Contrast.black) == Bool.True
 expect Contrast.is_dark(Contrast.white) == Bool.False
-expect Contrast.meets_target(Contrast.evaluate(Contrast.black, Contrast.white), Contrast.Target.AaaNormal) == Bool.True
+expect Contrast.report_meets(Contrast.evaluate(Contrast.black, Contrast.white), Contrast.Target.AaaNormal) == Bool.True
 expect Contrast.ratio_str(Contrast.evaluate(Contrast.black, Contrast.white)) == "21.00:1"
 expect match Contrast.best_contrast(Contrast.white, [Contrast.rgb(128, 128, 128), Contrast.black, Contrast.white]) {
     Ok(Contrast.Selection.Chosen(c)) => c == Contrast.black
