@@ -151,8 +151,28 @@ pub trait BlockList: std::fmt::Debug + Send + Sync + 'static {
     }
 
     /// The [`BlockLookup`] form of [`BlockList::ip_blocked`].
+    ///
+    /// For dual-stack IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`), checks
+    /// both the literal IPv6 form and the mapped IPv4 form so an IPv4 block
+    /// cannot be bypassed over an IPv6 dual-stack socket.
     fn ip_lookup(&self, ip: &std::net::IpAddr) -> BlockLookup {
-        self.lookup(BlockKind::Ip, ip.to_string().as_bytes())
+        let primary = self.lookup(BlockKind::Ip, ip.to_string().as_bytes());
+        if matches!(primary, BlockLookup::Blocked) {
+            return BlockLookup::Blocked;
+        }
+        if let std::net::IpAddr::V6(v6) = ip
+            && let Some(v4) = v6.to_ipv4_mapped()
+        {
+            let mapped = self.lookup(BlockKind::Ip, v4.to_string().as_bytes());
+            if matches!(mapped, BlockLookup::Blocked) {
+                return BlockLookup::Blocked;
+            }
+            if matches!(primary, BlockLookup::Indeterminate(_)) {
+                return primary;
+            }
+            return mapped;
+        }
+        primary
     }
 
     /// Whether the endpoint with this 32-byte key is blocked.
@@ -169,9 +189,18 @@ pub trait BlockList: std::fmt::Debug + Send + Sync + 'static {
 
     /// Whether this IP is blocked. IP rows name the address in its text
     /// form (as the storage tests write them), so the check formats `ip`
-    /// the same way.
+    /// the same way, and also checks the mapped IPv4 form for dual-stack
+    /// IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`).
     fn ip_blocked(&self, ip: &std::net::IpAddr) -> bool {
-        self.is_blocked(BlockKind::Ip, ip.to_string().as_bytes())
+        if self.is_blocked(BlockKind::Ip, ip.to_string().as_bytes()) {
+            return true;
+        }
+        if let std::net::IpAddr::V6(v6) = ip
+            && let Some(v4) = v6.to_ipv4_mapped()
+        {
+            return self.is_blocked(BlockKind::Ip, v4.to_string().as_bytes());
+        }
+        false
     }
 }
 
