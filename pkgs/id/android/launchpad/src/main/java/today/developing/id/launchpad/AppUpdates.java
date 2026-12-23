@@ -126,6 +126,8 @@ final class AppUpdates {
                 .setNegativeButton("Close", null).show();
         dialog.setOnDismissListener(d -> { dialog = null; waiting = null; });
         render();
+        // A manual visit checks even when the scheduled check ran earlier today.
+        if (waiting == null && !busy && !available()) refresh();
     }
 
     private void render() {

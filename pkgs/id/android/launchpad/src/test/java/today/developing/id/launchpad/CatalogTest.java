@@ -238,4 +238,31 @@ public class CatalogTest {
         assertThrows(JSONException.class, () -> Catalog.publicSnapshot(null, 0L));
         assertThrows(JSONException.class, () -> Catalog.bundled(null));
     }
+
+    @Test public void racingRoutesRoundTripThroughAndroidWithoutPrivateState() throws JSONException {
+        String path = "/try/live/races/?game=";
+        for (String id : new String[]{"summit-circuit","powder-gates","windward","skyline-roll"}) {
+            JSONObject item = listing(id).put("launch", path + id);
+            for (String filter : new String[]{"Racing", "Featured", "Games"}) {
+                assertTrue(Catalog.matches(item, "", filter));
+            }
+            String url = Catalog.ORIGIN + path + id;
+            assertEquals(url, Catalog.destination(item, null));
+            assertEquals(url, HostedLinks.incoming(url + "&token=redacted#private"));
+            assertEquals(url, HostedLinks.share(url + "&cabinet=1"));
+            assertEquals(Catalog.listingUrl(id), Catalog.destination(item.put("launch", path + "unknown"), null));
+            item.put("namespace", "publisher").put("launch", path + id);
+            assertEquals(Catalog.listingUrl(id), Catalog.destination(item, null));
+            assertFalse(Catalog.matches(item, "", "Featured"));
+            assertFalse(Catalog.matches(item, "", "Racing"));
+        }
+    }
+
+    @Test public void editorialPicksRankAboveUnknownsAndGenreQueriesUseTags() throws JSONException {
+        JSONObject unknown = listing("other");
+        JSONObject sailing = listing("windward").put("tags", new JSONArray().put("sailing"));
+        assertTrue(Catalog.priority(sailing) < Catalog.priority(unknown));
+        assertTrue(Catalog.matches(sailing, "sailing", "Games"));
+        assertFalse(Catalog.matches(sailing.put("playable", false), "", "Featured"));
+    }
 }
