@@ -80,6 +80,9 @@ export { PublicPlaneDO } from "./public-plane-do.ts";
 // (jurisdiction, hash shard), called only by UserDO and the scheduled
 // handler with an internal header the front door never forwards.
 export { BlobHolderDO } from "./blob-holder-do.ts";
+/** The hourly trigger that runs only the holder and meter steps;
+ * `23 *\/6 * * *` also runs the publication sweep (wrangler.toml). */
+const BACKGROUND_CRON = "41 * * * *";
 import { HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
 import { holderTick, type HolderDriverEnv } from "./blob-holder-backfill.ts";
 import { HDR_METER_ROLLUP, meterTick, type MeterDriverEnv } from "./meter-rollup.ts";
@@ -431,7 +434,24 @@ export default {
       // operator credential (MIGRATION_OPERATOR_TOKEN).
       const caller = authenticateFrontDoor(req, frontDoorCallersFromEnv(env.FRONT_DOOR_CALLERS));
       const bindingId = caller.bindingId;
-      const binding = await new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
+      // #29625: the central registry read and the migration directory
+      // reads are independent, so all three start together and a
+      // request pays one round trip, not two. Their results are still
+      // checked in the same order: the registry refusals come first.
+      const registryRead = new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
+      const directoryRead = env.HOSTED_DIRECTORY
+        ? (async () => {
+            const directory = new PersistentHostedAccountDirectory(env.HOSTED_DIRECTORY!);
+            return await Promise.all([
+              directory.findRoutingMetadataByBindingId(bindingId),
+              directory.findLegacyByBindingId(bindingId),
+            ]);
+          })()
+        : null;
+      // A refused request never awaits the directory read; keep its
+      // failure from surfacing as an unhandled rejection.
+      directoryRead?.catch(() => {});
+      const binding = await registryRead;
       if (binding === null) {
         throw new FailClosed(403, "registry_binding_missing", "no central binding record exists; failing closed");
       }
@@ -453,19 +473,14 @@ export default {
         );
       }
       const jurisdiction = binding.tenantJurisdiction ?? caller.jurisdiction;
-      if (env.HOSTED_DIRECTORY) {
+      if (directoryRead) {
         // Central TENANCY_DB owns account/binding identity, status and the
         // active jurisdiction. HOSTED_DIRECTORY retains only operational
         // migration phase and unknown-residency legacy inventory: those
         // facts have no central equivalent yet. Its copied subject key is
         // never used to select or authorize a route.
-        const directory = new PersistentHostedAccountDirectory(env.HOSTED_DIRECTORY);
         try {
-          // Two independent reads: run them together, one round trip.
-          const [routeMetadata, legacyRecord] = await Promise.all([
-            directory.findRoutingMetadataByBindingId(bindingId),
-            directory.findLegacyByBindingId(bindingId),
-          ]);
+          const [routeMetadata, legacyRecord] = await directoryRead;
           if (legacyRecord && routeMetadata) {
             throw new FailClosed(
               503,
@@ -632,7 +647,7 @@ export default {
    * calls, the one place the sweep header is ever set. An
    * unconfigured public plane skips the tick; a configured plane
    * whose sweep fails fails the invocation loudly. */
-  async scheduled(_event: { cron: string }, env: Env): Promise<void> {
+  async scheduled(event: { cron: string }, env: Env): Promise<void> {
     // #29536: one bounded step of the plaintext blob holder backfill
     // and sweeps. Its failures are its own and never stop the
     // publication sweep below.
@@ -648,6 +663,13 @@ export default {
       console.error("meter rollup tick failed", e instanceof Error ? e.message : String(e));
     });
     const background = Promise.all([holders, meters]);
+    // The holder and meter steps run on every trigger (hourly, so a
+    // pass reaches 4,800 bindings a day); the publication sweep keeps
+    // its own six-hourly trigger.
+    if (event.cron === BACKGROUND_CRON) {
+      await background;
+      return;
+    }
     if (!env.PUBLIC_PLANE || typeof env.PUBLIC_PLANE.get !== "function") {
       await background;
       return;
