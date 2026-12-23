@@ -307,10 +307,10 @@ export function visible(place,actor){
 function missingEntitlement(place,actor,context){
   if(place.minCoins>0){
     const coins=context?.coinBalance?.(actor)
-    if(!Number.isSafeInteger(coins)||coins<place.minCoins)return 'coins_required'
+    if(!Number.isSafeInteger(coins)||coins<place.minCoins)return {allowed:false,ticket:null,reason:'coins_required'}
   }
-  if(place.requiredAchievements?.some(id=>context?.hasAchievement?.(actor,id)!==true))return 'achievement_required'
-  if(place.requiredTitles?.some(title=>context?.hasTitle?.(actor,title)!==true))return 'title_required'
+  if(place.requiredAchievements?.some(id=>context?.hasAchievement?.(actor,id)!==true))return {allowed:false,ticket:null,reason:'achievement_required'}
+  if(place.requiredTitles?.some(title=>context?.hasTitle?.(actor,title)!==true))return {allowed:false,ticket:null,reason:'title_required'}
   return null
 }
 
@@ -341,8 +341,8 @@ export function evaluateAccess(place,actor,credentials={},context={}){
       if(!verifyPassword(rawPw,place.passwordHash))return {allowed:false,ticket:null,reason:'password_invalid'}
     }
   }
-  const reason=missingEntitlement(place,actor,context)
-  if(reason)return {allowed:false,ticket:null,reason}
+  const refusal=missingEntitlement(place,actor,context)
+  if(refusal)return refusal
   return {allowed:true,ticket:inviteOk?place.epoch:0,pwEpoch:place.pwEpoch??0,reason:'ok'}
 }
 
