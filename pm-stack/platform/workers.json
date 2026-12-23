@@ -14,7 +14,7 @@
       "runDeploys": true,
       "address": "https://pm.security.cab",
       "next": "The platform the others join.",
-      "lastDeployedCommit": null
+      "lastDeployedCommit": "657de6720b81d7e353b1908c5dc8e7b49bb93076"
     },
     {
       "name": "pm-service",
@@ -66,7 +66,7 @@
       "workflow": "decision-events-worker-deploy.yml",
       "address": "https://decision-events.developing-today.workers.dev",
       "next": "Deployed from Actions with VERSION set to the full commit SHA and /health required to report that exact SHA. The broader PM migration will add the console's staged route-flip and rollback flow.",
-      "lastDeployedCommit": null
+      "lastDeployedCommit": "cc1ee3152a6050ce4f3ea5e556ed6cef01b75ae3"
     },
     {
       "name": "pm-notify",
@@ -328,6 +328,19 @@
       "lastDeployedCommit": null
     },
     {
+      "name": "id-mail",
+      "title": "id mail Worker",
+      "group": "id",
+      "path": "nixos/services/id-mail/worker",
+      "does": "POST-only Cloudflare Worker sending id confirmation and sign-in code emails for security.cab (deployed on Cloudflare as script name 'mail').",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "id-mail-worker-publish.yml",
+      "address": "https://mail.security.cab",
+      "next": "Registered for #28195 using config.json generator (worker='mail', retire=['id-mail']). Protected environment mail-worker-production (#23060) gates uploads; add GET /version contract or POST-only probe and seed baseline commit (#28197).",
+      "lastDeployedCommit": null
+    },
+    {
       "name": "id-worker-poc",
       "title": "id world in a Worker (proof)",
       "group": "id",
@@ -374,7 +387,8 @@
       "deploy": "actions",
       "workflow": "id-explorer-deploy.yml",
       "address": "https://id-launchpad.developing-today.workers.dev",
-      "next": "Read the active version from the Cloudflare census API; the automatic release passes the full source SHA to /version. Inventory inclusion does not establish the active version's source revision."
+      "next": "Read the active version from the Cloudflare census API; the automatic release passes the full source SHA to /version. Inventory inclusion does not establish the active version's source revision.",
+      "lastDeployedCommit": "96dd30a1050914a168b91917b0897a039785c318"
     },
     {
       "name": "lab-ops-hub",
@@ -413,7 +427,7 @@
       "workflow": "bedside-and-away-release.yml",
       "address": "https://bedside-and-away-backend.developing-today.workers.dev",
       "next": "Manual two-environment release via bedside-and-away-release.yml (cf workers versions create --prebuilt). Verified HTTP 401 fail-closed on 2026-12-21. Needs /version contract and baseline commit (#28195).",
-      "lastDeployedCommit": null
+      "lastDeployedCommit": "30f597665b066d9343072958294f4b70445ce571"
     }
   ]
 }
