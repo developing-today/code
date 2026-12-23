@@ -1739,7 +1739,7 @@ export class SuperWorld {
     }
     if(a.commit!==1)this.commitPoses()
     const cost=m?.type==='chat'?10:
-      m?.type==='postcard'||m?.type==='safety'||m?.type==='place'||m?.type==='shop'||m?.type==='friends'?5:
+      m?.type==='postcard'||m?.type==='safety'||m?.type==='place'||m?.type==='shop'||m?.type==='friends'||m?.type==='freight-page'?5:
       m?.type==='edit'?4:1
     if(!m||!charge(a,now,cost)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
@@ -1971,6 +1971,15 @@ export class SuperWorld {
       ws.serializeAttachment(a)
       this.publish({type:'pose',player:presence(a)},ws,undefined,{pos:p,topic:'pose'})
       return send(ws,{type:'achievement-display',badge})
+    }
+    if(m.type==='freight-page'){
+      if(!Number.isSafeInteger(m.request)||m.request<1)return
+      const result={type:'freight-page',actor:p.id,request:m.request}
+      if(a.registry!==1||m.actor!==p.id||!Number.isSafeInteger(m.cursor)||m.cursor<1)
+        return send(ws,{...result,error:'Reopen the return map.'})
+      // Never read a caller-supplied actor or expose this page to room peers.
+      const page=this.ctx.storage.transactionSync(()=>this.registry.listPage(p.id,m.cursor))
+      return send(ws,{...result,...page})
     }
     if(m.type==='freight') {
       if(!a.trip&&a.registry===1&&m.actor===p.id&&Number.isSafeInteger(m.request)) {
