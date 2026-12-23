@@ -48,6 +48,34 @@ Form := {}.{
         Ok(_) => Bool.True
         Err(_) => Bool.False
     }
+
+    ## Decode an optional text field with a default fallback when Missing.
+    ## Still fails on Duplicate or NotText shape errors.
+    text_or : List(Entry), Str, Str -> Try(Str, Failure)
+    text_or = |entries, name, fallback| match Form.optional_text(entries, name) {
+        Ok(Present(value)) => Ok(value)
+        Ok(Absent) => Ok(fallback)
+        Err(failure) => Err(failure)
+    }
+
+    ## Collect all text payloads for a repeatable field in input order.
+    ## Returns Ok([]) when absent; fails with NotText if any matching entry is NonText.
+    all_texts : List(Entry), Str -> Try(List(Str), Failure)
+    all_texts = |entries, name| collect_texts(entries, name, 0, [])
+
+    ## Return distinct field names present in entries in first-seen order.
+    field_names : List(Entry) -> List(Str)
+    field_names = |entries| List.fold(entries, [], |seen, entry|
+        if List.contains(seen, entry.name) { seen } else { List.append(seen, entry.name) })
+
+    ## Return distinct field names present in entries that are not in allowed, in first-seen order.
+    unexpected_fields : List(Entry), List(Str) -> List(Str)
+    unexpected_fields = |entries, allowed| List.fold(Form.field_names(entries), [], |extra, name|
+        if List.contains(allowed, name) { extra } else { List.append(extra, name) })
+
+    ## Count schema-order shape failures for the requested required field names.
+    failure_count : List(Entry), List(Str) -> U64
+    failure_count = |entries, names| List.len(Form.failures(entries, names))
 }
 
 scan : List(Form.Entry), Str, U64, [Unseen, Seen(Str), Other] -> Try(Str, Form.Failure)
@@ -70,6 +98,21 @@ scan = |entries, name, index, found| match List.get(entries, index) {
                     scan(entries, name, index + 1, value)
                 }
                 _ => Err({ field: name, reason: Duplicate })
+            }
+        }
+    }
+}
+
+collect_texts : List(Form.Entry), Str, U64, List(Str) -> Try(List(Str), Form.Failure)
+collect_texts = |entries, name, index, values| match List.get(entries, index) {
+    Err(_) => Ok(values)
+    Ok(entry) => {
+        if entry.name != name {
+            collect_texts(entries, name, index + 1, values)
+        } else {
+            match entry.value {
+                Text(body) => collect_texts(entries, name, index + 1, List.append(values, body))
+                NonText => Err({ field: name, reason: NotText })
             }
         }
     }
@@ -123,4 +166,23 @@ expect {
         Err(f) => f.reason == NotText
         _ => Bool.False
     }
+}
+
+expect {
+    entries = [
+        { name: "title", value: Text("hello") },
+        { name: "tag", value: Text("a") },
+        { name: "tag", value: Text("b") },
+        { name: "file", value: NonText },
+    ]
+    Form.text_or(entries, "title", "default") == Ok("hello")
+        and Form.text_or(entries, "missing", "default") == Ok("default")
+        and Form.text_or(entries, "tag", "default") == Err({ field: "tag", reason: Duplicate })
+        and Form.text_or(entries, "file", "default") == Err({ field: "file", reason: NotText })
+        and Form.all_texts(entries, "tag") == Ok(["a", "b"])
+        and Form.all_texts(entries, "missing") == Ok([])
+        and Form.all_texts(entries, "file") == Err({ field: "file", reason: NotText })
+        and Form.field_names(entries) == ["title", "tag", "file"]
+        and Form.unexpected_fields(entries, ["title"]) == ["tag", "file"]
+        and Form.failure_count(entries, ["title", "missing", "file"]) == 2
 }
