@@ -1,8 +1,9 @@
 //! The seam between the wire protocols and the world host (seam 9 of the
 //! crate-split design, #4406): the host publishes whether it can take a
 //! request; the transfer protocols in this crate consume that and nothing
-//! else. The facade implements [`SessionHost`] for its world hub, running
-//! each request as a directory action under the hub's lease; the errors it
+//! else. `id-worlds` implements [`SessionHost`] for its `WorldHub`
+//! (`crates/id-worlds/src/session_host.rs`), running each request as a
+//! directory action under the hub's lease; the errors it
 //! returns keep the directory's `Refusal` in their chain, so the wire
 //! layer's refused-vs-retry mapping is unchanged.
 
