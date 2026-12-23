@@ -63,8 +63,9 @@ public class CatalogTest {
         // text, the tab filter and the scroll position for empty, filtered
         // and unfiltered catalogs.
         JSONObject chess = listing("chess").put("featured", true);
-        JSONObject chat = listing("irc");
-        List<JSONObject> all = List.of(chess, chat);
+        // Chat is now a Featured pick. Keep one ordinary listing in this fixture.
+        JSONObject ordinary = listing("notes-example");
+        List<JSONObject> all = List.of(chess, ordinary);
         // Empty catalog: nothing to scroll to, whatever was saved.
         assertEquals(-1, new Catalog.ViewState("chess", "Apps", 3, -12).restorePosition(0));
         // Unfiltered: the exact position and pixel offset survive.
@@ -262,6 +263,8 @@ public class CatalogTest {
         JSONObject unknown = listing("other");
         JSONObject sailing = listing("windward").put("tags", new JSONArray().put("sailing"));
         assertTrue(Catalog.priority(sailing) < Catalog.priority(unknown));
+        assertTrue(Catalog.featured(listing("irc")));
+        assertTrue(Catalog.featured(listing("phpbb")));
         assertTrue(Catalog.matches(sailing, "sailing", "Games"));
         assertFalse(Catalog.matches(sailing.put("playable", false), "", "Featured"));
     }
