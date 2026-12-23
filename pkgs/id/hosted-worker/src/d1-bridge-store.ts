@@ -289,6 +289,16 @@ const SYNC_FROM = `
 
 const syncBinds = (author: string, from: number) => [author, from, author, from, author, from];
 
+/** Whether any author sorted after `after` holds an entry at or
+ * beyond the caller's frontier for it. */
+function anyBeyond(tops: ReadonlyMap<string, number>, positions: ReadonlyMap<string, number>, after: string): boolean {
+  for (const [author, top] of tops) {
+    if (author <= after) continue;
+    if (top >= Math.max(0, positions.get(author) ?? 0)) return true;
+  }
+  return false;
+}
+
 export class D1BridgeStore {
   private offsetsBackfilled = false;
 
@@ -654,8 +664,12 @@ export class D1BridgeStore {
       throw new Error("maxEvents must be a positive integer");
     }
     const events: D1StoredEvent[] = [];
-    for (const author of await this.knownAuthors()) {
+    const tops = await this.syncTops();
+    for (const [author, top] of tops) {
       const from = positions.get(author) ?? 0;
+      // An author the caller already holds through its highest entry
+      // has nothing to send: skip its query (#22870's sync note).
+      if (top < Math.max(0, from)) continue;
       const remaining = maxEvents - events.length;
       // One row past the page tells us whether more remain.
       const { results } = await this.db
@@ -669,25 +683,28 @@ export class D1BridgeStore {
       if (events.length === maxEvents) {
         // The page is full exactly at this author's end; anything a
         // later author holds beyond its frontier is still more.
-        return { events, more: await this.anyBeyond(positions, author) };
+        return { events, more: anyBeyond(tops, positions, author) };
       }
     }
     return { events, more: false };
   }
 
-  /** Whether any author sorted after `after` holds an event at or
-   * beyond its frontier. */
-  private async anyBeyond(positions: ReadonlyMap<string, number>, after: string): Promise<boolean> {
-    for (const author of await this.knownAuthors()) {
-      if (author <= after) continue;
-      const from = Math.max(0, positions.get(author) ?? 0);
-      const row = await this.db
-        .prepare(`${SYNC_FROM} LIMIT 1`)
-        .bind(...syncBinds(author, from))
-        .first<{ id: unknown }>();
-      if (row !== null) return true;
-    }
-    return false;
+  /** Each author's highest sequence number across the sync set
+   * (stored events, proof headers, waiting events), in author order.
+   * One query, so a pull costs one read per author that has
+   * something to send, not one per author it knows. */
+  private async syncTops(): Promise<Map<string, number>> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT author, MAX(seq) AS top FROM (
+           SELECT author, seq FROM bridge_events
+           UNION ALL SELECT author, seq FROM bridge_proof_headers
+           UNION ALL SELECT author, seq FROM bridge_waiting)
+         GROUP BY author ORDER BY author`,
+      )
+      .bind()
+      .all<{ author: unknown; top: unknown }>();
+    return new Map(results.map((r) => [String(r.author), Number(r.top)]));
   }
 
   /** Record a fork proof: both signed headers are kept as evidence

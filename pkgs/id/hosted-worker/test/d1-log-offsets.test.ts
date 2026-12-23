@@ -284,3 +284,37 @@ test("the D1 canonical shape reads each author's chain in one query, not one per
   assert.equal(shape.applied[a.publicHex][39], events[39].id);
   assert.ok(queries < 12, `expected a bounded number of queries for canonical(), got ${queries}`);
 });
+
+test("a D1 pull queries only the authors with something past the caller's frontier", async () => {
+  const { binding } = fakeD1();
+  let queries = 0;
+  const counted: D1Binding = {
+    prepare(query: string) {
+      queries++;
+      return binding.prepare(query);
+    },
+    batch: (statements) => binding.batch(statements),
+  };
+  const store = new D1BridgeStore(counted);
+  await store.ensureSchema();
+  const keys = await Promise.all(Array.from({ length: 30 }, (_, i) => importIdKey(new Uint8Array(32).fill(100 + i))));
+  const chains = await Promise.all(keys.map((k) => chainOf(k, 2)));
+  await store.ingestBatch(chains.flat(), NOW);
+  const positions = new Map(keys.map((k) => [k.publicHex, 2]));
+  const behind = keys[7].publicHex;
+  positions.set(behind, 1);
+  queries = 0;
+  const page = await store.eventsFrom(positions, 10);
+  assert.deepEqual(
+    page.events.map((e) => [e.author, e.seq]),
+    [[behind, 1]],
+  );
+  assert.equal(page.more, false);
+  assert.ok(queries <= 3, `expected a pull to skip caught-up authors, got ${queries} queries`);
+  // A full page at one author's end still reports a later author's events.
+  positions.set(keys[20].publicHex, 0);
+  const sorted = [behind, keys[20].publicHex].sort();
+  const full = await store.eventsFrom(positions, 1);
+  assert.equal(full.events[0].author, sorted[0]);
+  assert.equal(full.more, true);
+});
