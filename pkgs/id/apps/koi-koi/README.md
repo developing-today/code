@@ -1,8 +1,8 @@
 # Koi-Koi (koi-koi)
 
-Two-seat Koi-Koi on `roc-world`, `roc-web-wasm` and `roc-stdio`, with the 48-card hanafuda deck, month matching, yaku, the koi-koi call and per-viewer hands. Part of the card games in the hidden-information game suite (#21455).
+Two-seat Koi-Koi on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`), with the 48-card hanafuda deck, month matching, yaku, the koi-koi call and per-viewer hands. Part of the card games in the hidden-information game suite (#21455).
 
-The app is pure: it reads no clock and no random source. Each round's deck is shuffled from the match seed and the round number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed> [rounds]`.
+The app is pure (`purity = "pure"`, `permissions = []`, `wants` returns `"{}"`): it reads no clock and no random source. Each round's deck is shuffled from the match seed and the round number, so the same commands give the same game on every platform. `init(seed)` normalizes seed `0` to `1` and reduces positive seeds modulo `1000000007`; `new <seed> [rounds]` requires `seed >= 1` (`ERROR: invalid_seed` otherwise) and `rounds` in `1..12` (default `12`).
 
 ## Cards
 
@@ -42,13 +42,13 @@ The deck has twelve months of four cards. A card is named by its month and a let
 
 A stop is worth the yaku total, doubled at 7 points or more, and doubled again when the other seat had called koi-koi this round.
 
-## Hidden information
+## Hidden information, records, and snapshots
 
 Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as spectator`.
 
 - A seat sees its own hand. The field, the captured cards and each seat's yaku are public. Nobody sees the pile.
-- Records carry the field, the captures, the yaku, card counts, scores and the journal, never a card in a hand or the pile.
-- A snapshot is the seed, the match length and the accepted moves. Restore replays them, so every round is the one the seed dealt, and a move list that does not replay is refused.
+- **Records:** `records` emits JSON with `app_id`, `viewer`, `round`, `dealer`, `phase`, `turn`, `field`, `captured`, `yaku`, `cards_held`, `pile` (count), `scores`, `journal`, `steps`, `last_msg`, and `app_result` (`app_id: "koi-koi"`, `result_kind: "match"`, `players: ["p1", "p2"]`, `outcome: "in_progress" | "p1" | "p2" | "tie"`), never a card in a hand or the pile.
+- **Snapshots:** `snapshot` emits JSON `{ "v": "KOIKOI-1", "seed", "rounds", "moves", "viewer", "steps", "last_msg" }`. `restore` validates version, seed (`1..1000000006`), rounds (`1..12`), viewer, move cap, and full error-free replay, falling back to `init(0)` (seed `1`) on failure.
 
 ## Commands
 
@@ -61,8 +61,17 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 | `new <seed> [rounds]` | Start a new match of 1 to 12 rounds |
 | `help` / `quit` | Show the commands / leave |
 
-## Surfaces
+## Surfaces, build, and test
 
-- `program/` runs on `roc-world`.
-- `web/` builds `web/koi-koi-web.wasm` for `roc-web-wasm`; the page buttons send `koikoi`, `stop`, `new 1` and `help`.
-- `stdio/` reads one command per line and prints the viewer's table after each.
+All rules, projections, and 26 inline `expect` tests live in `core/App.roc`. `app.toml` declares web adapter route `/koi-koi` and `wasm_bundle = "web/koi-koi-web.wasm"`.
+
+- `program/build.sh` builds `program/koi-koi.wasm` for `roc-world`.
+- `web/build.sh` builds `web/koi-koi-web.wasm` for `roc-web-wasm`; the page buttons send `koikoi`, `stop`, `new 1` and `help`.
+- `stdio/build.sh` builds `stdio/koi-koi-stdio`, which reads one command per line and prints the viewer's table after each.
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/koi-koi/program/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/koi-koi/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/koi-koi/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/koi-koi/stdio/build.sh
+```
