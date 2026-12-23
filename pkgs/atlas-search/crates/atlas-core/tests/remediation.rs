@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use atlas_core::error::Result;
 use atlas_core::filters::Sensitivity;
 use atlas_core::remediation::{
-    DestinationChunk, InventoryReport, MappingStatus, SourceChunk, build_report, inventory,
-    read_destination, read_run, read_source, validate_resume, write_run,
+    DestinationChunk, InventoryReport, MappingStatus, SourceChunk, build_purge_dry_run_plan,
+    build_report, inventory, read_destination, read_run, read_source, validate_resume, write_run,
 };
 use atlas_core::shards::LocalShardTransport;
 use atlas_core::turso::PipelineTransport;
@@ -103,6 +103,40 @@ fn complete_mapping_is_the_only_state_that_permits_a_visibility_switch() {
     .expect("valid fixture hashes");
     assert!(r2.destination_complete());
     assert_eq!(r2.destination_only_ids, vec![3]);
+}
+
+proptest::proptest! {
+    #[test]
+    fn purge_dry_run_plan_exists_exactly_when_every_source_copy_is_verified(
+        destination_has_vector in proptest::collection::vec(proptest::bool::ANY, 0..24)
+    ) {
+        let src: Vec<_> = destination_has_vector
+            .iter()
+            .enumerate()
+            .map(|(index, _)| s(index as i64 + 1, &format!("source-{index}")))
+            .collect();
+        let dst: Vec<_> = destination_has_vector
+            .iter()
+            .enumerate()
+            .map(|(index, has_vector)| d(index as i64 + 1, &format!("source-{index}"), *has_vector))
+            .collect();
+        let report = build_report(
+            "monolith",
+            "secret",
+            Sensitivity::SecretBearing,
+            &src,
+            &dst,
+        ).expect("generated hashes are valid");
+
+        let plan = build_purge_dry_run_plan(&report);
+        let all_verified = destination_has_vector.iter().all(|has_vector| *has_vector);
+        prop_assert_eq!(plan.is_ok(), all_verified);
+        if let Ok(plan) = plan {
+            prop_assert_eq!(plan.candidate_source_ids, (1..=destination_has_vector.len() as i64).collect::<Vec<_>>());
+            prop_assert_eq!(plan.inventory_run_id, report.run_id);
+            prop_assert_eq!(plan.destination_fingerprint, report.destination_fingerprint);
+        }
+    }
 }
 
 #[test]

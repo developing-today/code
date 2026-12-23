@@ -75,6 +75,27 @@ pub struct InventoryCounts {
     pub vector_mismatch: u64,
 }
 
+/// Read-only candidate list for the future gated purge stage.
+///
+/// Constructing a plan performs no writes and does not authorize applying it.
+/// A later executor must re-inventory the source and destination immediately
+/// before mutation and require the recorded fingerprints to match.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PurgeDryRunPlan {
+    pub inventory_run_id: String,
+    pub source: String,
+    pub destination: String,
+    pub destination_fingerprint: String,
+    pub candidate_source_ids: Vec<i64>,
+}
+
+/// Build a trace-safe dry-run candidate list only after every source row and
+/// its vector have been verified at the destination. This function does not
+/// perform or authorize a purge.
+pub fn build_purge_dry_run_plan(_report: &InventoryReport) -> Result<PurgeDryRunPlan> {
+    Err(Error::fatal("purge dry-run planning is not implemented"))
+}
+
 /// One source chunk and the destination record it maps to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MappingEntry {
