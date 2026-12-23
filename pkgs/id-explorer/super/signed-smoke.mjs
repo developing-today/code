@@ -43,7 +43,7 @@ async function asset(path){
     await asset(new URL(match[1],'http://localhost'+path).pathname)
   }
 }
-for(const file of ['index.html','hotel.css','main.mjs'])await asset('/try/super/'+file)
+for(const file of ['index.html','hotel.css','fixtures.css','main.mjs'])await asset('/try/super/'+file)
 const accounts={
   a:{id:'u-'+'1'.repeat(64),alias:'Rowan',guest:false},
   b:{id:'u-'+'2'.repeat(64),alias:'Kestrel',guest:false}
@@ -73,6 +73,11 @@ const {outputFiles}=await build({
       if(cookies.includes('visitor=out')){
         if(path==='/api/super/world')return superRequest(request,env,null)
         if(path==='/try/player/profile')return Response.json({id:null},{headers:noStore})
+      }
+      if(!account&&cookies.includes('visitor=out')){
+        if(path==='/try/store/api')return Response.json({actor:{guest:true},listings:[]},{headers:noStore})
+        const file=files[path==='/try/super/'?path+'index.html':path]
+        if(file)return new Response(file[1],{headers:{'content-type':file[0]}})
       }
       if(!account)return new Response('No local identity',{status:401})
       if(path==='/api/super/world')return superRequest(request,env,account.id)
@@ -116,6 +121,42 @@ async function change(context,key){
   const response=await context.request.post(origin+'/fixture/'+key)
   assert.equal(response.status(),200)
   await response.dispose()
+}
+// Exercise a real cookie race before the first welcome. Delay the store
+// response while a different tab changes the HttpOnly fixture cookie.
+// The server must refuse the cached owner before publishing a player.
+async function initialSwitch(from,to){
+  const context=await browser.newContext({serviceWorkers:'block'})
+  try{
+    await change(context,from)
+    const other=await context.newPage()
+    await other.goto(origin+'/fixture')
+    const page=await context.newPage(),sent=[],received=[]
+    page.setDefaultTimeout(15000)
+    page.on('pageerror',err=>errors.push(err.name+' during identity switch'))
+    page.on('websocket',ws=>{
+      ws.on('framesent',({payload})=>sent.push(JSON.parse(String(payload)).type))
+      ws.on('framereceived',({payload})=>received.push(JSON.parse(String(payload)).type))
+    })
+    let delayed
+    await page.route('**/try/store/api',async route=>{
+      delayed??=(async()=>{
+        const response=await route.fetch()
+        assert.equal(response.status(),200)
+        const status=await other.evaluate(async next=>(await fetch('/fixture/'+next,{method:'POST'})).status,to)
+        assert.equal(status,200)
+        return response
+      })()
+      await route.fulfill({response:await delayed})
+    })
+    await page.goto(hotel)
+    await page.locator('#title').filter({hasText:'Account changed'}).waitFor()
+    assert.ok(delayed)
+    assert.deepEqual(sent,['hi'])
+    assert.deepEqual(received,[])
+    assert.deepEqual(errors,[])
+    console.log('PASS · first admission refused across cookie change',from,'to',to)
+  }finally{await context.close()}
 }
 async function visitor(key){
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1120,height:780}})
@@ -295,6 +336,8 @@ async function privateRoom(a,b){
   await press(owner,'Create invite')
   const input=owner.getByLabel('Invite link',{exact:true})
   await input.waitFor()
+  assert.equal(await input.inputValue(),'••••••••')
+  await press(owner,'Show invite link')
   const link=new URL(await input.inputValue())
   const hash=new URLSearchParams(link.hash.slice(1))
   assert.equal(link.origin,origin)
@@ -379,7 +422,9 @@ try{
   assert.ok(['localhost','127.0.0.1','[::1]'].includes(service.hostname))
   origin=service.origin
   hotel=origin+'/try/super/'
-  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome'})
+  browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_BIN||undefined})
+  await initialSwitch('out','a')
+  await initialSwitch('a','out')
   const a=await visitor('a'),b=await visitor('b')
   await Promise.all([online(a.page,2),online(b.page,2)])
   if(rooms)await privateRoom(a,b)
