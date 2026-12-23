@@ -459,6 +459,38 @@ public class HostedLinksTest {
         assertEquals(account, canonicalRetry);
     }
 
+    @Test public void relayHostAllowlistSameOriginAndNoticePredicatesMatchContract() {
+        assertEquals(4, HostedLinks.irohRelayPingHosts().size());
+        assertTrue(HostedLinks.isIrohRelayHost("use1-1.relay.n0.iroh.link"));
+        assertTrue(HostedLinks.isIrohRelayHost("aps1-1.relay.n0.iroh.link"));
+        assertFalse(HostedLinks.isIrohRelayHost(null));
+        assertFalse(HostedLinks.isIrohRelayHost("USE1-1.relay.n0.iroh.link"));
+        assertFalse(HostedLinks.isIrohRelayHost("evil.relay.n0.iroh.link"));
+
+        assertTrue(HostedLinks.isSameOrigin(Catalog.STORE));
+        assertFalse(HostedLinks.isSameOrigin(Catalog.ORIGIN + ":8080/try/"));
+        assertFalse(HostedLinks.isSameOrigin("https://example.org/try/"));
+        assertFalse(HostedLinks.isSameOrigin(null));
+
+        HostedLinks.LinkPreview ext = HostedLinks.previewLinkString("https://example.org/docs");
+        assertTrue(ext.isExternal());
+        assertFalse(ext.isHandoff());
+
+        HostedLinks.LinkPreview pair = HostedLinks.previewLinkString(Catalog.STORE + "?android=" + DIGEST);
+        assertTrue(pair.isHandoff());
+        assertFalse(pair.isExternal());
+
+        HostedLinks.HandoffNotice ok = HostedLinks.classifyHandoffReturnString(
+                Catalog.STORE + "?account=1&connected=1", Catalog.STORE + "?android=" + DIGEST);
+        assertTrue(ok.isSuccess());
+        assertFalse(ok.isFailure());
+
+        HostedLinks.HandoffNotice expired = HostedLinks.classifyHandoffReturnString(
+                Catalog.STORE + "?account=1&expired=1", Catalog.STORE + "?android=" + DIGEST);
+        assertFalse(expired.isSuccess());
+        assertTrue(expired.isFailure());
+    }
+
     private static String repeat(String value, int count) {
         StringBuilder out = new StringBuilder(value.length() * count);
         for (int i = 0; i < count; i++) out.append(value);
