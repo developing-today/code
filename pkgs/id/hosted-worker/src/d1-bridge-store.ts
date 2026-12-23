@@ -26,6 +26,7 @@
 // binding, using D1's asynchronous binding API, with no Turso
 // credential or broad tenant-path token.
 
+import { CONSUMER_SCHEMA } from "./log-consumers.ts";
 import { DEFAULT_WAITING_LIMITS, type IngestOutcome, type WaitingLimits } from "./bridge-store.ts";
 import { bytesToHex } from "./ed25519.ts";
 import { decodeEvent, parseEvent, type SignedEvent } from "./event.ts";
@@ -225,6 +226,8 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
      author TEXT NOT NULL, seq INTEGER NOT NULL,
      kind TEXT NOT NULL CHECK (kind IN ('event', 'fork')),
      UNIQUE (author, seq, kind))`,
+  // #22870 slice 2: consumer-group cursors live beside the log.
+  ...CONSUMER_SCHEMA,
 ];
 
 /** One entry of the log's commit order (#22870). */
@@ -406,6 +409,24 @@ export class D1BridgeStore {
     for (let i = 0; i < statements.length; i += statementsPerBatch) {
       await this.db.batch(statements.slice(i, i + statementsPerBatch));
     }
+  }
+
+  /** Take over consumer-group cursors from the store this log was
+   * rehomed from. Leases are not carried: a member re-polls. */
+  async importConsumerGroups(rows: readonly { group: string; committed: number }[], nowMs: number): Promise<void> {
+    if (rows.length === 0) return;
+    await this.db.batch(
+      rows.map((r) =>
+        this.db
+          .prepare(
+            `INSERT INTO bridge_consumer_groups (group_id, committed, created_ms, updated_ms) VALUES (?, ?, ?, ?)
+             ON CONFLICT(group_id) DO UPDATE SET committed = excluded.committed, lease_id = NULL,
+               lease_holder = NULL, lease_until = NULL, lease_from = NULL, lease_to = NULL,
+               updated_ms = excluded.updated_ms`,
+          )
+          .bind(r.group, r.committed, nowMs, nowMs),
+      ),
+    );
   }
 
   /** The two statements that give one entry the next offset, once. */

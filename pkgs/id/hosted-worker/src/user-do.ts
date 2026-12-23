@@ -53,6 +53,8 @@ import { BRIDGE_SCHEMA, BridgeStore, DEFAULT_WAITING_LIMITS, type WaitingLimits 
 import { BlobRefRehomeError, D1BlobRefStore, rehomeBlobRefs, type BlobRef } from "./d1-blob-refs.ts";
 import { D1BridgeStore, type D1Binding } from "./d1-bridge-store.ts";
 import { RehomeError, adoptLogOffsets, rehomeEventLog, verifyRehomed } from "./d1-rehome.ts";
+import { d1ConsumerSql, durableConsumerSql } from "./log-consumers.ts";
+import { handleLogRoute } from "./log-routes.ts";
 import {
   BridgeSessionServer,
   parseSessionSnapshot,
@@ -2237,6 +2239,43 @@ export class UserDO {
         server.serializeAttachment(attachment);
         this.openBridgeSession(server, attachment);
         return new Response(null, { status: 101, webSocket: client } as unknown as ResponseInit);
+      }
+      if (url.pathname === "/v1/log" || url.pathname.startsWith("/v1/log/")) {
+        // #22870: the tenant's own commit order and consumer groups.
+        const run = async () => {
+          const log = this.eventLog();
+          if (log.residency === "do") {
+            const store = log.store;
+            return await handleLogRoute(
+              req,
+              url,
+              {
+                logOffsetsReady: () => store.logOffsetsReady(),
+                logHead: () => store.logHead(),
+                logOffsetsAfter: (after, limit) => store.logOffsetsAfter(after, limit),
+                eventAt: async (author, seq) => store.storedAt(author, seq),
+              },
+              durableConsumerSql(this.state.storage.sql as never),
+            );
+          }
+          const store = log.store;
+          return await handleLogRoute(
+            req,
+            url,
+            {
+              logOffsetsReady: () => store.logOffsetsReady(),
+              logHead: () => store.logHead(),
+              logOffsetsAfter: (after, limit) => store.logOffsetsAfter(after, limit),
+              eventAt: async (author, seq) => {
+                const event = await store.storedEvent(author, seq);
+                return event === null ? null : { id: event.id, bytes: event.bytes };
+              },
+            },
+            d1ConsumerSql(this.env.TENANT_DB as never),
+          );
+        };
+        const res = req.method === "GET" ? await run() : await this.serializedWrite(run);
+        if (res !== null) return res;
       }
       if (url.pathname === "/v1/blob-holders/sync" && req.method === "POST") {
         return await this.serializedWrite(async () =>
