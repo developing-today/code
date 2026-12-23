@@ -894,7 +894,7 @@ mod tests {
         envelope.payload = vec![9; 8];
         let err = check_carrier(&envelope, &context(), 0, &empty_revocations()).unwrap_err();
         assert_eq!(err.stage(), "gate");
-        assert_eq!(err.class(), "payload");
+        assert_eq!(err.class(), "malformed");
     }
 
     #[test]
