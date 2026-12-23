@@ -12,7 +12,7 @@ app's host still owns I/O, time, permissions and durable storage.
 | [id-runtime](id-runtime/README.md) | Reject late results, coalesce edits, schedule work, undo changes | Request, Backoff, Debounce, Agenda, History |
 | [id-scene](id-scene/README.md) | Convert pointer coordinates, cull tiles and sample animations on a fixed clock | Viewport, Camera, Grid, StepClock, Animation |
 | [id-sync](id-sync/README.md) | Track remote events, resume streams, replay writes and resolve edits | LogicalClock, Register, Cursor, Outbox, Reconcile, OrderedLog |
-| [id-live](id-live/README.md) | Schedule simulation/snapshots, capture taps, order peer inputs, smooth motion, seed PRNG, and track play vs `next_tick` | Frame, Controls, Sequence, Interpolate, Seed, TickLoop |
+| [id-live](id-live/README.md) | Schedule simulation/snapshots, capture taps, order peer inputs, smooth motion, seed PRNG, and track play vs `next_tick` | Controls, Frame, Sequence, Interpolate, Seed, TickLoop |
 | [id-app-kit](id-app-kit/README.md) | Reuse commands, settings schemas, `id.run/v1` envelopes, and results across UI, text, and JSON | Commands, Panel, Settings, RunEnvelope |
 | [id-rpg-core](id-rpg-core/README.md) | Health/lives/status, capacity-bounded inventory & equipment, NPCs, quest DAGs, boss/duel/team combat | Health, Inventory, Npc, Quest, Combat |
 | [id-economy](id-economy/README.md) | Multi-currency accounts, atomic two-phase escrow trades, auction house with buyout & outbid refunds | Currency, Trade, Auction |
@@ -47,7 +47,7 @@ The repository currently ships **78** pure Roc packages under `pkgs/id/packages/
 | [id-cards](id-cards/README.md) | `Cards` | Pure 52-card deck helpers for Roc card games. It depends only on |
 | [id-catchment](id-catchment/README.md) | `Catchment` | Capture converts area in tenths of square metres, rainfall and excluded |
 | [id-chomper-maze](id-chomper-maze/README.md) | `Maze` | A pure 7×7 turn-based maze chase. Load a flat ASCII map with a closed wall |
-| [id-circuits](id-circuits/README.md) | `Divider`, `Series`, `Runtime` | `Divider.unloaded(input_mv, upper_r, lower_r)` calculates the ideal unloaded |
+| [id-circuits](id-circuits/README.md) | `Divider`, `Series`, `Runtime`, `Parallel` | `Divider.unloaded(input_mv, upper_r, lower_r)` calculates the ideal unloaded |
 | [id-codec](id-codec/README.md) | `Rle`, `Varint`, `FrameDelta` | `Rle.encode(bytes, max_bytes)` coalesces consecutive identical bytes into |
 | [id-color](id-color/README.md) | `Contrast` | `Contrast.evaluate(foreground, background)` returns contrast for two opaque |
 | [id-currency-quote](id-currency-quote/package.roc) | `Quote` | Pure Roc package (`id-currency-quote/package.roc`). |
@@ -87,7 +87,7 @@ The repository currently ships **78** pure Roc packages under `pkgs/id/packages/
 | [id-text-tools](id-text-tools/README.md) | `AsciiWords`, `EditSpan` | `AsciiWords.split(text, max_bytes)` returns lowercase ASCII words; |
 | [id-tower-shift](id-tower-shift/README.md) | `Tower` | Pure zero-dependency disk puzzle rules for three, four, or five disks. |
 | [id-ui](id-ui/package.roc) | `EmbedSlot` | Pure Roc package (`id-ui/package.roc`). |
-| [id-ui-widgets](id-ui-widgets/README.md) | `Meter`, `QuestLog`, `Dialogue`, `TurnOrder`, `Composer`, `TradeReview`, `Equipment` | Meter.project gives game and app renderers a shared resource reading |
+| [id-ui-widgets](id-ui-widgets/README.md) | `Meter`, `QuestLog`, `Dialogue`, `TurnOrder`, `Composer`, `TradeReview`, `Equipment`, `CharacterCard`, `AuctionTicker` | Meter.project gives game and app renderers a shared resource reading |
 | [id-unit-converter](id-unit-converter/README.md) | `Conversion`, `ConversionText` | Convert values without routing exact rational results through floating-point display rounding. |
 
 ## Find a function
