@@ -15,7 +15,7 @@ const guest = { id:"u-" + "0".repeat(64), guest:true };
 const file = Buffer.alloc(MiB + 3, 112);
 const sha256 = createHash("sha256").update(file).digest("hex");
 const listing = { namespace:alice.id, name:"Art / 遊", kind:"app", description:"Drawing",
-  version:"2", topology:"local", platforms:["Web"] };
+  version:"2", topology:"local", platforms:["Web"], primaryGenre:"utility" };
 const prepare = { op:"prepare", listing, size:file.length, sha256, filename:"a.zip" };
 const small = { op:"publish", listing:{...listing,version:"1"}, filename:"a.bin", base64:"YWJj" };
 

@@ -15,6 +15,7 @@ const baseListing = (ns, name = "Tool") => ({
   platforms: ["Web"], required: [], optional: [], degraded: "", audience: "",
   topology: "local", shards: 1, capacity: null, tickRate: null, serverFps: null,
   minFps: null, recommendedFps: null, image: "", video: "", launch: "", pages: [],
+  primaryGenre: "utility",
 });
 
 test("Catalog retains up to 10 history entries, supports rollback, and enforces scoped tokens", () => {
