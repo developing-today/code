@@ -383,8 +383,8 @@ handle_as = |model, who| {
 
 handle_new : Model, Str, Str -> Model
 handle_new = |model, seed_text, rounds_text| {
-    seed = parse_u64_or(seed_text, 0)
-    total = if rounds_text == "" { default_rounds } else { parse_u64_or(rounds_text, 0) }
+    seed = RocText.digits_u64_or(seed_text, 12, 0)
+    total = if rounds_text == "" { default_rounds } else { RocText.digits_u64_or(rounds_text, 12, 0) }
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else if total < 1 or total > 12 {
@@ -771,18 +771,6 @@ digits = |bytes, start, count| {
                 { ok: Bool.False, value: 0 }
             }
         })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
     }
 }
 

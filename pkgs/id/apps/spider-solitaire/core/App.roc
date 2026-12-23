@@ -177,8 +177,8 @@ help_text = "COMMANDS: move <from> <to> [count] | deal | new [seed] [suits 1|2|4
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
-    seed = if List.is_empty(args) { norm_seed(model.seed + 1) } else { parse_u64_or(arg(args, 0), 0) }
-    suits = if List.len(args) >= 2 { parse_u64_or(arg(args, 1), 0) } else { model.suits }
+    seed = if List.is_empty(args) { norm_seed(model.seed + 1) } else { RocText.digits_u64_or(arg(args, 0), 12, 0) }
+    suits = if List.len(args) >= 2 { RocText.digits_u64_or(arg(args, 1), 12, 0) } else { model.suits }
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else if suits != 1 and suits != 2 and suits != 4 {
@@ -198,10 +198,10 @@ restarted = |model| {
 ## moves exactly four cards.
 handle_move : Model, List(Str) -> Model
 handle_move = |model, args| {
-    from = parse_u64_or(arg(args, 0), 0)
-    to = parse_u64_or(arg(args, 1), 0)
+    from = RocText.digits_u64_or(arg(args, 0), 12, 0)
+    to = RocText.digits_u64_or(arg(args, 1), 12, 0)
     count_text = arg(args, 2)
-    count = if count_text == "" { 0 } else { parse_u64_or(count_text, 999) }
+    count = if count_text == "" { 0 } else { RocText.digits_u64_or(count_text, 12, 999) }
     if arg(args, 0) == "" or arg(args, 1) == "" {
         { ..model, last_msg: "ERROR: usage move <from> <to> [count]" }
     } else if from == 0 or from > pile_count {
@@ -622,39 +622,12 @@ seq = |n| RocList.indices(n)
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 99)
+    Ok(s) => RocText.digits_u64_or(s, 12, 99)
     Err(_) => 99
 }
 

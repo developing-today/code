@@ -163,7 +163,7 @@ handle_as = |model, who| {
 
 handle_seats : Model, Str -> Model
 handle_seats = |model, text| {
-    n = parse_u64_or(text, 0)
+    n = RocText.digits_u64_or(text, 19, 0)
     if model.round != 1 or model.phase != "roll" or List.any(model.seats, |s| s.commit != "") {
         fail(model, "seats_fixed_once_rolling_starts")
     } else if n < 2 or n > max_seats {
@@ -214,8 +214,8 @@ handle_roll = |model, salt| {
 
 handle_bid : Model, Str, Str -> Model
 handle_bid = |model, qty_text, face_text| {
-    qty = parse_u64_or(qty_text, 0)
-    face = parse_u64_or(face_text, 0)
+    qty = RocText.digits_u64_or(qty_text, 19, 0)
+    face = RocText.digits_u64_or(face_text, 19, 0)
     bidder = seat_at(model, model.turn)
     if model.phase != "bid" {
         fail(model, "not_bidding")
@@ -730,37 +730,10 @@ short_commit = |commit| RocText.text_of(List.take_first(Str.to_utf8(commit), 16)
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 19 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 19 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
+        Ok(s) => RocText.digits_u64_or(s, 19, fallback)
         Err(_) => fallback
     }
     Err(_) => fallback

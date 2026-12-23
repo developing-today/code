@@ -19,6 +19,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "parse_u64_or": (
+        "parse_u64_or : Str, U64 -> U64\nparse_u64_or = |text, fallback| {\n    bytes = Str.to_utf8(text)\n    len = List.len(bytes)\n    if len == 0 or len > 12 {\n        fallback\n    } else {\n        parsed = digits(bytes, 0, len)\n        if parsed.ok { parsed.value } else { fallback }\n    }\n}\n",
+        "RocText.digits_u64_or(text, 12, fallback)",
+    ),
+    "parse_u64_or_loop": (
+        "parse_u64_or : Str, U64 -> U64\nparse_u64_or = |s, fallback| {\n    bytes = Str.to_utf8(s)\n    len = List.len(bytes)\n    if len == 0 {\n        fallback\n    } else {\n        parse_u64_loop(bytes, 0, len, 0, fallback)\n    }\n}\n",
+        "RocText.digits_u64_or(text, 19, fallback)",
+    ),
+    "parse_u64_or_loop_inline": (
+        "parse_u64_or : Str, U64 -> U64\nparse_u64_or = |s, fallback| {\n    bytes = Str.to_utf8(s)\n    len = List.len(bytes)\n    if len == 0 { fallback } else { parse_u64_loop(bytes, 0, len, 0, fallback) }\n}\n",
+        "RocText.digits_u64_or(text, 19, fallback)",
+    ),
     "parse_canonical_u64": (
         "parse_canonical_u64 : Str -> Try(U64, [Invalid])\nparse_canonical_u64 = |raw| {\n    bytes = Str.to_utf8(raw)\n    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {\n        Err(Invalid)\n    } else {\n        match U64.from_str(raw) {\n            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }\n            Err(_) => Err(Invalid)\n        }\n    }\n}\n",
         "RocText.canonical_u64",
