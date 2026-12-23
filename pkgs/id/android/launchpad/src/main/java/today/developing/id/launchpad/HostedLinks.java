@@ -86,7 +86,9 @@ final class HostedLinks {
         if (uri == null || !Catalog.ORIGIN.equals("https://" + uri.getRawAuthority())) return false;
         String path = uri.getRawPath();
         if (path == null) return false;
+        // The leaderboard and replay player verify receipts from this exact origin.
         return path.equals("/version") || path.equals("/.well-known/id-graph")
+                || path.equals("/.well-known/id-run-keys.json")
                 || (path.startsWith("/try/") && !path.contains("%")
                 && !path.contains("//") && !path.contains("/.") && !path.equals("/try/store/google.mjs"));
     }
