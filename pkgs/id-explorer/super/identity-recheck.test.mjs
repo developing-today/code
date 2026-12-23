@@ -418,6 +418,7 @@ test('reconnect during failing focus serializes a single retry and throttles mor
   const retries = Array.from({length: 20}, () => fx.watcherB.check('online'))
   deferred.resolve({ok: false, status: 503})
   await Promise.all([active, ...retries])
+  assert.equal(fx.watcherB.metrics().coalesced, 19)
   assert.equal((await fx.watcherB.check('online')).locked, true)
   assert.equal(fx.events.maxActiveProbes, 1)
   assert.deepEqual(fx.events.probeReasons, ['focus', 'online'])

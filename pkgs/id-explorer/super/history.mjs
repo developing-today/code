@@ -1024,12 +1024,17 @@ export function createIdentityWatcher({
         })
         return pendingFollowUp
       }
-      coalesced += 1
       // If connectivity returns during a failing focus/visibility probe,
-      // wait for its result. A successful probe needs no extra request.
+      // wait for its result. Count the trigger only once, when we know
+      // whether it reused this result or needs a fresh check.
       if (safeReason === 'online' && lastReason !== 'online') {
-        return inFlight.then(result => result.transient ? check('online') : result)
+        return inFlight.then(result => {
+          if (result.transient) return check('online')
+          coalesced += 1
+          return result
+        })
       }
+      coalesced += 1
       return inFlight
     }
 
