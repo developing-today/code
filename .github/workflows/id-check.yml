@@ -402,7 +402,8 @@ jobs:
         working-directory: pkgs/id/e2e
         run: |
           bun install --frozen-lockfile
-          bun ./node_modules/@playwright/test/cli.js install --with-deps chromium
+          # Keep Playwright's CDN download on Node's TLS implementation.
+          node ./node_modules/@playwright/test/cli.js install --with-deps chromium
       - name: Exercise Meeting Planner browser and CLI
         working-directory: pkgs/id/e2e
         run: bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts
