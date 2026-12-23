@@ -19,6 +19,7 @@ use atlas_core::remediation::{
 use atlas_core::shards::LocalShardTransport;
 use atlas_core::turso::PipelineTransport;
 use atlas_core::types::{DEFAULT_VEC_TABLE, Row, Stmt, Value};
+use proptest::prelude::*;
 use sha2::{Digest, Sha256};
 
 fn content_hash(label: &str) -> String {
@@ -137,6 +138,27 @@ proptest::proptest! {
             prop_assert_eq!(plan.destination_fingerprint, report.destination_fingerprint);
         }
     }
+}
+
+#[test]
+fn dry_run_plan_rejects_inconsistent_or_non_secret_inventory_reports() {
+    let src = vec![s(1, "a")];
+    let dst = vec![d(1, "a", true)];
+    let mut inconsistent =
+        build_report("monolith", "secret", Sensitivity::SecretBearing, &src, &dst)
+            .expect("valid fixture hashes");
+    inconsistent.mappings[0].status = MappingStatus::MissingDestination;
+    assert!(build_purge_dry_run_plan(&inconsistent).is_err());
+
+    let personal = build_report(
+        "monolith",
+        "personal-tier",
+        Sensitivity::Personal,
+        &src,
+        &dst,
+    )
+    .expect("valid fixture hashes");
+    assert!(build_purge_dry_run_plan(&personal).is_err());
 }
 
 #[test]

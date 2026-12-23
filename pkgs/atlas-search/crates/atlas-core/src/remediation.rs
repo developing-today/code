@@ -92,8 +92,64 @@ pub struct PurgeDryRunPlan {
 /// Build a trace-safe dry-run candidate list only after every source row and
 /// its vector have been verified at the destination. This function does not
 /// perform or authorize a purge.
-pub fn build_purge_dry_run_plan(_report: &InventoryReport) -> Result<PurgeDryRunPlan> {
-    Err(Error::fatal("purge dry-run planning is not implemented"))
+pub fn build_purge_dry_run_plan(report: &InventoryReport) -> Result<PurgeDryRunPlan> {
+    let verified_mappings = report.mappings.iter().all(|mapping| {
+        mapping.status == MappingStatus::Verified
+            && mapping.destination_chunk_id.is_some()
+            && is_sha256_hex(&mapping.source_content_hash)
+            && mapping.destination_content_hash.as_deref()
+                == Some(mapping.source_content_hash.as_str())
+            && mapping
+                .destination_content_hash
+                .as_deref()
+                .is_some_and(is_sha256_hex)
+            && mapping
+                .source_vector_fingerprint
+                .as_deref()
+                .is_some_and(|source| {
+                    is_sha256_hex(source)
+                        && mapping.destination_vector_fingerprint.as_deref() == Some(source)
+                })
+    });
+    if report.format != INVENTORY_FORMAT
+        || report.sensitivity != Sensitivity::SecretBearing.name()
+        || !is_sha256_hex(&report.run_id)
+        || !is_sha256_hex(&report.destination_fingerprint)
+        || report.source.is_empty()
+        || report.destination.is_empty()
+        || report.source == report.destination
+        || !report.destination_complete()
+        || report.mappings.len() as u64 != report.counts.source
+        || report.counts.verified != report.counts.source
+        || !verified_mappings
+    {
+        return Err(Error::fatal(
+            "purge dry-run requires a complete, internally consistent destination inventory",
+        ));
+    }
+
+    let mut candidate_source_ids: Vec<_> = report
+        .mappings
+        .iter()
+        .map(|mapping| mapping.source_chunk_id)
+        .collect();
+    candidate_source_ids.sort_unstable();
+    if candidate_source_ids
+        .windows(2)
+        .any(|pair| pair[0] == pair[1])
+    {
+        return Err(Error::fatal(
+            "purge dry-run inventory contains duplicate source ids",
+        ));
+    }
+
+    Ok(PurgeDryRunPlan {
+        inventory_run_id: report.run_id.clone(),
+        source: report.source.clone(),
+        destination: report.destination.clone(),
+        destination_fingerprint: report.destination_fingerprint.clone(),
+        candidate_source_ids,
+    })
 }
 
 /// One source chunk and the destination record it maps to.
