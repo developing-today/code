@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.RocList
+import lib.RocText
 
 ## Mahjong Solitaire on the 144-tile Turtle layout.
 ##
@@ -347,7 +348,7 @@ reshuffle = |model| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed) }
     } else if command == "new" and List.len(args) == 2 {
@@ -360,7 +361,7 @@ update = |model, _player, raw| {
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
     } else {
-        apply_move(model, Str.join_with(List.map(args, lower), " "))
+        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
     }
 }
 
@@ -629,12 +630,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
 
 set_at : List(U64), U64, U64 -> List(U64)
 set_at = |list, i, v| match List.set(list, i, v) {

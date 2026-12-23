@@ -1,6 +1,7 @@
 import lib.RocJson
 import rng.Rng
 import lib.RocList
+import lib.RocText
 
 ## Pair Paths: join each pair of same-letter endpoints with a path of
 ## orthogonal steps so that the paths never cross and together fill every
@@ -187,7 +188,7 @@ solved = |model| connected_count(model) == model.pairs and filled(model) == mode
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed, model.size_pref) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
@@ -197,7 +198,7 @@ update = |model, _player, raw| {
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
     } else {
-        apply_move(model, Str.join_with(List.map(args, lower), " "))
+        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
     }
 }
 
@@ -318,7 +319,7 @@ draw_move : U64, U64, List(U64) -> Str
 draw_move = |n, color, cells| "draw ${color_name(color)} ${Str.join_with(List.map(cells, |i| spot(n, i)), " ")}"
 
 color_name : U64 -> Str
-color_name = |color| lower(letter(color))
+color_name = |color| RocText.lowercase(letter(color))
 
 letter : U64 -> Str
 letter = |color| match Str.from_utf8([if color == 0 { 63 } else { List.get(letters, color - 1) ?? 63 }]) {
@@ -482,12 +483,6 @@ pad_left : Str, U64 -> Str
 pad_left = |text, width| {
     len = List.len(Str.to_utf8(text))
     if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
 }
 
 upper : Str -> Str
