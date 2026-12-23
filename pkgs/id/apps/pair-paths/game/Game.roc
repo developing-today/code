@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 ## Pair Paths: join each pair of same-letter endpoints with a path of
 ## orthogonal steps so that the paths never cross and together fill every
@@ -68,12 +69,12 @@ init = |seed| deal(seed, 0)
 deal : U64, U64 -> Model
 deal = |seed, pref| {
     n = if pref >= 5 and pref <= 8 { pref } else { 5 + seed % 4 }
-    start = xorshift(U64.bitwise_xor(xorshift(U64.bitwise_xor(seed, 11400714819323198485)), n))
+    start = Rng.step(U64.bitwise_xor(Rng.step(U64.bitwise_xor(seed, 11400714819323198485)), n))
     shuffled = List.fold(range(0, 12 * n * n), { path: snake(n), rng: start }, |acc, _| {
-        next = xorshift(acc.rng)
+        next = Rng.step(acc.rng)
         { path: backbite(n, acc.path, next), rng: next }
     })
-    routes = cut(n, shuffled.path, xorshift(shuffled.rng))
+    routes = cut(n, shuffled.path, Rng.step(shuffled.rng))
     ends = List.fold(List.map_with_index(routes, |r, i| { r, color: i + 1 }), List.repeat(0, n * n), |grid, e| {
         a = set_at(grid, List.first(e.r) ?? 0, e.color)
         set_at(a, List.last(e.r) ?? 0, e.color)
@@ -123,21 +124,13 @@ cut = |n, path, seed| {
         if left == 0 {
             acc
         } else {
-            next = xorshift(acc.rng)
+            next = Rng.step(acc.rng)
             want = 3 + next % (2 * n - 3)
             take = if left < 6 or List.len(acc.segs) + 1 >= max_pairs { left } else if left < want + 3 { left - 3 } else { want }
             { rest: List.drop_first(acc.rest, take), segs: List.append(acc.segs, List.take_first(acc.rest, take)), rng: next }
         }
     })
     done.segs
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 ## ---- grid helpers ----------------------------------------------------------
@@ -573,7 +566,7 @@ expect List.all([5, 6, 7, 8], |size| List.all(range(0, 4), |seed| {
 
 ## The backbite move keeps a path Hamiltonian.
 expect {
-    p = List.fold(range(0, 200), snake(5), |path, k| backbite(5, path, xorshift(k + 1)))
+    p = List.fold(range(0, 200), snake(5), |path, k| backbite(5, path, Rng.step(k + 1)))
     List.len(p) == 25 and List.all(range(0, 25), |i| List.contains(p, i)) and List.all(range(1, 25), |k| adjacent(5, List.get(p, k - 1) ?? 0, List.get(p, k) ?? 0))
 }
 

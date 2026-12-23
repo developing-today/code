@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # Hashi Bridges: a seeded 7x7 Hashiwokakero. The seed grows a network of
 # islands, each new island one to four empty cells from an old one along a row
@@ -236,9 +237,9 @@ Grow : { isl : List(Bool), right : List(U64), down : List(U64), count : U64, r :
 
 generate : U64 -> { numbers : List(U64), right : List(U64), down : List(U64) }
 generate = |puzzle| {
-    r1 = xorshift(U64.bitwise_xor(puzzle, 11400714819323198485))
+    r1 = Rng.step(U64.bitwise_xor(puzzle, 11400714819323198485))
     target = 8 + r1 % 5
-    r2 = xorshift(r1)
+    r2 = Rng.step(r1)
     start = { isl: set_at(List.repeat(Bool.False, cell_count), r2 % cell_count, Bool.True), right: List.repeat(0, cell_count), down: List.repeat(0, cell_count), count: 1, r: r2 }
     grown = List.fold(count_to(200), start, |acc, _k| grow(acc, target))
     extra = List.fold(all_cells, grown, |acc, c| List.fold([0, 1], acc, |a, dir| loop_bridge(a, c, dir)))
@@ -255,13 +256,13 @@ grow = |acc, target| {
         acc
     } else {
         islands = List.keep_if(all_cells, |c| is_island(acc.isl, c))
-        ra = xorshift(acc.r)
+        ra = Rng.step(acc.r)
         a = at(islands, ra % List.len(islands))
-        rd = xorshift(ra)
+        rd = Rng.step(ra)
         dir = rd % 4
-        rl = xorshift(rd)
+        rl = Rng.step(rd)
         len = 2 + rl % 4
-        rn = xorshift(rl)
+        rn = Rng.step(rl)
         n = 1 + rn % 2
         cells = path(a, dir, len)
         occ = occupied(acc.isl, acc.right, acc.down)
@@ -285,7 +286,7 @@ loop_bridge = |acc, c, dir| {
     if !is_island(acc.isl, c) {
         acc
     } else {
-        r = xorshift(acc.r)
+        r = Rng.step(acc.r)
         roll = r % 6
         nb = next_island(acc.isl, c, dir)
         have = if dir == 0 { at(acc.right, c) } else { at(acc.down, c) }
@@ -421,7 +422,7 @@ apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
     NewPuzzle => {
-        fresh = puzzle_model(model.seed, xorshift(model.puzzle))
+        fresh = puzzle_model(model.seed, Rng.step(model.puzzle))
         { ..fresh, message: "New puzzle." }
     }
     Pick(c) => pick(model, c)
@@ -606,7 +607,7 @@ hash : Model -> U64
 hash = |model| {
     won_flag = if model.won { 1 } else { 0 }
     words = List.concat(List.concat(model.right, model.down), [model.selected, won_flag])
-    List.fold(words, xorshift(U64.bitwise_xor(model.puzzle, 3935559000370003845)), |h, w| xorshift(U64.bitwise_xor(h, w)))
+    List.fold(words, Rng.step(U64.bitwise_xor(model.puzzle, 3935559000370003845)), |h, w| Rng.step(U64.bitwise_xor(h, w)))
 }
 
 number_text : Model -> Str
@@ -676,14 +677,6 @@ restore = |text| match RocJson.decode(text) {
 
 # --- small helpers -------------------------------------------------------------------
 
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")

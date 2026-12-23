@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
 
 ## kakuro: a cross-sum puzzle. Black clue cells give the sum of the white
 ## run to their right and the run below them; fill each white cell with a
@@ -192,7 +193,7 @@ find_runs = |width, height, white| {
 ## repeating a digit already in the cell's across or down run.
 fill : U64, U64, List(Bool), List(Run) -> List(U64)
 fill = |seed, salt, white, runs| {
-    start = { digits: List.repeat(0, List.len(white)), rng: xorshift(seed * 2654435761 + salt * 40503 + 3) }
+    start = { digits: List.repeat(0, List.len(white)), rng: Rng.step(seed * 2654435761 + salt * 40503 + 3) }
     filled = List.fold(seq(List.len(white)), start, |acc, i| {
         if !(bool_at(white, i)) {
             acc
@@ -200,7 +201,7 @@ fill = |seed, salt, white, runs| {
             mine = List.keep_if(runs, |run| holds(run.cells, i))
             used = flat_map(mine, |run| List.map(run.cells, |j| at(acc.digits, j)))
             free = List.keep_if(List.map(seq(9), |d| d + 1), |d| !(holds(used, d)))
-            next = xorshift(acc.rng)
+            next = Rng.step(acc.rng)
             pick = if List.is_empty(free) { 1 } else { List.get(free, (next / 1024) % List.len(free)) ?? 1 }
             { digits: put_at(acc.digits, i, pick), rng: next }
         }
@@ -629,14 +630,6 @@ seq_into : List(U64), U64 -> List(U64)
 seq_into = |acc, n| {
     i = List.len(acc)
     if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 arg : List(Str), U64 -> Str

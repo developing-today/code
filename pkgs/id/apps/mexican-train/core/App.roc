@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
 
 ## mexican-train: Mexican Train dominoes with a double-twelve set for two to
 ## four seats, personal trains, the Mexican train, train markers, doubles
@@ -194,9 +195,9 @@ other_end = |tile, end| if high(tile) == end { low(tile) } else { high(tile) }
 shuffled : U64, U64, U64 -> List(U64)
 shuffled = |seed, round, centre| {
     pool = List.keep_if(all_tiles, |t| t != centre)
-    start = { left: pool, out: [], rng: xorshift(seed * 2654435761 + round * 40503 + 707) }
+    start = { left: pool, out: [], rng: Rng.step(seed * 2654435761 + round * 40503 + 707) }
     done_shuffle = List.fold(pool, start, |acc, _| {
-        next = xorshift(acc.rng)
+        next = Rng.step(acc.rng)
         n = List.len(acc.left)
         pick = (next / 1024) % n
         tile = List.get(acc.left, pick) ?? 0
@@ -693,14 +694,6 @@ seq_into : List(U64), U64 -> List(U64)
 seq_into = |acc, n| {
     i = List.len(acc)
     if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 arg : List(Str), U64 -> Str

@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
 
 ## battleship: two-player Battleship with per-viewer views and committed
 ## placements.
@@ -218,7 +219,7 @@ handle_auto = |model, args| match setup_seat(model) {
 ## one always fits within a few draws; the bound only guards the recursion.
 auto_place : Seat, Spec, U64, U64 -> { seat : Seat, rng : U64 }
 auto_place = |seat, spec, rng, tries| {
-    next = xorshift(rng)
+    next = Rng.step(rng)
     if tries >= 400 {
         { seat, rng: next }
     } else {
@@ -780,14 +781,6 @@ parse_coord = |text| {
     } else {
         Err(Invalid)
     }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 

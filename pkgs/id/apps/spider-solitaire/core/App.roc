@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
 
 ## spider-solitaire: Spider solitaire with two decks.
 ##
@@ -108,9 +109,9 @@ full_deck = |suits| {
 shuffled : U64, U64 -> List(U64)
 shuffled = |seed, suits| {
     cards = full_deck(suits)
-    start = { left: cards, out: [], rng: xorshift(seed * 2654435761 + suits * 40503 + 17) }
+    start = { left: cards, out: [], rng: Rng.step(seed * 2654435761 + suits * 40503 + 17) }
     mixed = List.fold(cards, start, |acc, _| {
-        roll = xorshift(acc.rng)
+        roll = Rng.step(acc.rng)
         n = List.len(acc.left)
         pick = (roll / 1024) % n
         card = at(acc.left, pick)
@@ -622,14 +623,6 @@ seq_into = |acc, n| {
     if i >= n { acc } else { seq_into(List.append(acc, i), n) }
 }
 
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
@@ -717,7 +710,7 @@ wander = |model, rng, n| {
     if n == 0 {
         model
     } else {
-        r = xorshift(rng)
+        r = Rng.step(rng)
         line = if r % 9 == 0 { "deal" } else { "move ${U64.to_str((r / 7) % 10 + 1)} ${U64.to_str((r / 131) % 10 + 1)}" }
         wander(run(model, [line]), r, n - 1)
     }

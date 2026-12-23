@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
 
 ## freecell: FreeCell solitaire with numbered deals.
 ##
@@ -683,14 +684,6 @@ seq_into = |acc, n| {
     if i >= n { acc } else { seq_into(List.append(acc, i), n) }
 }
 
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
@@ -777,7 +770,7 @@ wander = |model, rng, n| {
     if n == 0 {
         model
     } else {
-        r = xorshift(rng)
+        r = Rng.step(rng)
         from = (r / 7) % 12
         to = (r / 131) % 13
         next = run(model, ["move ${place_letter(from)} ${place_letter(to)}"])

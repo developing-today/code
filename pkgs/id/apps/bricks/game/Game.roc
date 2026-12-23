@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # One player clears a wall of bricks with a ball and a paddle, on a 40 by
 # 20 court. Four rows of ten bricks, each four columns wide, fill rows 2-5;
@@ -81,7 +82,7 @@ init = |seed| {
 ## as the generator says.
 serve : Model -> Model
 serve = |model| {
-    next = xorshift(model.rng)
+    next = Rng.step(model.rng)
     { ..model, rng: next, x: model.paddle + 3, y: paddle_row - 1, downward: Bool.False, rightward: next % 2 == 1 }
 }
 
@@ -398,14 +399,6 @@ u64_field = |value, name|
 
         Err(_) => 255
     }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## A decimal digit at `index`; 99 when it is not a digit.
 digit_at : List(U8), U64 -> U64
