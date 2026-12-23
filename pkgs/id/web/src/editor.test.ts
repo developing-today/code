@@ -266,7 +266,7 @@ describe("richSchema list tight attrs (#1469)", () => {
     // Inherited prosemirror-schema-list fields are preserved.
     expect(spec.content).toBe("list_item+");
     expect(spec.group).toBe("block");
-    expect(spec.parseDOM).toEqual([{ tag: "ul" }]);
+    expect(spec.parseDOM?.[0].tag).toBe("ul");
   });
 
   it("declares tight and order on ordered_list, preserving the inherited spec", () => {
@@ -299,6 +299,36 @@ describe("richSchema list tight attrs (#1469)", () => {
     // input omits it, so the round-tripped attrs carry it explicitly.
     expect(out.content[0].attrs).toEqual({ order: 3, tight, delimiter: "period" });
     expect(out.content[0].content).toEqual([item("a"), item("b")]);
+  });
+
+  it.each([
+    ["tight unordered", "<ul><li>one</li><li>two</li></ul>", "bullet_list", true],
+    ["loose unordered", "<ul><li><p>one</p></li><li><p>two</p></li></ul>", "bullet_list", false],
+    ["tight ordered", "<ol start=\"3\"><li>one</li><li>two</li></ol>", "ordered_list", true],
+    ["loose ordered", "<ol start=\"3\"><li><p>one</p></li><li><p>two</p></li></ol>", "ordered_list", false],
+  ] as const)("infers tightness from external %s HTML", (_name, html, nodeName, tight) => {
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    const list = ProseMirrorDOMParser.fromSchema(richSchema).parse(container).firstChild;
+
+    expect(list?.type.name).toBe(nodeName);
+    expect(list?.attrs.tight).toBe(tight);
+    if (nodeName === "ordered_list") expect(list?.attrs.order).toBe(3);
+  });
+
+  it.each([true, false])("serializes and parses an explicit editor tight marker %s", (tight) => {
+    const node = richSchema.nodes.bullet_list.create({ tight }, [
+      richSchema.nodes.list_item.create(null, [
+        richSchema.nodes.paragraph.create(null, [richSchema.text("one")]),
+      ]),
+    ]);
+    const dom = DOMSerializer.fromSchema(richSchema).serializeNode(node) as HTMLElement;
+    const container = document.createElement("div");
+    container.append(dom);
+    const roundTrip = ProseMirrorDOMParser.fromSchema(richSchema).parse(container).firstChild;
+
+    expect(dom.getAttribute("data-tight")).toBe(String(tight));
+    expect(roundTrip?.attrs.tight).toBe(tight);
   });
 });
 
