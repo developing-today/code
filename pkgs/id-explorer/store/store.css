@@ -514,14 +514,17 @@ dialog::backdrop {
 }
 #form > #google:not(:empty) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.6rem;
   justify-items: start;
   margin-block: 1rem;
   overflow-wrap: anywhere;
 }
-#google > div,
-#google iframe {
-  max-width: 100%;
+/* GIS adds transparent gutters outside its button. Shrinking its iframe
+   to the wrapper width cuts off the right edge of the control. */
+#form > #google > div {
+  justify-self: stretch;
+  min-width: 0;
 }
 #google > [role="status"],
 #form-error {
