@@ -49,11 +49,15 @@ final class DocumentSelection {
         return "image/*".equals(mimeType(accept));
     }
 
+    static boolean isImageOnly(String[] accept) {
+        return "image/*".equals(mimeType(accept));
+    }
+
     static <T> List<T> collect(boolean multiple, int count, IntFunction<T> item, Predicate<T> readable) {
         if (item == null || readable == null || !isWithinBounds(multiple, count)) {
             return Collections.emptyList();
         }
-        LinkedHashSet<T> accepted = new LinkedHashSet<>();
+        LinkedHashSet<T> accepted = new LinkedHashSet<>(Math.min(count, LIMIT) * 2);
         for (int i = 0; i < count; i++) {
             T value = item.apply(i);
             if (value == null || !readable.test(value)) return Collections.emptyList();
