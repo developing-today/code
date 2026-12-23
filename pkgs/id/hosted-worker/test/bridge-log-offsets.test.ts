@@ -230,3 +230,40 @@ test("a Durable Object migration carries the offsets, and the target numbers on"
     ],
   );
 });
+
+test("an append reads only the rows past the chain's run, not the whole chain", async () => {
+  const a = await importIdKey(new Uint8Array(32).fill(71));
+  const sql = fakeSql();
+  let rowsRead = 0;
+  const counted = {
+    exec(query: string, ...params: unknown[]) {
+      const res = sql.exec(query, ...params);
+      if (/FROM bridge_events WHERE author/.test(query)) rowsRead += res.toArray().length;
+      return res;
+    },
+  };
+  const store = open(counted as never);
+  const events = await chainOf(a, 60);
+  store.ingestBatch(events.slice(0, 59), NOW);
+  rowsRead = 0;
+  store.ingestBatch([events[59]], NOW + 1);
+  assert.ok(rowsRead <= 3, `expected a bounded read for one append, got ${rowsRead} rows`);
+  assert.equal(store.chainOf(a.publicHex).next_seq, 60);
+  assert.equal(store.chainOf(a.publicHex).head, events[59].id);
+});
+
+test("a fork below the head freezes the chain with the right head", async () => {
+  const a = await importIdKey(new Uint8Array(32).fill(72));
+  const store = open(fakeSql());
+  const events = await chainOf(a, 4);
+  store.ingestBatch(events, NOW);
+  const rival = await signEvent(a, {
+    seq: 1,
+    backlink: events[0].idBytes,
+    kind: "message",
+    body: new TextEncoder().encode("rival"),
+  });
+  assert.equal(store.ingestBatch([rival], NOW + 1)[0].kind, "fork");
+  const chain = store.chainOf(a.publicHex);
+  assert.deepEqual([chain.next_seq, chain.head, chain.frozen], [1, events[0].id, true]);
+});
