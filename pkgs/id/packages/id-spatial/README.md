@@ -129,6 +129,13 @@ up to 16 observers whose individual shape can be `Diamond` or
 overlapping targets. The result is a row-major unique union.
 Existing group APIs remain diamond-only.
 
+For example, on a clear 3 × 3 board, eight square and eight diamond
+observers sharing the center at radius one emit nine unique visible
+cells. Their trace budget is still 208: eight times 17 plus eight
+times 9. Call `trace_budget_many_shapes` before scanning to size this
+work. The budget covers the rays before blockers are applied, not the
+size of the visible set.
+
 For a team view, pass the shaped group's `visible` cells to
 `Fog.observe` on the previous fog state. If an observer leaves, scan the
 remaining authorized group and observe that new union. Tiles still seen
