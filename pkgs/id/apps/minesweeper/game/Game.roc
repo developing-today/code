@@ -8,7 +8,6 @@
 # (chording), and a wrong flag there can set off a mine. F cycles a hidden
 # square through flag, question mark and back. Unopened mines never appear
 # in the result record.
-import kit.Record
 import kit.Tape
 
 Model : {
@@ -324,10 +323,11 @@ layout = |m, _width, _height| view(m)
 
 ## Counts only: no record shows where an unopened mine is.
 records : Model -> Str
-records = |m| Record.completion({
-    app_id: "minesweeper", title: "Mine Sweep", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
-    fields: [{ name: "opened", value: opened_safe(m) }, { name: "flags", value: flags(m) }, { name: "mines_left", value: mines_left(m) }, { name: "turns", value: m.turns }],
-})
+records = |m| {
+    total = points(m).to_str()
+    result = "{\"app_id\":\"minesweeper\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${total},\"outcome\":\"${m.phase}\",\"summary\":\"Mine Sweep ${m.phase} on ${level_name(m)}, ${total} points\"}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${total},\"p1\":${total},\"opened\":${opened_safe(m).to_str()},\"flags\":${flags(m).to_str()},\"mines_left\":${mines_left(m).to_str()},\"turns\":${m.turns.to_str()},\"app_result\":${result}}"
+}
 
 ## ---- snapshot ------------------------------------------------------------------
 
