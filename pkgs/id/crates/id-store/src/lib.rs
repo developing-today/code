@@ -36,6 +36,7 @@ pub use id_core::signed_envelope;
 pub use id_core::stream_record;
 
 pub mod admission;
+pub mod app_graph_sync;
 pub mod array_query;
 pub mod blob_migration;
 pub mod blob_object_store;

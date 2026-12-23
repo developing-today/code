@@ -43,6 +43,7 @@ import {
 } from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
+import { recordAppGraphSnapshot } from "./graph-sync.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas } from "./club/grid-canvas.mjs";
@@ -1707,6 +1708,12 @@ function paint(preserve = false, steering = false) {
     }
   }
   $("records").textContent = app.recordsRaw();
+  try {
+    const graphRecords = app.records()?.graph_records;
+    if (typeof graphRecords === "string" && graphRecords.length > 0) {
+      recordAppGraphSnapshot(id, recoveryOwner || "local", graphRecords);
+    }
+  } catch {}
   syncRetryEmphasis();
   syncClocks();
   motion?.paint(surface,parsed.text||view,id==="loomdeep"?app.records():null);
