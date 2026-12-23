@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 ## Gravity Slalom: steer a probe through a course of gates using planetary
 ## gravity and at most three thrust pulses.
@@ -259,7 +260,7 @@ update = |model, _player, raw| {
         update_event(model, text)
     } else {
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
-        command = lower(List.get(args, 0) ?? "")
+        command = RocText.lowercase(List.get(args, 0) ?? "")
         nums = List.map(List.drop_first(args, 1), |a| match U64.from_str(a) { Ok(v) => v Err(_) => 1000000 })
         arg = |k| List.get(nums, k) ?? 1000000
         count = List.len(args)
@@ -507,12 +508,6 @@ restore = |text| match RocJson.decode(text) {
 
 range : U64, U64 -> List(U64)
 range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
 
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }

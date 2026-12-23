@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 ## Traffic Flow: a signal timing sandbox on a 15x15 grid city.
 ##
@@ -239,7 +240,7 @@ update = |model, _player, raw| {
         update_event(model, text)
     } else {
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
-        command = lower(List.get(args, 0) ?? "")
+        command = RocText.lowercase(List.get(args, 0) ?? "")
         nums = List.map(List.drop_first(args, 1), |a| match U64.from_str(a) { Ok(v) => v Err(_) => 1000000 })
         arg = |k| List.get(nums, k) ?? 1000000
         count = List.len(args)
@@ -488,12 +489,6 @@ set_bool : List(Bool), U64, Bool -> List(Bool)
 set_bool = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
 }
 
 json_strings : List(Str) -> RocJson

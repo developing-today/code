@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # Crazy Eights: a shedding card game for two to four seats, with per-viewer
 # hands, a committed shuffle and a reveal journal at the end of each hand.
@@ -130,7 +131,7 @@ shuffle = |seed, hand_no| {
         shuffle_steps,
         { rng: start, cards: fresh_deck },
         |acc, i| {
-            next = xorshift(acc.rng)
+            next = Rng.step(acc.rng)
             j = next % (i + 1)
             { rng: next, cards: swap_at(acc.cards, i, j) }
         },
@@ -817,14 +818,6 @@ trim_end : List(U8) -> List(U8)
 trim_end = |bytes| match List.last(bytes) {
     Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
     Err(_) => []
-}
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 ## A decimal digit at `index`; 99 when it is not a digit.

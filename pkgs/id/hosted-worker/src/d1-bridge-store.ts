@@ -26,6 +26,7 @@
 // binding, using D1's asynchronous binding API, with no Turso
 // credential or broad tenant-path token.
 
+import { CONSUMER_SCHEMA } from "./log-consumers.ts";
 import { DEFAULT_WAITING_LIMITS, type IngestOutcome, type WaitingLimits } from "./bridge-store.ts";
 import { bytesToHex } from "./ed25519.ts";
 import { decodeEvent, parseEvent, type SignedEvent } from "./event.ts";
@@ -219,7 +220,57 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
      dep TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (dep, id))`,
   `CREATE INDEX IF NOT EXISTS bridge_waiting_by_dep_id ON bridge_waiting_by_dep(id)`,
   `CREATE TABLE IF NOT EXISTS bridge_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)`,
+  // #22870 slice 1: the log's dense commit order, as in BridgeStore.
+  `CREATE TABLE IF NOT EXISTS bridge_log_offsets (
+     log_offset INTEGER PRIMARY KEY,
+     author TEXT NOT NULL, seq INTEGER NOT NULL,
+     kind TEXT NOT NULL CHECK (kind IN ('event', 'fork')),
+     UNIQUE (author, seq, kind))`,
+  // #22870 slice 2: consumer-group cursors live beside the log.
+  ...CONSUMER_SCHEMA,
 ];
+
+/** One entry of the log's commit order (#22870). */
+export interface D1LogOffset {
+  offset: number;
+  author: string;
+  seq: number;
+  kind: "event" | "fork";
+}
+
+/** Entries the backfill numbers per ingest batch. */
+export const D1_LOG_OFFSET_BACKFILL_PAGE = 256;
+
+// Number up to ? entries without an offset, in (author, seq) order,
+// into the reserved range 1..end. The next reserved offset is derived
+// from the rows (offsets inside the range are taken contiguously from
+// 1), so concurrent writers never need a shared cursor: each batch is
+// one D1 transaction and reads the state the previous one left.
+const RESERVED_COUNT = `(SELECT COUNT(*) FROM bridge_log_offsets
+   WHERE log_offset <= (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end'))`;
+const numberReserved = (table: "bridge_events" | "bridge_forks", kind: "event" | "fork") => `
+  INSERT OR IGNORE INTO bridge_log_offsets (log_offset, author, seq, kind)
+  SELECT n, author, seq, '${kind}' FROM (
+    SELECT ${RESERVED_COUNT} + ROW_NUMBER() OVER (ORDER BY t.author, t.seq) AS n, t.author, t.seq
+      FROM ${table} t
+     WHERE NOT EXISTS (SELECT 1 FROM bridge_log_offsets o
+                        WHERE o.author = t.author AND o.seq = t.seq AND o.kind = '${kind}')
+     ORDER BY t.author, t.seq LIMIT ?)
+  WHERE n <= (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end')`;
+// Once the reserved range is full, an entry still without an offset
+// (one a writer without offsets appended) takes the next live ones.
+const numberStragglers = (table: "bridge_events" | "bridge_forks", kind: "event" | "fork") => `
+  INSERT OR IGNORE INTO bridge_log_offsets (log_offset, author, seq, kind)
+  SELECT (SELECT value FROM bridge_meta WHERE key = 'log_offset')
+         + ROW_NUMBER() OVER (ORDER BY t.author, t.seq), t.author, t.seq, '${kind}'
+    FROM ${table} t
+   WHERE ${RESERVED_COUNT} >= (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end')
+     AND NOT EXISTS (SELECT 1 FROM bridge_log_offsets o
+                      WHERE o.author = t.author AND o.seq = t.seq AND o.kind = '${kind}')
+   ORDER BY t.author, t.seq LIMIT ?`;
+const RAISE_HEAD = `UPDATE bridge_meta
+   SET value = MAX(value, (SELECT COALESCE(MAX(log_offset), 0) FROM bridge_log_offsets))
+ WHERE key = 'log_offset'`;
 
 // The sync set for one author beyond a frontier: stored events, fork
 // proof headers and waiting events, keyed once by id. Binds
@@ -239,6 +290,8 @@ const SYNC_FROM = `
 const syncBinds = (author: string, from: number) => [author, from, author, from, author, from];
 
 export class D1BridgeStore {
+  private offsetsBackfilled = false;
+
   constructor(
     private readonly db: D1Binding,
     private readonly limits: WaitingLimits = DEFAULT_WAITING_LIMITS,
@@ -250,6 +303,149 @@ export class D1BridgeStore {
 
   async ensureSchema(): Promise<void> {
     await this.db.batch(D1_BRIDGE_SCHEMA.map((statement) => this.db.prepare(statement)));
+  }
+
+  // ----- commit order (#22870) -------------------------------------
+
+  /** Whether every entry has its offset; readers wait until it is. */
+  async logOffsetsReady(): Promise<boolean> {
+    if (this.offsetsBackfilled) return true;
+    const row = await this.db
+      .prepare(
+        `SELECT (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end') AS reserved_end,
+                ${RESERVED_COUNT} AS reserved_taken,
+                (SELECT COUNT(*) FROM bridge_events e WHERE NOT EXISTS (SELECT 1 FROM bridge_log_offsets o
+                   WHERE o.author = e.author AND o.seq = e.seq AND o.kind = 'event'))
+              + (SELECT COUNT(*) FROM bridge_forks f WHERE NOT EXISTS (SELECT 1 FROM bridge_log_offsets o
+                   WHERE o.author = f.author AND o.seq = f.seq AND o.kind = 'fork')) AS missing`,
+      )
+      .bind()
+      .first<{ reserved_end: unknown; reserved_taken: unknown; missing: unknown }>();
+    if (row === null || row.reserved_end === null || row.reserved_end === undefined) return false;
+    this.offsetsBackfilled = Number(row.missing) === 0 && Number(row.reserved_taken) >= Number(row.reserved_end);
+    return this.offsetsBackfilled;
+  }
+
+  /** The highest offset taken so far (0 for an empty log). */
+  async logHead(): Promise<number> {
+    const row = await this.db
+      .prepare("SELECT value FROM bridge_meta WHERE key = 'log_offset'")
+      .bind()
+      .first<{ value: unknown }>();
+    return row === null ? 0 : Number(row.value);
+  }
+
+  /** Commit-order entries after `after`, oldest first. */
+  async logOffsetsAfter(after: number, limit = 500): Promise<D1LogOffset[]> {
+    const rows = await this.db
+      .prepare(
+        "SELECT log_offset, author, seq, kind FROM bridge_log_offsets WHERE log_offset > ? ORDER BY log_offset LIMIT ?",
+      )
+      .bind(after, limit)
+      .all<{ log_offset: unknown; author: unknown; seq: unknown; kind: unknown }>();
+    return rows.results.map((r) => ({
+      offset: Number(r.log_offset),
+      author: String(r.author),
+      seq: Number(r.seq),
+      kind: r.kind === "fork" ? "fork" : "event",
+    }));
+  }
+
+  /** Reserve 1..N for the N entries already in the log (once), then
+   * number one page of entries without an offset: reserved ones first,
+   * by (author, seq) with events before forks, then any left over from
+   * a writer without offsets. One D1 transaction. */
+  async backfillLogOffsets(limit = D1_LOG_OFFSET_BACKFILL_PAGE): Promise<boolean> {
+    await this.db.batch([
+      this.db.prepare(
+        `INSERT OR IGNORE INTO bridge_meta (key, value)
+           SELECT 'log_offset_backfill_end', (SELECT COUNT(*) FROM bridge_events) + (SELECT COUNT(*) FROM bridge_forks)`,
+      ),
+      this.db.prepare(
+        `INSERT OR IGNORE INTO bridge_meta (key, value)
+           SELECT 'log_offset', value FROM bridge_meta WHERE key = 'log_offset_backfill_end'`,
+      ),
+      this.db.prepare(numberReserved("bridge_events", "event")).bind(limit),
+      this.db.prepare(numberReserved("bridge_forks", "fork")).bind(limit),
+      this.db.prepare(numberStragglers("bridge_events", "event")).bind(limit),
+      this.db.prepare(RAISE_HEAD),
+      this.db.prepare(numberStragglers("bridge_forks", "fork")).bind(limit),
+      this.db.prepare(RAISE_HEAD),
+    ]);
+    return this.logOffsetsReady();
+  }
+
+  /** Take over another store's commit order wholesale: the D1 rehome
+   * (#15538) replays a Durable Object log in its own order, then calls
+   * this so every offset a reader already holds keeps its meaning. The
+   * rows must describe exactly this store's entries (the rehome has
+   * verified the logs match). Idempotent: a second call rewrites the
+   * same rows. */
+  async replaceLogOffsets(rows: readonly D1LogOffset[], head: number, reservedEnd: number): Promise<void> {
+    this.offsetsBackfilled = false;
+    await this.db.batch([
+      this.db.prepare("DELETE FROM bridge_log_offsets"),
+      this.db
+        .prepare("INSERT OR REPLACE INTO bridge_meta (key, value) VALUES ('log_offset', ?)")
+        .bind(head),
+      this.db
+        .prepare("INSERT OR REPLACE INTO bridge_meta (key, value) VALUES ('log_offset_backfill_end', ?)")
+        .bind(reservedEnd),
+    ]);
+    // D1 binds at most 100 parameters per statement: 25 rows of 4.
+    const perStatement = 25;
+    const statementsPerBatch = 20;
+    const statements: D1BoundStatement[] = [];
+    for (let i = 0; i < rows.length; i += perStatement) {
+      const chunk = rows.slice(i, i + perStatement);
+      statements.push(
+        this.db
+          .prepare(
+            `INSERT INTO bridge_log_offsets (log_offset, author, seq, kind) VALUES ${chunk.map(() => "(?, ?, ?, ?)").join(", ")}`,
+          )
+          .bind(...chunk.flatMap((r) => [r.offset, r.author, r.seq, r.kind])),
+      );
+    }
+    for (let i = 0; i < statements.length; i += statementsPerBatch) {
+      await this.db.batch(statements.slice(i, i + statementsPerBatch));
+    }
+  }
+
+  /** Take over consumer-group cursors from the store this log was
+   * rehomed from. Leases are not carried: a member re-polls. */
+  async importConsumerGroups(rows: readonly { group: string; committed: number }[], nowMs: number): Promise<void> {
+    if (rows.length === 0) return;
+    await this.db.batch(
+      rows.map((r) =>
+        this.db
+          .prepare(
+            `INSERT INTO bridge_consumer_groups (group_id, committed, created_ms, updated_ms) VALUES (?, ?, ?, ?)
+             ON CONFLICT(group_id) DO UPDATE SET committed = excluded.committed, lease_id = NULL,
+               lease_holder = NULL, lease_until = NULL, lease_from = NULL, lease_to = NULL,
+               updated_ms = excluded.updated_ms`,
+          )
+          .bind(r.group, r.committed, nowMs, nowMs),
+      ),
+    );
+  }
+
+  /** The two statements that give one entry the next offset, once. */
+  private assignLogOffset(author: string, seq: number, kind: "event" | "fork"): D1BoundStatement[] {
+    return [
+      this.db
+        .prepare(
+          `UPDATE bridge_meta SET value = value + 1
+            WHERE key = 'log_offset'
+              AND NOT EXISTS (SELECT 1 FROM bridge_log_offsets WHERE author = ? AND seq = ? AND kind = ?)`,
+        )
+        .bind(author, seq, kind),
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO bridge_log_offsets (log_offset, author, seq, kind)
+             SELECT value, ?, ?, ? FROM bridge_meta WHERE key = 'log_offset'`,
+        )
+        .bind(author, seq, kind),
+    ];
   }
 
   /** The hosted boundary uses the same explicit unsupported result as native traits. These
@@ -321,6 +517,7 @@ export class D1BridgeStore {
       // anyone's missing dependency.
       ...this.leaveWaiting(event.id),
       ...this.markPresent(event.id),
+      ...this.assignLogOffset(event.author, event.seq, "event"),
     ]);
     return next;
   }
@@ -527,6 +724,8 @@ export class D1BridgeStore {
       // A proof header is present (native `present`).
       ...this.markPresent(first.id),
       ...this.markPresent(second.id),
+      // Its offset is when the store first learned of a fork here.
+      ...this.assignLogOffset(author, seq, "fork"),
     ];
     await this.db.batch(statements);
     return { next_seq: next, head };
@@ -717,6 +916,7 @@ export class D1BridgeStore {
    * as `BridgeStore.ingestBatch` decides it. Entries are verified
    * events, or a decode refusal recorded in place. */
   async ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Promise<IngestOutcome[]> {
+    if (!(await this.logOffsetsReady())) await this.backfillLogOffsets();
     await this.expireWaiting(nowMs);
     const outcomes: IngestOutcome[] = [];
     for (const entry of entries) {

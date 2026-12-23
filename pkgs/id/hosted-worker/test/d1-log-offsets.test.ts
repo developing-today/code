@@ -1,0 +1,264 @@
+// #22870 slice 1 for the D1 store: the same dense commit order as the
+// Durable Object store, kept across the D1 rehome (design
+// doc/2026-12-23T21-08-00Z_design_hosted_journal_fanout_cursors).
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { BRIDGE_SCHEMA, BridgeStore } from "../src/bridge-store.ts";
+import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
+import { adoptLogOffsets, rehomeEventLog } from "../src/d1-rehome.ts";
+import { importIdKey, type IdKey } from "../src/ed25519.ts";
+import { signEvent, type SignedEvent } from "../src/event.ts";
+
+function fakeD1(): { binding: D1Binding; db: DatabaseSync } {
+  const db = new DatabaseSync(":memory:");
+  const prepare = (query: string): D1BoundStatement => {
+    let values: unknown[] = [];
+    const statement: D1BoundStatement = {
+      bind(...bound: Array<string | number | null | Uint8Array | ArrayBuffer>) {
+        values = bound;
+        return statement;
+      },
+      async run() {
+        db.prepare(query).run(...(values as never[]));
+      },
+      async all<T extends Record<string, unknown>>() {
+        return { results: db.prepare(query).all(...(values as never[])) as T[] };
+      },
+      async first<T extends Record<string, unknown>>() {
+        return (db.prepare(query).get(...(values as never[])) as T | undefined) ?? null;
+      },
+    };
+    return statement;
+  };
+  return {
+    db,
+    binding: {
+      prepare,
+      async batch<T>(statements: D1BoundStatement[]) {
+        db.exec("BEGIN");
+        try {
+          for (const statement of statements) await statement.run();
+          db.exec("COMMIT");
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+        return [] as T[];
+      },
+    },
+  };
+}
+
+async function d1Store(): Promise<{ store: D1BridgeStore; db: DatabaseSync }> {
+  const { binding, db } = fakeD1();
+  const store = new D1BridgeStore(binding);
+  await store.ensureSchema();
+  return { store, db };
+}
+
+function doStore(): BridgeStore {
+  const db = new DatabaseSync(":memory:");
+  const sql = {
+    exec(query: string, ...params: unknown[]) {
+      const stmt = db.prepare(query);
+      if (/^\s*select/i.test(query)) {
+        const rows = stmt.all(...(params as never[])) as Record<string, unknown>[];
+        return { toArray: () => rows };
+      }
+      stmt.run(...(params as never[]));
+      return { toArray: () => [] as Record<string, unknown>[] };
+    },
+  };
+  for (const statement of BRIDGE_SCHEMA) sql.exec(statement);
+  return new BridgeStore(sql as never);
+}
+
+const NOW = 1_000_000;
+
+async function chainOf(key: IdKey, count: number, label = "m"): Promise<SignedEvent[]> {
+  const events: SignedEvent[] = [];
+  for (let seq = 0; seq < count; seq++) {
+    events.push(
+      await signEvent(key, {
+        seq,
+        backlink: seq === 0 ? null : events[seq - 1].idBytes,
+        kind: "message",
+        body: new TextEncoder().encode(`${label} ${seq}`),
+      }),
+    );
+  }
+  return events;
+}
+
+const shape = (rows: { offset: number; author: string; seq: number; kind: string }[]) =>
+  rows.map((r) => [r.offset, r.author, r.seq, r.kind]);
+
+/** Two authors interleaved, an out-of-order pair that waits, and a fork. */
+async function mixedBatches(): Promise<SignedEvent[][]> {
+  const a = await importIdKey(new Uint8Array(32).fill(81));
+  const b = await importIdKey(new Uint8Array(32).fill(82));
+  const [a0, a1, a2] = await chainOf(a, 3);
+  const [b0, b1] = await chainOf(b, 2);
+  const rival = await signEvent(b, {
+    seq: 1,
+    backlink: b0.idBytes,
+    kind: "message",
+    body: new TextEncoder().encode("rival"),
+  });
+  return [[b0, a0], [a2, a1], [b1], [rival]];
+}
+
+test("the D1 store numbers the log exactly as the Durable Object store does", async () => {
+  const batches = await mixedBatches();
+  const durable = doStore();
+  const { store: d1 } = await d1Store();
+  for (const [i, batch] of batches.entries()) {
+    durable.ingestBatch(batch, NOW + i);
+    await d1.ingestBatch(batch, NOW + i);
+  }
+  assert.equal(await d1.logOffsetsReady(), true);
+  assert.equal(await d1.logHead(), durable.logHead());
+  assert.deepEqual(shape(await d1.logOffsetsAfter(0)), shape(durable.logOffsetsAfter(0)));
+  assert.deepEqual(
+    (await d1.logOffsetsAfter(0)).map((r) => r.kind),
+    ["event", "event", "event", "event", "event", "fork"],
+  );
+});
+
+test("an existing D1 log is numbered by pages below the offsets new appends take", async () => {
+  const a = await importIdKey(new Uint8Array(32).fill(83));
+  const { store, db } = await d1Store();
+  const events = await chainOf(a, 4);
+  await store.ingestBatch(events.slice(0, 3), NOW);
+  db.exec("DELETE FROM bridge_log_offsets");
+  db.exec("DELETE FROM bridge_meta WHERE key LIKE 'log_offset%'");
+
+  const reopened = new D1BridgeStore(fakeD1Wrap(db));
+  assert.equal(await reopened.logOffsetsReady(), false);
+  assert.equal(await reopened.backfillLogOffsets(2), false);
+  assert.equal(await reopened.logHead(), 3);
+  await reopened.ingestBatch(events.slice(3), NOW + 1);
+  assert.equal(await reopened.logOffsetsReady(), true);
+  assert.deepEqual(
+    (await reopened.logOffsetsAfter(0)).map((r) => [r.offset, r.seq]),
+    [
+      [1, 0],
+      [2, 1],
+      [3, 2],
+      [4, 3],
+    ],
+  );
+});
+
+test("an entry written without an offset after the backfill takes the next live one", async () => {
+  const a = await importIdKey(new Uint8Array(32).fill(84));
+  const { store, db } = await d1Store();
+  const events = await chainOf(a, 2);
+  await store.ingestBatch(events, NOW);
+  // As if a writer without offsets (an older tenant script) had
+  // appended seq 1 after the reservation.
+  db.exec("DELETE FROM bridge_log_offsets WHERE seq = 1");
+  const fresh = new D1BridgeStore(fakeD1Wrap(db));
+  assert.equal(await fresh.logOffsetsReady(), false);
+  assert.equal(await fresh.backfillLogOffsets(), true);
+  assert.deepEqual(
+    (await fresh.logOffsetsAfter(0)).map((r) => [r.offset, r.seq]),
+    [
+      [1, 0],
+      [3, 1],
+    ],
+  );
+  assert.equal(await fresh.logHead(), 3);
+});
+
+test("the D1 rehome keeps the Durable Object's offsets, and D1 numbers on", async () => {
+  const batches = await mixedBatches();
+  const source = doStore();
+  for (const [i, batch] of batches.entries()) source.ingestBatch(batch, NOW + i);
+  const { store: target, db } = await d1Store();
+  await rehomeEventLog(source, target, NOW + 10);
+  assert.deepEqual(shape(await target.logOffsetsAfter(0)), shape(source.logOffsetsAfter(0)));
+  assert.equal(await target.logHead(), source.logHead());
+  assert.deepEqual(db.prepare("SELECT group_id FROM bridge_consumer_groups").all(), []);
+  // Adoption again is harmless.
+  assert.equal(await adoptLogOffsets(source, target), source.logOffsetsAfter(0).length);
+  const c = await importIdKey(new Uint8Array(32).fill(85));
+  const [c0] = await chainOf(c, 1);
+  await target.ingestBatch([c0], NOW + 11);
+  const last = (await target.logOffsetsAfter(source.logHead())).map((r) => [r.offset, r.author]);
+  assert.deepEqual(last, [[source.logHead() + 1, c.publicHex]]);
+});
+
+/** A second D1BridgeStore over the same database, as a new isolate sees it. */
+function fakeD1Wrap(db: DatabaseSync): D1Binding {
+  const prepare = (query: string): D1BoundStatement => {
+    let values: unknown[] = [];
+    const statement: D1BoundStatement = {
+      bind(...bound: Array<string | number | null | Uint8Array | ArrayBuffer>) {
+        values = bound;
+        return statement;
+      },
+      async run() {
+        db.prepare(query).run(...(values as never[]));
+      },
+      async all<T extends Record<string, unknown>>() {
+        return { results: db.prepare(query).all(...(values as never[])) as T[] };
+      },
+      async first<T extends Record<string, unknown>>() {
+        return (db.prepare(query).get(...(values as never[])) as T | undefined) ?? null;
+      },
+    };
+    return statement;
+  };
+  return {
+    prepare,
+    async batch<T>(statements: D1BoundStatement[]) {
+      db.exec("BEGIN");
+      try {
+        for (const statement of statements) await statement.run();
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+      return [] as T[];
+    },
+  };
+}
+
+test("the D1 rehome copies consumer-group cursors without their leases", async () => {
+  const batches = await mixedBatches();
+  const sourceDb = new DatabaseSync(":memory:");
+  const sql = {
+    exec(query: string, ...params: unknown[]) {
+      const stmt = sourceDb.prepare(query);
+      if (/^\s*select/i.test(query)) {
+        const rows = stmt.all(...(params as never[])) as Record<string, unknown>[];
+        return { toArray: () => rows };
+      }
+      stmt.run(...(params as never[]));
+      return { toArray: () => [] as Record<string, unknown>[] };
+    },
+  };
+  for (const statement of BRIDGE_SCHEMA) sql.exec(statement);
+  const source = new BridgeStore(sql as never);
+  for (const [i, batch] of batches.entries()) source.ingestBatch(batch, NOW + i);
+  sql.exec(
+    `INSERT INTO bridge_consumer_groups (group_id, committed, lease_id, lease_holder, lease_until, lease_from, lease_to, created_ms, updated_ms)
+     VALUES ('search', 3, 'l1', 'w1', ${NOW + 60_000}, 4, 5, ${NOW}, ${NOW}), ('meter', 0, NULL, NULL, NULL, NULL, NULL, ${NOW}, ${NOW})`,
+  );
+  const { store: target, db } = await d1Store();
+  await rehomeEventLog(source, target, NOW + 10);
+  assert.deepEqual(
+    db
+      .prepare("SELECT group_id, committed, lease_id FROM bridge_consumer_groups ORDER BY group_id")
+      .all()
+      .map((r) => ({ ...r })),
+    [
+      { group_id: "meter", committed: 0, lease_id: null },
+      { group_id: "search", committed: 3, lease_id: null },
+    ],
+  );
+});

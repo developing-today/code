@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # Tangram: fit the seven tans (two large triangles, a medium triangle, two
 # small triangles, a square and a parallelogram) into a seeded silhouette.
@@ -385,7 +386,7 @@ imax = |a, b| if a > b { a } else { b }
 
 roll : U64, U64 -> { value : U64, rng : U64 }
 roll = |rng, n| {
-    next = xorshift(rng)
+    next = Rng.step(rng)
     { value: next % n, rng: next }
 }
 
@@ -506,7 +507,7 @@ settle = |model, poses, message| {
 apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
-    NewPuzzle => new_puzzle(model.seed, xorshift(model.puzzle))
+    NewPuzzle => new_puzzle(model.seed, Rng.step(model.puzzle))
     Invalid => model
     _ => if model.solved { model } else { play(model, command) }
 }
@@ -675,7 +676,7 @@ hash : Model -> U64
 hash = |model| {
     solved_flag = if model.solved { 1 } else { 0 }
     words = List.concat(List.concat(List.append(pose_words(model.poses), 999), pose_words(model.target)), [model.moves, model.hints, solved_flag])
-    List.fold(words, xorshift(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| xorshift(U64.bitwise_xor(h, w)))
+    List.fold(words, Rng.step(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w)))
 }
 
 q_text : Q -> Str
@@ -753,14 +754,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 # --- small helpers -------------------------------------------------------------------
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")

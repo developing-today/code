@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## RFC 1436 Gopher Client State Machine.
 ##
@@ -297,7 +298,7 @@ open_selector = |model, sel, push_hist| {
     } else if Str.starts_with(sel, "/search") {
         embedded =
             if Str.starts_with(sel, "/search?") {
-                bytes_to_str(List.drop_first(Str.to_utf8(sel), 8))
+                RocText.text_of(List.drop_first(Str.to_utf8(sel), 8))
             } else {
                 ""
             }
@@ -658,16 +659,16 @@ parse_one_gopher_line = |line_bytes| {
             if !is_valid_gopher_type(t_byte) {
                 degraded_item(line_bytes)
             } else {
-                port_s = trim_str(Line.sanitize(bytes_to_str(f3)))
+                port_s = trim_str(Line.sanitize(RocText.text_of(f3)))
                 if !is_all_digits_nonempty(port_s) {
                     degraded_item(line_bytes)
                 } else {
                     disp_bytes = List.sublist(f0, { start: 1, len: List.len(f0) - 1 })
                     {
-                        item_type: bytes_to_str([t_byte]),
-                        display: Line.sanitize(bytes_to_str(disp_bytes)),
-                        selector: Line.sanitize(bytes_to_str(f1)),
-                        host: Line.sanitize(bytes_to_str(f2)),
+                        item_type: RocText.text_of([t_byte]),
+                        display: Line.sanitize(RocText.text_of(disp_bytes)),
+                        selector: Line.sanitize(RocText.text_of(f1)),
+                        host: Line.sanitize(RocText.text_of(f2)),
                         port: parse_u64_or(port_s, 70),
                         degraded: Bool.False,
                     }
@@ -681,7 +682,7 @@ degraded_item : List(U8) -> GopherItem
 degraded_item = |line_bytes| {
     {
         item_type: "i",
-        display: Line.sanitize(bytes_to_str(line_bytes)),
+        display: Line.sanitize(RocText.text_of(line_bytes)),
         selector: "",
         host: "error.host",
         port: 1,
@@ -748,7 +749,7 @@ unstuff_loop = |lines, idx, len, acc| {
             } else {
                 lb
             }
-            unstuff_loop(lines, idx + 1, len, List.append(acc, Line.sanitize(bytes_to_str(unstuffed))))
+            unstuff_loop(lines, idx + 1, len, List.append(acc, Line.sanitize(RocText.text_of(unstuffed))))
         }
     }
 }
@@ -758,7 +759,7 @@ unstuff_loop = |lines, idx, len, acc| {
 unescape_wire_tokens : Str -> Str
 unescape_wire_tokens = |raw| {
     bytes = Str.to_utf8(raw)
-    bytes_to_str(unescape_loop(bytes, 0, List.len(bytes), []))
+    RocText.text_of(unescape_loop(bytes, 0, List.len(bytes), []))
 }
 
 unescape_loop : List(U8), U64, U64, List(U8) -> List(U8)
@@ -977,8 +978,8 @@ split_command_and_rest = |raw| {
             List.sublist(bytes, { start: rest_start, len: len - rest_start })
         }
         {
-            cmd: bytes_to_str(lowercase_bytes(cmd_clean)),
-            rest: bytes_to_str(rest_bytes),
+            cmd: RocText.text_of(lowercase_bytes(cmd_clean)),
+            rest: RocText.text_of(rest_bytes),
         }
     }
 }
@@ -1021,7 +1022,7 @@ split_byte_loop = |bytes, delim, idx, len, cur, acc| {
 }
 
 trim_str : Str -> Str
-trim_str = |s| bytes_to_str(trim_ascii_bytes(Str.to_utf8(s)))
+trim_str = |s| RocText.text_of(trim_ascii_bytes(Str.to_utf8(s)))
 
 trim_ascii_bytes : List(U8) -> List(U8)
 trim_ascii_bytes = |bytes| {
@@ -1101,7 +1102,7 @@ parse_u64_loop = |bytes, idx, len, acc, fallback| {
 lossy_str : List(U8) -> Str
 lossy_str = |bytes| match Str.from_utf8(bytes) {
     Ok(s) => s
-    Err(_) => bytes_to_str(List.map(bytes, |b| if b >= 128 { 63 } else { b }))
+    Err(_) => RocText.text_of(List.map(bytes, |b| if b >= 128 { 63 } else { b }))
 }
 
 # --- Standard base64 (RFC 4648 section 4), as the host's socket providers use ---
@@ -1110,7 +1111,7 @@ b64_alphabet : List(U8)
 b64_alphabet = Str.to_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
 
 b64_encode : List(U8) -> Str
-b64_encode = |bytes| bytes_to_str(b64_encode_loop(bytes, 0, List.len(bytes), []))
+b64_encode = |bytes| RocText.text_of(b64_encode_loop(bytes, 0, List.len(bytes), []))
 
 b64_encode_loop : List(U8), U64, U64, List(U8) -> List(U8)
 b64_encode_loop = |bytes, idx, len, acc| {
@@ -1188,12 +1189,6 @@ b64_decode_loop = |bytes, idx, len, acc| {
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Inline expect tests ---
 
@@ -1336,7 +1331,7 @@ expect {
     encoded = List.map(vectors, |v| b64_encode(Str.to_utf8(v)))
     all_bytes = byte_run(0, [])
     encoded == ["", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy"]
-    and List.map(encoded, |e| bytes_to_str(b64_decode(e))) == vectors
+    and List.map(encoded, |e| RocText.text_of(b64_decode(e))) == vectors
     and b64_decode(b64_encode(all_bytes)) == all_bytes
     and b64_decode("Zm9v!") == []
     and b64_decode("Zg==Zg==") == []

@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Pure Multi-Platform Image Viewer.
 ##
@@ -99,7 +100,7 @@ update = |model, _pid, raw_ev| {
     match List.first(tokens) {
         Err(_) => model
         Ok(head_bytes) => {
-            cmd = bytes_to_str(lowercase_bytes(strip_leading_slash(head_bytes)))
+            cmd = RocText.text_of(lowercase_bytes(strip_leading_slash(head_bytes)))
             arg0 = token_str_at(tokens, 1)
             arg0_low = lowercase_ascii(arg0)
             if cmd == "" {
@@ -420,7 +421,7 @@ compute_blake3_summary = |header_bytes, w, h| {
         (acc * 131 + b.to_u64() + (idx % 251) + 17) % prime
     })
     hex_bytes = gen_hex64(h0, 0, [])
-    bytes_to_str(hex_bytes)
+    RocText.text_of(hex_bytes)
 }
 
 gen_hex64 : U64, U64, List(U8) -> List(U8)
@@ -696,7 +697,7 @@ strip_leading_slash = |bytes| {
 }
 
 token_str_at : List(List(U8)), U64 -> Str
-token_str_at = |tokens, idx| bytes_to_str(List.get(tokens, idx) ?? [])
+token_str_at = |tokens, idx| RocText.text_of(List.get(tokens, idx) ?? [])
 
 join_byte_tokens : List(List(U8)), U8 -> List(U8)
 join_byte_tokens = |tokens, sep| {
@@ -738,7 +739,7 @@ bytes_match_at = |hay, needle, pos, i, nlen| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
@@ -823,12 +824,6 @@ json_i64_or = |obj, key, fallback| match RocJson.get(obj, key) {
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # =========================================================================
 # Inline Expect Tests

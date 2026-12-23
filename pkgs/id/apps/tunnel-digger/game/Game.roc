@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 ## Tunnel Digger: dig through soil, pump up the burrowers, drop apples.
 ##
@@ -323,7 +324,7 @@ update = |m, _seat, raw| {
     if raw == " " {
         act(m, 4)
     } else {
-        text = lower(Str.trim(raw))
+        text = RocText.lowercase(Str.trim(raw))
         match text {
             "w" | "up" | "\u(1b)[a" => act(m, 0)
             "a" | "left" | "\u(1b)[d" => act(m, 1)
@@ -445,12 +446,6 @@ set_str : List(Str), U64, Str -> List(Str)
 set_str = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
 }
 
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
