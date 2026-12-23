@@ -1,6 +1,8 @@
 # Tenancy control plane (component E)
 
-The central tenancy database: one Turso/SQLite database holding the
+The central tenancy database: one SQLite database (provisioned on
+Cloudflare D1 as `TENANCY_DB` in `../wrangler.deploy.toml`, with legacy
+Turso columns preserved for compatibility) holding the
 account registry, binding pointers, the tenant/database registry,
 role grants, peer policy, publish records, credential metadata and
 the SSO identity links — and nothing else. Design record:
@@ -28,10 +30,12 @@ scope, expiry and a `jti` revocation handle, never the token. The
 public root key appears as `iroh_id` and nothing more. A tenancy-DB
 dump must not yield content or database access.
 
-`../test/tenancy-schema.test.ts` enforces this: it applies the
-migrations and fails if any content/key/token column appears, if the
-schema drifts from the schema of record (the §2.1 baseline plus the
-H2 link tables), or if a participant kind gets special-cased.
+`../test/tenancy-schema.test.ts` enforces this: it applies all
+migrations (`0001`–`0005`, `meta.schema_version = 5`) and fails if any
+content/key/token column appears, if the schema drifts from the schema
+of record (the §2.1 baseline plus the H2 link tables and per-tenant
+D1/residency/activation columns), or if a participant kind gets
+special-cased.
 
 ## Peer principle
 
@@ -51,9 +55,20 @@ E4 credentials and E5 publish are the expected next authors).
 `0002_identity_link.sql` (H2 of #9086, #14260) adds the
 `identity_link` table — which login doors open which account — and
 its append-only audit table `identity_link_event`; the link/unlink
-API over them is `../src/identity-link.ts`. `meta.schema_version`
-records the applied schema version, mirroring the `UserDO`
-bootstrap pattern in `../src/user-do.ts`.
+API over them is `../src/identity-link.ts` (`schema_version = 2`).
+`0003_d1_database_id.sql` (#15538) adds `tenant_db.database_id` for
+per-tenant Cloudflare D1 databases while retaining the legacy Turso
+columns (`schema_version = 3`).
+`0004_event_log_residency.sql` (#15538) adds `tenant_db.event_log`
+(`'do'` default, `CHECK (event_log IN ('do', 'd1'))`) and
+`tenant_db.event_log_rehomed_at` to record event-log residency
+(`schema_version = 4`).
+`0005_tenant_worker_activation.sql` (#20353) adds
+`tenant_db.tenant_worker_activation` to record the verified WFP target
+activation proof before front-door dispatch switches
+(`schema_version = 5`). `meta.schema_version` records the applied
+schema version, mirroring the `UserDO` bootstrap pattern in
+`../src/user-do.ts`.
 
 Two deliberate statements of the design's rules over its sketch DDL
 are documented in the baseline's header: the active-binding rule is

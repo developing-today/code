@@ -333,7 +333,9 @@ class PullInCycleTests(unittest.TestCase):
             "2026-11-01T04:00:00Z",
         )
         self.assertEqual(store.mirrors[0]["state"], "closed")
-        self.assertTrue(any("reported source reopening on mirror" in a for a in actions))
+        self.assertTrue(
+            any("reported source reopening on mirror" in a for a in actions)
+        )
 
     def test_failed_fetch_no_action_state_untouched(self):
         state, store = baselined_state(

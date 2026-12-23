@@ -40,3 +40,7 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Platforms and manifest
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/notebook` with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["exec.python", "graph", "graph.read"]`, and `wasm_bundle = "web/notebook-web.wasm"`.

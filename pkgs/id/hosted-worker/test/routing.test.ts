@@ -763,3 +763,47 @@ test("classifyCloudflareError and buildCapabilitiesReport prioritize 401/403, pa
 });
 
 
+
+test("userStub, tenantOpsStub, and publicPlaneStub fail closed on invalid bindingId or jurisdiction before touching namespace", () => {
+  let touched = false;
+  const spyNs = {
+    jurisdiction() {
+      touched = true;
+      return spyNs;
+    },
+    idFromName(name: string) {
+      touched = true;
+      return name;
+    },
+    get() {
+      touched = true;
+      return { fetch: async () => new Response("ok") };
+    },
+  };
+
+  assert.throws(
+    () => userStub(spyNs, "user@example.com", "us"),
+    (error: unknown) => error instanceof FailClosed && error.status === 401 && error.code === "invalid_binding",
+  );
+  assert.throws(
+    () => userStub(spyNs, "", "us"),
+    (error: unknown) => error instanceof FailClosed && error.status === 401 && error.code === "missing_binding",
+  );
+  assert.throws(
+    () => tenantOpsStub(spyNs, "google:123", "eu"),
+    (error: unknown) => error instanceof FailClosed && error.status === 401 && error.code === "invalid_binding",
+  );
+  assert.throws(
+    () => userStub(spyNs, BINDING, "apac" as never),
+    (error: unknown) => error instanceof FailClosed && error.status === 403 && error.code === "unsupported_jurisdiction",
+  );
+  assert.throws(
+    () => publicPlaneStub(spyNs, "" as never),
+    (error: unknown) => error instanceof FailClosed && error.status === 403 && error.code === "missing_jurisdiction",
+  );
+  assert.throws(
+    () => tenantOpsStub(spyNs, BINDING, "apac" as never),
+    (error: unknown) => error instanceof FailClosed && error.status === 403 && error.code === "unsupported_jurisdiction",
+  );
+  assert.equal(touched, false, "invalid routing inputs must fail closed before invoking Durable Object namespace methods");
+});

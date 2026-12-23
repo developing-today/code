@@ -42,16 +42,25 @@ export const DEFAULT_RANGE_PARAMS: RangeParams = {
 };
 
 export function checkParams(params: RangeParams): RangeParams {
-  if (params.k < 2) throw new Error(`K must be at least 2, or a split makes no progress (got ${params.k})`);
-  if (params.t < 1)
-    throw new Error(`T must be at least 1, or one mismatched key never ends the sync (got ${params.t})`);
-  if (params.frameBudget < MIN_FRAME_BUDGET || params.frameBudget > FRAME_CAP) {
+  if (!Number.isSafeInteger(params.k) || params.k < 2) {
+    throw new Error(`K must be a safe integer of at least 2, or a split makes no progress (got ${params.k})`);
+  }
+  if (!Number.isSafeInteger(params.t) || params.t < 1) {
+    throw new Error(`T must be a safe integer of at least 1, or one mismatched key never ends the sync (got ${params.t})`);
+  }
+  if (
+    !Number.isSafeInteger(params.frameBudget) ||
+    params.frameBudget < MIN_FRAME_BUDGET ||
+    params.frameBudget > FRAME_CAP
+  ) {
     throw new Error(
-      `the frame budget must be from ${MIN_FRAME_BUDGET} bytes to the ${FRAME_CAP}-byte frame cap (got ${params.frameBudget})`,
+      `the frame budget must be a safe integer from ${MIN_FRAME_BUDGET} bytes to the ${FRAME_CAP}-byte frame cap (got ${params.frameBudget})`,
     );
   }
-  if (params.sessionBudget < MIN_FRAME_BUDGET) {
-    throw new Error(`the session budget must be at least ${MIN_FRAME_BUDGET} bytes (got ${params.sessionBudget})`);
+  if (!Number.isSafeInteger(params.sessionBudget) || params.sessionBudget < MIN_FRAME_BUDGET) {
+    throw new Error(
+      `the session budget must be a safe integer of at least ${MIN_FRAME_BUDGET} bytes (got ${params.sessionBudget})`,
+    );
   }
   return params;
 }
@@ -76,6 +85,9 @@ export function compareBytes(a: Uint8Array, b: Uint8Array): number {
 }
 
 export function keyBytes(key: SyncKey): Uint8Array {
+  if (!Number.isSafeInteger(key.seq) || key.seq < 0) {
+    throw new RangeError(`sync key seq must be a non-negative safe integer (got ${key.seq})`);
+  }
   const out = new Uint8Array(KEY_LEN);
   out.set(hexToBytes(key.author), 0);
   let seq = BigInt(key.seq);
@@ -88,6 +100,9 @@ export function keyBytes(key: SyncKey): Uint8Array {
 }
 
 export function keyFromBytes(bytes: Uint8Array): SyncKey {
+  if (bytes.length !== KEY_LEN) {
+    throw new Error(`a sync key must contain ${KEY_LEN} bytes (got ${bytes.length})`);
+  }
   let seq = 0n;
   for (let i = 0; i < 8; i++) seq = (seq << 8n) | BigInt(bytes[32 + i]);
   return {
@@ -95,6 +110,37 @@ export function keyFromBytes(bytes: Uint8Array): SyncKey {
     seq: Number(seq),
     id: bytesToHex(bytes.subarray(40, 72)),
   };
+}
+
+export interface RangeFlightStats {
+  total: number;
+  skip: number;
+  fp: number;
+  ids: number;
+  idCount: number;
+}
+
+/** Summarize entry-mode counts and ID payload volume for a reconciliation flight. */
+export function flightStats(entries: readonly RangeEntry[]): RangeFlightStats {
+  let skip = 0;
+  let fp = 0;
+  let ids = 0;
+  let idCount = 0;
+  for (const entry of entries) {
+    switch (entry.mode.t) {
+      case "skip":
+        skip += 1;
+        break;
+      case "fp":
+        fp += 1;
+        break;
+      case "ids":
+        ids += 1;
+        idCount += entry.mode.ids.length;
+        break;
+    }
+  }
+  return { total: entries.length, skip, fp, ids, idCount };
 }
 
 export type EntryMode =
@@ -173,14 +219,24 @@ export class RangeParty {
     return this.ids;
   }
 
-  /** Index of the first key whose prefix is not below `bound`. */
-  private idx(bound: Uint8Array): number {
-    let lo = 0;
+  /** Index of the first key at or after `start` whose prefix is not below `bound`. */
+  private idx(bound: Uint8Array, start = 0): number {
+    let lo = start;
     let hi = this.keyRaw.length;
+    const boundLen = bound.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      const prefix = this.keyRaw[mid].subarray(0, bound.length);
-      if (compareBytes(prefix, bound) < 0) lo = mid + 1;
+      const raw = this.keyRaw[mid];
+      const n = raw.length < boundLen ? raw.length : boundLen;
+      let cmp = 0;
+      for (let i = 0; i < n; i++) {
+        if (raw[i] !== bound[i]) {
+          cmp = raw[i] - bound[i];
+          break;
+        }
+      }
+      if (cmp === 0) cmp = n - boundLen;
+      if (cmp < 0) lo = mid + 1;
       else hi = mid;
     }
     return lo;
@@ -213,7 +269,7 @@ export class RangeParty {
    * into `learned`. The flight's bounds must already be checked. */
   respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): RangeEntry[] {
     const out: RangeEntry[] = [];
-    let lower: Uint8Array | null = null;
+    let lo = 0;
     const pushSkip = (upper: Uint8Array | null) => {
       const last = out[out.length - 1];
       if (last && last.mode.t === "skip") {
@@ -223,8 +279,9 @@ export class RangeParty {
       out.push({ upper, mode: { t: "skip" } });
     };
     for (const entry of msg) {
-      const lo = lower === null ? 0 : this.idx(lower);
-      const hi = entry.upper === null ? this.len : this.idx(entry.upper);
+      // Bounds in `msg` are strictly increasing (enforced by checkBounds), so
+      // `lo` advances monotonically to each entry's `hi` without re-searching.
+      const hi = entry.upper === null ? this.len : this.idx(entry.upper, lo);
       switch (entry.mode.t) {
         case "skip":
           pushSkip(entry.upper);
@@ -265,7 +322,7 @@ export class RangeParty {
           break;
         }
       }
-      lower = entry.upper;
+      lo = hi;
     }
     return out;
   }

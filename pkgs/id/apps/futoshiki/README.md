@@ -1,6 +1,6 @@
 # Futoshiki (futoshiki)
 
-Futoshiki, the inequality number puzzle, for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26182).
+Futoshiki, the inequality number puzzle, for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (#26182).
 
 The app is pure: it reads no clock and no random source. A seed from 1 to 1000000 picks one of the ten puzzles in the bank and one of sixteen ways to show it: the eight rotations and reflections of the grid, each with the digits as they are or turned around (1 for 5, 2 for 4), which turns every sign around too. Every view of every puzzle has exactly one solution. The bank was checked with an exhaustive search when it was built, and the tests check it again.
 

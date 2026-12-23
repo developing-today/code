@@ -32,6 +32,9 @@ FEATURED_IDS = {
     "chomper-maze", "tetromino-well", "axiom-blocks", "star-sector-bbs",
     "dragon-inn-door", "bastion-turn",
     "ember-engine-idle", "brass-lantern-if", "archivists-conspiracy", "lexicon-ledger",
+    "orb-merge", "prism-match", "daily-lexicon", "arc-sling",
+    "cage-sudoku", "riichi-mahjong", "chain-blobs", "stix-slice",
+    "heirloom-bazaar", "vaultbreak", "bloodline-ascent", "ghost-armada", "diplomacy-at-dawn",
     "rune-caverns", "falling-sand-lab", "asteroids", "space-invaders",
     "pacifism", "twinstick-arena", "vector-tank", "chess", "shogi",
     "go", "sokoban", "basalt-borough", "loomdeep", "obsidian", "checklist",
@@ -42,6 +45,8 @@ REPLAY_OVERLAY_IDS = {
     "echo-spire", "abyss-ledger", "core-arena", "paper-comet",
     "sokoban", "cave-copter", "comet-rally", "sand-factory",
     "chomper-maze", "tetromino-well", "axiom-blocks",
+    "orb-merge", "daily-lexicon", "arc-sling", "chain-blobs", "stix-slice",
+    "vaultbreak", "bloodline-ascent", "ghost-armada",
 }
 
 PROGRESSION_IDS = {
@@ -50,6 +55,9 @@ PROGRESSION_IDS = {
     "chomper-maze", "tetromino-well", "axiom-blocks", "star-sector-bbs",
     "dragon-inn-door", "bastion-turn",
     "ember-engine-idle", "brass-lantern-if", "archivists-conspiracy", "lexicon-ledger",
+    "orb-merge", "prism-match", "daily-lexicon", "arc-sling",
+    "cage-sudoku", "riichi-mahjong", "chain-blobs", "stix-slice",
+    "heirloom-bazaar", "vaultbreak", "bloodline-ascent", "ghost-armada", "diplomacy-at-dawn",
     "pig-picnic", "summit-dice", "paper-comet", "glimmer-otter",
     "faultline", "bulls-and-cows", "basalt-borough", "loomdeep",
     "emberhold", "cistern-keep", "crank-castle", "delta-works",
@@ -442,6 +450,45 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
     elif app_id == "lexicon-ledger":
         category, genres, play_style, era, players = "game", ["puzzle", "adventure", "language"], "solo", "modern-indie", "1"
         mechanics = ["conlang-glyphs", "hypothesis-journal", "confirmation-waves", "hints", "undo"]
+    elif app_id == "orb-merge":
+        category, genres, play_style, era, players = "game", ["casual", "physics", "merge", "replay-overlay"], "solo", "modern-mobile", "1"
+        mechanics = ["drop-physics", "tier-merge", "combos", "multi-replay-overlay", "high-score"]
+    elif app_id == "prism-match":
+        category, genres, play_style, era, players = "game", ["puzzle", "match-3", "casual"], "solo", "modern-mobile", "1"
+        mechanics = ["cascade-combos", "auto-shuffle", "hints", "stage-targets", "high-score"]
+    elif app_id == "daily-lexicon":
+        category, genres, play_style, era, players = "game", ["word", "daily", "replay-overlay"], "solo", "modern-mobile", "1"
+        mechanics = ["daily-seed", "duplicate-aware-feedback", "streaks", "clues", "multi-replay-overlay"]
+    elif app_id == "arc-sling":
+        category, genres, play_style, era, players = "game", ["arcade", "physics", "puzzle", "replay-overlay"], "solo", "modern-mobile", "1"
+        mechanics = ["slingshot-ballistics", "wind", "destructible-blocks", "multi-replay-overlay"]
+    elif app_id == "cage-sudoku":
+        category, genres, play_style, era, players = "game", ["puzzle", "logic"], "solo", "classic-tabletop", "1"
+        mechanics = ["arithmetic-cages", "pencil-notes", "hints", "undo", "multiple-sizes"]
+    elif app_id == "riichi-mahjong":
+        category, genres, play_style, era, players = "game", ["board", "tabletop", "multiplayer"], "pvp", "classic-tabletop", "1-4"
+        mechanics = ["sha256-wall-commit", "yaku-scoring", "shanghai-solitaire", "points-conservation"]
+    elif app_id == "chain-blobs":
+        category, genres, play_style, era, players = "game", ["arcade", "puzzle", "replay-overlay"], "solo", "1990s-arcade", "1"
+        mechanics = ["gravity-chains", "flood-fill-pops", "nuisance-clearing", "multi-replay-overlay"]
+    elif app_id == "stix-slice":
+        category, genres, play_style, era, players = "game", ["arcade", "action", "replay-overlay"], "solo", "1980s-arcade", "1"
+        mechanics = ["area-capture", "fast-slow-draw", "qix-hazards", "multi-replay-overlay"]
+    elif app_id == "heirloom-bazaar":
+        category, genres, play_style, era, players = "game", ["economy", "mmorpg", "id-graph"], "async-multiplayer", "modern-indie", "1+"
+        mechanics = ["auction-house", "escrow-trades", "provenance-graph", "currency-conservation"]
+    elif app_id == "vaultbreak":
+        category, genres, play_style, era, players = "game", ["strategy", "stealth", "id-graph", "replay-overlay"], "async-multiplayer", "modern-indie", "1+"
+        mechanics = ["vault-builder", "shadowcast-fov", "pathfinding-check", "multi-replay-overlay"]
+    elif app_id == "bloodline-ascent":
+        category, genres, play_style, era, players = "game", ["roguelike", "rpg", "id-graph", "replay-overlay"], "async-multiplayer", "modern-indie", "1+"
+        mechanics = ["lineage-inheritance", "death-ghosts", "boss-fights", "multi-replay-overlay"]
+    elif app_id == "ghost-armada":
+        category, genres, play_style, era, players = "game", ["tactics", "strategy", "id-graph", "replay-overlay"], "async-multiplayer", "modern-indie", "1+"
+        mechanics = ["fleet-formations", "budget-cap", "rival-ghosts", "multi-replay-overlay"]
+    elif app_id == "diplomacy-at-dawn":
+        category, genres, play_style, era, players = "game", ["strategy", "board", "id-graph"], "async-multiplayer", "modern-indie", "1+"
+        mechanics = ["simultaneous-orders", "treaties-betrayal", "espionage", "currency-conservation"]
     elif app_id in EXPLICIT_CLASSIFICATIONS:
         category, raw_genres, play_style, era, players, raw_mechanics = EXPLICIT_CLASSIFICATIONS[app_id]
         genres = list(raw_genres)

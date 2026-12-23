@@ -540,8 +540,7 @@ export function warehouse(api) {
   const blank=()=>({entries:{},marks:{},visited:{},warned:false})
   let prefs=api.local('transit.v1',blank())
   let lastStops=null
-  function registered() {
-    const remote=api.freight?.()
+  function registered(remote=api.freight?.()) {
     if(!remote)return prefs.entries
     if(remote!==lastStops){
       // Existing v1 keys are already scoped to a Launchpad profile. Never
@@ -645,11 +644,11 @@ export function warehouse(api) {
     let plan
     if(returning){
       let stops
-      try{stops=registered()}catch{api.say('Maintenance');return}
-      if(history){
-        if(api.freight?.()!==history.snapshot){api.say('Reopen the return map');return}
-        stops=history.stops
-      }
+      try{
+        const current=api.freight?.()??null
+        if(history&&current!==history.snapshot){api.say('Reopen the return map');return}
+        stops=history?history.stops:registered(current)
+      }catch{api.say('Maintenance');return}
       plan=routeTrip({...o.station,kind:'iris'},target,stops)
       if(!plan.length) return
     } else {
@@ -674,8 +673,12 @@ export function warehouse(api) {
   function map(o,mode) {
     const s=o.station, k=key(s), back=mode==='return', full=mode==='map'
     if(full){taps=0;last=0}
-    let recent
-    try{recent=registered()}catch{api.say('Maintenance');return true}
+    let recent,snapshot
+    try{
+      const current=api.freight?.()??null
+      recent=registered(current)
+      snapshot=back&&api.stationPage?current:null
+    }catch{api.say('Maintenance');return true}
     let confirmed=recent,history=null
     let message='WELCOME'
     if(full&&!confirmed[k]&&!prefs.entries[k]){
@@ -789,7 +792,6 @@ export function warehouse(api) {
     }
     // Hold one private page at a time. Historical rows never become local
     // discoveries or entitlements, and the server rechecks the selected trip.
-    const snapshot=back&&api.stationPage?api.freight?.():null
     let cursor=snapshot?.nextCursor,loading=false,closed=false
     if(snapshot)api.onClose(()=>{closed=true})
     async function older(){

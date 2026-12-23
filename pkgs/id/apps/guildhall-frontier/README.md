@@ -30,6 +30,15 @@ Online multiplayer Sandbox RPG showcase combining all three shared Roc libraries
 | Social | `guild create <id> <name>`, `guild invite <handle>`, `guild join <id>`, `guild ready [on\|off]`, `party ...`, `say <channel> <msg>`, `dm <handle> <msg>`, `chat [channel]` |
 | Records | `records` |
 
+## Platforms & Manifest
+
+Declared in `app.toml` (web route `/guildhall-frontier`):
+
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/guildhall-frontier-web.wasm"`
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["players", "graph", "graph.read", "chat.say"]`
+- **Entrypoints**: `program/main.roc`, `stdio/main.roc`, and `web/main.roc` (`web/build.sh` builds the WASM bundle)
+
 ## Verification
 
 ```bash

@@ -39,15 +39,17 @@ test("Google sign-in requires a web client ID and a signed, current nonce for th
   t.after(storage.close);
   const accounts=new PublisherAccounts(storage,clientId);
   const origin="https://id.test";
-  const post=command=>{
+  const post=(command,agent="browser")=>{
     const body=JSON.stringify(command);
     return accounts.handle(new Request(origin+"/try/store/auth",{method:"POST",body,
-      headers:{origin,"content-type":"application/json","content-length":String(Buffer.byteLength(body))}}));
+      headers:{origin,"user-agent":agent,"content-type":"application/json","content-length":String(Buffer.byteLength(body))}}));
   };
   assert.equal((await (await post({op:"methods"})).json()).google,true);
+  assert.equal((await post({op:"google"},"Dalvik/2.1.0")).status,403);
   const login=async (sub,email)=>{
     const {options,ticket}=await (await post({op:"google"})).json();
     assert.equal(options.clientId,clientId);
+    assert.equal(options.androidReady,false);
     const id=await token({nonce:options.nonce,sub,email});
     const finish={op:"finish",ticket,response:{id}};
     const result=await post(finish);
@@ -96,6 +98,7 @@ test("Google sign-in requires a web client ID and a signed, current nonce for th
       headers:{origin,"content-type":"application/json","content-length":String(Buffer.byteLength(body))}}));
   };
   const challenge=await (await send({op:"google"})).json();
+  assert.equal(challenge.options.androidReady,true);
   const response={id:await token({azp:other,nonce:challenge.options.nonce})};
   const signed=await send({op:"finish",ticket:challenge.ticket,response});
   assert.equal((await signed.json()).id,publisher);

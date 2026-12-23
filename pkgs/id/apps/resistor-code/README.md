@@ -24,9 +24,16 @@ Invalid entries leave the previous result intact. Use `example` to try it and `r
 
 ## Hosts and checks
 
+`app.toml` declares `id = "resistor-code"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/resistor-code`.
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface and input:** `default_surface = "semantic"`, `line_mode = true`
+- **Web bundle:** `web/resistor-code-web.wasm`
+- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:32` returns `wants = |_model| "{}"`)
+
 Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which is the canonical command that produced the result, so restoring it replays the decode exactly.
 
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
+Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory (`core/App.roc` contains 22 `expect` checks):
 
 ```sh
 roc test core/main.roc

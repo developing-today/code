@@ -11,6 +11,12 @@ import pf.Screen
 #
 # Each player event is one JSON command. Host events (participant 0) are ignored.
 # `records` publishes the domain state, and `snapshot` is the same document.
+#
+# Plaza guest ABI v1 (`../roc-world/ABI.md`, `../roc-world/platform.roc`):
+# implements the 8-callback `program` record compiling to linear `memory` and
+# 16 `plaza_*` exports on `wasm32` (`plaza_abi_version() -> 1` plus the paired
+# Roc profile getters), emits `Screen` JSON v1 from `view`/`layout`, `{}` from
+# `wants`, and a total `utf8-text-v1` JSON round-trip in `snapshot`/`restore`.
 
 Node : { id : Str, name : Str, parent : Str, x : U64, y : U64 }
 Link : { from : Str, to : Str }

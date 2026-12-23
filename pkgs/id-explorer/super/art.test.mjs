@@ -621,3 +621,49 @@ test('p3 portrait parity oracle (Refs #27683) • avatar() decodes and renders b
   assert.equal(drawn.length,2,'both p2: and p3: portraits must draw via drawImage')
   assert.ok(parsedSources[1].includes('id-portrait-trim'),'p3 SVG must include edition-3 trim group')
 })
+
+test('Peer tell oracle • flushed cheeks, stronger sway and a stationary heavy marker in still mode',t=>{
+  let now=2000
+  t.mock.method(Date,'now',()=>now)
+  const draw=(drunk,still=false)=>{
+    const {avatar}=art({player:{id:'me'},online:()=>true,stage:()=>({still})})
+    const rec=recorder()
+    avatar(rec.c,{id:'peer',x:40,y:50,drunk,emote:'',color:'#114488'})
+    rec.balanced()
+    return rec
+  }
+  const sober=draw(0),warm=draw(.3),heavy=draw(.9)
+  assert.ok(!sober.paints.includes('#ff6e78'))
+  assert.ok(warm.paints.includes('#ff6e78'))
+  assert.ok(!warm.paints.includes('#ffe883'))
+  assert.ok(heavy.paints.includes('#ffe883'))
+  const sway=p=>Math.abs(p.rotates[0]-sober.rotates[0])
+  assert.ok(sway(warm)>0&&sway(heavy)>sway(warm))
+  // The base sprite has fixed arm rotations even in still mode.
+  const neutral=draw(0,true).rotates
+  for(const time of [2000,2750]){
+    now=time
+    const still=draw(.9,true)
+    assert.ok(still.paints.includes('#ffe883'))
+    assert.deepEqual(still.rotates,neutral)
+  }
+})
+
+import {movement} from './play.mjs'
+test('Walk oracle • each grounded step advances opposite boots and stops at a wall',()=>{
+  const player={id:'me',x:500,y:2000,face:1}
+  const feet=movement(player),{avatar}=art({player,online:()=>true})
+  const phase=[]
+  for(let i=0;i<120;i++){
+    feet.step(1/60,{x:1,y:0},[{kind:'wall',solid:true,x:670,y:2000,w:20,h:300}])
+    const boots=[]
+    const {c}=recorder({fillRect(x,y,w,h){if(w===10&&h===5)boots.push(y)}})
+    avatar(c,{...player,stride:feet.stride()})
+    if(player.moving)phase.push(boots[0]-boots[1])
+  }
+  assert.ok(Math.min(...phase)<=-6&&Math.max(...phase)>=6)
+  assert.equal(player.moving,false)
+  const previous=feet.stride()
+  feet.step(1/60,{x:1,y:0},[{kind:'wall',solid:true,x:670,y:2000,w:20,h:300}])
+  assert.equal(feet.stride(),previous)
+})

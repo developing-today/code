@@ -75,6 +75,7 @@ mod templates;
 mod transport_ad;
 mod world_locks;
 pub mod world_ws;
+pub mod world_ws_profile;
 pub mod wss_https;
 
 pub use content_mode::{ContentMode, MediaType, detect_mode, detect_mode_with_content};

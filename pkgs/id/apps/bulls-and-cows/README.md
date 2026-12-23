@@ -47,3 +47,16 @@ Ratings: `MIRACLE` (1 guess), `MASTERMIND` (2+ under par), `ON PAR`, `SOLID` (wi
 
 - Classic seed `0` deals `3572` via the stream `(61 * rng + 1723) mod 10000` over the shrinking digit pool `0–9` (exact compatibility with the original game).
 - Snapshots use the validated `B2|...` format covering mode, repeat policy, seed, round number, daily date, secret, guesses, hints, and session stats. Legacy `B1s...` / `B1c...` snapshots continue to restore cleanly; malformed or tampered snapshots fall back to `init(0)`.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/bulls-and-cows-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

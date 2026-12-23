@@ -32,7 +32,8 @@ Reject a truncated file (one header and 288 samples expected).
 
 ## What changes
 
-- The trace starts saturated in group 0. Group 7 stays empty. Each fixed step
+- The trace starts saturated in group 0. The last group (for example, group 7
+  at the default 8 groups) stays empty. Each fixed step
   deletes and respawns exactly the chosen percentage using the same slot with
   an incremented generation. A live identity is the pair of slot and generation.
   Slot probes stride by 7,919, coprime to both population sizes.
@@ -101,7 +102,10 @@ before sampling. The measurements here use the corrected path.
 
 The table below is the original four-phase sorted-export baseline from the
 checked-in `samples.ndjson` (96 samples, eight groups); it predates the
-dense-export comparison and the three group counts above. Times are in µs. The
+dense-export comparison and the three group counts above. Because
+`summarize.py` requires five-phase (`len(median_ns) == 6`) records (for
+`[8]` or `[2, 8, 32]` group counts), regenerate `samples.ndjson` with
+`measure.py` before running `summarize.py`. Times are in µs. The
 range spans the four independent median tick times. Tick p95 is the median of
 four process p95s. The median of phase sums and the sum of phase medians can
 differ.

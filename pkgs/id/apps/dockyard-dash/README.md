@@ -18,3 +18,14 @@ Try **w**, **tick**, **a**, **tick**. A clears the piling while its tow swings r
 Local multiplayer uses one shared input stream. Clock hosts receive a request for `time.tick:600` during a race. Line hosts can send **tick** manually. With no turns, **w** followed by 18 ticks gives a tie. Add **x** before the first tick to give A the win at tick 17. Send **reset** to race again.
 
 The `D1` save holds both pending commands and a bounded history of paired inputs. The fixed course is identical for every seed. Records include each barge's progress out of 14, collision counts, elapsed ticks and the match outcome.
+## Platforms & Capabilities
+
+`app.toml` declares the runtime contract for `dockyard-dash` (web adapter route `/dockyard-dash`):
+
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
+- **WebAssembly bundle:** `web/dockyard-dash-web.wasm`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:600"],"requests":[]}` while racing, and `{}` while moored (`m.a.helm == 64`) or after the race ends (`over(m)`).
+
+Build each target from `pkgs/id` using `bash apps/dockyard-dash/program/build.sh`, `bash apps/dockyard-dash/web/build.sh`, and `bash apps/dockyard-dash/stdio/build.sh`.
