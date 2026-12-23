@@ -66,7 +66,7 @@ One environment variable is read by this binary:
 
 | Name                      | Effect                                                                                                                                                                           |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ID_SHELL_FILE_READ_ROOT` | When set, configures an additional restriction on the native shell's file-read root. When unset, the file-read root is not additionally restricted or configured by environment. |
+| `ID_SHELL_FILE_READ_ROOT` | Local opt-in grant for `client.file.read` on the session's world under `LocalBounds::DESIGN_DEFAULT`, simultaneously acknowledging that returned bytes become journaled world data visible to the host/operator and anyone with journal access. Unset (the default): nothing is registered, offered, or executed. |
 
 ## There is no `--help` and no `--version`
 
