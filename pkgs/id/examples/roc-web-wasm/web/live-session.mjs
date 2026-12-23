@@ -1,5 +1,7 @@
 // No DOM, transport or system clock. Both browser and Durable Object own
-// exactly one WebWasmApp. A player's only authority is a control mask.
+// exactly one WebWasmApp (`../ABI.md` / `../../roc-world/ABI.md`), driving
+// it through participant-0 `update`, `records`, and `snapshot` calls. A
+// player's only authority is a 5-bit control mask (0..31).
 const uint = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
 export function newer(previous, incoming) {
   if (!uint(incoming,65535)) return false;

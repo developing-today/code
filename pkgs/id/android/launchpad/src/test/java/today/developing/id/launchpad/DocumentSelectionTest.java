@@ -80,4 +80,12 @@ public class DocumentSelectionTest {
         assertEquals(Arrays.asList("doc-0", "doc-1"), selected);
         assertThrows(UnsupportedOperationException.class, () -> selected.add("doc-2"));
     }
+
+    @Test public void collectReturnsUnmodifiableListAndIsImageOnlyMatchesMimeType() {
+        List<String> selected = DocumentSelection.collect(true, 2, i -> "uri-" + i, value -> true);
+        assertThrows(UnsupportedOperationException.class, () -> selected.add("uri-extra"));
+        assertTrue(DocumentSelection.isImageOnly(new String[]{"image/png", ".webp"}));
+        assertFalse(DocumentSelection.isImageOnly(new String[]{"image/png", "application/json"}));
+        assertFalse(DocumentSelection.isImageOnly(null));
+    }
 }

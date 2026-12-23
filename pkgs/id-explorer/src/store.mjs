@@ -1,3 +1,4 @@
+import { hasArcadeControls } from "../super/arcade-games.mjs";
 import { Catalog } from "./catalog.mjs";
 import { tools } from "./everyday.mjs";
 import { bundled } from "./bundled.mjs";
@@ -108,7 +109,9 @@ function ensureSeedGenres(item) {
   const cabinetIcon = (typeof item.cabinetIcon === "string" && isSafeWebPath(item.cabinetIcon))
     ? item.cabinetIcon
     : genreFallbackIcon(primaryGenre);
-  return { ...item, primaryGenre, genres, cabinetIcon };
+  // The browser renderer may provide a touch board even for a text guest.
+  const controls=hasArcadeControls(item) || ["super","garden","signal-loom","flight"].includes(item.id);
+  return { ...item, primaryGenre, genres, cabinetIcon, ...(controls ? {gameControls:true} : {}) };
 }
 
 const PACKAGED_SEED_META = new Map(packagedApps.map(app => [app.id, app]));
@@ -210,9 +213,9 @@ const LINE_MODE_FALSE_IDS = new Set([
 
 // Exact CLI commands extracted from checked-in pkgs/id/apps/*/app.toml [interfaces.cli].
 const CLI_COMMAND_MAP = new Map([
-  ["atlas-notes", ["reader", "publish", "grant", "revoke", "search", "inspect", "open", "date", "save-date", "cancel-date", "export", "cite", "resolve", "card", "review", "confirm", "cancel", "cards", "reveal", "deck", "copy-answer", "forget"]],
+  ["atlas-notes", ["reader", "publish", "grant", "revoke", "search", "inspect", "open", "date", "save-date", "cancel-date", "export", "graph", "cite", "resolve", "card", "review", "confirm", "cancel", "cards", "reveal", "deck", "copy-answer", "forget", "remember", "miss", "day", "progress"]],
   ["codenames", ["as", "clue", "guess", "end", "reveal"]],
-  ["meeting-planner", ["plan", "calendar", "draft", "serve"]],
+  ["meeting-planner", ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve"]],
 ]);
 
 // Exact per-app result_kind extracted from checked-in Roc sources (app_result definitions).

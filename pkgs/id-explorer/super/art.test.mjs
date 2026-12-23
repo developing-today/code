@@ -648,3 +648,22 @@ test('Peer tell oracle • flushed cheeks, stronger sway and a stationary heavy 
     assert.deepEqual(still.rotates,neutral)
   }
 })
+
+import {movement} from './play.mjs'
+test('Walk oracle • each grounded step advances opposite boots and stops at a wall',()=>{
+  const player={id:'me',x:500,y:2000,face:1}
+  const feet=movement(player),{avatar}=art({player,online:()=>true})
+  const phase=[]
+  for(let i=0;i<120;i++){
+    feet.step(1/60,{x:1,y:0},[{kind:'wall',solid:true,x:670,y:2000,w:20,h:300}])
+    const boots=[]
+    const {c}=recorder({fillRect(x,y,w,h){if(w===10&&h===5)boots.push(y)}})
+    avatar(c,{...player,stride:feet.stride()})
+    if(player.moving)phase.push(boots[0]-boots[1])
+  }
+  assert.ok(Math.min(...phase)<=-6&&Math.max(...phase)>=6)
+  assert.equal(player.moving,false)
+  const previous=feet.stride()
+  feet.step(1/60,{x:1,y:0},[{kind:'wall',solid:true,x:670,y:2000,w:20,h:300}])
+  assert.equal(feet.stride(),previous)
+})

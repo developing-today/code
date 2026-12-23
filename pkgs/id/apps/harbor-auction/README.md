@@ -19,3 +19,16 @@ total wins, with joint leaders drawing.
 
 The deterministic seed and replay contain private choices. The hand
 cover is for trusted pass-and-play, not cryptographic secrecy.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/harbor-auction` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/harbor-auction-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

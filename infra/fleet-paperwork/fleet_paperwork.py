@@ -655,10 +655,15 @@ def cmd_api(args) -> int:
         # No generic state/GraphQL route around the retired close command.
         if args.path.split("?")[0].strip("/") == "graphql":
             die("use the scoped REST commands (#10136)")
-        if (isinstance(payload, list) and "status:done" in json.dumps(payload).lower()) or (isinstance(payload, dict) and (
-            str(payload.get("state", "")).lower() == "closed"
-            or "status:done" in json.dumps(payload.get("labels", [])).lower()
-        )):
+        if (
+            isinstance(payload, list) and "status:done" in json.dumps(payload).lower()
+        ) or (
+            isinstance(payload, dict)
+            and (
+                str(payload.get("state", "")).lower() == "closed"
+                or "status:done" in json.dumps(payload.get("labels", [])).lower()
+            )
+        ):
             die("automated closure and status:done are disabled (#10136)")
     client = AppClient(args.sops)
     client.assert_repo_in_scope(args.repo)

@@ -206,11 +206,17 @@ test('oracle: cabinet.mjs & curation.mjs • gui/form/cli preview classification
   assert.equal(offline.scores[0].player,'Cached')
   assert.equal(offline.replays[0].id,'r1')
 
-  // Live /try/graph/api score & replay mapping.
+  // The graph feed rejects target + verb. Use the two supported read APIs.
   const live=await fetchCabinetScores(guiGame,{
     fetchImpl:async url=>{
-      assert.match(url,/\/try\/graph\/api\?feed=recent/)
-      return {ok:true,json:async()=>({items:[{actorName:'Alice',score:99,replayId:'rep-1'},{actorName:'Bob',score:75}]})}
+      const request=new URL(url,'https://id.test')
+      if(request.pathname==='/try/league/api'){
+        assert.equal(request.searchParams.get('scope'),guiGame.id)
+        return {ok:true,json:async()=>({rows:[{name:'Alice',score:99},{name:'Bob',score:75}]})}
+      }
+      assert.equal(request.pathname,'/try/runs')
+      assert.equal(request.searchParams.get('appId'),guiGame.id)
+      return {ok:true,json:async()=>({items:[{appId:guiGame.id,runId:'rep-123456',endedAt:1234}]})}
     },
   })
   assert.equal(live.online,true)
@@ -228,10 +234,10 @@ test('oracle: cabinet.mjs & curation.mjs • gui/form/cli preview classification
       guiGame,
     ],
     [
-      {actor:'a',game:'maze-text'},{actor:'a',game:'maze-text'},{actor:'a',game:'maze-text'},
+      {actor:'a',game:'maze-text'},{actor:'b',game:'unverified-gui'},
       {actor:'b',game:'unverified-gui'},{actor:'c',game:'unverified-gui'},{actor:'d',game:'unverified-gui'},
     ]
   )
-  assert.deepEqual(ranked.map(r=>r.id),['unverified-gui','rally','maze-text'])
-  assert.equal(ranked.find(r=>r.id==='maze-text').votes,1,'duplicate actor votes must be deduplicated')
+  assert.deepEqual(ranked.map(r=>r.id),['unverified-gui','rally'])
+  assert.equal(ranked.find(r=>r.id==='unverified-gui').votes,3,'duplicate actor votes must be deduplicated')
 })

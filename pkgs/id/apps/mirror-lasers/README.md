@@ -24,3 +24,13 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/mirror-lasers/stdio/build.sh
 
 All rules and records live in `game/Game.roc`; the world, web, and stdio files
 are thin adapters over the same deterministic program.
+
+## Platforms & Capabilities
+
+Declared in `app.toml` and `game/Game.roc`:
+
+- **Route:** `/mirror-lasers`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input:** `default_surface = "text"`, `line_mode = true`
+- **Web WASM bundle:** `web/mirror-lasers-web.wasm`
+- **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`)

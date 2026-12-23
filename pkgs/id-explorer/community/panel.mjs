@@ -322,6 +322,14 @@ function mount(room,embed) {
       const node=document.getElementById(id);
       if (node) local.append(node);
     }
+    // The standalone reader owns the first screen. Keep the local player
+    // and its controls together behind the device workspace disclosure.
+    if(room!=="connections"){
+      const header=document.querySelector("main > header");
+      const card=document.getElementById("player-card");
+      if(header)local.append(header);
+      if(card)local.append(card);
+    }
     host.dataset.primary = "true";
   }
   const root = host.attachShadow({mode:"open"});
@@ -543,6 +551,16 @@ function mount(room,embed) {
   let peopleButton, closeOptions;
   if (reader) {
     panel.classList.add("room-reader");
+    const tabs=element("nav",null,{class:"room-tabs","aria-label":"Community"});
+    const back=element("a","‹ Home",{href:"/try/store/"});
+    tabs.append(back);
+    for(const [label,id] of [["Chat","irc"],["Forums","phpbb"]]){
+      const tab=element("a",label,{href:"/try/player/?app="+id});
+      if(forum===(id==="phpbb"))tab.setAttribute("aria-current","page");
+      tabs.append(tab);
+    }
+    root.insertBefore(tabs,panel);
+    summary.firstChild.textContent="#"+room+" · Public";
     const destinations=panel.querySelector(".destinations");
     const change=destinations.querySelector("button");
     change.textContent="Rooms";
@@ -579,7 +597,7 @@ function mount(room,embed) {
     const linkBox=panel.querySelector(":scope > .link-tools");
     nav.append(home,...(forum ? [activity] : []),change,refresh,toggle);
     if (chat) nav.prepend(peopleButton);
-    else nav.append(peopleButton);
+    else options.append(peopleButton);
     options.append(routes,filter.box,saved,guidance);
     if (linkBox && linkBox!==filter.box) options.prepend(linkBox);
     const body=element("div",null,{class:"room-body"});
@@ -604,6 +622,17 @@ function mount(room,embed) {
     if (chat) page.prepend(older);
     const footer=element("div",null,{class:"room-footer"});
     footer.append(status,login,composer);
+    if(boards){
+      const compose=button("+ New topic",()=>{
+        const open=footer.classList.toggle("writing");
+        compose.textContent=open?"Hide editor":"+ New topic";
+        compose.setAttribute("aria-expanded",String(open));
+        if(open) title.focus();
+      });
+      compose.className="write-topic";
+      compose.setAttribute("aria-expanded","false");
+      footer.insertBefore(compose,composer);
+    }
     body.append(nav,options,page,footer);
     panel.replaceChildren(summary,body);
     input.rows=1;
@@ -710,6 +739,7 @@ function mount(room,embed) {
     }
     home.hidden = !forum && thread === null;
     activity.hidden = !forum;
+    panel.classList.toggle("topic-list",boards && !thread);
     const topicsActive = !thread && topics;
     const activityActive = !thread && !topics;
     home.setAttribute("aria-pressed",String(topicsActive));
@@ -723,7 +753,13 @@ function mount(room,embed) {
       if (thread !== null) roomBtn.removeAttribute("aria-current");
       else if (!forum) roomBtn.setAttribute("aria-current","true");
     }
-    if(sectionBar)sectionBar.hidden=!!thread||(!section&&!topics);
+    if(sectionBar){
+      sectionBar.hidden=!!thread||(!section&&!topics);
+      if (!section && !thread && topics && !sectionBar.dataset.visited) {
+        sectionBar.open=true;
+        sectionBar.dataset.visited="true";
+      }
+    }
     heading.textContent = thread !== null ? "Conversation" : boards && topics && !section ? "Latest topics" : "";
     list.setAttribute("aria-label", chat ? "Messages, oldest first" : thread !== null ? "Original post and replies, oldest first" : topics ? "Newest topics first" : "Newest posts first");
     older.textContent = chat ? "Earlier messages" : thread !== null ? "Older replies" : topics ? "Older topics" : "Older posts";
@@ -863,7 +899,7 @@ function mount(room,embed) {
   setReply();
 
   function message(item, text) {
-    const section = element("div");
+    const section = element("div",null,{class:"post-body"});
     const split = text.indexOf("\n\n");
     if (forum && !item.replyTo && split > 0 && split <= 120 && !text.slice(0,split).includes("\n")) {
       section.append(element("h3",text.slice(0,split),{dir:"auto"}));
@@ -1026,15 +1062,36 @@ function mount(room,embed) {
       };
       row.append(previewBox);
     }
+    if (reader && forum && topics && thread===null && !item.replyTo) {
+      row.classList.add("topic-summary");
+      const title=row.querySelector(".post-body > h3");
+      const excerpt=row.querySelector(".post-body > p")?.textContent.trim();
+      const subject=title?.textContent || excerpt?.split("\n")[0]?.slice(0,96) ||
+        (item.image ? "Picture" : item.object?.label || "Discussion");
+      const open=button(subject,()=>changeView(item.id));
+      open.className="topic-open";
+      open.dir="auto";
+      const heading=element("h3");
+      heading.append(open);
+      title?.remove();
+      if (!title && subject===excerpt) row.querySelector(".post-body > p").hidden=true;
+      const group=element("a",sectionName(item.category||"-"),{class:"topic-section",href:directoryLink(room,true,item.category||"-")});
+      row.querySelector(":scope > .tag")?.remove();
+      row.prepend(group,heading);
+      const actions=row.querySelector(":scope > .actions");
+      actions.before(stamp);
+    }
     const related = element("div",null,{class:"tools related"});
     addLinks(related,item.id);
     const objects=objectTools(item,{guard,signal});
     if (reader) {
-      const actions=row.querySelector(".actions");
+      const actions=row.querySelector(":scope > .actions");
       const more=element("details",null,{class:"chat-more"});
       const bar=element("div",null,{class:"tools"});
       bar.append(...Array.from(actions.children).filter(el=>el!==respond && (chat || el.tagName==="A")));
       more.append(element("summary","More"),bar,related,objects);
+      const preview=row.querySelector(":scope > .thread-preview");
+      if(preview)more.append(preview);
       actions.append(more);
     } else row.append(related,objects);
     let person;

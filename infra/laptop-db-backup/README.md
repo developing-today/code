@@ -38,8 +38,9 @@ database moving mid-run cannot smear the copy.
 - `docs/RUNBOOK.md` — provisioning a new leg's home, the restore
   path, and the drill procedure.
 - `tests/` — hermetic tests; sqlite3 is the oracle. Wired into CI
-  (#17743): the scripts-test workflow runs all three suites. Run
-  locally: `python3 -I tests/test_import_to_turso.py`,
+  (#17743): `.github/workflows/scripts-test.yml` (`17 7 * * *` UTC +
+  `workflow_dispatch`) runs all three suites. Run locally:
+  `python3 -I tests/test_import_to_turso.py`,
   `python3 -I tests/test_leg_wiring.py`,
   `python3 -I tests/test_restore_drill.py`.
 
@@ -55,7 +56,10 @@ database moving mid-run cannot smear the copy.
 
 All five qualifying databases from the #13459 inventory now have
 legs under #13474 by the same pattern: one home, one token, one
-wrapper, one timer each.
+wrapper, one timer each. All five `systemd/*.timer` units set
+`Persistent=true` and `RandomizedDelaySec=30m`; live schedule status
+is tracked in `../../doc/fleet-schedule-registry.md` (parity-checked
+by `tests/test_leg_wiring.py`).
 
 ## Credentials
 

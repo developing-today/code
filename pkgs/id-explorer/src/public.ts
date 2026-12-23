@@ -10,6 +10,7 @@ import {
   evidencePath,
   evidenceResponse,
   keysPath,
+  playerKeysPath,
   replayRoutes,
   runEnvironment,
   type runServices,
@@ -543,7 +544,7 @@ export class PublicLaunchpad {
         (id: string, max: number) => this.admitGraph("room:" + id, max),
         this.env.ROOM_DIRECTORY_ORIGINS,
       );
-    if (path === keysPath || path.startsWith(evidencePath))
+    if (path === keysPath || path === playerKeysPath || path.startsWith(evidencePath))
       return evidenceResponse(
         request,
         runEnvironment(this.env, origin),
@@ -1096,6 +1097,7 @@ export default {
       if (
         url.pathname === roomPath ||
         url.pathname === keysPath ||
+        url.pathname === playerKeysPath ||
         url.pathname.startsWith(evidencePath) ||
         url.pathname === runsPath ||
         url.pathname.startsWith(runsPath + "/") ||
@@ -1231,6 +1233,10 @@ export default {
             } else if (url.pathname === "/try/store/icon.svg") {
               headers.set("Content-Type", "image/svg+xml");
               headers.set("Cache-Control", "public, max-age=86400");
+            } else if (/^\/try\/(?:store|community|player|reach|live)\/.+\.(?:mjs|js|css)$/i.test(url.pathname)) {
+              // Unversioned entrypoints change with the HTML and Worker APIs.
+              // Revalidate before use instead of serving stale UI across a release.
+              headers.set("Cache-Control", "no-cache");
             } else if (/\.(?:mjs|js|css|wasm|json|png|svg|woff2)$/i.test(url.pathname)) {
               headers.set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
             }

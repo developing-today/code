@@ -5,7 +5,10 @@ Pure 52-card deck helpers for Roc card games. It depends only on
 
 - `Cards.fresh_deck` is the numbers 0–51. `Cards.suit(card)` is
   `card / 13` (spades, hearts, diamonds, clubs), `Cards.rank(card)` is
-  `card % 13 + 1`, and `Cards.text(card)` gives two letters such as `TC`.
+  `card % 13 + 1` (ace low), `Cards.is_red(card)` returns `Bool.True` for
+  hearts (`1`) and diamonds (`2`), and `Cards.text(card)` gives two
+  letters (rank `A, 2–9, T, J, Q, K` then suit `S, H, D, C`, such as
+  `TC`), returning `"??"` for `card > 51`.
 - `Cards.shuffle(state)` is Patience's Fisher–Yates deal: positions 51
   down to 1, one `Rng.step` each, swapping with `next % (i + 1)`. Pass
   `Rng.initialize(seed)` for a fresh game.
@@ -13,13 +16,15 @@ Pure 52-card deck helpers for Roc card games. It depends only on
   draws without replacement, one `Rng.step` each, taking
   `(next / 1024) % remaining`. Those apps mix their seed and hand number
   and step once before passing the state.
-- Both return `{ state, deck }`, so a game can keep drawing from the same
-  stream.
-- `Cards.deal_round(deck, seats)` gives card `k` to seat `k % seats`.
-  `Cards.deal_piles(deck, sizes)` cuts consecutive piles and returns the
-  rest as a last pile.
-- `Cards.project(hands, viewer)` shows one viewer their own cards and
-  only a count for every other hand.
+- Both return `Cards.Shuffled` (`{ state : U64, deck : List(U64) }`), so
+  a game can keep drawing from the same stream.
+- `Cards.deal_round(deck, seats)` gives card `k` to seat `k % seats`
+  (returning `[]` when `seats == 0`). `Cards.deal_piles(deck, sizes)`
+  cuts consecutive piles and returns the rest as a last pile.
+- `Cards.project(hands, viewer)` returns
+  `List({ seat : U64, count : U64, cards : List(U64) })`, showing one
+  viewer their own cards and empty `cards` (with `count`) for every
+  other hand; a viewer past the last seat sees no cards at all.
 
 Both shuffles keep the existing apps' streams for replay. Their modulo
 picks are slightly biased; they are not a source of secret or fair

@@ -961,3 +961,61 @@ body:has(#compose:not([hidden])) .goto-banner {
 #layout-editor button:disabled {
   opacity: 0.45;
 }
+
+/* Keep the actual game at viewport size when opening a cabinet. */
+#panel.game-view.framed {
+  padding: 0;
+  width: 100vw;
+}
+#panel.game-view.framed > header {
+  position: absolute;
+  top: 30%;
+  right: env(safe-area-inset-right);
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  border-radius: 15px 0 0 15px;
+  background: #100e20af;
+}
+#panel.game-view.framed:not(.tools-open) > header > :not(.cabinet-tools, #exit),
+#panel.game-view.framed > header > :is(h2, img, a),
+#panel.game-view:not(.framed) .cabinet-tools {
+  display: none;
+}
+#panel.game-view.framed.tools-open > header {
+  top: max(4px, env(safe-area-inset-top));
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: end;
+  background: #18132cf7;
+  border-radius: 14px;
+}
+#panel.game-view > header button {
+  min-height: 44px;
+}
+.cabinet-scores {
+  position: absolute;
+  top: calc(56px + env(safe-area-inset-top));
+  right: max(6px, env(safe-area-inset-right));
+  width: min(410px, 96vw);
+  padding: 16px;
+  border-radius: 18px;
+  border: 1px solid #53456c;
+  max-height: 65dvh;
+  overflow: auto;
+  background: #141024;
+  box-shadow: 0 12px 50px #0503169c;
+  z-index: 4;
+}
+.cabinet-scores > div {
+  flex-wrap: wrap;
+}
+.cabinet-scores button[aria-pressed="true"] {
+  background: var(--mint);
+  color: #141024;
+}
+.cabinet-score-row {
+  display: block;
+  padding: 12px 0;
+  border-top: 1px solid #53456c;
+}

@@ -121,7 +121,7 @@ export function chairAt(actor, objects, requested) {
 }
 
 export function movement(p, api = {}) {
-  let air = 0, fall = 0, seated = null, perch = null, jumpingFast = false, jumpRun = false, pendingTakeoff = false
+  let stride = 0, air = 0, fall = 0, seated = null, perch = null, jumpingFast = false, jumpRun = false, pendingTakeoff = false
   let vx = 0, vy = 0, coasting = false
   let simTimeSec = Number.isFinite(api?.simTimeSec) ? api.simTimeSec : 0
   let lastApiSim = Number.isFinite(api?.simTimeSec) ? api.simTimeSec : null
@@ -335,7 +335,11 @@ export function movement(p, api = {}) {
       if (tripped) break
     }
     if (tripped) return
-    p.moving = safeDt > 0 && Math.hypot(p.x - oldX, p.y - oldY) > safeDt
+    // Advance the local walk cycle from distance actually travelled. A
+    // blocked stick or a dropped render frame must not skate the feet.
+    const travelled = Math.hypot(p.x - oldX, p.y - oldY)
+    p.moving = safeDt > 0 && travelled > safeDt
+    if (p.moving && !airborne) stride = (stride + travelled / 84) % 1
     if (p.moving) {
       const faceDir = Math.hypot(vx, vy) > RUN_SPEED + 1 ? vx / Math.hypot(vx, vy) : x
       if (Math.abs(faceDir) > .15) p.face = Math.sign(faceDir)
@@ -360,6 +364,7 @@ export function movement(p, api = {}) {
     sit,
     stand,
     seat: () => seated,
+    stride: () => stride,
     speed: () => Math.hypot(vx, vy),
     sprinting: () => Math.hypot(vx, vy) > RUN_SPEED + 1,
     rngSeed: () => rngSeed,

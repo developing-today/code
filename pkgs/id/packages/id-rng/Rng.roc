@@ -227,6 +227,57 @@ Rng := {}.{
         }
     }
 
+    ## Advance once and return a deterministic coin flip from the legacy stream.
+    flip_coin : U64 -> { state : U64, heads : Bool }
+    flip_coin = |state| {
+        next = step(state)
+        { state: next, heads: next % 2 == 0 }
+    }
+
+    ## Draw one value in the inclusive `[low, high]` interval using the legacy
+    ## modulo stream. Refuses inverted bounds without mutating state.
+    draw_inclusive : U64, U64, U64 -> Try({ state : U64, value : U64 }, [InvalidRange])
+    draw_inclusive = |state, low, high| {
+        if low > high {
+            Err(InvalidRange)
+        } else if low == 0 and high == 18446744073709551615 {
+            next = step(state)
+            Ok({ state: next, value: next })
+        } else {
+            next = step(state)
+            span = high - low + 1
+            Ok({ state: next, value: low + next % span })
+        }
+    }
+
+    ## Draw one value in the inclusive `[low, high]` interval using balanced
+    ## rejection sampling. Refuses inverted bounds without mutating state.
+    draw_balanced_inclusive : U64, U64, U64 -> Try({ state : U64, value : U64 }, [InvalidRange, RejectionLimit])
+    draw_balanced_inclusive = |state, low, high| {
+        if low > high {
+            Err(InvalidRange)
+        } else if low == 0 and high == 18446744073709551615 {
+            next = step(state)
+            Ok({ state: next, value: next })
+        } else {
+            match draw_balanced_index(state, high - low + 1) {
+                Err(EmptyRange) => Err(InvalidRange)
+                Err(RejectionLimit) => Err(RejectionLimit)
+                Ok(draw) => Ok({ state: draw.state, value: low + draw.index })
+            }
+        }
+    }
+
+    ## Pick one element from a non-empty list using `draw_index`.
+    choose : U64, List(a) -> Try({ state : U64, item : a }, [EmptyList])
+    choose = |state, items| match List.get(items, 0) {
+        Err(_) => Err(EmptyList)
+        Ok(fallback) => match draw_index(state, List.len(items)) {
+            Err(EmptyRange) => Err(EmptyList)
+            Ok(draw) => Ok({ state: draw.state, item: List.get(items, draw.index) ?? fallback })
+        }
+    }
+
     draw_legacy_prefix : U64, List(a), U64 -> { state : U64, cards : List(a), left : List(a) }
     draw_legacy_prefix = |state, deck, count| {
         List.fold(List.take_first(deck, count), { state, left: deck, cards: List.with_capacity(count) }, |acc, fallback| {
@@ -237,4 +288,31 @@ Rng := {}.{
             { state: next, left: rest, cards: List.append(acc.cards, card) }
         })
     }
+}
+
+expect {
+    s0 = Rng.initialize(42)
+    c1 = Rng.flip_coin(s0)
+    c2 = Rng.flip_coin(s0)
+    c1.state == c2.state and c1.heads == c2.heads and c1.state != s0
+}
+expect match Rng.draw_inclusive(Rng.initialize(7), 10, 5) {
+    Err(InvalidRange) => Bool.True
+    _ => Bool.False
+}
+expect match Rng.draw_inclusive(Rng.initialize(7), 5, 5) {
+    Ok(res) => res.value == 5
+    Err(_) => Bool.False
+}
+expect match Rng.draw_balanced_inclusive(Rng.initialize(9), 10, 20) {
+    Ok(res) => res.value >= 10 and res.value <= 20
+    Err(_) => Bool.False
+}
+expect match Rng.choose(Rng.initialize(11), []) {
+    Err(EmptyList) => Bool.True
+    _ => Bool.False
+}
+expect match Rng.choose(Rng.initialize(11), ["north", "east", "south", "west"]) {
+    Ok(res) => res.item == "north" or res.item == "east" or res.item == "south" or res.item == "west"
+    Err(_) => Bool.False
 }
