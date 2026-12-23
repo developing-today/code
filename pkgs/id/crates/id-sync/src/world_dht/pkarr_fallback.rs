@@ -18,7 +18,7 @@ fn verified(body: &[u8], key: &[u8; 32], now: u64) -> Result<MutableItem> {
         (73..=MAX_BYTES).contains(&body.len()),
         "invalid Pkarr payload size"
     );
-    let mut packet = Vec::with_capacity(32 + body.len());
+    let mut packet = Vec::with_capacity(32usize.saturating_add(body.len()));
     packet.extend_from_slice(key);
     packet.extend_from_slice(body);
     let item = decode_signed_packet(&packet).context("invalid Pkarr signature")?;
@@ -50,7 +50,12 @@ async fn fetch() -> Result<MutableItem> {
     );
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
-        ensure!(body.len() + chunk.len() <= MAX_BYTES, "oversize Pkarr list");
+        ensure!(
+            body.len()
+                .checked_add(chunk.len())
+                .is_some_and(|total| total <= MAX_BYTES),
+            "oversize Pkarr list"
+        );
         body.extend_from_slice(&chunk);
     }
     verified(
@@ -105,5 +110,83 @@ mod tests {
         body[3] ^= 1;
         assert!(verified(&body, &key, now).is_err());
         assert!(verified(&vec![0; MAX_BYTES + 1], &key, now).is_err());
+    }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+        use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(32))]
+
+            #[test]
+            fn verified_accepts_signed_packet_within_window_and_rejects_violations(
+                key_seed in any::<[u8; 32]>(),
+                wrong_seed in any::<[u8; 32]>(),
+                octets in any::<[u8; 4]>(),
+                port in 1u16..=u16::MAX,
+                now in 1_000_000_000u64..=4_000_000_000u64,
+                stale_extra in 1u64..=86_400u64,
+                future_extra in 1u64..=86_400u64,
+                flip_pos in any::<usize>(),
+                flip_mask in 1u8..=u8::MAX,
+            ) {
+                let signing = n0_mainline::SigningKey::from_bytes(&key_seed);
+                let key = signing.verifying_key().to_bytes();
+                let addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::from(octets), port));
+                let Ok(list) = ServerList::new(vec![addr]) else {
+                    prop_assert!(false, "single-address ServerList must construct");
+                    return Ok(());
+                };
+                let Ok(seq) = i64::try_from(now.saturating_mul(1_000_000)) else {
+                    prop_assert!(false, "now * 1_000_000 must fit i64");
+                    return Ok(());
+                };
+                let Ok(item) = list.sign(&signing, seq) else {
+                    prop_assert!(false, "ServerList::sign must succeed");
+                    return Ok(());
+                };
+                let Ok(bytes) = encode_signed_packet(&item) else {
+                    prop_assert!(false, "encode_signed_packet must succeed");
+                    return Ok(());
+                };
+                let Some(body_slice) = bytes.get(32..) else {
+                    prop_assert!(false, "encoded packet must include 32-byte key prefix");
+                    return Ok(());
+                };
+                let body = body_slice.to_vec();
+
+                prop_assert_eq!(verified(&body, &key, now).ok(), Some(item));
+
+                let wrong_key = n0_mainline::SigningKey::from_bytes(&wrong_seed)
+                    .verifying_key()
+                    .to_bytes();
+                if wrong_key != key {
+                    prop_assert!(verified(&body, &wrong_key, now).is_err());
+                }
+
+                prop_assert!(verified(&body, &key, now.saturating_add(MAX_AGE).saturating_add(stale_extra)).is_err());
+                prop_assert!(verified(&body, &key, now.saturating_sub(CLOCK_SKEW).saturating_sub(future_extra)).is_err());
+
+                let mut tampered = body.clone();
+                let idx = flip_pos % tampered.len();
+                tampered[idx] ^= flip_mask;
+                prop_assert!(verified(&tampered, &key, now).is_err());
+            }
+
+            #[test]
+            fn verified_rejects_out_of_range_body_lengths(
+                short_len in 0usize..73,
+                extra_len in 1usize..=64,
+                key in any::<[u8; 32]>(),
+                now in 1_000_000_000u64..=4_000_000_000u64,
+            ) {
+                let short_body = vec![0u8; short_len];
+                prop_assert!(verified(&short_body, &key, now).is_err());
+                let long_body = vec![0u8; MAX_BYTES.saturating_add(extra_len)];
+                prop_assert!(verified(&long_body, &key, now).is_err());
+            }
+        }
     }
 }
