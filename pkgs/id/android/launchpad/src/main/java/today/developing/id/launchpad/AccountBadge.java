@@ -33,7 +33,22 @@ final class AccountBadge {
     }
 
     void openAccount() {
+        if (host == null || closed) return;
         HostedActivity.openAccount(host, offerReturning(current, cookie()));
+    }
+
+    static AppSession initialSessionForCookie(String cookie) {
+        if (cookie == null) return AppSession.UNVERIFIED;
+        return cookie.isEmpty() ? AppSession.GUEST : AppSession.CHECKING;
+    }
+
+    static boolean isSettled(AppSession session) {
+        return session != null && session != AppSession.CHECKING;
+    }
+
+    static String label(AppSession session) {
+        AppSession effective = session != null ? session : AppSession.UNVERIFIED;
+        return effective.label;
     }
 
     void resume() {
@@ -54,13 +69,14 @@ final class AccountBadge {
     }
 
     void refresh() {
-        if (!resumed || closed || io.isShutdown()) return;
+        if (!resumed || closed || host == null || io.isShutdown()) return;
         String cookie = cookie();
         if (cookie != null && cookie.equals(pending)) return;
         int request = ++generation;
         pending = null;
-        if (cookie == null || cookie.isEmpty()) {
-            show(cookie == null ? AppSession.UNVERIFIED : AppSession.GUEST);
+        AppSession initial = initialSessionForCookie(cookie);
+        if (isSettled(initial)) {
+            show(initial);
             return;
         }
         pending = cookie;
@@ -94,10 +110,13 @@ final class AccountBadge {
         current = effective;
         // A cookie recheck can show Checking before reporting the same account.
         // Only a changed, settled description should speak automatically.
-        button.setAccessibilityLiveRegion(announcementMode(effective, lastSettledDescription));
-        if (effective != AppSession.CHECKING) lastSettledDescription = effective.description;
-        button.setText(effective.label);
-        button.setContentDescription(contentDescription(effective));
+        int mode = announcementMode(effective, lastSettledDescription);
+        if (isSettled(effective)) lastSettledDescription = effective.description;
+        if (button != null) {
+            button.setAccessibilityLiveRegion(mode);
+            button.setText(label(effective));
+            button.setContentDescription(contentDescription(effective));
+        }
     }
 
     void close() {
