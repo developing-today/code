@@ -267,7 +267,11 @@ function list(sql, c) {
   const rows = sql.exec("SELECT * FROM save_heads WHERE kind=? AND name>? ORDER BY name LIMIT ?",
     c.kind, c.cursor ?? "", page + 1).toArray();
   const cursor = rows.length > page ? rows[page - 1].name : null;
-  return json({ items: rows.slice(0, page).map(item), cursor });
+  // Lease age must use the same clock that stamped save_heads.updated.
+  // Ordinary list responses keep their original shape.
+  const result = { items: rows.slice(0, page).map(item), cursor };
+  if (c.includeServerTime === true) result.serverTime = Date.now();
+  return json(result);
 }
 
 function compactTombstones(sql, now, { graceMs = DEFAULT_TOMBSTONE_GRACE_MS, limit = 256, minGraceMs = MIN_REPLAY_GRACE_MS } = {}) {

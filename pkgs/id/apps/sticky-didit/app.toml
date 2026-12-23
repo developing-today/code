@@ -3,6 +3,8 @@ id = "sticky-didit"
 name = "Sticky Did-It"
 version = "0.1.0"
 description = "Sticky notes with concurrent-head preservation and Did-It habit/expectation tracker with WriterSet trust evaluation and streaks."
+primary_genre = "productivity"
+genres = ["productivity", "utility"]
 
 [program]
 kind = "roc-world"

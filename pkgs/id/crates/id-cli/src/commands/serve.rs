@@ -1038,7 +1038,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     }
     let endpoint = builder.bind().await?;
     let mdns_handle = if discovery_mode.mdns_enabled {
-        Some(discovery_wiring::attach_mdns_lookup(&endpoint).await?)
+        Some(discovery_wiring::attach_mdns_lookup_with_pump(&endpoint, gossip_enabled).await?)
     } else {
         None
     };

@@ -4,6 +4,10 @@ const bends = Array.from({length:32}, (_, i) =>
   (i < 4 || i >= 28 ? "d" : i >= 12 && i < 20 ? "a" : i % 16 === 9 ? "x" : "") + "."
 ).join("");
 export const routes = [
+  // ~ is an explicit player tick for games without a time.tick subscription.
+  ["tempest-tunnel", "x~~dx~~ax~~z~~", "in_progress", {tick:8}],
+  ["lunar-lander", "a~~~sw~~~~o~~~", "in_progress", {ticks:10}],
+  ["snake-arena", "w~~d~~s~", "in_progress", {ticks:5}],
   ["orbit-sweep","aawddwddwaaw".repeat(2),"won",{p1:1132}],
   ["artillery-wind","xxddddddx","won",{p1:640,volley:3}],
   ["binairo","xxdxxdxddxxasxxaaaxsxxdxddddxxasxxaxxaxaaxsxxdxdxxdxdxxdsxxaxaxxaxaxxax","won",{p1:600,marks:38,blanks:24}],
@@ -95,6 +99,7 @@ export const routes = [
 // turn. Stop immediately on a result, just as the cross-host oracle does.
 export function* replayKeys(guest, tape) {
   for (const key of tape) {
+    if (key==="~") { yield "tick"; continue; }
     if (key!=="?") { yield key; continue; }
     const frame=guest.records();
     if (frame.app_result.outcome!=="in_progress") return;

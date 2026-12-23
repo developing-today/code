@@ -1,7 +1,7 @@
 ---
 created: 2026-12-20
-last-modified: 2026-12-20
-revision: 2
+last-modified: 2026-12-23
+revision: 3
 ---
 
 # Software, Tools & Libraries
@@ -19,8 +19,10 @@ revision: 2
 | [`openfeature-otel.md`](openfeature-otel.md)           | `Starter Draft`   | Vendor-neutral feature-flag SDK paired with OpenTelemetry observability     | `#25896`                     |
 | [`mml-webaudio-chiptune.md`](mml-webaudio-chiptune.md) | `Starter Draft`   | Text-native Music Macro Language & WebAudio chiptune synthesis              | `#28667`, `#28322`, `#28659` |
 | [`accesskit-aria-canvas.md`](accesskit-aria-canvas.md) | `Starter Draft`   | Cross-platform accessibility trees & ARIA shadow DOM for canvas UIs         | `#28667`, `#27725`, `#28659` |
+| [`wfp-dynamic-dispatch-isolation.md`](wfp-dynamic-dispatch-isolation.md) | `Starter Draft` | Workers for Platforms dynamic dispatch namespaces & outbound isolation | `#29321`, `#28660`, `#28659` |
 
 ## Change log
 
 - r1 (2026-12-20): Initial category index with 9 entries (6 active baseline, 3 starter drafts).
 - r2 (2026-12-20): Added 2 Wave 5 Pass 1 starter drafts (`mml-webaudio-chiptune`, `accesskit-aria-canvas`) and linked `#28663` / `#28659`.
+- r3 (2026-12-23): Added Pass 3 starter draft (`wfp-dynamic-dispatch-isolation`) under `#29321`.

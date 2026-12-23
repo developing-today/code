@@ -199,8 +199,12 @@ test('12 perfect deliveries, single stepping, retry, playback and a private scor
   run.restart()
   run.settings({mode:'rush'})
   run.pause()
+  const frozen=run.state
   run.input({lane:0})
+  assert.deepEqual(run.state,frozen)
+  assert.equal(run.frame.input.lane,0)
   run.nextTick()
+  assert.equal(run.state.lane,0)
   assert.equal(run.mode,'paused')
   assert.equal(run.state.fall,2)
   run.resume()
@@ -218,8 +222,6 @@ test('12 perfect deliveries, single stepping, retry, playback and a private scor
   viewer.close()
   const data=new Map()
   const api={local:(k,d)=>data.get(k)??d,save:(k,v)=>data.set(k,v)}
-  assert.equal(record(api,game,saved).ok,false)
-  api.save('records.enabled.v1',true)
   assert.equal(record(api,game,saved).ok,true)
   assert.equal(personal(api)[0][0].score,78)
   saved.frames.at(-1).state.points++

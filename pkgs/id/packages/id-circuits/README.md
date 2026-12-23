@@ -51,3 +51,24 @@ two ideal parallel branches with whole-ohm inputs. For example, 6 Ω and
 intermediate product and sum, then reports `Overflow` only if the reduced
 fraction cannot fit. This is ideal arithmetic, not component selection or
 an electrical safety check.
+
+`Runtime.remaining_after(available_mwh, effective_bps, segments)` applies
+up to 64 simulated load segments in order. Each segment rounds its
+required energy up independently. The first invalid or unaffordable
+segment is reported by zero-based index, without returning a partial
+balance. This conservative ideal model is for software previews, not
+physical battery sizing or safety-critical decisions.
+
+### Explain a simulated load sequence
+
+With the effective fraction set to 10,000 basis points and 9 mWh
+available, a one-minute 61 mW segment charges 2 mWh after rounding up.
+A following two-minute 60 mW segment charges another 2 mWh, so
+`remaining_after` returns 5 mWh. With only 3 mWh available, it reports
+`SegmentFailed(1, InsufficientEnergy)` instead of a negative balance.
+
+Splitting a segment can increase the rounded cost. For example, two
+one-minute 61 mW segments charge 4 mWh, but one two-minute segment at
+the same modeled load charges 3 mWh. Preserve segment boundaries when
+comparing results so different rounding does not look like more
+available energy. These small integers illustrate the model only.

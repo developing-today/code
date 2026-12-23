@@ -2,13 +2,45 @@ import Bytes
 
 ## MD5 (RFC 1321). It is broken for security: collisions take seconds.
 Md5 := {}.{
+    ## Output digest length in bytes (128 bits).
+    digest_bytes : U64
+    digest_bytes = 16
+
+    ## Compression block size in bytes (512 bits).
+    block_bytes : U64
+    block_bytes = 64
+
     hash_bytes : List(U8) -> Str
     hash_bytes = |bytes| {
-        padded = Bytes.pad(bytes, Little)
-        state = blocks(padded, 0, List.len(padded) / 64, { a: 1732584193, b: 4023233417, c: 2562383102, d: 271733878 })
+        state = digest_state(bytes)
         Bytes.hex_le([state.a, state.b, state.c, state.d])
     }
+
+    ## Convenience helper returning the lowercase hex MD5 digest of UTF-8 text.
+    hash_str : Str -> Str
+    hash_str = |text| hash_bytes(Str.to_utf8(text))
+
+    ## Return the raw 16-byte MD5 digest in little-endian word order.
+    digest_raw : List(U8) -> List(U8)
+    digest_raw = |bytes| {
+        state = digest_state(bytes)
+        List.join_map([state.a, state.b, state.c, state.d], word_to_le_bytes)
+    }
 }
+
+digest_state : List(U8) -> State
+digest_state = |bytes| {
+    padded = Bytes.pad(bytes, Little)
+    blocks(padded, 0, List.len(padded) / 64, { a: 1732584193, b: 4023233417, c: 2562383102, d: 271733878 })
+}
+
+word_to_le_bytes : U32 -> List(U8)
+word_to_le_bytes = |w| [
+    U32.to_u8_wrap(w),
+    U32.to_u8_wrap(U32.shr_zf_wrap(w, 8)),
+    U32.to_u8_wrap(U32.shr_zf_wrap(w, 16)),
+    U32.to_u8_wrap(U32.shr_zf_wrap(w, 24)),
+]
 
 State : { a : U32, b : U32, c : U32, d : U32 }
 
@@ -84,3 +116,11 @@ expect Md5.hash_bytes(Str.to_utf8("message digest")) == "f96b697d7cb7938d525a2f3
 expect Md5.hash_bytes(Str.to_utf8("abcdefghijklmnopqrstuvwxyz")) == "c3fcd3d76192e4007dfb496cca67e13b"
 expect Md5.hash_bytes(Str.to_utf8("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")) == "d174ab98d277d9f5a5611c2c9f419d9f"
 expect Md5.hash_bytes(Str.to_utf8("12345678901234567890123456789012345678901234567890123456789012345678901234567890")) == "57edf4a22be3c955ac49da2e2107b67a"
+
+# Unit expectations for digest_bytes, block_bytes, hash_str, and digest_raw.
+expect Md5.digest_bytes == 16 and Md5.block_bytes == 64
+expect Md5.hash_str("") == "d41d8cd98f00b204e9800998ecf8427e"
+expect Md5.hash_str("abc") == "900150983cd24fb0d6963f7d28e17f72"
+expect List.len(Md5.digest_raw([])) == 16
+expect List.take_first(Md5.digest_raw([]), 4) == [212, 29, 140, 217]
+expect List.take_first(Md5.digest_raw(Str.to_utf8("abc")), 4) == [144, 1, 80, 152]

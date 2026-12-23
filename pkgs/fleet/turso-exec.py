@@ -49,7 +49,7 @@ def req(method, url, tok, body=None, *, user_agent=None, no_redirect=False):
         with response:
             return response.status, response.read().decode()
     except urllib.error.HTTPError as error:
-        return error.code, error.read().decode()
+        return error.code, ""
 
 
 def parse_args(argv=None):
@@ -188,14 +188,26 @@ def main(argv=None):
             status, body = legacy_turso_query(args.db_name, statements)
         print("HTTP", status)
         if status != 200:
-            print("pipeline request failed", status, body[:300], file=sys.stderr)
+            print("pipeline request failed", status, file=sys.stderr)
             return 1
         output = json.loads(body)
-        for index, result in enumerate(output.get("results", [])):
-            if result.get("type") == "error":
-                print(f"[{index}] ERROR", result["error"])
-                continue
-            response = result.get("response", {}).get("result", {})
+        results = output.get("results") if isinstance(output, dict) else None
+        expected = ["execute"] * len(statements) + ["close"]
+        if not isinstance(results, list) or len(results) != len(expected):
+            raise RuntimeError("incomplete pipeline response")
+        # Validate the full response before emitting any successful rows. An
+        # earlier statement may already have committed, so never auto-retry.
+        for index, (item, kind) in enumerate(zip(results, expected)):
+            reply = item.get("response") if isinstance(item, dict) else None
+            if (
+                not isinstance(reply, dict)
+                or item.get("type") != "ok"
+                or reply.get("type") != kind
+                or (kind == "execute" and not isinstance(reply.get("result"), dict))
+            ):
+                raise RuntimeError(f"pipeline {kind} failed at index {index}")
+        for index, result in enumerate(results[:-1]):
+            response = result["response"]["result"]
             rows = response.get("rows", [])
             print(
                 f"[{index}] ok affected={response.get('affected_row_count')} "

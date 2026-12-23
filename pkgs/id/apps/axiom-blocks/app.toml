@@ -3,6 +3,8 @@ id = "axiom-blocks"
 name = "Axiom Blocks"
 version = "0.1.0"
 description = "Shift active word tiles to rewrite physics, push chains, and clear 8 rule-mutation puzzle rooms."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic", "replay-overlay"]
 
 [program]
 kind = "roc-world"

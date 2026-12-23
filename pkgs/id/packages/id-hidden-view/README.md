@@ -3,7 +3,7 @@
 Use `HiddenView.own_only` for games where players may only see their own hand,
 or `HiddenView.others_only` for games where players may see all hands except
 their own. Either function redacts all hands for out-of-range seats.
-For spectators or archives, use `HiddenView.concealed` explicitly.
+For spectators or archives, use `HiddenView.concealed` explicitly. For custom seat-level policies, `HiddenView.by_visibility(viewer, flags, hands)` accepts one boolean per seat in seat order and redacts all hands if the viewer is out of range or `flags` does not match the seat count.
 
 Each row is `Visible(cards)` or `Redacted(count)`, in original seat order. Counts
 are public by design; use a different projection if hand sizes are secret.
@@ -20,4 +20,11 @@ The trusted policy supplies one flag for each card, in seat and slot order.
 The output keeps every slot in place as `FaceUp(value)` or `FaceDown`.
 An unknown viewer or any missing/extra seat or card flag masks every face,
 including seats with a locally well-formed row. As with hand-level views,
-the caller still binds the viewer and provides the policy.
+the caller still binds the viewer and provides the policy. For spectator or
+archive card-level views, use `HiddenView.all_face_down(hands)` to mask every
+slot as `FaceDown`.
+
+Inspection helpers operate directly on projected outputs without touching the
+unredacted model: `HiddenView.hand_len`, `HiddenView.is_visible`, and
+`HiddenView.visible_cards` inspect `Hand(a)` rows; `HiddenView.visible_slots`
+and `HiddenView.count_face_up` inspect `List(Slot(a))` rows.

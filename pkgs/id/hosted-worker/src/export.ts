@@ -169,27 +169,33 @@ export async function produceExportSets(
   const blobsBySha = new Map<string, ExportBlobSet>();
   const shaByContent = new Map<string, string>();
   let nextIndex = 0;
+  let aborted = false;
   const workerCount = Math.min(concurrency, uniqueHashes.length);
   await Promise.all(
     Array.from({ length: workerCount }, async () => {
-      while (nextIndex < uniqueHashes.length) {
-        const hash = uniqueHashes[nextIndex++]!;
-        const bytes = await fetchBlob(hash);
-        if (bytes === null) {
-          throw new ExportProductionError(
-            hash,
-            `blob ${hash} is referenced by this store but R2 cannot produce it`,
-          );
+      try {
+        while (!aborted && nextIndex < uniqueHashes.length) {
+          const hash = uniqueHashes[nextIndex++]!;
+          const bytes = await fetchBlob(hash);
+          if (bytes === null) {
+            throw new ExportProductionError(
+              hash,
+              `blob ${hash} is referenced by this store but R2 cannot produce it`,
+            );
+          }
+          const actual = await sha256Hex(bytes);
+          if (actual !== hash) {
+            throw new ExportProductionError(
+              hash,
+              `blob bytes fetched for ${hash} hash to ${actual}; the stored blob is corrupt`,
+            );
+          }
+          blobsBySha.set(hash, { hash, bytes });
+          shaByContent.set(bytesToHex(blake3(bytes)), hash);
         }
-        const actual = await sha256Hex(bytes);
-        if (actual !== hash) {
-          throw new ExportProductionError(
-            hash,
-            `blob bytes fetched for ${hash} hash to ${actual}; the stored blob is corrupt`,
-          );
-        }
-        blobsBySha.set(hash, { hash, bytes });
-        shaByContent.set(bytesToHex(blake3(bytes)), hash);
+      } catch (error) {
+        aborted = true;
+        throw error;
       }
     }),
   );
@@ -292,6 +298,7 @@ export async function produceTwoSourceExport(
   stateWatermark: number,
   blobRefs: { hash: string }[],
   fetchBlob: (hash: string) => Promise<Uint8Array | null>,
+  options?: { concurrency?: number },
 ): Promise<ExportSets & { watermarks: ExportWatermarks }> {
   if (source.residency !== "do" && source.residency !== "d1") {
     throw new ExportProductionError("", `unknown event-log residency ${JSON.stringify(source.residency)}`);
@@ -300,7 +307,7 @@ export async function produceTwoSourceExport(
     throw new ExportProductionError("", "the DO state watermark must be a non-negative integer");
   }
   const events = await source.appliedEvents();
-  const sets = await produceExportSets(events, blobRefs, fetchBlob);
+  const sets = await produceExportSets(events, blobRefs, fetchBlob, options);
   return {
     ...sets,
     watermarks: {
