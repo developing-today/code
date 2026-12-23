@@ -95,13 +95,14 @@ async function visitor(name,mobile) {
   })
   const page=await context.newPage()
   page.setDefaultTimeout(15000)
-  const user={name,page,mobile,welcomes:[],edits:[],positions:new Map()}
+  const user={name,page,mobile,poolWrites:0,welcomes:[],edits:[],positions:new Map()}
   clients.push(user)
   page.on('pageerror',e=>errors.push(name+' '+e.message))
   page.on('websocket',ws=>{
     if(!ws.url().endsWith('/api/super/world'))return
     ws.on('framesent',({payload})=>{
       const m=JSON.parse(String(payload))
+      if(m.type==='edit'&&m.key==='pool')user.poolWrites++
       if(m.type==='edit')console.log(name,'sent',m.key,m.value?.shot?'shot':m.value?.history?.at(-1)?.kind??'edit')
     })
     ws.on('framereceived',({payload})=>{
@@ -132,8 +133,7 @@ async function enter(u,label,title) {
   const {page}=u,stop=await position(page)
   await until(u.name+' authoritative stop near '+title,()=>u.ack&&
     Math.round(u.ack.x)===stop.x&&Math.round(u.ack.y)===stop.y)
-  // Exercise the pool keyboard entry on both displays before editing by touch.
-  if(u.mobile&&title!=='Pool')await page.locator('#act').tap()
+  if(u.mobile)await page.locator('#act').tap()
   else await page.keyboard.press('x')
   await page.locator('#panel[open]').waitFor()
   assert.equal(await page.locator('#title').innerText(),title)
@@ -203,6 +203,10 @@ async function pool(desktop,phone){
     // Clear the card chairs, then use Hall east of the reception partition.
     await route(u,[['x',-788,6],['y',3250],['x',928],['y',2230],['x',-788,6],['y',1310,14],['x',426,10]])
     await enter(u,'Pool','Pool')
+    // In portrait the action button overlaps Strike in the new dialog.
+    // One tap to open the table must leave the starting layout intact.
+    assert.equal(u.poolWrites,0,'opening pool must not strike the cue')
+    assert.equal(u.edits.filter(m=>m.key==='pool').length,0)
     await ballVisible(u,[190,190])
   })
   await click(phone,'Edit')

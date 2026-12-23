@@ -185,15 +185,18 @@ Two other browser guests drew from the same deck, edited and racked the pool tab
 
 The [floor suite at 05486db6](https://github.com/dezren39/fleet/actions/runs/51287369523) passed 91 checks, including the active chess position after e4, both colors of crowned and ordinary checkers, switching back to chess and a legacy flipped game.
 
-The route enters pool with X on both displays, edits and racks by touch and strikes by mouse. An [earlier run](https://github.com/dezren39/fleet/actions/runs/51285598138) saw an unexpected pool revision before the initial cue check when opening with the on-screen action button. Repeat that entry separately with touch event and outgoing edit timestamps on a phone. The trials used local servers and emulated displays. Production and physical devices require separate verification.
+The first successful route opened pool with X on both displays. The [touch trace](https://github.com/dezren39/fleet/actions/runs/51288966744) reproduced an unintended shot in portrait. One tap at (329, 775) released over Play, opened the dialog and generated a click at the same coordinates on Strike. Both guests received a shot at 85% power.
+
+[Touch verification](https://github.com/dezren39/fleet/actions/runs/51289701880) at 8ba15526 repeated that route with the on-screen action button. The button now cancels the extra browser click for touches it handles. Neither profile sent a pool write or received a revision before the first edit. Touch editing, racking and the subsequent deliberate shot still produced exactly five matching pool revisions. The trials used local servers and emulated displays. Production and physical devices require separate verification.
 
 Run the following on Fleet from `pkgs/id-explorer` with Node 24, package dependencies and `CHROME_BIN` set to the Playwright Chromium executable.
 
 ```sh
-node --test super/{world,walk,warehouse,tube,floor,atmosphere,backroom,registration,movement,shell-cache}.test.mjs super/table*.test.mjs
+node --test super/{world,walk,warehouse,tube,floor,atmosphere,backroom,registration,movement,shell-cache,touch}.test.mjs super/table*.test.mjs
 node super/travel-smoke.mjs
 node super/online-smoke.mjs
 node super/prop-smoke.mjs
+node super/phone-smoke.mjs
 node ../../doc/super/bench/route-cost.mjs
 ```
 
