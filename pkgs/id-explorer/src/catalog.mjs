@@ -32,19 +32,26 @@ function personal(id) {
 // Lifetime users per title and the visit_order size, kept by triggers so a
 // first visit and a projection no longer count every lifetime row (#29589).
 // A store that cannot create triggers keeps counting the tables.
-const COUNT_TRIGGERS = ["visits_users_insert", "visits_users_delete", "visit_order_count_insert", "visit_order_count_delete"];
+// Lifetime users only ever grow: recycling a closed visit at capacity keeps
+// the count, and a recycled account that returns is counted again.
+const COUNT_TRIGGERS = ["visits_users_insert", "visits_count_insert", "visits_count_delete",
+  "visit_order_count_insert", "visit_order_count_delete"];
+const RETIRED_TRIGGERS = ["visits_users_delete"];
 function countedTables(rows) {
   try {
     rows("CREATE TABLE IF NOT EXISTS visit_users (id TEXT PRIMARY KEY, n INTEGER NOT NULL)");
     rows("CREATE TABLE IF NOT EXISTS table_counts (name TEXT PRIMARY KEY, n INTEGER NOT NULL)");
     const present = new Set(rows("SELECT name FROM sqlite_master WHERE type = 'trigger'").map(r => r.name));
     if (COUNT_TRIGGERS.every(name => present.has(name))) return true;
-    for (const name of COUNT_TRIGGERS) rows(`DROP TRIGGER IF EXISTS ${name}`);
+    for (const name of [...COUNT_TRIGGERS, ...RETIRED_TRIGGERS]) rows(`DROP TRIGGER IF EXISTS ${name}`);
     rows(`CREATE TRIGGER visits_users_insert AFTER INSERT ON visits BEGIN
       INSERT INTO visit_users(id, n) VALUES (NEW.id, 1) ON CONFLICT(id) DO UPDATE SET n = n + 1;
     END`);
-    rows(`CREATE TRIGGER visits_users_delete AFTER DELETE ON visits BEGIN
-      UPDATE visit_users SET n = n - 1 WHERE id = OLD.id;
+    rows(`CREATE TRIGGER visits_count_insert AFTER INSERT ON visits BEGIN
+      INSERT INTO table_counts(name, n) VALUES ('visits', 1) ON CONFLICT(name) DO UPDATE SET n = n + 1;
+    END`);
+    rows(`CREATE TRIGGER visits_count_delete AFTER DELETE ON visits BEGIN
+      UPDATE table_counts SET n = n - 1 WHERE name = 'visits';
     END`);
     rows(`CREATE TRIGGER visit_order_count_insert AFTER INSERT ON visit_order BEGIN
       INSERT INTO table_counts(name, n) VALUES ('visit_order', 1) ON CONFLICT(name) DO UPDATE SET n = n + 1;
@@ -55,7 +62,10 @@ function countedTables(rows) {
     // Rows written before the triggers existed are counted once, here.
     rows("DELETE FROM visit_users");
     rows("DELETE FROM table_counts");
-    if (rows("SELECT 1 FROM visits LIMIT 1").length) rows("INSERT INTO visit_users(id, n) SELECT id, count(*) FROM visits GROUP BY id");
+    if (rows("SELECT 1 FROM visits LIMIT 1").length) {
+      rows("INSERT INTO visit_users(id, n) SELECT id, count(*) FROM visits GROUP BY id");
+      rows("INSERT INTO table_counts(name, n) SELECT 'visits', count(*) FROM visits");
+    }
     if (rows("SELECT 1 FROM visit_order LIMIT 1").length) rows("INSERT INTO table_counts(name, n) SELECT 'visit_order', count(*) FROM visit_order");
     return true;
   } catch {
@@ -491,8 +501,19 @@ export class Catalog {
   }
 
   #visitsSize() {
-    return this.#counted ? this.one("SELECT coalesce(sum(n), 0) AS n FROM visit_users").n
+    return this.#counted ? this.one("SELECT coalesce(sum(n), 0) AS n FROM table_counts WHERE name = 'visits'").n
       : this.one("SELECT count(*) AS n FROM visits").n;
+  }
+
+  // At capacity, recycle the oldest visit records with no live lease so a
+  // new account is still recorded (#29589). Their lifetime users stay
+  // counted. Only a directory full of live leases refuses a new visitor.
+  #admitVisitor(now) {
+    if (this.#visitsSize() < MAX_VISITS) return;
+    const recycled = this.#counted ? this.rows(`DELETE FROM visits WHERE rowid IN (
+      SELECT rowid FROM visits WHERE seen IS NULL OR seen <= ? LIMIT 32
+    ) RETURNING id`, now - TTL) : [];
+    requireValue(recycled.length, "Visitor capacity reached.", 409);
   }
 
   #visitOrderSize() {
@@ -623,8 +644,7 @@ export class Catalog {
       this.rows("UPDATE visits SET seen = ? WHERE id = ? AND actor = ?", now, id, actor.id);
       return result;
     }
-    if (current.shard === null) requireValue(this.#visitsSize() < MAX_VISITS,
-      "Visitor capacity reached.", 409);
+    if (current.shard === null) this.#admitVisitor(now);
     shared.delete(this.#sql);
     this.rows(`INSERT INTO visits(id, actor, shard, seen) VALUES (?, ?, ?, ?)
       ON CONFLICT(id, actor) DO UPDATE SET shard = excluded.shard, seen = excluded.seen`, id, actor.id, shard, now);
