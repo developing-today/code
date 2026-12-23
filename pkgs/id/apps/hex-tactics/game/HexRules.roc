@@ -50,11 +50,13 @@ HexRules := {}.{
         if from_terrain == "hill" { base + 1 } else { base }
     }
 
+    ## Forest takes one point off a hit, but every hit in range lands for at
+    ## least one.
     attack_power : Str, Str -> U64
     attack_power = |kind, target_terrain| {
         base = if kind == "archer" { 1 } else { 2 }
         defense = if target_terrain == "forest" { 1 } else { 0 }
-        if base > defense { base - defense } else { 0 }
+        if base > defense { base - defense } else { 1 }
     }
 
     contains_hex : List(Hex), Hex -> Bool
@@ -97,6 +99,7 @@ expect List.all([
 expect HexRules.move_range("infantry") == 1 and HexRules.move_range("archer") == 1 and HexRules.move_range("rider") == 2
 expect HexRules.attack_range("archer", "plain") == 2 and HexRules.attack_range("archer", "hill") == 3
 expect HexRules.attack_power("infantry", "plain") == 2 and HexRules.attack_power("infantry", "forest") == 1
+expect HexRules.attack_power("archer", "plain") == 1 and HexRules.attack_power("archer", "forest") == 1
 expect HexRules.legal_move("rider", origin, { q: 2, r: -1 }, [])
 expect !HexRules.legal_move("infantry", origin, { q: 2, r: -1 }, [])
 expect !HexRules.legal_move("rider", origin, { q: 1, r: 0 }, [{ q: 1, r: 0 }])
