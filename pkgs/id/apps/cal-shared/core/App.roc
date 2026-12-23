@@ -204,7 +204,7 @@ handle_add = |model, args| {
     uid = arg(args, 0)
     date = parse_dash_date(arg(args, 1))
     time = parse_hhmm(arg(args, 2))
-    minutes = parse_u64_or(arg(args, 3), 0)
+    minutes = RocText.digits_u64_or(arg(args, 3), 12, 0)
     title = join_from(args, 4)
     ops = current_ops(model)
     if !valid_uid(uid) {
@@ -232,7 +232,7 @@ handle_move = |model, args| {
     uid = arg(args, 0)
     date = parse_dash_date(arg(args, 1))
     time = parse_hhmm(arg(args, 2))
-    minutes = parse_u64_or(arg(args, 3), 0)
+    minutes = RocText.digits_u64_or(arg(args, 3), 12, 0)
     if !date.ok {
         { ..model, last_msg: "ERROR: invalid_date" }
     } else if !time.ok {
@@ -337,7 +337,7 @@ sync_all = |model| {
 handle_range : Model, List(Str) -> Model
 handle_range = |model, args| {
     date = parse_dash_date(arg(args, 0))
-    days = parse_u64_or(arg(args, 1), 7)
+    days = RocText.digits_u64_or(arg(args, 1), 12, 7)
     if !date.ok {
         { ..model, last_msg: "ERROR: invalid_date" }
     } else if days == 0 or days > 62 {
@@ -692,7 +692,7 @@ parse_op_line : Str -> Try(Op, [Invalid])
 parse_op_line = |line| {
     parts = List.map(split_bytes(Str.to_utf8(line), 9), RocText.text_of)
     part = |idx| List.get(parts, idx) ?? ""
-    number = |idx| parse_u64_or(part(idx), 0)
+    number = |idx| RocText.digits_u64_or(part(idx), 12, 0)
     prev_text = part(8)
     op = {
         writer: part(0),
@@ -890,18 +890,6 @@ parse_hhmm = |text| {
         { ok: Bool.True, value: hour.value * 60 + minute.value }
     } else {
         { ok: Bool.False, value: 0 }
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
     }
 }
 

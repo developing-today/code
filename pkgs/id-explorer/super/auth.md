@@ -13,6 +13,7 @@ Run node --test super/auth.test.mjs super/world.test.mjs super/postcards.test.mj
 ## Companion rooms after disconnect
 
 A failed signed-in upgrade can arrive as an abnormal close even when the server denied it. A storage hint immediately closes the active socket and dismisses private panels. The client verifies the profile independently of the socket. It also rechecks on a disconnected return to the foreground and on an abnormal companion-room closure. Only an authenticated reply proving sign-out or a different account revokes the old view. A failed network check cannot establish sign-out and cannot authorize a private request. An account taking over the same private room in a different window closes the older room. Offline devices can retain their own cached data, so room revocation cannot erase a prior local copy.
+
 ## Test oracle inventory (`auth.test.mjs`)
 
 - `super/auth.test.mjs` contains 14 named tests covering:

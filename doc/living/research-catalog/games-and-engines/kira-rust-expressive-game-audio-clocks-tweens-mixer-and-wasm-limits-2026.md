@@ -25,14 +25,15 @@ Kira (`tesselode/kira`, dual-licensed **MIT / Apache-2.0**, ~1.1K GitHub stars, 
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Kira (`tesselode/kira`) | `sokol_audio.h` / Raw `cpal` | Trade-Off |
-| :--- | :--- | :--- | :--- |
-| Musicality & DSP | Clocks, tweens, sub-tracks, filters, spatial audio out of the box | Raw `f32` PCM sample callback only | Kira eliminates months of custom mixer/DSP engineering for adaptive game audio |
-| Wasm support | Static in-memory buffers only; **no streaming sounds** (thread-dependent) | First-class WebAudio streaming (`sokol_audio.h`) | Browser arcade games with long BGM tracks hit memory bloat or need WebAudio streaming fallback |
-| Determinism / Rollback | Wall-clock / audio-thread driven; not natively snapshot-rewindable | Deterministic frame-stepped synthesis possible in callback | Rollback netplay (`GGRS`) requires explicit audio-event deduplication/resync on top of Kira |
-| Non-Rust FFI (`Roc`/Zig) | No official C API yet (listed on roadmap) | Native C99 ABI (`sokol_audio.h`) | Using Kira from a `Roc` platform requires a Rust host wrapper |
+| Dimension                | Kira (`tesselode/kira`)                                                   | `sokol_audio.h` / Raw `cpal`                               | Trade-Off                                                                                      |
+| :----------------------- | :------------------------------------------------------------------------ | :--------------------------------------------------------- | :--------------------------------------------------------------------------------------------- |
+| Musicality & DSP         | Clocks, tweens, sub-tracks, filters, spatial audio out of the box         | Raw `f32` PCM sample callback only                         | Kira eliminates months of custom mixer/DSP engineering for adaptive game audio                 |
+| Wasm support             | Static in-memory buffers only; **no streaming sounds** (thread-dependent) | First-class WebAudio streaming (`sokol_audio.h`)           | Browser arcade games with long BGM tracks hit memory bloat or need WebAudio streaming fallback |
+| Determinism / Rollback   | Wall-clock / audio-thread driven; not natively snapshot-rewindable        | Deterministic frame-stepped synthesis possible in callback | Rollback netplay (`GGRS`) requires explicit audio-event deduplication/resync on top of Kira    |
+| Non-Rust FFI (`Roc`/Zig) | No official C API yet (listed on roadmap)                                 | Native C99 ABI (`sokol_audio.h`)                           | Using Kira from a `Roc` platform requires a Rust host wrapper                                  |
 
 ### Key Failure Modes
+
 - **Wasm Audio Silence & Threading Limits**: Browser autoplay policies plus Wasm's lack of OS threads cause streaming sounds to be unsupported in Wasm and have historically triggered Wasm audio playback bugs (`#124`), requiring user-gesture resume hooks and in-memory `StaticSoundData::from_cursor` decoding ([GitHub — tesselode/kira](https://github.com/tesselode/kira), [Issue #124](https://github.com/tesselode/kira/issues/124)).
 - **Amplitude vs. Decibel Tween Curves**: Perceived loudness is logarithmic; linear amplitude fades sound abrupt compared to decibel-domain fades (tracked upstream in `#114`) ([Issue #114](https://github.com/tesselode/kira/issues/114)).
 - **Android C++ Runtime Linkage**: Building audio backends on Android can require shared `libc++` linkage (upstream exposed a dedicated Android shared `stdcxx` feature, `#51`) ([GitHub — tesselode/kira](https://github.com/tesselode/kira)).

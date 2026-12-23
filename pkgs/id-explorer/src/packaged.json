@@ -982,7 +982,7 @@
     "version": "0.1.0",
     "description": "A deterministic fixed-point flocking sandbox with separation, alignment and cohesion weights, a predator, obstacles and a goal point, on web, stdio and roc-world.",
     "service": false,
-    "permissions": [],
+    "permissions": ["time.tick"],
     "platforms": [
       "Web",
       "roc-world",
@@ -11272,7 +11272,7 @@
     "version": "0.1.0",
     "description": "Sticky notes with concurrent-head preservation and Did-It habit/expectation tracker with WriterSet trust evaluation and streaks.",
     "service": false,
-    "permissions": ["document.put"],
+    "permissions": ["document.put", "notes"],
     "platforms": [
       "Web",
       "roc-world",
@@ -11471,7 +11471,7 @@
     "version": "0.1.0",
     "description": "A deterministic side-view bike trials course with throttle, brake and lean over fixed-point terrain, checkpoints, head-contact crashes and a best-run ghost, on web, stdio and roc-world.",
     "service": false,
-    "permissions": [],
+    "permissions": ["time.tick"],
     "platforms": [
       "Web",
       "roc-world",

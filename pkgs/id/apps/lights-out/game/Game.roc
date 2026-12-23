@@ -79,7 +79,7 @@ shuffle = |items, state| {
             j = s % (i + 1)
             a = List.get(acc.items, i) ?? 0
             b = List.get(acc.items, j) ?? 0
-            { items: set_at(set_at(acc.items, i, b), j, a), state: s }
+            { items: RocList.replace_at(RocList.replace_at(acc.items, i, b), j, a), state: s }
         }
     }).items
 }
@@ -328,12 +328,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
 
 json_strings : List(Str) -> RocJson
 json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))

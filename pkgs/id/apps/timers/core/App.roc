@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocCap
+import lib.RocText
 
 ## timers: named countdown timers and a Pomodoro cycle that keep ringing while
 ## the app is closed (#21554).
@@ -351,7 +352,7 @@ handle_clear = |model| {
 pomodoro_settings : List(Str) -> { ok : Bool, work : U64, short : U64, long : U64, every : U64 }
 pomodoro_settings = |args| {
     count = List.len(args)
-    pick = |idx, fallback| if idx < count { parse_u64_or(arg(args, idx), 0) } else { fallback }
+    pick = |idx, fallback| if idx < count { RocText.digits_u64_or(arg(args, idx), 12, 0) } else { fallback }
     work = pick(0, 25)
     short = pick(1, 5)
     long = pick(2, 15)
@@ -770,7 +771,7 @@ parse_duration = |text| {
     if len == 0 or len > 16 {
         { ok: Bool.False, ms: 0 }
     } else if List.all(bytes, |b| b >= 48 and b <= 57) {
-        minutes = parse_u64_or(text, 0)
+        minutes = RocText.digits_u64_or(text, 12, 0)
         { ok: minutes > 0 and len <= 6, ms: minutes * ms_per_minute }
     } else {
         start = { ok: Bool.True, ms: 0, cur: 0, digits: 0, last: 4 }
@@ -857,18 +858,6 @@ digits = |bytes, start, count| {
                 { ok: Bool.False, value: 0 }
             }
         })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
     }
 }
 

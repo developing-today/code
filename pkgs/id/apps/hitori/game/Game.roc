@@ -96,7 +96,7 @@ swap : List(U64), U64, U64 -> List(U64)
 swap = |list, i, j| {
     a = List.get(list, i) ?? 0
     b = List.get(list, j) ?? 0
-    set_at(set_at(list, i, b), j, a)
+    RocList.replace_at(RocList.replace_at(list, i, b), j, a)
 }
 
 ## ---- deal ------------------------------------------------------------------------
@@ -135,7 +135,7 @@ deal = |seed, n| {
             donors = List.keep_if(line, |j| j != i and !(List.get(answer, j) ?? Bool.False))
             count = List.len(donors)
             donor = if count == 0 { i } else { List.get(donors, (s / 2) % count) ?? i }
-            { digits: set_at(acc.digits, i, List.get(latin, donor) ?? 1), state: s }
+            { digits: RocList.replace_at(acc.digits, i, List.get(latin, donor) ?? 1), state: s }
         }
     }).digits
     {
@@ -299,7 +299,7 @@ next_state = |model, move| {
     } else if target == 99 or target == current {
         Err(Illegal)
     } else {
-        Ok({ ..model, marks: set_at(model.marks, i, target) })
+        Ok({ ..model, marks: RocList.replace_at(model.marks, i, target) })
     }
 }
 
@@ -474,12 +474,6 @@ pad_left : Str, U64 -> Str
 pad_left = |text, width| {
     len = List.len(Str.to_utf8(text))
     if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
 }
 
 set_bool : List(Bool), U64, Bool -> List(Bool)

@@ -92,7 +92,7 @@ swap : List(U64), U64, U64 -> List(U64)
 swap = |list, i, j| {
     a = List.get(list, i) ?? 0
     b = List.get(list, j) ?? 0
-    set_at(set_at(list, i, b), j, a)
+    RocList.replace_at(RocList.replace_at(list, i, b), j, a)
 }
 
 ## Three permutations of 0..2, one per band or stack.
@@ -179,7 +179,7 @@ carve = |solution, order, target| {
         if acc.clues <= target {
             acc
         } else {
-            trial = set_at(acc.grid, i, 0)
+            trial = RocList.replace_at(acc.grid, i, 0)
             if count_solutions(trial, 2) == 1 { { grid: trial, clues: acc.clues - 1 } } else { acc }
         }
     })
@@ -206,7 +206,7 @@ used_masks = |grid| List.fold(RocList.range(0, 81), { rows: List.repeat(0, 9), c
         acc
     } else {
         b = bit(v)
-        or_at = |list, k| set_at(list, k, U64.bitwise_or(List.get(list, k) ?? 0, b))
+        or_at = |list, k| RocList.replace_at(list, k, U64.bitwise_or(List.get(list, k) ?? 0, b))
         { rows: or_at(acc.rows, i / 9), cols: or_at(acc.cols, i % 9), boxes: or_at(acc.boxes, box_of(i)) }
     }
 })
@@ -235,7 +235,7 @@ Masks : { rows : List(U64), cols : List(U64), boxes : List(U64) }
 with_digit : Masks, U64, U64 -> Masks
 with_digit = |m, i, d| {
     b = bit(d)
-    or_at = |list, k| set_at(list, k, U64.bitwise_or(List.get(list, k) ?? 0, b))
+    or_at = |list, k| RocList.replace_at(list, k, U64.bitwise_or(List.get(list, k) ?? 0, b))
     { rows: or_at(m.rows, i / 9), cols: or_at(m.cols, i % 9), boxes: or_at(m.boxes, box_of(i)) }
 }
 
@@ -259,7 +259,7 @@ count_with = |grid, m, cap| {
             if total >= cap or U64.bitwise_and(best.cand, bit(d)) == 0 {
                 total
             } else {
-                total + count_with(set_at(grid, best.idx, d), with_digit(m, best.idx, d), cap - total)
+                total + count_with(RocList.replace_at(grid, best.idx, d), with_digit(m, best.idx, d), cap - total)
             }
         })
     }
@@ -383,9 +383,9 @@ next_state = |model, move| {
         if given or !(is_digit_text(d_text)) or current == d {
             Err(Illegal)
         } else {
-            cells = set_at(model.cells, i, d)
+            cells = RocList.replace_at(model.cells, i, d)
             mistake = conflicted(cells, i)
-            Ok({ ..model, cells, notes: set_at(model.notes, i, 0), mistakes: if mistake { model.mistakes + 1 } else { model.mistakes }, won: grid_valid(cells) })
+            Ok({ ..model, cells, notes: RocList.replace_at(model.notes, i, 0), mistakes: if mistake { model.mistakes + 1 } else { model.mistakes }, won: grid_valid(cells) })
         }
     } else if command == "note" and List.len(args) == 4 {
         d_text = List.get(args, 3) ?? ""
@@ -393,15 +393,15 @@ next_state = |model, move| {
         if given or current != 0 or !(is_digit_text(d_text)) {
             Err(Illegal)
         } else {
-            Ok({ ..model, notes: set_at(model.notes, i, U64.bitwise_xor(note, bit(d))) })
+            Ok({ ..model, notes: RocList.replace_at(model.notes, i, U64.bitwise_xor(note, bit(d))) })
         }
     } else if command == "clear" and List.len(args) == 3 {
         if given {
             Err(Illegal)
         } else if current != 0 {
-            Ok({ ..model, cells: set_at(model.cells, i, 0) })
+            Ok({ ..model, cells: RocList.replace_at(model.cells, i, 0) })
         } else if note != 0 {
-            Ok({ ..model, notes: set_at(model.notes, i, 0) })
+            Ok({ ..model, notes: RocList.replace_at(model.notes, i, 0) })
         } else {
             Err(Illegal)
         }
@@ -588,12 +588,6 @@ parse_grid = |rows| {
     if ok { List.map(bytes, |b| if b == 46 { 0 } else { (b - 48).to_u64() }) } else { [] }
 }
 
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
 json_strings : List(Str) -> RocJson
 json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
@@ -646,7 +640,7 @@ expect solved_grid(1) != solved_grid(2)
 ## clashing grid none.
 expect count_solutions(solved_grid(4), 2) == 1
 expect count_solutions(List.repeat(0, 81), 2) == 2
-expect count_solutions(set_at(set_at(List.repeat(0, 81), 0, 5), 1, 5), 2) == 0
+expect count_solutions(RocList.replace_at(RocList.replace_at(List.repeat(0, 81), 0, 5), 1, 5), 2) == 0
 
 ## Deal determinism, clue targets and one solution at every level.
 expect deal(11, 2) == deal(11, 2)

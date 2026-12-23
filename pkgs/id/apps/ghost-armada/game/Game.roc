@@ -243,7 +243,7 @@ hull_rank = |hull| match hull {
 
 parse_hull : Str -> Try(Hull, [Unknown])
 parse_hull = |raw| {
-    q = ascii_lower(Str.trim(raw))
+    q = RocText.lowercase(Str.trim(raw))
     if q == "dreadnought" or q == "dread" or q == "d" { Ok(Dreadnought) }
     else if q == "cruiser" or q == "c" { Ok(Cruiser) }
     else if q == "frigate" or q == "f" { Ok(Frigate) }
@@ -261,7 +261,7 @@ stance_code = |s| match s {
 
 parse_stance : Str -> Try(Stance, [Unknown])
 parse_stance = |raw| {
-    q = ascii_lower(Str.trim(raw))
+    q = RocText.lowercase(Str.trim(raw))
     if q == "wedge" { Ok(Wedge) }
     else if q == "line" { Ok(Line) }
     else if q == "flank" { Ok(Flank) }
@@ -279,7 +279,7 @@ order_code = |o| match o {
 
 parse_order : Str -> Try(Order, [Unknown])
 parse_order = |raw| {
-    q = ascii_lower(Str.trim(raw))
+    q = RocText.lowercase(Str.trim(raw))
     if q == "focus" { Ok(Focus) }
     else if q == "kite" { Ok(Kite) }
     else if q == "rush" { Ok(Rush) }
@@ -301,7 +301,7 @@ default_fleet = [Dreadnought, Cruiser, Frigate, Corvette, Corvette]
 
 preset_fleet : Str -> Try((List(Hull), Stance, Order, Str), [Unknown])
 preset_fleet = |raw| {
-    q = ascii_lower(Str.trim(raw))
+    q = RocText.lowercase(Str.trim(raw))
     if q == "balanced" {
         Ok(([Dreadnought, Cruiser, Frigate, Corvette, Corvette], Wedge, Focus, "Balanced"))
     } else if q == "swarm" {
@@ -1121,7 +1121,7 @@ cap_tail = |items, cap| {
 
 update : Model, U64, Str -> Model
 update = |m, _dt, raw_cmd| {
-    cmd = ascii_lower(Str.trim(raw_cmd))
+    cmd = RocText.lowercase(Str.trim(raw_cmd))
     if cmd == "" {
         m
     } else if cmd == "reset" {
@@ -1135,7 +1135,7 @@ update = |m, _dt, raw_cmd| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -1468,7 +1468,7 @@ render_arena_row = |m, y| {
         match ship_at(m.battle.player_ships, x, y) {
             Ok(s) => hull_stats(s.hull).glyph
             Err(_) => match ship_at(m.battle.rival_ships, x, y) {
-                Ok(s) => ascii_lower(hull_stats(s.hull).glyph)
+                Ok(s) => RocText.lowercase(hull_stats(s.hull).glyph)
                 Err(_) =>
                     if is_asteroid(m.arena, c) { "#" }
                     else if is_nebula(m.arena, c) { "~" }
@@ -1740,7 +1740,7 @@ records = |m| {
 
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
@@ -1788,15 +1788,6 @@ restore = |raw| {
             }
         }
         _ => init(0)
-    }
-}
-
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
     }
 }
 

@@ -189,8 +189,8 @@ apply_line_cmd = |model, raw_line| {
         }
         "block" => {
             rest = tail_after_first_space(cmd.raw)
-            sp1 = split_first_word(rest)
-            sp2 = split_first_word(sp1.rest)
+            sp1 = RocText.split_first_word(rest)
+            sp2 = RocText.split_first_word(sp1.rest)
             if sp1.first == "" or sp2.first == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage block <page_id> <kind> <text>" }
             } else {
@@ -204,8 +204,8 @@ apply_line_cmd = |model, raw_line| {
         }
         "row" => {
             rest = tail_after_first_space(cmd.raw)
-            sp1 = split_first_word(rest)
-            sp2 = split_first_word(sp1.rest)
+            sp1 = RocText.split_first_word(rest)
+            sp2 = RocText.split_first_word(sp1.rest)
             pts = match U64.from_str(first_word_of(sp2.rest)) {
                 Ok(n) => n
                 Err(_) => 0
@@ -227,7 +227,7 @@ apply_line_cmd = |model, raw_line| {
         }
         "import" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             if sp.first == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage import <external_id> <markdown>" }
             } else {
@@ -512,19 +512,7 @@ tail_after_first_space = |s| {
 }
 
 first_word_of : Str -> Str
-first_word_of = |s| split_first_word(s).first
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
-}
+first_word_of = |s| RocText.split_first_word(s).first
 
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|

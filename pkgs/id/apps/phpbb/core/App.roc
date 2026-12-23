@@ -224,7 +224,7 @@ apply_line_cmd = |model, raw_line| {
         }
         "topic" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             if sp.first == "" {
                 { ..model, stdio_reply: "ERR: usage topic <board> <title>" }
             } else {
@@ -234,7 +234,7 @@ apply_line_cmd = |model, raw_line| {
         }
         "reply" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             if sp.first == "" or sp.rest == "" {
                 { ..model, stdio_reply: "ERR: usage reply <topic_id> <body>" }
             } else {
@@ -596,18 +596,6 @@ tail_after_first_space = |s| {
     i1 = skip_non_spaces(bytes, i0, len)
     i2 = skip_spaces(bytes, i1, len)
     if i2 >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) }
-}
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
 }
 
 skip_spaces : List(U8), U64, U64 -> U64

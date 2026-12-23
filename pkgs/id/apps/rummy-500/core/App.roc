@@ -315,7 +315,7 @@ handle_as = |model, who| {
 
 handle_new : Model, Str -> Model
 handle_new = |model, text| {
-    seed = parse_u64_or(text, 0)
+    seed = RocText.digits_u64_or(text, 12, 0)
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else {
@@ -375,7 +375,7 @@ do_draw = |model, seat| {
             next = {
                 ..model,
                 stock: List.drop_first(model.stock, 1),
-                hands: put_at(model.hands, seat, sort_cards(List.append(hand_of(model, seat), card))),
+                hands: RocList.replace_at(model.hands, seat, sort_cards(List.append(hand_of(model, seat), card))),
                 phase: "play",
                 must: none,
                 took: none,
@@ -406,7 +406,7 @@ do_take = |model, seat, text| {
             next = {
                 ..model,
                 pile: List.take_first(model.pile, idx),
-                hands: put_at(model.hands, seat, hand),
+                hands: RocList.replace_at(model.hands, seat, hand),
                 phase: "play",
                 must: if dug { card } else { none },
                 took: if dug { none } else { card },
@@ -435,7 +435,7 @@ do_meld = |model, seat, texts| {
             ..model,
             melds: List.append(model.melds, meld),
             owner: List.map_with_index(model.owner, |o, c| if holds(cards, c) { seat } else { o }),
-            hands: put_at(model.hands, seat, List.keep_if(hand, |c| !(holds(cards, c)))),
+            hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |c| !(holds(cards, c)))),
             must: if holds(cards, model.must) { none } else { model.must },
         }
         points = List.fold(meld, 0.I64, |acc, c| acc + table_value(c, meld))
@@ -448,7 +448,7 @@ do_lay : Model, U64, Str, Str -> Model
 do_lay = |model, seat, card_text, target_text| {
     card = parse_card(card_text)
     hand = hand_of(model, seat)
-    picked = parse_u64_or(target_text, 0)
+    picked = RocText.digits_u64_or(target_text, 12, 0)
     target = if target_text == "" { lay_target(model.melds, card) } else if picked >= 1 { picked - 1 } else { List.len(model.melds) }
     if model.phase != "play" {
         fail(model, "draw_first")
@@ -462,9 +462,9 @@ do_lay = |model, seat, card_text, target_text| {
         meld = arrange(List.append(list_at(model.melds, target), card))
         next = {
             ..model,
-            melds: put_at(model.melds, target, meld),
-            owner: put_at(model.owner, card, seat),
-            hands: put_at(model.hands, seat, List.keep_if(hand, |c| c != card)),
+            melds: RocList.replace_at(model.melds, target, meld),
+            owner: RocList.replace_at(model.owner, card, seat),
+            hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |c| c != card)),
             must: if card == model.must { none } else { model.must },
         }
         logged = { ..log(next, "${seat_name(seat)} lays ${card_name(card)} on meld ${U64.to_str(target + 1)}"), last_msg: "LAID ${card_name(card)} ON ${U64.to_str(target + 1)}" }
@@ -491,7 +491,7 @@ do_discard = |model, seat, text| {
         next = {
             ..model,
             pile: List.append(model.pile, card),
-            hands: put_at(model.hands, seat, List.keep_if(hand, |c| c != card)),
+            hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |c| c != card)),
             phase: "draw",
             turn: other,
             took: none,
@@ -780,8 +780,6 @@ list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -799,39 +797,12 @@ seq = |n| RocList.indices(n)
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 0)
+    Ok(s) => RocText.digits_u64_or(s, 12, 0)
     Err(_) => 0
 }
 
@@ -1079,7 +1050,7 @@ expect {
 # Restore refuses a move list that does not replay and anything else.
 expect {
     m = bot_steps(init(42), 6)
-    forged = snapshot({ ..m, moves: put_at(m.moves, 0, "p2 discard AS") })
+    forged = snapshot({ ..m, moves: RocList.replace_at(m.moves, 0, "p2 discard AS") })
     snapshot(restore(forged)) == snapshot(init(0))
     and snapshot(restore("nope")) == snapshot(init(0))
     and snapshot(restore(snapshot(m))) == snapshot(m)

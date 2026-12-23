@@ -1,5 +1,6 @@
 import lib.RocJson
 import rng.Rng
+import lib.RocList
 
 # Akari (Light Up): a seeded 7x7 lighting puzzle. The seed scatters walls in a
 # symmetric pattern, lights the board with bulbs placed in a shuffled order and
@@ -154,7 +155,7 @@ shuffle = |n, start| {
         j = r % (i + 1)
         a = List.get(acc.order, i) ?? 0
         b = List.get(acc.order, j) ?? 0
-        { order: set_at(set_at(acc.order, i, b), j, a), r: r }
+        { order: RocList.replace_at(RocList.replace_at(acc.order, i, b), j, a), r: r }
     })
 }
 
@@ -164,7 +165,7 @@ make_puzzle : U64 -> Puzzle
 make_puzzle = |number| {
     walls = List.fold(List.map_with_index(List.repeat(0, 25), |_zero, i| i), { black: List.repeat(Bool.False, cell_count), r: U64.bitwise_xor(number, 7046029254386353131) }, |acc, c| {
         r = Rng.step(acc.r)
-        if r % 4 == 0 { { black: set_at(set_at(acc.black, c, Bool.True), 48 - c, Bool.True), r: r } } else { { black: acc.black, r: r } }
+        if r % 4 == 0 { { black: RocList.replace_at(RocList.replace_at(acc.black, c, Bool.True), 48 - c, Bool.True), r: r } } else { { black: acc.black, r: r } }
     })
     black = walls.black
     rays = List.map(all_cells, |c| if List.get(black, c) ?? Bool.True { [] } else { rays_from(black, c) })
@@ -172,8 +173,8 @@ make_puzzle = |number| {
     lighting = List.fold(order.order, { bulbs: List.repeat(Bool.False, cell_count), lit: List.repeat(Bool.False, cell_count) }, |acc, c| {
         dark = !(List.get(black, c) ?? Bool.True) and !(List.get(acc.lit, c) ?? Bool.True)
         if dark {
-            shone = List.fold(List.get(rays, c) ?? [], set_at(acc.lit, c, Bool.True), |lit, k| set_at(lit, k, Bool.True))
-            { bulbs: set_at(acc.bulbs, c, Bool.True), lit: shone }
+            shone = List.fold(List.get(rays, c) ?? [], RocList.replace_at(acc.lit, c, Bool.True), |lit, k| RocList.replace_at(lit, k, Bool.True))
+            { bulbs: RocList.replace_at(acc.bulbs, c, Bool.True), lit: shone }
         } else {
             acc
         }
@@ -212,10 +213,10 @@ count_from = |made, white, state, i, found| {
                     if seen {
                         found
                     } else {
-                        lit_state = set_at(state, c, 1)
+                        lit_state = RocList.replace_at(state, c, 1)
                         if feasible(made, white, lit_state, i + 1) { count_from(made, white, lit_state, i + 1, found) } else { found }
                     }
-                empty_state = set_at(state, c, 2)
+                empty_state = RocList.replace_at(state, c, 2)
                 if feasible(made, white, empty_state, i + 1) { count_from(made, white, empty_state, i + 1, with_bulb) } else { with_bulb }
             }
         }
@@ -321,7 +322,7 @@ apply = |model, command| match command {
         } else {
             match List.last(model.undo) {
                 Ok(entry) => {
-                    marks = set_at(model.marks, entry.cell, entry.mark)
+                    marks = RocList.replace_at(model.marks, entry.cell, entry.mark)
                     { ..model, marks: marks, undo: List.drop_last(model.undo, 1), message: "Undid the change to ${cell_name(entry.cell)}." }
                 }
                 Err(_) => model
@@ -338,7 +339,7 @@ set_mark = |model, cell, mark| {
     if model.won or is_wall(model, cell) or old == mark {
         model
     } else {
-        marked = { ..model, marks: set_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
+        marked = { ..model, marks: RocList.replace_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
         name = cell_name(cell)
         if solved(marked) {
             { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves." }
@@ -583,8 +584,6 @@ answer_text = |model| Str.join_with(List.map(model.bulbs, |b| if b { "@" } else 
 
 
 ## List.set reports an index out of range; every index here is in range.
-set_at : List(a), U64, a -> List(a)
-set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect {
     m = init(0)

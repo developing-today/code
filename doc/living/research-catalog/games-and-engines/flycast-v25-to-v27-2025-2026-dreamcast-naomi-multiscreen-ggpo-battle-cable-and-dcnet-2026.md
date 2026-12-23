@@ -24,14 +24,15 @@ Flycast (`flyinghead/flycast`) is the premier open-source multi-platform emulato
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Standalone Flycast (`v2.7`) | `libretro: flycast` Core | Trade-Off |
-| :--- | :--- | :--- | :--- |
-| Netplay & cabinet link | Built-in GGPO, DCNet, Battle Cable, NAOMI linked cabinets | RetroArch netplay/shaders, no standalone DCNet/Battle Cable UI | Standalone Flycast is strictly superior for networked arcade & multi-board play |
-| Mobile / iOS | Android APK (targeting Android 16 in late-2026 CI); **iOS dropped in `v2.6`** | Depends on RetroArch mobile builds | iOS JIT/App Store friction led upstream to drop iOS in `v2.6` |
-| Texture upscaling | Removed in `v2.6` (focus on integer scaling & clean filtering) | Handled via RetroArch slang shaders | Reduces maintenance surface & VRAM bloat at the cost of built-in xBRZ/upscaling |
-| BIOS & ROM coupling | Requires MAME-matched `naomi.zip` / game-specific BIOS zips (`hod2bios.zip`, `f355bios.zip`) | Same BIOS requirements | Strict MAME ROMset/BIOS version alignment needed for zero-friction launch |
+| Dimension              | Standalone Flycast (`v2.7`)                                                                  | `libretro: flycast` Core                                       | Trade-Off                                                                       |
+| :--------------------- | :------------------------------------------------------------------------------------------- | :------------------------------------------------------------- | :------------------------------------------------------------------------------ |
+| Netplay & cabinet link | Built-in GGPO, DCNet, Battle Cable, NAOMI linked cabinets                                    | RetroArch netplay/shaders, no standalone DCNet/Battle Cable UI | Standalone Flycast is strictly superior for networked arcade & multi-board play |
+| Mobile / iOS           | Android APK (targeting Android 16 in late-2026 CI); **iOS dropped in `v2.6`**                | Depends on RetroArch mobile builds                             | iOS JIT/App Store friction led upstream to drop iOS in `v2.6`                   |
+| Texture upscaling      | Removed in `v2.6` (focus on integer scaling & clean filtering)                               | Handled via RetroArch slang shaders                            | Reduces maintenance surface & VRAM bloat at the cost of built-in xBRZ/upscaling |
+| BIOS & ROM coupling    | Requires MAME-matched `naomi.zip` / game-specific BIOS zips (`hod2bios.zip`, `f355bios.zip`) | Same BIOS requirements                                         | Strict MAME ROMset/BIOS version alignment needed for zero-friction launch       |
 
 ### Key Failure Modes
+
 - **Mobile GPU Per-Pixel OIT Fragility**: PowerVR2 per-pixel sorting stresses mobile tile-based GPUs (Mali/Adreno), historically requiring driver-specific workarounds (custom Adreno drivers in `v2.4`, Mali per-pixel fixes in `v2.5`/`v2.6`) ([Releases](https://github.com/flyinghead/flycast/releases)).
 - **Platform Churn (iOS Removal)**: `v2.6` dropped iOS support outright, underscoring the long-term maintenance cost of JIT-dependent native emulators on locked-down mobile OSes.
 - **Standalone vs. Core Feature Drift**: Features like wheel mappings, Battle Cable match-code server, and NAOMI multiscreen land first (or exclusively) in standalone Flycast rather than the libretro core ([RetroBat NAOMI Wiki](https://wiki.retrobat.org/systems-and-emulators/supported-game-systems/arcade/sega/sega-naomi)).

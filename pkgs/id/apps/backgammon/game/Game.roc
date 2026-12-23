@@ -1,6 +1,7 @@
 import lib.RocJson
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 # A two-player game of Backgammon with seeded dice.
 #
@@ -201,10 +202,10 @@ play = |model, source, target| {
     left = remove_one(model.dice, used)
     mine = board(model, model.turn)
     theirs = board(model, other(model.turn))
-    lifted = if source == bar_code { mine } else { set_at(mine, source, at(mine, source) - 1) }
-    landed = if target == off_code { lifted } else { set_at(lifted, target, at(lifted, target) + 1) }
+    lifted = if source == bar_code { mine } else { RocList.replace_at(mine, source, at(mine, source) - 1) }
+    landed = if target == off_code { lifted } else { RocList.replace_at(lifted, target, at(lifted, target) + 1) }
     hit = target != off_code and at(theirs, target) == 1
-    cleared = if hit { set_at(theirs, target, 0) } else { theirs }
+    cleared = if hit { RocList.replace_at(theirs, target, 0) } else { theirs }
     from_bar = if source == bar_code { 1 } else { 0 }
     borne = if target == off_code { 1 } else { 0 }
     sent = if hit { 1 } else { 0 }
@@ -317,13 +318,6 @@ at = |counts, index|
     match List.get(counts, index) {
         Ok(n) => n
         Err(_) => 0
-    }
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |counts, index, value|
-    match List.set(counts, index, value) {
-        Ok(updated) => updated
-        Err(_) => counts
     }
 
 ## `dice` without its first `d`.

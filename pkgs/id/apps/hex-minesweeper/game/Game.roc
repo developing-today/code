@@ -155,7 +155,7 @@ shuffle = |items, state| {
             j = s % (i + 1)
             x = List.get(acc.items, i) ?? 0
             y = List.get(acc.items, j) ?? 0
-            { items: set_at(set_at(acc.items, i, y), j, x), state: s }
+            { items: RocList.replace_at(RocList.replace_at(acc.items, i, y), j, x), state: s }
         }
     }).items
 }
@@ -460,12 +460,6 @@ pad_left : Str, U64 -> Str
 pad_left = |text, width| {
     len = List.len(Str.to_utf8(text))
     if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
 }
 
 set_bool : List(Bool), U64, Bool -> List(Bool)

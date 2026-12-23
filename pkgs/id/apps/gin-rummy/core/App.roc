@@ -169,7 +169,7 @@ deal = |model| {
     mine = sort_cards(List.take_first(deck, 10))
     theirs = sort_cards(List.sublist(deck, { start: 10, len: 10 }))
     upcard = at(deck, 20)
-    hands = put_at(put_at([[], []], first, mine), model.dealer, theirs)
+    hands = RocList.replace_at(RocList.replace_at([[], []], first, mine), model.dealer, theirs)
     dealt = {
         ..model,
         hand_no: hand_no,
@@ -229,8 +229,8 @@ handle_as = |model, who| {
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
-    seed = parse_u64_or(arg(args, 0), 0)
-    target = if List.len(args) >= 2 { parse_u64_or(arg(args, 1), 0) } else { default_target }
+    seed = RocText.digits_u64_or(arg(args, 0), 12, 0)
+    target = if List.len(args) >= 2 { RocText.digits_u64_or(arg(args, 1), 12, 0) } else { default_target }
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else if target < 10 or target > 1000 {
@@ -310,7 +310,7 @@ apply = |model, seat, action, card| {
         top = top_discard(model)
         took = {
             ..model,
-            hands: put_at(model.hands, seat, sort_cards(List.append(hand, top))),
+            hands: RocList.replace_at(model.hands, seat, sort_cards(List.append(hand, top))),
             discard: List.take_first(model.discard, List.len(model.discard) - 1),
             phase: "discard",
             taken: top,
@@ -332,7 +332,7 @@ apply = |model, seat, action, card| {
         drew = {
             ..model,
             used: model.used + 1,
-            hands: put_at(model.hands, seat, sort_cards(List.append(hand, card_drawn))),
+            hands: RocList.replace_at(model.hands, seat, sort_cards(List.append(hand, card_drawn))),
             phase: "discard",
             passes: 3,
             taken: no_card,
@@ -342,7 +342,7 @@ apply = |model, seat, action, card| {
     } else {
         thrown = {
             ..model,
-            hands: put_at(model.hands, seat, without(hand, card)),
+            hands: RocList.replace_at(model.hands, seat, without(hand, card)),
             discard: List.append(model.discard, card),
             passes: 3,
             taken: no_card,
@@ -395,8 +395,8 @@ end_hand = |model, knocker| {
 
 score_hand : Model, U64, U64, Str -> Model
 score_hand = |model, winner, points, note| {
-    scores = put_at(model.scores, winner, at(model.scores, winner) + points)
-    boxes = put_at(model.boxes, winner, at(model.boxes, winner) + 1)
+    scores = RocList.replace_at(model.scores, winner, at(model.scores, winner) + points)
+    boxes = RocList.replace_at(model.boxes, winner, at(model.boxes, winner) + 1)
     scored = log({ ..model, scores: scores, boxes: boxes }, "${note}; scores p1 ${U64.to_str(at(scores, 0))}, p2 ${U64.to_str(at(scores, 1))}")
     if at(scores, winner) >= model.target {
         totals = List.map(seq(2), |s| at(scores, s) + 25 * at(boxes, s) + (if s == winner { 100 } else { 0 }))
@@ -528,7 +528,7 @@ lay = |melds, loose, laid| {
         if idx == 99 {
             { ..acc, left: List.append(acc.left, c) }
         } else {
-            { ..acc, melds: put_at(acc.melds, idx, sort_cards(List.append(list_at(acc.melds, idx), c))), laid: List.append(acc.laid, c) }
+            { ..acc, melds: RocList.replace_at(acc.melds, idx, sort_cards(List.append(list_at(acc.melds, idx), c))), laid: List.append(acc.laid, c) }
         }
     })
     if List.len(step.left) == List.len(loose) { step } else { lay(step.melds, step.left, step.laid) }
@@ -817,8 +817,6 @@ list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, item| List.map_with_index(list, |x, i| if i == idx { item } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -836,39 +834,12 @@ seq = |n| RocList.indices(n)
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 0)
+    Ok(s) => RocText.digits_u64_or(s, 12, 0)
     Err(_) => 0
 }
 
@@ -1036,7 +1007,7 @@ expect {
     took = run(m, ["take"])
     drew = run(m, ["pass", "as p2", "pass", "as p1", "draw"])
     knocked = run(table("AC 2C 3C 7H 7S 7D 9S TS JS 2D KH", "4C 5C 9D 9H QD QH 3S 4S 6D 8H"), ["knock KH"])
-    stolen = { ..took, hands: put_at(took.hands, 1, put_at(list_at(took.hands, 1), 0, at(took.deck, 40))) }
+    stolen = { ..took, hands: RocList.replace_at(took.hands, 1, RocList.replace_at(list_at(took.hands, 1), 0, at(took.deck, 40))) }
     List.all([m, took, drew, knocked, run(m, ["as spectator"])], |s| restore(snapshot(s)) == s)
     and restore(snapshot(stolen)) == init(0)
     and restore("junk") == init(0)

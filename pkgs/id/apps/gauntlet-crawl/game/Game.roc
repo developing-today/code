@@ -163,9 +163,6 @@ gen_hp = |floor| 3 + U64.to_i64_wrap(floor)
 gen_gap : U64 -> U64
 gen_gap = |floor| if floor == 0 { 9 } else if floor == 1 { 7 } else { 5 }
 
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
-
 sign : I64 -> I64
 sign = |v| if v > 0 { 1 } else if v < 0 { -1 } else { 0 }
 
@@ -262,7 +259,7 @@ lead : Model, U64 -> Hero
 lead = |m, i| List.get(m.heroes, i) ?? hero(0, 1, 1)
 
 with_hero : Model, U64, Hero -> Model
-with_hero = |m, i, h| { ..m, heroes: put_at(m.heroes, i, h) }
+with_hero = |m, i, h| { ..m, heroes: RocList.replace_at(m.heroes, i, h) }
 
 pickup : Model, U64 -> Model
 pickup = |m, i| {
@@ -412,7 +409,7 @@ act = |m| {
                     bite = foe_bite(e.kind)
                     dmg = if bite > armor + 1 { bite - armor } else { 1 }
                     hit = { ..h, hp: if h.hp > dmg { h.hp - dmg } else { 0 } }
-                    heroes = put_at(acc.heroes, near.at, hit)
+                    heroes = RocList.replace_at(acc.heroes, near.at, hit)
                     if e.kind == 1 { { done: List.append(acc.done, e), heroes } } else { { ..acc, heroes } }
                 } else {
                     gx = h.x - e.x

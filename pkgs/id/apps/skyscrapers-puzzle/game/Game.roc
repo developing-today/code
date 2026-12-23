@@ -1,5 +1,6 @@
 import lib.RocJson
 import rng.Rng
+import lib.RocList
 
 # Skyscrapers: a seeded 5x5 latin square of tower heights. The seed shuffles
 # the rows, columns and heights of a cyclic latin square into a hidden
@@ -113,7 +114,7 @@ shuffle = |n, start| {
         j = r % (i + 1)
         a = List.get(acc.order, i) ?? 0
         b = List.get(acc.order, j) ?? 0
-        { order: set_at(set_at(acc.order, i, b), j, a), r: r }
+        { order: RocList.replace_at(RocList.replace_at(acc.order, i, b), j, a), r: r }
     })
 }
 
@@ -143,7 +144,7 @@ settle = |solution, clues, givens, round| {
         first = List.get(found, 0) ?? []
         other = if first == solution { List.get(found, 1) ?? [] } else { first }
         differs = List.fold(all_cells, no_cell, |at, c| if at == no_cell and (List.get(other, c) ?? 0) != (List.get(solution, c) ?? 0) { c } else { at })
-        settle(solution, clues, set_at(givens, differs, Bool.True), round + 1)
+        settle(solution, clues, RocList.replace_at(givens, differs, Bool.True), round + 1)
     }
 }
 
@@ -199,7 +200,7 @@ search = |clues, start, vals, c, found| {
             if List.len(f) >= 2 or (given != 0 and given != d) or !fits(clues, vals, c, d) {
                 f
             } else {
-                search(clues, start, set_at(vals, c, d), c + 1, f)
+                search(clues, start, RocList.replace_at(vals, c, d), c + 1, f)
             }
         })
     }
@@ -318,7 +319,7 @@ apply = |model, command| match command {
             model
         } else {
             entry = { cell: cell, value: 0, notes: current }
-            { ..model, notes: set_at(model.notes, cell, U8.bitwise_xor(current, mask)), undo: List.append(model.undo, entry), message: "Pencil marks in ${cell_name(cell)}: ${mask_digits(U8.bitwise_xor(current, mask))}." }
+            { ..model, notes: RocList.replace_at(model.notes, cell, U8.bitwise_xor(current, mask)), undo: List.append(model.undo, entry), message: "Pencil marks in ${cell_name(cell)}: ${mask_digits(U8.bitwise_xor(current, mask))}." }
         }
     }
     Select(cell) => if cell == model.selected { model } else { { ..model, selected: cell, message: "Selected ${cell_name(cell)}." } }
@@ -328,8 +329,8 @@ apply = |model, command| match command {
         } else {
             match List.last(model.undo) {
                 Ok(entry) => {
-                    values = set_at(model.values, entry.cell, entry.value)
-                    notes = set_at(model.notes, entry.cell, entry.notes)
+                    values = RocList.replace_at(model.values, entry.cell, entry.value)
+                    notes = RocList.replace_at(model.notes, entry.cell, entry.notes)
                     { ..model, values: values, notes: notes, undo: List.drop_last(model.undo, 1), message: "Undid the last change to ${cell_name(entry.cell)}." }
                 }
                 Err(_) => model
@@ -346,7 +347,7 @@ place = |model, cell, digit| {
     if model.won or is_given(model, cell) or old == digit {
         model
     } else {
-        values = set_at(model.values, cell, digit)
+        values = RocList.replace_at(model.values, cell, digit)
         entry = { cell: cell, value: old, notes: List.get(model.notes, cell) ?? 0 }
         placed = { ..model, values: values, undo: List.append(model.undo, entry), moves: model.moves + 1 }
         if solved(placed) {
@@ -628,8 +629,6 @@ digits : List(U8) -> Str
 digits = |values| Str.join_with(List.map(values, |v| v.to_str()), "")
 
 ## List.set reports an index out of range; every index here is in range.
-set_at : List(a), U64, a -> List(a)
-set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect digits(init(0).solution) == "5412315234213453245143512" and clue_text(init(0).clues.top) == "12543" and clue_text(init(0).clues.bottom) == "22122" and clue_text(init(0).clues.left) == "12432" and clue_text(init(0).clues.right) == "32122"
 expect digits(init(7).solution) == "3415253421125432531441235" and List.all(init(7).givens, |g| !g)

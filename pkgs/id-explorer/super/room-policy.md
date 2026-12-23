@@ -19,6 +19,7 @@ The shutter and notice provide a visible request to leave. Visitors may finish p
 A successful open-to-closed transition samples up to 512 recent poses within the latest 2,048 events. Each visitor contributes one vote per game for up to four distinct games. The authority publishes up to 48 candidate IDs. Clients keep the core cabinets, use up to three eligible featured picks when a rotation exists, then use the ranked IDs and local catalog to fill 24 positions. Unknown or hidden games cannot supply a launch URL. The warehouse keeps its permanent addresses.
 
 The regression suites are `places-server.test.mjs`, `curation.test.mjs` and `atmosphere.test.mjs`. They exercise the authority and client logic in isolation. Production rollout and physical accessibility checks are tracked separately.
+
 ## Role & capability matrix (`themes/roles.mjs`)
 
 - **Roles & defaults**: `ROLES` freezes 6 values (`receptionist`, `bartender`, `shopkeeper`, `referee`, `curator`, `guest`) with `DEFAULT_ROLE = "guest"`, `NPC_COUNT_AT_LAUNCH = 0`, and `getActiveNpcActors()` returning a frozen empty array `[]`.

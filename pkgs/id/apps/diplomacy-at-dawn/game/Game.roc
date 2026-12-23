@@ -213,7 +213,7 @@ house_rank = |h| match h {
 
 parse_house : Str -> Try(House, [Unknown])
 parse_house = |raw| {
-    s = ascii_lower(Str.trim(raw))
+    s = RocText.lowercase(Str.trim(raw))
     match s {
         "aurelia" => Ok(Aurelia)
         "aur" => Ok(Aurelia)
@@ -267,8 +267,8 @@ prov_code = |id| match prov_def(id) {
 
 parse_province : Str -> Try(U64, [Unknown])
 parse_province = |raw| {
-    s = ascii_lower(Str.trim(raw))
-    match List.find_first(realm_defs, |d| d.slug == s or ascii_lower(d.code) == s) {
+    s = RocText.lowercase(Str.trim(raw))
+    match List.find_first(realm_defs, |d| d.slug == s or RocText.lowercase(d.code) == s) {
         Ok(d) => Ok(d.id)
         Err(_) => Err(Unknown)
     }
@@ -559,15 +559,6 @@ inc_trust = |entries, h, delta| {
 # ---------------------------------------------------------------------------
 # String & Formatting Helpers
 # ---------------------------------------------------------------------------
-
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    bytes = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(bytes) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
 
 sanitize_cmd_text : Str -> Str
 sanitize_cmd_text = |s| {
@@ -1174,7 +1165,7 @@ record_cmd = |m, cmd| {
 update : Model, U64, Str -> Model
 update = |m, _player_idx, raw_line| {
     cleaned = sanitize_cmd_text(raw_line)
-    lower = ascii_lower(cleaned)
+    lower = RocText.lowercase(cleaned)
     if lower == "" {
         m
     } else if lower == "reset" {
@@ -1197,7 +1188,7 @@ update = |m, _player_idx, raw_line| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -1226,7 +1217,7 @@ dispatch = |m, raw, lower| {
     } else {
         base = { ..m, inspect: "" }
         parts_raw = List.keep_if(Str.split_on(raw, " "), |p| p != "")
-        parts = List.map(parts_raw, ascii_lower)
+        parts = List.map(parts_raw, RocText.lowercase)
         verb = List.first(parts) ?? ""
         arg1 = List.get(parts, 1) ?? ""
         arg2 = List.get(parts, 2) ?? ""
