@@ -165,6 +165,77 @@ Qr := {}.{
         }
     }
 
+    ## Matrix side length in modules (`17 + 4 * version`) for supported versions 1..=10, or 0 if invalid.
+    version_size : U8 -> U64
+    version_size = |version| {
+        if version == 0 or version > max_version {
+            0
+        } else {
+            17 + 4 * U8.to_u64(version)
+        }
+    }
+
+    ## Total rendered side length including the 4-module quiet zone on each edge, or 0 if unrenderable.
+    total_size_with_quiet : QrMatrix -> U64
+    total_size_with_quiet = |qr| {
+        if renderable_shape(qr) {
+            qr.size + 2 * quiet_zone
+        } else {
+            0
+        }
+    }
+
+    ## Count of dark (`Bool.True`) modules in the QR matrix.
+    dark_module_count : QrMatrix -> U64
+    dark_module_count = |qr|
+        List.fold(qr.modules, 0.U64, |acc, is_dark| if is_dark { acc + 1 } else { acc })
+
+    ## Exact maximum Byte-mode payload capacity in bytes for `(version, ec)` per ISO/IEC 18004 Table 7.
+    ## Returns 0 for unsupported versions outside `1..=10`.
+    max_payload_bytes : U8, EcLevel -> U64
+    max_payload_bytes = |version, ec| {
+        if version == 0 or version > max_version {
+            0
+        } else {
+            spec = block_spec(version, ec)
+            cap_bits = total_data_codewords(spec) * 8
+            header_bits = 4 + char_count_bits(version, Byte)
+            if cap_bits <= header_bits {
+                0
+            } else {
+                (cap_bits - header_bits) / 8
+            }
+        }
+    }
+
+    ## Non-rendering capacity pre-check: whether `text` fits in `(version, ec, requested_mode)`.
+    fits_version : Str, U8, EcLevel, Mode -> Bool
+    fits_version = |text, version, ec, requested_mode| {
+        if version == 0 or version > max_version {
+            Bool.False
+        } else {
+            bytes = Str.to_utf8(text)
+            len = List.len(bytes)
+            actual_mode = match requested_mode {
+                Auto =>
+                    if len > 0 and all_alnum(bytes, 0, len) {
+                        Alphanumeric
+                    } else {
+                        Byte
+                    }
+                Alphanumeric => Alphanumeric
+                Byte => Byte
+            }
+            if actual_mode == Alphanumeric and !all_alnum(bytes, 0, len) {
+                Bool.False
+            } else {
+                spec = block_spec(version, ec)
+                cap_bits = total_data_codewords(spec) * 8
+                payload_bits_needed(len, version, actual_mode) <= cap_bits
+            }
+        }
+    }
+
     # =========================================================================
     # Renderers: SVG (`id-core/src/qr.rs` exact), Halfblock, ASCII
     # =========================================================================
@@ -1734,6 +1805,32 @@ expect {
                 Err(_) => qr.modules
             }
             Qr.decode_matrix(corrupted, qr.size) == Err(ReedSolomonError)
+        }
+        Err(_) => Bool.False
+    }
+}
+
+# Version sizing, ISO/IEC 18004 Table 7 Byte capacities, and capacity pre-checks
+expect Qr.version_size(0.U8) == 0
+expect Qr.version_size(1.U8) == 21
+expect Qr.version_size(10.U8) == 57
+expect Qr.version_size(11.U8) == 0
+expect Qr.max_payload_bytes(1.U8, L) == 17
+expect Qr.max_payload_bytes(1.U8, M) == 14
+expect Qr.max_payload_bytes(1.U8, Q) == 11
+expect Qr.max_payload_bytes(1.U8, H) == 7
+expect Qr.max_payload_bytes(10.U8, M) == 213
+expect Qr.max_payload_bytes(0.U8, M) == 0
+expect Qr.fits_version("HELLO WORLD", 1.U8, M, Alphanumeric) == Bool.True
+expect Qr.fits_version("hello world", 1.U8, M, Alphanumeric) == Bool.False
+expect Qr.fits_version("0123456789ABCD", 1.U8, M, Byte) == Bool.True
+expect Qr.fits_version("0123456789ABCDE", 1.U8, M, Byte) == Bool.False
+
+expect {
+    match Qr.encode("HELLO", M) {
+        Ok(qr) => {
+            dark = Qr.dark_module_count(qr)
+            Qr.total_size_with_quiet(qr) == 29 and dark > 0 and dark < qr.size * qr.size
         }
         Err(_) => Bool.False
     }
