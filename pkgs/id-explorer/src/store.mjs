@@ -213,9 +213,9 @@ const LINE_MODE_FALSE_IDS = new Set([
 
 // Exact CLI commands extracted from checked-in pkgs/id/apps/*/app.toml [interfaces.cli].
 const CLI_COMMAND_MAP = new Map([
-  ["atlas-notes", ["reader", "publish", "grant", "revoke", "search", "inspect", "open", "date", "save-date", "cancel-date", "export", "cite", "resolve", "card", "review", "confirm", "cancel", "cards", "reveal", "deck", "copy-answer", "forget"]],
+  ["atlas-notes", ["reader", "publish", "grant", "revoke", "search", "inspect", "open", "date", "save-date", "cancel-date", "export", "graph", "cite", "resolve", "card", "review", "confirm", "cancel", "cards", "reveal", "deck", "copy-answer", "forget", "remember", "miss", "day", "progress"]],
   ["codenames", ["as", "clue", "guess", "end", "reveal"]],
-  ["meeting-planner", ["plan", "calendar", "draft", "serve"]],
+  ["meeting-planner", ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve"]],
 ]);
 
 // Exact per-app result_kind extracted from checked-in Roc sources (app_result definitions).
