@@ -89,5 +89,11 @@ expect Ratio.ceil(7, 0) == Err(ZeroDenominator)
 expect Ratio.is_equal(2, 4, 3, 6) == Ok(Bool.True)
 expect Ratio.is_equal(2, 4, 3, 5) == Ok(Bool.False)
 expect Ratio.is_equal(1, 0, 1, 2) == Err(ZeroDenominator)
-expect Ratio.invert({ numerator: 6, denominator: 9 }) == Ok({ numerator: 3, denominator: 2 })
-expect Ratio.invert({ numerator: 0, denominator: 5 }) == Err(ZeroDenominator)
+expect match Ratio.invert({ numerator: 6, denominator: 9 }) {
+    Ok(fraction) => fraction.numerator == 3 and fraction.denominator == 2
+    Err(_) => Bool.False
+}
+expect match Ratio.invert({ numerator: 0, denominator: 5 }) {
+    Err(ZeroDenominator) => Bool.True
+    Ok(_) => Bool.False
+}
