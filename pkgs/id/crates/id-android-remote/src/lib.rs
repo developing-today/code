@@ -2,6 +2,11 @@
 //!
 //! The bridge speaks the existing `/id-world/1` shell session protocol and
 //! stays a client: it never starts a world host or listener.
+//!
+//! Exported submodules:
+//! - [`android_input`]: native Android input conversion and bounded
+//!   session queue.
+//! - [`resume`]: bounded resume after a relay drop (`#26044`).
 
 /// Native Android input conversion and bounded session queue.
 pub mod android_input;
