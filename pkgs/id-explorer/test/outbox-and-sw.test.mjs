@@ -192,7 +192,7 @@ test("oracle (#27706, #27740): store/sw.js offline navigation ignores decoy entr
   assert.equal(await (await okResp).text(), "real-shell");
 });
 
-test("community social offline DM outbox flushes on ready, drops 4xx, and keeps transient errors", async () => {
+test("DM outbox oracle: drop permanent failures only, preserve same-nonce peers and queued retries", async () => {
   const storageMap = new Map();
   const prevLS = globalThis.localStorage;
   const prevDoc = globalThis.document;
@@ -202,6 +202,7 @@ test("community social offline DM outbox flushes on ready, drops 4xx, and keeps 
 
   const makeEl = (tag) => {
     const el = {
+      addEventListener() {},
       tagName: tag.toUpperCase(),
       textContent: "",
       className: "",
@@ -251,7 +252,8 @@ test("community social offline DM outbox flushes on ready, drops 4xx, and keeps 
     ]));
 
     const sent = [];
-    socialPanel({
+    let failure = 503;
+    const panel = socialPanel({
       viewer,
       subject: viewer,
       expanded: false,
@@ -262,9 +264,15 @@ test("community social offline DM outbox flushes on ready, drops 4xx, and keeps 
         if (payload.action === "send") {
           sent.push(payload.nonce);
           if (payload.nonce === "n2") throw Object.assign(new Error("forbidden"), { status: 403 });
-          if (payload.nonce === "n3") throw Object.assign(new Error("down"), { status: 503 });
+          if (payload.nonce === "n3" && failure) throw Object.assign(new Error("down"), { status: failure });
+          if (payload.nonce === "n1") {
+            const key = "id.launchpad.outbox.v1";
+            const latest = JSON.parse(storageMap.get(key));
+            latest.push({...latest[0], subject: peerC, text: "new"});
+            storageMap.set(key, JSON.stringify(latest));
+          }
         }
-        return { viewer, subject: payload.subject, edges: [], pairs: [] };
+        return { viewer, subject: payload.subject, ticket: payload.ticket, edges: [], pairs: [] };
       },
     });
 
@@ -274,7 +282,44 @@ test("community social offline DM outbox flushes on ready, drops 4xx, and keeps 
 
     assert.deepEqual(sent, ["n1", "n2", "n3"]);
     const remaining = JSON.parse(storageMap.get("id.launchpad.outbox.v1") || "[]");
-    assert.deepEqual(remaining.map((x) => x.nonce), ["n3"]);
+    assert.deepEqual(remaining.map((x) => x.nonce), ["n3", "n1"]);
+    const key = "id.launchpad.outbox.v1";
+    for (failure of [401, 408, 409, 429, 503]) {
+      sent.length = 0;
+      await panel.refresh();
+      assert.deepEqual(sent, ["n3"]);
+      assert.deepEqual(JSON.parse(storageMap.get(key)), remaining);
+    }
+    failure = 0;
+    storageMap.set(key, JSON.stringify(remaining.slice(0, 1)));
+    await panel.refresh();
+    assert.deepEqual(JSON.parse(storageMap.get(key)), []);
+    panel.clear();
+
+    const thread = socialPanel({
+      viewer, subject: peerA, expanded: true, active: () => true,
+      command: async ({action}) => {
+        if (action === "send") throw Error("offline");
+        return {viewer, subject: peerA, pair:{accepted:true, ticket:"t1"}, ticket:"t1", messages:[]};
+      },
+    });
+    try {
+      await thread.refresh();
+      const [, , , input, send, feedback] = thread.root.children[1].children[0].children;
+      input.value = "unsent";
+      const full = JSON.stringify(Array(20).fill(remaining[0]));
+      storageMap.set(key, full);
+      send.onclick();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(input.value, "unsent");
+      assert.match(feedback.textContent, /Could not queue/);
+      assert.equal(storageMap.get(key), full);
+      storageMap.set(key, "[]");
+      send.onclick();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(input.value, "");
+      assert.equal(JSON.parse(storageMap.get(key))[0].text, "unsent");
+    } finally { thread.clear(); }
   } finally {
     globalThis.localStorage = prevLS;
     globalThis.document = prevDoc;
