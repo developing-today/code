@@ -228,7 +228,8 @@ public class HostedLinksTest {
                 "https://use1-1.relay.n0.iroh.link/ping",
                 "https://usw1-1.relay.n0.iroh.link/ping",
                 "https://euc1-1.relay.n0.iroh.link/ping",
-                "https://aps1-1.relay.n0.iroh.link/ping"
+                "https://aps1-1.relay.n0.iroh.link/ping",
+                "https://relay.security.cab/ping"
         }) {
             assertTrue(relay, HostedLinks.irohRelayPing(hosted, relay));
             assertFalse(relay, HostedLinks.irohRelayPing("https://example.org/", relay));

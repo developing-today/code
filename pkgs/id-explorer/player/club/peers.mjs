@@ -14,7 +14,7 @@ export function peerMode(code) {
   if (!gameId.test(game) || !hex.test(nonce)) return null;
   if (prefix === "l1" && parts.length === 3) return "local";
   if (prefix === "c1" && parts.length === 3) return "relay";
-  if (prefix === "i1" && parts.length === 5 && /^[a-f0-9]{64}$/.test(id) && /^[0-3]$/.test(relay)) return "iroh";
+  if (prefix === "i1" && parts.length === 5 && /^[a-f0-9]{64}$/.test(id) && /^[0-4]$/.test(relay)) return "iroh";
   return null;
 }
 

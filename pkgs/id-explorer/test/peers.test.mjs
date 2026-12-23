@@ -10,7 +10,7 @@ const iroh = "i1.cairn."+"d".repeat(32)+"."+"f".repeat(64)+".2";
 test("oracle: an invite has a fixed protocol, game, nonce, and optional known relay index", () => {
   assert.equal(peerMode(local),"local");
   assert.equal(peerMode(iroh),"iroh");
-  for (const code of [null,{},1,[],local+".",iroh+"0",iroh+".",iroh.slice(0,-1)+"4",
+  for (const code of [null,{},1,[],local+".",iroh+"0",iroh+".",iroh.slice(0,-1)+"5",
     iroh.replace("cairn","/"),iroh.replace("ff","ZZ"),local.slice(0,-1),"x".repeat(500)]) {
     assert.equal(peerMode(code),null);
   }
