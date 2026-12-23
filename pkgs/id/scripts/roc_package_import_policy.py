@@ -22,6 +22,7 @@ ZERO_DEPENDENCY_KIT = frozenset({
 })
 REQUIRED_ZERO_DEPENDENCY = frozenset({"id-sim-sdk"})
 ZERO_DEPENDENCY = re.compile(r"\bzero[- ]dependenc(?:y|ies)\b", re.I)
+EXPOSES = re.compile(r"\bpackage\s*\[([^\]]*)\]")
 # Keep newlines so tokens hidden in comments/strings cannot become imports
 # and diagnostics can point to the exact offending line.
 NON_CODE = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|#[^\n]*')
@@ -67,6 +68,10 @@ def inspect_packages(root):
             aliases = ["<unparsed package dependency>"]
         for alias in aliases:
             dependencies.append(f"{manifest.name}: package alias {alias}")
+        # A module the package itself exposes is in-package even when a build
+        # step generates its file (id-sprites' Gallery.roc comes from its gallery tools).
+        exposed = EXPOSES.search(code)
+        own_modules = set(re.findall(r"[A-Z]\w*", exposed.group(1))) if exposed else set()
         for path in sorted(folder.rglob("*.roc")):
             rel = path.relative_to(folder)
             if any(part.startswith(".") or part in NON_SOURCE for part in rel.parts[:-1]):
@@ -75,7 +80,8 @@ def inspect_packages(root):
             for match in IMPORT.finditer(code):
                 name = match.group(1)
                 if re.fullmatch(r"[A-Z]\w*", name) and (
-                    (path.parent / (name + ".roc")).is_file()
+                    name in own_modules
+                    or (path.parent / (name + ".roc")).is_file()
                     or (folder / (name + ".roc")).is_file()
                 ):
                     continue

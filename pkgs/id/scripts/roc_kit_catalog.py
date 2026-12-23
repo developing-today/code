@@ -231,7 +231,14 @@ def matching_members(row, terms):
             selected.append(signature)
     if not selected and all(term in summary for term in remaining):
         return row["signatures"]
-    return selected or None
+    # A qualified member query ("History.undo") names one member exactly, so
+    # prefer it over members that merely start with it (undo_depth).
+    exact = [
+        signature for signature in selected
+        if any(f"{name}.{signature}".casefold().startswith(f"{term} :")
+               for name in names for term in remaining)
+    ]
+    return exact or selected or None
 
 
 def show(root, args):
