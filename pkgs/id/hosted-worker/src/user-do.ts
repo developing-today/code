@@ -34,6 +34,7 @@ import {
   type R2BucketLike,
 } from "./routing.ts";
 import { BLOB_HOLDER_PATH, HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
+import { HDR_METER_ROLLUP, METER_ROLLUP_PATH } from "./meter-rollup.ts";
 import {
   issueNonce,
   mintVerifiedBridgeBatch,
@@ -1824,7 +1825,12 @@ export class UserDO {
       const sourceFenced = this.sourceFence() !== null;
       const targetStaged = this.stagedTarget() !== null;
       const targetActivated = this.env.TENANT_DB_ID === undefined || this.meta("migration_activated") !== null;
-      if (!isMigration && !sourceFenced && !targetStaged && targetActivated) {
+      // The worker's own operator calls (holder sync #29536, the meter
+      // rollup #23109) are not tenant requests: they neither count nor
+      // meet the request cap. Only the worker sets their headers; the
+      // front door strips both from client requests.
+      const internalCall = req.headers.get(HDR_BLOB_HOLDER) === "1" || req.headers.get(HDR_METER_ROLLUP) === "1";
+      if (!isMigration && !internalCall && !sourceFenced && !targetStaged && targetActivated) {
         this.state.storage.sql.exec(
           "INSERT INTO meta (key, value) VALUES ('requests', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
         );
@@ -1850,7 +1856,7 @@ export class UserDO {
       // toward the window either; the export proof checks are
       // unchanged.
       const capExempt = req.method === "GET" && CAP_EXEMPT_PATHS.has(url.pathname);
-      if (requestCap !== null && !capExempt) this.admitRequest(requestCap, !sourceFenced);
+      if (requestCap !== null && !capExempt && !internalCall) this.admitRequest(requestCap, !sourceFenced);
       // #15483: the placement fact, then the request's own contract
       // preconditions. A caller that presents a placement generation
       // must present the current one (#5867 §2.3); one that names a
@@ -1898,6 +1904,17 @@ export class UserDO {
             ceiling: budget.ceiling,
             thresholds: DEFAULT_LADDER_THRESHOLDS,
           },
+        });
+      }
+      if (url.pathname === METER_ROLLUP_PATH && req.method === "GET") {
+        if (req.headers.get(HDR_METER_ROLLUP) !== "1") throw new FailClosed(404, "not_found", "no such route");
+        // Content-free (#23109): counts and byte totals only.
+        const usage = this.usage();
+        const log = this.eventLog();
+        return json({
+          ...usage,
+          log_head: log.residency === "do" ? log.store.logHead() : await log.store.logHead(),
+          budget_step: (await this.tenantBudget()).step,
         });
       }
       if (isUsage) {
