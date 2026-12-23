@@ -256,3 +256,25 @@ expect {
         mixed_group_parity(first_origin, second_origin, Bool.False)
             and mixed_group_parity(first_origin, second_origin, Bool.True)))
 }
+
+# Overlapping footprints deduplicate visible cells, not trace cost,
+# including when the shaped group reaches all 16 observer slots.
+expect {
+    group_bounds = { columns: 3, rows: 3 }
+    square_eye : FieldOfView.ShapedObserver
+    square_eye = { cell: { x: 1, y: 1 }, radius: 1, shape: FieldOfView.Shape.Square }
+    diamond_eye : FieldOfView.ShapedObserver
+    diamond_eye = { ..square_eye, shape: FieldOfView.Shape.Diamond }
+    max_group = List.concat(List.repeat(square_eye, 8), List.repeat(diamond_eye, 8))
+    match (
+        FieldOfView.trace_budget_many_shapes(group_bounds, max_group),
+        FieldOfView.scan_many_shapes(group_bounds, max_group, 208, |_| Bool.False),
+        FieldOfView.scan_many_shapes(group_bounds, max_group, 207, |_| crash "budget checked before visibility"),
+        FieldOfView.trace_budget_many_shapes(group_bounds, List.append(max_group, square_eye)),
+    ) {
+        (Ok(208), Ok(result), Err(FieldOfView.GroupFailure.Scan(FieldOfView.Failure.OverTraceBudget)),
+            Err(FieldOfView.GroupFailure.TooManyObservers)) =>
+            result.trace_cells == 208 and List.len(result.visible) == 9
+        _ => Bool.False
+    }
+}

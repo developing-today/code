@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {defaults,options,pollGamepad,tapTarget} from './controls.mjs'
-import {cabinetURL} from './cabinet.mjs'
+import {cabinetURL,cabinetBack} from './cabinet.mjs'
 test('oracle: preferred defaults match Screenshot #44 and include dragWalk and gamepad controls',()=>{
   assert.deepEqual(defaults,{
     tapWalk:true,
     leftHanded:false,
-    controlSize:'large',
+    controlSize:'normal',
     runMode:'edge',
     showPad:'auto',
     cameraZoom:.8,
@@ -142,3 +142,21 @@ test('press oracle • commit the original world point only for the pointer that
   assert.deepEqual(hits,[120])
 })
 
+
+test('Back closes the cabinet once in the same hotel and X consumes only its own entry',()=>{
+  for(const native of [true,false]){
+    const host=new EventTarget(), original={room:'hotel'}
+    let count=0,closed=0,release
+    host.history={state:original,pushState(s){this.state=s},back(){
+      count++;this.state=original;host.dispatchEvent(new Event('popstate'))
+    }}
+    const api={onClose(fn){release=fn},close(){closed++;release()}}
+    cabinetBack(api,host)
+    if(native)host.history.back()
+    else api.close()
+    host.dispatchEvent(new Event('popstate'))
+    assert.equal(count,1)
+    assert.equal(closed,1)
+    assert.equal(host.history.state,original)
+  }
+})

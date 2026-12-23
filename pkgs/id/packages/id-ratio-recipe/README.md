@@ -55,3 +55,17 @@ validates the ingredients and reserves.
 stock needed for the chosen batches and each ingredient's protected
 reserve. A missing reserve is a shortfall even on an optional ingredient
 or at zero batches. An unrepresentable combined requirement is refused.
+
+`Stock.fit_with_limits(ingredients)` returns the ordinary whole-batch
+plan and the zero-based input indices of all equally limiting required
+ingredients. With 7 clay and 5 fiber for requirements of 3 and 2,
+both indices are limiting because each supports exactly two batches.
+Optional ingredients are excluded even when their stock is zero.
+Restock every limiting ingredient to raise the current batch ceiling;
+use `shortages` to calculate quantities for a chosen target.
+
+Use `Stock.fit_reserving_with_limits` when stock includes protected
+reserves. Capacity is calculated from stock above the reserve, while
+the returned remaining stock includes the reserve. An ingredient may
+be limiting even when plenty remains on the shelf. If there is no
+reserve, this reports the same limiting indices as `fit_with_limits`.

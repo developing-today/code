@@ -386,7 +386,7 @@ test("Oracle: staged player.mjs bundles cleanly via esbuild with MIDWAY_EDITION 
   try {
     cpSync("player", join(stage, "player"), { recursive: true });
     cpSync("community", join(stage, "community"), { recursive: true });
-    for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "midway.mjs", "styles.css"]) {
+    for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
       cpSync(join("../id/examples/roc-web-wasm/web", file), join(stage, "player", file));
     }
     const bundled = await build({
@@ -1034,7 +1034,7 @@ test("Oracle: Iteration 6 replay-viewer regressions (R5-CHAL2-STANDALONE-VERIFYS
   assert.match(playerSrc, /archiveDetachedSession\(prevSession, "notebook_replace"\);[\s\S]{0,220}payload: \{ restoredFromSnapshot: true, notebookReplace: true \}/);
 });
 
-test("signed-out device owner oracle • listRuns omits mine=1 when canSync is false and player.mjs gates all run sync paths on !device", async () => {
+test("signed-out device owner oracle • listRuns omits mine=1 when canSync is false and device uploads require a matching authenticated session", async () => {
   const seenUrls = [];
   const syncClient = createRunSyncClient({
     origin: "https://example.test",
@@ -1057,9 +1057,10 @@ test("signed-out device owner oracle • listRuns omits mine=1 when canSync is f
   assert.equal(new URL(seenUrls[1]).searchParams.get("mine"), "1");
 
   const playerSrc = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
-  assert.match(playerSrc, /function verifiedRunSyncOwner\(\) \{\s*return !device && typeof recoveryOwner === "string" && \/\^u-\[a-f0-9\]\{64\}\$\/\.test\(recoveryOwner\) \? recoveryOwner : null;\s*\}/);
-  assert.match(playerSrc, /function flushRunToServer[\s\S]{0,180}\|\| device\) return Promise\.resolve\(\);/);
-  assert.match(playerSrc, /if \(runSync && isRunHosted\(\) && !device && bundle\.frames\.length\)/);
+  assert.match(playerSrc, /function verifiedRunSyncOwner\(\) \{\s*return !locked && \(!device \|\| deviceSession\)/);
+  assert.match(playerSrc, /if \(device\) deviceSession=await signedInDevice\(recoveryOwner\);/);
+  assert.match(playerSrc, /function flushRunToServer[\s\S]{0,190}\|\| !verifiedRunSyncOwner\(\)\) return Promise\.resolve\(\);/);
+  assert.match(playerSrc, /if \(runSync && isRunHosted\(\) && verifiedRunSyncOwner\(\) && bundle\.frames\.length\)/);
   assert.match(playerSrc, /ownerId: \(\) => verifiedRunSyncOwner\(\)/);
   assert.match(playerSrc, /canSync: \(\) => isRunHosted\(\) && Boolean\(verifiedRunSyncOwner\(\)\)/);
 

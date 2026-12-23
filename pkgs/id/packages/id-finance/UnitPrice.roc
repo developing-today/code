@@ -37,6 +37,23 @@ UnitPrice := {}.{
         }
     }
 
+    ## Buy at most the supplied pack cap without exceeding the budget.
+    ## The cap also makes a free offer finite. Refuse unrepresentable units.
+    affordable_whole_packs : Offer, U64, U64 -> Try(Purchase, PurchaseFailure)
+    affordable_whole_packs = |offer, budget, pack_cap| {
+        if offer.quantity == 0 { Err(PurchaseFailure.ZeroQuantity) }
+        else {
+            packs = if offer.cost_minor == 0 { pack_cap }
+                else {
+                    funded = budget / offer.cost_minor
+                    if funded < pack_cap { funded } else { pack_cap }
+                }
+            maximum = 18_446_744_073_709_551_615.U64
+            if packs > maximum / offer.quantity { Err(PurchaseFailure.Overflow) }
+            else { Ok({ packs, units: packs * offer.quantity, cost_minor: packs * offer.cost_minor }) }
+        }
+    }
+
     WholePackPick := { offer : Offer, index : U64, total : Purchase }.{}
     WholePackFailure := [EmptyOffers, InvalidOffer(U64, PurchaseFailure)].{}
 

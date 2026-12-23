@@ -53,17 +53,17 @@ History := {}.{
         }
     }
 
-    ## Whether at least one prior snapshot is available for undo.
-    can_undo : State -> Bool
-    can_undo = |state| !List.is_empty(state.past)
+    ## Number of earlier snapshots currently available for undo.
+    undo_depth : State -> U64
+    undo_depth = |state| List.len(state.past)
 
-    ## Whether at least one undone snapshot is available for redo.
-    can_redo : State -> Bool
-    can_redo = |state| !List.is_empty(state.future)
+    ## Number of undone snapshots currently available for redo.
+    redo_depth : State -> U64
+    redo_depth = |state| List.len(state.future)
 
-    ## Discard undo and redo stacks while keeping the current snapshot and capacity.
-    clear : State -> State
-    clear = |state| { ..state, past: [], future: [] }
+    ## True when neither undo nor redo history contains any snapshots.
+    is_empty : State -> Bool
+    is_empty = |state| List.is_empty(state.past) and List.is_empty(state.future)
 }
 
 expect {
@@ -79,4 +79,14 @@ expect {
 expect {
     s2 = History.start("v0", 2) |> History.push("v1") |> History.undo()
     s2.current == "v0" and !History.can_undo(s2) and History.can_redo(s2) and History.clear(s2).future == []
+}
+
+expect {
+    s0 = History.start("v0", 3)
+    s1 = s0 |> History.push("v1") |> History.push("v2") |> History.undo()
+    History.is_empty(s0) and
+        !History.is_empty(s1) and
+        History.undo_depth(s1) == 1 and
+        History.redo_depth(s1) == 1 and
+        History.is_empty(History.clear(s1))
 }

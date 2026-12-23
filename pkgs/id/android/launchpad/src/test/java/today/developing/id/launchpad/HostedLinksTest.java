@@ -23,6 +23,16 @@ public class HostedLinksTest {
         }
     }
 
+    @Test public void runKeysAreAnExactSameOriginResourceOnly() {
+        String path = "/.well-known/id-run-keys.json";
+        assertTrue(HostedLinks.resource(Catalog.ORIGIN + path));
+        assertFalse(HostedLinks.page(Catalog.ORIGIN + path));
+        for (String other : Arrays.asList(Catalog.ORIGIN + path + "/", Catalog.ORIGIN + path + ".js",
+                "https://example.org" + path, Catalog.ORIGIN + "/.well-known/keys.json")) {
+            assertFalse(other, HostedLinks.resource(other));
+        }
+    }
+
     @Test public void onlyTheExactOriginCanLoadResources() {
         // Oracle: a lookalike or encoded traversal cannot load code, a frame or a document.
         for (String url : Arrays.asList(ROOT + "../", ROOT + "%2e%2e/", ROOT + "/example.org/",
@@ -228,7 +238,8 @@ public class HostedLinksTest {
                 "https://use1-1.relay.n0.iroh.link/ping",
                 "https://usw1-1.relay.n0.iroh.link/ping",
                 "https://euc1-1.relay.n0.iroh.link/ping",
-                "https://aps1-1.relay.n0.iroh.link/ping"
+                "https://aps1-1.relay.n0.iroh.link/ping",
+                "https://relay.security.cab/ping"
         }) {
             assertTrue(relay, HostedLinks.irohRelayPing(hosted, relay));
             assertFalse(relay, HostedLinks.irohRelayPing("https://example.org/", relay));

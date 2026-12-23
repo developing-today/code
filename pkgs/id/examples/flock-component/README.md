@@ -53,14 +53,21 @@ telemetry here. Extend the WIT with explicit counts before live use.
 
 ## Bounds and interpretation
 
-- The host checks 1–256 contiguous records before lowering. Each call copies
-  32 bytes per input and 24 bytes per output, plus canonical headers. At 256
-  ticks the adapter reserves 8,192 and 6,144 bytes respectively. These are
-  private fixed buffers reused only after the synchronous lift completes.
-- The Roc instance owns the live model and web allocations. A small internal
-  bridge copies command and view bytes across separate linear memories. No
-  WASI or host I/O is exposed. The Rust store caps each memory at 16 MiB and
-  replenishes one billion fuel units per call. A trap ends the session.
+- The host checks 1–256 contiguous records before lowering. `adapter.zig`
+  verifies at `comptime` that `Input` is 32 bytes, `Output` is 24 bytes, and
+  the canonical `Result` header (`{ tag: u32, ptr: usize, len: usize }`) is
+  12 bytes on `wasm32`. At 256 ticks the adapter reserves 8,192 and 6,144 bytes
+  respectively in private fixed buffers reused only after the synchronous lift
+  completes.
+- The Roc instance owns the live model and web allocations. `adapter.zig`
+  binds 8 imports from [roc-web-wasm ABI v1](../roc-web-wasm/ABI.md)
+  (`web_abi_version`, `web_init`, `web_alloc`, `web_free`, `web_restore`,
+  `web_update`, `web_view`, and `web_out_len`), leaving `web_layout`,
+  `web_records`, `web_wants`, `web_snapshot`, `web_error_ptr`, and
+  `web_error_len` unused; a small internal bridge (`put`/`get`) copies command
+  and view bytes across separate linear memories. No WASI or host I/O is
+  exposed. The Rust store caps each memory at 16 MiB and replenishes one
+  billion fuel units per call. A trap ends the session.
 - The adapter checks the whole list before advancing. A rejected observation
   returns a WIT error. The browser ABI instead repeats the existing row.
   A malformed response traps. The example verifies refusal, reuse after

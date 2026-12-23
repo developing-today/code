@@ -11,7 +11,7 @@ capability.
   platform's `RocCap` protocol helpers: it cannot do its job on a
   platform that does not provide that capability. `lib/main.roc` is
   the package root and binds the library to
-  `../roc-world/platform.roc`.
+  `../../roc-world/platform.roc`.
 - `main.roc` — the demo app. On init it asks for the names through
   the library; its view greets every participant once the result
   arrives. All protocol handling (issuing, announcing in `wants`,
@@ -20,7 +20,7 @@ capability.
 
 ## Tests
 
-`roc-cap-demo-test.sh` (wired into `scripts/roc-test.sh`, i.e. the `roc-test`
+`roc-cap-demo-test.sh` (wired into `pkgs/id/scripts/roc-test.sh`, i.e. the `roc-test`
 just recipe and flake check) runs:
 
 1. The library's `expect` tests (`roc test lib/main.roc`) and a

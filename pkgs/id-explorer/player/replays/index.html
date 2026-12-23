@@ -58,6 +58,20 @@
         <p><button id="open-peer">Open locally</button></p>
         <p id="peer-notice" role="status"></p>
       </details>
+      <details id="routes">
+        <summary>Retrieve with the ID command line</summary>
+        <p>
+          Check the key in “How trust works” against a trusted copy first.
+          Choose one route. Each command reads a page into a local public store.
+          A replica may hold different objects. Discovery does not establish
+          trust.
+        </p>
+        <p>
+          <a href="/.well-known/id-graph">Service directory</a> ·
+          <a href="/try/replay-objects/v1/">Inventory</a>
+        </p>
+        <div id="commands" role="status"></div>
+      </details>
       <p id="notice" role="status">Loading the public key…</p>
       <div id="check"></div>
       <div id="objects"></div>

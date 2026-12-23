@@ -175,3 +175,18 @@ expect {
     List.all([fixtures, reversed_quest_fixture, []], |nav_entries|
         List.all(nav_filter_cases, |nav_filter| quest_navigation_agrees(nav_entries, nav_filter)))
 }
+
+expect match (
+    QuestLog.adjacent_page(fixtures, QuestLog.Filter.All, "c", QuestLog.Direction.Next, 2),
+    QuestLog.adjacent_page(fixtures, QuestLog.Filter.All, "d", QuestLog.Direction.Previous, 2),
+    QuestLog.adjacent_page(fixtures, QuestLog.Filter.All, "b", QuestLog.Direction.Previous, 2),
+    QuestLog.adjacent_page(fixtures, QuestLog.Filter.All, "missing", QuestLog.Direction.Next, 2),
+    QuestLog.adjacent_page(fixtures, QuestLog.Filter.All, "b", QuestLog.Direction.Next, 0),
+) {
+    (Ok(next), Ok(prev), Err(QuestLog.NavigateFailure.Boundary),
+        Err(QuestLog.NavigateFailure.NotVisible),
+        Err(QuestLog.NavigateFailure.Projection(QuestLog.Failure.BadPageSize))) =>
+        next.selected.id == "d" and next.offset == 2 and ids(next.page) == ["d", "a"]
+            and prev.selected.id == "c" and prev.offset == 0 and ids(prev.page) == ["b", "c"]
+    _ => Bool.False
+}

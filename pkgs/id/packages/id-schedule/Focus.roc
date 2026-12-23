@@ -16,6 +16,18 @@ Focus := {}.{
         Ok(_) => Ok(plan.work_seconds * plan.blocks)
     }
 
+    WorkTargetFailure := [InvalidPlan(Failure), BeyondWorkTotal].{}
+
+    ## Earliest elapsed second at which the plan reaches the work target.
+    ## At a block boundary, stop before the following break.
+    elapsed_for_work : Plan, U64 -> Try(U64, WorkTargetFailure)
+    elapsed_for_work = |plan, target| match work_total_seconds(plan) {
+        Err(reason) => Err(WorkTargetFailure.InvalidPlan(reason))
+        Ok(total) => if target > total { Err(WorkTargetFailure.BeyondWorkTotal) }
+            else if target == 0 { Ok(0) }
+            else { Ok(target + ((target - 1) / plan.work_seconds) * plan.break_seconds) }
+    }
+
     ## Seconds remaining until Finished, or zero once elapsed reaches the end.
     remaining_seconds : Plan, U64 -> Try(U64, Failure)
     remaining_seconds = |plan, elapsed| match validate_total(plan) {

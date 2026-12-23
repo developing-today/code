@@ -79,6 +79,28 @@ do not assume it ships in a generated project. Open the package's public
 consumer fixture and test the same import on the pinned Fleet toolchain.
 A catalogue hit tells you what you can look up, not what a host can run.
 
+Use the package inventory when you know the library rather than the
+function name. From `pkgs/id`:
+
+```sh
+python3 scripts/roc-kit.py packages --package id-sim-sdk --json
+python3 scripts/roc-kit.py packages --without-consumers --json
+python3 scripts/roc-kit.py packages --consumer-manifest packages/id-qr/tests/package.roc --json
+python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --json
+```
+
+The first command reports the manifest, exported modules, source import
+classification, and observed consumer manifests. The second shows gaps
+in recognized consumer coverage. The third searches in reverse: it lists
+packages that the specified consumer manifest imports. Use a path relative
+to `pkgs/id` for the consumer manifest, but an exact package name such as
+`id-sim-sdk` for `--require-zero-dependency`, not a directory path.
+
+The standalone audit and package inventory both enforce the required
+pure SDK classification. That check is source evidence, not a successful
+compile or proof of host support. Keep the consumer fixture and its pinned
+Fleet test receipt as separate evidence.
+
 Keep the game or app rules in the pure core. For a score table, let the core
 produce a final score from recorded inputs. Put submission, identity, retry,
 and the service's acceptance result in the host wrapper. Treat chat the same
@@ -162,6 +184,26 @@ how the app can be opened; it is not authority to read files, make network
 requests, or use hardware. If a later feature needs a provider, declare the
 request and handle refusal separately. A manifest request is not a grant.
 For the implemented guest-to-host `wants` JSON schema, duplicate-key rejection, `MAX_LOC_WATCHES`, and refusal event shape, see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (web layout capability routes emit `"error": "cap_denied"` alongside `"cap_denied": true` on denials).
+
+### Top-level `app.toml` sections accepted by `AppManifest`
+
+`pkgs/id/crates/id-cli/src/app_manifest.rs` enforces `#[serde(deny_unknown_fields)]` on every manifest struct, so unknown or misspelled keys fail `parse_app_manifest` immediately. The table below lists every top-level section currently parsed by `AppManifest` (with adoption counts across the 338 checked-in `pkgs/id/apps/*/app.toml` manifests as of `5d12ea6f`):
+
+| Section | Key fields | Purpose & current packaged adoption |
+| --- | --- | --- |
+| `[app]` (required) | `id`, `name`, `version`, optional `description`, `purity`, `default_composition_mode` | Identity (`id` must be kebab-case and match the folder name). Required in all 338 apps. |
+| `[program]` | `kind`, and exactly one of `source` or `module_hash` | Guest program binding (`source` relative path or 1–64 hex `module_hash`). |
+| `[interfaces]` | `[interfaces.cli]` (`commands`), `[interfaces.web]` (`mode`, `route`, optional `socket`, `context_menu`, `assets`, `pages`), `[interfaces.input]` (`native`, `web`, `tui`, `android` event allowlists) | Surface entry points; at least one of `cli`/`web` is required unless the app declares only `roc-world` with no web bundle. `[interfaces.input]` currently has 0 packaged adopters. |
+| `[capabilities]` | `request`, optional `expr` (alias `requirements`) | Capability requests and bounded requirement expressions (`IDEA-0446` / `IDEA-0536`). Currently 0 packaged apps declare `[capabilities]`. |
+| `[resources]` | `files` (folder-confined relative paths; empty `[]` legal) | Packaged static files for the app folder (used in 2 apps: `atlas-notes`, `meeting-planner`). |
+| `[platforms]` | `supported`, `default_surface`, `line_mode`, `wasm_bundle`, `purity`, `permissions`, plus `[platforms.transport]` | Multi-platform target declarations and advisory transport suitability (`#21549`; `[platforms.transport]` used in 1 app: `orbit`). |
+| `[accessibility]` | `input_modalities`, `timing_pressure`, `colour_dependence`, `text_alternatives` | Participant accessibility disclosure (`#18854` / `IDEA-0511`, audited by `pkgs/id/accessibility/gate.py`; used in 3 apps: `chip8`, `copper-current`, `loom-loop`). |
+| `[curator]` | `namespace`, `kinds`, `quota` | Curator creation-grant request validated by `id_platform_gemini::curator` (`#18845` / `IDEA-0487`; used in 1 app: `gemini-viewer`). |
+| `[bridge]` | `namespace`, `kinds`, `quota`, `channels`, `capture_ttl_seconds` | Bridge channel source set and creation-grant request validated by `id_bridge_irc::bridge` (`#18845`; used in 1 app: `irc`). |
+| `[specializations]` | `SpecializationManifest` (`schema_version`, `portable_core`, `default_equivalence`, `entries`) | Platform specialization declarations (`IDEA-0447` / `IDEA-0533`; 0 packaged apps yet, tutorial keeps sidecar `specializations.toml`). |
+| `[purity]` | `level` (`PurityLevel`), optional `composition_mode`, `max_envelope_level` | Structured Track G purity declaration (`IDEA-0451` / `IDEA-0536`; 0 packaged apps yet). |
+| `[performance]` | `max_blob_bytes`, `max_entity_count`, `max_audio_sources`, `complexity_tier` (`low` / `medium` / `high`) | Optional app-wide static performance budget ceilings (schema only; 0 packaged apps yet). |
+| `[assets]` | `default_pack` (BLAKE3), `slots` (`AssetSlot` list), optional `fallbacks` | Asset slot contract declarations (`#21983`; declarations only, 0 packaged apps yet). |
 
 ## Write down what a replay needs
 

@@ -6050,6 +6050,15 @@
       "reason": "Additive id.run/v1 web replay recorder and verifier unit suite run directly via node --test; no active workflow step yet references run-replay.test.mjs."
     },
     {
+      "id": "id.examples.hosting-persistence-client",
+      "paths": ["pkgs/id/examples/roc-web-wasm/test/hosting-persistence-client.test.mjs"],
+      "invocation": "node --test pkgs/id/examples/roc-web-wasm/test/hosting-persistence-client.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [18437, 20629, 22035, 23029],
+      "reason": "Pure-ESM hosting, pool scaling, autosave, replay BLAKE3, policy, and IDBUNDLE/2 backup client unit suite run directly via node --test; no active workflow step yet references hosting-persistence-client.test.mjs."
+    },
+    {
       "id": "id.hosted-worker.fork-frozen-equivalence",
       "paths": ["pkgs/id/hosted-worker/test/fork-frozen-equivalence.test.ts"],
       "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/fork-frozen-equivalence.test.ts",
@@ -6305,6 +6314,20 @@
       "status": "mapped",
       "related_issues": [25896, 28199],
       "notes": "Offline tests for laptop pull-based fleet-converge systemd unit installer (strict arg contract, dry-run, symlink anchor, mock systemctl)."
+    },
+    {
+      "id": "fleet-delivery.live-workers-drift",
+      "paths": ["scripts/test_check_live_workers_drift.py", "scripts/check_live_workers_drift.py"],
+      "invocation": "python3 -I scripts/test_check_live_workers_drift.py",
+      "venue": {
+        "workflow": ".github/workflows/fleet-delivery-tests.yml",
+        "job_step": "delivery-program-tests / Run all offline Fleet delivery suites",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [25896, 28196],
+      "notes": "Offline contract and PBT suite verifying live Cloudflare Workers drift reconciliation against deploy/units.json."
     },
     {
       "id": "id.roc.cart-runner.core",

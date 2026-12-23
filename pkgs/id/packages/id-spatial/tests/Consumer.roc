@@ -90,3 +90,39 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    preview_bounds = { columns: 5, rows: 4 }
+    preview_points = [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 3 }, { x: 4, y: 3 }, { x: 0, y: 0 }]
+    match (
+        GridLine.waypoint_budget(preview_bounds, preview_points),
+        GridLine.trace_waypoints(preview_bounds, preview_points, 12),
+        GridLine.trace_waypoints(preview_bounds, preview_points, 11),
+        GridLine.waypoint_budget(preview_bounds, []),
+        GridLine.waypoint_budget(preview_bounds, [{ x: 5, y: 0 }]),
+    ) {
+        (Ok(12), Ok(sampled), Err(GridLine.PolylineFailure.OverCellBudget),
+            Err(GridLine.PolylineFailure.InvalidWaypointCount),
+            Err(GridLine.PolylineFailure.SegmentFailure(GridLine.Failure.Outside))) => List.len(sampled) == 12
+        _ => Bool.False
+    }
+}
+
+# The hard cap is inclusive, independent of the caller's preview limit.
+# Sixteen 4,095-step zigzags plus the origin use 65,521 samples.
+expect {
+    bounds_at_limit = { columns: 4096, rows: 1 }
+    zigzag = List.map_with_index(List.repeat(Bool.True, 17), |_, index|
+        { x: if index % 2 == 0 { 0.U64 } else { 4095.U64 }, y: 0.U64 })
+    exactly = List.append(zigzag, { x: 15, y: 0 })
+    too_many = List.append(zigzag, { x: 16, y: 0 })
+    match (
+        GridLine.waypoint_budget(bounds_at_limit, exactly),
+        GridLine.waypoint_budget(bounds_at_limit, too_many),
+        GridLine.trace_waypoints(bounds_at_limit, exactly, 65_535),
+    ) {
+        (Ok(65_536), Err(GridLine.PolylineFailure.OverCellBudget),
+            Err(GridLine.PolylineFailure.OverCellBudget)) => Bool.True
+        _ => Bool.False
+    }
+}

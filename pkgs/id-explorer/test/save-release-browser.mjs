@@ -14,7 +14,7 @@ if (!previous || process.argv.length !== 2)
 const previousBackup = (await readFile(join(previous,"index.html"),"utf8")).includes('id="copy-backup"');
 const base = "https://id.test/try/player/";
 const web = "../id/examples/roc-web-wasm/web/";
-const shared = ["runtime.mjs","live-session.mjs","midway.mjs","renderer.mjs","styles.css"];
+const shared = ["runtime.mjs","live-session.mjs", "run-replay.mjs","midway.mjs","renderer.mjs","styles.css"];
 const catalog = JSON.parse(await readFile("src/packaged.json")).filter(row=>!row.service);
 const errors = [];
 const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});

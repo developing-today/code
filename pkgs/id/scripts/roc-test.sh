@@ -146,6 +146,12 @@ echo "=== Sonar Hunt (#26106) ==="
 roc test apps/sonar-hunt/game/main.roc
 echo "=== Defender Scroll (#26047) ==="
 roc test apps/defender-scroll/game/main.roc
+echo "=== Tempest Tunnel (#26025) ==="
+roc test apps/tempest-tunnel/game/main.roc
+echo "=== Lunar Lander (#25997) ==="
+roc test apps/lunar-lander/game/main.roc
+echo "=== Snake Arena (#26001) ==="
+roc test apps/snake-arena/game/main.roc
 echo "=== Rhythm Lanes (#26012) ==="
 roc test apps/rhythm-lanes/game/main.roc
 echo "=== Ant Colony (#26072) ==="

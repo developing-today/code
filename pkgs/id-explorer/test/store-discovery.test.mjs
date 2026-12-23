@@ -285,7 +285,7 @@ test("oracle (MBT): 1,000-step ?discovery=1 state-machine driver preserves model
           listing: {
             namespace: actor.id, name, title: `Title ${name}`,
             description: "MBT release", platforms: ["Web"], version: `1.0.${step}`,
-            kind: "app", topology: "local",
+            kind: "app", topology: "local", primaryGenre: "arcade",
           },
           filename: "release.html",
           base64: "YWJj",
@@ -387,14 +387,14 @@ test("oracle (PBT): manifest() and discoverManifest() reject invalid/poisoned sh
   ]) {
     assert.throws(() => manifest({
       namespace: "g-test", description: "Pool", kind: "app",
-      platforms: ["Web"], version: "1", topology: "local",
+      platforms: ["Web"], version: "1", topology: "local", primaryGenre: "arcade",
       ...badPool,
     }), { status: 400 });
   }
 
   const stripped = manifest({
     namespace: "g-test", name: "pool-chemistry", description: "Pool Chem", kind: "app",
-    platforms: ["Web"], version: "1", topology: "local",
+    platforms: ["Web"], version: "1", topology: "local", primaryGenre: "simulation",
     leaderboardSupport: { excluded: true }, hosts: { forged: true },
   });
   assert.equal(stripped.leaderboardSupport, undefined);
@@ -606,6 +606,7 @@ test("oracle: mood filter chips, Store-to-Super deep links, replay links, and ra
     discovery.superDeepLink({ id: "sky-courier", namespace: "id", kind: "app", launch: "/try/haven/" }),
     "/try/super/?goto=sky-courier",
   );
+  assert.equal(discovery.superDeepLink({ ...calcTool, namespace: "id", launch: "/try/player/?app=bill-split" }), "");
   assert.equal(discovery.superDeepLink({ id: "super", namespace: "id", kind: "app", launch: "/try/super/" }), "");
   assert.equal(discovery.superDeepLink({ id: "ext-app", namespace: "u-abc", kind: "app", launch: "https://example.com" }), "");
   assert.equal(discovery.superDeepLink({ id: "web-wasm", namespace: "id", kind: "platform", launch: "/try/" }), "");

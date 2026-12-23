@@ -8,7 +8,7 @@ The store is iroh-blobs. On disk it is an `FsStore` (redb plus data files) in `.
 
 A hash is the only content identity the CLI exposes. Commands that take a hash take 64 hex characters: `id get-hash` takes a hash and an output path, `id put-hash` stores a single source hash-only, and the gallery commands reject a hash that is not 64 hex characters with `invalid hash: expected 64 hex characters`. Storing the same bytes twice produces the same hash and one stored blob. Two store modes exist for names: `id put` stores bytes and binds a name; `id put --hash-only` and `id put-hash <SOURCE>` store bytes with no named tag. In the second mode the hash is the only handle the caller holds.
 
-One hash fact is pinned in the surveys and one is not. The signed event chain in `id-store` computes an operation ID as BLAKE3 over the received event bytes (web-config survey §5.2). The surveys do not name the blob hash algorithm for the iroh-blobs store itself. This chapter therefore states the blob hash as the iroh-blobs hash, printed as 64 hex characters, and marks the algorithm name **unverified** against the survey sources.
+Both the blob store and the signed event chain use BLAKE3-256. In `id-store`, `iroh_blobs::Hash::new` computes unkeyed BLAKE3-256 over the exact blob bytes (`crates/id-store/src/content_store.rs`, matching `raw-blake3-256`), printed as 64 lowercase hex characters; the signed event chain likewise computes each operation ID as BLAKE3 over the received event bytes.
 
 ## Names
 
@@ -32,7 +32,7 @@ The second system is tag claims, run by `id claim`. A claim is a signed statemen
 
 `id tag del <FILE> <KEY> [VALUE]` deletes one value, or, with `--value-hex <HEX>`, the value named in hex. With no value at all, it deletes every value for the key plus the key-only tag.
 
-`id tag list [FILE]` lists tags for one file, or for all files when the file argument is omitted. Display is lossy by default: a value that is not valid UTF-8 prints as `<binary N bytes>`, and values truncate at 256 bytes. `--no-truncate` prints full values, `--hex` prints values in hex, and `--binary` selects the binary display. The REPL forms of the tag commands have none of the `--value-hex`, `--value-file`, `--hex`, `--binary` or `--no-truncate` flags; those are clap-only (CLI survey §2.1).
+`id tag list [FILE]` lists tags for one file, or for all files when the file argument is omitted. By default, a value that is not valid UTF-8 prints as `<binary N bytes>`, and values truncate at 256 bytes. `--no-truncate` prints full values, `--hex` prints non-UTF-8 values as hex (`0x...`), and `--binary` prints non-UTF-8 values as lossy UTF-8 text. The REPL forms of the tag commands have none of the `--value-hex`, `--value-file`, `--hex`, `--binary` or `--no-truncate` flags; those are clap-only (CLI survey §2.1).
 
 Tag changes broadcast on the web surface as `TagEvent` JSON frames on `/ws/tags`: `set`, `del`, `del_all` and `transfer`, each carrying `ns`, `subject`, `key` and an optional `value`; `transfer` carries `from`, `to` and `count`. The frame format is in [WebSocket protocols](../reference/websockets.md).
 
@@ -48,7 +48,7 @@ Tag changes broadcast on the web surface as `TagEvent` JSON frames on `/ws/tags`
 
 Quoted key and value positions are supported inside the `key:value` forms. The same syntax runs in the REPL (`tag search`, alias `tag find`) and in the web API at `GET /api/tags/search`, which takes `q` and `ns` parameters. The full tag command family is in [The tag family](../reference/cli-tags.md).
 
-File search is a different matcher. `id find` and `id search` match queries against names and hashes with quality ordered exact, then prefix, then contains, case-insensitively. There is no glob or wildcard matching anywhere in `commands/find.rs`. Disagreement CLI-8: the README example `id find "*.rs"` presents the query as a pattern; the literal query `*.rs` matches only a name or hash containing that character run, and in practice matches nothing.
+File search is a different matcher. `id find` and `id search` match queries against names and hashes with quality ordered exact, then prefix, then contains, case-insensitively. There is no glob or wildcard matching anywhere in `commands/find.rs`. The README once showed `id find "*.rs"` as if it were a glob pattern (disagreement CLI-8, resolved — `pkgs/id/README.md` now uses `id find ".rs"`); the literal query `*.rs` matches only a name or hash containing that exact character run.
 
 ## The tag registry
 

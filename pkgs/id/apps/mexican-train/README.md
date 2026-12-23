@@ -1,6 +1,6 @@
 # Mexican Train (mexican-train)
 
-Mexican Train dominoes on `roc-world`, `roc-web-wasm` and `roc-stdio`, with a double-twelve set for two to four seats. Each seat builds its own train from the centre double, anyone may play on the Mexican train, a seat that cannot play opens its train with a marker, and doubles must be covered before anything else is played. The pips left in a hand count against it, and the lowest total after the last round wins.
+Mexican Train dominoes on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, with a double-twelve set for two to four seats. Each seat builds its own train from the centre double, anyone may play on the Mexican train, a seat that cannot play opens its train with a marker, and doubles must be covered before anything else is played. The pips left in a hand count against it, and the lowest total after the last round wins.
 
 The app is pure: it reads no clock and no random source. Each round's tiles are shuffled from the match seed and the round number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
 

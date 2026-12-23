@@ -283,3 +283,24 @@ expect match (
         Err(VersionRange.CompareFailure.InvalidAfter)) => Bool.True
     _ => Bool.False
 }
+
+expect {
+    count_ranges = ["*", "^0.2.0", "~1.2.0", "1.2 - 1.4", ">=1.2.3-rc.1 <1.2.3 || 3.x", "2.0.0+linux"]
+    count_candidates = ["0.2.1", "0.3.0", "1.2.3-rc.7", "1.2.3+ci", "1.4.9", "2.0.0+darwin", "3.2.0", "1.2.3+ci"]
+    budget = List.len(count_candidates)
+    List.all(count_ranges, |left_range| List.all(count_ranges, |right_range|
+        match (
+            VersionRange.compare_counts_bounded(left_range, right_range, count_candidates, budget),
+            VersionRange.compare_counts_bounded(right_range, left_range, count_candidates, budget),
+            VersionRange.matching_any(left_range, count_candidates),
+            VersionRange.matching_any(right_range, count_candidates),
+        ) {
+            (Ok(forward), Ok(backward), Ok(left_matches), Ok(right_matches)) =>
+                forward.added == backward.removed and forward.removed == backward.added
+                    and forward.retained == backward.retained and forward.excluded == backward.excluded
+                    and forward.retained + forward.removed == List.len(left_matches)
+                    and forward.retained + forward.added == List.len(right_matches)
+                    and forward.added + forward.removed + forward.retained + forward.excluded == budget
+            _ => Bool.False
+        }))
+}
