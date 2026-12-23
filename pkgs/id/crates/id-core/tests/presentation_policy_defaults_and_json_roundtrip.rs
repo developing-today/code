@@ -25,7 +25,10 @@ fn full_policy_roundtrips_json_and_rejects_unknown_fields() {
     assert_eq!(parsed.assets.user_uploads, Permit::Deny);
     assert_eq!(parsed.assets.max_rung, Rung::Tileset);
     assert_eq!(parsed.filters.disguise, Permit::Allow);
-    assert_eq!(parsed.shaders.formats, vec![ShaderFormat::ShadertoyGlslFragmentV1]);
+    assert_eq!(
+        parsed.shaders.formats,
+        vec![ShaderFormat::ShadertoyGlslFragmentV1]
+    );
 
     let encoded = serde_json::to_string(&parsed).unwrap();
     assert_eq!(PresentationPolicy::from_json(&encoded).unwrap(), parsed);

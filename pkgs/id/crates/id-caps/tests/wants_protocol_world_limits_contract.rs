@@ -119,7 +119,10 @@ fn policy_constants_and_defaults_are_pinned() {
 #[test]
 fn memory_budget_enforces_exact_cap_overflow_saturation_and_limit_lowering() {
     assert_eq!(journal_entry_charge(0), JOURNAL_ENTRY_OVERHEAD_BYTES);
-    assert_eq!(journal_entry_charge(128), 128 + JOURNAL_ENTRY_OVERHEAD_BYTES);
+    assert_eq!(
+        journal_entry_charge(128),
+        128 + JOURNAL_ENTRY_OVERHEAD_BYTES
+    );
     assert!(journal_entry_charge(usize::MAX) >= JOURNAL_ENTRY_OVERHEAD_BYTES);
 
     let mut budget = WorldMemoryBudget::new(1_000);
@@ -317,16 +320,46 @@ fn runtime_limits_from_args_enforces_exact_cli_ranges() {
 
     let invalid_cases = [
         TestLimitArgs { fuel: 0, ..base },
-        TestLimitArgs { memory_mib: 0, ..base },
-        TestLimitArgs { memory_mib: 2049, ..base },
-        TestLimitArgs { message_kib: 0, ..base },
-        TestLimitArgs { message_kib: 1025, ..base },
-        TestLimitArgs { native_memory_mib: 15, ..base },
-        TestLimitArgs { native_memory_mib: 65_537, ..base },
-        TestLimitArgs { native_cpu_secs: 0, ..base },
-        TestLimitArgs { native_deadline_ms: 0, ..base },
-        TestLimitArgs { total_memory_mib: 0, ..base },
-        TestLimitArgs { total_memory_mib: 65_537, ..base },
+        TestLimitArgs {
+            memory_mib: 0,
+            ..base
+        },
+        TestLimitArgs {
+            memory_mib: 2049,
+            ..base
+        },
+        TestLimitArgs {
+            message_kib: 0,
+            ..base
+        },
+        TestLimitArgs {
+            message_kib: 1025,
+            ..base
+        },
+        TestLimitArgs {
+            native_memory_mib: 15,
+            ..base
+        },
+        TestLimitArgs {
+            native_memory_mib: 65_537,
+            ..base
+        },
+        TestLimitArgs {
+            native_cpu_secs: 0,
+            ..base
+        },
+        TestLimitArgs {
+            native_deadline_ms: 0,
+            ..base
+        },
+        TestLimitArgs {
+            total_memory_mib: 0,
+            ..base
+        },
+        TestLimitArgs {
+            total_memory_mib: 65_537,
+            ..base
+        },
     ];
     for case in invalid_cases {
         assert!(RuntimeLimits::from_args(&case).is_err());

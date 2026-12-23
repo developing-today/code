@@ -28,8 +28,14 @@ fn sign_parse_and_verify_roundtrip() {
 fn verify_rejects_tampered_message_and_wrong_key() {
     let t1 = Token::parse("aaaaaa+23456789abc").unwrap();
     let t2 = Token::parse("bbbbbb+23456789abc").unwrap();
-    let pk1 = signing_key(&stretch(&t1).unwrap()).unwrap().verifying_key().to_bytes();
-    let pk2 = signing_key(&stretch(&t2).unwrap()).unwrap().verifying_key().to_bytes();
+    let pk1 = signing_key(&stretch(&t1).unwrap())
+        .unwrap()
+        .verifying_key()
+        .to_bytes();
+    let pk2 = signing_key(&stretch(&t2).unwrap())
+        .unwrap()
+        .verifying_key()
+        .to_bytes();
 
     let proof = sign(&t1, "bob", 1, 5000).unwrap();
     assert_eq!(verify(&pk2, &proof), Err(ProofError::BadSignature));

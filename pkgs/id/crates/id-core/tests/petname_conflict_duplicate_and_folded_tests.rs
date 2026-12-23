@@ -18,7 +18,10 @@ fn set_refuses_exact_folded_and_confusable_petname_collisions() {
 
     for candidate in ["PayPal", "paypal", "PayPa1", "P\u{0430}yPal"] {
         let err = store.set("owner", "acc2", candidate, empty).unwrap_err();
-        assert!(matches!(err.downcast_ref::<Refusal>(), Some(Refusal::Conflict(_))));
+        assert!(matches!(
+            err.downcast_ref::<Refusal>(),
+            Some(Refusal::Conflict(_))
+        ));
     }
     assert_eq!(store.get("owner", "acc2"), None);
 }

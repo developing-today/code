@@ -4307,8 +4307,7 @@ mod tests {
             max_frame_bytes: 65_536,
             min_frame_bytes: 256,
         };
-        let mut client =
-            ProfileSession::new(SessionRole::Initiator, bad_minor_cfg, false).unwrap();
+        let mut client = ProfileSession::new(SessionRole::Initiator, bad_minor_cfg, false).unwrap();
         let hello = client
             .start_hello([8; 32], None, 0, [0x77; 16])
             .unwrap()

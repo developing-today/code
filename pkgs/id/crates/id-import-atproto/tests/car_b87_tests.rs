@@ -6,7 +6,9 @@ use id_import_atproto::cid::Cid;
 
 #[test]
 fn car_archive_write_and_read_roundtrip() {
-    let b1 = Value::Text("root-block".to_string()).encode_canonical().unwrap();
+    let b1 = Value::Text("root-block".to_string())
+        .encode_canonical()
+        .unwrap();
     let c1 = Cid::for_bytes(&b1);
     let b2 = Value::Int(99).encode_canonical().unwrap();
     let c2 = Cid::for_bytes(&b2);

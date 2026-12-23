@@ -23,12 +23,31 @@ fn mutual_portal_grants_and_revocation_refusals() {
     assert!(matches!(err, PortalRefusal::PeerNotGranted { .. }));
 
     receiver.grant("world-a");
-    assert!(check_portal_message(&sender, &receiver, "world-a", "world-b", MAX_PORTAL_MESSAGE_BYTES).is_ok());
-    assert!(check_portal_message(&sender, &receiver, "world-a", "world-b", MAX_PORTAL_MESSAGE_BYTES + 1).is_err());
+    assert!(
+        check_portal_message(
+            &sender,
+            &receiver,
+            "world-a",
+            "world-b",
+            MAX_PORTAL_MESSAGE_BYTES
+        )
+        .is_ok()
+    );
+    assert!(
+        check_portal_message(
+            &sender,
+            &receiver,
+            "world-a",
+            "world-b",
+            MAX_PORTAL_MESSAGE_BYTES + 1
+        )
+        .is_err()
+    );
 
     assert!(receiver.revoke("world-a"));
     assert_eq!(receiver.state("world-a"), Some(PortalGrantState::Revoked));
-    let revoked_err = check_portal_message(&sender, &receiver, "world-a", "world-b", 32).unwrap_err();
+    let revoked_err =
+        check_portal_message(&sender, &receiver, "world-a", "world-b", 32).unwrap_err();
     assert!(matches!(revoked_err, PortalRefusal::PeerRevoked { .. }));
 
     let send_audit = audit_for_send("world-a", "world-b", 32);
@@ -38,7 +57,8 @@ fn mutual_portal_grants_and_revocation_refusals() {
     let deliver_audit = audit_for_deliver("world-a", "world-b", 32);
     assert_eq!(deliver_audit.action, PORTAL_DELIVER_ACTION);
 
-    let refusal_audit = audit_for_refusal(PORTAL_SEND_ACTION, &revoked_err, "world-a", "world-b", 32);
+    let refusal_audit =
+        audit_for_refusal(PORTAL_SEND_ACTION, &revoked_err, "world-a", "world-b", 32);
     assert_eq!(refusal_audit.outcome, "refused");
 }
 

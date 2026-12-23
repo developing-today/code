@@ -60,8 +60,9 @@ impl MiniCast {
         let sessions = keys
             .into_iter()
             .map(|(key, (verifying, state))| {
-                let session = Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
-                    .expect("session init");
+                let session =
+                    Session::init(verifying, state, reg.clone(), &scheme_policy(SCHEME_V1))
+                        .expect("session init");
                 (key, session)
             })
             .collect();
@@ -112,7 +113,10 @@ fn create_and_send_deliver_plaintext_between_members() {
         .expect("create");
     assert!(cast.sessions[&a].is_welcomed());
     assert_eq!(cast.sessions[&a].epoch_count(), 1);
-    assert_eq!(cast.sessions[&a].members().expect("m"), BTreeSet::from([a, b]));
+    assert_eq!(
+        cast.sessions[&a].members().expect("m"),
+        BTreeSet::from([a, b])
+    );
 
     cast.sessions
         .get_mut(&b)
@@ -135,5 +139,8 @@ fn create_and_send_deliver_plaintext_between_members() {
         .expect("b")
         .process(&msgs[0])
         .expect("b decrypts");
-    assert_eq!(received, vec![Received::Plaintext(b"secret payload".to_vec())]);
+    assert_eq!(
+        received,
+        vec![Received::Plaintext(b"secret payload".to_vec())]
+    );
 }

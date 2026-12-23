@@ -18,11 +18,25 @@ fn frame_strategy() -> impl Strategy<Value = FrameV1> {
         any::<u64>(),
         any::<u64>(),
         any::<u64>(),
-        prop::collection::vec((1u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..=16)), 0..=4),
+        prop::collection::vec(
+            (1u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..=16)),
+            0..=4,
+        ),
         prop::collection::vec(any::<u8>(), 0..=64),
     )
         .prop_map(
-            |(minor, kind, flags, sender, recipient, stream_id, sequence, timestamp_ms, extensions, payload)| {
+            |(
+                minor,
+                kind,
+                flags,
+                sender,
+                recipient,
+                stream_id,
+                sequence,
+                timestamp_ms,
+                extensions,
+                payload,
+            )| {
                 FrameV1 {
                     major: SCHEMA_MAJOR,
                     minor,
@@ -48,7 +62,10 @@ fn carrier_registry_class_and_security_tier_invariants() {
             "registered carrier {name} must map to a CarrierClass"
         );
         let tier = carrier::security_tier_of(name).expect("registered carrier must have a tier");
-        assert!((1..=3).contains(&tier), "tier out of range for {name}: {tier}");
+        assert!(
+            (1..=3).contains(&tier),
+            "tier out of range for {name}: {tier}"
+        );
     }
     assert_eq!(carrier::class_of("unknown-carrier"), None);
     assert_eq!(carrier::security_tier_of("unknown-carrier"), None);

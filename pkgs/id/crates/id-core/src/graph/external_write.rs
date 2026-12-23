@@ -91,7 +91,10 @@ impl fmt::Display for RegisterError {
         match self {
             Self::Malformed(what) => write!(f, "malformed schema: {what}"),
             Self::VersionConflict { type_name, version } => {
-                write!(f, "schema {type_name} v{version} already registered differently")
+                write!(
+                    f,
+                    "schema {type_name} v{version} already registered differently"
+                )
             }
         }
     }
@@ -238,7 +241,9 @@ impl SchemaRegistry {
     /// The highest registered version of a type, if any.
     #[must_use]
     pub fn latest_version(&self, type_name: &str) -> Option<u32> {
-        self.types.get(type_name).and_then(|v| v.keys().next_back().copied())
+        self.types
+            .get(type_name)
+            .and_then(|v| v.keys().next_back().copied())
     }
 
     /// Validate a submission against the registered schema version.
@@ -253,10 +258,12 @@ impl SchemaRegistry {
             .types
             .get(&sub.type_name)
             .ok_or_else(|| ValidateError::UnknownType(sub.type_name.clone()))?;
-        let def = versions.get(&sub.version).ok_or(ValidateError::UnknownVersion {
-            type_name: sub.type_name.clone(),
-            version: sub.version,
-        })?;
+        let def = versions
+            .get(&sub.version)
+            .ok_or(ValidateError::UnknownVersion {
+                type_name: sub.type_name.clone(),
+                version: sub.version,
+            })?;
         for (name, value) in &sub.fields {
             let spec = def
                 .fields
@@ -330,7 +337,12 @@ impl AdmissionLedger {
     /// `idempotency_key` names the submission, `payload_digest` is a
     /// digest of its canonical payload, and `epoch` is the writer epoch
     /// the submission was stamped in.
-    pub fn admit(&mut self, idempotency_key: &str, payload_digest: u64, epoch: u64) -> AdmitOutcome {
+    pub fn admit(
+        &mut self,
+        idempotency_key: &str,
+        payload_digest: u64,
+        epoch: u64,
+    ) -> AdmitOutcome {
         if epoch < self.epoch {
             return AdmitOutcome::StaleEpoch;
         }

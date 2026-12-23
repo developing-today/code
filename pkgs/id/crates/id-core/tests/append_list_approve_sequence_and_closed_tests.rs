@@ -39,7 +39,10 @@ fn approve_assigns_sequence_at_approval_time_and_refuses_when_closed() {
 
     // Guest submits first (pending).
     let (hg, sg) = sign_obj(&guest, b"guest");
-    let pid = match srv.submit("a/items", b"guest", &hg, &guest.verifying_key(), &sg).unwrap() {
+    let pid = match srv
+        .submit("a/items", b"guest", &hg, &guest.verifying_key(), &sg)
+        .unwrap()
+    {
         SubmitOutcome::Pending(id) => id,
         other => panic!("expected Pending, got {other:?}"),
     };
@@ -52,12 +55,21 @@ fn approve_assigns_sequence_at_approval_time_and_refuses_when_closed() {
 
     // Closed attribute refuses approval.
     srv.close("a/items", &owner.verifying_key()).unwrap();
-    assert_eq!(srv.approve("a/items", &approver.verifying_key(), pid), Err(Refusal::NotOpened));
+    assert_eq!(
+        srv.approve("a/items", &approver.verifying_key(), pid),
+        Err(Refusal::NotOpened)
+    );
 
     // Reopen and approve -> takes seq 1.
     srv.open("a/items", &owner.verifying_key()).unwrap();
-    assert_eq!(srv.approve("a/items", &guest.verifying_key(), pid), Err(Refusal::NotAuthorized));
-    assert_eq!(srv.approve("a/items", &approver.verifying_key(), pid), Ok(1));
+    assert_eq!(
+        srv.approve("a/items", &guest.verifying_key(), pid),
+        Err(Refusal::NotAuthorized)
+    );
+    assert_eq!(
+        srv.approve("a/items", &approver.verifying_key(), pid),
+        Ok(1)
+    );
     assert_eq!(
         srv.own_state("a/items", &guest.verifying_key(), &hg),
         Ok(Some(SubmissionState::Appended(1)))

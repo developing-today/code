@@ -1238,22 +1238,32 @@ fn spawn_staggered_ticker(
     let (senders, receivers): (Vec<_>, Vec<_>) = (0..lanes)
         .map(|_| tokio::sync::mpsc::unbounded_channel())
         .unzip();
-    let name = if lanes == 1 { "fuel-spin-ticker" } else { "many-worlds-ticker" };
+    let name = if lanes == 1 {
+        "fuel-spin-ticker"
+    } else {
+        "many-worlds-ticker"
+    };
     let handle = std::thread::Builder::new()
         .name(name.to_owned())
         .spawn(move || {
             for tick in 0..ticks {
                 let mut alive = false;
                 for (index, tx) in senders.iter().enumerate() {
-                    if tx.is_closed() { continue; }
+                    if tx.is_closed() {
+                        continue;
+                    }
                     alive = true;
                     let phase = index as u64 * interval_nanos / lanes as u64;
                     let deadline = start + Duration::from_nanos(tick * interval_nanos + phase);
                     let now = Instant::now();
-                    if deadline > now { std::thread::sleep(deadline - now); }
+                    if deadline > now {
+                        std::thread::sleep(deadline - now);
+                    }
                     let _ = tx.send(deadline);
                 }
-                if !alive { break; }
+                if !alive {
+                    break;
+                }
             }
         })
         .map_err(|error| anyhow::anyhow!("spawn {name} thread: {error}"))?;
@@ -2473,7 +2483,8 @@ async fn check_precise_ticker_delivers_the_schedule_in_order() -> Result<()> {
 /// instead of letting it sleep out the whole schedule.
 async fn check_precise_ticker_stops_when_the_driver_is_gone() -> Result<()> {
     let start = Instant::now() + Duration::from_millis(5);
-    let (rx, ticker) = spawn_staggered_ticker(start, 10_000, 10_000_000, 1).context("spawn ticker")?;
+    let (rx, ticker) =
+        spawn_staggered_ticker(start, 10_000, 10_000_000, 1).context("spawn ticker")?;
     drop(rx);
     std::thread::sleep(Duration::from_millis(200));
     assert!(ticker.is_finished());

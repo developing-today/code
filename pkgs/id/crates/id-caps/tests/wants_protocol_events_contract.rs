@@ -91,7 +91,8 @@ fn standardized_cap_error_reasons_match_wire_codes() -> Result<(), Box<dyn Error
         assert_eq!(err.code(), expected_code);
         assert_eq!(err.reason().map(String::as_str), Some(expected_reason));
 
-        let req_ev: serde_json::Value = serde_json::from_str(&result_event("r0", Err(err.clone())))?;
+        let req_ev: serde_json::Value =
+            serde_json::from_str(&result_event("r0", Err(err.clone())))?;
         assert_eq!(req_ev["cap"], "result");
         assert_eq!(req_ev["id"], "r0");
         assert_eq!(req_ev["ok"], false);
@@ -132,10 +133,7 @@ fn cap_ledger_decide_for_enforces_precedence_and_sensor_exclusion() -> Result<()
         Decision::Deny(CapError::unknown())
     );
     assert_eq!(
-        ledger
-            .usage()
-            .get(UNKNOWN_CAP_USAGE_KEY)
-            .map(|u| u.denied),
+        ledger.usage().get(UNKNOWN_CAP_USAGE_KEY).map(|u| u.denied),
         Some(1)
     );
 

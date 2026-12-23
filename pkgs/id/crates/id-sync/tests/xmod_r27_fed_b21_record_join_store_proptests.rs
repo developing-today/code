@@ -55,25 +55,27 @@ fn arb_envelope() -> impl Strategy<Value = Envelope> {
         any::<[u8; 32]>(),
         any::<u64>(),
     )
-        .prop_map(|(signer, verifying_key, sig_half, scope, payload, event_id, issued_at)| {
-            let signature = sig_half.map(|half| {
-                let mut sig = [0u8; 64];
-                sig[..32].copy_from_slice(&half);
-                sig[32..].copy_from_slice(&half);
-                sig
-            });
-            let digest = payload_digest(&payload);
-            Envelope {
-                signer,
-                verifying_key,
-                signature,
-                scope,
-                payload,
-                payload_digest: digest,
-                event_id,
-                issued_at,
-            }
-        })
+        .prop_map(
+            |(signer, verifying_key, sig_half, scope, payload, event_id, issued_at)| {
+                let signature = sig_half.map(|half| {
+                    let mut sig = [0u8; 64];
+                    sig[..32].copy_from_slice(&half);
+                    sig[32..].copy_from_slice(&half);
+                    sig
+                });
+                let digest = payload_digest(&payload);
+                Envelope {
+                    signer,
+                    verifying_key,
+                    signature,
+                    scope,
+                    payload,
+                    payload_digest: digest,
+                    event_id,
+                    issued_at,
+                }
+            },
+        )
 }
 
 proptest! {

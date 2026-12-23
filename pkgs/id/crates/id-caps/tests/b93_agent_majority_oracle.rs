@@ -54,7 +54,11 @@ fn visitor_grant_act_and_revoke_follow_role_ceiling() {
         visitors.grant(&reg, "intruder", key, VISITOR_ROLE, 100),
         Err(VisitorError::NotOwner)
     );
-    assert!(visitors.grant(&reg, "owner-a", key, VISITOR_ROLE, 101).is_ok());
+    assert!(
+        visitors
+            .grant(&reg, "owner-a", key, VISITOR_ROLE, 101)
+            .is_ok()
+    );
     assert!(visitors.is_visitor(&key));
     assert_eq!(
         visitors.grant(&reg, "owner-a", key, VISITOR_ROLE, 102),
@@ -101,7 +105,9 @@ fn visitor_act_outside_ceiling_is_refused_with_stable_code() {
     let reg = registry_with_visitor();
     let mut visitors = Visitors::new("world-1", "owner-a");
     let key = [9u8; 32];
-    visitors.grant(&reg, "owner-a", key, VISITOR_ROLE, 200).unwrap();
+    visitors
+        .grant(&reg, "owner-a", key, VISITOR_ROLE, 200)
+        .unwrap();
 
     let err = visitors
         .act(

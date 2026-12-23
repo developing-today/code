@@ -32,14 +32,20 @@ fn validate_verifies_signature_and_records_deltas() {
 
     store.stage(signed(&key, 1, &["AA", "BB"])).unwrap();
     let rec1 = store.validate("op-list", 1, &vk).unwrap();
-    assert_eq!(store.state_of("op-list", 1), Some(ListVersionState::Validated));
+    assert_eq!(
+        store.state_of("op-list", 1),
+        Some(ListVersionState::Validated)
+    );
     assert_eq!(rec1.supplier_key, hex_encode(vk.as_bytes()));
     assert_eq!(rec1.entry_count_delta, 2);
     assert_eq!(rec1.previous_version, None);
 
     store.stage(signed(&key, 2, &["AA"])).unwrap();
     let rec2 = store.validate("op-list", 2, &vk).unwrap();
-    assert_eq!(store.state_of("op-list", 2), Some(ListVersionState::Validated));
+    assert_eq!(
+        store.state_of("op-list", 2),
+        Some(ListVersionState::Validated)
+    );
     assert_eq!(rec2.entry_count_delta, -1);
     assert_eq!(rec2.previous_version, Some(1));
 }

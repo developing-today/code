@@ -35,7 +35,8 @@ fn sample_query(graph_id: u8) -> Query {
 }
 
 fn sample_snapshot() -> Snapshot {
-    let record = EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [1_u8; 32]));
+    let record =
+        EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [1_u8; 32]));
     let assertion = StoredAssertion {
         record,
         index: 0,
@@ -72,8 +73,15 @@ fn ceiling_cap_attenuation_and_serve_enforcement() {
         Err(CeilingAttenuateError::RaisedCeiling)
     );
 
-    let page = serve_within_ceiling(&cap, &query, &snapshot, &frontier(8), &Profile::INITIAL, 500)
-        .unwrap();
+    let page = serve_within_ceiling(
+        &cap,
+        &query,
+        &snapshot,
+        &frontier(8),
+        &Profile::INITIAL,
+        500,
+    )
+    .unwrap();
     assert_eq!(page.rows.len(), 1);
     assert!(page.complete);
 

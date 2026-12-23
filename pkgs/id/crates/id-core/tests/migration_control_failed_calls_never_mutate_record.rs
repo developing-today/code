@@ -30,8 +30,14 @@ fn failed_mutations_leave_record_identical_to_snapshot() {
     assert_eq!(rec, snapshot);
 
     assert!(
-        rec.apply(Transition::CompleteSwitch, &TransitionId(String::from("bad")), 0, 1, 1_500)
-            .is_err()
+        rec.apply(
+            Transition::CompleteSwitch,
+            &TransitionId(String::from("bad")),
+            0,
+            1,
+            1_500
+        )
+        .is_err()
     );
     assert_eq!(rec, snapshot);
 }
