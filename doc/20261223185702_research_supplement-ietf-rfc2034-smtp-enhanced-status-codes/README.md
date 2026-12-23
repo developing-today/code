@@ -37,14 +37,14 @@ Important structural rules from RFC 2034 Section 4:
 
 ## 3. Common Subject/Detail Categories (RFC 3463 Registry)
 
-| Enhanced Code | Meaning | Typical SMTP Code |
-| :--- | :--- | :--- |
-| `2.1.0` / `2.1.5` | Originator / destination address valid | `250` |
-| `4.2.2` | Mailbox full (transient) | `452` |
-| `4.7.0` | Temporary security/policy/greylisting deferral | `451` |
-| `5.1.1` | Bad destination mailbox address (user unknown) | `550` |
-| `5.3.4` | Message too big for system | `552` |
-| `5.7.1` | Delivery not authorized / policy or DMARC/SPF rejection | `550` |
+| Enhanced Code     | Meaning                                                 | Typical SMTP Code |
+| :---------------- | :------------------------------------------------------ | :---------------- |
+| `2.1.0` / `2.1.5` | Originator / destination address valid                  | `250`             |
+| `4.2.2`           | Mailbox full (transient)                                | `452`             |
+| `4.7.0`           | Temporary security/policy/greylisting deferral          | `451`             |
+| `5.1.1`           | Bad destination mailbox address (user unknown)          | `550`             |
+| `5.3.4`           | Message too big for system                              | `552`             |
+| `5.7.1`           | Delivery not authorized / policy or DMARC/SPF rejection | `550`             |
 
 ## 4. Operational and Engineering Relevance
 

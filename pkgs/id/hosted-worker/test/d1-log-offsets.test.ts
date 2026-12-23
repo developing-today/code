@@ -412,3 +412,30 @@ test("a D1 pull and a HELLO read no table of events in full", async () => {
     });
   assert.deepEqual(scans, []);
 });
+
+test("the D1 pull page matches the whole-set pull it replaced, page by page", async () => {
+  const { store } = await d1Store();
+  for (const [i, batch] of (await mixedBatches()).entries()) await store.ingestBatch(batch, NOW + i);
+  const entries = await store.syncEntries();
+  const authors = [...new Set(entries.map((e) => e.author))];
+  for (const positions of [
+    new Map<string, number>(),
+    new Map([[authors[0], 1]]),
+    new Map(authors.map((a) => [a, 2])),
+  ]) {
+    const all = entries
+      .filter((e) => e.seq >= (positions.get(e.author) ?? 0))
+      .sort((a, b) =>
+        a.author < b.author ? -1 : a.author > b.author ? 1 : a.seq - b.seq || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      )
+      .map((e) => e.id);
+    for (let max = 1; max <= all.length + 1; max++) {
+      const page = await store.eventsFrom(positions, max);
+      assert.deepEqual(
+        page.events.map((e) => e.id),
+        all.slice(0, max),
+      );
+      assert.equal(page.more, all.length > max);
+    }
+  }
+});

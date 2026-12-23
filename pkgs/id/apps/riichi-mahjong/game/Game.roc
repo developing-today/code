@@ -1,6 +1,7 @@
 import hash.Sha256
 import rng.Rng
 import json.JsonText
+import lib.RocText
 
 ## Pure-Roc 4-player Riichi Mahjong with SHA-256 wall commitment
 ## (via id-hash) and a solvable-by-construction Shanghai Solitaire mode.
@@ -181,11 +182,11 @@ tile_code = |t| {
 }
 
 tile_code_lower : U64 -> Str
-tile_code_lower = |t| ascii_lower(tile_code(t))
+tile_code_lower = |t| RocText.lowercase(tile_code(t))
 
 parse_tile_code : Str -> Try(U64, [Invalid])
 parse_tile_code = |raw| {
-    s = ascii_lower(Str.trim(raw))
+    s = RocText.lowercase(Str.trim(raw))
     bytes = Str.to_utf8(s)
     if List.len(bytes) == 2 {
         a = List.get(bytes, 0) ?? 0
@@ -1163,31 +1164,9 @@ shanghai_tile_by_id = |tiles, target_id| {
 # Command Dispatch
 # ---------------------------------------------------------------------------
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
@@ -1209,7 +1188,7 @@ split_words = |s| List.keep_if(Str.split_on(Str.trim(s), " "), |w| w != "")
 
 resolve_discard_arg : List(U64), Str -> Try(U64, [Invalid])
 resolve_discard_arg = |hand, arg| {
-    match parse_canonical_u64(arg) {
+    match RocText.canonical_u64(arg) {
         Ok(idx1) => if idx1 >= 1 and idx1 <= List.len(hand) { Ok(idx1 - 1) } else { Err(Invalid) }
         Err(_) => match parse_tile_code(arg) {
             Ok(code) => {
@@ -1421,7 +1400,7 @@ handle_pass = |m| {
 
 handle_shanghai_pair : Model, Str, Str -> Model
 handle_shanghai_pair = |m, a_str, b_str| {
-    match (parse_canonical_u64(a_str), parse_canonical_u64(b_str)) {
+    match (RocText.canonical_u64(a_str), RocText.canonical_u64(b_str)) {
         (Ok(id_a), Ok(id_b)) => {
             if id_a == id_b {
                 { ..m, notice: "Pick two different tile IDs." }
@@ -1503,7 +1482,7 @@ handle_shanghai_undo = |m| {
 
 dispatch : Model, Str -> Model
 dispatch = |m, raw_cmd| {
-    words = split_words(ascii_lower(Str.trim(raw_cmd)))
+    words = split_words(RocText.lowercase(Str.trim(raw_cmd)))
     verb = List.get(words, 0) ?? ""
     arg1 = List.get(words, 1) ?? ""
     arg2 = List.get(words, 2) ?? ""
@@ -1579,7 +1558,7 @@ dispatch = |m, raw_cmd| {
 update : Model, U64, Str -> Model
 update = |m, _dt, raw| {
     trimmed = Str.trim(raw)
-    lower = ascii_lower(trimmed)
+    lower = RocText.lowercase(trimmed)
     words = split_words(lower)
     verb = List.get(words, 0) ?? ""
     arg1 = List.get(words, 1) ?? ""
@@ -1587,7 +1566,7 @@ update = |m, _dt, raw| {
         fresh = init(m.seed)
         { ..fresh, mode: m.mode, notice: "Reset ${if m.mode == Shanghai { "Shanghai" } else { "Riichi" }} (seed ${m.seed.to_str()})." }
     } else if verb == "seed" {
-        match parse_canonical_u64(arg1) {
+        match RocText.canonical_u64(arg1) {
             Ok(n) => init(n)
             Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
         }
@@ -1601,7 +1580,7 @@ update = |m, _dt, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -1962,7 +1941,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["RM1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= 1000000 or count > max_command_log {
                         init(0)

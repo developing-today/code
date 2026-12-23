@@ -5,6 +5,7 @@ import spatial.FieldOfView
 import spatial.Fog
 import path.GridPath
 import json.JsonText
+import lib.RocText
 
 ## Vaultbreak — Dual-phase cyber-heist & counter-hack over deterministic security vault graphs.
 ## Integrates:
@@ -575,19 +576,10 @@ record_cmd = |m, raw_cmd| {
 
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
-    }
-}
-
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
     }
 }
 
@@ -789,7 +781,7 @@ advance_breach_turn = |m, trace_cost, fov_radius, frame_state, base_notice| {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = ascii_lower(Str.trim(raw))
+    cmd = RocText.lowercase(Str.trim(raw))
     if cmd == "" or cmd == "tick" {
         m
     } else if cmd == "reset" {
@@ -797,7 +789,7 @@ update = |m, _pid, raw| {
         { ..fresh, notice: "Session reset (seed ${m.seed.to_str()}). Breach ${fresh.vault_name}!" }
     } else if Str.starts_with(cmd, "seed ") {
         arg = Str.trim(Str.drop_prefix(cmd, "seed "))
-        match parse_canonical_u64(arg) {
+        match RocText.canonical_u64(arg) {
             Ok(s) => {
                 fresh = init(s)
                 { ..fresh, notice: "Seed set to ${fresh.seed.to_str()}. Breach ${fresh.vault_name}!" }
@@ -812,7 +804,7 @@ update = |m, _pid, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -1160,7 +1152,7 @@ cmd_overlay = |m, arg| {
     } else if arg == "off" {
         { ..m, overlay_on: Bool.False, notice: "Overlay OFF." }
     } else {
-        match parse_canonical_u64(arg) {
+        match RocText.canonical_u64(arg) {
             Ok(t) => {
                 dur = Overlay.duration_ticks(m.timeline)
                 ctrl = Overlay.seek_clamped(Overlay.control_init, dur, t)
@@ -1279,7 +1271,7 @@ cmd_build_set = |m, xs, ys, kind| {
     if m.mode != Build {
         { ..m, notice: "Enter Architect Mode first with 'mode build'." }
     } else {
-        match (parse_canonical_u64(xs), parse_canonical_u64(ys), parse_tile_arg(kind)) {
+        match (RocText.canonical_u64(xs), RocText.canonical_u64(ys), parse_tile_arg(kind)) {
             (Ok(x), Ok(y), Ok(action)) => {
                 if !in_bounds(x, y) {
                     { ..m, notice: "Out of bounds (x: 0-10, y: 0-6)." }
@@ -1727,19 +1719,6 @@ records = |m| {
 # Canonical Versioned Snapshot / Restore (VB1:<seed>:<count>:<tape>)
 # ---------------------------------------------------------------------------
 
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 snapshot : Model -> Str
 snapshot = |m| {
     count = List.len(m.command_log)
@@ -1751,7 +1730,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["VB1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= 1000000 or count > max_command_log {
                         init(0)

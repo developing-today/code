@@ -205,7 +205,7 @@ fill = |seed, salt, white, runs| {
             free = List.keep_if(List.map(seq(9), |d| d + 1), |d| !(holds(used, d)))
             next = Rng.step(acc.rng)
             pick = if List.is_empty(free) { 1 } else { List.get(free, (next / 1024) % List.len(free)) ?? 1 }
-            { digits: put_at(acc.digits, i, pick), rng: next }
+            { digits: RocList.replace_at(acc.digits, i, pick), rng: next }
         }
     })
     filled.digits
@@ -277,7 +277,7 @@ handle_as = |model, who| {
 
 handle_new : Model, Str -> Model
 handle_new = |model, seed_text| {
-    seed = parse_u64_or(seed_text, 0)
+    seed = RocText.digits_u64_or(seed_text, 12, 0)
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else {
@@ -319,8 +319,8 @@ act = |model, text| {
 ## The white cell at a row and column, or none.
 cell_at : Model, Str, Str -> U64
 cell_at = |model, row_text, col_text| {
-    r = parse_u64_or(row_text, 999)
-    c = parse_u64_or(col_text, 999)
+    r = RocText.digits_u64_or(row_text, 12, 999)
+    c = RocText.digits_u64_or(col_text, 12, 999)
     i = r * model.width + c
     if r < model.height and c < model.width and bool_at(model.white, i) { i } else { 9999 }
 }
@@ -331,7 +331,7 @@ spot = |model, i| "row ${U64.to_str(i / model.width)} col ${U64.to_str(i % model
 do_set : Model, Str, Str, Str -> Model
 do_set = |model, row_text, col_text, digit_text| {
     i = cell_at(model, row_text, col_text)
-    d = parse_u64_or(digit_text, 99)
+    d = RocText.digits_u64_or(digit_text, 12, 99)
     if model.phase != "solve" {
         fail(model, "solved_say_next")
     } else if i == 9999 {
@@ -339,7 +339,7 @@ do_set = |model, row_text, col_text, digit_text| {
     } else if d > 9 {
         fail(model, "digit_1_to_9")
     } else {
-        placed = { ..model, entries: put_at(model.entries, i, d), marks: if d > 0 { put_at(model.marks, i, 0) } else { model.marks } }
+        placed = { ..model, entries: RocList.replace_at(model.entries, i, d), marks: if d > 0 { RocList.replace_at(model.marks, i, 0) } else { model.marks } }
         said = if d == 0 { "CLEAR ${spot(model, i)}" } else { "SET ${spot(model, i)} ${U64.to_str(d)}" }
         settle(placed, said)
     }
@@ -360,7 +360,7 @@ do_mark = |model, row_text, col_text, digits_text| {
         fail(model, "cell_is_filled")
     } else {
         bits = List.fold(wanted, at(model.marks, i), |acc, d| U64.bitwise_xor(acc, bit(d)))
-        marked = { ..model, marks: put_at(model.marks, i, bits) }
+        marked = { ..model, marks: RocList.replace_at(model.marks, i, bits) }
         { ..marked, last_msg: "MARK ${spot(model, i)} ${marks_text(bits)}" }
     }
 }
@@ -426,7 +426,7 @@ do_hint = |model| {
         fail(model, "nothing_to_hint")
     } else {
         d = at(model.digits, target)
-        hinted = log({ ..model, entries: put_at(model.entries, target, d), marks: put_at(model.marks, target, 0), hints: model.hints + 1 }, "hint at ${spot(model, target)}")
+        hinted = log({ ..model, entries: RocList.replace_at(model.entries, target, d), marks: RocList.replace_at(model.marks, target, 0), hints: model.hints + 1 }, "hint at ${spot(model, target)}")
         settle(hinted, "HINT ${spot(model, target)} ${U64.to_str(d)}")
     }
 }
@@ -602,9 +602,6 @@ restore = |raw| match RocJson.decode(raw) {
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
 
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
-
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
 
@@ -643,18 +640,6 @@ digits = |bytes, start, count| {
                 { ok: Bool.False, value: 0 }
             }
         })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
     }
 }
 

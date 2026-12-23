@@ -24,14 +24,15 @@ Aya (`aya-rs/aya`, ~4,971 GitHub stars, 100% documented on docs.rs) is a pure-Ru
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Aya (`0.16.0`, Pure Rust) | `libbpf-rs` (Rust wrapper over C `libbpf`) | Trade-Off |
-| :--- | :--- | :--- | :--- |
-| Build & Nix hygiene | Pure Rust (no Clang/kernel headers/C `libbpf` build) | Requires `libbpf` C build + Clang for `.bpf.c` | Dramatically simpler hermetic Nix & cross-compile (`x86_64` ↔ `aarch64`) builds |
-| Shared types | Share `#[repr(C)]` structs directly between `aya-ebpf` and userspace Rust | Manual C-to-Rust `bindgen` structs | Eliminates kernel/userspace struct-layout drift |
-| Kernel feature lag | Reimplements CO-RE/BTF loader in `aya-obj` | Tracks upstream Linux `libbpf` immediately | Bleeding-edge kernel BPF features may land in `libbpf` slightly earlier |
-| BPF verifier ergonomics | `aya-ebpf` compiles via nightly Rust `bpfel-unknown-none` | Mature Clang BPF backend | Nightly Rust BPF codegen occasionally needs verifier-friendly loop/bounds hints |
+| Dimension               | Aya (`0.16.0`, Pure Rust)                                                 | `libbpf-rs` (Rust wrapper over C `libbpf`)     | Trade-Off                                                                       |
+| :---------------------- | :------------------------------------------------------------------------ | :--------------------------------------------- | :------------------------------------------------------------------------------ |
+| Build & Nix hygiene     | Pure Rust (no Clang/kernel headers/C `libbpf` build)                      | Requires `libbpf` C build + Clang for `.bpf.c` | Dramatically simpler hermetic Nix & cross-compile (`x86_64` ↔ `aarch64`) builds |
+| Shared types            | Share `#[repr(C)]` structs directly between `aya-ebpf` and userspace Rust | Manual C-to-Rust `bindgen` structs             | Eliminates kernel/userspace struct-layout drift                                 |
+| Kernel feature lag      | Reimplements CO-RE/BTF loader in `aya-obj`                                | Tracks upstream Linux `libbpf` immediately     | Bleeding-edge kernel BPF features may land in `libbpf` slightly earlier         |
+| BPF verifier ergonomics | `aya-ebpf` compiles via nightly Rust `bpfel-unknown-none`                 | Mature Clang BPF backend                       | Nightly Rust BPF codegen occasionally needs verifier-friendly loop/bounds hints |
 
 ### Key Failure Modes
+
 - **4-Byte Alignment Panic/Error on `Ebpf::load`**: Passing an unaligned `include_bytes!` slice instead of `include_bytes_aligned!` fails ELF parsing ([aya::Ebpf Docs](https://docs.rs/aya/latest/aya/type.Bpf.html)).
 - **Kernel Privileges & Talos Immutability**: Loading eBPF programs requires `CAP_BPF` + `CAP_PERFMON` (or `CAP_NET_ADMIN` for XDP/TC) and `/sys/kernel/btf/vmlinux` enabled in the kernel; on Talos Linux, unprivileged pods cannot attach probes without explicit privileged DaemonSet security contexts.
 - **`maps_disjoint_mut` Duplicate Name Panic**: Passing duplicate map names panics at runtime and checks duplicates in `O(n^2)` time ([aya::Ebpf Docs](https://docs.rs/aya/latest/aya/type.Bpf.html)).

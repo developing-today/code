@@ -23,14 +23,15 @@ OpenEBS Mayastor is a CNCF-ecosystem, Rust-written, userspace replicated block s
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | OpenEBS Mayastor (SPDK / NVMe-oF) | LINSTOR / DRBD 9.3 (Kernel-Space) | Trade-Off |
-| :--- | :--- | :--- | :--- |
-| Data plane | Userspace Rust + SPDK busy-polling over NVMe-TCP | Linux kernel DRBD module (`drbd` + `linstor`) | Mayastor eliminates kernel context switches on fast NVMe, but burns dedicated CPU cores continuously |
-| Resource floor | >= 3 NVMe nodes, 2+ dedicated cores, 2 GiB HugePages/node | Lightweight idle CPU; no HugePages floor; works on SATA/NVMe/LVM/ZFS | LINSTOR/DRBD fits smaller/heterogeneous homelab nodes much more comfortably |
-| Talos integration | Built-in `nvme-tcp` kernel support, needs Helm initContainer override | Requires Talos DRBD system extension (via Image Factory) | Mayastor avoids out-of-tree kernel module extensions, but imposes strict SPDK CPU/HugePage tuning |
-| Node maintenance | **Must** use `kubectl mayastor cordon/drain` + wait for `3/3 Online` | Piraeus Operator + DRBD quorum/tiebreaker + LINSTOR evacuate | Standard `kubectl drain` can cause data loss on Mayastor if multiple replicas drop |
+| Dimension         | OpenEBS Mayastor (SPDK / NVMe-oF)                                     | LINSTOR / DRBD 9.3 (Kernel-Space)                                    | Trade-Off                                                                                            |
+| :---------------- | :-------------------------------------------------------------------- | :------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------- |
+| Data plane        | Userspace Rust + SPDK busy-polling over NVMe-TCP                      | Linux kernel DRBD module (`drbd` + `linstor`)                        | Mayastor eliminates kernel context switches on fast NVMe, but burns dedicated CPU cores continuously |
+| Resource floor    | >= 3 NVMe nodes, 2+ dedicated cores, 2 GiB HugePages/node             | Lightweight idle CPU; no HugePages floor; works on SATA/NVMe/LVM/ZFS | LINSTOR/DRBD fits smaller/heterogeneous homelab nodes much more comfortably                          |
+| Talos integration | Built-in `nvme-tcp` kernel support, needs Helm initContainer override | Requires Talos DRBD system extension (via Image Factory)             | Mayastor avoids out-of-tree kernel module extensions, but imposes strict SPDK CPU/HugePage tuning    |
+| Node maintenance  | **Must** use `kubectl mayastor cordon/drain` + wait for `3/3 Online`  | Piraeus Operator + DRBD quorum/tiebreaker + LINSTOR evacuate         | Standard `kubectl drain` can cause data loss on Mayastor if multiple replicas drop                   |
 
 ### Key Failure Modes
+
 - **SPDK Busy-Polling vs. Kubernetes CFS Throttling**: SPDK continuously polls NVMe queues even at zero IOPS. If Kubernetes assigns a CPU `limit` (CFS quota) to `io-engine`, polling rapidly exhausts the quota, causing `nr_throttled` spikes in `/sys/fs/cgroup/cpu/cpu.stat` and severe tail-latency stalls ([Deviqon Apr 2026](https://www.deviqon.com/blog/post/deploying-openebs-mayastor-talos-linux)). Storage pods require guaranteed/pinned CPU management without restrictive CFS throttling.
 - **Data Loss from Standard `kubectl drain`**: Standard `kubectl drain` is unaware of Mayastor replica geometry; draining two nodes sequentially before `kubectl mayastor get volume <id>` finishes `REBUILDING` back to `Online` (`3/3`) risks immediate volume outage or data loss ([Deviqon Apr 2026](https://www.deviqon.com/blog/post/deploying-openebs-mayastor-talos-linux)).
 - **Idle Power & Core Tax in Homelabs**: Dedicating 2+ continuously spinning SPDK cores per node increases idle wattage and heat on Threadripper/homelab clusters compared to interrupt-driven kernel DRBD.

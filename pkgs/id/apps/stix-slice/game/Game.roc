@@ -1,6 +1,7 @@
 import overlay.Overlay
 import rng.Rng
 import json.JsonText
+import lib.RocText
 
 ## Stix Slice — deterministic Qix-style area-slicing arcade game across 5
 ## escalating stages. Integrates id-replay-overlay for simultaneous multi-attempt
@@ -957,18 +958,9 @@ step_player_repeat = |m, dx, dy, count| {
 # Command Parsing & Update
 # ---------------------------------------------------------------------------
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
@@ -1003,7 +995,7 @@ parse_step_count = |tok| {
 }
 
 split_tokens : Str -> List(Str)
-split_tokens = |s| List.keep_if(Str.split_on(ascii_lower(Str.trim(s)), " "), |t| t != "")
+split_tokens = |s| List.keep_if(Str.split_on(RocText.lowercase(Str.trim(s)), " "), |t| t != "")
 
 update : Model, U64, Str -> Model
 update = |m, _ts, raw_input| {
@@ -1311,19 +1303,6 @@ records = |m| {
 # Canonical Versioned Snapshot / Restore (SS1:<seed>:<count>:<tape>)
 # ---------------------------------------------------------------------------
 
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 snapshot : Model -> Str
 snapshot = |m| {
     count = List.len(m.command_log)
@@ -1335,7 +1314,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["SS1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= 1000000 or count > max_command_log {
                         init(0)
