@@ -1373,6 +1373,8 @@ export function pageConnected() {
 if (typeof document !== "undefined" && document.querySelector('script[src="/try/community/panel.mjs"]')) {
   const room = defaultRoom(new URL(location.href), document.body.dataset.graphRoom);
   if (room) {
+    if (primaryRoom(new URL(location.href)) && window===window.top && document.body.dataset.privateSaves==="device")
+      await import("/try/store/device-id.mjs").then(m=>m.openDeviceSession()).catch(()=>false);
     startFollowing({guard:pageConnected});
     mount(room);
   }

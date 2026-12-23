@@ -2405,6 +2405,9 @@ function cabinetTools() {
 }
 
 async function start() {
+  if (!edition && document.body.dataset.privateSaves==="device" && window===window.top && !hasOverride(new URL(location.href).searchParams)) {
+    await import(new URL("/try/store/device-id.mjs",location.href).href).then(m=>m.openDeviceSession()).catch(()=>false);
+  }
   if (id==="garden" && !edition) {
     const main=document.querySelector("main");
     await mountGarden(main);
@@ -2444,7 +2447,11 @@ async function start() {
   document.title = $("title").textContent = meta.title;
   checklistLocalization = id === "checklist"
     ? await loadChecklistLocalization({appVersion:meta.version}) : null;
-  const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
+  // Abyss stores its run ledger in the snapshot. The hosted progress
+  // service packs each revision as a private graph under the active ID.
+  const privateLedger=id==="abyss-ledger" && !edition && document.body.hasAttribute("data-private-saves");
+  const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]) &&
+    !(privateLedger && (cap==="graph" || cap==="graph.read")));
   const unsupportedLabels = [...new Set(unsupported.map(capName))];
   const notes = unsupportedLabels.length ? "This local session can't reach "+formatList(unsupportedLabels)+
     " — the app still works with what's saved in this browser" : "";

@@ -2225,6 +2225,10 @@ async function start() {
   const initialGenre = parseGenreParam(location.search);
   activeGenre = initialGenre;
   [app,data] = await Promise.all([WebWasmApp.load("./launchpad.wasm"),api()]);
+  if (accounts && data.actor.guest && !hasOverride(params)) {
+    const provider=await import("./device-id.mjs");
+    if (await provider.openDeviceSession()) data=await api();
+  }
   libraryState();
   window.addEventListener("id-saves-restored",({detail})=>{
     if (detail?.kind!=="app") return;
@@ -2299,6 +2303,7 @@ async function start() {
       $("main").prepend(strip);
     }
     $("#manage-ids").hidden = !!data.actor.guest;
+    $("#manage-ids").textContent="Link or switch IDs";
     $("#manage-ids").onclick = ()=>manageIDs(data.actor.id);
     $("#account").hidden = false;
     $("#account").textContent = data.actor.guest ? "Sign in" : "Sign out";
