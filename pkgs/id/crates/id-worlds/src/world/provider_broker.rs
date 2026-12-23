@@ -1343,3 +1343,76 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn prop_stable_refusal_code_preserves_valid_and_sanitizes_invalid(
+            valid in "[a-z][a-z0-9_]{0,63}",
+            extra in 1usize..=32,
+            bad_prefix in prop_oneof![Just('0'), Just('_'), Just('A'), Just('/'), Just(' ')],
+        ) {
+            prop_assert_eq!(stable_refusal_code(&valid), valid);
+            prop_assert_eq!(stable_refusal_code(""), "provider_refused");
+
+            let oversized = "a".repeat(64 + extra);
+            prop_assert_eq!(stable_refusal_code(&oversized), "provider_refused");
+
+            let bad_start = format!("{bad_prefix}abc");
+            prop_assert_eq!(stable_refusal_code(&bad_start), "provider_refused");
+            prop_assert_eq!(stable_refusal_code("has-dash"), "provider_refused");
+            prop_assert_eq!(stable_refusal_code("/etc/passwd"), "provider_refused");
+        }
+
+        #[test]
+        fn prop_args_digest_is_deterministic_64_lowercase_hex(
+            key in "[a-z_]{1,16}",
+            val in "[a-zA-Z0-9 _.-]{0,64}",
+            num in any::<i64>(),
+        ) {
+            let v1 = serde_json::json!({ key.clone(): val.clone(), "n": num });
+            let v2 = serde_json::json!({ "n": num, key: val });
+            let d1 = args_digest(&v1);
+            let d2 = args_digest(&v2);
+            prop_assert_eq!(&d1, &d2);
+            prop_assert_eq!(d1.len(), 64);
+            prop_assert!(d1.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+        }
+
+        #[test]
+        fn prop_mint_nonce_produces_distinct_32_hex_strings(
+            _seed in 0u32..64,
+        ) {
+            let a = mint_nonce();
+            let b = mint_nonce();
+            prop_assert_eq!(a.len(), 32);
+            prop_assert_eq!(b.len(), 32);
+            prop_assert!(a.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)));
+            prop_assert!(b.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)));
+            prop_assert_ne!(a, b);
+        }
+
+        #[test]
+        fn prop_broker_idle_state_and_session_offer_cleanup_are_consistent(
+            world_id in "[a-z0-9_-]{1,24}",
+            session_id in 1u64..10_000u64,
+            providers in prop::collection::vec("[a-z]{1,8}\.[a-z]{1,8}", 0..=8),
+        ) {
+            let broker = ProviderBroker::new(world_id, WorldAuditLog::new());
+            prop_assert_eq!(broker.pending_count(), 0);
+            prop_assert!(broker.next_deadline().is_none());
+
+            broker.register_offer(session_id, providers);
+            prop_assert_eq!(broker.pending_count(), 0);
+
+            broker.remove_session(session_id);
+            prop_assert_eq!(broker.pending_count(), 0);
+            prop_assert!(broker.drain_completions().is_empty());
+        }
+    }
+}
