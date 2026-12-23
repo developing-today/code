@@ -1,6 +1,6 @@
 // One short-lived public seat per signed-in host. A listing is an invitation,
 // never evidence of the host's identity or a verified game result.
-import { peerMode } from "../player/club/peers.mjs";
+import { publicSeat } from "../player/club/peers.mjs";
 
 export const roomPath = "/try/player/rooms/v1";
 const gameId = /^[a-z0-9][a-z0-9-]{0,79}$/;
@@ -11,7 +11,7 @@ const json = (data, status = 200) => Response.json(data, {
 });
 const fail = status => json({ error: "Room directory unavailable" }, status);
 function valid(code, game) {
-  return peerMode(code) === "iroh" && code.split(".")[1] === game && code.endsWith(".4");
+  return publicSeat(code, game);
 }
 
 async function bounded(message, limit) {
@@ -51,21 +51,22 @@ export async function roomResponse(request, seats, actor, admit, config, read = 
     if (!peers.includes(source)) return fail(403);
     if (!admit("remote", 120)) return fail(429);
     try {
+      const started = Date.now();
       const response = await read(source + roomPath + "?" + new URLSearchParams({ game, version }), {
         redirect: "error", credentials: "omit", signal: AbortSignal.timeout(4500),
       });
       if (!response.ok) return fail(502);
       const data = await bounded(response, 32768);
-      if (data.game !== game || data.version !== version || !Array.isArray(data.rooms) ||
+      if (data.source !== source || data.game !== game || data.version !== version || !Array.isArray(data.rooms) ||
           data.rooms.length > 50) return fail(502);
-      const now = Date.now();
+      const elapsed = Math.max(0, Date.now() - started);
       const rooms = [];
       const seen = new Set();
       for (const item of data.rooms) {
-        if (!valid(item?.code, game) || !Number.isSafeInteger(item.expires) ||
-            item.expires <= now || item.expires > now + ttl || seen.has(item.code)) continue;
+        if (!valid(item?.code, game) || !Number.isSafeInteger(item.ttlMs) ||
+            item.ttlMs <= elapsed || item.ttlMs > ttl || seen.has(item.code)) continue;
         seen.add(item.code);
-        rooms.push({ code: item.code, expires: item.expires });
+        rooms.push({ code: item.code, ttlMs: item.ttlMs - elapsed });
       }
       return json({ game, version, rooms, source, peers });
     } catch { return fail(502); }
@@ -74,7 +75,7 @@ export async function roomResponse(request, seats, actor, admit, config, read = 
   if (request.method === "GET") {
     const rooms = [];
     for (const seat of seats.values()) {
-      if (seat.game === game && seat.version === version) rooms.push({ code: seat.code, expires: seat.expires });
+      if (seat.game === game && seat.version === version) rooms.push({ code: seat.code, ttlMs: seat.expires - Date.now() });
       if (rooms.length === 50) break;
     }
     return json({ game, version, rooms, source: origin, peers });

@@ -18,9 +18,15 @@ export function peerMode(code) {
   return null;
 }
 
+// Public seats are not valid private links, even when copied into #peer.
+export function publicSeat(code,game) {
+  return typeof code === "string" && code.length <= 200 && code.startsWith("p1.") &&
+    code.endsWith(".4") && code.split(".")[1] === game && peerMode("i1"+code.slice(2)) === "iroh";
+}
+
 // Envelopes on both transports use identical JSON and size bounds.
 // The game-specific consumer must validate allowed moves and snapshots.
-export function peerLink({game, invite, mode = invite ? peerMode(invite) : "iroh",
+export function peerLink({game, invite, listed = false, mode = invite ? peerMode(invite) : "iroh",
   onInvite = () => {}, onOpen = () => {}, onMessage = () => {}, onClose = () => {}}) {
   let ended = false, ready = false, stop = () => {}, transmit = () => false;
   let timer;
@@ -115,7 +121,7 @@ export function peerLink({game, invite, mode = invite ? peerMode(invite) : "iroh
         case "ready":
           if (started) break;
           started = true;
-          worker.postMessage({type:"start",game,invite:invite || null,nonce:invite ? invite.split(".")[2] : randomId()});
+          worker.postMessage({type:"start",game,listed,invite:invite || null,nonce:invite ? invite.split(".")[2] : randomId()});
           break;
         case "invite": offer(data.code); break;
         case "open": connected(); break;
@@ -181,7 +187,8 @@ export function peerLink({game, invite, mode = invite ? peerMode(invite) : "iroh
   queueMicrotask(() => {
     if (ended) return;
     if (typeof game !== "string" || !gameId.test(game) || !["local","iroh","relay"].includes(mode) ||
-        (invite && (peerMode(invite) !== mode || invite.split(".")[1] !== game))) {
+        (listed ? mode !== "iroh" || (invite && !publicSeat(invite,game)) :
+          invite && (peerMode(invite) !== mode || invite.split(".")[1] !== game))) {
       return close("Invalid invite or wrong game.");
     }
     try {

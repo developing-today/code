@@ -4,7 +4,7 @@ import {roomPath,roomResponse} from "../src/room-directory.mjs";
 
 const origin="https://games.example", remote="https://other.example";
 const key="u-"+"1".repeat(64);
-const code="i1.cairn."+"b".repeat(32)+"."+"c".repeat(64)+".4";
+const code="p1.cairn."+"b".repeat(32)+"."+"c".repeat(64)+".4";
 function fixture() {
   const seats=new Map();
   const request=(method,body,params="",actor={id:key},upstream,from=origin)=>
@@ -16,7 +16,7 @@ function fixture() {
 const offer={code,action:"publish",public:true};
 test("Only fresh, authenticated, explicitly public Iroh seats can be listed",async()=>{
   const {request,seats}=fixture();
-  for(const bad of [null,{...offer,public:false},...["l1.cairn."+"c".repeat(32),code.slice(0,-1)+"1",
+  for(const bad of [null,{...offer,public:false},...[code.replace("p1.","i1."),"l1.cairn."+"c".repeat(32),code.slice(0,-1)+"1",
     code.replace("cairn","go"),"https://bad.example/",code+"."].map(code=>({...offer,code}))])
     assert.equal((await request("POST",bad)).status,400);
   assert.equal((await request("POST",offer,"",null)).status,401);
@@ -36,20 +36,25 @@ test("Only fresh, authenticated, explicitly public Iroh seats can be listed",asy
 test("Federation is one hop, strips unknown fields and never falls back",async()=>{
   const {request}=fixture();
   let calls=0;
-  const seat={code,expires:Date.now()+30000};
+  const seat={code,ttlMs:30000};
   const upstream=(url,options)=>{
     calls++;
     assert.equal(url,remote+roomPath+"?game=cairn&version=1");
     assert.equal(options.credentials,"omit");
     assert.equal(options.redirect,"error");
     assert.equal(options.headers,undefined);
-    return Response.json({game:"cairn",version:"1",rooms:[{...seat,name:"hidden"},seat,
-      {...seat,code:code.replace("cairn","go")},{...seat,expires:0}]});
+    return Response.json({source:remote,game:"cairn",version:"1",rooms:[{...seat,name:"hidden"},seat,
+      {...seat,code:code.replace("cairn","go")},{...seat,ttlMs:0}]});
   };
   const get=(host,read=upstream)=>request("GET",undefined,"&source="+host,null,read);
   assert.equal((await get("https://untrusted.example")).status,403);
   assert.equal(calls,0);
-  assert.deepEqual((await (await get(remote)).json()).rooms,[seat]);
+  const {rooms}=await (await get(remote)).json();
+  assert.equal(rooms.length,1);
+  assert.deepEqual(Object.keys(rooms[0]).sort(),["code","ttlMs"]);
+  assert.equal(rooms[0].code,code);
+  assert.ok(rooms[0].ttlMs>0 && rooms[0].ttlMs<=30000);
+  assert.equal((await get(remote,()=>Response.json({source:origin,game:"cairn",version:"1",rooms:[]}))).status,502);
   assert.equal(calls,1);
   await request("POST",offer);
   assert.equal((await get(remote,()=>Response.error())).status,502);

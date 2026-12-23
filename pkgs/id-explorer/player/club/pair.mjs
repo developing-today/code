@@ -1,4 +1,4 @@
-import { peerLink, peerMode } from "./peers.mjs";
+import { peerLink, peerMode, publicSeat } from "./peers.mjs";
 import { gameKey } from "../midway.mjs";
 import { parseTickIntervals } from "../runtime.mjs";
 
@@ -135,6 +135,8 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   async function browse() {
     clearRooms();
     const ticket = revision, chosen = source.value;
+    publish.hidden = Boolean(chosen);
+    const sent = performance.now();
     refresh.disabled = true;
     results.textContent = "Looking for open seats…";
     try {
@@ -152,18 +154,19 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
         source.hidden = source.length === 1;
       }
       results.replaceChildren();
-      const seats = data.rooms.slice(0,50).filter(r => peerMode(r.code)==="iroh" &&
-        r.code.split(".")[1]===id && r.code.endsWith(".4") && Number.isSafeInteger(r.expires));
+      const seats = data.rooms.slice(0,50).filter(r => publicSeat(r?.code,id) &&
+        Number.isSafeInteger(r.ttlMs) && r.ttlMs>0 && r.ttlMs<=60000)
+        .map(r=>({code:r.code,expires:sent+r.ttlMs}));
       function draw() {
         if (ticket !== revision) return;
-        const now = Date.now();
+        const now = performance.now();
         const live = seats.filter(r => r.expires > now && r.expires <= now+60000);
         results.replaceChildren();
         if (!live.length) { results.textContent = "No open seats for this version. Try again or host a game."; return; }
         for (const [index,seat] of live.entries()) {
           const b = button("Join · " + seat.code.split(".")[3].slice(0,8),"seat-"+index,results);
           b.onclick = () => {
-            if (ticket !== revision || seat.expires <= Date.now()) return draw();
+            if (ticket !== revision || seat.expires <= performance.now()) return draw();
             start("iroh",seat.code,false,true);
           };
         }
@@ -175,7 +178,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     } finally { if (revision === ticket) refresh.disabled = false; }
   }
   refresh.onclick = source.onchange = browse;
-  publish.onclick = () => start("iroh",null,false,true);
+  publish.onclick = () => { if (!source.value) start("iroh",null,false,true); };
   function advertise(s,code) {
     let stopped = false, timer;
     const sendOffer = action => fetch(roomURL(),{method:"POST",mode:"same-origin",credentials:"same-origin",
@@ -461,7 +464,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
       s.app = await instantiate();
       if (active!==s) return;
       s.link=peerLink({
-        game:id,mode,invite:code,
+        game:id,mode,listed,invite:code,
         onInvite(value) {
           if (active!==s) return;
           if (listed) return advertise(s,value);

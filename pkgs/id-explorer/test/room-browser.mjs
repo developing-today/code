@@ -10,10 +10,18 @@ import { roomPath } from "../src/room-directory.mjs";
 test("Mobile public room hosts, joins, withdraws and exchanges turns", {timeout:120000}, async t=>{
   const mf=await worker(t);
   const {cookie}=await signIn(mf);
+  const visitor="https://visitor.test";
+  const remote=await worker(t,null,{origin,fetch:async req=>{
+    assert.equal(new URL(req.url).origin,origin);
+    assert.equal(req.headers.get("cookie"),null);
+    assert.equal(req.headers.get("authorization"),null);
+    return mf.dispatchFetch(req.url);
+  }});
   const browser=await chromium.launch();
   t.after(()=>browser.close());
   const list=async()=> (await (await mf.dispatchFetch(origin+roomPath+"?game=tic-tac-toe&version=1")).json()).rooms;
   async function player(signedIn) {
+    const site=signedIn?origin:visitor;
     const page=await browser.newPage({viewport:{width:360,height:780},hasTouch:true});
     page.setDefaultTimeout(48000);
     page.on("pageerror",e=>console.error(e.message));
@@ -21,10 +29,10 @@ test("Mobile public room hosts, joins, withdraws and exchanges turns", {timeout:
       const [name,value]=cookie.split("=");
       await page.context().addCookies([{name,value,url:origin,secure:true,httpOnly:true}]);
     }
-    await page.context().route(origin+"/**", async route=>{
+    await page.context().route(site+"/**", async route=>{
       const req=route.request(),path=new URL(req.url()).pathname;
       if(path===roomPath){
-        const response=await mf.dispatchFetch(req.url(),{method:req.method(),headers:await req.allHeaders(),body:req.postData()??undefined});
+        const response=await (signedIn?mf:remote).dispatchFetch(req.url(),{method:req.method(),headers:await req.allHeaders(),body:req.postData()??undefined});
         return route.fulfill({status:response.status,contentType:"application/json",body:await response.text()});
       }
       if(path==="/") return route.fulfill({contentType:"text/html",body:
@@ -32,7 +40,7 @@ test("Mobile public room hosts, joins, withdraws and exchanges turns", {timeout:
       if(!/^\/try\/player\/(club\/)?[a-z-]+\.(mjs|css|wasm)$/.test(path))return route.abort();
       return route.fulfill({body:await readFile("built"+path),contentType:path.endsWith("wasm")?"application/wasm":path.endsWith("css")?"text/css":"text/javascript"});
     });
-    await page.goto(origin+"/");
+    await page.goto(site+"/");
     await page.evaluate(async()=>{
       const {installPair}=await import("/try/player/club/pair.mjs");
       const {WebWasmApp}=await import("/try/player/runtime.mjs");
@@ -51,6 +59,7 @@ test("Mobile public room hosts, joins, withdraws and exchanges turns", {timeout:
   await host.locator("#pair-note").filter({hasText:"Public seat open"}).waitFor();
   assert.equal((await list()).length,1);
   await guest.locator("#pair-refresh").tap();
+  await guest.locator("#pair-rooms select").selectOption(origin);
   await guest.locator("#pair-seat-0").tap();
   for(const p of [host,guest]){
     await p.waitForFunction(()=>window.pair.live);
