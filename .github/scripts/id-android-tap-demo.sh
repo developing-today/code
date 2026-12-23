@@ -289,7 +289,11 @@ dismiss_system_dialogs() {
   done
 }
 
-# fill <content-desc> <hint text> <value>
+# fill <content-desc> <hint text> <value> [verify]: type the value and,
+# unless verify is "no" (a masked field reads back as dots), read the
+# field back. A system dialog that opens mid-typing takes the rest of
+# the keystrokes (#29577: the address arrived without "@IP:port"), so a
+# field that does not read back as typed is cleared and typed again.
 fill() {
   # The value is single-quoted for the device shell below; refuse
   # anything that could break out of that quoting (#23864).
@@ -297,18 +301,32 @@ fill() {
     echo "id-android-tap-demo: refusing to type a non-token value into '$1'" >&2
     return 1
   }
-  local node
-  dismiss_system_dialogs
-  node=$(wait_ui desc "$1" 30) || node=$(ui text "$2") || {
-    echo "id-android-tap-demo: no field labelled '$1' (screen kept in ui-dump.xml)" >&2
-    adb exec-out screencap -p >"$out/field-missing.png" || true
-    screen_summary >&2
-    return 1
-  }
-  tap_center "$node"
-  sleep 1
-  adb shell input text "'$3'"
-  hide_keyboard
+  local node attempt shown
+  for attempt in 1 2 3; do
+    dismiss_system_dialogs
+    node=$(wait_ui desc "$1" 30) || node=$(ui text "$2") || {
+      echo "id-android-tap-demo: no field labelled '$1' (screen kept in ui-dump.xml)" >&2
+      adb exec-out screencap -p >"$out/field-missing.png" || true
+      screen_summary >&2
+      return 1
+    }
+    tap_center "$node"
+    sleep 1
+    if ((attempt > 1)); then
+      # Clear what the earlier attempt left: end of line, then delete.
+      adb shell input keyevent 123 $(printf '67 %.0s' $(seq 1 200))
+    fi
+    adb shell input text "'$3'"
+    hide_keyboard
+    [[ ${4:-yes} == no ]] && return 0
+    dismiss_system_dialogs
+    shown=$(ui desc "$1" | cut -d' ' -f5-) || shown=""
+    [[ $shown == "$3" ]] && return 0
+    echo "id-android-tap-demo: '$1' read back as '${shown:0:80}', typing it again (attempt $attempt)" >&2
+  done
+  echo "id-android-tap-demo: '$1' never read back as typed" >&2
+  screen_summary >&2
+  return 1
 }
 
 board_text() {
@@ -372,7 +390,7 @@ drive() {
 
   fill "World host address" "Node ID" "$addr"
   fill "World name" "World name" "lobby"
-  fill "World join capability" "Join capability" "$cap"
+  fill "World join capability" "Join capability" "$cap" no
   local connect
   connect=$(ui exact "Connect") || {
     echo "id-android-tap-demo: no Connect button" >&2
