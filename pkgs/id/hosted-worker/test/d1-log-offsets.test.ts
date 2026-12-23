@@ -262,3 +262,25 @@ test("the D1 rehome copies consumer-group cursors without their leases", async (
     ],
   );
 });
+
+test("the D1 canonical shape reads each author's chain in one query, not one per event", async () => {
+  const a = await importIdKey(new Uint8Array(32).fill(86));
+  const { binding } = fakeD1();
+  let queries = 0;
+  const counted: D1Binding = {
+    prepare(query: string) {
+      queries++;
+      return binding.prepare(query);
+    },
+    batch: (statements) => binding.batch(statements),
+  };
+  const store = new D1BridgeStore(counted);
+  await store.ensureSchema();
+  const events = await chainOf(a, 40);
+  await store.ingestBatch(events, NOW);
+  queries = 0;
+  const shape = await store.canonical();
+  assert.equal(shape.applied[a.publicHex].length, 40);
+  assert.equal(shape.applied[a.publicHex][39], events[39].id);
+  assert.ok(queries < 12, `expected a bounded number of queries for canonical(), got ${queries}`);
+});

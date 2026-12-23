@@ -963,12 +963,17 @@ export class D1BridgeStore {
     for (const author of await this.knownAuthors()) {
       const head = await this.chainHead(author);
       chains[author] = { ...head, frozen: await this.isFrozen(author) };
-      const ids: string[] = [];
-      for (let seq = 0; seq < head.next_seq; seq++) {
-        const at = await this.storedEvent(author, seq);
-        if (at) ids.push(at.id);
-      }
-      applied[author] = ids;
+      // One read per author, not one per event: the rehome verify
+      // calls this on whole logs.
+      applied[author] =
+        head.next_seq <= 0
+          ? []
+          : (
+              await this.db
+                .prepare("SELECT id FROM bridge_events WHERE author = ? AND seq < ? ORDER BY seq")
+                .bind(author, head.next_seq)
+                .all<{ id: unknown }>()
+            ).results.map((r) => String(r.id));
     }
     const waiting = (
       await this.db.prepare("SELECT id FROM bridge_waiting ORDER BY id").bind().all<{ id: unknown }>()
