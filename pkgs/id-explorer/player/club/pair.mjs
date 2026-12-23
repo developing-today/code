@@ -80,7 +80,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   const discard = button("Forget round","forget",choices);
   resume.append(resumeHint,choices);
   const explain = document.createElement("small");
-  explain.textContent = "Pair tabs uses this browser profile. Iroh works across devices via n0 public relays. Host Relay routes via Launchpad when relays are blocked.";
+  explain.textContent = "Pair tabs uses this browser profile. New Iroh games use relay.security.cab. Older invites use their original relay. Host Relay routes via Launchpad when relays are blocked.";
   const row = document.createElement("div");
   row.className = "row";
   const invite = document.createElement("input");
