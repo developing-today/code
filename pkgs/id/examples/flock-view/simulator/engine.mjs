@@ -389,7 +389,7 @@ function anticipate(flocks, n, d, cell, stride) {
               const miss = (ux*dy-uy*dx)/speed;
               if (Math.abs(miss) < comfort) {
                 const urgency = (1-t/.42)*(1-Math.abs(miss)/comfort);
-                const bank = (miss > 0 ? -1 : 1)*urgency*.084;
+                const bank = (miss > 0 ? -1 : 1)*urgency*.145;
                 tx -= uy*bank;
                 ty += ux*bank;
               }
@@ -421,7 +421,7 @@ function anticipate(flocks, n, d, cell, stride) {
       // part of the requested speed while retaining room to brake.
       const wanted=Math.sqrt(vx[i]*vx[i]+vy[i]*vy[i]);
       const steered=Math.sqrt(u*u+v*v);
-      const cap=steered>0 ? Math.min(max,steered+.72*(wanted-steered))/steered : 1;
+      const cap=steered>0 ? Math.min(max,steered+.46*(wanted-steered))/steered : 1;
       const px=x[i]+u*cap*DT, py=y[i]+v*cap*DT;
       if (px<0 || px>WIDTH || py<0 || py>HEIGHT) continue;
       a[k]=px; a[k+1]=py; a[k+2]=u*cap; a[k+3]=v*cap;
