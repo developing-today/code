@@ -185,7 +185,8 @@ fn run_workload(name: &str, inputs: &Inputs) {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // `cargo bench` appends `--bench` to a harness-less binary; ignore it.
+    let args: Vec<String> = std::env::args().skip(1).filter(|arg| arg != "--bench").collect();
     let [name] = args.as_slice() else {
         eprintln!("usage: core_icount <noop|{}>", WORKLOADS.join("|"));
         std::process::exit(2);
