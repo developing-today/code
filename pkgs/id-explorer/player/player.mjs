@@ -791,6 +791,10 @@ function syncWindowTaxLevel(view) {
 function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
+  if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
+    $("keys").classList.add("grid-direction-pad");
+    $("line").hidden=true;
+  }
   arcadeControls?.destroy();
   arcadeControls = undefined;
   caveThrust?.destroy();
@@ -842,7 +846,7 @@ function controls(kind) {
     };
     $("keys").after(modeBtn);
   }
-  if (id==="window-tax") syncWindowTaxLevel(app.view());
+  if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
   if (id==="pacifism") {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
@@ -1113,6 +1117,7 @@ async function newPacifismRun(event) {
 }
 function input(text,repeating=false) {
   if (replayActive || typeof text !== "string" || pair?.input(text) || table?.busy()) return;
+  if (id==="tunnel-digger" && awaitingStart && !["restart","reset"].includes(text)) $("pause").click();
   playerAudio?.onInput(text, {
     isCalculator: calculators.has(id),
     isNote: id === "obsidian" || id === "notebook" || id === "checklist",
@@ -1584,7 +1589,7 @@ function paint(preserve = false, steering = false) {
     nestedMain.replaceWith(replacement);
   }
   surface.dataset.kind = kind;
-  if (id==="window-tax") syncWindowTaxLevel(view);
+  if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
   if (id === "basalt-borough") {
     const state = app.records();
@@ -1630,7 +1635,7 @@ function paint(preserve = false, steering = false) {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
     const pre = surface.querySelector(".plain-pre");
-    if (game) {
+    if (game && id!=="river-crossing") {
       const availableArt = drawClub ? drawClub(pre,id,game.family,illustrated,scorebook?.style())
         : id === "loomdeep" || drawTiles(pre,id,illustrated);
       if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);
@@ -2726,6 +2731,7 @@ async function start() {
   gridCanvas = (!classic && !table && !rhythmView && id !== "loomdeep" && id !== "cloud-cobbler")
     ? createGridCanvas(id, input)
     : null;
+  if (id==="tunnel-digger" && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   // Timer requests from the first render need a recorder too.
   startFreshRunSession({
     seed: currentSeed,
@@ -2993,6 +2999,15 @@ $("step").onclick = () => {
   awaitingStart = false;
   intervals.forEach((ms) => tick(ms, "next_tick"));
 };
+if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
+  document.addEventListener("keydown",e=>{
+    if (e.target!==document.body || e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey ||
+        document.body.dataset.cabinet==="tools" || document.querySelector("dialog[open]") ||
+        !/^(Arrow(Left|Right|Up|Down)|[wasdvp. ]|Enter)$/i.test(e.key)) return;
+    e.preventDefault();
+    input(e.key);
+  });
+}
 surface.onkeydown = e=>{
   if (replayActive || pilot || e.defaultPrevented) return; // A held-key controller handled this press.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
