@@ -624,12 +624,14 @@ async function readGraphPack(root, signal) {
 
 const proofModulePath = "/try/player/club/score-proof.mjs";
 async function replayKeys(signal) {
-  const res = await fetch("/.well-known/id-run-keys.json", {
-    mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
+  const { matchesRunIssuer, readRunKeys } = await import(proofModulePath);
+  const keys = await readRunKeys(async path => {
+    const res = await fetch(path, {
+      mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store", signal,
+    });
+    if (!res.ok) throw Error("Receipt key unavailable.");
+    return res.json();
   });
-  if (!res.ok) throw Error("Receipt key unavailable.");
-  const keys = await res.json();
-  const { matchesRunIssuer } = await import(proofModulePath);
   if (!matchesRunIssuer(keys?.issuer, globalThis.location?.origin)) throw Error("Unsupported issuer.");
   return keys;
 }
