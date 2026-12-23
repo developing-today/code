@@ -261,6 +261,9 @@ pub struct MetricsSnapshot {
     /// (0) in snapshots from binaries before #11775.
     #[serde(default)]
     pub participants: u64,
+    /// The world's logical memory-budget ledger (#22209).
+    #[serde(default)]
+    pub memory_budget: MemoryBudgetSnapshot,
     /// Outbound sends currently in flight and their terminal outcomes.
     /// Counts are per world and contain no connection identifiers or payloads.
     #[serde(default)]
@@ -416,6 +419,23 @@ impl SessionQueueMetrics {
     }
 }
 
+/// A world's logical memory-budget ledger at snapshot time (#557, #22209).
+///
+/// These are deterministic logical charges (serialized lengths plus fixed
+/// allowances), not an RSS gauge. All zero in snapshots from binaries
+/// before #22209.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryBudgetSnapshot {
+    /// The world's effective budget, in logical bytes.
+    pub limit_bytes: u64,
+    /// Logical bytes charged now.
+    pub charged_bytes: u64,
+    /// Highest logical charge since the world opened.
+    pub high_water_bytes: u64,
+    /// Charges the ledger refused since the world opened.
+    pub refusals: u64,
+}
+
 /// Host-wide totals derived from one consistent set of world snapshots.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostCapacitySnapshot {
@@ -439,6 +459,15 @@ pub struct HostCapacitySnapshot {
     pub max_session_queued_bytes: u64,
     /// Oldest current queue age across sessions, in milliseconds.
     pub oldest_session_queued_age_ms: u64,
+    /// Sum of the sampled worlds' memory budgets, in logical bytes (#22209).
+    #[serde(default)]
+    pub memory_budget_limit_bytes: u64,
+    /// Sum of the sampled worlds' current logical charges (#22209).
+    #[serde(default)]
+    pub memory_charged_bytes: u64,
+    /// Memory-budget refusals across the sampled worlds (#22209).
+    #[serde(default)]
+    pub memory_budget_refusals: u64,
 }
 
 impl HostCapacitySnapshot {
@@ -451,6 +480,15 @@ impl HostCapacitySnapshot {
             ..Self::default()
         };
         for world in worlds {
+            host.memory_budget_limit_bytes = host
+                .memory_budget_limit_bytes
+                .saturating_add(world.memory_budget.limit_bytes);
+            host.memory_charged_bytes = host
+                .memory_charged_bytes
+                .saturating_add(world.memory_budget.charged_bytes);
+            host.memory_budget_refusals = host
+                .memory_budget_refusals
+                .saturating_add(world.memory_budget.refusals);
             host.durable_appends_total += world.journal_appends_total;
             host.durable_append_latency.count += world.journal_append_latency.count;
             host.durable_append_latency.sum_us += world.journal_append_latency.sum_us;
@@ -538,6 +576,10 @@ struct Inner {
     outbound: Arc<SessionQueueMetrics>,
     session_outbound: Mutex<Vec<Weak<SessionQueueMetrics>>>,
     session_outbound_overflow: AtomicU64,
+    memory_limit_bytes: AtomicU64,
+    memory_charged_bytes: AtomicU64,
+    memory_high_water_bytes: AtomicU64,
+    memory_refusals: AtomicU64,
 }
 
 impl Default for Inner {
@@ -561,6 +603,10 @@ impl Default for Inner {
             outbound: Arc::new(SessionQueueMetrics::default()),
             session_outbound: Mutex::new(Vec::new()),
             session_outbound_overflow: AtomicU64::new(0),
+            memory_limit_bytes: AtomicU64::new(0),
+            memory_charged_bytes: AtomicU64::new(0),
+            memory_high_water_bytes: AtomicU64::new(0),
+            memory_refusals: AtomicU64::new(0),
         }
     }
 }
@@ -650,6 +696,24 @@ impl WorldMetrics {
         self.inner
             .frame_bytes_total
             .fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// Publish the world's memory-budget ledger for snapshots (#22209).
+    /// The ledger lives with the world's core; the actor calls this when
+    /// the ledger changes, so a snapshot never has to reach into the core.
+    pub fn record_memory_budget(&self, ledger: &MemoryBudgetSnapshot) {
+        self.inner
+            .memory_limit_bytes
+            .store(ledger.limit_bytes, Ordering::Relaxed);
+        self.inner
+            .memory_charged_bytes
+            .store(ledger.charged_bytes, Ordering::Relaxed);
+        self.inner
+            .memory_high_water_bytes
+            .store(ledger.high_water_bytes, Ordering::Relaxed);
+        self.inner
+            .memory_refusals
+            .store(ledger.refusals, Ordering::Relaxed);
     }
 
     /// Record the actor queue depth observed at a dequeue.
@@ -742,6 +806,12 @@ impl WorldMetrics {
             actor_queue_depth_max: self.inner.actor_queue_depth_max.load(Ordering::Relaxed),
             sessions,
             participants,
+            memory_budget: MemoryBudgetSnapshot {
+                limit_bytes: self.inner.memory_limit_bytes.load(Ordering::Relaxed),
+                charged_bytes: self.inner.memory_charged_bytes.load(Ordering::Relaxed),
+                high_water_bytes: self.inner.memory_high_water_bytes.load(Ordering::Relaxed),
+                refusals: self.inner.memory_refusals.load(Ordering::Relaxed),
+            },
             outbound: self.inner.outbound.snapshot(),
             outbound_sessions: self.session_outbound_snapshot(),
             outbound_sessions_overflow: self
@@ -899,6 +969,37 @@ mod tests {
         assert_eq!(latency.p50_us(), Some(1_000));
         assert_eq!(latency.p95_us(), Some(4_000));
         assert_eq!(latency.p99_us(), Some(4_000));
+    }
+
+    #[test]
+    fn memory_budget_ledger_reaches_world_and_host_snapshots() {
+        let first = WorldMetrics::default();
+        assert_eq!(first.snapshot(0).memory_budget, MemoryBudgetSnapshot::default());
+        first.record_memory_budget(&MemoryBudgetSnapshot {
+            limit_bytes: 1_000,
+            charged_bytes: 400,
+            high_water_bytes: 600,
+            refusals: 2,
+        });
+        let second = WorldMetrics::default();
+        second.record_memory_budget(&MemoryBudgetSnapshot {
+            limit_bytes: 2_000,
+            charged_bytes: 100,
+            high_water_bytes: 100,
+            refusals: 1,
+        });
+        let first_world = first.snapshot(0);
+        assert_eq!(first_world.memory_budget.high_water_bytes, 600);
+        let host = HostCapacitySnapshot::aggregate(&[first_world, second.snapshot(0)]);
+        assert_eq!(host.memory_budget_limit_bytes, 3_000);
+        assert_eq!(host.memory_charged_bytes, 500);
+        assert_eq!(host.memory_budget_refusals, 3);
+
+        // Snapshots written before #22209 carry no ledger and still decode.
+        let mut json = serde_json::to_value(first.snapshot(0)).unwrap();
+        json.as_object_mut().unwrap().remove("memory_budget");
+        let old: MetricsSnapshot = serde_json::from_value(json).unwrap();
+        assert_eq!(old.memory_budget, MemoryBudgetSnapshot::default());
     }
 
     #[test]
