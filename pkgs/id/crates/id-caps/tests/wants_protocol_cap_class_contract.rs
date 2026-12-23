@@ -126,10 +126,7 @@ fn every_production_provider_maps_to_known_non_unknown_class() {
     }
 
     // Spot-check key protocol classes and sensor-like/reserved slots.
-    assert_eq!(
-        PROVIDER_REGISTRY.class_for_name("time.now").id,
-        CLASS_NONE
-    );
+    assert_eq!(PROVIDER_REGISTRY.class_for_name("time.now").id, CLASS_NONE);
     assert!(!PROVIDER_REGISTRY.class_for_name("time.now").disclosing());
 
     assert_eq!(

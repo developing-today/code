@@ -4,8 +4,7 @@
 use proptest::prelude::*;
 
 use id_caps::abuse_terms::{
-    AbuseTerms, DEFAULT_CHAT_BURST, DEFAULT_CHAT_WINDOW_SECS, MAX_BURST, MAX_WINDOW_SECS,
-    RateTerms,
+    AbuseTerms, DEFAULT_CHAT_BURST, DEFAULT_CHAT_WINDOW_SECS, MAX_BURST, MAX_WINDOW_SECS, RateTerms,
 };
 
 fn boundary_u32(max_bound: u32) -> impl Strategy<Value = u32> {

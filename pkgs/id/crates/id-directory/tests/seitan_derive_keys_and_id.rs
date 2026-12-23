@@ -26,7 +26,10 @@ fn stretch_and_derive_are_deterministic_and_distinct() {
 
     let sk1 = signing_key(&k1a).unwrap();
     let sk2 = signing_key(&k2).unwrap();
-    assert_ne!(sk1.verifying_key().to_bytes(), sk2.verifying_key().to_bytes());
+    assert_ne!(
+        sk1.verifying_key().to_bytes(),
+        sk2.verifying_key().to_bytes()
+    );
 }
 
 #[test]

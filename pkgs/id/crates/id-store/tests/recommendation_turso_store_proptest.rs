@@ -181,12 +181,28 @@ impl PipelineTransport for SqliteTransport {
 
 #[derive(Clone, Debug)]
 enum Op {
-    PutCurrent { key: String, bytes: Vec<u8> },
-    PutWrongGen { key: String, expected: Option<u64>, bytes: Vec<u8> },
-    DeleteCurrent { key: String },
-    DeleteWrongGen { key: String, expected: u64 },
-    Get { key: String },
-    Scan { prefix: String },
+    PutCurrent {
+        key: String,
+        bytes: Vec<u8>,
+    },
+    PutWrongGen {
+        key: String,
+        expected: Option<u64>,
+        bytes: Vec<u8>,
+    },
+    DeleteCurrent {
+        key: String,
+    },
+    DeleteWrongGen {
+        key: String,
+        expected: u64,
+    },
+    Get {
+        key: String,
+    },
+    Scan {
+        prefix: String,
+    },
 }
 
 fn key_strategy() -> impl Strategy<Value = String> {
@@ -212,16 +228,24 @@ fn prefix_strategy() -> impl Strategy<Value = String> {
 
 fn op_strategy() -> impl Strategy<Value = Op> {
     prop_oneof![
-        (key_strategy(), proptest::collection::vec(any::<u8>(), 0..=64))
+        (
+            key_strategy(),
+            proptest::collection::vec(any::<u8>(), 0..=64)
+        )
             .prop_map(|(key, bytes)| Op::PutCurrent { key, bytes }),
         (
             key_strategy(),
             prop_oneof![Just(None), (0u64..=10).prop_map(Some)],
             proptest::collection::vec(any::<u8>(), 0..=32),
         )
-            .prop_map(|(key, expected, bytes)| Op::PutWrongGen { key, expected, bytes }),
+            .prop_map(|(key, expected, bytes)| Op::PutWrongGen {
+                key,
+                expected,
+                bytes
+            }),
         key_strategy().prop_map(|key| Op::DeleteCurrent { key }),
-        (key_strategy(), 0u64..=10).prop_map(|(key, expected)| Op::DeleteWrongGen { key, expected }),
+        (key_strategy(), 0u64..=10)
+            .prop_map(|(key, expected)| Op::DeleteWrongGen { key, expected }),
         key_strategy().prop_map(|key| Op::Get { key }),
         prefix_strategy().prop_map(|prefix| Op::Scan { prefix }),
     ]

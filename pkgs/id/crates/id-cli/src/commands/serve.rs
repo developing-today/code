@@ -1790,9 +1790,8 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             &relay_dht_guard.gossip_dht_policy,
         )
         .await?;
-        let bridge = mdns_handle.map(|mdns| {
-            discovery_wiring::spawn_mdns_gossip_bridge(mdns, node_id, sender.clone())
-        });
+        let bridge = mdns_handle
+            .map(|mdns| discovery_wiring::spawn_mdns_gossip_bridge(mdns, node_id, sender.clone()));
 
         // Spawn background gossip task
         let gossip_peer_discovery = peer_discovery.clone();
