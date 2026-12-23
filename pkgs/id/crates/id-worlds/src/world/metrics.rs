@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Ten bounds per decade (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6 and 8 times a
 /// power of ten) from 10 us to 10 s, so a reported percentile, which is the
-/// upper bound of its bucket, is never more than 25% above the observation.
+/// upper bound of its bucket, is never more than a third above the observation.
 /// The earlier seven bounds (100 us, 500 us, 2 ms, 10 ms, 50 ms, 250 ms and
 /// 1 s) are all still bounds. The final bucket is the overflow (`> 10s`).
 const BUCKET_BOUNDS_US: [u64; 61] = bucket_bounds();
@@ -877,11 +877,11 @@ mod tests {
         for old in [100, 500, 2_000, 10_000, 50_000, 250_000, 1_000_000] {
             assert!(BUCKET_BOUNDS_US.contains(&old), "{old}us is still a bound");
         }
-        // Each bound is at most 25% above the one below it, so the upper
-        // bound a percentile reports overstates the observation by at most 25%.
+        // Each bound is at most a third above the one below it, so the upper
+        // bound a percentile reports overstates the observation by at most that.
         assert!(BUCKET_BOUNDS_US
             .windows(2)
-            .all(|pair| pair[1] * 4 <= pair[0] * 5));
+            .all(|pair| pair[1] * 3 <= pair[0] * 4));
     }
 
     #[test]
