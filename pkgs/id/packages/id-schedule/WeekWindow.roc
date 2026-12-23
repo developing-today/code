@@ -1,9 +1,25 @@
 ## Recurring windows on a supplied local civil-minute clock.
 WeekWindow := {}.{
-    Time := { day : U64, minute : U64 }.{}
-    Window := { starts : Time, length : U64 }.{}
+    Time := { day : U64, minute : U64 }.{
+        is_eq : Time, Time -> Bool
+        is_eq = |a, b| a.day == b.day and a.minute == b.minute
+    }
+    Window := { starts : Time, length : U64 }.{
+        is_eq : Window, Window -> Bool
+        is_eq = |a, b| a.starts == b.starts and a.length == b.length
+    }
     Position := [Open(U64), Closed(U64), Always].{}
-    Failure := [InvalidStart, InvalidLength, InvalidNow].{}
+    Failure := [InvalidStart, InvalidLength, InvalidNow].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : Failure -> U64
+        rank = |value| match value {
+            InvalidStart => 0
+            InvalidLength => 1
+            InvalidNow => 2
+        }
+    }
 
     ## Civil-week domain constants shared across window queries and range conversions.
     minutes_per_day : U64
@@ -64,7 +80,23 @@ WeekWindow := {}.{
             else { Ok(Position.Closed(10_080 - elapsed)) }
         }
     }
-    ManyFailure := [InvalidCount, InvalidWindow(Failure), InvalidCurrent].{}
+    ManyFailure := [InvalidCount, InvalidWindow(Failure), InvalidCurrent].{
+        is_eq : ManyFailure, ManyFailure -> Bool
+        is_eq = |a, b| match a {
+            InvalidCount => match b {
+                InvalidCount => Bool.True
+                _ => Bool.False
+            }
+            InvalidWindow(left) => match b {
+                InvalidWindow(right) => left == right
+                _ => Bool.False
+            }
+            InvalidCurrent => match b {
+                InvalidCurrent => Bool.True
+                _ => Bool.False
+            }
+        }
+    }
 
     ## Position in the union of 1–64 windows. Changes at a shared edge
     ## are evaluated only after all simultaneous opens/closes take effect.
@@ -131,7 +163,10 @@ WeekWindow := {}.{
         } }
     }
 
-    Range := { start : U64, stop : U64 }.{}
+    Range := { start : U64, stop : U64 }.{
+        is_eq : Range, Range -> Bool
+        is_eq = |a, b| a.start == b.start and a.stop == b.stop
+    }
 
     ## Sorted disjoint open intervals in one Monday-origin week.
     ## Split wraparound coverage at minute zero rather than using circular ranges.
@@ -179,7 +214,10 @@ WeekWindow := {}.{
         }
     }
 
-    Span := { start : U64, length : U64 }.{}
+    Span := { start : U64, length : U64 }.{
+        is_eq : Span, Span -> Bool
+        is_eq = |a, b| a.start == b.start and a.length == b.length
+    }
 
     ## Return the longest repeating open span, joining across Sunday
     ## midnight. Equal lengths choose the earliest start in the week.
