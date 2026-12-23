@@ -81,10 +81,18 @@ grow = |delay, ceiling, steps| {
 
 sum_waits : U64, U64, U64, U64, U64 -> U64
 sum_waits = |initial, ceiling, retries, used, acc| {
-    if used >= retries { acc }
+    if used >= retries or initial == 0 or ceiling == 0 { acc }
     else {
         delay = grow(initial, ceiling, used)
-        if delay > 18446744073709551615 - acc {
+        if delay == ceiling {
+            rem = retries - used
+            headroom = 18446744073709551615 - acc
+            if rem > headroom / ceiling {
+                18446744073709551615
+            } else {
+                acc + rem * ceiling
+            }
+        } else if delay > 18446744073709551615 - acc {
             18446744073709551615
         } else {
             sum_waits(initial, ceiling, retries, used + 1, acc + delay)
@@ -105,10 +113,17 @@ count_within : U64, U64, U64, U64, U64 -> U64
 count_within = |initial, ceiling, retries, used, budget| {
     if used >= retries {
         used
+    } else if initial == 0 or ceiling == 0 {
+        retries
     } else {
         delay = grow(initial, ceiling, used)
         if delay > budget {
             used
+        } else if delay == ceiling {
+            rem = retries - used
+            can_fit = budget / ceiling
+            take = if can_fit < rem { can_fit } else { rem }
+            used + take
         } else {
             count_within(initial, ceiling, retries, used + 1, budget - delay)
         }
@@ -141,3 +156,8 @@ expect Backoff.attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 0) == 0
 expect Backoff.attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 15) == 2
 expect Backoff.attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 53) == 4
 expect Backoff.attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 1000) == 4
+expect Backoff.total_wait({ initial: 0, ceiling: 10, retries: 1000000000 }) == 0
+expect Backoff.total_wait({ initial: 5, ceiling: 0, retries: 1000000000 }) == 0
+expect Backoff.total_wait({ initial: 1, ceiling: 10, retries: 1000000000 }) == 9999999975
+expect Backoff.attempts_within({ initial: 0, ceiling: 10, retries: 1000000000 }, 0) == 1000000000
+expect Backoff.attempts_within({ initial: 1, ceiling: 10, retries: 1000000000 }, 100) == 12

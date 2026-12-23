@@ -86,11 +86,17 @@ export class SyncCoord {
     if (!peerId || !peerId.trim() || !sessionId || !sessionId.trim()) {
       throw new Error("invalid sync peer or session id");
     }
+    const now = requireTimestamp(this.now());
     const prior = this.get(peerId);
-    if (!prior || prior.session_id !== sessionId || prior.state !== "active") {
+    if (
+      !prior ||
+      prior.session_id !== sessionId ||
+      prior.state !== "active" ||
+      now - prior.updated_ms >= LIVE_SESSION_TTL_MS
+    ) {
       throw new SyncCoordConflict();
     }
-    return this.persistActive(peerId, sessionId, watermark, prior.started_ms, requireTimestamp(this.now()));
+    return this.persistActive(peerId, sessionId, watermark, prior.started_ms, now);
   }
 
   private persistActive(
@@ -190,7 +196,7 @@ export class SyncCoord {
 
   /** Count expired active sessions whose TTL has elapsed for this tenant in O(1) memory. */
   countStale(nowMs: number = this.now()): number {
-    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
+    const cutoff = requireTimestamp(nowMs) - LIVE_SESSION_TTL_MS;
     const rows = this.sql
       .exec(
         `SELECT COUNT(*) AS n FROM sync_coord
@@ -208,9 +214,10 @@ export class SyncCoord {
    * Returns the number of sessions transitioned.
    */
   expireStale(nowMs: number = this.now()): number {
-    const stale = this.countStale(nowMs);
+    const ts = requireTimestamp(nowMs);
+    const stale = this.countStale(ts);
     if (stale === 0) return 0;
-    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
+    const cutoff = ts - LIVE_SESSION_TTL_MS;
     this.sql.exec(
       `UPDATE sync_coord SET state = 'idle'
        WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ?`,
