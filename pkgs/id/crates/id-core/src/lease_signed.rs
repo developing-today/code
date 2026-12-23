@@ -32,6 +32,9 @@ pub const LEASE_SIGNING_DOMAIN: &str = "id/lease/v1";
 /// Version of the lease payload this module writes and reads.
 pub const LEASE_PAYLOAD_VERSION: u64 = 1;
 
+/// Maximum UTF-8 byte length permitted for [`WireLease::holder`].
+pub const MAX_LEASE_HOLDER_BYTES: usize = 256;
+
 /// Every field of a lease payload, in no particular order.
 const FIELDS: [&str; 9] = [
     "v",
@@ -123,9 +126,29 @@ const fn bad(field: &'static str, problem: &'static str) -> LeaseSignError {
     LeaseSignError::Payload { field, problem }
 }
 
+const fn is_bidi_format_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
 fn validate_wire_lease(lease: &WireLease) -> Result<(), LeaseSignError> {
     if lease.holder.trim().is_empty() {
         return Err(bad("holder", "is empty"));
+    }
+    if lease.holder.len() > MAX_LEASE_HOLDER_BYTES {
+        return Err(bad("holder", "exceeds maximum length"));
+    }
+    if lease.holder.trim() != lease.holder {
+        return Err(bad("holder", "has leading or trailing whitespace"));
+    }
+    if lease
+        .holder
+        .chars()
+        .any(|ch| ch.is_control() || is_bidi_format_char(ch))
+    {
+        return Err(bad("holder", "contains control or bidi characters"));
     }
     if lease.epoch == 0 {
         return Err(bad("epoch", "must be greater than zero"));
@@ -556,6 +579,55 @@ mod tests {
         assert_eq!(
             WireLease::from_canonical_bytes(&zero_ttl.canonical_bytes().unwrap()),
             Err(bad("granted_ttl_ms", "must be greater than zero"))
+        );
+    }
+
+    #[test]
+    fn padded_control_bidi_and_oversized_holders_are_refused() {
+        let grantor = key(1);
+
+        let mut padded = lease();
+        padded.holder = " node-b ".to_owned();
+        assert_eq!(
+            SignedLease::sign(&padded, "grantor-a", &grantor, PROFILE),
+            Err(bad("holder", "has leading or trailing whitespace"))
+        );
+        assert_eq!(
+            WireLease::from_canonical_bytes(&padded.canonical_bytes().unwrap()),
+            Err(bad("holder", "has leading or trailing whitespace"))
+        );
+
+        let mut control = lease();
+        control.holder = "node-b\nforged".to_owned();
+        assert_eq!(
+            SignedLease::sign(&control, "grantor-a", &grantor, PROFILE),
+            Err(bad("holder", "contains control or bidi characters"))
+        );
+        assert_eq!(
+            WireLease::from_canonical_bytes(&control.canonical_bytes().unwrap()),
+            Err(bad("holder", "contains control or bidi characters"))
+        );
+
+        let mut bidi = lease();
+        bidi.holder = "node-\u{202E}b".to_owned();
+        assert_eq!(
+            SignedLease::sign(&bidi, "grantor-a", &grantor, PROFILE),
+            Err(bad("holder", "contains control or bidi characters"))
+        );
+        assert_eq!(
+            WireLease::from_canonical_bytes(&bidi.canonical_bytes().unwrap()),
+            Err(bad("holder", "contains control or bidi characters"))
+        );
+
+        let mut oversized = lease();
+        oversized.holder = "a".repeat(MAX_LEASE_HOLDER_BYTES + 1);
+        assert_eq!(
+            SignedLease::sign(&oversized, "grantor-a", &grantor, PROFILE),
+            Err(bad("holder", "exceeds maximum length"))
+        );
+        assert_eq!(
+            WireLease::from_canonical_bytes(&oversized.canonical_bytes().unwrap()),
+            Err(bad("holder", "exceeds maximum length"))
         );
     }
 }
