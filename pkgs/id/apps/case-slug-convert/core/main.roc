@@ -1,0 +1,4 @@
+package [App] {
+    kit: "../../../packages/id-app-kit/package.roc",
+    textkit: "../../../packages/id-text-tools/package.roc",
+}

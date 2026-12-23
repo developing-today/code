@@ -22,11 +22,7 @@ fn wrong_output_kind_on_rich_or_glyph_rung_is_rejected() {
         rich: None,
         static_substitute: None,
         tileset: None,
-        glyph: FallbackCandidate::asset(
-            "hero@1".parse().unwrap(),
-            BTreeSet::new(),
-            Vec::new(),
-        ),
+        glyph: FallbackCandidate::asset("hero@1".parse().unwrap(), BTreeSet::new(), Vec::new()),
     };
     assert_eq!(
         asset_in_glyph.resolve(Rung::Glyph, &BTreeSet::new(), &[]),

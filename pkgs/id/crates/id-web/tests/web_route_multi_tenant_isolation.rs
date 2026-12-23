@@ -99,17 +99,41 @@ fn web_route_enforces_cross_tenant_isolation() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = WebRouteAdmission::new(pipeline);
-    let ea = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/a"));
-    let eb = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), "tenant-b", route_payload("POST", "/b"));
+    let ea = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/a"),
+    );
+    let eb = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        "tenant-b",
+        route_payload("POST", "/b"),
+    );
 
-    assert!(admission.admit_route(op("wmt-bad1"), &ea, &ctx("alice", "tenant-b"), |_| Ok(())).is_err());
-    assert!(admission.admit_route(op("wmt-bad2"), &eb, &ctx("alice", TENANT_A), |_| Ok(())).is_err());
+    assert!(
+        admission
+            .admit_route(op("wmt-bad1"), &ea, &ctx("alice", "tenant-b"), |_| Ok(()))
+            .is_err()
+    );
+    assert!(
+        admission
+            .admit_route(op("wmt-bad2"), &eb, &ctx("alice", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
     assert!(matches!(
-        admission.admit_route(op("wmt-ok1"), &ea, &ctx("alice", TENANT_A), |_| Ok(())).unwrap(),
+        admission
+            .admit_route(op("wmt-ok1"), &ea, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap(),
         WebRouteAdmissionOutcome::Committed { .. }
     ));
     assert!(matches!(
-        admission.admit_route(op("wmt-ok2"), &eb, &ctx("alice", "tenant-b"), |_| Ok(())).unwrap(),
+        admission
+            .admit_route(op("wmt-ok2"), &eb, &ctx("alice", "tenant-b"), |_| Ok(()))
+            .unwrap(),
         WebRouteAdmissionOutcome::Committed { .. }
     ));
 }

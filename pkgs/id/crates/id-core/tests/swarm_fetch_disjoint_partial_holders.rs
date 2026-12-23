@@ -25,7 +25,19 @@ async fn disjoint_partial_holders_complete_blob_with_attributed_provenance() {
     assert!(stats.complete);
     assert_eq!(stats.verified_groups, 3);
     assert_eq!(stats.duplicated_bytes, 0);
-    assert!(provenance.iter().any(|l| l == &format!("range 0-{g} <- holder h-zero")));
-    assert!(provenance.iter().any(|l| l == &format!("range {g}-{} <- holder h-one", 2 * g)));
-    assert!(provenance.iter().any(|l| l == &format!("range {}-{} <- holder h-two", 2 * g, 3 * g)));
+    assert!(
+        provenance
+            .iter()
+            .any(|l| l == &format!("range 0-{g} <- holder h-zero"))
+    );
+    assert!(
+        provenance
+            .iter()
+            .any(|l| l == &format!("range {g}-{} <- holder h-one", 2 * g))
+    );
+    assert!(
+        provenance
+            .iter()
+            .any(|l| l == &format!("range {}-{} <- holder h-two", 2 * g, 3 * g))
+    );
 }

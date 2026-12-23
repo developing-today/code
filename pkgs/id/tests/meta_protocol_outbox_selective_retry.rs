@@ -158,12 +158,8 @@ fn durable_meta_outbox_retries_only_pending_hook_across_restart() {
 
     h2_fail.store(false, Ordering::SeqCst);
     {
-        let restarted = build_durable_with_hooks(
-            dir.path(),
-            h1_count.clone(),
-            h2_count.clone(),
-            h2_fail,
-        );
+        let restarted =
+            build_durable_with_hooks(dir.path(), h1_count.clone(), h2_count.clone(), h2_fail);
         assert!(restarted.pipeline().retry_outbox().unwrap().is_empty());
         assert_eq!(h1_count.load(Ordering::SeqCst), 1);
         assert_eq!(h2_count.load(Ordering::SeqCst), 1);

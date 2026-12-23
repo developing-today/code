@@ -35,7 +35,10 @@ fn held_events_wait_for_all_parents_and_release_in_cascade() {
     );
     assert!(layer.is_held(&leaf));
     assert_eq!(layer.held_len(), 1);
-    assert_eq!(layer.receive(leaf_ev).unwrap(), vec![(leaf, Outcome::Duplicate)]);
+    assert_eq!(
+        layer.receive(leaf_ev).unwrap(),
+        vec![(leaf, Outcome::Duplicate)]
+    );
 
     let mid_ev = CausalEvent {
         id: mid,

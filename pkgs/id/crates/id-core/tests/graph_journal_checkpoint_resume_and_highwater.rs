@@ -93,7 +93,8 @@ fn highwater_roundtrips_and_defeats_rollback_while_trusted_quorum_resumes_tail()
         witness_sigs: Vec::new(),
     };
     let digest = cp1.attestation_digest();
-    cp1.witness_sigs.push(WitnessAttestation::sign(&witness, &digest));
+    cp1.witness_sigs
+        .push(WitnessAttestation::sign(&witness, &digest));
     let opened_cp1 = cp1.sign(graph, "ctx", "writer", &writer).unwrap();
 
     let resumed = fold_strict_chain(

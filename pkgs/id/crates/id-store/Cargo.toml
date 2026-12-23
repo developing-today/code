@@ -43,6 +43,7 @@ p2panda-core = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e
 # Store traits only. The default features would pull in SQLite.
 p2panda-store = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded", default-features = false }
 postcard = { version = "1", features = ["alloc"] }
+rand = "0.10"
 redb = "=5.0.1"
 # The tenant DB store adapter (turso.rs, E6 of #9083): SQLite-over-HTTP
 # via the Turso pipeline endpoint. Same pin and TLS stack as id-sync and
@@ -77,7 +78,7 @@ proptest = "1.12"
 ring = "0.17"
 # The graph encoding bake-off (#10219) measures real SQLite JSONB and BLOB-row
 # candidates and hashes its fixture with SHA-256 for the Python validator.
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 sha2 = "0.11"
 tempfile = "3"
 
@@ -97,11 +98,14 @@ unused_qualifications = "warn"
 # unused_imports = "deny"
 
 [lints.clippy]
+# Correctness lints indicate likely bugs: they stay at deny even
+# though the broader groups warn (workspace audit, #25105).
+correctness = { level = "deny", priority = -1 }
 # Enable standard lint groups
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
+all = { level = "warn", priority = -2 }
+pedantic = { level = "warn", priority = -2 }
+nursery = { level = "warn", priority = -2 }
+cargo = { level = "warn", priority = -2 }
 
 # Deny critical issues - these indicate bugs or serious problems
 # Test modules should add: #[allow(clippy::unwrap_used, clippy::expect_used)]

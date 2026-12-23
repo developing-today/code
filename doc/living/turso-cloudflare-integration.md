@@ -53,3 +53,30 @@ Turso and Cloudflare already run together all over the fleet — but each pairin
 2. T5: prune/compact, scope sync, or raise the Turso plan (code#5468)?
 3. C5's billing choice for the grounded search plane: load ~$10 AI Gateway credits, BYOK, or hold?
 4. Should the idea engine's 131 unreviewed ideas get a one-time pickup pass under this program, or stay parked until individually 👍'd (the engine's current design)?
+
+## Live Turso Inventory & Storage Audit (2026-12-21)
+
+Measured empirically against `https://api.turso.tech/v1/organizations/dezren39` at `2026-12-21T07:19Z` using `turso.platform-api-token-muse-cli` resolved in-memory via the Cloudflare secrets door (no static Turso token required).
+
+- **Secrets-door contract (names only, no secret values stored):**
+  - Endpoint: `https://fleet-hosted.developing-today.workers.dev/v1/secrets/lookup?name=<name>` (live `/version` = `db76e813f6a5097c179bc1641b5e3c38046aafaa`, authenticated with `FLEET_SECRETS_DOOR_TOKEN`; use `curl` rather than default Python `urllib` UA to avoid HTTP 403).
+  - Verified HTTP `200` (`route: "cloudflare-secrets-door"`): `turso.platform-api-token-muse-cli` and `turso.fleet-queue-rw-token`.
+  - Local CLI installed: `turso v1.0.34`.
+- **Organization & plan status (`dezren39`):**
+  - Plan: **`scaler`** (`monthly`, `overages: false`, `blocked_reads: false`, `blocked_writes: false`, `tursodb_enabled: true`, `usage_v3_enabled: true`).
+  - Billing period: `2026-12-11T20:13:40Z` → `2027-01-01T05:00:00Z`.
+  - Free-tier surge issue `#5468` is closed/superseded by the `scaler` plan; active Turso→D1 migration tracking continues on `#13844` and `#22556` (with `#6581` / `#5690` open).
+- **Org-level totals (`GET /v1/organizations/dezren39/usage`):**
+  - **48 databases** across **6 locations** (`0` blocked DBs).
+  - Storage: **`12,334,141,440` B (`12.334 GB` / `11.487 GiB`)** org-level; **`10,754,371,584` B (`10.754 GB` / `10.016 GiB`)** summed across per-DB `usage.storage_bytes`.
+  - Rows read: `1,587,508,925` · Rows written: `4,183,368` · Bytes synced: `61,026,304` (`61.03 MB`).
+- **Per-group breakdown (sum of per-DB `usage.storage_bytes`):**
+
+| Group                          | DB Count |                    Storage |       Rows Read | Rows Written | Notable Databases                                                                                                            |
+| ------------------------------ | -------: | -------------------------: | --------------: | -----------: | ---------------------------------------------------------------------------------------------------------------------------- |
+| `atlas` (+ `atlas-ask-ledger`) |        2 | `7,278.42 MB` (`7.278 GB`) | `1,481,822,345` |          `0` | `atlas` (`7,278.39 MB`, `1.48B` reads)                                                                                       |
+| `atlas-core-*` shards          |       31 | `1,184.57 MB` (`1.185 GB`) |             `0` |          `0` | `atlas-core-internal-content` (`508.76 MB`) + 30 domain shards (`~10–37 MB` each)                                            |
+| `laptop-backup-*`              |        5 | `1,130.65 MB` (`1.131 GB`) |     `5,397,253` |  `3,724,366` | `laptop-backup-pm-projector` (`878.53 MB`), `laptop-backup-user-prompts` (`237.99 MB`)                                       |
+| `fleet-*`                      |        4 | `1,044.05 MB` (`1.044 GB`) |    `99,870,600` |     `90,507` | `fleet-platform` (`508.81 MB`), `fleet-queue` (`360.02 MB`, `96.98M` reads, `55.77 MB` synced), `fleet-mirror` (`175.19 MB`) |
+| `other`                        |        5 |    `97.50 MB` (`0.098 GB`) |        `11,911` |          `0` | `muse-meta` (`96.94 MB`), `notes-submissions`, `voice-line-ledger`, `bedside-and-away`, `great-star-lord`                    |
+| `d1-backup-*`                  |        1 |    `19.17 MB` (`0.019 GB`) |       `406,238` |    `368,293` | `d1-backup-fleet-queue-backup` (`19.17 MB`)                                                                                  |

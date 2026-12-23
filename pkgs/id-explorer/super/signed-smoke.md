@@ -1,0 +1,24 @@
+# Local signed-in browser checks
+
+S5 and #27659. The optional room scenario also covers #27668. Run in a disposable Node 24 Fleet checkout with Chromium available. Start at the repository root and set CHROME_BIN if Chromium is installed elsewhere.
+
+```sh
+cd pkgs/id-explorer
+npm install
+npx playwright-core install --with-deps chromium --only-shell
+node super/signed-smoke.mjs
+node super/signed-smoke.mjs --rooms
+```
+
+The second command for the probe includes both scenarios. Use it after the private room client and server land. The probe accepts no URL, starts an isolated Miniflare worker on loopback and launches a fresh headless browser. The account service is a fixture. Two otherwise empty Chromium contexts get distinct fake HttpOnly cookies. The shipping client, signed actor digest, room admission, socket messages, UI and temporary SQLite storage exercise their actual code paths. No messages reach the live hotel. The probe does not start a production login, measure production latency or verify a real identity provider.
+
+| Boundary               | Required evidence                                                                                                                                                                                                                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| First connection       | A second tab switches the fixture cookie while the original tab waits for the store response. Check both guest to signed-in and signed-in to guest. The page must require a reload, send no movement and receive no welcome.                                                                            |
+| Post office            | Reciprocal consent and successful delivery in the UI. Sender gets no inbox copy. Failed profile request produces no socket read.                                                                                                                                                                        |
+| Interrupted foreground | Offline event closes the socket and dismisses a draft. Freeze and resume Chromium, reconnect as the original actor, verify no private request was replayed, explicitly reopen the inbox.                                                                                                                |
+| Changed account        | Switch the fixture cookie with an inbox open. Refresh denies another socket read. Reload switches both the confirmed actor and display name. The new account sees an empty inbox.                                                                                                                       |
+| Other tab              | The real browser storage event fires from a second same-origin document while Room safety is open. Reload returns to the first profile and recovers its card. Delete it and check that no text remains in the DOM or localStorage.                                                                      |
+| Private room           | Owner updates access, generates a link, and hosts the second visitor. The bearer secret disappears from the visible URL and stays out of socket URLs and Web Storage. Check delivery of a private chat, expulsion on revocation, rejection of the old link and absence of private chat on hotel return. |
+
+Both contexts are disposed along with the isolated authority and its temporary data. The test checks only the listed surfaces. It does not inspect disk forensics, every browser cache or persisted account revocation in a real authentication service.

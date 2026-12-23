@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -96,10 +96,16 @@ impl Reauthorizer for FlexReauth {
 
 struct AnnPrep(HookId);
 impl PrepareHook for AnnPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "persist" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "persist"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![Annotation::new("persist", "tag", b"batch8".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("persist", "tag", b"batch8".to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -117,7 +123,14 @@ fn file_operation_ledger_preserves_annotations_across_restart() {
             Arc::new(MemoryOutboxJournal::new()),
         );
         pipeline.register_prepare(Arc::new(AnnPrep(HookId::new("ann-p").unwrap())));
-        let _ = pipeline.run(op("st-ann-rst-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+        let _ = pipeline
+            .run(
+                op("st-ann-rst-1"),
+                &env,
+                &ctx("alice", TENANT_A),
+                |_| Ok(()),
+            )
+            .unwrap();
     }
 
     let ledger = FileOperationLedger::new(&ledger_dir);

@@ -14,7 +14,10 @@ fn cref(byte: u8) -> ObjectRef {
 fn succeeds_edge_roundtrips_through_triple_and_rejects_non_succeeds_triples() {
     assert_eq!(RELATION_NAME_TAG, 1);
     assert_eq!(SUCCEEDS_NAME, b"id/succeeds");
-    assert_eq!(succeeds_predicate(), Term::typed(1, b"id/succeeds".to_vec()));
+    assert_eq!(
+        succeeds_predicate(),
+        Term::typed(1, b"id/succeeds".to_vec())
+    );
 
     let edge = SucceedsEdge::new(cref(1), cref(2));
     let triple = edge.to_triple();

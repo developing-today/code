@@ -24,9 +24,18 @@ fn step_up_window_grants_for_declared_event_and_expires_at_boundary() {
         None,
         1000
     ));
-    assert!(state
-        .complete_step_up(&policy, 2, "alice", StepUpEvent::PrivilegeEscalation, None, 1000)
-        .is_none());
+    assert!(
+        state
+            .complete_step_up(
+                &policy,
+                2,
+                "alice",
+                StepUpEvent::PrivilegeEscalation,
+                None,
+                1000
+            )
+            .is_none()
+    );
 
     // Declared event requires step-up initially.
     assert!(state.step_up_required(&policy, "alice", StepUpEvent::AdminAction, None, 1000));

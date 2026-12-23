@@ -51,7 +51,10 @@ fn bad_member_kind_identity_tag_length_and_type_are_rejected() {
             Value::Unsigned(0),
             Value::ByteString(tagged_bytes(2, 32).into()),
         ]),
-        Value::Array(vec![Value::Unsigned(0), Value::ByteString(Vec::new().into())]),
+        Value::Array(vec![
+            Value::Unsigned(0),
+            Value::ByteString(Vec::new().into()),
+        ]),
         Value::Array(vec![
             Value::Unsigned(0),
             Value::ByteString(tagged_bytes(0, 31).into()),

@@ -109,7 +109,12 @@ fn follow_ups_from_multiple_hooks_preserve_order_and_commit_independently() {
 
     let ctx = AdmissionContext::new("alice", "tenant-a", "admission:write").unwrap();
     let out = p
-        .run(OperationId::new("op-root").unwrap(), &carrier(&k, b"root"), &ctx, |_| Ok(()))
+        .run(
+            OperationId::new("op-root").unwrap(),
+            &carrier(&k, b"root"),
+            &ctx,
+            |_| Ok(()),
+        )
         .unwrap();
     let PipelineOutcome::Committed { follow_ups, .. } = out else {
         panic!("expected Committed");
@@ -119,7 +124,9 @@ fn follow_ups_from_multiple_hooks_preserve_order_and_commit_independently() {
 
     // Submitting each queued follow-up as a fresh pipeline run succeeds cleanly.
     for q in follow_ups {
-        let child_out = p.run(q.operation_id, &q.envelope, &ctx, |_| Ok(())).unwrap();
+        let child_out = p
+            .run(q.operation_id, &q.envelope, &ctx, |_| Ok(()))
+            .unwrap();
         assert!(matches!(child_out, PipelineOutcome::Committed { .. }));
     }
 }

@@ -11,9 +11,8 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
 };
 use id_web::admission::{
     WEB_ROUTE_DOMAIN, WebRouteAdmission, WebRouteAdmissionOutcome, WebRouteRequest,
@@ -112,7 +111,10 @@ impl PrepareHook for AnnotatingPrepare {
         &self.ns
     }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        self.trace.lock().unwrap().push(self.id.as_str().to_string());
+        self.trace
+            .lock()
+            .unwrap()
+            .push(self.id.as_str().to_string());
         PrepareDecision::Annotate(vec![
             Annotation::new(self.ns.clone(), "tag", self.id.as_str().as_bytes().to_vec()).unwrap(),
         ])

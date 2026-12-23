@@ -16,6 +16,7 @@ use serde::Serialize;
 use tokio::sync::watch;
 use zeroize::{Zeroize, Zeroizing};
 
+use id_core::id_uri::IdUri;
 use id_worlds::world_session::{AndroidGestures, TouchInput};
 
 use crate::{
@@ -115,6 +116,7 @@ fn java_string(env: &mut JNIEnv<'_>, value: &JString<'_>) -> Option<String> {
 }
 
 fn spawn_session(address: String, world: String, capability: String) -> jlong {
+    let mut capability = Zeroizing::new(capability);
     let id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     if id <= 0 {
         return 0;
@@ -149,7 +151,6 @@ fn spawn_session(address: String, world: String, capability: String) -> jlong {
                 runtime.block_on(async move {
                     let endpoint = bind_public_client_endpoint().await?;
                     let addr = parse_endpoint_addr(&address)?;
-                    let mut capability = Zeroizing::new(capability);
                     let joined = tokio::select! {
                         result = join_world_session(
                             &endpoint,
@@ -321,17 +322,42 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Validate an untrusted NDEF URI using the canonical ID URI parser. The
+/// returned value is canonical URI text on success, null for malformed input.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeValidateIdUri(
+    mut env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    candidate: JString<'_>,
+) -> jstring {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(candidate) = env.get_string(&candidate) else {
+            return std::ptr::null_mut();
+        };
+        let candidate: String = candidate.into();
+        let Ok(parsed) = IdUri::parse(&candidate) else {
+            return std::ptr::null_mut();
+        };
+        env.new_string(parsed.to_string())
+            .map(|value| value.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeStop(
     _env: JNIEnv<'_>,
     _this: JObject<'_>,
     id: jlong,
 ) {
-    if let Ok(mut sessions) = SESSIONS.lock() {
-        if let Some(session) = sessions.remove(&id) {
-            session.cancel.send_replace(true);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if let Ok(mut sessions) = SESSIONS.lock() {
+            if let Some(session) = sessions.remove(&id) {
+                session.cancel.send_replace(true);
+            }
         }
-    }
+    }));
 }
 
 /// Queue one raw touch sample from the Android UI for the session
@@ -352,29 +378,26 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeTouch(
     y: jint,
 ) -> jboolean {
     catch_unwind(AssertUnwindSafe(|| {
-        let queued = SESSIONS
+        let Some(control) = SESSIONS
             .lock()
             .ok()
             .and_then(|sessions| sessions.get(&id).cloned())
-            .and_then(|control| {
-                let sample = touch_sample(action, pointer_id, x, y, control.now_ms())?;
-                control
-                    .touches
-                    .lock()
-                    .ok()
-                    .map(|mut touches| touches.push_touch(sample))
-            });
+        else {
+            return 0;
+        };
+        let Some(sample) = touch_sample(action, pointer_id, x, y, control.now_ms()) else {
+            return 0;
+        };
+        let queued = control
+            .touches
+            .lock()
+            .ok()
+            .map(|mut touches| touches.push_touch(sample));
         if queued == Some(false) {
-            if let Some(control) = SESSIONS
-                .lock()
-                .ok()
-                .and_then(|sessions| sessions.get(&id).cloned())
-            {
-                note_refusals(
-                    &control,
-                    vec!["touch queue full: contacts cancelled".to_owned()],
-                );
-            }
+            note_refusals(
+                &control,
+                vec!["touch queue full: contacts cancelled".to_owned()],
+            );
         }
         u8::from(queued == Some(true))
     }))

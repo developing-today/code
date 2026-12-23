@@ -1,0 +1,21 @@
+header a { margin-left: auto; color: var(--aqua); font-size: 14px }
+canvas { background: #081729; cursor: pointer }
+#badge { text-transform: uppercase; letter-spacing: .1em }
+#wind { left: 14px; bottom: 14px; color: var(--gold) }
+.transport button { flex: 1; white-space: nowrap }
+#modes { margin-top: 14px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px }
+#modes button { padding: 0 6px; min-height: 45px; font-size: 14px }
+#feedback { width: 100%; margin-top: 8px }
+#modes button[aria-pressed=true], #feedback[aria-pressed=true] { color: var(--aqua); border-color: var(--aqua); background: #123738 }
+kbd { color: var(--muted); font-size: 11px }
+#hint { min-height: 3.2em; margin-bottom: 16px; color: var(--ink) }
+.gains label { display: grid; align-items: center; grid-template-columns: 6em 1fr 1.5em; gap: 8px; margin-top: 10px; font-size: 14px }
+.gains b { text-align: right; font-weight: 500 }
+progress { width: 100%; height: 10px; accent-color: var(--aqua) }
+#save { width: 100%; margin-top: 18px }
+@media (max-width: 780px) {
+  header .kicker { letter-spacing: .05em }
+  header a { font-size: 13px }
+  .field { width: min(100%, 55vh); margin: auto }
+  #hint { min-height: 0 }
+}

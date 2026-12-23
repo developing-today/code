@@ -92,7 +92,9 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
 
 struct FlakyOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for FlakyOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("offline".to_string())
@@ -104,13 +106,20 @@ impl OutboxHook for FlakyOut {
 }
 
 #[test]
-fn web_route_durable_outbox_failure_recovers_after_restart() {
+fn web_route_durable_two_hook_all_failures_recover_exactly_once_after_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let ldir = tmp.path().join("ledger");
     let odir = tmp.path().join("outbox");
     let fail = Arc::new(AtomicBool::new(true));
-    let cnt = Arc::new(AtomicUsize::new(0));
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/dur-ob"));
+    let cnt1 = Arc::new(AtomicUsize::new(0));
+    let cnt2 = Arc::new(AtomicUsize::new(0));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/dur-ob"),
+    );
 
     {
         let mut p = AdmissionPipeline::new(
@@ -119,11 +128,31 @@ fn web_route_durable_outbox_failure_recovers_after_restart() {
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(FileOutboxJournal::new(&odir)),
         );
-        p.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+        p.register_outbox(Arc::new(FlakyOut(
+            HookId::new("o1").unwrap(),
+            fail.clone(),
+            cnt1.clone(),
+        )));
+        p.register_outbox(Arc::new(FlakyOut(
+            HookId::new("o2").unwrap(),
+            fail.clone(),
+            cnt2.clone(),
+        )));
         let adm = WebRouteAdmission::new(p);
-        let out = adm.admit_route(op("web-dob-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
-        assert!(matches!(out, WebRouteAdmissionOutcome::Committed { .. }));
-        assert_eq!(cnt.load(Ordering::SeqCst), 0);
+        let out = adm
+            .admit_route(op("web-dob-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap();
+        match out {
+            WebRouteAdmissionOutcome::Committed { pending_outbox, .. } => {
+                assert_eq!(
+                    pending_outbox,
+                    vec![HookId::new("o1").unwrap(), HookId::new("o2").unwrap()]
+                );
+            }
+            other => panic!("expected Committed, got {other:?}"),
+        }
+        assert_eq!(cnt1.load(Ordering::SeqCst), 0);
+        assert_eq!(cnt2.load(Ordering::SeqCst), 0);
     }
 
     fail.store(false, Ordering::SeqCst);
@@ -133,8 +162,18 @@ fn web_route_durable_outbox_failure_recovers_after_restart() {
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(FileOutboxJournal::new(&odir)),
     );
-    p2.register_outbox(Arc::new(FlakyOut(HookId::new("o1").unwrap(), fail.clone(), cnt.clone())));
+    p2.register_outbox(Arc::new(FlakyOut(
+        HookId::new("o1").unwrap(),
+        fail.clone(),
+        cnt1.clone(),
+    )));
+    p2.register_outbox(Arc::new(FlakyOut(
+        HookId::new("o2").unwrap(),
+        fail.clone(),
+        cnt2.clone(),
+    )));
     let still_pending = p2.retry_outbox().unwrap();
     assert!(still_pending.is_empty());
-    assert_eq!(cnt.load(Ordering::SeqCst), 1);
+    assert_eq!(cnt1.load(Ordering::SeqCst), 1);
+    assert_eq!(cnt2.load(Ordering::SeqCst), 1);
 }

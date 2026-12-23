@@ -58,6 +58,7 @@
  */
 import { createDashboardHandler } from "./dashboard/dashboard.ts";
 import { createAsyncReadApiHandler } from "./read-api/async-api.ts";
+import { createScheduledHandler, type CollectorDeps, type CollectorRunReport } from "./collector/collector.ts";
 import { d1AsyncDb, type D1DatabaseLike } from "./tenant-store/d1.ts";
 import { BoardDO, boardDoName } from "./board-do.ts";
 import { completeBrowserLogin, startBrowserLogin, type BrowserOAuthDeps } from "./oauth-pkce.ts";
@@ -74,6 +75,12 @@ import {
   type BrowserOAuthEnvironment,
 } from "./browser-oauth-composition.ts";
 import { createD1TenantJurisdictionResolver, routeTenantStore, type TenantStoreRoute } from "./tenant-routing.ts";
+import { createHostedCollectorComposition, type HostedCollectorConfiguration } from "./collector/composition.ts";
+import {
+  authoritativeEventsSourceFromEnvironment,
+  captureAuthoritativeEventsPage,
+  type AuthoritativeEventsEnvironment,
+} from "./collector/events-source.ts";
 
 export { BoardDO };
 
@@ -96,13 +103,17 @@ export interface SurfaceCComposition {
   generateSecret?: SurfaceCDeps["generateSecret"];
 }
 
-export interface PmServiceEnv extends BrowserOAuthEnvironment {
+export interface PmServiceEnv extends BrowserOAuthEnvironment, AuthoritativeEventsEnvironment {
   VERSION?: string;
   DEPLOYED_AT?: string;
   PM_TENANT_US_D1?: D1DatabaseLike;
   PM_TENANT_EU_D1?: D1DatabaseLike;
   PM_TENANT_FEDRAMP_D1?: D1DatabaseLike;
   BOARD_DO?: DurableObjectNamespace;
+  /** Optional runtime composition for an explicitly configured scheduled collector. */
+  HOSTED_COLLECTOR?: CollectorDeps;
+  /** Select an authoritative registry through central tenancy and atomic D1. */
+  HOSTED_COLLECTOR_CONFIG?: HostedCollectorConfiguration;
   /** OAuth/session adapters are supplied by the deployment composition. */
   BROWSER_OAUTH?: BrowserOAuthDeps;
   /** Surface C adapters are supplied by the deployment composition. */
@@ -140,19 +151,33 @@ export async function handlePmServiceFetch(
     const ageSeconds = deployedAt === null ? null : Math.floor((nowMs - deployedAtMs) / 1_000);
     return json({ ok: true, service: "pm-service", version: env.VERSION ?? "unknown", deployedAt, ageSeconds });
   }
+  if (path === "/login" && req.method === "GET" && url.searchParams.has("error")) {
+    // End a denied callback without starting an automatic redirect loop.
+    return new Response(
+      '<!doctype html><title>PM sign-in</title><p>Sign-in failed. Check your account link and access with the administrator.</p><a href="/login">Try again</a>',
+      {
+        status: 403,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        },
+      },
+    );
+  }
   let browserOAuth: BrowserOAuthDeps | null;
   try {
     browserOAuth = env.BROWSER_OAUTH ?? (await createBrowserOAuthComposition(env, oauthOptions));
   } catch {
     return json({ error: "browser login is not configured" }, 503);
   }
-  if (path === "/login" && req.method === "GET") {
+  if ((path === "/login" || path === "/oauth/callback") && req.method === "GET") {
     if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
-    return startBrowserLogin(browserOAuth);
-  }
-  if (path === "/oauth/callback" && req.method === "GET") {
-    if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
-    return completeBrowserLogin(req, browserOAuth);
+    try {
+      return path === "/login" ? await startBrowserLogin(browserOAuth) : await completeBrowserLogin(req, browserOAuth);
+    } catch {
+      return json({ error: "browser authentication is unavailable" }, 503);
+    }
   }
   if (path === "/logout" && req.method === "POST") {
     if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
@@ -162,13 +187,24 @@ export async function handlePmServiceFetch(
     });
     return new Response(null, {
       status: 303,
-      headers: { location: "/login", "set-cookie": cookie, "cache-control": "no-store" },
+      headers: {
+        location: "/login",
+        "set-cookie": cookie,
+        "cache-control": "no-store",
+        // Issue #24036: quoted Clear-Site-Data for cache + storage.
+        // "cookies" is deliberately omitted: the session cookie is
+        // already dropped by the clearing Set-Cookie above, and a
+        // Clear-Site-Data "cookies" directive would also clear cookies
+        // for sibling apps sharing the registrable domain.
+        "clear-site-data": '"cache", "storage"',
+      },
     });
   }
   if (isSurfaceCPath(path)) {
     if (!env.SURFACE_C) return json({ error: "surface C is not configured" }, 503);
     if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
     const composition = env.SURFACE_C;
+    let ownerSessionSetCookie: string | null = null;
     // H4's injected owner-session resolver, wired to the H3 core:
     // the browser session cookie, re-resolved against live roles on
     // every mint/revoke, exactly as the session gate below does.
@@ -180,12 +216,14 @@ export async function handlePmServiceFetch(
           resolveLivePrincipal: browserOAuth.resolveLivePrincipal,
           now: browserOAuth.now,
         });
-        return auth.ok ? auth.principal : null;
+        if (!auth.ok) return null;
+        ownerSessionSetCookie = auth.setCookie;
+        return auth.principal;
       } catch {
         return null;
       }
     };
-    return createSurfaceCHandler({
+    const response = await createSurfaceCHandler({
       store: composition.store,
       resolveOwnerSession,
       frontDoor: composition.frontDoor,
@@ -195,6 +233,16 @@ export async function handlePmServiceFetch(
       generateJti: composition.generateJti,
       generateSecret: composition.generateSecret,
     })(req);
+    if (ownerSessionSetCookie === null || response.status === 101 || Object.hasOwn(response, "webSocket")) {
+      return response;
+    }
+    const headers = new Headers(response.headers);
+    headers.append("set-cookie", ownerSessionSetCookie);
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
   }
   let sessionSetCookie: string | null = null;
   if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
@@ -241,11 +289,15 @@ export async function handlePmServiceFetch(
   }
   let tenantRoute: TenantStoreRoute;
   try {
-    tenantRoute = await routeTenantStore(principal.bindingId, createD1TenantJurisdictionResolver(env.TENANCY_DB), {
-      us: env.PM_TENANT_US_D1 ? d1AsyncDb(env.PM_TENANT_US_D1) : undefined,
-      eu: env.PM_TENANT_EU_D1 ? d1AsyncDb(env.PM_TENANT_EU_D1) : undefined,
-      fedramp: env.PM_TENANT_FEDRAMP_D1 ? d1AsyncDb(env.PM_TENANT_FEDRAMP_D1) : undefined,
-    });
+    tenantRoute = await routeTenantStore(
+      principal.bindingId,
+      createD1TenantJurisdictionResolver(env.TENANCY_DB, browserOAuth.tenantPin),
+      {
+        us: env.PM_TENANT_US_D1 ? d1AsyncDb(env.PM_TENANT_US_D1) : undefined,
+        eu: env.PM_TENANT_EU_D1 ? d1AsyncDb(env.PM_TENANT_EU_D1) : undefined,
+        fedramp: env.PM_TENANT_FEDRAMP_D1 ? d1AsyncDb(env.PM_TENANT_FEDRAMP_D1) : undefined,
+      },
+    );
   } catch {
     return withSessionCookie(json({ error: "pm-service tenant routing is unavailable" }, 503));
   }
@@ -255,12 +307,12 @@ export async function handlePmServiceFetch(
   }
   const boardMatch = /^\/api\/boards\/([^/]+)\/subscribe$/.exec(path);
   if (boardMatch && req.method === "GET") {
-    if (!env.BOARD_DO) return json({ error: "BoardDO is not configured" }, 503);
+    if (!env.BOARD_DO) return withSessionCookie(json({ error: "BoardDO is not configured" }, 503));
     let boardId: string;
     try {
       boardId = decodeURIComponent(boardMatch[1] as string);
     } catch {
-      return json({ error: "malformed board id" }, 400);
+      return withSessionCookie(json({ error: "malformed board id" }, 400));
     }
     return withSessionCookie(
       await env.BOARD_DO.get(
@@ -280,6 +332,36 @@ export async function handlePmServiceFetch(
   return withSessionCookie(await createAsyncReadApiHandler({ db })(req));
 }
 
+/** Run one hosted collector tick from an explicitly supplied composition.
+ * No cron is configured by this code-only seam; a deployment must deliberately
+ * provide the authoritative store, token provider and Durable Object adapters. */
+export async function handlePmServiceScheduled(
+  event: { cron: string; scheduledTime: number },
+  env: PmServiceEnv,
+): Promise<CollectorRunReport> {
+  if (env.HOSTED_COLLECTOR && env.HOSTED_COLLECTOR_CONFIG) {
+    throw new Error("hosted collector composition is ambiguous");
+  }
+  const eventsSource = authoritativeEventsSourceFromEnvironment(env);
+  if (env.HOSTED_COLLECTOR_CONFIG) {
+    const composition = await createHostedCollectorComposition(env, env.HOSTED_COLLECTOR_CONFIG);
+    const report = await createScheduledHandler(composition.collector)(event);
+    if (eventsSource) {
+      await captureAuthoritativeEventsPage({
+        db: composition.atomicDb,
+        fetchFn: env.HOSTED_COLLECTOR_CONFIG.fetchFn,
+        source: eventsSource,
+      });
+    }
+    return report;
+  }
+  if (eventsSource) throw new Error("hosted events capture requires the jurisdiction-selected D1 composition");
+  if (!env.HOSTED_COLLECTOR) throw new Error("hosted collector is not configured");
+  return createScheduledHandler(env.HOSTED_COLLECTOR)(event);
+}
+
 export default {
   fetch: (req: Request, env: PmServiceEnv) => handlePmServiceFetch(req, env),
+  scheduled: (event: { cron: string; scheduledTime: number }, env: PmServiceEnv) =>
+    handlePmServiceScheduled(event, env),
 };

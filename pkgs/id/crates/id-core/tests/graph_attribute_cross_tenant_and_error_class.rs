@@ -77,7 +77,10 @@ fn cross_tenant_schema_reference_denied_by_default_and_allowed_when_shared() {
 
     assert_eq!(AttributeError::TenantMismatch.class(), "malformed");
     assert_eq!(AttributeError::UnsupportedSchema(2).class(), "unsupported");
-    assert_eq!(AttributeError::CrossTenantReference.class(), "authorization");
+    assert_eq!(
+        AttributeError::CrossTenantReference.class(),
+        "authorization"
+    );
     assert_eq!(AttributeError::RevisionMismatch.class(), "conflict");
     assert_eq!(AttributeError::SelfReference.class(), "self_reference");
 }

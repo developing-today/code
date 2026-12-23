@@ -37,11 +37,9 @@ struct EcTestIssuer {
 impl EcTestIssuer {
     fn new() -> Self {
         let rng = SystemRandom::new();
-        let pkcs8 =
-            EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
-        let pair =
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
-                .unwrap();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
         Self { pair, rng }
     }
 
@@ -95,23 +93,41 @@ fn mismatched_issuer_nonce_or_missing_subject_are_rejected() {
     let mut bad_iss = valid_claims("n-1");
     bad_iss["iss"] = json!("https://wrong.example");
     assert_eq!(
-        validate_id_token(&issuer.sign(&hdr, &bad_iss), &jwks, &default_policy(), "n-1", NOW)
-            .unwrap_err(),
+        validate_id_token(
+            &issuer.sign(&hdr, &bad_iss),
+            &jwks,
+            &default_policy(),
+            "n-1",
+            NOW
+        )
+        .unwrap_err(),
         OidcError::Claim("iss")
     );
 
     let good_claims = valid_claims("n-1");
     assert_eq!(
-        validate_id_token(&issuer.sign(&hdr, &good_claims), &jwks, &default_policy(), "n-other", NOW)
-            .unwrap_err(),
+        validate_id_token(
+            &issuer.sign(&hdr, &good_claims),
+            &jwks,
+            &default_policy(),
+            "n-other",
+            NOW
+        )
+        .unwrap_err(),
         OidcError::Claim("nonce")
     );
 
     let mut no_sub = valid_claims("n-1");
     no_sub.as_object_mut().unwrap().remove("sub");
     assert_eq!(
-        validate_id_token(&issuer.sign(&hdr, &no_sub), &jwks, &default_policy(), "n-1", NOW)
-            .unwrap_err(),
+        validate_id_token(
+            &issuer.sign(&hdr, &no_sub),
+            &jwks,
+            &default_policy(),
+            "n-1",
+            NOW
+        )
+        .unwrap_err(),
         OidcError::Claim("sub")
     );
 }

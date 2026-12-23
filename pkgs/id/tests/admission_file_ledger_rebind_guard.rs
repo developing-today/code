@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -94,7 +94,6 @@ impl Reauthorizer for FlexReauth {
     }
 }
 
-
 #[test]
 fn file_operation_ledger_refuses_rebind_across_restart() {
     let tmp = tempfile::tempdir().unwrap();
@@ -109,7 +108,9 @@ fn file_operation_ledger_refuses_rebind_across_restart() {
             Arc::new(FileOperationLedger::new(&ldir)),
             Arc::new(MemoryOutboxJournal::new()),
         );
-        let _ = p.run(op("st-flr-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+        let _ = p
+            .run(op("st-flr-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap();
     }
 
     let p2 = AdmissionPipeline::new(
@@ -118,5 +119,8 @@ fn file_operation_ledger_refuses_rebind_across_restart() {
         Arc::new(FileOperationLedger::new(&ldir)),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    assert!(p2.run(op("st-flr-1"), &e2, &ctx("alice", TENANT_A), |_| Ok(())).is_err());
+    assert!(
+        p2.run(op("st-flr-1"), &e2, &ctx("alice", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
 }

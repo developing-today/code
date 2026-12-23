@@ -94,12 +94,14 @@ use id_store::admission::Annotation;
 
 struct TagPrep(HookId);
 impl PrepareHook for TagPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "web" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "web"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![
-            Annotation::new("web", "ver", b"b9".to_vec()).unwrap(),
-        ])
+        PrepareDecision::Annotate(vec![Annotation::new("web", "ver", b"b9".to_vec()).unwrap()])
     }
 }
 
@@ -108,7 +110,13 @@ fn web_route_durable_preserves_annotations_across_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let ledger_dir = tmp.path().join("ledger");
     let outbox_dir = tmp.path().join("outbox");
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/da"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/da"),
+    );
 
     {
         let mut pipeline = AdmissionPipeline::new(
@@ -119,7 +127,9 @@ fn web_route_durable_preserves_annotations_across_restart() {
         );
         pipeline.register_prepare(Arc::new(TagPrep(HookId::new("wtp").unwrap())));
         let admission = WebRouteAdmission::new(pipeline);
-        let _ = admission.admit_route(op("w-dann-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+        let _ = admission
+            .admit_route(op("w-dann-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap();
     }
 
     let ledger = FileOperationLedger::new(&ledger_dir);

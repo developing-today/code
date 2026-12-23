@@ -93,10 +93,16 @@ use id_store::admission::Annotation;
 
 struct NsPrep(HookId, &'static str, &'static str, &'static str);
 impl PrepareHook for NsPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { self.1 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        self.1
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![Annotation::new(self.1, self.2, self.3.as_bytes().to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new(self.1, self.2, self.3.as_bytes().to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -108,17 +114,43 @@ fn web_route_multi_namespace_prepare_annotations_preserved() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(NsPrep(HookId::new("h1").unwrap(), "audit", "trace", "t-1")));
-    pipeline.register_prepare(Arc::new(NsPrep(HookId::new("h2").unwrap(), "risk", "tier", "low")));
+    pipeline.register_prepare(Arc::new(NsPrep(
+        HookId::new("h1").unwrap(),
+        "audit",
+        "trace",
+        "t-1",
+    )));
+    pipeline.register_prepare(Arc::new(NsPrep(
+        HookId::new("h2").unwrap(),
+        "risk",
+        "tier",
+        "low",
+    )));
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/mns"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/mns"),
+    );
 
-    let out = admission.admit_route(op("web-mns-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    let out = admission
+        .admit_route(op("web-mns-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
     match out {
         WebRouteAdmissionOutcome::Committed { annotations, .. } => {
             assert_eq!(annotations.len(), 2);
-            assert!(annotations.iter().any(|a| a.namespace() == "audit" && a.key() == "trace"));
-            assert!(annotations.iter().any(|a| a.namespace() == "risk" && a.key() == "tier"));
+            assert!(
+                annotations
+                    .iter()
+                    .any(|a| a.namespace() == "audit" && a.key() == "trace")
+            );
+            assert!(
+                annotations
+                    .iter()
+                    .any(|a| a.namespace() == "risk" && a.key() == "tier")
+            );
         }
         other => panic!("expected Committed, got {other:?}"),
     }

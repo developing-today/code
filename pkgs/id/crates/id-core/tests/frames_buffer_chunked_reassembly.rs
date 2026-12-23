@@ -17,7 +17,10 @@ fn frame_buffer_reassembles_frame_pushed_one_byte_at_a_time() {
         }
     }
 
-    assert_eq!(buf.next_frame(), Some(Decoded::Frame(b"chunked-body".to_vec())));
+    assert_eq!(
+        buf.next_frame(),
+        Some(Decoded::Frame(b"chunked-body".to_vec()))
+    );
     assert_eq!(buf.buffered(), 0);
     assert_eq!(buf.next_frame(), None);
 }

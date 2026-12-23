@@ -19,7 +19,12 @@ fn split_for_breakpoint_preserves_every_slot_and_session_across_all_breakpoints(
         assert_eq!(xl.len(), 1);
         assert_eq!(xl[0].id, "workspace");
 
-        for bp in [Breakpoint::XL, Breakpoint::LG, Breakpoint::MD, Breakpoint::SM] {
+        for bp in [
+            Breakpoint::XL,
+            Breakpoint::LG,
+            Breakpoint::MD,
+            Breakpoint::SM,
+        ] {
             let pages = split_for_breakpoint(&tree, bp);
             assert!(!pages.is_empty());
             let mut seen = BTreeSet::new();

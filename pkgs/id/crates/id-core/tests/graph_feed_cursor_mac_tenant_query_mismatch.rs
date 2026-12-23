@@ -10,7 +10,9 @@ fn bad_mac_wrong_tenant_wrong_query_and_garbage_bytes_return_mismatch() {
     let key = [0x11; 32];
     let other_key = [0x22; 32];
     let mut ledger = FeedLedger::new("srv".to_owned(), "tenant-a".to_owned(), [7; 32], 1, 0);
-    ledger.append("a".to_owned(), 1, 1, "o1".to_owned()).unwrap();
+    ledger
+        .append("a".to_owned(), 1, 1, "o1".to_owned())
+        .unwrap();
     let cutoff = vec![FrontierPin {
         authority: "a".to_owned(),
         epoch: 1,

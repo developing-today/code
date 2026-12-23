@@ -9,6 +9,15 @@ use atlas_core::sweep::{Measurements, RunRequest, RunStatus, run_once};
 use base64::Engine;
 use serde_json::{Value, json};
 
+/// Resolves the `atlas-github-objects` binary under test: a runtime `CARGO_BIN_EXE_atlas-github-objects`
+/// (set when the test package has been relocated) wins over the
+/// compile-time path Cargo baked in at build time.
+fn atlas_github_objects_bin() -> PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_atlas-github-objects")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_atlas-github-objects")))
+}
+
 const FAKE_GH: &str = r#"#!/usr/bin/env python3
 import json, os, re, sys
 root = os.environ["FAKE_GH_ROOT"]
@@ -61,7 +70,7 @@ impl Env {
             self.bin_dir.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        Command::new(env!("CARGO_BIN_EXE_atlas-github-objects"))
+        Command::new(atlas_github_objects_bin())
             .args(args)
             .env("PATH", path)
             .env("FAKE_GH_ROOT", &self.dir)

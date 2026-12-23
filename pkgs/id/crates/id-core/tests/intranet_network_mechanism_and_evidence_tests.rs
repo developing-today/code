@@ -12,7 +12,10 @@ use id_core::intranet::{IdpAssertionEvidence, NetworkEvidence, NetworkMechanism}
 #[test]
 fn mechanism_names_strength_order_and_is_ip() {
     assert_eq!(NetworkMechanism::SourceIp.name(), "source_ip");
-    assert_eq!(NetworkMechanism::OverlayMembership.name(), "overlay_membership");
+    assert_eq!(
+        NetworkMechanism::OverlayMembership.name(),
+        "overlay_membership"
+    );
     assert_eq!(NetworkMechanism::MtlsIdentity.name(), "mtls_identity");
     assert_eq!(NetworkMechanism::IdpAssertion.name(), "idp_assertion");
 

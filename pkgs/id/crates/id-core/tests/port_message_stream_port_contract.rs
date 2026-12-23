@@ -71,7 +71,8 @@ impl MessageStreamPort for MemStream {
     }
 
     fn read(&self, consumer: &str, max: u32) -> Result<Vec<StreamRecord>, PortError> {
-        let start = usize::try_from(*self.cursors.get(consumer).unwrap_or(&0)).unwrap_or(usize::MAX);
+        let start =
+            usize::try_from(*self.cursors.get(consumer).unwrap_or(&0)).unwrap_or(usize::MAX);
         Ok(self
             .records
             .iter()

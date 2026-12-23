@@ -40,12 +40,9 @@ fn open_entries_batch_reports_exact_index_for_domain_and_signature_errors() {
     // Wrong domain at index 1
     let mut wrong_domain = e2.envelope.clone();
     wrong_domain.body.domain = "id/wrong".to_owned();
-    let err = open_entries_batch_with_chunk_size(
-        vec![e1.envelope.clone(), wrong_domain],
-        &dispatch,
-        2,
-    )
-    .unwrap_err();
+    let err =
+        open_entries_batch_with_chunk_size(vec![e1.envelope.clone(), wrong_domain], &dispatch, 2)
+            .unwrap_err();
     assert!(matches!(
         err,
         JournalError::BatchItemFailed { index: 1, ref source }
@@ -55,8 +52,8 @@ fn open_entries_batch_reports_exact_index_for_domain_and_signature_errors() {
     // Tampered signature at index 1
     let mut bad_sig = e2.envelope;
     bad_sig.signature[0] ^= 0xFF;
-    let err_sig = open_entries_batch_with_chunk_size(vec![e1.envelope, bad_sig], &dispatch, 2)
-        .unwrap_err();
+    let err_sig =
+        open_entries_batch_with_chunk_size(vec![e1.envelope, bad_sig], &dispatch, 2).unwrap_err();
     assert!(matches!(
         err_sig,
         JournalError::BatchItemFailed { index: 1, .. }

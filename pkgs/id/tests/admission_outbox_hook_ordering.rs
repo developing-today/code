@@ -114,7 +114,11 @@ fn four_outbox_hooks_deliver_in_registration_order() {
     }
 
     let env = signed_env("alice", &key(31), b"outbox-order".to_vec());
-    let out = pipeline.run(op("store-outbox-ord-1"), &env, &ctx("alice"), |_| Ok(())).unwrap();
-    assert!(matches!(out, PipelineOutcome::Committed { pending_outbox, .. } if pending_outbox.is_empty()));
+    let out = pipeline
+        .run(op("store-outbox-ord-1"), &env, &ctx("alice"), |_| Ok(()))
+        .unwrap();
+    assert!(
+        matches!(out, PipelineOutcome::Committed { pending_outbox, .. } if pending_outbox.is_empty())
+    );
     assert_eq!(*log.lock().unwrap(), vec!["o1", "o2", "o3", "o4"]);
 }

@@ -10,7 +10,14 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 set -euo pipefail
-FQ_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# Anchor on the resolved script path (#24250): invoking through a
+# symlink must use the real tree, never the symlink's decoy tree.
+script_path="$(readlink -f -- "$0" 2>/dev/null)" || script_path=""
+if [[ -z $script_path ]]; then
+  printf 'run-export.sh: cannot resolve script path\n' >&2
+  exit 1
+fi
+FQ_DIR="$(cd "$(dirname "$script_path")/.." && pwd -P)"
 # --- run record (code#16990) -------------------------------------------------
 # Every run of the export proper (complete or failed) leaves one JSON
 # record at $FQ_RECORD, following pm-dashboard-backup's .last-run.json

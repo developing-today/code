@@ -46,7 +46,9 @@ fn minter_mints_verifiable_ads_and_clamps_excessive_ttl() {
         SequenceFile::new(dir.path().join("seq2")),
         MAX_TTL_SECONDS * 4,
     );
-    let bc = clamped_minter.mint(sample_transports(), 1_700_000_000).unwrap();
+    let bc = clamped_minter
+        .mint(sample_transports(), 1_700_000_000)
+        .unwrap();
     let sc: SignedAdvertisement = serde_json::from_slice(&bc).unwrap();
     let ac = sc.verify(&clamped_minter.subject()).unwrap();
     assert_eq!(ac.expires_at - ac.issued_at, MAX_TTL_SECONDS);

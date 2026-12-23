@@ -28,13 +28,19 @@ fn self_edge_and_two_or_three_hop_cycles_are_rejected() {
         Err(VersionError::InvalidSuccessor(_))
     ));
 
-    assert_eq!(dag.admit(SucceedsEdge::new(cref(1), cref(2))), Ok(Admission::Accepted));
+    assert_eq!(
+        dag.admit(SucceedsEdge::new(cref(1), cref(2))),
+        Ok(Admission::Accepted)
+    );
     assert_eq!(
         dag.admit(SucceedsEdge::new(cref(2), cref(1))),
         Err(VersionError::LineageCycle)
     );
 
-    assert_eq!(dag.admit(SucceedsEdge::new(cref(2), cref(3))), Ok(Admission::Accepted));
+    assert_eq!(
+        dag.admit(SucceedsEdge::new(cref(2), cref(3))),
+        Ok(Admission::Accepted)
+    );
     assert_eq!(
         dag.admit(SucceedsEdge::new(cref(3), cref(1))),
         Err(VersionError::LineageCycle)

@@ -7,7 +7,9 @@ use id_core::id_shape::ArrayId;
 
 #[test]
 fn wrong_slot_positions_and_unsupported_key_type_tags_are_rejected() {
-    let pub_bytes = SigningKey::from_bytes(&[0x22; 32]).verifying_key().to_bytes();
+    let pub_bytes = SigningKey::from_bytes(&[0x22; 32])
+        .verifying_key()
+        .to_bytes();
     let valid_term = Term::typed(237, pub_bytes.to_vec()).to_bytes().unwrap();
 
     for bad_slots in [
@@ -18,7 +20,10 @@ fn wrong_slot_positions_and_unsupported_key_type_tags_are_rejected() {
         vec![None, Some(valid_term), None],
     ] {
         let arr = ArrayId::new(bad_slots).unwrap();
-        assert_eq!(SpaceAddress::from_array_id(&arr), Err(SpaceError::WrongPosition));
+        assert_eq!(
+            SpaceAddress::from_array_id(&arr),
+            Err(SpaceError::WrongPosition)
+        );
     }
 
     let wrong_tag = Term::typed(999, pub_bytes.to_vec()).to_bytes().unwrap();

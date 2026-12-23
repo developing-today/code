@@ -9,9 +9,8 @@ use id_core::graph::term::ObjectRef;
 use id_core::id_shape::{ContentId, HashProfile};
 
 fn base_def() -> AttributeDefinition {
-    let target = ObjectRef::Content(
-        ContentId::of_bytes(HashProfile::RawBlake3_256, b"target-obj").unwrap(),
-    );
+    let target =
+        ObjectRef::Content(ContentId::of_bytes(HashProfile::RawBlake3_256, b"target-obj").unwrap());
     AttributeDefinition {
         scope: AttributeScope {
             tenant: TenantId::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap(),
@@ -93,9 +92,8 @@ fn scope_name_and_definition_field_bounds_are_enforced() {
 fn references_yields_target_then_optional_schema_ref() {
     let mut def = base_def();
     assert_eq!(def.references().collect::<Vec<_>>(), vec![def.scope.target]);
-    let schema = ObjectRef::Content(
-        ContentId::of_bytes(HashProfile::RawBlake3_256, b"schema-obj").unwrap(),
-    );
+    let schema =
+        ObjectRef::Content(ContentId::of_bytes(HashProfile::RawBlake3_256, b"schema-obj").unwrap());
     def.schema_ref = Some(schema);
     assert_eq!(
         def.references().collect::<Vec<_>>(),

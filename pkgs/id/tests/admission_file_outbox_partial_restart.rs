@@ -125,8 +125,12 @@ fn file_outbox_journal_recovers_only_undelivered_hook_after_restart() {
             fail: Arc::new(AtomicBool::new(true)),
             delivered: flaky_count.clone(),
         }));
-        let out = pipeline.run(op("fo-part-1"), &env, &ctx("alice"), |_| Ok(())).unwrap();
-        assert!(matches!(out, PipelineOutcome::Committed { pending_outbox, .. } if pending_outbox.len() == 1));
+        let out = pipeline
+            .run(op("fo-part-1"), &env, &ctx("alice"), |_| Ok(()))
+            .unwrap();
+        assert!(
+            matches!(out, PipelineOutcome::Committed { pending_outbox, .. } if pending_outbox.len() == 1)
+        );
     }
 
     let mut pipeline = AdmissionPipeline::new(

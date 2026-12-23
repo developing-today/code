@@ -26,12 +26,9 @@ fn causal_dag_admits_concurrent_writers_and_freezes_same_author_equivocation() {
         app_module_hash: raw_content_id(b"mod"),
         initial_writer_set: WriterSetSpec {
             epoch: 0,
-            writers: [
-                w1.verifying_key().to_bytes(),
-                w2.verifying_key().to_bytes(),
-            ]
-            .into_iter()
-            .collect(),
+            writers: [w1.verifying_key().to_bytes(), w2.verifying_key().to_bytes()]
+                .into_iter()
+                .collect(),
         },
         checkpoint_policy: JournalCheckpointPolicy {
             max_entries: 16,
@@ -61,7 +58,9 @@ fn causal_dag_admits_concurrent_writers_and_freezes_same_author_equivocation() {
         prev: vec![genesis.id],
         skip_prev: None,
         writer_set_epoch: 0,
-        payload: JournalPayload::InlineCbor(encode_canonical(&Value::Text("a1".to_owned())).unwrap()),
+        payload: JournalPayload::InlineCbor(
+            encode_canonical(&Value::Text("a1".to_owned())).unwrap(),
+        ),
     }
     .sign(graph, "ctx", "w1", &w1)
     .unwrap();
@@ -72,7 +71,9 @@ fn causal_dag_admits_concurrent_writers_and_freezes_same_author_equivocation() {
         prev: vec![genesis.id],
         skip_prev: None,
         writer_set_epoch: 0,
-        payload: JournalPayload::InlineCbor(encode_canonical(&Value::Text("b1".to_owned())).unwrap()),
+        payload: JournalPayload::InlineCbor(
+            encode_canonical(&Value::Text("b1".to_owned())).unwrap(),
+        ),
     }
     .sign(graph, "ctx", "w2", &w2)
     .unwrap();
@@ -95,16 +96,24 @@ fn causal_dag_admits_concurrent_writers_and_freezes_same_author_equivocation() {
         prev: vec![genesis.id],
         skip_prev: None,
         writer_set_epoch: 0,
-        payload: JournalPayload::InlineCbor(encode_canonical(&Value::Text("a1-fork".to_owned())).unwrap()),
+        payload: JournalPayload::InlineCbor(
+            encode_canonical(&Value::Text("a1-fork".to_owned())).unwrap(),
+        ),
     }
     .sign(graph, "ctx", "w1", &w1)
     .unwrap();
 
     let forked = fold_causal_dag(&genesis, &[a1, a1_dup, b1], None, None).unwrap();
-    assert!(matches!(forked.status, JournalStatus::Forked { fork_seq: 1, .. }));
+    assert!(matches!(
+        forked.status,
+        JournalStatus::Forked { fork_seq: 1, .. }
+    ));
 
     assert_eq!(JournalError::ModeMismatch.class(), "mode_mismatch");
-    assert_eq!(JournalError::UnauthorizedSigner.class(), "unauthorized_signer");
+    assert_eq!(
+        JournalError::UnauthorizedSigner.class(),
+        "unauthorized_signer"
+    );
     assert_eq!(JournalError::WeakKey { field: "k" }.class(), "weak_key");
     assert_eq!(JournalError::DuplicateWitness.class(), "bad_witness");
 }

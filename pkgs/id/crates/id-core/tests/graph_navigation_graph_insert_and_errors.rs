@@ -70,7 +70,10 @@ fn insert_edge_enforces_endpoints_typing_metadata_and_uniqueness() {
             part_anchor: None,
             disputed: false,
         }),
-        Err(GraphError::InvalidEdgeMetadata { kind: EdgeKind::AnchoredTo, .. })
+        Err(GraphError::InvalidEdgeMetadata {
+            kind: EdgeKind::AnchoredTo,
+            ..
+        })
     ));
 
     // Non-ChatThread edge with part_anchor is refused.
@@ -86,7 +89,10 @@ fn insert_edge_enforces_endpoints_typing_metadata_and_uniqueness() {
             }),
             disputed: false,
         }),
-        Err(GraphError::InvalidEdgeMetadata { kind: EdgeKind::References, .. })
+        Err(GraphError::InvalidEdgeMetadata {
+            kind: EdgeKind::References,
+            ..
+        })
     ));
 
     // Disputed flag on non-anchor relation is refused.
@@ -99,7 +105,10 @@ fn insert_edge_enforces_endpoints_typing_metadata_and_uniqueness() {
             part_anchor: None,
             disputed: true,
         }),
-        Err(GraphError::InvalidEdgeMetadata { kind: EdgeKind::References, .. })
+        Err(GraphError::InvalidEdgeMetadata {
+            kind: EdgeKind::References,
+            ..
+        })
     ));
 
     let valid = Edge {
@@ -112,5 +121,8 @@ fn insert_edge_enforces_endpoints_typing_metadata_and_uniqueness() {
     };
     g.insert_edge(valid.clone()).unwrap();
     assert_eq!(g.edge_count(), 1);
-    assert!(matches!(g.insert_edge(valid), Err(GraphError::DuplicateEdge(_))));
+    assert!(matches!(
+        g.insert_edge(valid),
+        Err(GraphError::DuplicateEdge(_))
+    ));
 }

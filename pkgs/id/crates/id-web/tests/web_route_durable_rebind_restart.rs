@@ -93,15 +93,33 @@ fn route_payload(method: &str, path: &str) -> Vec<u8> {
 #[test]
 fn web_route_durable_refuses_rebind_across_restart() {
     let tmp = tempfile::tempdir().unwrap();
-    let e1 = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/a"));
-    let e2 = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/b"));
+    let e1 = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/a"),
+    );
+    let e2 = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/b"),
+    );
 
     {
         let admission = WebRouteAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
-        let out = admission.admit_route(op("web-dur-reb-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(1)).unwrap();
+        let out = admission
+            .admit_route(op("web-dur-reb-1"), &e1, &ctx("alice", TENANT_A), |_| Ok(1))
+            .unwrap();
         assert!(matches!(out, WebRouteAdmissionOutcome::Committed { .. }));
     }
 
     let admission = WebRouteAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
-    assert!(admission.admit_route(op("web-dur-reb-1"), &e2, &ctx("alice", TENANT_A), |_| Ok(2)).is_err());
+    assert!(
+        admission
+            .admit_route(op("web-dur-reb-1"), &e2, &ctx("alice", TENANT_A), |_| Ok(2))
+            .is_err()
+    );
 }

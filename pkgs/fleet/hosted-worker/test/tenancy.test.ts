@@ -170,6 +170,24 @@ test("config: TENANCY_EXTRA_2_JSON alone configures service auth (#17141)", asyn
   assert.deepEqual(hit?.routes, ["secrets"]);
 });
 
+test("config: TENANCY_EXTRA_6_JSON alone configures bridge service auth (#14951)", async () => {
+  const extra6 = JSON.stringify({
+    service_tokens: [
+      {
+        sha256: await sha256Hex("bridge-token-14951"),
+        binding_id: BINDING_B,
+        routes: ["bridge"],
+        active: true,
+      },
+    ],
+  });
+  const config = configFromEnv({ TENANCY_EXTRA_6_JSON: extra6 });
+  assert.equal(config.serviceAuthConfigured, true);
+  const hit = await config.tenancy?.findServiceToken(await sha256Hex("bridge-token-14951"));
+  assert.equal(hit?.bindingId, BINDING_B);
+  assert.deepEqual(hit?.routes, ["bridge"]);
+});
+
 test("config: the second extra source adds records without shadowing the first (#17141)", async () => {
   // Oracle (#17141): sources compose in precedence order — a token
   // recorded only in the first extra still resolves when the second

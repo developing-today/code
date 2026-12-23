@@ -29,12 +29,9 @@ fn checkpoint_witness_attestations_and_chain_verification() {
         checkpoint_policy: JournalCheckpointPolicy {
             max_entries: 4,
             quorum_m: 2,
-            witness_keys: [
-                w1.verifying_key().to_bytes(),
-                w2.verifying_key().to_bytes(),
-            ]
-            .into_iter()
-            .collect(),
+            witness_keys: [w1.verifying_key().to_bytes(), w2.verifying_key().to_bytes()]
+                .into_iter()
+                .collect(),
         },
     }
     .sign(graph, "ctx", "writer", &writer)
@@ -63,7 +60,10 @@ fn checkpoint_witness_attestations_and_chain_verification() {
     let opened_insufficient = cp1.sign(graph, "ctx", "writer", &writer).unwrap();
     assert!(matches!(
         verify_checkpoint_attestations(&opened_insufficient, &genesis),
-        Err(JournalError::InsufficientQuorum { required: 2, verified: 1 })
+        Err(JournalError::InsufficientQuorum {
+            required: 2,
+            verified: 1
+        })
     ));
 
     // Adding second distinct witness passes.

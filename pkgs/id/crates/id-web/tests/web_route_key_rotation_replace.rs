@@ -109,12 +109,30 @@ fn web_route_signer_key_replacement_invalidates_old_key() {
         Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = WebRouteAdmission::new(pipeline);
-    let old_e = carrier(WEB_ROUTE_DOMAIN, "alice", &old_k, TENANT_A, route_payload("POST", "/v1/old"));
-    let new_e = carrier(WEB_ROUTE_DOMAIN, "alice", &new_k, TENANT_A, route_payload("POST", "/v1/new"));
+    let old_e = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &old_k,
+        TENANT_A,
+        route_payload("POST", "/v1/old"),
+    );
+    let new_e = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &new_k,
+        TENANT_A,
+        route_payload("POST", "/v1/new"),
+    );
 
-    assert!(admission.admit_route(op("w-rot-old"), &old_e, &ctx("alice", TENANT_A), |_| Ok(())).is_err());
+    assert!(
+        admission
+            .admit_route(op("w-rot-old"), &old_e, &ctx("alice", TENANT_A), |_| Ok(()))
+            .is_err()
+    );
     assert!(matches!(
-        admission.admit_route(op("w-rot-new"), &new_e, &ctx("alice", TENANT_A), |_| Ok(())).unwrap(),
+        admission
+            .admit_route(op("w-rot-new"), &new_e, &ctx("alice", TENANT_A), |_| Ok(()))
+            .unwrap(),
         WebRouteAdmissionOutcome::Committed { .. }
     ));
 }

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -96,7 +96,9 @@ impl Reauthorizer for FlexReauth {
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -115,10 +117,17 @@ fn commit_closure_err_leaves_op_uncommitted_and_skips_outbox() {
     p.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
 
     let env = signed_env("alice", &key(11), TENANT_A, b"cerr".to_vec());
-    assert!(p.run(op("st-ce-1"), &env, &ctx("alice", TENANT_A), |_| Err("disk full".to_string())).is_err());
+    assert!(
+        p.run(op("st-ce-1"), &env, &ctx("alice", TENANT_A), |_| Err(
+            "disk full".to_string()
+        ))
+        .is_err()
+    );
     assert_eq!(o_cnt.load(Ordering::SeqCst), 0);
 
-    let ok = p.run(op("st-ce-1"), &env, &ctx("alice", TENANT_A), |_| Ok(())).unwrap();
+    let ok = p
+        .run(op("st-ce-1"), &env, &ctx("alice", TENANT_A), |_| Ok(()))
+        .unwrap();
     assert!(matches!(ok, PipelineOutcome::Committed { .. }));
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);
 }

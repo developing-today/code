@@ -26,7 +26,10 @@ fn non_unsigned_version_and_non_text_kind_return_shape_error() {
         Value::Array(Vec::new()),
     ])
     .encode();
-    assert!(matches!(decode_body(&bad_ver_type), Err(BodyError::Shape(_))));
+    assert!(matches!(
+        decode_body(&bad_ver_type),
+        Err(BodyError::Shape(_))
+    ));
 
     let bad_kind_type = Value::Array(vec![
         Value::TextString(TAG.into()),
@@ -35,7 +38,10 @@ fn non_unsigned_version_and_non_text_kind_return_shape_error() {
         Value::Array(Vec::new()),
     ])
     .encode();
-    assert!(matches!(decode_body(&bad_kind_type), Err(BodyError::Shape(_))));
+    assert!(matches!(
+        decode_body(&bad_kind_type),
+        Err(BodyError::Shape(_))
+    ));
 }
 
 #[test]

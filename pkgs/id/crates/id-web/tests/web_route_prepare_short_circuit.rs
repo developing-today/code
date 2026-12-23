@@ -127,12 +127,30 @@ fn web_route_prepare_veto_in_hook_two_short_circuits_hook_three_and_handler() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(StepPrep { id: HookId::new("w-p1").unwrap(), veto: false, runs: r1.clone() }));
-    pipeline.register_prepare(Arc::new(StepPrep { id: HookId::new("w-p2").unwrap(), veto: true, runs: r2.clone() }));
-    pipeline.register_prepare(Arc::new(StepPrep { id: HookId::new("w-p3").unwrap(), veto: false, runs: r3.clone() }));
+    pipeline.register_prepare(Arc::new(StepPrep {
+        id: HookId::new("w-p1").unwrap(),
+        veto: false,
+        runs: r1.clone(),
+    }));
+    pipeline.register_prepare(Arc::new(StepPrep {
+        id: HookId::new("w-p2").unwrap(),
+        veto: true,
+        runs: r2.clone(),
+    }));
+    pipeline.register_prepare(Arc::new(StepPrep {
+        id: HookId::new("w-p3").unwrap(),
+        veto: false,
+        runs: r3.clone(),
+    }));
 
     let admission = WebRouteAdmission::new(pipeline);
-    let env = carrier(WEB_ROUTE_DOMAIN, "alice", &key(11), TENANT_A, route_payload("POST", "/v1/sc"));
+    let env = carrier(
+        WEB_ROUTE_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/v1/sc"),
+    );
     let hc = h_runs.clone();
     let res = admission.admit_route(op("web-sc-1"), &env, &ctx("alice", TENANT_A), move |_| {
         hc.fetch_add(1, Ordering::SeqCst);

@@ -15,10 +15,8 @@ fn empty_and_sourced_records_roundtrip_exact_canonical_payload_bytes() {
     let empty_bytes = empty.payload_bytes().unwrap();
     assert_eq!(GraphRecord::from_payload(&empty_bytes).unwrap(), empty);
 
-    let source = EnvelopeId::from_content_id(ContentId::new(
-        HashProfile::RawBlake3_256,
-        [0x34; 32],
-    ));
+    let source =
+        EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [0x34; 32]));
     let sourced = GraphRecord {
         graph,
         triples: vec![Triple {
