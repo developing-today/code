@@ -344,7 +344,7 @@ export function rally(api,watch=false,deal) {
     write('end')
     run.end()
     record=run.export()
-    savePersonal(api,rallyGame,record)
+    const personalResult=savePersonal(api,rallyGame,record)
     try { api.save?.(slot,record) } catch { api.say('Replay available until you leave') }
     if (archive && consent.checked && api.local(preference(),false)===true) {
       const completed=record
@@ -354,7 +354,7 @@ export function rally(api,watch=false,deal) {
         return 'Private replay saved'
       })
     }
-    summary='Score '+s.score+(offline ? ' *' : '')
+    summary='Score '+s.score+(offline ? ' *' : '')+(personalResult.ok?' · Saved locally':over(s)?' · '+personalResult.reason:'')
     mode='done'
     paused=false
     p.view=''

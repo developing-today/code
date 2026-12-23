@@ -411,7 +411,7 @@ defineSuperCase(
     tier: 1,
     milestone: "m5",
     oracle: ["ORA-A11Y-MOBILE"],
-    title: "Personal records toggles opt-in saving and hides Clear records when empty",
+    title: "Personal records defaults to saving and hides Clear records when empty",
   },
   async (ctx) => {
     const target = await getTarget();
@@ -422,13 +422,14 @@ defineSuperCase(
       await page.locator("#panel[open]").waitFor({ state: "visible" });
       ctx.assert.equal(await page.locator("#title").textContent(), "Personal records");
       const toggle = page.locator(".br-records button").first();
-      ctx.assert.equal((await toggle.textContent())?.trim(), "Save future results");
+      ctx.assert.equal((await toggle.textContent())?.trim(), "Pause recording");
       const clearBtn = page.locator('.br-records button:has-text("Clear records")');
       ctx.assert.equal(await clearBtn.isHidden(), true);
       await toggle.click();
       const pausedLabel = (await toggle.textContent())?.trim() ?? "";
-      ctx.assert.equal(pausedLabel, "Pause recording");
-      ctx.assert.match((await page.locator('.br-records ~ p, #panel [role="status"]').textContent()) ?? "", /saved on this device/i);
+      ctx.assert.equal(pausedLabel, "Resume recording");
+      ctx.assert.match((await page.locator('.br-records ~ p, #panel [role="status"]').textContent()) ?? "", /saving paused/i);
+      await toggle.click();
       const toggleBox = await toggle.boundingBox();
       ctx.assertOracle("ORA-A11Y-MOBILE", {
         controlsVisible: Boolean(toggleBox && toggleBox.width > 0 && toggleBox.height > 0),

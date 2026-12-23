@@ -20,9 +20,9 @@ import {warehouse,WAREHOUSE_HALF_W,WAREHOUSE_W,WAREHOUSE_H,directory as warehous
 import {atmosphere,alcoholStage,CHAT_CHANNELS,parseChatChannel,canHearMessage} from './atmosphere.mjs'
 import {backroom,createPoolAnimator,shoot} from './backroom.mjs'
 import {connect} from './sync.mjs'
-import {history as journal, createIdentityWatcher} from './history.mjs'
+import {history as journal, createIdentityWatcher, privatePage} from './history.mjs'
 import {wardrobe,skin,visit} from './wardrobe.mjs'
-import {boards,isPoolGame,resolveBoardSource} from './boards.mjs'
+import {boards,isPoolGame,resolveBoardSource,resultArchive} from './boards.mjs'
 import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
@@ -953,6 +953,7 @@ if (HAS_DOM) {
     api.contacts?.lock?.()
   }
   function disposeIdentityWatcher(){
+    api.results?.stop()
     for(const [target,type,fn] of identityListeners.splice(0)){
       target?.removeEventListener?.(type,fn)
     }
@@ -981,6 +982,7 @@ if (HAS_DOM) {
         if(roomClosed)return
         if(scope==='guest'&&st.status==='transient')return
         setIdentityLocked(st.privateControlsLocked)
+        if(!st.privateControlsLocked)void api.results?.sync()
       },
       onTransientError:()=>{
         if(roomClosed||scope==='guest')return
@@ -1893,6 +1895,17 @@ if (HAS_DOM) {
     scope=hotelScope(store?.actor)
     if(destination&&(destination.invalid||!account(scope)||!navigator.onLine))return roomDenied()
     attachIdentityWatcher()
+    try {
+      api.results=resultArchive({
+        storage:localStorage,prefix:storageKey(scope,place,'records.round.v1.'),owner:scope,room:place,
+        current:api.owner,ready:()=>!identityLocked&&!roomClosed&&navigator.onLine!==false,
+        page:account(scope)?privatePage:null,
+      })
+      const retry=()=>{void api.results.sync()}
+      window.addEventListener('online',retry)
+      identityListeners.push([window,'online',retry])
+      retry()
+    } catch { say('Private result storage unavailable') }
     const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({
       id,title,launch,namespace,featured,category,surface,primaryGenre,qualityTier,qualityScore,
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
