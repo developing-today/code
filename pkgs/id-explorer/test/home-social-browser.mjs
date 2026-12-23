@@ -19,6 +19,11 @@ try {
   const fit=()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1);
   await page.goto(home);
   await page.locator("#store-menu").waitFor();
+  for(const path of ["store/store.mjs","community/panel.css","player/player.mjs","store/account.mjs"]){
+    const response=await page.evaluate(async name=>{const r=await fetch("/try/"+name);return [r.status,r.headers.get("cache-control")]},path);
+    assert.equal(response[0],200,path);
+    assert.equal(response[1],"no-cache",path);
+  }
   assert.ok(await page.locator("#manage-ids").isVisible());
   for (const width of [320,342,390,1280]){
     await page.setViewportSize({width,height:690});
