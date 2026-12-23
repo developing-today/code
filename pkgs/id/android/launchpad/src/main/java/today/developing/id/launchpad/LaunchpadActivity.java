@@ -30,6 +30,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -51,7 +52,7 @@ public final class LaunchpadActivity extends Activity {
     private final Rows rows = new Rows();
     private String filter = "All", status = "Loading…", pending;
     private EditText query;
-    private TextView summary, message;
+    private TextView summary, storageSummary, message;
     private Button refresh;
     private AccountBadge badge;
     private LaunchpadAudio audio;
@@ -77,8 +78,10 @@ public final class LaunchpadActivity extends Activity {
         title.setCompoundDrawablesWithIntrinsicBounds(R.drawable.launchpad, 0, 0, 0);
         // Keep the icon at toolbar size independent of launcher asset density.
         android.graphics.drawable.Drawable mark = title.getCompoundDrawables()[0];
-        mark.setBounds(0, 0, dp(34), dp(34));
-        title.setCompoundDrawables(mark, null, null, null);
+        if (mark != null) {
+            mark.setBounds(0, 0, dp(34), dp(34));
+            title.setCompoundDrawables(mark, null, null, null);
+        }
         title.setCompoundDrawablePadding(dp(8));
         bar.addView(title, flex());
         Button sound = button("♪", () -> {
@@ -160,6 +163,12 @@ public final class LaunchpadActivity extends Activity {
         refresh = button("Refresh", () -> load(false), false);
         info.addView(refresh);
         root.addView(info);
+        storageSummary = label("", 13, MUTED);
+        storageSummary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout.LayoutParams storageSlot = margin(2);
+        storageSlot.bottomMargin = dp(4);
+        root.addView(storageSummary, storageSlot);
+        refreshStorageSummary();
 
         message = label("No matches. Try a shorter search or a different filter.", 16, MUTED);
         message.setGravity(Gravity.CENTER);
@@ -170,7 +179,9 @@ public final class LaunchpadActivity extends Activity {
         results.setDividerHeight(dp(8));
         results.setAdapter(rows);
         results.setEmptyView(message);
-        results.setOnItemClickListener((parent, view, index, id) -> details(visible.get(index), null));
+        results.setOnItemClickListener((parent, view, index, id) -> {
+            if (index >= 0 && index < visible.size()) details(visible.get(index), null);
+        });
         root.addView(results, fill());
 
         LinearLayout nav = row();
@@ -215,7 +226,12 @@ public final class LaunchpadActivity extends Activity {
         if (data != null) {
             entries.clear();
             JSONArray list = data.optJSONArray("listings");
-            for (int i = 0; i < list.length(); i++) entries.add(list.optJSONObject(i));
+            if (list != null) {
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject item = list.optJSONObject(i);
+                    if (item != null) entries.add(item);
+                }
+            }
             entries.sort(Comparator.comparing((JSONObject x) -> !x.optBoolean("featured"))
                     .thenComparing(x -> x.optString("title"), String.CASE_INSENSITIVE_ORDER));
             status = live ? "Live" : data.optLong("updated") > 0 ? "Last saved" : "Bundled";
@@ -233,12 +249,14 @@ public final class LaunchpadActivity extends Activity {
             loaded = true;
             refresh.setText("Refresh");
             refresh.setEnabled(true);
+            if (live) PlayerActivity.refreshInstalledOnReconnect(this);
             if (pending != null) {
                 pending = null;
                 notice("Could not find this Launchpad link. Check the address or refresh the catalog.");
             }
         }
         filter();
+        refreshStorageSummary();
         // Restore the saved scroll index AND its pixel offset, clamped to
         // whatever the (possibly filtered) catalog now shows; the old code
         // dropped the offset and skipped out-of-range positions entirely.
@@ -269,7 +287,16 @@ public final class LaunchpadActivity extends Activity {
         rows.notifyDataSetChanged();
     }
 
+    private void refreshStorageSummary() {
+        if (storageSummary == null || isDestroyed() || isFinishing()) return;
+        File filesDir = getFilesDir();
+        OfflineBundleStore store = new OfflineBundleStore(filesDir);
+        StorageQuota.Snapshot snapshot = StorageQuota.inspect(store, StorageQuota.usableBytesFor(filesDir));
+        storageSummary.setText(StorageQuota.formatHeaderSummary(snapshot));
+    }
+
     private JSONObject find(String id) {
+        if (id == null) return null;
         for (JSONObject x : entries) if (id.equals(x.optString("id"))) return x;
         return null;
     }
@@ -295,13 +322,19 @@ public final class LaunchpadActivity extends Activity {
 
     // The directory and graph must offer the same destinations in the same order.
     static Catalog.LaunchOptions options(Context context, JSONObject item, String room) {
-        return new Catalog.LaunchOptions(item, room, PlayerActivity.available(context, item.optString("id")));
+        return new Catalog.LaunchOptions(item, room,
+                item != null && PlayerActivity.available(context, item.optString("id")));
     }
 
     private void share(String url) {
+        if (url == null || url.isEmpty()) return;
         Intent intent = new Intent(Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(Intent.EXTRA_TEXT, url);
-        startActivity(Intent.createChooser(intent, "Share Launchpad link"));
+        try {
+            startActivity(Intent.createChooser(intent, "Share Launchpad link"));
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            notice("No app could share this link.");
+        }
     }
 
     private void notice(String text) {
@@ -324,6 +357,7 @@ public final class LaunchpadActivity extends Activity {
         if (audio != null) audio.resume();
         badge.resume();
         updates.resume();
+        refreshStorageSummary();
         NativeAppearance.apply(this);
         if (dialog != null && dialog.isShowing()) {
             NativeAppearance.applyRow(this, dialog.findViewById(android.R.id.content));
@@ -342,7 +376,10 @@ public final class LaunchpadActivity extends Activity {
         updates.close();
         badge.close();
         io.shutdownNow();
-        if (dialog != null) dialog.dismiss();
+        if (dialog != null) {
+            dialog.dismiss();
+            dialog = null;
+        }
         super.onDestroy();
     }
 
@@ -385,7 +422,8 @@ public final class LaunchpadActivity extends Activity {
 
     private void details(JSONObject x, String room) {
         if (x == null) return;
-        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(query.getWindowToken(), 0);
+        InputMethodManager keyboard = getSystemService(InputMethodManager.class);
+        if (keyboard != null) keyboard.hideSoftInputFromWindow(query.getWindowToken(), 0);
         String id = x.optString("id");
         Catalog.Target target = new Catalog.Target(id, room);
         selected = target;
@@ -421,6 +459,21 @@ public final class LaunchpadActivity extends Activity {
         }
         body.addView(play, margin(18));
         body.addView(label(options.hint, 13, MUTED), margin(8));
+        OfflineBundleStore offlineStore = new OfflineBundleStore(getFilesDir());
+        if (offlineStore.isInstalled(id)) {
+            long appBytes = StorageQuota.inspect(offlineStore, 0L).bytesFor(id);
+            String appSize = StorageQuota.formatBytes(appBytes);
+            String appTitle = x.optString("title", id);
+            body.addView(button("Remove offline copy (" + appSize + ")", () -> {
+                if (StorageQuota.evictApp(offlineStore, id)) {
+                    refreshStorageSummary();
+                    details(x, room);
+                    notice("Removed offline copy of " + appTitle + " (" + appSize + ").");
+                } else {
+                    notice("Could not remove offline copy of " + appTitle + ".");
+                }
+            }, false), margin(8));
+        }
 
         String discussion = Catalog.discussion(x);
         if (discussion != null) {

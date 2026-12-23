@@ -1,9 +1,62 @@
 import {socialPanel} from "./social.mjs";
 import {avatarPicker,presetGallery} from "./portrait-editor.mjs";
 import {formatIdLink} from "./id-links.mjs";
-import {avatarSide,colorCSS,colorPolicy,defaultAlias,displayName,drawAvatar,personID,pickedColor,policyKey,quickHues,savePolicy,shortID,trueColor,validAbout,validName} from "../player/club/identity.mjs";
+import {avatarSide,colorCSS,colorPolicy,defaultAlias,drawAvatar,personID,pickedColor,policyKey,quickHues,savePolicy,shortID,trueColor,validAbout,validName} from "../player/club/identity.mjs";
 import {conversationURL} from "./discussion.mjs";
 import {hasOverride} from "./target.mjs";
+
+// Keep Streamer Mode helpers self-contained so portable player/community
+// bundles never pull store/account.mjs auth/linking code.
+export const STREAMER_MODE_KEY="id.streamerMode";
+export function isStreamerMode() {
+  try {
+    const raw=localStorage.getItem(STREAMER_MODE_KEY);
+    return raw==="1" || raw==="true";
+  } catch { return false; }
+}
+export function setStreamerMode(on) {
+  const enabled=!!on;
+  try { localStorage.setItem(STREAMER_MODE_KEY,enabled?"1":"0"); } catch {}
+  try {
+    if (typeof window!=="undefined" && typeof window.dispatchEvent==="function" && typeof CustomEvent==="function") {
+      window.dispatchEvent(new CustomEvent("id-streamer-mode",{detail:{enabled}}));
+    }
+  } catch {}
+  return enabled;
+}
+export function maskId(id) {
+  if (typeof id!=="string" || !id) return "••••";
+  return "••••"+id.slice(-4);
+}
+export function maskName(_name,id="") {
+  return id ? "Streamer · "+maskId(id) : "Streamer";
+}
+export const MAX_NICKNAMES=12;
+export const KNOWN_APPS=Object.freeze(["forums","chat","pages","vault","player","super","graph","store"]);
+const APP_ID_RE=/^[a-z0-9][a-z0-9._-]{0,47}$/;
+
+export function resolveDisplayIdentity(profile,{appId=null,streamerMode=isStreamerMode()}={}){
+  const id=typeof profile?.id==="string"?profile.id:"";
+  if(streamerMode){
+    return {name:maskName(profile?.alias,id),id:maskId(id),masked:true,source:"streamer",showTrueName:false};
+  }
+  const pet=typeof profile?.pet==="string"?profile.pet.trim():"";
+  if(pet)return {name:pet,id,masked:false,source:"pet",showTrueName:false};
+  const alias=typeof profile?.alias==="string"?profile.alias.trim():"";
+  const generated=personID(id)?defaultAlias(trueColor(id)):"";
+  const trueName=(typeof profile?.trueName==="string" && profile.trueName.trim()) || alias || generated;
+  const map=profile?.showTrueNameByApp && typeof profile.showTrueNameByApp==="object" ? profile.showTrueNameByApp : null;
+  const showTrueName=Boolean(appId && map && Object.hasOwn(map,appId) && map[appId]===true);
+  if(showTrueName && trueName){
+    return {name:trueName,id,masked:false,source:"true-name",showTrueName:true};
+  }
+  const defaultNickname=typeof profile?.defaultNickname==="string"?profile.defaultNickname.trim():"";
+  if(defaultNickname){
+    return {name:defaultNickname,id,masked:false,source:"nickname",showTrueName:false};
+  }
+  if(alias)return {name:alias,id,masked:false,source:"alias",showTrueName:false};
+  return {name:generated,id,masked:false,source:"generated",showTrueName:false};
+}
 
 const el=(tag,text,cls)=>{
   const n=document.createElement(tag);
@@ -27,7 +80,7 @@ let pending,epoch=0,refreshAt=0,policy,dialog,channel,inspector;
 const fresh=id=>({id,alias:"",hue:null});
 const hue=row=>pickedColor(row.id,row.hue,policy.strict);
 const paint=(node,value)=>node.style.backgroundColor=colorCSS(value,policy.palette);
-const reduced=id=>shortID(id);
+const reduced=id=>isStreamerMode()?maskId(id):shortID(id);
 async function command(body) {
   if(!enabled())throw Error("Profiles are available on Launchpad.");
   const res=await fetch("/try/community/profiles",{method:"POST",cache:"no-store",credentials:"same-origin",mode:"same-origin",redirect:"error",
@@ -53,8 +106,9 @@ function recolor(){
 function init(){
   if(policy)return;
   policy=colorPolicy();
-  window.addEventListener("storage",e=>{if(e.key===policyKey)recolor();});
+  window.addEventListener("storage",e=>{if(e.key===policyKey || e.key===STREAMER_MODE_KEY)recolor();});
   window.addEventListener("id-color-policy",recolor);
+  window.addEventListener("id-streamer-mode",recolor);
   function suspend(){
     epoch++;
     for(const r of registry.values())if(r.current.pet)draw(r,{...r.current,pet:""});
@@ -74,9 +128,12 @@ function init(){
   } catch { /* Refreshed on app return, room poll or direct inspection. */ }
 }
 function draw(record,row){
-  const {label,dot}=record;
+  const {label,dot,hash,node}=record;
   record.current=row;
-  label.textContent=displayName(row.id,row.alias,row.pet);
+  const resolved=resolveDisplayIdentity(row,{appId:record.appId??null,streamerMode:isStreamerMode()});
+  label.textContent=resolved.name;
+  if(hash)hash.textContent=resolved.masked?resolved.id:shortID(row.id);
+  if(node)node.title=resolved.masked?resolved.name:row.id;
   drawAvatar(dot,row.id,row.avatar,hue(row),policy.palette);
 }
 function apply(data){
@@ -126,14 +183,14 @@ export function refreshPeople(){
   for(const r of registry.values())r.loaded=false;
   if(registry.size)schedule();
 }
-export function personBadge(id,viewer){
+export function personBadge(id,viewer,appId=null){
   if(!personID(id)||!enabled())return el("bdi",personID(id)?reduced(id):id);
   init();
-  const node=button("",()=>inspectPerson(id,viewer),"id-person");
+  const node=button("",()=>inspectPerson(id,viewer,null,false,appId),"id-person");
   const dot=el("i",null,"id-swatch"),label=el("bdi"),hash=el("small",reduced(id));
-  node.title=id;node.setAttribute("aria-haspopup","dialog");dot.setAttribute("aria-hidden","true");
+  node.title=isStreamerMode()?maskName("",id):id;node.setAttribute("aria-haspopup","dialog");dot.setAttribute("aria-hidden","true");
   node.append(dot,label,hash);
-  const r={id,viewer,label,dot};
+  const r={id,viewer,appId,label,dot,hash,node};
   draw(r,fresh(id));
   registry.set(node,r);
   schedule();
@@ -144,6 +201,8 @@ function displaySettings(host,preview){
   const section=el("fieldset"),legend=el("legend","On this device");
   const check=el("input");check.type="checkbox";check.checked=policy.strict;
   const line=el("label",null,"id-check");line.append(check,"Always show true colors");
+  const streamer=el("input");streamer.type="checkbox";streamer.checked=isStreamerMode();
+  const streamerLine=el("label",null,"id-check");streamerLine.append(streamer,"Streamer mode (hide true names and IDs)");
   const palette=el("select");
   for(const [value,text] of [["standard","Standard"],["soft","Soft"],["bold","Vivid"]])palette.add(new Option(text,value));
   palette.value=policy.palette;
@@ -154,7 +213,12 @@ function displaySettings(host,preview){
     catch {message.textContent="Device storage is unavailable.";check.checked=policy.strict;palette.value=policy.palette;}
     preview?.();
   };
-  section.append(legend,line,label,message);
+  streamer.onchange=()=>{
+    setStreamerMode(streamer.checked);
+    message.textContent=streamer.checked?"Streamer mode enabled.":"Streamer mode disabled.";
+    preview?.();
+  };
+  section.append(legend,line,streamerLine,label,message);
   host.append(section);
 }
 function colorLine(label,value) {
@@ -213,7 +277,7 @@ function activityLine(item){
   return li;
 }
 
-export async function inspectPerson(id,expected,mount=null,expanded=false){
+export async function inspectPerson(id,expected,mount=null,expanded=false,appId=null){
   if(!enabled())return;
   init();
   if(dialog?.open)dialog.close();
@@ -242,7 +306,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false){
   const wait=el("p","Checking profile…");d.append(wait);
   let data;
   try {data=await lookupPeople([id]);}
-  catch(e) {wait.textContent=errorText(e);d.append(button("Retry",()=>inspectPerson(id,expected,mount)));return;}
+  catch(e) {wait.textContent=errorText(e);d.append(button("Retry",()=>inspectPerson(id,expected,mount,expanded,appId)));return;}
   if(!active())return;
   if(expected!==undefined && expected!==data.viewer){
     wait.textContent="Your active ID changed. Refresh this page to continue.";
@@ -250,7 +314,8 @@ export async function inspectPerson(id,expected,mount=null,expanded=false){
   }
   wait.remove();apply(data);
   const viewer=data.viewer,own=viewer===id;
-  title.textContent=own?"My profile":"About this ID";
+  const scoped=typeof appId==="string" && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(appId);
+  title.textContent=(own?"My profile":"About this ID")+(scoped?" · "+appId:"");
   const content=el("div",null,"id-profile-content");
   d.append(content);
   const row=data.people[0],fallback=defaultAlias(trueColor(id));
@@ -258,7 +323,9 @@ export async function inspectPerson(id,expected,mount=null,expanded=false){
   const text=el("div"),bio=el("p");
   bio.dir="auto";
   function preview(){
-    name.textContent=displayName(id,row.alias,row.pet);
+    const resolved=resolveDisplayIdentity(row,{appId,streamerMode:isStreamerMode()});
+    name.textContent=resolved.name;
+    hash.textContent=resolved.masked?resolved.id:shortID(id);
     drawAvatar(dot,id,row.avatar,hue(row),policy.palette);
     bio.textContent=row.about||"";
     bio.hidden=!row.about;
@@ -284,8 +351,15 @@ export async function inspectPerson(id,expected,mount=null,expanded=false){
   const links=el("div",null,"id-profile-links");
   links.append(share,copyButton("Copy profile link",share.href),
     copyButton("Copy ID link",formatIdLink({kind:"user",target:id})),manual);
+  if(scoped){
+    const listing=el("a","View "+appId+" in Store");
+    listing.href="/try/store/?id="+appId;
+    share.textContent="General profile";
+    links.append(listing,copyButton("Copy app profile link",
+      formatIdLink({kind:"user",target:id,app:appId,view:"profile"})));
+  }
   const social=viewer ? socialPanel({viewer,subject:id,command,personBadge,active,expanded,
-    openProfile:(next,show=false)=>inspectPerson(next,viewer,mount,show)}) : null;
+    openProfile:(next,show=false)=>inspectPerson(next,viewer,mount,show,appId)}) : null;
   content.append(summary);
   if(social){
     content.append(social.root);
@@ -294,20 +368,38 @@ export async function inspectPerson(id,expected,mount=null,expanded=false){
   content.append(links);
   const colors=el("div",null,"id-colors");
   function describe(){
-    colors.replaceChildren(el("p","Public name · "+(row.alias||fallback+" (generated)")),
-      colorLine("True color · "+trueColor(id),trueColor(id)%360));
+    const masked=isStreamerMode();
+    const shownAlias=masked?maskName(row.alias,id):(row.alias||fallback+" (generated)");
+    const hexTail=masked?"••••"+id.slice(-4):id.slice(-6);
+    colors.replaceChildren(el("p","Public name · "+shownAlias),
+      colorLine("True color · "+(masked?"hidden in Streamer mode":trueColor(id)),trueColor(id)%360));
     if(row.hue!==null)colors.append(colorLine("Chosen hue · "+row.hue+"°",row.hue));
-    colors.append(el("small","The number and pattern come from the ID. Colors and names can repeat. Compare full IDs to confirm who you are talking to."));
+    const origin=el("details"), number=trueColor(id);
+    origin.append(el("summary","How is true color calculated?"),
+      el("p",masked?"Exact ID digits are hidden while Streamer mode is on (ends in "+hexTail+").":
+        "The last six digits of this public ID are "+hexTail+" in hexadecimal. That gives "+number+" in decimal. Dividing by 360 leaves "+(number%360)+", the default hue in degrees."),
+      el("p","A chosen hue or a display palette can change the shade you see. The ID and its true color stay the same."));
+    colors.append(origin,el("small","Colors and names can repeat. Compare the full ID with a copy you trust to confirm who you are talking to."));
   }
   describe();
-  const full=el("details"),copy=button("Copy ID",async()=>{
+  let revealFull=!isStreamerMode();
+  const full=el("details"),fullCode=el("code",revealFull?id:maskId(id)),copy=button("Copy ID",async()=>{
     try {await navigator.clipboard.writeText(id);copy.textContent="Copied";}
     catch {copy.textContent="Select the ID above to copy";}
   });
-  full.append(el("summary","Inspect full ID"),el("code",id),copy);
+  const revealBtn=button(revealFull?"Hide full ID":"Reveal full ID",()=>{
+    revealFull=!revealFull;
+    fullCode.textContent=revealFull?id:maskId(id);
+    revealBtn.textContent=revealFull?"Hide full ID":"Reveal full ID";
+  });
+  full.append(el("summary","Inspect full ID"),fullCode,revealBtn,copy);
   const editor=el("section",null,"id-edit"),feedback=el("p",null,"id-feedback");
   feedback.setAttribute("role","status");
   let picker,about,chooseName;
+  let draftNicknames=Array.isArray(row.nicknames)?[...row.nicknames]:[];
+  let draftDefault=typeof row.defaultNickname==="string"?row.defaultNickname:"";
+  let draftVisibility=row.showTrueNameByApp && typeof row.showTrueNameByApp==="object"?{...row.showTrueNameByApp}:{};
+  let renderNicknames=null,renderVisibility=null;
   if(viewer){
     const field=el("label",own?"Public alias":"Private nickname");
     const input=el("input");input.type="text";input.autocomplete="off";input.maxLength=20;
@@ -341,6 +433,76 @@ export async function inspectPerson(id,expected,mount=null,expanded=false){
       about=el("textarea");about.rows=2;about.maxLength=180;about.value=row.about||"";
       about.placeholder="A little about you";aboutField.append(about);
       editor.append(picker.picker,aboutField);
+
+      const nickBox=el("fieldset",null,"id-nicknames"),nickList=el("div",null,"id-nickname-list");
+      const nickAddRow=el("div",null,"id-nickname-add");
+      const nickInput=el("input");nickInput.type="text";nickInput.maxLength=20;nickInput.placeholder="Add nickname or up-name";
+      nickInput.setAttribute("aria-label","New nickname or up-name");
+      const addNick=button("Add nickname",()=>{
+        const value=nickInput.value.normalize("NFC").trim();
+        if(!validName(value)){feedback.textContent="Start with a letter or number. Use up to 20 letters, numbers, spaces or . _ -";return;}
+        if(draftNicknames.includes(value)){feedback.textContent="That nickname is already in your list.";return;}
+        if(draftNicknames.length>=MAX_NICKNAMES){feedback.textContent="Use up to "+MAX_NICKNAMES+" nicknames.";return;}
+        draftNicknames.push(value);
+        if(!draftDefault)draftDefault=value;
+        nickInput.value="";
+        feedback.textContent="Save your public profile to keep nickname changes.";
+        renderNicknames();
+      });
+      nickAddRow.append(nickInput,addNick);
+      renderNicknames=()=>{
+        nickList.replaceChildren();
+        if(!draftNicknames.length){
+          nickList.append(el("small","No extra nicknames yet. Add up to "+MAX_NICKNAMES+" up-names."));
+          return;
+        }
+        for(const item of draftNicknames){
+          const line=el("div",null,"id-nickname-row");
+          const isDefault=draftDefault===item;
+          const radio=el("input");radio.type="radio";radio.name="default-nickname-"+id.slice(-8);
+          radio.checked=isDefault;radio.setAttribute("aria-label","Use "+item+" as default");
+          radio.onchange=()=>{draftDefault=item;renderNicknames();};
+          const remove=button("Remove",()=>{
+            draftNicknames=draftNicknames.filter(n=>n!==item);
+            if(draftDefault===item)draftDefault=draftNicknames[0]||"";
+            renderNicknames();
+          });
+          const label=el("label");label.append(radio,el("bdi",item),isDefault?el("small"," · Default"):"");
+          line.append(label,remove);
+          nickList.append(line);
+        }
+      };
+      nickBox.append(el("legend","Nicknames & up-names"),nickList,nickAddRow);
+      renderNicknames();
+      editor.append(nickBox);
+
+      const visBox=el("fieldset",null,"id-app-visibility"),visList=el("div");
+      const customAppRow=el("div",null,"id-nickname-add");
+      const customAppInput=el("input");customAppInput.type="text";customAppInput.maxLength=48;customAppInput.placeholder="Add app ID (e.g. atlas)";
+      customAppInput.setAttribute("aria-label","App ID for true-name visibility");
+      const addAppBtn=button("Add app",()=>{
+        const key=customAppInput.value.trim().toLowerCase();
+        if(!APP_ID_RE.test(key)){feedback.textContent="Enter a valid app ID (letters, numbers, dot, dash, underscore).";return;}
+        if(!Object.hasOwn(draftVisibility,key))draftVisibility[key]=false;
+        customAppInput.value="";
+        renderVisibility();
+      });
+      customAppRow.append(customAppInput,addAppBtn);
+      renderVisibility=()=>{
+        visList.replaceChildren();
+        const apps=[...new Set([...KNOWN_APPS,...Object.keys(draftVisibility)])];
+        for(const app of apps){
+          const check=el("input");check.type="checkbox";check.checked=draftVisibility[app]===true;
+          check.onchange=()=>{draftVisibility[app]=check.checked;};
+          const line=el("label",null,"id-check");
+          line.append(check,"Show true name in "+app);
+          visList.append(line);
+        }
+      };
+      visBox.append(el("legend","True-name visibility by app"),el("small","Unchecked apps use your default nickname or alias instead."),visList,customAppRow);
+      renderVisibility();
+      editor.append(visBox);
+
       reset.type="checkbox";reset.checked=row.hue===null;
       const auto=el("label",null,"id-check");auto.append(reset,"Use my true color");
       const choice=el("div",null,"id-color-line");choice.append(sample,el("span"));
@@ -366,7 +528,8 @@ export async function inspectPerson(id,expected,mount=null,expanded=false){
       if(own&&!validAbout(description)){feedback.textContent="Use up to 180 characters on one line.";return;}
       if(picker?.busy){feedback.textContent="Wait for the picture to finish.";return;}
       const payload=own ? {op:"profile",owner:id,alias:value,hue:reset.checked?null:Number(slider.value),
-        avatar:picker.avatar,about:description}
+        avatar:picker.avatar,about:description,nicknames:draftNicknames,defaultNickname:draftDefault,
+        showTrueNameByApp:draftVisibility}
         :{op:"pet",owner:viewer,subject:id,pet:value};
       input.disabled=reset.disabled=slider.disabled=save.disabled=clear.disabled=true;
       if(own){about.disabled=true;picker.disable(true);}
@@ -374,9 +537,16 @@ export async function inspectPerson(id,expected,mount=null,expanded=false){
       try {
         const saved=await command(payload);
         epoch++;
-        Object.assign(row,fresh(id),{pet:"",avatar:"",about:""},saved.people[0]);
+        Object.assign(row,fresh(id),{pet:"",avatar:"",about:"",nicknames:[],defaultNickname:"",showTrueNameByApp:{}},saved.people[0]);
         input.value=value;
-        if(own){about.value=row.about;picker.saved();}
+        if(own){
+          about.value=row.about;picker.saved();
+          draftNicknames=Array.isArray(row.nicknames)?[...row.nicknames]:[];
+          draftDefault=row.defaultNickname||"";
+          draftVisibility=row.showTrueNameByApp?{...row.showTrueNameByApp}:{};
+          renderNicknames?.();
+          renderVisibility?.();
+        }
         apply(saved);preview();describe();
         if(own)window.dispatchEvent(new CustomEvent("id-profile-updated",{detail:saved.people[0]}));
         channel?.postMessage("changed");
@@ -394,9 +564,15 @@ export async function inspectPerson(id,expected,mount=null,expanded=false){
     editor.append(signInLink("Sign in to set a private nickname"));
   }
   const recent=el("section",null,"id-recent"),results=el("div");
-  recent.append(el("h3","Recent activity"),el("small",viewer?"Only activity you can see.":"Public activity only."),results);
+  recent.append(el("h3",scoped?"Recent activity across apps":"Recent activity"),el("small",viewer?"Only activity you can see.":"Public activity only."),results);
   content.append(presetGallery(id,fallback,chooseName),editor,recent,colors,full);
-  displaySettings(content,()=>{preview();if(own)editor.querySelector("input[type=range]").oninput();});
+  displaySettings(content,()=>{
+    revealFull=!isStreamerMode();
+    fullCode.textContent=revealFull?id:maskId(id);
+    revealBtn.textContent=revealFull?"Hide full ID":"Reveal full ID";
+    preview();describe();
+    if(own)editor.querySelector("input[type=range]").oninput();
+  });
 
   let token=0,reconnect;
   function hide(){

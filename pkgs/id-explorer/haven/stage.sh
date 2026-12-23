@@ -7,6 +7,7 @@ if [[ $# != 1 || ! $1 =~ ^\./starter-stage\.[a-zA-Z0-9]+/try$ ]]; then
 fi
 dest="$1"
 mkdir -p "$dest"/{haven,signal,crew,community}
+cp store/pairing-recovery.mjs "$dest/haven/"
 cp community/refresh.mjs "$dest/community/"
 cp haven/{index.html,style.css,scene.mjs,address.mjs,dock.mjs,app.mjs} "$dest/haven/"
 cp signal/{index.html,style.css,model.mjs,app.mjs,preview.mjs} "$dest/signal/"

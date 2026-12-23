@@ -10,9 +10,22 @@ import { boardGames, boardHints } from "../player/boards.mjs";
 import { classics } from "../player/club/classics.mjs";
 import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, manageIDs, signOut, approveAndroid } from "./account.mjs";
-import { publishForm, putRelease } from "./publish.mjs";
+import { GENRE_CATALOG, publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
 import { getSharedAudio } from "../community/audio.mjs";
+import {
+  COLLECTIONS_STORAGE_KEY,
+  MAX_COLLECTION_ITEMS,
+  MAX_COLLECTIONS,
+  addToCollection,
+  createCollection,
+  decodeCollectionObject,
+  decodeCollectionShareFragment,
+  encodeCollectionShareFragment,
+  exportPortableSaves,
+  importPortableSaves,
+  removeFromCollection,
+} from "./collections.mjs";
 
 const $ = selector => document.querySelector(selector);
 function el(tag, content, cls) {
@@ -23,6 +36,7 @@ function el(tag, content, cls) {
 }
 function button(label, action, id, cls) {
   const b = el("button",label,cls);
+  b.type = "button";
   if (id) b.id = id;
   b.onclick = async () => {
     b.disabled = true;
@@ -64,7 +78,7 @@ const key = () => "launchpad/" + data.actor.id + (community ? "/community" : "")
 let pins = new Map(), localSaves = new Set(), shelf = "saved", generation = 0;
 let memoryOnly = false;
 const rooms = new Map();
-let directoryState, publisher = "";
+let directoryState, publisher = "", activeGenre = "";
 function libraryState() {
   pins = new Map((data.library || []).map(row=>[row.id,row]));
   if (!memoryOnly) {
@@ -155,6 +169,75 @@ const symbols = {
   sketch:"M11 37l2-8 19-19 6 6-19 19z M28 14l6 6M24 37h14",
 };
 
+const STORE_GENRE_SET = new Set(GENRE_CATALOG);
+// BEGIN_GENRE_ARTWORK_HELPERS
+const ARTWORK_GENRE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const ARTWORK_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+const DEFAULT_GENRE_ICON_URL = "/try/store/cabinet-icons/genres/default.svg";
+
+function isSafeTryIconUrl(raw) {
+  if (typeof raw !== "string" || !raw.startsWith("/try/") || /[\s?#\0\\]/.test(raw)) return false;
+  return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
+}
+
+function resolvePrimaryGenreSlug(item, genreSet) {
+  const candidate = typeof item?.primaryGenre === "string" && item.primaryGenre.trim()
+    ? item.primaryGenre.trim()
+    : (Array.isArray(item?.genres) && typeof item.genres[0] === "string" ? item.genres[0].trim() : "");
+  if (
+    candidate.length >= 1 &&
+    candidate.length <= 32 &&
+    ARTWORK_GENRE_SLUG_RE.test(candidate) &&
+    !ARTWORK_PROTO_KEYS.has(candidate) &&
+    (!genreSet || genreSet.has(candidate))
+  ) {
+    return candidate;
+  }
+  return "default";
+}
+
+function genreFallbackIconUrl(item, genreSet) {
+  return "/try/store/cabinet-icons/genres/" + resolvePrimaryGenreSlug(item, genreSet) + ".svg";
+}
+
+function artworkIconCandidates(item, genreSet) {
+  if (!item || item.hidden) return [];
+  const urls = [];
+  const pushUnique = candidate => {
+    if (candidate && !urls.includes(candidate)) urls.push(candidate);
+  };
+  if (isSafeTryIconUrl(item.cabinetIcon)) pushUnique(item.cabinetIcon);
+  pushUnique(genreFallbackIconUrl(item, genreSet));
+  pushUnique(DEFAULT_GENRE_ICON_URL);
+  return urls;
+}
+
+function appendArtworkIconChain(art, item, glyph, createEl, genreSet) {
+  const candidates = artworkIconCandidates(item, genreSet);
+  if (!candidates.length) {
+    art.append(createEl("b", glyph));
+    return art;
+  }
+  const icon = createEl("img", null, "cabinet-icon");
+  icon.alt = "";
+  icon.referrerPolicy = "no-referrer";
+  icon.loading = "lazy";
+  let idx = 0;
+  icon.src = candidates[idx];
+  icon.onerror = () => {
+    idx++;
+    if (idx < candidates.length) {
+      icon.src = candidates[idx];
+      return;
+    }
+    icon.remove();
+    art.append(createEl("b", glyph));
+  };
+  art.append(icon);
+  return art;
+}
+// END_GENRE_ARTWORK_HELPERS
+
 function artwork(item, small = false) {
   const art = el("div",null,"art " + (item.namespace === "id" ? item.id : "release"));
   if (item.namespace === "id" && item.id !== "flight") {
@@ -174,8 +257,8 @@ function artwork(item, small = false) {
   }
   if (item.id !== "flight" && !Object.hasOwn(symbols,item.id) && item.id !== "cloud-cobbler") {
     const marks = {"bill-split":"÷","recipe-scaler":"½","savings-goal":"◎","unit-price":"¢","sale-price":"%","trip-cost":"↝","shift-hours":"◷","floor-pack":"▤","drive-time":"↦","power-cost":"ϟ","focus-blocks":"◴","reading-pace":"◫","print-fit":"▣","paint-plan":"◩","table-workshop":"▦",peers:"⇄","web-wasm":"{ }"};
-    art.append(el("b",marks[item.id] || Array.from(item.title)[0]?.toUpperCase()));
-    return art;
+    const glyph = marks[item.id] || Array.from(item.title)[0]?.toUpperCase();
+    return appendArtworkIconChain(art, item, glyph, el, STORE_GENRE_SET);
   }
   // A deterministic landscape with a curved flight path across the sun.
   const svg = (tag,attrs) => {
@@ -223,7 +306,7 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "crew-calls irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "ant-colony-sim artillery-wind asteroids atc-sequencing aurora-reach backgammon basalt-borough battleship bellhop-peak binairo brass-darts bricks bridge bridge-builder bulls-and-cows burrow-bell cairn cave-copter checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks cribbage crown-crossing cube-drills delta-works dockyard-dash domino-docks domino-topple drift-salvage driftline eight-queens elevator-dispatch emberhold epidemic-grid euchre-table falling-sand-lab farkle faultline fifteen-puzzle fillomino fish-tank-sim fleet-five freecell futoshiki galley-rush garden gilded-draw gin-rummy glass-orchard glimmer-otter go gravity-slalom hanabi harbor-auction hearts holdem honey-run ice-crown kakuro knight-tour lantern-boxes lantern-karts lantern-lanes lantern-logic liars-dice light-trails loomdeep mancala marble-roll mastermind masyu maze-race mexican-train minesweeper mini-crossword moon-wheel morris-mill night-ferryman nonogram-picross oh-hell orbit-arcade orbit-sweep orchard-eights pacifism paddle-ball pair-paths pairs-parlor paper-comet particle-playground patience pebble-sow peg-solitaire pentomino-tiling pig-picnic pinball-table pinochle pinwheel-pier pipe-puzzle poker-dice prism-quay pyramid-sun quarry-four rain-diver reef-rush reversi rhythm-lanes ribbon-rush river-crossing rummy-500 rune-caverns set-daily shikaku shogi shutter-nine signal-loom skat sky-courier slitherlink slipstream-sleds sokoban space-invaders spades spider-solitaire summit-bluff summit-dice switchback tents-and-trees territory tic-tac-toe tidal-abbey tide-lines tide-merge tower-defense-grid traffic-flow-sim traffic-jam trio-drop tunnel-digger twelve-bridges twin-banco twinstick-arena vault-dice vector-tank velvet-twenty-one volt-vault wildfire-spread window-tax word-search yacht"],
+  ["Games", "abyss-ledger ant-colony-sim artillery-wind asteroids atc-sequencing aurora-reach axiom-blocks backgammon basalt-borough bastion-turn battleship bellhop-peak binairo brass-darts bricks bridge bridge-builder bulls-and-cows burrow-bell cairn cave-copter checkers chess chip8 chomper-maze cistern-keep citadel-race cloud-cobbler codenames comet-rally compass-flip connect-four coral-casino core-arena crank-castle craps crest-tricks cribbage crown-crossing cube-drills deck-delver delta-works dockyard-dash domino-docks domino-topple dragon-inn-door drift-salvage driftline echo-spire eight-queens elevator-dispatch emberhold epidemic-grid euchre-table falling-sand-lab farkle faultline fifteen-puzzle fillomino fish-tank-sim fleet-five freecell futoshiki galley-rush garden gilded-draw gin-rummy glass-orchard glimmer-otter go gravity-slalom guildhall-frontier hanabi harbor-auction hearts holdem honey-run horde-vanguard ice-crown kakuro knight-tour lantern-boxes lantern-karts lantern-lanes lantern-logic liars-dice light-trails loomdeep mancala marble-roll mastermind masyu maze-race mexican-train minesweeper mini-crossword moon-wheel morris-mill night-ferryman nonogram-picross oh-hell orbit-arcade orbit-sweep orchard-eights pacifism paddle-ball pair-paths pairs-parlor paper-comet particle-playground patience pebble-sow peg-solitaire pentomino-tiling pig-picnic pinball-table pinochle pinwheel-pier pipe-puzzle poker-dice prism-quay pyramid-sun quarry-four rain-diver reef-rush reversi rhythm-lanes ribbon-rush river-crossing rummy-500 rune-caverns sand-factory set-daily shikaku shogi shutter-nine signal-loom skat sky-courier slitherlink slipstream-sleds sokoban space-invaders spades spider-solitaire star-sector-bbs street-brawler summit-bluff summit-dice switchback tents-and-trees territory tetromino-well tic-tac-toe tidal-abbey tide-lines tide-merge tower-defense-grid traffic-flow-sim traffic-jam trio-drop tunnel-digger twelve-bridges twin-banco twinstick-arena vault-dice vector-tank velvet-twenty-one volt-vault wildfire-spread window-tax word-search yacht"],
   ["Examples & Fixtures", "burrow colony cells orbit"],
   ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending markdown-table-pivot meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sprite-studio sticky-didit study timers whiteboard"],
   ["Files & graphs", "core-graph file-drop-share file-explorer graph graph-explorer pastebin peers"],
@@ -231,7 +314,11 @@ const sections = new Map([
 function category(x) {
   if (x.namespace !== "id") return "Community";
   if (x.kind === "platform") return "Platforms";
-  return sections.get(x.id) || (x.id.endsWith("-viewer") ? "Viewers" : "Tools");
+  const mapped = sections.get(x.id);
+  if (mapped) return mapped;
+  if (x.category === "game" || x.category === "simulation") return "Games";
+  if (x.category === "social") return "Social";
+  return x.id.endsWith("-viewer") ? "Viewers" : "Tools";
 }
 const isGame = x => !x.hidden && category(x)==="Games";
 const keywords = new Map([
@@ -376,6 +463,11 @@ function matches(x, query) {
   const offline = offlineFile(x);
   const game = x.namespace === "id" && (midway.get(x.id) || classics.get(x.id));
   const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
+    x.category,x.primaryGenre,x.playStyle,x.era,x.qualityTier,
+    ...(x.genres ?? []),...(x.tags ?? []),...(x.mechanics ?? []),
+    x.hasReplayOverlay ? "replay overlay ghost" : "",
+    x.graphIntegrated ? "id graph" : "",
+    x.hasProgression ? "progression roguelike" : "",
     offline && "offline "+offline, game ? "Midway touch keyboard "+(game.mode || "") : "",
     ...x.required,...x.optional,...x.platforms,...aliases(x),
     ...sessionRows(x).flatMap(row=>[row.title,...row.tags.map(key=>modeNames.get(key))])].join(" ").toLowerCase();
@@ -389,15 +481,20 @@ const categorySlug = label => label.toLowerCase().replace(/[^a-z0-9]+/g,"-");
 let addressTimer;
 function directoryAddress() {
   const url = new URL(location.href);
-  for (const key of ["apps","category","q","mode"]) url.searchParams.delete(key);
+  for (const key of ["apps","category","q","mode","genre"]) url.searchParams.delete(key);
   if (directory.open) {
     const group = $("#directory-category").value;
     const query = $("#directory-search").value.trim();
+    const rawGenre = $("#directory-genre") ? $("#directory-genre").value : activeGenre;
+    const genre = parseGenreParam("?genre=" + encodeURIComponent(rawGenre || ""));
     url.searchParams.set("apps","1");
     if (group && group !== "copies") url.searchParams.set("category",categorySlug(group));
     if (query) url.searchParams.set("q",query);
     const mode = $("#directory-mode").value;
     if (mode) url.searchParams.set("mode",mode.slice(1));
+    if (genre) url.searchParams.set("genre",genre);
+  } else if (activeGenre) {
+    url.searchParams.set("genre",activeGenre);
   }
   if (url.href !== location.href) history.replaceState(null,"",url);
 }
@@ -445,17 +542,441 @@ function scanCopies() {
     }
   } catch { /* Storage is optional. */ }
 }
+// BEGIN_DISCOVERY_HELPERS
+const SUPER_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/;
+const REPLAY_EXCLUDED_IDS = new Set([
+  "pool", "super-backroom-pool", "backroom-pool", "super-pool",
+  "pool-table", "backroom-pool-table", "super-pool-table", "super-backroom-pool-table",
+]);
+
+function hashDiscoveryStr(str) {
+  let h = 2166136261 >>> 0;
+  const s = String(str ?? "");
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
+  return h >>> 0;
+}
+
+function pickRandomApp(list, currentId = "") {
+  if (!Array.isArray(list) || !list.length) return null;
+  if (list.length === 1) return list[0];
+  const pool = currentId ? list.filter(item => item.id !== currentId) : list;
+  const src = pool.length ? pool : list;
+  return src[Math.floor(Math.random() * src.length)];
+}
+
+function isSuperHosted(x) {
+  if (!x || typeof x !== "object" || x.hidden) return false;
+  if (x.namespace !== "id" || x.kind === "platform" || x.id === "super") return false;
+  if (x.id === "rally" || x.id === "lanterns") return true;
+  return SUPER_LAUNCH_RE.test(typeof x.launch === "string" ? x.launch : "");
+}
+
+function superDeepLink(x) {
+  if (!isSuperHosted(x)) return "";
+  return "/try/super/?goto=" + encodeURIComponent(String(x.id));
+}
+
+function isReplayCapable(x, extraReplay = false) {
+  if (!x || typeof x !== "object" || x.hidden) return false;
+  const id = String(x.id || "").trim().toLowerCase();
+  if (!id || REPLAY_EXCLUDED_IDS.has(id)) return false;
+  if (x.leaderboardSupport?.excluded === true) return false;
+  return Boolean(
+    x.hasReplayOverlay === true ||
+    x.verified === true ||
+    x.leaderboardSupport?.eligible === true ||
+    extraReplay === true ||
+    id === "rally"
+  );
+}
+
+function replayOverlayURL(x, extraReplay = false) {
+  if (!isReplayCapable(x, extraReplay)) return "";
+  return "/try/player/replays/?app=" + encodeURIComponent(String(x.id).trim()) + "&overlay=1";
+}
+
+function utcDateKey(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  return Number.isNaN(d.getTime()) ? new Date().toISOString().slice(0, 10) : d.toISOString().slice(0, 10);
+}
+
+function dailyFeaturedChallenge(listings, utcDateStr) {
+  if (!Array.isArray(listings) || !listings.length) return null;
+  const visibleItems = listings.filter(x => x && typeof x === "object" && !x.hidden && typeof x.id === "string" && x.id.trim());
+  if (!visibleItems.length) return null;
+  const day = typeof utcDateStr === "string" && /^\d{4}-\d{2}-\d{2}$/.test(utcDateStr.trim())
+    ? utcDateStr.trim()
+    : utcDateKey();
+  const preferred = visibleItems.filter(x =>
+    x.namespace === "id" && x.kind !== "platform" && x.id !== "super" &&
+    (isReplayCapable(x) || x.featured || x.category === "game" || (Array.isArray(x.genres) && x.genres.length > 0))
+  );
+  const fallbackId = visibleItems.filter(x => x.namespace === "id" && x.kind !== "platform" && x.id !== "super");
+  const pool = (preferred.length ? preferred : fallbackId.length ? fallbackId : visibleItems)
+    .slice()
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const h = hashDiscoveryStr("id-daily-challenge:" + day);
+  const item = pool[h % pool.length];
+  return {
+    date: day,
+    seed: (h % 999983) + 1,
+    id: item.id,
+    title: item.title || item.id,
+    item,
+    label: "Daily challenge · " + day,
+  };
+}
+
+function becauseYouPlayed(listings, recentIds, limit = 6) {
+  if (!Array.isArray(listings) || !listings.length || !Array.isArray(recentIds) || !recentIds.length) return [];
+  const playedIds = new Set(recentIds.filter(id => typeof id === "string" && id.trim()).map(id => id.trim()));
+  if (!playedIds.size) return [];
+  const max = Number.isFinite(limit) && limit > 0 ? Math.min(24, Math.floor(limit)) : 6;
+  const byId = new Map(listings.filter(x => x && typeof x.id === "string").map(x => [x.id, x]));
+  const playedItems = [...playedIds].map(id => byId.get(id)).filter(x => x && !x.hidden);
+  if (!playedItems.length) return [];
+  const weights = new Map();
+  const bump = (token, w) => {
+    const key = typeof token === "string" ? token.trim().toLowerCase() : "";
+    if (!key) return;
+    weights.set(key, (weights.get(key) || 0) + w);
+  };
+  for (const item of playedItems) {
+    for (const g of item.genres ?? []) bump("g:" + g, 3);
+    for (const m of item.mechanics ?? []) bump("m:" + m, 2);
+    for (const t of item.tags ?? []) bump("t:" + t, 1);
+    if (item.playStyle && item.playStyle !== "tool") bump("p:" + item.playStyle, 2);
+    if (item.category) bump("c:" + item.category, 1);
+  }
+  if (!weights.size) return [];
+  const scored = [];
+  for (const cand of listings) {
+    if (!cand || cand.hidden || playedIds.has(cand.id) || cand.kind === "platform") continue;
+    let score = 0;
+    const seen = new Set();
+    const check = token => {
+      const key = typeof token === "string" ? token.trim().toLowerCase() : "";
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      score += weights.get(key) || 0;
+    };
+    for (const g of cand.genres ?? []) check("g:" + g);
+    for (const m of cand.mechanics ?? []) check("m:" + m);
+    for (const t of cand.tags ?? []) check("t:" + t);
+    if (cand.playStyle && cand.playStyle !== "tool") check("p:" + cand.playStyle);
+    if (cand.category) check("c:" + cand.category);
+    if (score > 0) scored.push({ item: cand, score, q: Number(cand.qualityScore) || 0 });
+  }
+  scored.sort((a, b) => b.score - a.score || b.q - a.q || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0));
+  return scored.slice(0, max).map(entry => entry.item);
+}
+
+const MOOD_CHIPS = Object.freeze([
+  Object.freeze({ id: "quick", label: "Quick (<5m)" }),
+  Object.freeze({ id: "puzzle", label: "Puzzle" }),
+  Object.freeze({ id: "arcade", label: "Arcade" }),
+  Object.freeze({ id: "cozy", label: "Cozy" }),
+]);
+
+const MOOD_TOKEN_RE = {
+  quick: /\b(?:quick|short|micro|bite-?size|instant|casual|arcade|rush|sprint|blitz|daily|dice|word|trivia|reflex|reaction|memory|seconds|minute|5m)\b/i,
+  puzzle: /\b(?:puzzle|logic|sokoban|sudoku|nonogram|picross|crossword|kakuro|slitherlink|masyu|shikaku|fillomino|binairo|futoshiki|tents|queens|maze|match|tile|sliding|pipe|path|brain|riddle|cipher|word|memory|fifteen|peg|bridges|minesweeper|grid)\b/i,
+  arcade: /\b(?:arcade|shooter|action|platformer|racing|kart|drift|pinball|bricks|breakout|invaders|asteroids|runner|dodge|reflex|score-?attack|roguelike|twinstick|brawler|tank|rally|pong|paddle|snake)\b/i,
+  cozy: /\b(?:cozy|relax|calm|chill|zen|garden|farm|sand|fish|plant|flower|pet|craft|paint|draw|music|lounge|solitaire|patience|freecell|spider|mahjong|ambient|peaceful|gentle|slow|sandbox|builder|town|haven|cloud|lantern|sky|tea|bakery|orchard|honey|tide)\b/i,
+};
+
+function matchesMood(x, moodId) {
+  if (!moodId) return true;
+  const re = Object.hasOwn(MOOD_TOKEN_RE, moodId) ? MOOD_TOKEN_RE[moodId] : null;
+  if (!re) return true;
+  if (!x || typeof x !== "object") return false;
+  if (moodId === "quick" && x.quickPlay === true) return true;
+  const text = [
+    x.id, x.title, x.description, x.category, x.playStyle,
+    ...(x.genres ?? []), ...(x.tags ?? []), ...(x.mechanics ?? []),
+  ].filter(Boolean).join(" ");
+  return re.test(text);
+}
+const VERIFIED_CENSUS_STATES = new Set(["verified", "audited", "pass"]);
+
+function isVerifiedListing(x) {
+  if (!x || typeof x !== "object" || x.hidden) return false;
+  const id = String(x.id || "").trim().toLowerCase();
+  if (!id || REPLAY_EXCLUDED_IDS.has(id)) return false;
+  if (x.verified === false || x.census?.verified === false) return false;
+  if (typeof x.censusStatus === "string") {
+    const st = x.censusStatus.trim().toLowerCase();
+    if (st && !VERIFIED_CENSUS_STATES.has(st)) return false;
+    if (VERIFIED_CENSUS_STATES.has(st)) return true;
+  }
+  if (typeof x.census?.status === "string") {
+    const st = x.census.status.trim().toLowerCase();
+    if (st && !VERIFIED_CENSUS_STATES.has(st)) return false;
+    if (VERIFIED_CENSUS_STATES.has(st)) return true;
+  }
+  if (x.census?.verified === true || x.verified === true) return true;
+  return false;
+}
+// END_DISCOVERY_HELPERS
+
+export {
+  MOOD_CHIPS,
+  becauseYouPlayed,
+  dailyFeaturedChallenge,
+  isReplayCapable,
+  isSuperHosted,
+  isVerifiedListing,
+  matchesMood,
+  pickRandomApp,
+  replayOverlayURL,
+  superDeepLink,
+  utcDateKey,
+};
+
+// BEGIN_FILTER_A11Y_HELPERS
+const FILTER_NAV_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+]);
+
+function isFilterButtonEnabled(btn) {
+  if (!btn || typeof btn !== "object") return false;
+  if (btn.disabled || btn.hidden) return false;
+  if (typeof btn.hasAttribute === "function") {
+    if (btn.hasAttribute("disabled") || btn.hasAttribute("hidden")) return false;
+  }
+  if (typeof btn.getAttribute === "function") {
+    if (btn.getAttribute("aria-hidden") === "true") return false;
+    if (btn.getAttribute("aria-disabled") === "true") return false;
+  }
+  return true;
+}
+
+function nextFilterIndex(buttons, currentIndex, key, { rtl = false } = {}) {
+  if (!Array.isArray(buttons) || !buttons.length || !FILTER_NAV_KEYS.has(key)) return -1;
+  const enabled = [];
+  for (let i = 0; i < buttons.length; i++) {
+    if (isFilterButtonEnabled(buttons[i])) enabled.push(i);
+  }
+  if (!enabled.length) return -1;
+  if (key === "Home") return enabled[0];
+  if (key === "End") return enabled[enabled.length - 1];
+  const step =
+    key === "ArrowRight" ? (rtl ? -1 : 1) :
+    key === "ArrowLeft" ? (rtl ? 1 : -1) :
+    key === "ArrowDown" ? 1 : -1;
+  const pos = enabled.indexOf(currentIndex);
+  if (pos === -1) return step > 0 ? enabled[0] : enabled[enabled.length - 1];
+  return enabled[(pos + step + enabled.length) % enabled.length];
+}
+
+function ensureFilterButtonType(btn) {
+  if (!btn || typeof btn !== "object") return;
+  const hasTypeAttr = typeof btn.getAttribute === "function" ? btn.getAttribute("type") === "button" : btn.type === "button";
+  if (!hasTypeAttr && typeof btn.setAttribute === "function") btn.setAttribute("type", "button");
+  if (btn.type !== "button") {
+    try { btn.type = "button"; } catch { /* read-only in minimal double */ }
+  }
+}
+
+function syncPressedStates(buttons, isPressed) {
+  if (!buttons) return;
+  for (const btn of buttons) {
+    if (!btn) continue;
+    ensureFilterButtonType(btn);
+    if (typeof btn.setAttribute === "function") {
+      btn.setAttribute("aria-pressed", String(Boolean(isPressed(btn))));
+    }
+  }
+}
+
+const filterNavContainers = new WeakSet();
+
+function installFilterArrowNav(container, selector = "button", { onMove, getDirection } = {}) {
+  if (!container || typeof container.addEventListener !== "function") return null;
+  if (filterNavContainers.has(container)) return null;
+  const handler = event => {
+    if (!event || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!FILTER_NAV_KEYS.has(event.key)) return;
+    const buttons = Array.from(container.querySelectorAll(selector));
+    if (!buttons.length) return;
+    const target = event.target && typeof event.target.closest === "function"
+      ? event.target.closest(selector)
+      : event.target;
+    const currentIndex = buttons.indexOf(target);
+    if (currentIndex === -1) return;
+    const rtl = typeof getDirection === "function"
+      ? getDirection(target) === "rtl"
+      : typeof globalThis.getComputedStyle === "function"
+        ? globalThis.getComputedStyle(target)?.direction === "rtl"
+        : false;
+    const next = nextFilterIndex(buttons, currentIndex, event.key, { rtl });
+    if (next === -1) return;
+    event.preventDefault?.();
+    buttons[next]?.focus?.();
+    if (typeof onMove === "function") onMove(buttons[next], next);
+  };
+  container.addEventListener("keydown", handler);
+  filterNavContainers.add(container);
+  return () => {
+    container.removeEventListener?.("keydown", handler);
+    filterNavContainers.delete(container);
+  };
+}
+// END_FILTER_A11Y_HELPERS
+
+export {
+  FILTER_NAV_KEYS,
+  ensureFilterButtonType,
+  installFilterArrowNav,
+  isFilterButtonEnabled,
+  nextFilterIndex,
+  syncPressedStates,
+};
+// BEGIN_GENRE_FILTER_HELPERS
+const GENRE_FILTER_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const GENRE_FILTER_PROTO_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+  "tostring",
+  "valueof",
+  "hasownproperty",
+]);
+const GENRE_DISPLAY_OVERRIDES = Object.freeze({
+  "bbs-door": "BBS door",
+  "beat-em-up": "Beat 'em up",
+  "dev-tool": "Dev tool",
+  "mmorpg": "MMORPG",
+  "rpg": "RPG",
+});
+
+function isValidGenreFilterSlug(slug) {
+  return (
+    typeof slug === "string" &&
+    slug.length >= 1 &&
+    slug.length <= 32 &&
+    GENRE_FILTER_SLUG_RE.test(slug) &&
+    !GENRE_FILTER_PROTO_KEYS.has(slug)
+  );
+}
+
+function parseGenreParam(search) {
+  if (typeof search !== "string" || !search) return "";
+  let params;
+  try {
+    params = new URLSearchParams(search.startsWith("?") ? search : "?" + search);
+  } catch {
+    return "";
+  }
+  const raw = params.get("genre");
+  if (typeof raw !== "string") return "";
+  const slug = raw.trim().toLowerCase();
+  return isValidGenreFilterSlug(slug) ? slug : "";
+}
+
+function collectGenreCounts(items) {
+  if (!Array.isArray(items)) return [];
+  const counts = new Map();
+  for (const item of items) {
+    if (!item || typeof item !== "object" || item.hidden) continue;
+    const seen = new Set();
+    const candidates = [];
+    if (typeof item.primaryGenre === "string") candidates.push(item.primaryGenre);
+    if (Array.isArray(item.genres)) candidates.push(...item.genres);
+    for (const raw of candidates) {
+      if (typeof raw !== "string") continue;
+      const slug = raw.trim();
+      if (!isValidGenreFilterSlug(slug) || seen.has(slug)) continue;
+      seen.add(slug);
+      counts.set(slug, (counts.get(slug) || 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([slug, count]) => ({ slug, count }));
+}
+
+function matchesGenreFilter(item, genreSlug) {
+  if (genreSlug === "" || genreSlug === null || genreSlug === undefined) return true;
+  if (typeof genreSlug !== "string" || !isValidGenreFilterSlug(genreSlug)) return false;
+  if (!item || typeof item !== "object") return false;
+  if (item.primaryGenre === genreSlug) return true;
+  return Array.isArray(item.genres) && item.genres.includes(genreSlug);
+}
+
+function genreDisplayLabel(slug) {
+  if (typeof slug !== "string") return "";
+  const clean = slug.trim().toLowerCase();
+  if (!isValidGenreFilterSlug(clean)) return "";
+  if (Object.hasOwn(GENRE_DISPLAY_OVERRIDES, clean)) return GENRE_DISPLAY_OVERRIDES[clean];
+  return clean.charAt(0).toUpperCase() + clean.slice(1).replaceAll("-", " ");
+}
+// END_GENRE_FILTER_HELPERS
+
+export {
+  collectGenreCounts,
+  genreDisplayLabel,
+  matchesGenreFilter,
+  parseGenreParam,
+};
+
+function syncGenreUrl(slug) {
+  const url = new URL(location.href);
+  const clean = parseGenreParam("?genre=" + encodeURIComponent(slug ?? ""));
+  if (clean) url.searchParams.set("genre", clean);
+  else url.searchParams.delete("genre");
+  if (url.href !== location.href) history.replaceState(null, "", url);
+}
+
+function populateDirectoryGenres(selectedGenre = activeGenre) {
+  const genreSelect = $("#directory-genre");
+  if (!genreSelect) return;
+  const cleanSelected = parseGenreParam("?genre=" + encodeURIComponent(selectedGenre || ""));
+  const counts = collectGenreCounts(entries());
+  const options = counts.map(({ slug, count }) => new Option(`${genreDisplayLabel(slug)} (${count})`, slug));
+  if (cleanSelected && !counts.some(entry => entry.slug === cleanSelected)) {
+    options.push(new Option(`${genreDisplayLabel(cleanSelected)} (0)`, cleanSelected));
+    options.sort((a, b) => (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
+  }
+  genreSelect.replaceChildren(new Option("All genres", ""), ...options);
+  genreSelect.value = cleanSelected;
+}
+
+function filterByGenre(slug) {
+  const clean = parseGenreParam("?genre=" + encodeURIComponent(slug ?? ""));
+  activeGenre = clean;
+  syncGenreUrl(clean);
+  browse();
+  openDirectory("", "", undefined, "", clean);
+}
+
+function filteredDirectoryRows() {
+  const query = $("#directory-search").value.trim().toLowerCase();
+  const group = $("#directory-category").value;
+  const genre = $("#directory-genre") ? $("#directory-genre").value : activeGenre;
+  const mode = $("#directory-mode").value;
+  const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
+  return entries().filter(x=>(!accepts || accepts(x)) &&
+    (group === "copies" ? hasCopy(x) : !group || category(x) === group) &&
+    matchesGenreFilter(x, genre) &&
+    matches(x,query))
+    .sort((a,b)=>a.title.localeCompare(b.title));
+}
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
   const group = $("#directory-category").value;
+  const genre = $("#directory-genre") ? $("#directory-genre").value : activeGenre;
   $("#game-gallery").hidden=group!=="Games";
   $("#game-gallery").href=withTarget("/try/player/?app=midway");
   const mode = $("#directory-mode").value;
-  const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
-  $("#directory-reset").disabled = !group && !query && !mode;
-  const rows = entries().filter(x=>(!accepts || accepts(x)) &&
-    (group === "copies" ? hasCopy(x) : !group || category(x) === group) && matches(x,query))
-    .sort((a,b)=>a.title.localeCompare(b.title));
+  $("#directory-reset").disabled = !group && !genre && !query && !mode;
+  const rows = filteredDirectoryRows();
+  if ($("#directory-random")) $("#directory-random").disabled = rows.length === 0;
   const list = $("#directory-list");
   $("#directory-count").textContent = rows.length === 1 ? "1 result" : rows.length+" results";
   list.replaceChildren(...rows.map(x=>{
@@ -466,7 +987,7 @@ function renderDirectory() {
     const row = button("",async ()=>{
       if (direct) directoryState = {
         tab, publisher, id:app.snapshot(), search:$("#search").value, platform:$("#platform").value,
-        scroll:list.scrollTop, selected:x.id
+        genre:activeGenre, scroll:list.scrollTop, selected:x.id
       };
       directory.close();
       publisher = "";
@@ -478,7 +999,9 @@ function renderDirectory() {
     });
     row.dataset.id = x.id;
     const label = el("span");
-    label.append(el("strong",x.title),el("small",category(x)+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
+    const genreList = x.genres?.length ? x.genres : (x.primaryGenre ? [x.primaryGenre] : []);
+    const genreHint = genreList.length ? " · "+genreList.slice(0,2).join(", ") : "";
+    label.append(el("strong",x.title),el("small",category(x)+genreHint+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
     row.append(artwork(x,true),label,el("span",direct ? openLabel(x) : "Details","directory-action"));
     item.append(row);
     if (direct && ((isGame(x) && group === "Games") || mode)) {
@@ -508,7 +1031,7 @@ function renderDirectory() {
   clearTimeout(addressTimer);
   addressTimer = setTimeout(directoryAddress,180);
 }
-function openDirectory(slug = "", query = "", state, mode = "") {
+function openDirectory(slug = "", query = "", state, mode = "", genre = undefined) {
   if (state) slug = categorySlug($("#directory-category").value);
   const search = $("#directory-search");
   if (!state) search.value = query.slice(0,search.maxLength);
@@ -524,8 +1047,12 @@ function openDirectory(slug = "", query = "", state, mode = "") {
     ...(count ? [new Option("Saved in this browser ("+count+")","copies")] : []),
     ...options.map(x=>new Option(x,x)));
   $("#directory-category").value = state && count && slug === "copies" ? "copies" : options.find(label=>categorySlug(label)===slug.toLowerCase()) || "";
+  activeGenre = state
+    ? parseGenreParam("?genre=" + encodeURIComponent(state.genre ?? activeGenre ?? ""))
+    : (genre !== undefined ? parseGenreParam("?genre=" + encodeURIComponent(genre || "")) : activeGenre);
+  populateDirectoryGenres(activeGenre);
   renderDirectory();
-  directory.showModal();
+  if (!directory.open) directory.showModal();
   if (state) {
     const list = $("#directory-list");
     list.scrollTop = state.scroll;
@@ -535,10 +1062,34 @@ function openDirectory(slug = "", query = "", state, mode = "") {
 }
 $("#all-apps").onclick = ()=>openDirectory();
 $("#games").onclick = ()=>openDirectory("games");
+if ($("#random-app")) {
+  $("#random-app").onclick = () => {
+    const pick = pickRandomApp(visible, selected()?.id || "");
+    if (!pick) return;
+    choose("select\t"+pick.id);
+    const current = $("#cards").querySelector("[aria-current=true]");
+    current?.scrollIntoView({block:"nearest", inline:"nearest"});
+  };
+}
+if ($("#directory-random")) {
+  $("#directory-random").onclick = () => {
+    const pick = pickRandomApp(filteredDirectoryRows(), selected()?.id || "");
+    if (!pick) return;
+    directory.close();
+    publisher = "";
+    tab = "all";
+    $("#search").value = $("#platform").value = "";
+    browse(pick.id);
+    $("#detail").scrollIntoView({block:"start"});
+  };
+}
 $("#directory-reset").onclick = ()=>{
   $("#directory-search").value = "";
   $("#directory-category").value = $("#directory-mode").value = "";
+  activeGenre = "";
+  if ($("#directory-genre")) $("#directory-genre").value = "";
   renderDirectory();
+  browse();
   $("#directory-search").focus();
 };
 directory.onclose = ()=>{
@@ -546,12 +1097,22 @@ directory.onclose = ()=>{
   directoryAddress();
 };
 $("#directory-search").oninput = $("#directory-category").onchange = $("#directory-mode").onchange = renderDirectory;
+if ($("#directory-genre")) {
+  $("#directory-genre").onchange = () => {
+    activeGenre = parseGenreParam("?genre=" + encodeURIComponent($("#directory-genre").value));
+    renderDirectory();
+    browse();
+  };
+}
 $("#directory-close").onclick = ()=>directory.close();
 
 function filterPublisher(namespace) {
   publisher = namespace;
   tab = "all";
+  activeGenre = "";
+  if ($("#directory-genre")) $("#directory-genre").value = "";
   $("#search").value = $("#platform").value = "";
+  syncGenreUrl("");
   browse();
   const target = $(publisher ? "#clear-publisher" : "#search");
   target.focus({preventScroll:true});
@@ -632,9 +1193,384 @@ function discussion(room) {
   return box;
 }
 
+const RECENT_PLAY_KEY = "id.launchpad.recent.v1";
+let activeMood = "";
+function readRecentPlays() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_PLAY_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter(id => typeof id === "string" && id.trim()) : [];
+  } catch { return []; }
+}
+function recordRecentPlay(id) {
+  if (typeof id !== "string" || !id.trim()) return;
+  const clean = id.trim();
+  const next = [clean, ...readRecentPlays().filter(item => item !== clean)].slice(0, 20);
+  try { localStorage.setItem(RECENT_PLAY_KEY, JSON.stringify(next)); } catch { /* Storage is optional. */ }
+}
+function effectiveRecentIds() {
+  const seen = new Set();
+  const out = [];
+  for (const id of [...readRecentPlays(), ...activity, ...copies]) {
+    if (typeof id !== "string" || !id.trim() || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+function jumpToListing(id) {
+  if (!id) return;
+  publisher = "";
+  tab = "all";
+  activeMood = "";
+  activeGenre = "";
+  if ($("#directory-genre")) $("#directory-genre").value = "";
+  $("#search").value = $("#platform").value = "";
+  syncGenreUrl("");
+  browse(id);
+  $("#detail").scrollIntoView({block:"start"});
+}
+function ensureDiscoveryChrome() {
+  const tools = $(".tools");
+  if (tools && !$("#mood-chips")) {
+    const strip = el("div", null, "mood-chips");
+    strip.id = "mood-chips";
+    strip.setAttribute("role", "group");
+    strip.setAttribute("aria-label", "Filter by playtime or mood");
+    for (const chip of MOOD_CHIPS) {
+      const b = el("button", chip.label, "mood-chip");
+      b.type = "button";
+      b.id = "mood-" + chip.id;
+      b.dataset.mood = chip.id;
+      b.setAttribute("aria-pressed", String(activeMood === chip.id));
+      b.onclick = () => {
+        activeMood = activeMood === chip.id ? "" : chip.id;
+        browse();
+      };
+      strip.append(b);
+    }
+    installFilterArrowNav(strip, "button[data-mood]");
+    tools.after(strip);
+  }
+  const layout = $(".layout");
+  if (layout && !$("#daily-challenge")) {
+    const daily = el("section", null, "daily-challenge");
+    daily.id = "daily-challenge";
+    daily.setAttribute("aria-label", "Daily featured challenge");
+    daily.hidden = true;
+    layout.before(daily);
+  }
+  if (layout && !$("#because-shelf")) {
+    const rec = el("section", null, "because-shelf");
+    rec.id = "because-shelf";
+    rec.setAttribute("aria-label", "Because you played");
+    rec.hidden = true;
+    layout.before(rec);
+  }
+}
+function renderDiscoveryChrome() {
+  ensureDiscoveryChrome();
+  syncPressedStates(
+    document.querySelectorAll("#mood-chips button[data-mood]"),
+    b => activeMood === b.dataset.mood,
+  );
+  const dailyEl = $("#daily-challenge");
+  if (dailyEl) {
+    const challenge = dailyFeaturedChallenge(data.listings);
+    if (!challenge) {
+      dailyEl.hidden = true;
+      dailyEl.replaceChildren();
+    } else {
+      dailyEl.hidden = false;
+      const meta = el("div", null, "daily-challenge-meta");
+      meta.append(el("small", challenge.label), el("strong", challenge.title));
+      const links = el("div", null, "daily-challenge-actions");
+      links.append(button("Open challenge", () => jumpToListing(challenge.id), "daily-challenge-open", "primary"));
+      const superUrl = superDeepLink(challenge.item);
+      if (superUrl) {
+        const sLink = link("Visit in Super", superUrl);
+        sLink.className = "action-link super-link";
+        links.append(sLink);
+      }
+      const hasReplay = isReplayCapable(challenge.item, sessionRows(challenge.item).some(r => r.tags.includes("replay")));
+      if (hasReplay) {
+        const rLink = link("Watch all runs", replayOverlayURL(challenge.item, true));
+        rLink.className = "action-link replay-link";
+        links.append(rLink);
+      }
+      dailyEl.replaceChildren(meta, links);
+    }
+  }
+  const shelfEl = $("#because-shelf");
+  if (shelfEl) {
+    const recs = becauseYouPlayed(data.listings, effectiveRecentIds(), 6);
+    if (!recs.length) {
+      shelfEl.hidden = true;
+      shelfEl.replaceChildren();
+    } else {
+      shelfEl.hidden = false;
+      const heading = el("strong", "Because you played", "because-title");
+      const row = el("div", null, "because-row");
+      for (const item of recs) {
+        const card = button("", () => jumpToListing(item.id), "", "because-card");
+        const label = el("span");
+        const hintGenres = item.genres?.length ? item.genres : (item.primaryGenre ? [item.primaryGenre] : []);
+        const hint = hintGenres.length ? hintGenres.slice(0, 2).join(", ") : category(item);
+        label.append(el("strong", item.title), el("small", hint));
+        card.append(artwork(item, true), label);
+        row.append(card);
+      }
+      shelfEl.replaceChildren(heading, row);
+    }
+  }
+}
+
+let collectionsCache = null;
+let activeCollectionId = "";
+let collectionStatus = "";
+const shareFallbackUrls = new Map();
+
+function readCollections() {
+  if (collectionsCache) return collectionsCache;
+  try {
+    const raw = JSON.parse(localStorage.getItem(COLLECTIONS_STORAGE_KEY) || "[]");
+    if (Array.isArray(raw)) {
+      const valid = [];
+      for (const entry of raw) {
+        try { valid.push(decodeCollectionObject(entry)); } catch { /* Skip corrupt entry. */ }
+        if (valid.length >= MAX_COLLECTIONS) break;
+      }
+      collectionsCache = valid;
+    } else {
+      collectionsCache = [];
+    }
+  } catch {
+    collectionsCache = [];
+  }
+  if (!activeCollectionId && collectionsCache.length) activeCollectionId = collectionsCache[0].id;
+  return collectionsCache;
+}
+
+function writeCollections(next) {
+  collectionsCache = next.slice(0, MAX_COLLECTIONS);
+  if (!collectionsCache.some(c => c.id === activeCollectionId)) {
+    activeCollectionId = collectionsCache[0]?.id || "";
+  }
+  try {
+    localStorage.setItem(COLLECTIONS_STORAGE_KEY, JSON.stringify(collectionsCache));
+    globalThis.idSaveChanged?.("app", COLLECTIONS_STORAGE_KEY);
+  } catch {
+    collectionStatus = "Device storage unavailable; changes last for this tab.";
+  }
+}
+
+function upsertCollection(col) {
+  const list = readCollections().slice();
+  const idx = list.findIndex(item => item.id.toLowerCase() === col.id.toLowerCase());
+  if (idx >= 0) list[idx] = col;
+  else {
+    if (list.length >= MAX_COLLECTIONS) throw new RangeError(`Limit of ${MAX_COLLECTIONS} collections reached.`);
+    list.unshift(col);
+  }
+  activeCollectionId = col.id;
+  writeCollections(list);
+}
+
+function addItemToActiveCollection(itemId) {
+  const list = readCollections().slice();
+  let target = list.find(c => c.id === activeCollectionId) || list[0];
+  if (!target) {
+    target = createCollection({ title: "My collection", items: [itemId], owner: data?.actor?.guest ? "local" : data?.actor?.id });
+    upsertCollection(target);
+    collectionStatus = `Created "${target.title}" with ${itemId}.`;
+  } else {
+    const updatedCol = addToCollection(target, itemId);
+    upsertCollection(updatedCol);
+    collectionStatus = `Saved ${itemId} to "${updatedCol.title}" (${updatedCol.items.length}/${MAX_COLLECTION_ITEMS}).`;
+  }
+  renderCollectionsChrome();
+  const panel = $("#collections-panel");
+  if (panel) panel.open = true;
+}
+
+function ensureCollectionsChrome() {
+  const layout = $(".layout");
+  if (!layout || $("#collections-panel")) return;
+  const panel = el("details", null, "collections-panel");
+  panel.id = "collections-panel";
+  const summary = el("summary", "Collections & portable saves");
+  const body = el("div", null, "collections-body");
+  body.id = "collections-body";
+  panel.append(summary, body);
+  layout.after(panel);
+}
+
+function renderCollectionsChrome() {
+  ensureCollectionsChrome();
+  const body = $("#collections-body");
+  if (!body) return;
+  const cols = readCollections();
+  const createRow = el("form", null, "collections-create");
+  const titleInput = el("input");
+  titleInput.id = "collection-title";
+  titleInput.placeholder = "New collection title";
+  titleInput.maxLength = 80;
+  titleInput.setAttribute("aria-label", "Collection title");
+  const descInput = el("input");
+  descInput.id = "collection-desc";
+  descInput.placeholder = "Optional note";
+  descInput.maxLength = 280;
+  descInput.setAttribute("aria-label", "Collection description");
+  const createBtn = el("button", "Create", "primary");
+  createBtn.type = "submit";
+  createRow.onsubmit = event => {
+    event.preventDefault();
+    try {
+      const col = createCollection({
+        title: titleInput.value,
+        description: descInput.value,
+        owner: data?.actor?.guest ? "local" : data?.actor?.id,
+      });
+      upsertCollection(col);
+      collectionStatus = `Created collection "${col.title}".`;
+      renderCollectionsChrome();
+    } catch (err) {
+      collectionStatus = err.message;
+      renderCollectionsChrome();
+    }
+  };
+  createRow.append(titleInput, descInput, createBtn);
+
+  const listWrap = el("div", null, "collections-list");
+  if (!cols.length) {
+    listWrap.append(el("small", "No collections yet. Create one or click + Collection on any app."));
+  } else {
+    for (const col of cols) {
+      const card = el("section", null, "collection-card");
+      card.dataset.collectionId = col.id;
+      if (col.id === activeCollectionId) card.classList.add("is-active");
+      const head = el("div", null, "collection-head");
+      const nameBtn = button(col.title, () => {
+        activeCollectionId = col.id;
+        renderCollectionsChrome();
+      }, "", "collection-select");
+      head.append(nameBtn, el("small", `${col.items.length}/${MAX_COLLECTION_ITEMS}`));
+      const shareFallback = el("input");
+      shareFallback.readOnly = true;
+      shareFallback.className = "collection-share-out";
+      shareFallback.setAttribute("aria-label", "Share link for " + col.title);
+      const savedShare = shareFallbackUrls.get(col.id) || "";
+      shareFallback.hidden = !savedShare;
+      shareFallback.value = savedShare;
+      const cur = selected();
+      if (cur && !cur.hidden) {
+        head.append(button("+ Current", () => {
+          const updatedCol = addToCollection(col, cur.id);
+          upsertCollection(updatedCol);
+          collectionStatus = `Added ${cur.id} to "${updatedCol.title}".`;
+          renderCollectionsChrome();
+        }, "", "collection-add-current"));
+      }
+      const shareBtn = button("Share", async () => {
+        const frag = encodeCollectionShareFragment(col);
+        const url = new URL("/try/store/" + frag, location.origin).href;
+        try {
+          await navigator.clipboard.writeText(url);
+          shareFallbackUrls.delete(col.id);
+          collectionStatus = `Copied share link for "${col.title}".`;
+        } catch {
+          shareFallbackUrls.set(col.id, url);
+          collectionStatus = `Copy the share link for "${col.title}" below.`;
+        }
+        renderCollectionsChrome();
+      }, "", "collection-share");
+      const delBtn = button("Delete", () => {
+        shareFallbackUrls.delete(col.id);
+        writeCollections(readCollections().filter(c => c.id !== col.id));
+        collectionStatus = `Removed collection "${col.title}".`;
+        renderCollectionsChrome();
+      }, "", "collection-delete");
+      head.append(shareBtn, delBtn);
+      card.append(head);
+      if (col.description) card.append(el("small", col.description, "collection-desc"));
+      const chips = el("div", null, "collection-items");
+      if (!col.items.length) {
+        chips.append(el("small", "Empty collection"));
+      } else {
+        for (const itemId of col.items) {
+          const chip = el("span", null, "collection-item");
+          chip.append(
+            button(itemId, () => jumpToListing(itemId), "", "collection-jump"),
+            button("×", () => {
+              const updatedCol = removeFromCollection(col, itemId);
+              upsertCollection(updatedCol);
+              collectionStatus = `Removed ${itemId} from "${updatedCol.title}".`;
+              renderCollectionsChrome();
+            }, "", "collection-remove"),
+          );
+          chips.append(chip);
+        }
+      }
+      card.append(chips, shareFallback);
+      listWrap.append(card);
+    }
+  }
+
+  const ioRow = el("div", null, "collections-io");
+  const importInput = el("input");
+  importInput.id = "collection-import";
+  importInput.placeholder = "Paste #collection=… link or portable saves JSON";
+  importInput.setAttribute("aria-label", "Import collection share link or portable saves JSON");
+  const importBtn = button("Import", () => {
+    const raw = importInput.value.trim();
+    if (!raw) return;
+    try {
+      if (raw.includes("#collection=") || raw.startsWith("collection=")) {
+        const col = decodeCollectionShareFragment(raw);
+        upsertCollection(col);
+        collectionStatus = `Imported collection "${col.title}" (${col.items.length} items).`;
+      } else {
+        const bundle = importPortableSaves(raw);
+        for (const col of bundle.collections) upsertCollection(col);
+        if (bundle.recentIds.length) {
+          const merged = [...new Set([...bundle.recentIds, ...readRecentPlays()])].slice(0, 20);
+          try { localStorage.setItem(RECENT_PLAY_KEY, JSON.stringify(merged)); } catch { /* Storage optional. */ }
+        }
+        collectionStatus = `Imported ${bundle.collections.length} collections and ${bundle.recentIds.length} recent apps.`;
+      }
+      renderCollectionsChrome();
+    } catch (err) {
+      collectionStatus = `Import failed: ${err.message}`;
+      renderCollectionsChrome();
+    }
+  }, "collection-import-btn");
+  const exportBtn = button("Export saves", () => {
+    try {
+      const bundle = exportPortableSaves({ collections: readCollections(), recentIds: readRecentPlays() });
+      const json = JSON.stringify(bundle, null, 2);
+      const blob = new Blob([json], { type: "application/json" });
+      const a = el("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "id-launchpad-saves.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      collectionStatus = `Exported ${bundle.collections.length} collections and ${bundle.recentIds.length} recent apps.`;
+      renderCollectionsChrome();
+    } catch (err) {
+      collectionStatus = `Export failed: ${err.message}`;
+      renderCollectionsChrome();
+    }
+  }, "collection-export-btn");
+  ioRow.append(importInput, importBtn, exportBtn);
+
+  const statusLine = el("small", collectionStatus, "collections-status");
+  statusLine.setAttribute("role", "status");
+  body.replaceChildren(createRow, listWrap, ioRow, statusLine);
+}
+
 const starters = ["irc","phpbb","obsidian","checklist"];
 function browse(prefer = app.snapshot()) {
   scanCopies();
+  renderDiscoveryChrome();
   const scope = $("#platform").value;
   const available = [...availability,...modeFilters].find(([,value])=>value===scope)?.[2] ??
     (x=>!scope || x.platforms.includes(scope.slice(5)));
@@ -642,11 +1578,12 @@ function browse(prefer = app.snapshot()) {
   const library = $("#shelf");
   library.hidden = tab !== "saved";
   const signedIn = !data.actor.guest;
-  for (const b of library.querySelectorAll("button")) {
+  const shelfButtons = library.querySelectorAll("button[data-shelf]");
+  for (const b of shelfButtons) {
     b.hidden = !signedIn && !["saved","device"].includes(b.dataset.shelf);
-    b.setAttribute("aria-pressed",String(b.dataset.shelf===shelf));
     if (b.dataset.shelf === "updates") b.textContent = "Updates · "+data.listings.filter(updated).length;
   }
+  syncPressedStates(shelfButtons, b => b.dataset.shelf === shelf);
   $("#sync-label").textContent = shelf === "device" ? "Apps with progress saved for this ID on this device." :
     !signedIn ? (document.body.hasAttribute("data-private-saves") ? "Bookmarks use your device ID while signed out." : "Guest bookmarks stay in this browser.") :
     shelf === "following" ? "All releases from publishers you follow. Your follows are private to this ID." :
@@ -671,6 +1608,8 @@ function browse(prefer = app.snapshot()) {
     (tab === "all" || (tab === "featured" && x.featured) || (tab === "platform" && x.kind === "platform") ||
        (tab === "saved" && onShelf(x))) &&
     available(x) &&
+    matchesMood(x, activeMood) &&
+    matchesGenreFilter(x, activeGenre) &&
     matches(x,query)
   ).sort((a,b)=>priority(b)-priority(a));
   send("clear");
@@ -678,25 +1617,38 @@ function browse(prefer = app.snapshot()) {
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
   $("#all-apps").textContent = "All apps · "+entries().length;
   $("#all-apps").disabled = $("#games").disabled = false;
+  if ($("#random-app")) $("#random-app").disabled = visible.length === 0;
   $("#count").hidden = visible.length === entries().length;
   $("#count").textContent = visible.length + (visible.length === 1 ? " release" : " releases");
   $("#cards").replaceChildren(...visible.map(x=>{
     const b = button("",()=>choose("select\t"+x.id));
     b.dataset.id = x.id;
+    const isFeatured = Boolean(x.featured || x.qualityTier === "featured");
+    if (isFeatured) b.classList.add("featured-card");
+    const art = artwork(x,true);
+    if (isFeatured) art.append(el("span",null,"preview-strip"));
     const label = el("span");
     const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only")+" · "+short(x.namespace) :
       x.kind === "platform" ? "Browser platform" : category(x);
-    label.append(el("strong",x.title),el("small",resumable(x) ? "Resume · "+caption : caption));
-    b.append(artwork(x,true), label);
+    const titleRow = el("strong",x.title);
+    if (isVerifiedListing(x)) {
+      const badge = el("span","✓ Verified","verified-badge");
+      badge.title = "Verified in Store census";
+      label.append(titleRow,badge,el("small",resumable(x) ? "Resume · "+caption : caption));
+    } else {
+      label.append(titleRow,el("small",resumable(x) ? "Resume · "+caption : caption));
+    }
+    b.append(art, label);
     if (updated(x)) b.append(el("span","New","star"));
     else if (x.featured) b.append(el("span","★","star"));
     return b;
   }));
   revealCovers();
-  for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed",String(tab === b.dataset.tab));
+  syncPressedStates(document.querySelectorAll("[data-tab]"), b => tab === b.dataset.tab);
   $("#step-listing").hidden = visible.length < 2;
   $("#prev").disabled = $("#next").disabled = visible.length < 2;
   show();
+  renderCollectionsChrome();
   const cards = $("#cards"), current = cards.querySelector("[aria-current=true]");
   if (current) {
     const parent = cards.getBoundingClientRect(), rect = current.getBoundingClientRect();
@@ -840,9 +1792,13 @@ function show() {
         shelf === "updates" ? "No saved releases have changed." : "Choose + Library on any release to save it here.";
     }
     root.append(el("p",message,"empty"));
-    if ($("#search").value || $("#platform").value) {
+    if ($("#search").value || $("#platform").value || activeMood || activeGenre) {
       root.append(button("Clear filters",()=>{
+        activeMood = "";
+        activeGenre = "";
+        if ($("#directory-genre")) $("#directory-genre").value = "";
         $("#search").value = $("#platform").value = "";
+        syncGenreUrl("");
         browse();
         $("#search").focus();
       },"clear-filters"));
@@ -852,6 +1808,7 @@ function show() {
   const url = new URL(location.href);
   url.search = new URLSearchParams({id:x.id});
   if (publisher) url.searchParams.set("publisher",publisher);
+  if (activeGenre) url.searchParams.set("genre",activeGenre);
   if (community) url.searchParams.set("community","1");
   if (!directory.open && !$("#modal").open) history.replaceState(null,"",roomLink(url.href,x.id));
   const title = el("h1",x.title);
@@ -864,6 +1821,11 @@ function show() {
   const meta = el("div",null,"tags");
   if (x.hidden) meta.append(el("b","Hidden by admin"));
   if (x.featured) meta.append(el("b","★ Featured"));
+  if (isVerifiedListing(x)) {
+    const badge = el("b","✓ Verified","verified-badge");
+    badge.title = "Verified in Store census";
+    meta.append(badge);
+  }
   meta.append(el("span",builtIn ? category(x) : x.kind));
   if (compact) {
     const heading = el("div",null,"app-heading");
@@ -875,6 +1837,25 @@ function show() {
     body.append(el("small",x.namespace+" / "+x.name,"path"));
   }
   body.append(el("p",x.description,"desc"));
+  const displayGenres = [...new Set([...(x.primaryGenre ? [x.primaryGenre] : []), ...(x.genres ?? [])].filter(g => isValidGenreFilterSlug(g)))];
+  if (displayGenres.length || x.playStyle || x.hasReplayOverlay || x.graphIntegrated || x.hasProgression) {
+    const chips = el("div",null,"meta-chips");
+    if (x.qualityTier === "featured") chips.append(el("span","Featured","meta-chip warm"));
+    if (x.hasReplayOverlay) chips.append(el("span","Replay Overlay","meta-chip accent"));
+    if (x.graphIntegrated) chips.append(el("span","ID Graph","meta-chip accent"));
+    if (x.hasProgression) chips.append(el("span","Progression","meta-chip"));
+    if (x.playStyle && x.playStyle !== "tool") chips.append(el("span",x.playStyle,"meta-chip"));
+    if (x.players && x.players !== "1") chips.append(el("span",x.players+"p","meta-chip"));
+    for (const g of displayGenres) {
+      const chip = button(genreDisplayLabel(g), () => filterByGenre(g), "", "meta-chip genre-chip");
+      chip.dataset.genre = g;
+      chip.setAttribute("aria-label", "Filter by genre: " + genreDisplayLabel(g));
+      chip.setAttribute("aria-pressed", String(activeGenre === g));
+      chips.append(chip);
+    }
+    for (const m of (x.mechanics ?? []).slice(0,3)) chips.append(el("span",m,"meta-chip"));
+    body.append(chips);
+  }
   const specs = el("details",null,"specs");
   const info = el("div",null,"spec-grid");
   const tools = el("div",null,"actions");
@@ -914,6 +1895,23 @@ function show() {
     if (updated(x)) {
       body.append(el("p","Updated since you saved version "+pins.get(x.id).version+". Review the current release before downloading.","update"));
       actions.append(button("Mark reviewed",()=>bookmark(x,true),"review"));
+    }
+    const superUrl = superDeepLink(x);
+    if (superUrl) {
+      const visit = link("Visit in Super", superUrl);
+      visit.id = "visit-super";
+      visit.className = "action-link super-link";
+      actions.append(visit);
+    }
+    const hasReplay = isReplayCapable(x, sessionRows(x).some(r => r.tags.includes("replay")));
+    if (hasReplay) {
+      const watch = link("Watch all runs", replayOverlayURL(x, true));
+      watch.id = "watch-all-runs";
+      watch.className = "action-link replay-link";
+      actions.append(watch);
+    }
+    if (!REPLAY_EXCLUDED_IDS.has(String(x.id || "").trim().toLowerCase())) {
+      actions.append(button("+ Collection", () => addItemToActiveCollection(x.id), "add-collection"));
     }
   }
   body.append(actions);
@@ -1068,6 +2066,7 @@ async function refresh(id = app.snapshot()) {
   data = latest;
   libraryState();
   platformOptions();
+  if (directory.open) populateDirectoryGenres(activeGenre);
   browse(id);
 }
 async function curate(command) {
@@ -1158,7 +2157,10 @@ async function launch(x,shard) {
   $("#playing").textContent = x.title + (x.shards > 1 ? " · Shard "+shard : "");
   frame.hidden = !local;
   external.hidden = local;
-  if (local) frame.src = roomLink(x.launch,x.id);
+  if (local) {
+    recordRecentPlay(x.id);
+    frame.src = roomLink(x.launch,x.id);
+  }
   else {
     external.replaceChildren(x.launch ? "You are opening a publisher’s site. End this launcher session when you finish." :
       "Checked in. Run the downloaded app on your device, then end this session when you finish.");
@@ -1182,6 +2184,7 @@ function leave(hidden = false) {
   if (previous) {
     tab = previous.tab;
     publisher = previous.publisher;
+    activeGenre = previous.genre || "";
     $("#search").value = previous.search;
     $("#platform").value = previous.platform;
     browse(previous.id);
@@ -1218,6 +2221,8 @@ async function start() {
   // Keep the transport fragment before browse() selects a catalog listing.
   const incomingID = location.hash;
   const params = new URLSearchParams(location.search);
+  const initialGenre = parseGenreParam(location.search);
+  activeGenre = initialGenre;
   [app,data] = await Promise.all([WebWasmApp.load("./launchpad.wasm"),api()]);
   libraryState();
   window.addEventListener("id-saves-restored",({detail})=>{
@@ -1226,13 +2231,22 @@ async function start() {
     if (bookmarks) libraryState();
     if (bookmarks || shelf==="device") browse();
   });
-  for (const button of $("#shelf").querySelectorAll("button")) {
-    button.onclick = ()=>{
-      shelf = button.dataset.shelf;
-      $("#search").value = $("#platform").value = "";
-      browse();
-    };
+  const shelfEl = $("#shelf");
+  if (shelfEl) {
+    const shelfBtns = shelfEl.querySelectorAll("button[data-shelf]");
+    syncPressedStates(shelfBtns, b => b.dataset.shelf === shelf);
+    installFilterArrowNav(shelfEl, "button[data-shelf]");
+    for (const btn of shelfBtns) {
+      btn.onclick = () => {
+        shelf = btn.dataset.shelf;
+        $("#search").value = $("#platform").value = "";
+        browse();
+      };
+    }
   }
+  const publisherEl = $("#publisher");
+  if (publisherEl) installFilterArrowNav(publisherEl, "button");
+  ensureFilterButtonType($("#directory-reset"));
   $("#notice").textContent = "";
   if (params.has("publisher")) {
     const ns = params.get("publisher");
@@ -1355,7 +2369,11 @@ async function start() {
   };
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");
-  for (const b of document.querySelectorAll("[data-tab]")) b.onclick = ()=>{
+  const browseNav = $(".tools nav");
+  const browseFilters = [...document.querySelectorAll(".tools nav button[data-tab]")];
+  syncPressedStates(browseFilters, b => tab === b.dataset.tab);
+  if (browseNav) installFilterArrowNav(browseNav, "button[data-tab]");
+  for (const b of browseFilters) b.onclick = ()=>{
     publisher = "";
     tab = b.dataset.tab;
     if (tab === "saved") {
@@ -1397,10 +2415,22 @@ async function start() {
     accountDialog();
   } else if (accounts && params.get("connected")==="1" && !data.actor.guest) {
     $("#notice").textContent="Signed in to this app · "+short(data.actor.id)+". Return to your game or chat.";
-  } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
-    openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""));
+  } else if (params.get("apps")==="1" || params.has("category") || params.has("q") || (!id && Boolean(initialGenre))) {
+    openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""),initialGenre);
   }
-  if (!document.querySelector("dialog[open]")) showID.fragment(incomingID);
+  if (incomingID.startsWith("#collection=")) {
+    try {
+      const sharedCol = decodeCollectionShareFragment(incomingID);
+      upsertCollection(sharedCol);
+      collectionStatus = `Imported shared collection "${sharedCol.title}" (${sharedCol.items.length} items).`;
+      renderCollectionsChrome();
+      const panel = $("#collections-panel");
+      if (panel) panel.open = true;
+      $("#notice").textContent = collectionStatus;
+    } catch (err) {
+      $("#notice").textContent = "Invalid collection share link: " + err.message;
+    }
+  } else if (!document.querySelector("dialog[open]")) showID.fragment(incomingID);
   // Refresh counters in place. Discard reads overtaken by a user action.
   let resume = false, readError;
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) resume = true; });

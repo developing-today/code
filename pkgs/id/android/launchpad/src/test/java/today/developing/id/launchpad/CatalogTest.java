@@ -110,6 +110,18 @@ public class CatalogTest {
                 Catalog.destination(listing("bill-split").put("launch", "/try/#bill-split"), null));
     }
 
+    @Test public void superUsesItsCanonicalHostedRouteAndNeverOffersOffline() throws JSONException {
+        JSONObject superApp = listing("super").put("launch", "/try/super/").put("shards", 1);
+        Catalog.LaunchOptions options = new Catalog.LaunchOptions(superApp, null, true);
+        assertEquals(Catalog.ORIGIN + "/try/super/", options.primaryUrl);
+        assertEquals("Launch", options.primaryLabel);
+        assertNull(options.offlineId);
+        assertEquals(Catalog.listingUrl("super"), Catalog.destination(superApp.put("shards", 2), null));
+        assertEquals(Catalog.listingUrl("super"),
+                Catalog.destination(superApp.put("shards", 1).put("namespace", "g-studio"), null));
+        assertEquals(Catalog.listingUrl("chess"), Catalog.destination(listing("chess").put("launch", "/try/super/"), null));
+    }
+
     @Test public void rejectsAmbiguousAndForeignShares() throws JSONException {
         JSONObject seed = Catalog.bundled(new JSONArray().put(listing("irc")).put(listing("chess")));
         String host = Catalog.ORIGIN;
@@ -212,5 +224,18 @@ public class CatalogTest {
         assertFalse(Catalog.matches(burrowFixture, "", "Games"));
         assertFalse(Catalog.matches(hiddenChess, "", "Games"));
         assertFalse(Catalog.matches(thirdParty, "", "Games"));
+    }
+
+    @Test public void nullInputsFailClosedAcrossCatalogHelpers() throws JSONException {
+        JSONObject chess = listing("chess");
+        assertFalse(Catalog.matches(null, "chess", "All"));
+        assertTrue(Catalog.matches(chess, null, null));
+        assertTrue(Catalog.matches(chess, "chess", null));
+        assertEquals("", Catalog.values(null, "platforms"));
+        assertEquals("", Catalog.values(chess, null));
+        assertNull(Catalog.discussion(null));
+        assertNull(Catalog.shared(null, Catalog.STORE + "?id=chess"));
+        assertThrows(JSONException.class, () -> Catalog.publicSnapshot(null, 0L));
+        assertThrows(JSONException.class, () -> Catalog.bundled(null));
     }
 }

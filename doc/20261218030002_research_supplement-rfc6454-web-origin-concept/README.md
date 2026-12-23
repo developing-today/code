@@ -10,6 +10,7 @@
 RFC 6454 formalizes the **same-origin security boundary** used by web user agents to isolate untrusted web content and control cross-origin resource access.
 
 An origin derived from a hierarchical URI (such as `http` or `https`) is represented as a **scheme/host/port triple**:
+
 - **Scheme**: Lowercased URI scheme (e.g., `https`).
 - **Host**: Canonicalized host identifier (lowercased ASCII / IDNA-processed domain or IP literal).
 - **Port**: Explicit port number, or the default port for the scheme (e.g., `80` for `http`, `443` for `https`).
@@ -23,6 +24,7 @@ Not every URI maps to a shared `(scheme, host, port)` triple (for example, `data
 ## 3. The `Origin` HTTP Request Header
 
 RFC 6454 defines the `Origin` request header so user agents can inform servers which origin initiated a request (such as cross-origin XHR/Fetch or state-changing requests):
+
 - Contains the ASCII serialization of the initiating origin (e.g., `Origin: https://app.example.com`) or `Origin: null` when redirected across origins or initiated from an opaque origin.
 - RFC 6454 defines the syntax and semantics of the `Origin` header while leaving response-side access control policies (such as CORS) to companion specifications.
 

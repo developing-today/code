@@ -14,6 +14,7 @@ final class AccountBadge {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private AppSession current = AppSession.CHECKING;
     private boolean resumed;
+    private boolean closed;
     private int generation;
     private String pending;
     private String lastSettledDescription;
@@ -36,6 +37,7 @@ final class AccountBadge {
     }
 
     void resume() {
+        if (closed) return;
         resumed = true;
         refresh();
     }
@@ -52,7 +54,7 @@ final class AccountBadge {
     }
 
     void refresh() {
-        if (!resumed) return;
+        if (!resumed || closed || io.isShutdown()) return;
         String cookie = cookie();
         if (cookie != null && cookie.equals(pending)) return;
         int request = ++generation;
@@ -75,21 +77,31 @@ final class AccountBadge {
     }
 
     static int announcementMode(AppSession session, String previousSettledDescription) {
-        return session != AppSession.CHECKING && !session.description.equals(previousSettledDescription)
+        if (session == null || session == AppSession.CHECKING || session.description == null) {
+            return View.ACCESSIBILITY_LIVE_REGION_NONE;
+        }
+        return !session.description.equals(previousSettledDescription)
                 ? View.ACCESSIBILITY_LIVE_REGION_POLITE : View.ACCESSIBILITY_LIVE_REGION_NONE;
     }
 
+    static String contentDescription(AppSession session) {
+        AppSession effective = session != null ? session : AppSession.UNVERIFIED;
+        return effective.description + " Open app account";
+    }
+
     private void show(AppSession session) {
-        current = session;
+        AppSession effective = session != null ? session : AppSession.UNVERIFIED;
+        current = effective;
         // A cookie recheck can show Checking before reporting the same account.
         // Only a changed, settled description should speak automatically.
-        button.setAccessibilityLiveRegion(announcementMode(session, lastSettledDescription));
-        if (session != AppSession.CHECKING) lastSettledDescription = session.description;
-        button.setText(session.label);
-        button.setContentDescription(session.description + " Open app account");
+        button.setAccessibilityLiveRegion(announcementMode(effective, lastSettledDescription));
+        if (effective != AppSession.CHECKING) lastSettledDescription = effective.description;
+        button.setText(effective.label);
+        button.setContentDescription(contentDescription(effective));
     }
 
     void close() {
+        closed = true;
         pause();
         io.shutdownNow();
     }

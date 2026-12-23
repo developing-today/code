@@ -293,6 +293,13 @@
   max-height: none;
   padding: 10px;
 }
+@media (max-width: 480px) {
+  /* At 390px, preserve enough room for all eight chess columns without
+     letting a hit target overflow its square or widening the page. */
+  [data-table] #surface:has(.tabletop.chess) {
+    padding-inline: 7px;
+  }
+}
 [data-table] #keys button {
   flex: 1 1 auto;
   padding: 5px;
@@ -343,7 +350,10 @@
   display: grid;
   place-items: center;
   padding: 0;
-  font: 700 clamp(13px, 3.6vw, 19px)/1 "Hiragino Mincho ProN", "Yu Mincho", serif;
+  font:
+    700 clamp(13px, 3.6vw, 19px) / 1 "Hiragino Mincho ProN",
+    "Yu Mincho",
+    serif;
 }
 .tabletop.shogi .sq.choice {
   box-shadow: inset 0 0 0 2px #0ea5e9;
@@ -392,7 +402,10 @@
   border: 1px solid #a8824c;
   background: #edd09b;
   color: #1c140d;
-  font: 700 14px/1 "Hiragino Mincho ProN", "Yu Mincho", serif;
+  font:
+    700 14px / 1 "Hiragino Mincho ProN",
+    "Yu Mincho",
+    serif;
 }
 .shogi-hand-piece[aria-pressed="true"] {
   outline: 2px solid #f59e0b;
@@ -408,4 +421,3 @@
     min-height: 44px;
   }
 }
-

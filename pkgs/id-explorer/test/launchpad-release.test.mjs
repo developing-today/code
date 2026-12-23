@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { matchesGlob } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { compareReleaseCensus, parseArgs, runCensus } from "../release-census.mjs";
@@ -133,7 +134,7 @@ test("oracle: Launchpad /version reports the complete source commit SHA", () => 
   assert.doesNotMatch(releaseStep, /VERSION:\$\{GITHUB_SHA:0:12\}/);
   assert.match(
     publicWorker,
-    /url\.pathname === "\/version"\) return Response\.json\(\{ version: env\.VERSION/,
+    /if \(url\.pathname === "\/version"\)[\s\S]{0,200}Response\.json\(\s*\{\s*version:\s*env\.VERSION/,
   );
 });
 
@@ -186,8 +187,12 @@ test("oracle: the publish check tolerates propagation but preserves persistent d
     "--catalog-url", "https://id-launchpad.developing-today.workers.dev/try/player/catalog.json",
     "--fail-on-drift",
   ].join(" ");
-  const trace = [command, "wait 2", command, "wait 5", command];
-  for (const codes of [[0], [3, 0], [1, 3, 0], [3, 3, 3], [1, 1, 1], [2], [3, 127]]) {
+  const delays = [2, 5, 10, 20, 30, 30, 30];
+  const trace = [command, ...delays.flatMap(delay => ["wait " + delay, command])];
+  for (const codes of [
+    [0], [3, 0], [1, 3, 0], [3, 3, 3, 0], [3, 1, 3, 3, 3, 3, 3, 0],
+    Array(8).fill(3), Array(8).fill(1), [2], [3, 127], [3, 3, 3, 2],
+  ]) {
     const result = spawnSync("bash", ["-c", harness, "--", ...codes.map(String)], {
       encoding: "utf8", timeout: 3000, env: { PATH: process.env.PATH, GITHUB_SHA: sha },
     });
@@ -234,6 +239,8 @@ test("oracle: a release census matches stable app IDs and exposes a stale revisi
     deployedMissingFromBundle: ["web-preview"],
     deployedExtra: ["unexpected-app"],
     idSetsClean: true,
+    aliasCollisions: { source: [], bundled: [], deployed: [] },
+    aliasMappingsClean: true,
   });
 });
 
@@ -294,4 +301,29 @@ test("census reads candidate files and joins them to bounded read-only endpoint 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("oracle: compiler pins and shared web inputs trigger the release before any shard runs", () => {
+  const paths = workflow.split("\n    paths:\n")[1].split("\npermissions:")[0];
+  const patterns = [...paths.matchAll(/^      - "([^"]+)"/gm)].map(m => m[1]);
+  for (const source of [
+    "pkgs/id/packages/id-chomper-maze/package.roc",
+    "pkgs/id/packages/id-replay-overlay/package.roc",
+    "pkgs/id/packages/id-roguelike/package.roc",
+    "pkgs/id/examples/bloom-commons/build.sh",
+    "pkgs/id/examples/roc-toolchain.sh",
+    "pkgs/id/scripts/build-midway.sh",
+    "pkgs/id/scripts/roc_kit_build.py",
+    "pkgs/id/nix/roc-version",
+    "pkgs/id/nix/roc.nix",
+    "pkgs/id/flake.lock",
+    "pkgs/id/android/launchpad/release-plan.sh",
+  ]) assert.ok(patterns.some(pattern => matchesGlob(source, pattern)), source);
+
+  const candidate = workflow.split("\n  candidate:\n")[1].split("\n  image:\n")[0];
+  assert.match(candidate, /node --experimental-transform-types --test test\/\*\.test\.mjs/);
+  assert.match(candidate, /python3 test\/browser_shards_test\.py/);
+  for (const job of ["image","browser-modules"])
+    assert.ok(workflow.includes("\n  "+job+":\n    needs: candidate\n"),job);
+  assert.match(workflow, /ID_BROWSER_SHARDS=1 bash build-starter\.sh/);
 });

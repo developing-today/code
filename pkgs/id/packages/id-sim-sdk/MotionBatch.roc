@@ -5,21 +5,36 @@ import Kinematics
 
 ## One bounded frame over caller-selected bodies. No host clock or effects.
 MotionBatch := {}.{
+    max_step_controls : U64
+    max_step_controls = 4096
+
+    max_replay_frames : U64
+    max_replay_frames = 256
+
+    max_replay_controls : U64
+    max_replay_controls = 16384
+
     Control := { handle : Entities.Handle, acceleration : Kinematics.Vec2 }.{}
     Failure := [
         OverBudget, NegativeDuration, Duplicate(U64), Stale(U64),
         MissingBody(U64), Overflow(U64), UnexpectedCapacity(U64),
     ].{}
 
+    step_budget : U64, Fixed, U64 -> Try({}, Failure)
+    step_budget = |count, duration, max_controls| {
+        limit = if max_controls < max_step_controls { max_controls } else { max_step_controls }
+        if count > limit { Err(Failure.OverBudget) }
+        else if Fixed.to_raw(duration) < 0 { Err(Failure.NegativeDuration) }
+        else { Ok({}) }
+    }
+
     ## Apply one control per entity, in input order. Leave unselected
     ## bodies alone. On the first error do not expose a partial successor.
     ## Both the caller's limit and the SDK cap of 4,096 controls apply.
     step : ComponentWorld(Kinematics.Body), List(Control), Fixed, U64 -> Try(ComponentWorld(Kinematics.Body), Failure)
-    step = |world, controls, duration, max_controls| {
-        limit = if max_controls < 4096 { max_controls } else { 4096 }
-        if List.len(controls) > limit { Err(Failure.OverBudget) }
-        else if Fixed.to_raw(duration) < 0 { Err(Failure.NegativeDuration) }
-        else {
+    step = |world, controls, duration, max_controls| match step_budget(List.len(controls), duration, max_controls) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
             result = List.fold_until(controls, Ok({ world: world, seen: Set.empty() }), |progress, control| match progress {
                 Err(reason) => Break(Err(reason))
                 Ok(frame) => {
@@ -44,41 +59,85 @@ MotionBatch := {}.{
     FrameError := { index : U64, reason : Failure }.{}
     ReplayFailure := [OverBudget, InvalidFrame(FrameError)].{}
 
-    ## Replay ordered frames with no clock or effects. Check the entire tape's
-    ## size before stepping: at most 256 frames and 16,384 controls in total,
-    ## additionally bounded by the caller. A single frame still caps at 4,096.
-    ## An error returns its zero-based frame, never a partial successor.
-    replay : ComponentWorld(Kinematics.Body), List(Frame), U64, U64 -> Try(ComponentWorld(Kinematics.Body), ReplayFailure)
-    replay = |world, frames, max_frames, max_controls| {
-        frame_limit = if max_frames < 256 { max_frames } else { 256 }
-        control_limit = if max_controls < 16384 { max_controls } else { 16384 }
-        if List.len(frames) > frame_limit { Err(ReplayFailure.OverBudget) }
+    ReplayBudget := { frames : U64, controls : U64, frames_left : U64, controls_left : U64 }.{}
+
+    ## Measure tape-wide admission only: durations, control identities and
+    ## each frame's step limit are still validated during replay.
+    replay_budget : List(Frame), U64, U64 -> Try(ReplayBudget, [OverBudget])
+    replay_budget = |frames, max_frames, max_controls| {
+        frame_limit = if max_frames < max_replay_frames { max_frames } else { max_replay_frames }
+        control_limit = if max_controls < max_replay_controls { max_controls } else { max_replay_controls }
+        count = List.len(frames)
+        if count > frame_limit { Err(OverBudget) }
         else {
-            measured = List.fold_until(frames, Ok(control_limit), |budget, frame| match budget {
+            measured = List.fold_until(frames, Ok(control_limit), |remaining, frame| match remaining {
                 Err(reason) => Break(Err(reason))
                 Ok(left) => {
                     length = List.len(frame.controls)
-                    if length > left { Break(Err(ReplayFailure.OverBudget)) }
+                    if length > left { Break(Err(OverBudget)) }
                     else { Continue(Ok(left - length)) }
                 }
             })
             match measured {
                 Err(reason) => Err(reason)
-                Ok(_) => {
-                    state = List.fold_until(frames, Ok({ world: world, index: 0 }), |progress, frame| match progress {
-                        Err(reason) => Break(Err(reason))
-                        Ok(recorded) => match step(recorded.world, frame.controls, frame.duration, 4096) {
-                            Err(reason) => Break(Err(ReplayFailure.InvalidFrame({ index: recorded.index, reason })))
-                            Ok(next) => Continue(Ok({ world: next, index: recorded.index + 1 }))
-                        }
-                    })
-                    match state {
-                        Err(reason) => Err(reason)
-                        Ok(done) => Ok(done.world)
-                    }
-                }
+                Ok(left) => Ok({ frames: count, controls: control_limit - left,
+                    frames_left: frame_limit - count, controls_left: left })
             }
         }
+    }
+
+    ## Replay ordered frames with no clock or effects. Check the entire tape's
+    ## size before stepping: at most 256 frames and 16,384 controls in total,
+    ## additionally bounded by the caller. A single frame still caps at 4,096.
+    ## An error returns its zero-based frame, never a partial successor.
+    replay : ComponentWorld(Kinematics.Body), List(Frame), U64, U64 -> Try(ComponentWorld(Kinematics.Body), ReplayFailure)
+    replay = |world, frames, max_frames, max_controls| match replay_budget(frames, max_frames, max_controls) {
+        Err(OverBudget) => Err(ReplayFailure.OverBudget)
+        Ok(_) => {
+            state = List.fold_until(frames, Ok({ world: world, index: 0 }), |progress, frame| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(recorded) => match step(recorded.world, frame.controls, frame.duration, max_step_controls) {
+                    Err(reason) => Break(Err(ReplayFailure.InvalidFrame({ index: recorded.index, reason })))
+                    Ok(next) => Continue(Ok({ world: next, index: recorded.index + 1 }))
+                }
+            })
+            match state {
+                Err(reason) => Err(reason)
+                Ok(done) => Ok(done.world)
+            }
+        }
+    }
+
+    ## Advance caller-selected bodies under zero acceleration.
+    step_idle : ComponentWorld(Kinematics.Body), List(Entities.Handle), Fixed, U64 -> Try(ComponentWorld(Kinematics.Body), Failure)
+    step_idle = |world, handles, duration, max_controls| match step_budget(List.len(handles), duration, max_controls) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            zero = { x: Fixed.from_raw(0), y: Fixed.from_raw(0) }
+            controls = List.map(handles, |handle| { handle, acceleration: zero })
+            step(world, controls, duration, max_controls)
+        }
+    }
+
+    ## Count total control entries across all frames in a replay tape.
+    total_controls : List(Frame) -> U64
+    total_controls = |frames| List.fold(frames, 0, |total, frame| total + List.len(frame.controls))
+
+    ## Sum non-negative frame durations across a replay tape without overflow.
+    total_duration : List(Frame) -> Try(Fixed, [NegativeDuration, Overflow])
+    total_duration = |frames| {
+        List.fold_until(frames, Ok(Fixed.from_raw(0)), |acc, frame| match acc {
+            Err(reason) => Break(Err(reason))
+            Ok(elapsed) =>
+                if Fixed.to_raw(frame.duration) < 0 {
+                    Break(Err(NegativeDuration))
+                } else {
+                    match Fixed.add(elapsed, frame.duration) {
+                        Ok(next) => Continue(Ok(next))
+                        Err(Overflow) => Break(Err(Overflow))
+                    }
+                }
+        })
     }
 
     advance : ComponentWorld(Kinematics.Body), Control, Fixed -> Try(ComponentWorld(Kinematics.Body), Failure)
@@ -146,5 +205,45 @@ expect {
     ) {
         (Err(MotionBatch.ReplayFailure.OverBudget), Err(MotionBatch.ReplayFailure.OverBudget)) => Bool.True
         _ => Bool.False
+    }
+}
+
+expect {
+    seeded = replay_origin()
+    f1 = { controls: [replay_control(seeded.handle)], duration: Fixed.from_raw(32768) }
+    f2 = { controls: [replay_control(seeded.handle), replay_control(seeded.handle)], duration: Fixed.from_raw(16384) }
+    neg = { controls: [], duration: Fixed.from_raw(-1) }
+    big = { controls: [], duration: Fixed.from_raw(2147483647) }
+    one = { controls: [], duration: Fixed.from_raw(1) }
+    match (
+        MotionBatch.total_duration([f1, f2]),
+        MotionBatch.total_duration([f1, neg]),
+        MotionBatch.total_duration([big, one]),
+    ) {
+        (Ok(sum), Err(NegativeDuration), Err(Overflow)) =>
+            MotionBatch.max_step_controls == 4096
+                and MotionBatch.max_replay_frames == 256
+                and MotionBatch.max_replay_controls == 16384
+                and MotionBatch.total_controls([f1, f2]) == 3
+                and Fixed.to_raw(sum) == 49152
+        _ => Bool.False
+    }
+}
+
+expect {
+    empty = ComponentWorld.empty(1, 1) ?? crash "valid fixture capacity"
+    spawned = ComponentWorld.spawn(empty) ?? crash "one spare entity slot"
+    moving = {
+        position: { x: Fixed.from_raw(0), y: Fixed.from_raw(0) },
+        velocity: { x: Fixed.from_raw(65536), y: Fixed.from_raw(0) },
+    }
+    ready = ComponentWorld.put(spawned.world, spawned.handle, moving) ?? crash "live body"
+    match MotionBatch.step_idle(ready, [spawned.handle], Fixed.from_raw(32768), 1) {
+        Err(_) => Bool.False
+        Ok(next) => match ComponentWorld.get(next, spawned.handle) {
+            Ok(body) => Fixed.to_raw(body.position.x) == 32768
+                and Fixed.to_raw(body.velocity.x) == 65536
+            Err(_) => Bool.False
+        }
     }
 }

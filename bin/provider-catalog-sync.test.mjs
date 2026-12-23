@@ -504,6 +504,130 @@ test('--apply --open-pr refuses pre-staged unrelated files before writing or com
   assert.match(result.stderr, /staged/i);
 });
 
+function openPrGitFixture(modelIds = ['acme-1']) {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-sync-open-pr-'));
+  const supportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-sync-open-pr-data-'));
+  const configPath = path.join(repo, '.opencode', 'opencode.jsonc');
+  fs.mkdirSync(path.dirname(configPath));
+  const writeConfig = (ids) => {
+    const models = Object.fromEntries(ids.map((id) => [id, { name: `${id} (fixture-proxy)` }]));
+    fs.writeFileSync(configPath, JSON.stringify({ provider: { 'fixture-proxy': { models } } }, null, 2) + '\n');
+  };
+  writeConfig(modelIds);
+  const sourceDir = path.join(supportDir, 'src');
+  fs.mkdirSync(sourceDir);
+  fs.writeFileSync(path.join(sourceDir, '18799.json'), JSON.stringify({ data: [{ id: 'acme-1' }, { id: 'acme-2' }, { id: 'acme-3' }] }));
+  const modelsDev = path.join(supportDir, 'models-dev.json');
+  fs.writeFileSync(modelsDev, '{}');
+
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    assert.equal(result.status, 0, `${args.join(' ')}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  git('init', '-b', 'main');
+  git('config', 'user.name', 'catalog-sync-test');
+  git('config', 'user.email', 'catalog-sync-test@example.invalid');
+  git('add', '.opencode/opencode.jsonc');
+  git('commit', '-m', 'initial catalog');
+  return { repo, configPath, sourceDir, modelsDev, git, writeConfig };
+}
+
+function openPrCommandEnv({ failCheckout = false } = {}) {
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-sync-bin-'));
+  const realGit = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
+  fs.writeFileSync(
+    path.join(binDir, 'git'),
+    '#!/bin/sh\n' +
+      'if [ "$1" = "push" ]; then exit 0; fi\n' +
+      'if [ "$1" = "checkout" ] && [ "${FAIL_GIT_CHECKOUT:-0}" = "1" ]; then echo "forced checkout failure" >&2; exit 1; fi\n' +
+      'exec "$REAL_GIT" "$@"\n',
+    { mode: 0o755 },
+  );
+  fs.writeFileSync(path.join(binDir, 'gh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  return {
+    PATH: `${binDir}:${process.env.PATH}`,
+    REAL_GIT: realGit,
+    FAIL_GIT_CHECKOUT: failCheckout ? '1' : '0',
+  };
+}
+
+function runOpenPr(fixture, env) {
+  return runCli(
+    [
+      '--config', fixture.configPath,
+      '--models-dev', fixture.modelsDev,
+      '--source-dir', fixture.sourceDir,
+      '--repo', fixture.repo,
+      '--apply',
+      '--open-pr',
+    ],
+    env,
+  );
+}
+
+test('CLI regression: same-day rerun updates the existing dated branch before reading config', () => {
+  const fixture = openPrGitFixture(['acme-1']);
+  const date = new Date().toISOString().slice(0, 10);
+  const branch = `chore/catalog-sync-${date}`;
+  const mainHead = fixture.git('rev-parse', 'HEAD');
+  const mainConfig = fixture.git('show', `main:.opencode/opencode.jsonc`);
+  fixture.git('checkout', '-b', branch);
+  fixture.writeConfig(['acme-1', 'acme-2']);
+  fixture.git('add', '.opencode/opencode.jsonc');
+  fixture.git('commit', '-m', 'first catalog sync');
+  fixture.git('checkout', 'main');
+
+  const result = runOpenPr(fixture, openPrCommandEnv());
+  assert.equal(result.status, 0, `${result.stdout} ${result.stderr}`);
+  assert.equal(fixture.git('branch', '--show-current'), branch);
+  const rerunConfig = fs.readFileSync(fixture.configPath, 'utf8');
+  assert.ok(parseJsonc(rerunConfig).provider['fixture-proxy'].models['acme-3']);
+  assert.ok(parseJsonc(rerunConfig).provider['fixture-proxy'].models['acme-2']);
+
+  assert.equal(fixture.git('rev-parse', 'main'), mainHead);
+  assert.equal(fixture.git('show', 'main:.opencode/opencode.jsonc'), mainConfig);
+  fixture.git('checkout', 'main');
+  assert.equal(fixture.git('status', '--porcelain'), '');
+  fixture.git('checkout', branch);
+  assert.equal(fixture.git('branch', '--show-current'), branch);
+});
+
+test('CLI --apply --open-pr first run creates the dated branch and writes additions there', () => {
+  const fixture = openPrGitFixture(['acme-1']);
+  const mainHead = fixture.git('rev-parse', 'HEAD');
+  const result = runOpenPr(fixture, openPrCommandEnv());
+  assert.equal(result.status, 0, `${result.stdout} ${result.stderr}`);
+  const branch = `chore/catalog-sync-${new Date().toISOString().slice(0, 10)}`;
+  assert.equal(fixture.git('branch', '--show-current'), branch);
+  assert.ok(parseJsonc(fs.readFileSync(fixture.configPath, 'utf8')).provider['fixture-proxy'].models['acme-2']);
+  assert.equal(fixture.git('rev-parse', 'main'), mainHead);
+  fixture.git('checkout', 'main');
+  assert.equal(fixture.git('status', '--porcelain'), '');
+});
+
+test('CLI --apply --open-pr no-additions restores the original clean branch without writing config', () => {
+  const fixture = openPrGitFixture(['acme-1', 'acme-2', 'acme-3']);
+  const configBefore = fs.readFileSync(fixture.configPath, 'utf8');
+  const result = runOpenPr(fixture, openPrCommandEnv());
+  assert.equal(result.status, 0, `${result.stdout} ${result.stderr}`);
+  const branch = `chore/catalog-sync-${new Date().toISOString().slice(0, 10)}`;
+  assert.equal(fixture.git('branch', '--show-current'), 'main');
+  assert.equal(fixture.git('show', 'main:.opencode/opencode.jsonc'), configBefore.trimEnd());
+  assert.equal(fixture.git('status', '--porcelain'), '');
+  assert.equal(fixture.git('branch', '--list', branch), '');
+});
+
+test('CLI --apply --open-pr checkout failure leaves config untouched before branch selection', () => {
+  const fixture = openPrGitFixture(['acme-1']);
+  const configBefore = fs.readFileSync(fixture.configPath, 'utf8');
+  const result = runOpenPr(fixture, openPrCommandEnv({ failCheckout: true }));
+  assert.notEqual(result.status, 0, `${result.stdout} ${result.stderr}`);
+  assert.equal(fs.readFileSync(fixture.configPath, 'utf8'), configBefore);
+  assert.equal(fixture.git('branch', '--show-current'), 'main');
+  assert.equal(fixture.git('status', '--porcelain'), '');
+});
+
 // ---------------------------------------------------------------------------
 // #4588: config resolution — OPENCODE_CONFIG_PATH names the runtime overlay
 // since #4544 and must never become this tool's target

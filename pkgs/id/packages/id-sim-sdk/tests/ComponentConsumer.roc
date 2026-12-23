@@ -173,3 +173,44 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    first = spawn_component_entity(new_component_world(3, 2))
+    second = spawn_component_entity(first.world)
+    third = spawn_component_entity(second.world)
+    base = put_component(third.world, first.handle, 10)
+    a = { handle: first.handle, value: 11 }
+    b = { handle: second.handle, value: 21 }
+    c = { handle: third.handle, value: 31 }
+    match (
+        ComponentWorld.put_rows(base, [a, b], 2),
+        ComponentWorld.put_rows(base, [a, b, c], 3),
+        ComponentWorld.put_rows(base, [a, a], 2),
+        ComponentWorld.put_rows(base, [b, a], 2),
+        ComponentWorld.put_rows(base, [a, b], 1),
+        ComponentWorld.put_rows(base, List.repeat(a, 257), 257),
+    ) {
+        (Ok(updated), Err(Full), Err(NonIncreasing), Err(NonIncreasing), Err(OverBudget), Err(OverBudget)) =>
+            ComponentWorld.get(updated, first.handle) == Ok(11)
+            and ComponentWorld.get(updated, second.handle) == Ok(21)
+            and ComponentWorld.get(updated, third.handle) == Err(Missing)
+            and ComponentWorld.get(base, first.handle) == Ok(10)
+            and ComponentWorld.get(base, second.handle) == Err(Missing)
+        _ => Bool.False
+    }
+}
+
+expect {
+    first = spawn_component_entity(new_component_world(2, 2))
+    second = spawn_component_entity(first.world)
+    base = put_component(second.world, first.handle, "old")
+    fresh = spawn_component_entity(retire_component_entity(base, second.handle))
+    edits = [{ handle: first.handle, value: "edited" }, { handle: second.handle, value: "stale" }]
+    match (ComponentWorld.put_rows(fresh.world, edits, 2), ComponentWorld.put_rows(fresh.world, [], 0)) {
+        (Err(Stale), Ok(unchanged)) =>
+            ComponentWorld.get(fresh.world, first.handle) == Ok("old")
+            and ComponentWorld.get(unchanged, first.handle) == Ok("old")
+            and ComponentWorld.get(unchanged, fresh.handle) == Err(Missing)
+        _ => Bool.False
+    }
+}

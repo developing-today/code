@@ -274,14 +274,28 @@ function reservations(flocks) {
     }
     place(i,u,v);
   }
+  // At high population the minimum cell is wider than a body. In that
+  // case, visit only buckets intersecting the candidate disk's bounds.
+  // Padding preserves the existing order and covers boundary rounding.
+  const compact = d * 1.5 < cell;
+  const reach = d + 1e-6;
+  const d2 = d*d;
   function blocker(i,u,v) {
     const k = key(u,v);
-    for (let row = k - stride; row <= k + stride; row += stride) {
-      for (let b = row - 1; b <= row + 1; b++) {
+    let from = k - stride, to = k + stride, left = -1, right = 1;
+    if (compact) {
+      const col = Math.floor(u / cell), row = Math.floor(v / cell);
+      if (Math.floor((v - reach) / cell) === row) from = k;
+      if (Math.floor((v + reach) / cell) === row) to = k;
+      if (Math.floor((u - reach) / cell) === col) left = 0;
+      if (Math.floor((u + reach) / cell) === col) right = 0;
+    }
+    for (let row = from; row <= to; row += stride) {
+      for (let b = row + left; b <= row + right; b++) {
         for (let j = head[b]; j; j = next[j]) {
           if (i === j) continue;
           const dx = x[j] - u, dy = y[j] - v;
-          if (dx*dx + dy*dy < d*d) return j;
+          if (dx*dx + dy*dy < d2) return j;
         }
       }
     }

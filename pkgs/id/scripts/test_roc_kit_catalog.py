@@ -4,12 +4,20 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import tomllib
 import unittest
-
-from roc_kit_catalog import fixture_package_aliases, manifest_exports, package_alias
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
 TOOL = ROOT / "scripts/roc-kit.py"
+
+from roc_kit_catalog import (
+    MATRIX_HOSTS, _inspect_roc_support, fixture_package_aliases, host_compatibility_matrix,
+    manifest_exports, package_alias, package_inventory,
+)
 
 
 class Catalog(unittest.TestCase):
@@ -18,6 +26,12 @@ class Catalog(unittest.TestCase):
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode, status, result.stderr)
         return result
+
+    def test_solo_points_uses_the_existing_result_vocabulary(self):
+        # Oracle: the published Trio Drop guest still emits a score after SDK migration.
+        support = _inspect_roc_support(ROOT / "apps/trio-drop", {})
+        self.assertTrue(support["has_app_result"])
+        self.assertEqual(support["result_kind"], "score")
 
     def test_qualified_members(self):
         # Oracle: each spelling reaches the same package and only the requested method.
@@ -75,6 +89,36 @@ class Catalog(unittest.TestCase):
                 self.assertEqual([(row["package"], row["module"]) for row in rows],
                                  [("id-sim-sdk", module)])
                 self.assertTrue(any(sig.startswith(f"{method} : ") for sig in rows[0]["signatures"]))
+
+    def test_exact_package_scope_respects_portable_discovery(self):
+        # Qualify the member: an unqualified "undo" can also match helpers
+        # such as can_undo or can_redo elsewhere in the History module.
+        rows = json.loads(self.search("--package", "id-runtime", "--json",
+                                      "--matched-signatures", "History.undo").stdout)
+        self.assertEqual([(row["package"], row["module"]) for row in rows],
+                         [("id-runtime", "History")])
+        self.assertEqual(rows[0]["signatures"], ["undo : State -> State"])
+        self.assertEqual(json.loads(self.search("--package", "id-sim-sdk", "--json",
+                                               "DenseGrid", status=1).stdout), [])
+        sdk = json.loads(self.search("--all", "--package", "id-sim-sdk", "--json",
+                                     "DenseGrid").stdout)
+        self.assertEqual({row["package"] for row in sdk}, {"id-sim-sdk"})
+        self.assertTrue(all(not row["bundled"] for row in sdk))
+        self.assertEqual(json.loads(self.search("--all", "--package", "id-sim", "--json",
+                                               status=1).stdout), [])
+
+    def test_package_misses_explain_scope_without_changing_json(self):
+        for package, query, diagnostic in (
+            ("id-sim-sdk", "DenseGrid", "is source only. Use --all"),
+            ("id-runtim", "History", "Unknown Roc package 'id-runtim'. Try 'id-runtime'"),
+            ("id-runtime", "unknown-signature", "in 'id-runtime'"),
+        ):
+            with self.subTest(package=package):
+                result = self.search("--json", "--package", package, query, status=1)
+                self.assertEqual(json.loads(result.stdout), [])
+                self.assertIn(diagnostic, result.stderr)
+                if package == "id-runtime":
+                    self.assertNotIn("--all", result.stderr)
 
     def test_repository_scope(self):
         # Oracle: a legacy module is discoverable only by explicit opt-in.
@@ -179,6 +223,58 @@ package [Consumer] {
             )
             self.assertEqual(package_alias(entry), "authored")
 
+    def test_missing_consumer_filter_preserves_inventory_shape(self):
+        def run(*args):
+            return subprocess.run([sys.executable, str(TOOL), "packages", "--json", *args],
+                                  text=True, capture_output=True)
+        full = run()
+        selected = run("--without-consumers")
+        known = run("--package", "id-qr", "--without-consumers")
+        unknown = run("--package", "id-qrr", "--without-consumers")
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        self.assertEqual(json.loads(selected.stdout),
+                         [row for row in json.loads(full.stdout) if not row["consumer_manifests"]])
+        self.assertEqual(known.returncode, 0, known.stderr)
+        self.assertEqual(json.loads(known.stdout), [])
+        self.assertEqual(unknown.returncode, 1, unknown.stderr)
+        self.assertEqual(json.loads(unknown.stdout), [])
+        self.assertIn("Unknown Roc package", unknown.stderr)
+
+    def test_consumer_lookup_reuses_inventory_shape_and_scope(self):
+        fixture = "packages/id-starter-witness/package.roc"
+        def run(*args):
+            return subprocess.run([sys.executable, str(TOOL), "packages", "--json", *args],
+                                  text=True, capture_output=True)
+        full = run()
+        reverse = run("--consumer-manifest", fixture)
+        scoped = run("--consumer-manifest", fixture, "--package", "id-calculator")
+        for result in (full, reverse, scoped):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        expected = [row for row in json.loads(full.stdout) if fixture in row["consumer_manifests"]]
+        self.assertEqual(json.loads(reverse.stdout), expected)
+        self.assertEqual([row["package"] for row in json.loads(scoped.stdout)], ["id-calculator"])
+        unknown_fixture = run("--consumer-manifest", "packages/missing-fixture/package.roc")
+        self.assertEqual(unknown_fixture.returncode, 0, unknown_fixture.stderr)
+        self.assertEqual(json.loads(unknown_fixture.stdout), [])
+        for options in (("--consumer-manifest", "../package.roc"),
+                        ("--consumer-manifest", fixture, "--without-consumers")):
+            invalid = run(*options)
+            self.assertEqual(invalid.returncode, 2, invalid.stderr)
+
+    def test_package_inventory_enforces_required_sdk_purity(self):
+        for rows, message in (
+            ([], "id-sim-sdk: required zero-dependency package is missing"),
+            ([("id-sim-sdk", "unclassified", [])],
+             "id-sim-sdk: expected zero-dependency classification, found unclassified"),
+        ):
+            with (
+                self.subTest(rows=rows),
+                patch("roc_package_import_policy.inspect_packages", return_value=(rows, [])),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                package_inventory(ROOT)
+
     def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
         result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],
                                 text=True, capture_output=True)
@@ -202,6 +298,291 @@ package [Consumer] {
         for row in inventory:
             for consumer in row["consumer_manifests"]:
                 self.assertTrue((ROOT / consumer).is_file(), consumer)
+
+    def test_scoped_inventory_keeps_row_shape_and_refuses_an_unknown_package(self):
+        command = [sys.executable, str(TOOL), "packages", "--json"]
+        full = subprocess.run(command, capture_output=True, text=True, check=True)
+        expected = next(row for row in json.loads(full.stdout) if row["package"] == "id-feed-reader")
+        scoped = subprocess.run(command + ["--package", "id-feed-reader"],
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(scoped.stdout), [expected])
+        self.assertEqual(scoped.stderr, "")
+        unknown = subprocess.run(command + ["--package", "id-feed-reade"],
+                                 capture_output=True, text=True)
+        self.assertEqual(unknown.returncode, 1)
+        self.assertEqual(json.loads(unknown.stdout), [])
+        self.assertIn("Unknown Roc package", unknown.stderr)
+        self.assertIn("id-feed-reader", unknown.stderr)
+
+    def test_host_compatibility_matrix_covers_all_manifests_and_five_hosts(self):
+        # Oracle: every checked-in manifest yields explicit 5-host compatibility rows
+        # without collapsing world-only apps, web-only apps, services, or receipts.
+        matrix = host_compatibility_matrix(ROOT)
+        self.assertEqual(matrix["schema"], "id.host-matrix/v1")
+        self.assertEqual(matrix["errors"], [])
+        self.assertGreaterEqual(matrix["app_count"], 286)
+        by_id = {app["id"]: app for app in matrix["apps"]}
+
+        for adapted_id in ("eights", "harbor-hex"):
+            row = by_id[adapted_id]
+            self.assertFalse(row["world_only"])
+            self.assertEqual(row["hosts"]["web"]["status"], "supported")
+            self.assertEqual(row["hosts"]["world"]["status"], "supported")
+            self.assertEqual(row["hosts"]["stdio"]["status"], "supported")
+            self.assertEqual(row["hosts"]["native"]["status"], "supported")
+            self.assertEqual(row["hosts"]["android"]["status"], "supported")
+
+        basalt = by_id["basalt-borough"]
+        self.assertEqual(basalt["hosts"]["web"]["status"], "supported")
+        self.assertEqual(basalt["hosts"]["world"]["status"], "supported")
+        self.assertEqual(basalt["hosts"]["stdio"]["status"], "supported")
+        self.assertEqual(basalt["hosts"]["android"]["status"], "supported")
+
+        atlas = by_id["atlas-notes"]
+        self.assertEqual(atlas["hosts"]["web"]["status"], "supported")
+        self.assertEqual(atlas["hosts"]["stdio"]["status"], "supported")
+        self.assertEqual(atlas["hosts"]["world"]["status"], "unsupported")
+        self.assertFalse(atlas["leaderboard_eligible"])
+
+        pool_chem = by_id["pool-chemistry"]
+        self.assertNotEqual(pool_chem["leaderboard_exclusion_reason"], "pool_has_no_score")
+
+        for completion_id in ("ant-colony-sim", "burrow", "cells", "chip8", "colony", "cloud-cobbler"):
+            self.assertEqual(by_id[completion_id]["run_replay_support"]["result_kind"], "completion", completion_id)
+        self.assertEqual(by_id["territory"]["run_replay_support"]["result_kind"], "match")
+        self.assertEqual(by_id["eights"]["run_replay_support"]["result_kind"], "match")
+        self.assertFalse(by_id["default-view"]["run_replay_support"]["has_app_result"])
+        self.assertIsNone(by_id["default-view"]["run_replay_support"]["result_kind"])
+        self.assertFalse(by_id["phpbb"]["run_replay_support"]["has_app_result"])
+        self.assertIsNone(by_id["phpbb"]["run_replay_support"]["result_kind"])
+
+        # Oracle: missing receipts remain unverified rather than fabricated passes,
+        # and native rows count only host:native receipts (never borrowed host:roc-world receipts).
+        receipts_data = tomllib.loads(
+            (ROOT / "book/reference/app-receipts.toml").read_text(encoding="utf-8")
+        )
+        native_receipt_counts = {}
+        world_receipt_counts = {}
+        for receipt in receipts_data.get("receipt", []):
+            app_id = receipt.get("app")
+            surface = receipt.get("surface")
+            if surface == "host:native":
+                native_receipt_counts[app_id] = native_receipt_counts.get(app_id, 0) + 1
+            elif surface == "host:roc-world":
+                world_receipt_counts[app_id] = world_receipt_counts.get(app_id, 0) + 1
+        self.assertTrue(world_receipt_counts, "expected checked-in host:roc-world receipts")
+
+        saw_world_receipt_app = False
+        for app in matrix["apps"]:
+            self.assertEqual(set(app["hosts"]), set(MATRIX_HOSTS))
+            self.assertEqual(
+                app["run_replay_support"]["has_app_result"],
+                app["run_replay_support"]["result_kind"] is not None,
+                app["id"],
+            )
+            if app["hosts"]["world"]["receipt_count"] > 0:
+                saw_world_receipt_app = True
+            for host, entry in app["hosts"].items():
+                self.assertEqual(entry["evidence_basis"], "manifest-declaration")
+                if host == "native":
+                    expected_native = native_receipt_counts.get(app["id"], 0)
+                    self.assertEqual(entry["receipt_count"], expected_native, app["id"])
+                    self.assertEqual(
+                        entry["receipt_status"],
+                        "historical-receipt" if expected_native else "unverified",
+                        app["id"],
+                    )
+                elif host == "android" and entry["receipt_count"] == 0:
+                    self.assertEqual(entry["receipt_status"], "unverified")
+        self.assertTrue(saw_world_receipt_app, "expected at least one app with host:roc-world receipts")
+
+    def test_native_host_does_not_borrow_roc_world_receipts(self):
+        # Oracle: host:native receipt counts include only surface="host:native" rows while
+        # preserving manifest-declared native host metadata derived from roc-world.
+        with TemporaryDirectory() as temp:
+            app_dir = Path(temp) / "demo-world"
+            app_dir.mkdir()
+            (app_dir / "app.toml").write_text(
+                '[app]\nid = "demo-world"\nname = "Demo World"\nversion = "0.1.0"\n'
+                '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                '[platforms]\nsupported = ["roc-world"]\n',
+                encoding="utf-8",
+            )
+            world_only_receipts = Path(temp) / "world-only-receipts.toml"
+            world_only_receipts.write_text(
+                '[[receipt]]\napp = "demo-world"\nsurface = "host:roc-world"\n',
+                encoding="utf-8",
+            )
+            matrix = host_compatibility_matrix(
+                ROOT, project=app_dir, receipts_path=world_only_receipts
+            )
+            self.assertEqual(matrix["errors"], [])
+            hosts = matrix["apps"][0]["hosts"]
+            self.assertEqual(hosts["world"]["receipt_count"], 1)
+            self.assertEqual(hosts["world"]["receipt_status"], "historical-receipt")
+            self.assertTrue(hosts["native"]["declared"])
+            self.assertEqual(hosts["native"]["status"], "supported")
+            self.assertEqual(
+                hosts["native"]["declaration_source"], "shell:id-native-shell(/id-world/1)"
+            )
+            self.assertEqual(hosts["native"]["transport"], "/id-world/1")
+            self.assertEqual(hosts["native"]["evidence_basis"], "manifest-declaration")
+            self.assertEqual(hosts["native"]["receipt_count"], 0)
+            self.assertEqual(hosts["native"]["receipt_status"], "unverified")
+
+            both_receipts = Path(temp) / "both-receipts.toml"
+            both_receipts.write_text(
+                '[[receipt]]\napp = "demo-world"\nsurface = "host:roc-world"\n'
+                '[[receipt]]\napp = "demo-world"\nsurface = "host:native"\n',
+                encoding="utf-8",
+            )
+            matrix_both = host_compatibility_matrix(
+                ROOT, project=app_dir, receipts_path=both_receipts
+            )
+            self.assertEqual(matrix_both["errors"], [])
+            hosts_both = matrix_both["apps"][0]["hosts"]
+            self.assertEqual(hosts_both["world"]["receipt_count"], 1)
+            self.assertEqual(hosts_both["world"]["receipt_status"], "historical-receipt")
+            self.assertEqual(hosts_both["native"]["receipt_count"], 1)
+            self.assertEqual(hosts_both["native"]["receipt_status"], "historical-receipt")
+
+    def test_host_compatibility_matrix_excludes_only_exact_pool_ids(self):
+        # Oracle: synthetic pool / super-backroom-pool manifests are excluded as pool_has_no_score,
+        # while invalid manifests (empty web/cli, cli string, empty wasm_bundle, bogus platform) fail closed.
+        with TemporaryDirectory() as temp:
+            for app_id in ("pool", "super-backroom-pool", "pool-chemistry"):
+                app_dir = Path(temp) / app_id
+                app_dir.mkdir()
+                (app_dir / "app.toml").write_text(
+                    f'[app]\nid = "{app_id}"\nname = "{app_id}"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.web]\nmode = "adapter"\nroute = "/' + app_id + '"\n'
+                    '[platforms]\nsupported = ["roc-world", "roc-web-wasm"]\n',
+                    encoding="utf-8",
+                )
+                matrix = host_compatibility_matrix(ROOT, project=app_dir)
+                self.assertEqual(matrix["errors"], [])
+                entry = matrix["apps"][0]
+                if app_id in ("pool", "super-backroom-pool"):
+                    self.assertFalse(entry["leaderboard_eligible"])
+                    self.assertEqual(entry["leaderboard_exclusion_reason"], "pool_has_no_score")
+                else:
+                    self.assertNotEqual(entry["leaderboard_exclusion_reason"], "pool_has_no_score")
+
+            bad_cases = {
+                "broken-app": (
+                    '[app]\nid = "broken-app"\nname = "Broken"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-web-wasm"\nsource = "web/"\n'
+                    '[platforms]\nsupported = ["roc-web-wasm"]\n'
+                ),
+                "bad-cli-str": (
+                    '[app]\nid = "bad-cli-str"\nname = "BadCli"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.cli]\ncommands = "evil"\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-cli-empty": (
+                    '[app]\nid = "bad-cli-empty"\nname = "BadCliEmpty"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.cli]\ncommands = []\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-wasm-empty": (
+                    '[app]\nid = "bad-wasm-empty"\nname = "BadWasm"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\nwasm_bundle = ""\n'
+                ),
+                "bad-web-empty": (
+                    '[app]\nid = "bad-web-empty"\nname = "BadWeb"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.web]\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-plat-str": (
+                    '[app]\nid = "bad-plat-str"\nname = "BadPlat"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.cli]\ncommands = ["run"]\n'
+                    '[platforms]\nsupported = "roc-world"\n'
+                ),
+                "bad-perm-int": (
+                    '[app]\nid = "bad-perm-int"\nname = "BadPermInt"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\npermissions = 123\n'
+                ),
+                "bad-perm-str": (
+                    '[app]\nid = "bad-perm-str"\nname = "BadPermStr"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\npermissions = "evil"\n'
+                ),
+                "bad-input-false": (
+                    '[app]\nid = "bad-input-false"\nname = "BadInputFalse"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces]\ninput = false\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-input-val": (
+                    '[app]\nid = "bad-input-val"\nname = "BadInputVal"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.input]\nweb = "evil"\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-cli-nul": (
+                    '[app]\nid = "bad-cli-nul"\nname = "BadCliNul"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.cli]\ncommands = ["a\\u0000b"]\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-cli-nl": (
+                    '[app]\nid = "bad-cli-nl"\nname = "BadCliNl"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.cli]\ncommands = ["a\\nb"]\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-cli-129": (
+                    '[app]\nid = "bad-cli-129"\nname = "BadCli129"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.cli]\ncommands = [' + ", ".join(f'"c{i}"' for i in range(129)) + ']\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-route-nul": (
+                    '[app]\nid = "bad-route-nul"\nname = "BadRouteNul"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[interfaces.web]\nmode = "adapter"\nroute = "/a\\u0000b"\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "bad-surface": (
+                    '[app]\nid = "bad-surface"\nname = "BadSurface"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\ndefault_surface = "bogus"\n'
+                ),
+                "bad-purity": (
+                    '[app]\nid = "bad-purity"\nname = "BadPurity"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\npurity = "bogus"\n'
+                ),
+                "bad-linemode": (
+                    '[app]\nid = "bad-linemode"\nname = "BadLineMode"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\nline_mode = "false"\n'
+                ),
+                "constructor": (
+                    '[app]\nid = "constructor"\nname = "Reserved"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+                "a" * 129: (
+                    '[app]\nid = "' + ("a" * 129) + '"\nname = "Long"\nversion = "0.1.0"\n'
+                    '[program]\nkind = "roc-world"\nsource = "program/"\n'
+                    '[platforms]\nsupported = ["roc-world"]\n'
+                ),
+            }
+            for slug, body in bad_cases.items():
+                with self.subTest(slug=slug):
+                    bad_dir = Path(temp) / slug
+                    bad_dir.mkdir()
+                    (bad_dir / "app.toml").write_text(body, encoding="utf-8")
+                    bad_matrix = host_compatibility_matrix(ROOT, project=bad_dir)
+                    self.assertEqual(len(bad_matrix["errors"]), 1, bad_matrix)
 
     def test_typo_hint_keeps_stdout_machine_readable(self):
         # Oracle: stderr carries human hints independently of the JSON protocol.

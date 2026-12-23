@@ -7,6 +7,11 @@
 pub mod clock;
 pub mod journal;
 
+#[cfg(test)]
+mod ticket_compaction;
+#[cfg(test)]
+mod placement_trial;
+
 const MAX_EVENTS: usize = 4096;
 const MAX_PARTITIONS: usize = 128;
 const MAX_LINK_TIMINGS: usize = 128;
@@ -118,6 +123,20 @@ impl Plan {
         Ok(())
     }
 
+    /// Remove one exact half-open outage from this plan. Other overlapping
+    /// or duplicate outages keep applying. Arrival times and send order are
+    /// unchanged; subsequent trace evaluation uses the edited fault plan.
+    pub fn remove_partition(&mut self, direction: Direction, start: u64, end: u64) -> bool {
+        if let Some(index) = self.partitions.iter().position(|partition|
+            partition.direction == direction && partition.start == start && partition.end == end
+        ) {
+            self.partitions.remove(index);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Set timing for subsequent sends in one direction. The reverse link
     /// keeps its own timing, and already queued arrivals do not move.
     pub fn set_link_timing(
@@ -152,6 +171,23 @@ impl Plan {
         Ok(())
     }
 
+    /// Restore the default timing for future sends in this direction.
+    /// Returns true when an override was removed, freeing one timing slot.
+    /// Queued sends and timing in the reverse direction are unchanged.
+    pub fn clear_link_timing(&mut self, direction: Direction) -> bool {
+        let old_len = self.links.len();
+        self.links.retain(|link| link.direction != direction);
+        self.links.len() != old_len
+    }
+
+    /// Remaining slots in this synthetic plan's event budget.
+    ///
+    /// A regular send uses one slot; a send with a duplicate uses two.
+    /// Having enough slots does not guarantee that the arrival tick fits.
+    pub fn remaining_event_slots(&self) -> usize {
+        MAX_EVENTS - self.pending.len()
+    }
+
     pub fn send(
         &mut self,
         at: u64,
@@ -183,7 +219,7 @@ impl Plan {
         duplicate_delay: Option<u64>,
     ) -> Result<(), PlanError> {
         let required = if duplicate_delay.is_some() { 2 } else { 1 };
-        if required > MAX_EVENTS - self.pending.len() {
+        if required > self.remaining_event_slots() {
             return Err(PlanError::TooManyEvents);
         }
         let (latency, jitter) = self
@@ -242,20 +278,36 @@ impl Plan {
         Ok(self.trace())
     }
 
+    /// Inspect an inclusive arrival window without cloning or consuming the plan.
+    /// Copies only matching events; final order and outcomes match `trace_between`.
+    pub fn observe_between(&self, first: u64, last: u64) -> Result<Vec<Observation>, PlanError> {
+        if first > last {
+            return Err(PlanError::InvalidTraceWindow);
+        }
+        let mut events: Vec<_> = self.pending.iter().copied()
+            .filter(|event| first <= event.arrival && event.arrival <= last)
+            .collect();
+        resolve_trace(&mut events, &self.partitions);
+        Ok(events)
+    }
+
     /// Stable (arrival tick, insertion sequence) order. Loss does not enqueue a retry.
     pub fn trace(mut self) -> Vec<Observation> {
+        resolve_trace(&mut self.pending, &self.partitions);
         self.pending
-            .sort_unstable_by_key(|event| (event.arrival, event.sequence));
-        for event in &mut self.pending {
-            if self.partitions.iter().any(|window| {
-                window.direction == event.direction
-                    && window.start <= event.arrival
-                    && event.arrival < window.end
-            }) {
-                event.outcome = Outcome::Partitioned;
-            }
+    }
+}
+
+fn resolve_trace(events: &mut [Observation], partitions: &[Partition]) {
+    events.sort_unstable_by_key(|event| (event.arrival, event.sequence));
+    for event in events {
+        if partitions.iter().any(|window| {
+            window.direction == event.direction
+                && window.start <= event.arrival
+                && event.arrival < window.end
+        }) {
+            event.outcome = Outcome::Partitioned;
         }
-        self.pending
     }
 }
 
@@ -265,6 +317,34 @@ mod tests {
 
     const A_TO_B: Direction = Direction { from: 1, to: 2 };
     const B_TO_A: Direction = Direction { from: 2, to: 1 };
+
+    #[test]
+    fn remaining_event_slots_tracks_capacity_without_mutating_forks() {
+        let mut plan = Plan::new(0, 1, 0).unwrap();
+        assert_eq!(plan.remaining_event_slots(), MAX_EVENTS);
+        for id in 0..MAX_EVENTS - 1 {
+            plan.send(0, A_TO_B, id as u64).unwrap();
+        }
+        assert_eq!(plan.remaining_event_slots(), 1);
+        assert_eq!(
+            plan.send_with_duplicate(1, A_TO_B, 10, 0),
+            Err(PlanError::TooManyEvents)
+        );
+        assert_eq!(
+            plan.send(u64::MAX, A_TO_B, 10),
+            Err(PlanError::DeadlineOverflow)
+        );
+        assert_eq!(plan.remaining_event_slots(), 1);
+        let mut branch = plan.fork();
+        branch.send(1, B_TO_A, 11).unwrap();
+        assert_eq!(branch.remaining_event_slots(), 0);
+        assert_eq!(branch.send(2, A_TO_B, 12), Err(PlanError::TooManyEvents));
+        assert_eq!(plan.remaining_event_slots(), 1);
+
+        let mut pair = Plan::new(0, 1, 0).unwrap();
+        pair.send_with_duplicate(0, A_TO_B, 0, 0).unwrap();
+        assert_eq!(pair.remaining_event_slots(), MAX_EVENTS - 2);
+    }
 
     #[test]
     fn inclusive_trace_horizon_preserves_ties_and_partition_outcomes() {
@@ -291,6 +371,30 @@ mod tests {
         assert_eq!(plan.fork().trace_through(0), prefix[..1]);
         let full = plan.fork().trace();
         assert_eq!(plan.trace_through(u64::MAX), full);
+    }
+
+    #[test]
+    fn borrowed_window_keeps_the_queued_plan_and_jitter() {
+        let mut live = Plan::new(13, 2, 3).unwrap();
+        live.set_link_timing(A_TO_B, 1, 0).unwrap();
+        live.partition(A_TO_B, 5, 6).unwrap();
+        live.send(10, B_TO_A, 9).unwrap();
+        live.send_with_duplicate(4, A_TO_B, 10, 1).unwrap();
+        live.send(4, A_TO_B, 11).unwrap();
+        let mut reference = live.fork();
+
+        let selected = live.observe_between(5, 6).unwrap();
+        assert_eq!(
+            selected.iter().map(|row| (row.arrival, row.sequence, row.outcome)).collect::<Vec<_>>(),
+            [(5, 1, Outcome::Partitioned), (5, 3, Outcome::Partitioned), (6, 2, Outcome::Delivered)]
+        );
+        assert_eq!(selected, reference.fork().trace_between(5, 6).unwrap());
+        assert_eq!(live.observe_between(6, 5), Err(PlanError::InvalidTraceWindow));
+        assert!(live.observe_between(100, u64::MAX).unwrap().is_empty());
+
+        live.send(8, B_TO_A, 12).unwrap();
+        reference.send(8, B_TO_A, 12).unwrap();
+        assert_eq!(live.trace(), reference.trace());
     }
 
     #[test]
@@ -630,6 +734,70 @@ mod tests {
     }
 
     #[test]
+    fn clearing_timing_restores_default_only_for_future_sends() {
+        let mut plan = Plan::new(0, 1, 0).unwrap();
+        let forward = Direction { from: 1, to: 2 };
+        let reverse = Direction { from: 2, to: 1 };
+        plan.set_link_timing(forward, 9, 0).unwrap();
+        plan.set_link_timing(reverse, 4, 0).unwrap();
+        for from in 0..(MAX_LINK_TIMINGS - 2) as u16 {
+            plan.set_link_timing(Direction { from, to: 999 }, 5, 0)
+                .unwrap();
+        }
+        let extra = Direction { from: 600, to: 999 };
+        assert_eq!(plan.set_link_timing(extra, 2, 0), Err(PlanError::TooManyLinkTimings));
+        plan.send(0, forward, 1).unwrap();
+        assert!(plan.clear_link_timing(forward));
+        assert!(!plan.clear_link_timing(forward));
+        plan.set_link_timing(extra, 2, 0).unwrap();
+        plan.send(0, forward, 2).unwrap();
+        plan.send(0, reverse, 3).unwrap();
+        plan.send(0, extra, 4).unwrap();
+        assert_eq!(
+            plan.trace().iter().map(|event| (event.message_id, event.arrival)).collect::<Vec<_>>(),
+            [(2, 1), (4, 2), (3, 4), (1, 9)]
+        );
+    }
+
+    #[test]
+    fn removing_one_exact_outage_preserves_overlaps_reverse_and_fork() {
+        let mut baseline = Plan::new(3, 0, 0).unwrap();
+        baseline.partition(A_TO_B, 4, 10).unwrap();
+        baseline.partition(A_TO_B, 4, 10).unwrap();
+        baseline.partition(A_TO_B, 8, 12).unwrap();
+        baseline.partition(B_TO_A, 4, 10).unwrap();
+        let unrelated = Direction { from: 3, to: 4 };
+        for _ in 4..MAX_PARTITIONS {
+            baseline.partition(unrelated, 20, 21).unwrap();
+        }
+        baseline.send(5, A_TO_B, 1).unwrap();
+        baseline.send(5, B_TO_A, 2).unwrap();
+        baseline.send(8, A_TO_B, 3).unwrap();
+        baseline.send(12, A_TO_B, 4).unwrap();
+
+        let mut edited = baseline.fork();
+        assert!(!edited.remove_partition(A_TO_B, 4, 9));
+        assert_eq!(edited.partition(unrelated, 30, 31), Err(PlanError::TooManyPartitions));
+        assert!(edited.remove_partition(A_TO_B, 4, 10));
+        assert_eq!(edited.observe_between(5, 5).unwrap()[0].outcome, Outcome::Partitioned);
+        edited.partition(unrelated, 30, 31).unwrap();
+        assert_eq!(edited.partition(unrelated, 31, 32), Err(PlanError::TooManyPartitions));
+        assert!(edited.remove_partition(A_TO_B, 4, 10));
+        assert!(!edited.remove_partition(A_TO_B, 4, 10));
+
+        let original = baseline.trace();
+        let result = edited.trace();
+        let schedule = |trace: &[Observation]| trace.iter()
+            .map(|event| (event.arrival, event.sequence, event.message_id)).collect::<Vec<_>>();
+        assert_eq!(schedule(&result), schedule(&original));
+        assert_eq!(original[0].outcome, Outcome::Partitioned);
+        assert_eq!(
+            result.iter().map(|event| event.outcome).collect::<Vec<_>>(),
+            [Outcome::Delivered, Outcome::Partitioned, Outcome::Partitioned, Outcome::Delivered]
+        );
+    }
+
+    #[test]
     fn replacing_link_timing_does_not_consume_capacity() {
         let mut plan = Plan::new(0, 1, 0).unwrap();
         for from in 0..MAX_LINK_TIMINGS as u16 {
@@ -792,5 +960,54 @@ mod tests {
         ];
         assert_eq!(replay(), expected);
         assert_eq!(replay(), expected);
+    }
+
+    #[test]
+    fn batch_retry_at_healing_exposes_both_records_together() {
+        use super::journal::{JournalError, VirtualJournal};
+
+        let mut plan = Plan::new(7, 2, 0).unwrap();
+        plan.partition(A_TO_B, 4, 8).unwrap();
+        plan.send(1, A_TO_B, 42).unwrap();
+        plan.send(2, A_TO_B, 42).unwrap();
+        plan.send(6, A_TO_B, 42).unwrap();
+
+        let mut receiver = VirtualJournal::default();
+        receiver.stage(b"baseline").unwrap();
+        assert_eq!(receiver.commit(), Ok(0));
+        let batch: &[&[u8]] = &[b"left", b"right"];
+        let baseline = vec![b"baseline".to_vec()];
+        let final_records = vec![b"baseline".to_vec(), b"left".to_vec(), b"right".to_vec()];
+        let mut observed = Vec::new();
+
+        for event in plan.trace() {
+            assert_eq!(event.message_id, 42);
+            match (event.arrival, event.outcome) {
+                (3, Outcome::Delivered) => {
+                    receiver.stage_batch(batch).unwrap();
+                    assert_eq!(receiver.committed().unwrap(), baseline.as_slice());
+                    receiver.crash();
+                    assert_eq!(receiver.committed(), Err(JournalError::Offline));
+                    receiver.reopen();
+                    assert_eq!(receiver.commit_batch(), Err(JournalError::NothingStaged));
+                }
+                (4, Outcome::Partitioned) => {}
+                (8, Outcome::Delivered) => {
+                    receiver.stage_batch(batch).unwrap();
+                    assert_eq!(receiver.committed().unwrap(), baseline.as_slice());
+                    assert_eq!(receiver.commit_batch(), Ok(1..3));
+                }
+                other => panic!("unexpected retry event: {other:?}"),
+            }
+            observed.push(receiver.committed().unwrap().to_vec());
+        }
+
+        assert_eq!(
+            observed,
+            vec![baseline.clone(), baseline, final_records.clone()]
+        );
+        receiver.crash();
+        receiver.reopen();
+        assert_eq!(receiver.committed().unwrap(), final_records.as_slice());
     }
 }

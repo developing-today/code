@@ -45,7 +45,7 @@ try {
     return res;
   };
   // Oracle: the manifest and bytes survive separate real Worker requests.
-  const listing = {namespace:id,name:"A / B",title:"A",description:"A",kind:"app",
+  const listing = {namespace:id,name:"A / B",title:"A",description:"A",kind:"app",primaryGenre:"utility",
     platforms:["Terminal"],topology:"global",version:"1"};
   const result = await (await call({op:"publish",listing,filename:"test.dat",base64:"YWJj"})).json();
   assert.ok(result.id);

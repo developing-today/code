@@ -28,10 +28,10 @@ parameter := attribute "=" value
 
 ## 3. Payload Encoding Modes
 
-| Mode | Representation | Notes |
-| --- | --- | --- |
-| Default (non-base64) | Raw ASCII `urlchar` octets + `%xx` hex percent-encoding for octets outside the safe URL range | Best for short ASCII/UTF-8 text payloads |
-| `;base64` | Standard Base64 alphabet (with `+` and `/` as characters 62 and 63, not URL-safe Base64) | Best for small binary payloads (~33% size overhead before transport compression) |
+| Mode                 | Representation                                                                                | Notes                                                                            |
+| -------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Default (non-base64) | Raw ASCII `urlchar` octets + `%xx` hex percent-encoding for octets outside the safe URL range | Best for short ASCII/UTF-8 text payloads                                         |
+| `;base64`            | Standard Base64 alphabet (with `+` and `/` as characters 62 and 63, not URL-safe Base64)      | Best for small binary payloads (~33% size overhead before transport compression) |
 
 ## 4. Length Limits and Practical Scope
 

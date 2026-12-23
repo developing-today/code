@@ -157,6 +157,95 @@ The third command runs the tiny-platform fixtures above: the signed `tiny-notes`
 
 The first test pins the Gemini declaration to the format and signature checks. The second scans real starter apps and compares their declared and used capabilities with the existing Roc world platform declaration. The module-level tests also pin the Roc world's component and capability catalogue to `platform.roc` and `ABI.md`. The remaining commands exercise the Phase 4 Pass 1–4 library and live-transport contracts: `cap_expr` evaluation, `cap_agreement` handshake/remediation/approval policy, `specialization` parity & epoch-drift detection, `PurityLevel` / workspace purity regression gating, reusable `conformance_kit` checks, `session_synth` exact synthesis & multi-transport pre-flight parity across HTTP/Gemini/`/id-world/1`/`app.toml`, and `id-core::jini_lease` + `lease_policy` + `quota_cap` DRF scheduling.
 
+## Compare declared web and native roles before testing a device
+
+The [role preview example](../../crates/id-render/examples/role_preview.rs)
+reports differences in declared roles by document path. Use a regular UTF-8
+fixture (up to 1 MiB) checked into the ref you dispatch. In the command below,
+replace `path/to/fixture.xml` with its path relative to `pkgs/id`, and
+`YOUR_PUSHED_SHA` with the pushed commit you want to check:
+
+```sh
+ref=YOUR_PUSHED_SHA
+fleet queue dispatch --repo developing-today/code --ref "$ref" \
+  --command 'nix develop --accept-flake-config ./pkgs/id --command bash -c "cd pkgs/id && CARGO_INCREMENTAL=0 cargo run --locked -p id-render --example role_preview -- mac path/to/fixture.xml"' \
+  --dispatch --json
+```
+
+Choose `mac`, `windows`, or `gnome` for one comparison, or `all` to compare
+Web with all three native targets. A path shown as `<not rendered>` may
+be intentionally excluded by a conditional. In the remote shell, use `-`
+for the fixture argument and pipe or redirect UTF-8 markup into the command.
+The same 1 MiB input limit applies to standard input.
+
+For a fixture that should match on every target, replace the arguments
+after the final `--` in the remote command with
+`--json --check all path/to/fixture.xml`. The example writes one JSON object
+with `schema: 1` and a `comparisons` array. Each rendered target lists its
+`differences` by document path, with `web_role` and `native_role` fields.
+A `null` role means that side did not render the path. If a target cannot be
+previewed, its comparison carries an `error` instead.
+
+Differences alone do not fail the command unless you supply `--check`. In
+check mode a difference returns exit status 1 after the full report is
+written, so an automated check can preserve its output for review. Invalid
+or unreadable fixtures fail before writing a report; an unavailable target
+also fails even without `--check`.
+
+A zero-difference result only covers declared roles in these artifacts.
+It does not prove accessible names, action identity, keyboard focus, or what
+assistive technology announces.
+
+## Test accessibility as an interaction
+
+Use one small portable scene to compare hosts: give a heading, two actions,
+an image with an authored description, and a status update distinct text.
+Change one item in place, open and close a modal where the host supports it,
+and repeat at a size that forces the view to scroll. Check the content a
+person can reach, not just whether a frame rendered.
+
+| Host | Evidence we already have | Next check that could change the release verdict |
+| --- | --- | --- |
+| Web semantic surface | The [HTML lowerer](../../crates/id-render/src/lower_semantic.rs) tests document-only focus styles and preserves accessible names and roles in its emitted markup. | Tab through a 390-pixel browser view with the toolbar or keyboard occupying space. Verify the focused control stays visible, activation works, and closing a modal returns focus to its invoker. See [WCAG 2.2 focus visibility guidance](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum). |
+| Native Bevy shell | The [headless renderer test](../../crates/id-native-shell/src/render.rs) verifies row order, stable entities, and plain text without duplicate fragments from visual styles. [Image descriptions](https://github.com/developing-today/code/pull/27313) have a separate native-name regression. | Capture the accessibility adapter's updates across one text change and one removal, then verify reading order, focus and names using a real desktop screen reader. A stable entity alone does not prove the OS adapter emitted a correct incremental update. |
+| Terminal shell | The [terminal text projection tests](../../crates/id-tui-shell/src/default_view.rs) confirm that content reaches a text-only view without escape controls. | Operate the scene with a keyboard in text mode and a screen reader or serial transcript. Require one meaningful status line after a change and keep the previous context audible or visible. A plain transcript does not prove assistive technology announces it correctly. |
+
+Keep snapshots for names, roles, order and change/removal. Use interaction
+checks for focus, keyboard activation and announcement behavior; matching an
+HTML or node snapshot cannot establish those outcomes. Add coverage to the
+existing [headless accessibility](https://github.com/developing-today/code/issues/22989)
+and [adapter update](https://github.com/developing-today/code/issues/23402)
+issues rather than opening parallel trackers. A canvas-only experience should
+report the absence of a usable semantic alternative, not inherit a green
+check from another host.
+
+## Verify a wearable shortcut on the device
+
+The [wearable checklist adapter](../../crates/id-core/src/wearable_checklist.rs)
+has a local fixture for a 17-byte tap (one version byte and an opaque lookup
+key). It does not carry note text or open a target on its own. [Exact Fleet
+evidence](https://github.com/developing-today/fleet/actions/runs/49309934721)
+covers local encoding and the fresh phone-side check. It does not prove that
+any Tile, complication, or watch-to-phone delivery is shipped.
+
+For [#22596](https://github.com/developing-today/code/issues/22596), use one
+synthetic checklist ID with two similarly named items so a title match cannot
+stand in for the selected ID. Start with a [Wear OS Tile
+interaction](https://developer.android.com/training/wearables/tiles/interactions).
+Repeat separately on a [WidgetKit accessory or
+complication](https://developer.apple.com/documentation/widgetkit/creating-accessory-widgets-and-watch-complications).
+
+| Step | What to record |
+| --- | --- |
+| Pin the second item from the phone; tap while unlocked and paired | The phone resolves the exact selected ID after a fresh reader check. The watch face never shows item content. |
+| Lock or enter ambient mode; then interrupt pairing and restart | Record the displayed face, whether the shortcut offered an action, and what reached the phone. Expect a generic ambient or locked face and no unauthorized open. |
+| Reconnect after revoking the grant or replacing the pin | A retained launch can at most request a fresh check. It must not open the old item or change either item. Repeat with a currently permitted pin for a positive control. |
+| Try compact and enlarged text and the available focus input | Record visible labels, focus order, and the exact device outcome. Keep a phone-only route when device input or pairing is unavailable. |
+
+Attach the commit, both OS builds, device or emulator, pairing state, payload
+bytes, and update count for the same sequence. Report adapter, emulator, and
+on-wrist evidence separately; one platform's receipt does not clear the other.
+
 ## Further platform work
 
 The Phase 4 capability and platform contracts landed across Pass 1 (2026-12-06: [`cap_expr.rs`](../../crates/id-caps/src/cap_expr.rs), [`specialization.rs`](../../crates/id-caps/src/specialization.rs), [`world_caps/purity.rs`](../../crates/id-caps/src/world_caps/purity.rs), [`composition_purity.rs`](../../crates/id-caps/src/composition_purity.rs), [`conformance_kit.rs`](../../crates/id-caps/src/conformance_kit.rs)), Pass 2 (2026-12-08: [`cap_agreement.rs`](../../crates/id-caps/src/cap_agreement.rs), epoch `detect_parity_drift`, workspace `evaluate_purity_regression_gate`, purity ceiling-audit findings), and Pass 4 (2026-12-11: [`id-core::jini_lease`](../../crates/id-core/src/jini_lease/mod.rs), [`lease_policy`](../../crates/id-caps/src/lease_policy/mod.rs), [`quota_cap`](../../crates/id-caps/src/quota_cap/mod.rs), [`session_synth`](../../crates/id-caps/src/session_synth/mod.rs), promoted optional `app.toml` sections, and live HTTP/Gemini/`/id-world/1` pre-flight endpoints), while `semantic_v2` landed in `id-render` via `#21537`. What remains follow-up work is browser pre-flight Parity Card UX, the standalone `id world preflight` CLI subcommand, `notes-wall` sidecar cutover and runtime `fs.sandbox.write` host export (`IDEA-0668`), live `WorldHub` `LeaseMap`/`DrfScheduler` background loops (`IDEA-0669`), ECS workload performance declarations, and the terminal-plus-companion process. V1 `PlatformDeclaration` still reserves the extension names `specializations`, `companion-processes`, and `performance-class`.

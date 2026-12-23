@@ -16,6 +16,7 @@ mod tests {
     use crate::world_compile::Compiler;
     use crate::world_hub::WorldHub;
     use crate::world_session::*;
+    use crate::world_store::FileJournal;
     use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -581,6 +582,348 @@ mod tests {
         let refused = next_reply(&mut peer).await;
         assert_eq!(refused["type"], "error");
         peer.close().await;
+    }
+
+    #[tokio::test]
+    async fn form_retry_after_host_process_restart_returns_one_durable_response() {
+        // Oracle: a synced journal receipt survives a real actor shutdown and
+        // restore; the same capability/attempt returns the original response,
+        // while changed values are refused without adding another receipt.
+        let dir = tempfile::tempdir().unwrap();
+        let journal_path = dir.path().join("journal.jsonl");
+        let (capability, issued_revision) = submit_form_to_durable_host(&journal_path, None, None).await;
+        retry_form_on_restored_host(&journal_path, &capability, issued_revision, None).await;
+    }
+
+    #[test]
+    fn form_retry_across_separate_host_executables_returns_one_durable_response() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let mut pids = Vec::new();
+        for phase in ["submit", "retry"] {
+            let output = std::process::Command::new(&exe)
+                .args([
+                    "--exact",
+                    "world_session::tests::tests::form_restart_child_phase",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("ID_FORM_RESTART_FIXTURE_DIR", dir.path())
+                .env("ID_FORM_RESTART_FIXTURE_PHASE", phase)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed; 0 failed"),
+                "phase {phase} failed: {stdout} {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let marker = format!("ID_FORM_PROCESS_{phase}=");
+            pids.push(
+                stdout
+                    .lines()
+                    .find_map(|line| line.strip_prefix(&marker))
+                    .expect("phase must report a completed process")
+                    .parse::<u32>()
+                    .unwrap(),
+            );
+        }
+        assert_ne!(pids[0], pids[1]);
+        assert!(!pids.contains(&std::process::id()));
+        println!("ID_FORM_SEPARATE_HOST_PROCESSES_OK");
+    }
+
+    #[test]
+    fn form_retry_after_abrupt_host_exit_keeps_one_durable_response() {
+        use std::io::{BufRead as _, BufReader};
+        use std::process::{Command, Stdio};
+
+        let dir = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let command = |phase| {
+            let mut cmd = Command::new(&exe);
+            cmd.args([
+                "--exact",
+                "world_session::tests::tests::form_restart_child_phase",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("ID_FORM_RESTART_FIXTURE_DIR", dir.path())
+            .env("ID_FORM_RESTART_FIXTURE_PHASE", phase);
+            cmd
+        };
+        let mut original = command("crash")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = original.stdout.take().unwrap();
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if line.contains("ID_FORM_COMMITTED_BEFORE_KILL") {
+                    let _ = ready_tx.send(());
+                    break;
+                }
+            }
+        });
+        let ready = ready_rx.recv_timeout(std::time::Duration::from_secs(20));
+        let killed = original.kill();
+        let status = original.wait().unwrap();
+        reader.join().unwrap();
+        ready.expect("first process did not commit before the deadline");
+        killed.expect("first process must still be alive when killed");
+        assert!(!status.success(), "first phase must not exit gracefully");
+
+        let retry = command("retry").output().unwrap();
+        let stdout = String::from_utf8_lossy(&retry.stdout);
+        assert!(
+            retry.status.success()
+                && stdout.contains("1 passed; 0 failed")
+                && stdout.contains("ID_FORM_PROCESS_retry="),
+            "fresh process did not verify the receipt: {stdout} {}",
+            String::from_utf8_lossy(&retry.stderr)
+        );
+        println!("ID_FORM_ABRUPT_HOST_RESTART_OK");
+    }
+
+    #[tokio::test]
+    #[ignore = "internal subprocess phase; launched by the parent test"]
+    async fn form_restart_child_phase() {
+        let dir = std::path::PathBuf::from(
+            std::env::var_os("ID_FORM_RESTART_FIXTURE_DIR").expect("fixture directory"),
+        );
+        let journal = dir.join("journal.jsonl");
+        let attempt = dir.join("synthetic-attempt.json");
+        let phase = std::env::var("ID_FORM_RESTART_FIXTURE_PHASE").expect("fixture phase");
+        match phase.as_str() {
+            "submit" => {
+                let wire = submit_form_to_durable_host(&journal, None, None).await;
+                std::fs::write(attempt, serde_json::to_vec(&wire).unwrap()).unwrap();
+            }
+            "crash" => {
+                submit_form_to_durable_host(&journal, Some(&attempt), None).await;
+                panic!("crash phase must never shut down normally");
+            }
+            "browser-submit" => {
+                submit_form_to_durable_host(&journal, Some(&attempt), Some(&dir)).await;
+                panic!("browser submit phase must wait for process replacement");
+            }
+            "browser-retry" => {
+                let (capability, revision): (String, u64) =
+                    serde_json::from_slice(&std::fs::read(attempt).unwrap()).unwrap();
+                let frame = read_fixture_frame(&dir.join("retry.json")).await;
+                retry_form_on_restored_host(&journal, &capability, revision, Some(frame)).await;
+            }
+            "retry" => {
+                let (capability, revision): (String, u64) =
+                    serde_json::from_slice(&std::fs::read(attempt).unwrap()).unwrap();
+                retry_form_on_restored_host(&journal, &capability, revision, None).await;
+            }
+            _ => panic!("unknown fixture phase"),
+        }
+        println!("ID_FORM_PROCESS_{phase}={}", std::process::id());
+    }
+
+    async fn submit_form_to_durable_host(
+        journal_path: &std::path::Path,
+        crash_attempt_path: Option<&std::path::Path>,
+        browser_dir: Option<&std::path::Path>,
+    ) -> (String, u64) {
+        let limits = WorldLimits::default();
+        let (journal, _) = FileJournal::open(journal_path, "lobby").unwrap();
+        let mut core = WorldCore::new("lobby", limits.clone()).unwrap();
+        let form_caps = BTreeSet::from(["form.present".to_owned(), "form.result".to_owned()]);
+        core.ledger.set_granted(form_caps.clone());
+
+        let form_token = Arc::new(std::sync::Mutex::new(None));
+        let results = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let world = WorldHandle::spawn_durable_with_device_manifest(
+            core,
+            Box::new(FormSessionProgram {
+                token: Arc::clone(&form_token),
+                results: Arc::clone(&results),
+            }),
+            Some(Box::new(journal)),
+            Some(WorldHandle::host_device_manifest()),
+        );
+        let (_, capability) = world.issue("Ada", WorldScopes::GUEST).await.unwrap();
+        let mut first = Peer::connect(
+            WorldService::new(world.clone(), Some("admin".to_owned())),
+            SessionConfig::default(),
+        );
+        first
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+            }))
+            .await;
+        assert_eq!(first.next().await.unwrap()["type"], "snapshot");
+        let view = first.next().await.unwrap();
+        assert_eq!(view["surface"]["kind"], "form");
+        // Form documents that omit a revision use the version-one surface default.
+        let issued_revision = view["surface"]["revision"].as_u64().unwrap_or(1);
+        let presentation_token = view["surface"]["presentation_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let submitted = if let Some(dir) = browser_dir {
+            let mut surface = view["surface"].clone();
+            surface["revision"] = issued_revision.into();
+            let pending = dir.join("view.tmp");
+            std::fs::write(&pending, serde_json::to_vec(&surface).unwrap()).unwrap();
+            std::fs::rename(pending, dir.join("view.json")).unwrap();
+            read_fixture_frame(&dir.join("submit.json")).await
+        } else {
+            serde_json::json!({
+                "type": "form_result",
+                "form_id": "session-form",
+                "presentation_token": presentation_token,
+                "attempt_id": "host-restart-attempt-0001",
+                "revision": issued_revision,
+                "action": "submit",
+                "values": {"name": "Ada"},
+            })
+        };
+        let attempt_id = submitted["attempt_id"].as_str().unwrap().to_owned();
+        assert_eq!(submitted["values"]["name"], "Ada");
+        first.say(submitted).await;
+        let lost_ack = next_reply(&mut first).await;
+        assert_eq!(lost_ack["type"], "form_result_status");
+        assert_eq!(
+            lost_ack["ok"], true,
+            "fixture submission refused: {}",
+            lost_ack["reason"]
+        );
+        assert_eq!(results.lock().unwrap().len(), 1);
+        assert_eq!(
+            results.lock().unwrap()[0]["attempt_id"],
+            attempt_id
+        );
+        if let Some(attempt_path) = crash_attempt_path {
+            // The harness keeps the synthetic client's retry input. It never
+            // delivers the server's result frame to an external client.
+            let wire = (capability.expose().to_string(), issued_revision);
+            std::fs::write(attempt_path, serde_json::to_vec(&wire).unwrap()).unwrap();
+            println!("ID_FORM_COMMITTED_BEFORE_KILL");
+            std::io::Write::flush(&mut std::io::stdout()).unwrap();
+            std::future::pending::<()>().await;
+        }
+        first.close().await;
+        world.shutdown().await.unwrap();
+        (capability.expose().to_string(), issued_revision)
+    }
+
+    async fn retry_form_on_restored_host(
+        journal_path: &std::path::Path,
+        capability: &str,
+        issued_revision: u64,
+        browser_frame: Option<serde_json::Value>,
+    ) {
+        let limits = WorldLimits::default();
+        let form_caps = BTreeSet::from(["form.present".to_owned(), "form.result".to_owned()]);
+        // The fixture client's capability and attempt survive; actor-local
+        // pending forms do not. Open a fresh handle to the on-disk journal.
+        let (journal, entries) = FileJournal::open(journal_path, "lobby").unwrap();
+        fn is_form_receipt(event: &WorldEvent) -> bool {
+            matches!(&event.kind, crate::world::WorldEventKind::System { event } if
+                serde_json::from_str::<serde_json::Value>(event)
+                    .is_ok_and(|event| event["cap"] == "form.result"))
+        }
+        let journal_count = entries.iter().filter(|entry| {
+            matches!(entry, crate::world::JournalEntry::System { event } if is_form_receipt(event))
+        }).count();
+        let mut restored = WorldCore::restore("lobby", limits, entries).unwrap().core;
+        assert_eq!(journal_count, 1);
+        assert_eq!(
+            restored
+                .admin_history
+                .iter()
+                .filter(|event| is_form_receipt(event))
+                .count(),
+            1
+        );
+        restored.ledger.set_granted(form_caps);
+        let restarted = WorldHandle::spawn_restored(
+            restored,
+            Box::new(NoProgram),
+            Some(Box::new(journal)),
+            Some(WorldHandle::host_device_manifest()),
+        );
+        let mut retry_peer = Peer::connect(
+            WorldService::new(restarted.clone(), Some("admin".to_owned())),
+            SessionConfig::default(),
+        );
+        retry_peer
+            .say(serde_json::json!({
+                "type": "join",
+                "capability": capability,
+            }))
+            .await;
+        assert_eq!(retry_peer.next().await.unwrap()["type"], "snapshot");
+
+        let mut retried = browser_frame.unwrap_or_else(|| serde_json::json!({
+            "type": "form_result",
+            "form_id": "session-form",
+            "presentation_token": "00000000000000000000000000000000",
+            "attempt_id": "host-restart-attempt-0001",
+            "revision": issued_revision,
+            "action": "submit",
+            "values": {"name": "Ada"},
+        }));
+        let attempt_id = retried["attempt_id"].as_str().unwrap().to_owned();
+        assert_eq!(retried["values"]["name"], "Ada");
+        retry_peer.say(retried.clone()).await;
+        let retry = next_reply(&mut retry_peer).await;
+        assert_eq!(retry["type"], "form_result_status");
+        assert_eq!(retry["ok"], true);
+        assert_eq!(retry["attempt_id"], attempt_id);
+        assert_eq!(retry["revision"], issued_revision);
+
+        retried["values"]["name"] = "Grace".into();
+        retry_peer.say(retried).await;
+        let conflict = next_reply(&mut retry_peer).await;
+        assert_eq!(conflict["type"], "form_result_status");
+        assert_eq!(conflict["ok"], false);
+        assert_eq!(conflict["reason"], "attempt_id_conflict");
+        retry_peer.close().await;
+
+        let (events, _) = admin_history(WorldService::new(
+            restarted.clone(),
+            Some("admin".to_owned()),
+        ))
+        .await;
+        let form_events = events
+            .iter()
+            .filter_map(|frame| frame["event"]["kind"]["data"]["event"].as_str())
+            .filter_map(|event| serde_json::from_str::<serde_json::Value>(event).ok())
+            .filter(|event| event["cap"] == "form.result")
+            .collect::<Vec<_>>();
+        // Startup invalidates stale form views. This is a distinct
+        // notification, not a second accepted submission receipt.
+        let (invalidations, receipts): (Vec<_>, Vec<_>) = form_events
+            .into_iter()
+            .partition(|event| event["event"] == "invalidated");
+        assert_eq!(invalidations.len(), 1);
+        assert_eq!(invalidations[0]["reason"], "restarted");
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0]["attempt_id"], attempt_id);
+        assert_eq!(receipts[0]["values"]["name"], "Ada");
+        restarted.shutdown().await.unwrap();
+    }
+
+    async fn read_fixture_frame(path: &std::path::Path) -> serde_json::Value {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        loop {
+            match std::fs::read(path) {
+                Ok(bytes) => return serde_json::from_slice(&bytes).unwrap(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    assert!(std::time::Instant::now() < deadline, "browser frame timed out");
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                Err(error) => panic!("reading test-only browser frame: {error}"),
+            }
+        }
     }
 
     #[cfg(feature = "sandbox-exec")]

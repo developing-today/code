@@ -30,3 +30,28 @@ the second floor earns 100. Escape adds 200 plus three per remaining HP
 and one per unused lantern turn. Each snapshot preserves the initial
 seed, level and accepted input sequence so the guest can reproduce the
 score, terrain, inventory and surviving enemies.
+
+## Run history, death ghosts, progression, and ID-graph export
+
+Integrates `pkgs/id/packages/id-roguelike` (`RunHistory`, `Progression`)
+and `pkgs/id/packages/id-graph` (`Graph`) with `["graph", "graph.read"]`
+permissions in `app.toml`.
+
+| Command | Action |
+| --- | --- |
+| `retry` | Start a fresh run on the same seed while keeping ledger history, ghosts, shards, and unlocks |
+| `history` | Toggle the run history, death ghosts, meta-currency, heat, and unlocks panel |
+| `graph` | Toggle ID-graph JSONL / operation export for attempts, floor ghosts, and profile |
+| `heat <0-20>` | Select an unlocked ascension/heat level before taking a turn |
+| `unlock <class\|relic\|perk> <id>` | Spend shards on catalog unlocks (`relic iron-tonic` 20, `relic gold-compass` 35, `perk lantern-oil` 25, `perk frost-sigil` 30, `class spelunker` 40, `class warden` 60) |
+
+`reset` continues to perform a full clean reset to `init(seed)`.
+`records` preserves all existing fields (including `app_result`) and adds:
+
+- `run_history`: `id.roguelike.ledger/v1` JSON ledger of all attempts.
+- `run_stats`: `id.roguelike.stats/v1` aggregate stats (wins, losses, streaks, nemesis).
+- `ghosts`: `id.roguelike.ghost/v1` markers for failed runs on the current floor.
+- `progression`: `id.roguelike.profile/v1` shards, unlocks, and `max_ascension`.
+- `heat`: `id.roguelike.heat/v1` active difficulty modifiers.
+- `graph_records`: `{"operations":[...]}` proposal produced by `Graph.plan`.
+

@@ -155,6 +155,25 @@ async fn the_walk_commands_drive_the_path_between_two_nodes() {
         Some("bob's edit")
     );
 
+    // Reversing the initiator while the conflict is still open must
+    // not turn a retry into a resolution or create fresh report IDs.
+    let server_a = start_server(&a_dir).await.unwrap();
+    let repeated = sync_node(&b_dir, &server_a.peer, START + 5).await.unwrap();
+    assert!(repeated.is_quiet());
+    server_a.shutdown().await.unwrap();
+    for (dir, (report_id, conflict_key)) in [&a_dir, &b_dir].into_iter().zip(&report_ids) {
+        assert_eq!(heads(dir).await, expected_heads);
+        let view = node_reports(dir).await.unwrap();
+        let open: Vec<_> = view
+            .reports
+            .iter()
+            .filter(|report| matches!(report.status, ReportStatus::Open))
+            .collect();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].id, *report_id);
+        assert_eq!(open[0].key, *conflict_key);
+    }
+
     // Resolution: bob writes a record that follows both edits, on
     // B; the outcome names the report it resolved.
     let merged = write_record(
@@ -192,6 +211,15 @@ async fn the_walk_commands_drive_the_path_between_two_nodes() {
         let read = read_record(dir, &merged.address).await.unwrap();
         assert_eq!(read.signer, "bob");
         assert_eq!(read.text.as_deref(), Some("both edits, merged by bob"));
+        // Closing a report and selecting one head does not delete either input.
+        for (edit, signer, text) in [
+            (&from_a, "alice", "alice's edit"),
+            (&from_b, "bob", "bob's edit"),
+        ] {
+            let retained = read_record(dir, &edit.address).await.unwrap();
+            assert_eq!(retained.signer, signer);
+            assert_eq!(retained.text.as_deref(), Some(text));
+        }
     }
 
     // And a final sync is quiet.

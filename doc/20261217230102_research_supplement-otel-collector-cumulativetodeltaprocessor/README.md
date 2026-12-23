@@ -16,12 +16,12 @@ The `cumulativetodeltaprocessor` (stability: `beta` for metrics) converts cumula
 
 ## 2. Configuration Surface
 
-| Setting | Default | Semantics |
-| --- | --- | --- |
-| `include` | (all eligible) | Metric names, patterns, or case-insensitive metric types (`sum`, `histogram`, `exponentialhistogram`) to convert |
-| `exclude` | (none) | Metric names, patterns, or metric types to skip; if a metric matches both `include` and `exclude`, `exclude` takes precedence |
-| `max_staleness` | `1h` (`1 hour`) | Duration a tracked metric identity stays in memory after last observation; `0` retains state indefinitely |
-| `initial_value` | `auto` | Policy for the first observed data point of a metric identity after collector start or state eviction |
+| Setting         | Default         | Semantics                                                                                                                     |
+| --------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `include`       | (all eligible)  | Metric names, patterns, or case-insensitive metric types (`sum`, `histogram`, `exponentialhistogram`) to convert              |
+| `exclude`       | (none)          | Metric names, patterns, or metric types to skip; if a metric matches both `include` and `exclude`, `exclude` takes precedence |
+| `max_staleness` | `1h` (`1 hour`) | Duration a tracked metric identity stays in memory after last observation; `0` retains state indefinitely                     |
+| `initial_value` | `auto`          | Policy for the first observed data point of a metric identity after collector start or state eviction                         |
 
 ## 3. `initial_value` Modes
 
