@@ -639,10 +639,12 @@ test('Peer tell oracle • flushed cheeks, stronger sway and a stationary heavy 
   assert.ok(heavy.paints.includes('#ffe883'))
   const sway=p=>Math.abs(p.rotates[0]-sober.rotates[0])
   assert.ok(sway(warm)>0&&sway(heavy)>sway(warm))
+  // The base sprite has fixed arm rotations even in still mode.
+  const neutral=draw(0,true).rotates
   for(const time of [2000,2750]){
     now=time
     const still=draw(.9,true)
     assert.ok(still.paints.includes('#ffe883'))
-    assert.deepEqual(still.rotates,[])
+    assert.deepEqual(still.rotates,neutral)
   }
 })
