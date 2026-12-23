@@ -171,8 +171,12 @@ async fn seek(
                 .await
             {
                 Ok(ids) => {
-                    let remaining = directory::MAX_PEERS - peers.len();
-                    peers.extend(ids.into_iter().take(remaining));
+                    for id in ids {
+                        if peers.len() >= directory::MAX_PEERS {
+                            break;
+                        }
+                        peers.insert(id);
+                    }
                 }
                 Err(error) if watch || seed_peer.is_some() => {
                     eprintln!("Mainline refresh failed: {error}");
