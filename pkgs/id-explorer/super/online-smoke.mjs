@@ -141,9 +141,8 @@ async function chat(sender,receiver,text,global=false) {
   await receiver.page.locator('#content p').filter({hasText:sender.name+(global?' [Global]':'')+' · '+text}).waitFor()
   await close(receiver.page)
 }
-async function move(page,key,field,goal,run=false) {
+async function move(page,key,field,goal) {
   const direction=['ArrowLeft','ArrowUp'].includes(key)?-1:1
-  if(run)await page.keyboard.down('Shift')
   await page.keyboard.down(key)
   try {
     await page.waitForFunction(([axis,target,d])=>{
@@ -152,7 +151,6 @@ async function move(page,key,field,goal,run=false) {
     },[field,goal,direction])
   } finally {
     await page.keyboard.up(key)
-    if(run)await page.keyboard.up('Shift')
   }
   console.log(key,await position(page))
 }
@@ -191,13 +189,13 @@ try {
   }
   await capture(b.page,'sticker')
   // The solid reception partition ends at x=840. Walk around it via Hall.
-  await move(page,'ArrowDown','y',3250,true)
-  await move(page,'ArrowRight','x',928,true)
-  await move(page,'ArrowUp','y',2230,true)
-  await move(page,'ArrowLeft','x',-786,true)
-  await move(page,'ArrowUp','y',1322,true)
-  await move(page,'ArrowRight','x',-12,true)
-  await move(page,'ArrowUp','y',16,true)
+  await move(page,'ArrowDown','y',3250)
+  await move(page,'ArrowRight','x',928)
+  await move(page,'ArrowUp','y',2230)
+  await move(page,'ArrowLeft','x',-786)
+  await move(page,'ArrowUp','y',1322)
+  await move(page,'ArrowRight','x',-12)
+  await move(page,'ArrowUp','y',16)
   const hint=text=>page.locator('#hint').filter({hasText:text}).waitFor()
   await hint('Tube')
   await until('peer sees warehouse arrival',()=>b.poses.some(p=>p.id===a.id&&p.y<220))

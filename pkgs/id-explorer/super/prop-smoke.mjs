@@ -136,25 +136,22 @@ async function enter(u,label,title) {
   console.log(u.name,title,stop)
 }
 async function walk(u,axis,target,tolerance=9) {
-  // Stop in two stages. Keep the sprint away from doors and the final
-  // handful of pixels to tolerate both 60 Hz and busy software rendering.
+  // Walk without sprint momentum to stop reliably near seats and props.
   const {page}=u
   for(let attempt=0;attempt<6;attempt++){
     const delta=target-(await position(page))[axis]
     if(Math.abs(delta)<=tolerance)return
-    const d=Math.sign(delta),sprint=Math.abs(delta)>200
+    const d=Math.sign(delta)
     const key=axis==='x'?(d<0?'ArrowLeft':'ArrowRight'):(d<0?'ArrowUp':'ArrowDown')
-    const stop=target-d*(sprint?85:Math.floor(tolerance/2))
-    if(sprint)await page.keyboard.down('Shift')
+    const stop=target-d*Math.floor(tolerance/2)
     await page.keyboard.down(key)
     try{
       await page.waitForFunction(([field,d,stop])=>{
         if(!document.querySelector('#recover').hidden)throw Error('Server rejected movement')
         return d*(Number(document.querySelector('#world').dataset[field])-stop)>=0
-      },[axis,d,stop],{timeout:20000})
+      },[axis,d,stop],{timeout:30000})
     }finally{
       await page.keyboard.up(key)
-      if(sprint)await page.keyboard.up('Shift')
     }
   }
   throw Error(u.name+' missed '+axis+'='+target+' at '+JSON.stringify(await position(page)))

@@ -60,15 +60,13 @@ try{
   await page.goto('http://127.0.0.1:'+server.address().port+'/try/super/')
   await page.locator('#status').filter({hasText:'Online'}).waitFor()
   assert.deepEqual(await position(),{x:-550,y:2950})
-  const move=async(key,coordinate,goal,run=false)=>{
+  const move=async(key,coordinate,goal)=>{
     const sign=key==='ArrowUp'||key==='ArrowLeft'?-1:1
-    if(run)await page.keyboard.down('Shift')
     await page.keyboard.down(key)
     try {
       await page.waitForFunction(([field,value,d])=>d*(+document.querySelector('#world').dataset[field]-value)>=0,[coordinate,goal,sign])
     } finally {
       await page.keyboard.up(key)
-      if(run)await page.keyboard.up('Shift')
     }
     console.log(key,await position())
   }
@@ -83,13 +81,13 @@ try{
   }
 
   // The solid reception partition ends at x=840. Walk around it via Hall.
-  await move('ArrowDown','y',3250,true)
-  await move('ArrowRight','x',928,true)
-  await move('ArrowUp','y',2230,true)
-  await move('ArrowLeft','x',-786,true)
-  await move('ArrowUp','y',1322,true)
-  await move('ArrowRight','x',-12,true)
-  await move('ArrowUp','y',16,true)
+  await move('ArrowDown','y',3250)
+  await move('ArrowRight','x',928)
+  await move('ArrowUp','y',2230)
+  await move('ArrowLeft','x',-786)
+  await move('ArrowUp','y',1322)
+  await move('ArrowRight','x',-12)
+  await move('ArrowUp','y',16)
   await hint('Tube')
   assert.equal(await page.locator('#room').innerText(),'Warehouse')
   assert.ok(positions.some(p=>p.x< -750&&p.y<1800))
