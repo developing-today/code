@@ -178,6 +178,18 @@ RocJson := [Null, Bool(Bool), Number(Str), String(Str), Array(List(RocJson)), Ob
 		Err(error) => Err(error)
 	}
 
+	## The member at `key`, or `Null` when the key is missing or `value` is
+	## not an object.
+	get_or_null : RocJson, Str -> RocJson
+	get_or_null = |value, key| match get(value, key) {
+		Ok(found) => found
+		Err(_) => Null
+	}
+
+	## A JSON array of strings.
+	from_strings : List(Str) -> RocJson
+	from_strings = |items| Array(List.map(items, |item| String(item)))
+
 	## Look up `key` and return its string, or `fallback` when the key is
 	## missing, the value is not an object, or the member is another type.
 	get_string_or : RocJson, Str, Str -> Str
@@ -838,3 +850,6 @@ expect {
 	and RocJson.get_u64_or(doc, "text", 9) == 9
 	and RocJson.get_u64_or(doc, "missing", 9) == 9
 }
+expect RocJson.encode_or(RocJson.from_strings(["a", "b\"c"]), "") == "[\"a\",\"b\\\"c\"]"
+expect RocJson.encode_or(RocJson.get_or_null(RocJson.Object([{ key: "a", value: RocJson.Bool(Bool.True) }]), "a"), "") == "true"
+expect RocJson.is_null(RocJson.get_or_null(RocJson.Object([]), "a")) and RocJson.is_null(RocJson.get_or_null(RocJson.Null, "a"))

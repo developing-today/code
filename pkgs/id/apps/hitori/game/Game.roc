@@ -408,8 +408,8 @@ records = |model| encode(
         { key: "app_id", value: RocJson.String("hitori") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size", value: RocJson.Number(model.size.to_str()) },
-        { key: "digits", value: json_strings(digit_rows(model)) },
-        { key: "marks", value: json_strings(mark_rows(model)) },
+        { key: "digits", value: RocJson.from_strings(digit_rows(model)) },
+        { key: "marks", value: RocJson.from_strings(mark_rows(model)) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "duplicates", value: json_numbers(duplicates(model)) },
         { key: "touching", value: json_numbers(touching(model)) },
@@ -439,8 +439,8 @@ snapshot = |model| encode(
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size", value: RocJson.Number(model.size.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "marks", value: json_strings(mark_rows(model)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "marks", value: RocJson.from_strings(mark_rows(model)) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
 )
@@ -481,9 +481,6 @@ set_bool = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 json_numbers : List(U64) -> RocJson
 json_numbers = |items| RocJson.Array(List.map(items, |v| RocJson.Number(v.to_str())))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }

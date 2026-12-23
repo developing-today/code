@@ -598,7 +598,7 @@ snapshot = |model| encode(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "history", value: json_strings(model.history) },
+        { key: "history", value: RocJson.from_strings(model.history) },
         { key: "left", value: RocJson.Number(List.len(List.keep_if(model.faces, |f| f != gone)).to_str()) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "shuffles", value: RocJson.Number(model.shuffles.to_str()) },
@@ -630,9 +630,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }

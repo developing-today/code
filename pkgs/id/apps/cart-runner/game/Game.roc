@@ -63,7 +63,7 @@ update : Model, U64, Str -> Model
 update = |model, _pid, event|
     match RocJson.decode(event) {
         Ok(decoded) =>
-            if string_field(decoded, "cap") == "time.tick" { tick(model) }
+            if RocJson.get_string_or(decoded, "cap", "") == "time.tick" { tick(model) }
             else { input(model, event) }
         Err(_) => input(model, event)
     }
@@ -161,7 +161,7 @@ restore = |text|
                 obstacle_x: i64_field(doc, "obstacle_x", 14),
                 obstacle_height: u64_field(doc, "obstacle_height", 1),
                 score: u64_field(doc, "score", 0),
-                phase: string_field(doc, "phase"),
+                phase: RocJson.get_string_or(doc, "phase", ""),
             }
         } else { init(0) }
         Err(_) => init(0)
@@ -174,24 +174,16 @@ xorshift = |state| {
     U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
-field : RocJson, Str -> RocJson
-field = |doc, name|
-    match RocJson.get(doc, name) { Ok(value) => value Err(_) => RocJson.Null }
-
-string_field : RocJson, Str -> Str
-string_field = |doc, name|
-    match RocJson.as_string(field(doc, name)) { Ok(value) => value Err(_) => "" }
-
 u64_field : RocJson, Str, U64 -> U64
 u64_field = |doc, name, fallback|
-    match RocJson.as_number(field(doc, name)) {
+    match RocJson.as_number(RocJson.get_or_null(doc, name)) {
         Ok(value) => match U64.from_str(value) { Ok(number) => number Err(_) => fallback }
         Err(_) => fallback
     }
 
 i64_field : RocJson, Str, I64 -> I64
 i64_field = |doc, name, fallback|
-    match RocJson.as_number(field(doc, name)) {
+    match RocJson.as_number(RocJson.get_or_null(doc, name)) {
         Ok(value) => match I64.from_str(value) { Ok(number) => number Err(_) => fallback }
         Err(_) => fallback
     }

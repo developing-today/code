@@ -412,8 +412,8 @@ records = |model| encode(
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size", value: RocJson.Number(model.size.to_str()) },
         { key: "pairs", value: RocJson.Number(model.pairs.to_str()) },
-        { key: "grid", value: json_strings(grid_rows(model)) },
-        { key: "paths", value: json_strings(List.map_with_index(model.paths, |path, k| "${color_name(k + 1)}:${Str.join_with(List.map(path, |i| " ${spot(model.size, i)}"), "")}")) },
+        { key: "grid", value: RocJson.from_strings(grid_rows(model)) },
+        { key: "paths", value: RocJson.from_strings(List.map_with_index(model.paths, |path, k| "${color_name(k + 1)}:${Str.join_with(List.map(path, |i| " ${spot(model.size, i)}"), "")}")) },
         { key: "joined", value: RocJson.Number(connected_count(model).to_str()) },
         { key: "filled", value: RocJson.Number(filled(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
@@ -441,8 +441,8 @@ snapshot = |model| encode(
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size_pref", value: RocJson.Number(model.size_pref.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "grid", value: json_strings(grid_rows(model)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "grid", value: RocJson.from_strings(grid_rows(model)) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
 )
@@ -490,9 +490,6 @@ upper = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 97 and b <=
     Ok(t) => t
     Err(_) => ""
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }

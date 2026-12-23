@@ -123,12 +123,12 @@ apply_json_cmd = |model, doc| {
             str_field(doc, "body"),
             str_field(doc, "owner"),
             str_field(doc, "policy"),
-            List.map(arr_field(doc, "parents"), as_str_or_empty),
+            List.map(RocJson.get_array_or(doc, "parents", []), as_str_or_empty),
         )
     } else if kind == "add_parent" {
         add_parent(model, str_field(doc, "id"), str_field(doc, "parent_id"))
     } else if kind == "collection" {
-        upsert_collection(model, str_field(doc, "id"), str_field(doc, "title"), List.map(arr_field(doc, "members"), as_str_or_empty))
+        upsert_collection(model, str_field(doc, "id"), str_field(doc, "title"), List.map(RocJson.get_array_or(doc, "members", []), as_str_or_empty))
     } else if kind == "add_member" {
         add_collection_member(model, str_field(doc, "collection_id"), str_field(doc, "member_id"))
     } else if kind == "transclude" {
@@ -467,20 +467,20 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "CG1" {
             init(0)
         } else {
-            objs = List.map(arr_field(doc, "objects"), |i| {
+            objs = List.map(RocJson.get_array_or(doc, "objects", []), |i| {
                 id: str_field(i, "id"),
                 title: str_field(i, "title"),
                 body: str_field(i, "body"),
                 owner: str_field(i, "owner"),
                 policy: str_field(i, "policy"),
-                parents: List.map(arr_field(i, "parents"), as_str_or_empty),
+                parents: List.map(RocJson.get_array_or(i, "parents", []), as_str_or_empty),
             })
-            cols = List.map(arr_field(doc, "collections"), |i| {
+            cols = List.map(RocJson.get_array_or(doc, "collections", []), |i| {
                 id: str_field(i, "id"),
                 title: str_field(i, "title"),
-                members: List.map(arr_field(i, "members"), as_str_or_empty),
+                members: List.map(RocJson.get_array_or(i, "members", []), as_str_or_empty),
             })
-            trs = List.map(arr_field(doc, "transclusions"), |i| {
+            trs = List.map(RocJson.get_array_or(doc, "transclusions", []), |i| {
                 link_id: str_field(i, "link_id"),
                 source_id: str_field(i, "source_id"),
                 target_id: str_field(i, "target_id"),
@@ -502,14 +502,8 @@ restore = |text| match RocJson.decode(text) {
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
+str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
     Ok(s) => s
     Err(_) => ""
 }
@@ -521,18 +515,12 @@ as_str_or_empty = |val| match RocJson.as_string(val) {
 }
 
 u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
+u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
     Ok(s) => match U64.from_str(s) {
         Ok(n) => n
         Err(_) => 0
     }
     Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
 }
 
 tail_after_first_space : Str -> Str

@@ -657,11 +657,11 @@ records = |model| encode(
         { key: "app_id", value: RocJson.String("killer-sudoku") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "level", value: RocJson.String(level_name(model.level)) },
-        { key: "givens", value: json_strings(grid_rows(model.givens)) },
+        { key: "givens", value: RocJson.from_strings(grid_rows(model.givens)) },
         { key: "cage_of", value: RocJson.Array(List.map(model.cage_of, |k| RocJson.Number(k.to_str()))) },
         { key: "cage_sums", value: RocJson.Array(List.map(model.sums, |t| RocJson.Number(t.to_str()))) },
-        { key: "cells", value: json_strings(grid_rows(model.cells)) },
-        { key: "notes", value: json_strings(List.map(model.notes, note_digits)) },
+        { key: "cells", value: RocJson.from_strings(grid_rows(model.cells)) },
+        { key: "notes", value: RocJson.from_strings(List.map(model.notes, note_digits)) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "conflicts", value: RocJson.Array(List.map(conflicts(model.cells, cages_of(model)), |i| RocJson.Number(i.to_str()))) },
         { key: "mistakes", value: RocJson.Number(model.mistakes.to_str()) },
@@ -693,9 +693,9 @@ snapshot_with = |model, givens_rows| encode(
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "level", value: RocJson.String(level_name(model.level)) },
-        { key: "givens", value: json_strings(givens_rows) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "cells", value: json_strings(grid_rows(model.cells)) },
+        { key: "givens", value: RocJson.from_strings(givens_rows) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "cells", value: RocJson.from_strings(grid_rows(model.cells)) },
         { key: "mistakes", value: RocJson.Number(model.mistakes.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
@@ -744,9 +744,6 @@ parse_grid = |rows| {
     ok = List.len(rows) == 9 and List.len(bytes) == 81 and List.all(bytes, |b| b == 46 or (b >= 49 and b <= 57))
     if ok { List.map(bytes, |b| if b == 46 { 0 } else { (b - 48).to_u64() }) } else { [] }
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }

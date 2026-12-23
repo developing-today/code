@@ -695,9 +695,6 @@ q_text = |x| {
 pose_text : U64, Pose -> Str
 pose_text = |i, p| "${name_at(names, i)} turn ${p.rot.to_str()} flip ${p.flip.to_str()} at ${q_text(p.at.x)},${q_text(p.at.y)}"
 
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
-
 ## Public records: every piece's position, how many fit, the board and a hash.
 records : Model -> Str
 records = |model| {
@@ -707,7 +704,7 @@ records = |model| {
         { key: "app_id", value: RocJson.String("tangram") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "puzzle", value: RocJson.String(model.puzzle.to_str()) },
-        { key: "pieces", value: json_strings(List.map_with_index(model.poses, |x, i| pose_text(i, x))) },
+        { key: "pieces", value: RocJson.from_strings(List.map_with_index(model.poses, |x, i| pose_text(i, x))) },
         { key: "inside", value: RocJson.Number(p.inside.to_str()) },
         { key: "overlaps", value: RocJson.Number(p.overlaps.to_str()) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
@@ -733,7 +730,7 @@ snapshot : Model -> Str
 snapshot = |model| encode(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: json_strings(model.history) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "hash", value: RocJson.String(hash(model).to_str()) },
 ]))
 

@@ -131,7 +131,7 @@ apply_json_cmd = |model, doc| {
         )
     } else if kind == "poll" {
         q = str_field(doc, "question")
-        opts = List.map(arr_field(doc, "options"), |v| { label: as_str_or_empty(v), votes: 0 })
+        opts = List.map(RocJson.get_array_or(doc, "options", []), |v| { label: as_str_or_empty(v), votes: 0 })
         pid_str = "poll-${U64.to_str(List.len(model.polls) + 1)}"
         { ..model, polls: List.append(model.polls, { id: pid_str, question: q, options: opts }), outcome: "poll-created" }
     } else if kind == "vote" {
@@ -139,7 +139,7 @@ apply_json_cmd = |model, doc| {
     } else if kind == "petname" {
         set_petname(model, str_field(doc, "viewer"), str_field(doc, "target_did"), str_field(doc, "petname"))
     } else if kind == "verify_did" or kind == "atproto_verify" {
-        verify_atproto(model, str_field(doc, "did"), str_field(doc, "handle"), u64_field(doc, "rev"), bool_field(doc, "sig_valid"))
+        verify_atproto(model, str_field(doc, "did"), str_field(doc, "handle"), u64_field(doc, "rev"), RocJson.get_bool_or(doc, "sig_valid", Bool.False))
     } else {
         model
     }
@@ -376,7 +376,7 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "TW1" {
             init(0)
         } else {
-            posts = List.map(arr_field(doc, "posts"), |i| {
+            posts = List.map(RocJson.get_array_or(doc, "posts", []), |i| {
                 id: str_field(i, "id"),
                 author: str_field(i, "author"),
                 body: str_field(i, "body"),
@@ -384,15 +384,15 @@ restore = |text| match RocJson.decode(text) {
                 quote_of: str_field(i, "quote_of"),
                 seq: u64_field(i, "seq"),
             })
-            petnames = List.map(arr_field(doc, "petnames"), |i| {
+            petnames = List.map(RocJson.get_array_or(doc, "petnames", []), |i| {
                 viewer: str_field(i, "viewer"),
                 target_did: str_field(i, "target_did"),
                 petname: str_field(i, "petname"),
             })
-            identities = List.map(arr_field(doc, "identities"), |i| {
+            identities = List.map(RocJson.get_array_or(doc, "identities", []), |i| {
                 did: str_field(i, "did"),
                 handle: str_field(i, "handle"),
-                verified: bool_field(i, "verified"),
+                verified: RocJson.get_bool_or(i, "verified", Bool.False),
                 rev: u64_field(i, "rev"),
             })
             {
@@ -414,14 +414,8 @@ restore = |text| match RocJson.decode(text) {
 utf8_scalar_count : List(U8) -> U64
 utf8_scalar_count = |bytes| List.count_if(bytes, |b| b < 128 or b >= 192)
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
+str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
     Ok(s) => s
     Err(_) => ""
 }
@@ -432,25 +426,13 @@ as_str_or_empty = |val| match RocJson.as_string(val) {
     Err(_) => ""
 }
 
-bool_field : RocJson, Str -> Bool
-bool_field = |val, key| match RocJson.as_bool(field(val, key)) {
-    Ok(b) => b
-    Err(_) => Bool.False
-}
-
 u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
+u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
     Ok(s) => match U64.from_str(s) {
         Ok(n) => n
         Err(_) => 0
     }
     Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
 }
 
 tail_after_first_space : Str -> Str
