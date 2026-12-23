@@ -336,3 +336,51 @@ test("a D1 log set up before the offset tables gains them on first use", async (
   assert.equal(await store.logHead(), 2);
   assert.equal(await new D1BridgeStore(binding).logOffsetsReady(), true);
 });
+
+test("the D1 stored-bytes meter is kept by triggers and always equals a full recount", async () => {
+  const { binding, db } = fakeD1();
+  const a = await importIdKey(new Uint8Array(32).fill(88));
+  const b = await importIdKey(new Uint8Array(32).fill(89));
+  // A database that already held events before the meter existed.
+  for (const statement of D1_BRIDGE_SCHEMA) {
+    if (!statement.includes("stored_bytes")) db.exec(statement);
+  }
+  const old = new D1BridgeStore(binding);
+  const aChain = await chainOf(a, 4);
+  await old.ingestBatch(aChain.slice(0, 2), NOW);
+  db.exec("DELETE FROM bridge_meta WHERE key = 'stored_bytes'");
+  for (const t of [
+    "events_ins",
+    "events_del",
+    "proofs_ins",
+    "proofs_del",
+    "waiting_pre",
+    "waiting_ins",
+    "waiting_del",
+  ]) {
+    db.exec(`DROP TRIGGER IF EXISTS bridge_bytes_${t}`);
+  }
+  const store = new D1BridgeStore(fakeD1Wrap(db));
+  await store.ensureSchema();
+  assert.equal(await store.storedBytes(), await store.sumStoredBytes());
+
+  // Waiting, release, a fork and expiry all move the meter.
+  const bChain = await chainOf(b, 3);
+  await store.ingestBatch([bChain[2], bChain[1]], NOW + 1);
+  assert.equal(await store.storedBytes(), await store.sumStoredBytes());
+  await store.ingestBatch([bChain[0], ...aChain.slice(2)], NOW + 2);
+  const rival = await signEvent(a, {
+    seq: 3,
+    backlink: aChain[2].idBytes,
+    kind: "message",
+    body: new TextEncoder().encode("rival"),
+  });
+  await store.ingestBatch([rival], NOW + 3);
+  assert.equal(await store.storedBytes(), await store.sumStoredBytes());
+  const c = await importIdKey(new Uint8Array(32).fill(90));
+  const cChain = await chainOf(c, 2);
+  await store.ingestBatch([cChain[1]], NOW + 4);
+  await store.expireWaiting(NOW + 4 + 8 * 24 * 3600 * 1000);
+  assert.equal(await store.storedBytes(), await store.sumStoredBytes());
+  assert.ok((await store.storedBytes()) > 0);
+});
