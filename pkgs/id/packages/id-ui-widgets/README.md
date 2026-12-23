@@ -63,6 +63,11 @@ highest positive amount is displayed as the lead; ties retain the
 first row in that same order. A closed snapshot can still display its
 lead, and an empty snapshot has no lead.
 
+Use `AuctionTicker.leading_rows(panel)` to show every visible row tied
+for the highest amount, still in host order. An empty panel returns an
+empty list; a closed panel still shows its tied rows. Use this list to
+label a tie, not to infer winners or change inventory.
+
 If the host decides who wins by submission time, pass that order
 explicitly. The projection does not infer time, visibility, or who is
 allowed to act. Use the host's authoritative result for any inventory
