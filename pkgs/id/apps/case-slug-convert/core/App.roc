@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import textkit.AsciiWords
 
 App := {}.{
     State : Model
@@ -104,70 +105,26 @@ apply_save = |model| {
     }
 }
 
-is_upper : U8 -> Bool
-is_upper = |b| b >= 65 and b <= 90
-
-is_lower : U8 -> Bool
-is_lower = |b| b >= 97 and b <= 122
-
-is_digit : U8 -> Bool
-is_digit = |b| b >= 48 and b <= 57
-
-lower_byte : U8 -> U8
-lower_byte = |b| if is_upper(b) { b + 32 } else { b }
-
-upper_byte : U8 -> U8
-upper_byte = |b| if is_lower(b) { b - 32 } else { b }
-
-## Split text into lower-cased words. Separators are any bytes that are
-## not ASCII letters or digits; a lower-to-upper camel hump also starts
-## a new word, so helloWorld and "Hello, World!" split the same way.
 words_of : Str -> List(Str)
-words_of = |text| {
-    step = |state, byte| {
-        alnum = is_upper(byte) or is_lower(byte) or is_digit(byte)
-        hump = is_upper(byte) and (match List.last(state.current) { Ok(prev) => is_lower(prev) or is_digit(prev), Err(_) => Bool.False })
-        if !alnum {
-            flush(state)
-        } else if hump {
-            flushed = flush(state)
-            { words: flushed.words, current: [lower_byte(byte)] }
-        } else {
-            { words: state.words, current: List.append(state.current, lower_byte(byte)) }
-        }
-    }
-    done = List.fold(Str.to_utf8(text), { words: [], current: [] }, step)
-    List.map(flush(done).words, Str.from_utf8_lossy)
-}
-
-flush : { words : List(List(U8)), current : List(U8) } -> { words : List(List(U8)), current : List(U8) }
-flush = |state| if List.is_empty(state.current) { state } else { { words: List.append(state.words, state.current), current: [] } }
-
-capitalized : Str -> Str
-capitalized = |word| match Str.to_utf8(word) {
-    [] => ""
-    [first, .. as rest] => Str.from_utf8_lossy(List.concat([upper_byte(first)], rest))
-}
-
-upper_word : Str -> Str
-upper_word = |word| Str.from_utf8_lossy(List.map(Str.to_utf8(word), upper_byte))
+words_of = |source_text| AsciiWords.split(source_text, 4096) ?? []
 
 slug : Str -> Str
-slug = |text| Str.join_with(words_of(text), "-")
+slug = |source_text| AsciiWords.format_words(words_of(source_text), AsciiWords.Style.Kebab)
 
 formats : Str -> List(Str)
-formats = |text| {
-    words = words_of(text)
-    titled = List.map(words, capitalized)
+formats = |source_text| {
+    words = words_of(source_text)
+    sentence = Str.join_with(List.map_with_index(words, |word, i|
+        if i == 0 { AsciiWords.format_words([word], AsciiWords.Style.Title) } else { word }), " ")
     [
-        "Sentence: ${Str.join_with(List.map_with_index(words, |w, i| if i == 0 { capitalized(w) } else { w }), " ")}",
-        "Title: ${Str.join_with(titled, " ")}",
-        "camelCase: ${Str.join_with(List.map_with_index(words, |w, i| if i == 0 { w } else { capitalized(w) }), "")}",
-        "PascalCase: ${Str.join_with(titled, "")}",
-        "snake_case: ${Str.join_with(words, "_")}",
-        "kebab-case: ${Str.join_with(words, "-")}",
-        "SCREAMING_SNAKE: ${Str.join_with(List.map(words, upper_word), "_")}",
-        "Slug: ${Str.join_with(words, "-")}",
+        "Sentence: ${sentence}",
+        "Title: ${AsciiWords.format_words(words, AsciiWords.Style.Title)}",
+        "camelCase: ${AsciiWords.format_words(words, AsciiWords.Style.Camel)}",
+        "PascalCase: ${AsciiWords.format_words(words, AsciiWords.Style.Pascal)}",
+        "snake_case: ${AsciiWords.format_words(words, AsciiWords.Style.Snake)}",
+        "kebab-case: ${AsciiWords.format_words(words, AsciiWords.Style.Kebab)}",
+        "SCREAMING_SNAKE: ${AsciiWords.format_words(words, AsciiWords.Style.Constant)}",
+        "Slug: ${AsciiWords.format_words(words, AsciiWords.Style.Kebab)}",
     ]
 }
 
@@ -220,3 +177,13 @@ expect update(init(0), 1, "save").ok == Bool.False
 expect restore(snapshot(update(update(init(0), 1, "convert Hello, World App!"), 1, "save"))) == { input: "Hello, World App!", saved: ["Hello, World App!"], message: help, ok: Bool.True }
 expect Str.contains(records(update(init(0), 1, "convert Hello, World App!")), "hello-world-app")
 expect Str.contains(view(update(init(0), 1, "convert Hello, World App!")), "Text Case & Slug Converter")
+
+expect {
+    converted = update(init(0), 1, "convert HTTPServer2Mode")
+    saved = update(converted, 1, "save")
+    recovered = restore(snapshot(saved))
+    converted.ok and converted.message == "Converted: http-server2-mode"
+        and List.contains(formats(converted.input), "SCREAMING_SNAKE: HTTP_SERVER2_MODE")
+        and List.contains(formats(converted.input), "PascalCase: HttpServer2Mode")
+        and recovered.input == "HTTPServer2Mode" and recovered.saved == ["HTTPServer2Mode"]
+}

@@ -2,7 +2,7 @@ import {lanternScreen} from './lanterns.mjs'
 import {poseClock} from './expressions.mjs'
 import {stitch} from './wardrobe.mjs'
 import {chairAt} from './play.mjs'
-import {genreScreenMotif,resolveCabinetImageChain,resolvePrimaryGenre} from './cabinet.mjs'
+import {cabinetScreenSourceRect,genreScreenMotif,resolveCabinetImageChain,resolvePrimaryGenre} from './cabinet.mjs'
 
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
 export const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
@@ -23,7 +23,7 @@ function glint(c,x,y,color) {
   box(c,x,y-2,2,6,color)
 }
 
-// Use the isolated face transform from the same immutable edition-2 generator
+// Use the isolated face transform from the same immutable edition-2/3 generator
 // as the profile editor. No player-supplied markup reaches the SVG parser.
 function faceImage(profiles,id,variant,hue,palette) {
   const traits=profiles.decodePortrait(variant)??profiles.portraitFor(id)
@@ -224,7 +224,7 @@ export function art(api,onReady) {
       const n=sprite?.n??seed(id)
       const retries=sprite?.retries??0
       let head=null,failed=false
-      if(profiles && (!variant || variant.startsWith('p2:'))) {
+      if(profiles && (!variant || variant.startsWith('p2:') || variant.startsWith('p3:'))) {
         try { head=faceImage(profiles,id,variant,p.hue,p.palette); if(!head) failed=true } catch { failed=true }
       }
       const primary=p.color||coatOverride||neon[n%neon.length],trim=trimOverride||neon[(n>>>8)%neon.length]
@@ -428,14 +428,16 @@ export function art(api,onReady) {
     if(idx>=entry.chain.length){
       entry.index=entry.chain.length
       entry.img=null
+      entry.url=null
       entry.status='exhausted'
       return
     }
     entry.index=idx
     const url=entry.chain[idx]
     let img
-    try{img=new Image()}catch{entry.img=null;entry.status='exhausted';return}
+    try{img=new Image()}catch{entry.img=null;entry.url=null;entry.status='exhausted';return}
     entry.img=img
+    entry.url=url
     let settled=false
     if('decoding' in img)img.decoding='async'
     img.onload=()=>{
@@ -465,7 +467,7 @@ export function art(api,onReady) {
     const key=chain.join('\n')
     let entry=cabinetImageCache.get(key)
     if(!entry){
-      entry={chain,index:0,img:null,status:'loading'}
+      entry={chain,index:0,img:null,url:null,status:'loading'}
       if(cabinetImageCache.size>=CABINET_IMAGE_CACHE_MAX){
         cabinetImageCache.delete(cabinetImageCache.keys().next().value)
       }
@@ -473,7 +475,9 @@ export function art(api,onReady) {
       loadCabinetStep(key,entry,0)
     }
     if(entry.status==='exhausted')return null
-    return entry.img?.complete&&entry.img.naturalWidth>0?entry.img:null
+    return entry.img?.complete&&entry.img.naturalWidth>0&&entry.url
+      ? {img:entry.img,url:entry.url}
+      : null
   }
   function drawGenreScreen(c,motif,r,color,accent,t,n){
     switch(motif){
@@ -646,21 +650,13 @@ export function art(api,onReady) {
     c.beginPath()
     c.rect(0,0,40,29)
     c.clip()
-    const img=cabinetImage(game)
-    if(img){
-      const sw=40,sh=29
-      const nw=img.naturalWidth,nh=img.naturalHeight||sh
-      const imgAspect=nw/nh,boxAspect=sw/sh
-      let dw=sw,dh=sh,dx=0,dy=0
-      if(Number.isFinite(imgAspect)&&imgAspect>0){
-        if(imgAspect>boxAspect){
-          dh=sh;dw=sh*imgAspect;dx=(sw-dw)/2
-        }else{
-          dw=sw;dh=sw/imgAspect;dy=(sh-dh)/2
-        }
-      }
+    const resolved=cabinetImage(game)
+    const rect=resolved
+      ? cabinetScreenSourceRect(resolved.url,resolved.img.naturalWidth,resolved.img.naturalHeight||29,40,29)
+      : null
+    if(resolved&&rect){
       c.imageSmoothingEnabled=true
-      c.drawImage(img,dx,dy,dw,dh)
+      c.drawImage(resolved.img,rect.sx,rect.sy,rect.sw,rect.sh,0,0,40,29)
     }else{
       for(let j=0;j<12;j++) r((j*13+n)%40,(j*19+Math.floor(t/2))%29,1,1,'#efe3ff98')
       // Attract screens are original geometric miniatures, independent of the launched game.

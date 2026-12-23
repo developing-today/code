@@ -639,13 +639,17 @@ export function warehouse(api) {
   function signal(phase) {
     api.transit?.({phase,source:trip.from.station,target:trip.to.station,returning:trip.from.kind==='iris'})
   }
-  function begin(o,target) {
+  function begin(o,target,history) {
     if(!api.online()) {api.say('Maintenance'); return}
     const returning=o.kind==='iris'
     let plan
     if(returning){
       let stops
       try{stops=registered()}catch{api.say('Maintenance');return}
+      if(history){
+        if(api.freight?.()!==history.snapshot){api.say('Reopen the return map');return}
+        stops=history.stops
+      }
       plan=routeTrip({...o.station,kind:'iris'},target,stops)
       if(!plan.length) return
     } else {
@@ -670,8 +674,9 @@ export function warehouse(api) {
   function map(o,mode) {
     const s=o.station, k=key(s), back=mode==='return', full=mode==='map'
     if(full){taps=0;last=0}
-    let confirmed
-    try{confirmed=registered()}catch{api.say('Maintenance');return true}
+    let recent
+    try{recent=registered()}catch{api.say('Maintenance');return true}
+    let confirmed=recent,history=null
     let message='WELCOME'
     if(full&&!confirmed[k]&&!prefs.entries[k]){
       message=Object.keys(prefs.entries).length?'REGISTERED':'INITIALIZED'
@@ -782,6 +787,33 @@ export function warehouse(api) {
       b.onclick=fn
       list.append(b)
     }
+    // Hold one private page at a time. Historical rows never become local
+    // discoveries or entitlements, and the server rechecks the selected trip.
+    const snapshot=back&&api.stationPage?api.freight?.():null
+    let cursor=snapshot?.nextCursor,loading=false,closed=false
+    if(snapshot)api.onClose(()=>{closed=true})
+    async function older(){
+      if(loading||closed)return
+      loading=true
+      status.textContent='Loading older stops…'
+      try{
+        const page=await api.stationPage(cursor)
+        if(closed)return
+        if(!snapshot||api.freight?.()!==snapshot||page?.actor!==snapshot.actor||
+           !Array.isArray(page.entries)||page.entries.length>128||
+           !page.entries.every(p=>validPt(p)&&entry(p))||
+           (page.hasMore&&(!Number.isSafeInteger(page.nextCursor)||page.nextCursor<1||page.nextCursor>=cursor)))
+          throw Error('Invalid station page')
+        confirmed=Object.fromEntries(page.entries.map(p=>[key(p),p]))
+        if(recent['0,0'])confirmed['0,0']=recent['0,0']
+        history={snapshot,stops:confirmed}
+        cursor=page.hasMore?page.nextCursor:null
+        pages=16
+        refresh()
+        status.textContent='Older stops'
+      }catch{if(!closed)status.textContent='Could not load stops. Reopen the map or retry.'}
+      finally{loading=false}
+    }
     function refresh() {
       list.replaceChildren()
       const needle=search.value
@@ -829,6 +861,13 @@ export function warehouse(api) {
         }
       }
       if(n>pages) button('…',()=>{ pages+=16;refresh() })
+      if(cursor)button('Older stops',older)
+      if(history)button('Recent stops',()=>{
+        if(loading)return
+        history=null;confirmed=recent;cursor=snapshot.nextCursor;pages=16
+        refresh()
+        status.textContent='Recent stops'
+      })
     }
     mark.hidden=!full
     mark.onclick=()=>{
@@ -876,7 +915,7 @@ export function warehouse(api) {
         if(remote?.warned&&!prefs.warned){prefs.warned=true;save()}
         api.say('Alrighty')
       }
-      begin(o,p)
+      begin(o,p,history)
     }
     search.oninput=()=>{pages=16;refresh()}
     refresh()
