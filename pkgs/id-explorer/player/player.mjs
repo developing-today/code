@@ -46,7 +46,7 @@ import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
-import { createGridCanvas } from "./club/grid-canvas.mjs";
+import { createGridCanvas, abyssPanelActions, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -729,6 +729,7 @@ const hints = {
   "slipstream-sleds":"Choose one action for each rider; the round resolves when both have chosen.",
 };
 const buttons = {
+  "abyss-ledger":["map","w","f","a","x","d","z","s","stairs","inv","talk","ledger","quests","shop","commands"],
   "chess":["a","w","s","d"," "], "checkers":["a","w","s","d"," "],
   "pacifism":["a","w","s","d","restart"], "asteroids":["ArrowLeft","ArrowUp","ArrowRight"," ","h","restart"],
   "space-invaders":["a","d"," ","Enter"], "territory":["h","j","k","l"," "],
@@ -743,6 +744,7 @@ const buttons = {
 };
 const arrowNames = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"];
 const touchLabels = {
+  "abyss-ledger":["Map","↑","Skill","←","Wait","→","Tonic","↓","To stairs","Bag","Talk","Run history","Quests","Shop","Commands"],
   "chess":["←","↑","↓","→","Select"], "checkers":["←","↑","↓","→","Select"],
   "pacifism":["←","↑","↓","→","Restart"], "asteroids":["Turn ←","Thrust","Turn →","Fire","Jump","Restart"],
   "space-invaders":["←","→","Fire","Next"], "territory":["←","↓","↑","→","Claim"],
@@ -800,6 +802,11 @@ function controls(kind) {
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
   const needsResetButton = Boolean(game) && !keys.includes("reset") && !keys.includes("restart");
   const allKeys = needsResetButton ? [...keys, "reset"] : keys;
+  if (id==="abyss-ledger") {
+    $("line").hidden=true;
+    $("keys").classList.add("abyss-controls");
+    surface.classList.add("abyss-surface");
+  }
   $("keys").replaceChildren(...allKeys.map((key,i)=>{
     const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
@@ -810,6 +817,22 @@ function controls(kind) {
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
     b.onclick = () => {
+      if (id==="abyss-ledger") {
+        if (key==="commands") {
+          $("line").hidden=!$("line").hidden;
+          if (!$("line").hidden) $("command").focus();
+          return;
+        }
+        if (key==="stairs") {
+          const rows=extractTextGrid(app.view())?.rows;
+          if (!rows) { input("map"); return; }
+          const y=rows.findIndex(row=>row.includes(">"));
+          const step=y<0 ? "" : abyssStep(rows,rows[y].indexOf(">"),y);
+          if (step) input(step);
+          else $("keys").querySelector('[data-key="stairs"]').textContent="Path blocked";
+          return;
+        }
+      }
       if (id==="basalt-borough" && key==="retry" && !confirm("Start this district over? Earlier stars will stay.")) return;
       input(!pad && screenKeys.includes(key) ? encode(key) : key);
       surface.focus({preventScroll:true});
@@ -1702,6 +1725,16 @@ function paint(preserve = false, steering = false) {
       $("graphics").hidden = false;
     } else if (gridCanvas) {
       const preEl = surface.querySelector("pre.plain-pre, pre.screen-grid");
+      if (id==="abyss-ledger") {
+        const stairs=$("keys").querySelector('[data-key="stairs"]');
+        if (stairs) stairs.textContent="To stairs";
+        for (const [key,label] of abyssPanelActions(rawText)) {
+          const action=document.createElement("button");
+          action.textContent=label;
+          action.onclick=()=>input(key);
+          surface.append(action);
+        }
+      }
       if (preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated)) {
         $("graphics").hidden = false;
       }

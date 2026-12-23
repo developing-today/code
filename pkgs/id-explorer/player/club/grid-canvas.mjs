@@ -336,6 +336,11 @@ function drawExtractedGrid(ctx, id, grid, zones) {
       const pal = tilePalette(token, id);
       const x = left + c * cell;
       const y = top + r * cell;
+      if (id==="abyss-ledger") {
+        drawAbyssTile(ctx,token,x,y,cell);
+        zones.push([x,y,cell,cell,()=>abyssStep(grid.rows,c,r)]);
+        continue;
+      }
       const pad = cell >= 16 ? 1.5 : 0.75;
       ctx.fillStyle = pal.bg;
       roundRect(ctx, x + pad, y + pad, cell - pad * 2, cell - pad * 2, Math.min(4, cell * 0.2));
@@ -461,6 +466,11 @@ export function createGridCanvas(id, send) {
         heading.style.overflowWrap = "anywhere";
       }
     }
+    if (id==="abyss-ledger") {
+      lines.pop(); // Keyboard shortcut list is still available in Text mode.
+      if (lines.at(-1)?.startsWith("Floor 1. WASD")) lines.pop();
+      lines.push("Tap a tile to step or attack. Gold hat · merchant. White steps · descend.");
+    }
     const footerText = end >= 0 && end + 1 < lines.length
       ? lines.slice(end + 1).join("\n")
       : (start < 0 ? lines.slice(1).join("\n") : "");
@@ -487,4 +497,67 @@ export function createGridCanvas(id, send) {
     pre.replaceChildren(title, heading, hidden, canvas, footer);
     return true;
   };
+}
+
+// Each tap is exactly one Roc turn. Recompute after every step so the
+// player can react to moving enemies, hazards and newly uncovered tiles.
+export function abyssStep(rows,tx,ty) {
+  const sy=rows.findIndex(row=>row.includes("@"));
+  if (sy<0 || !rows[ty]?.[tx] || rows[ty][tx]==="#") return "";
+  const sx=rows[sy].indexOf("@");
+  const seen=new Set([sy*19+sx]), queue=[[sx,sy,""]];
+  for (const [x,y,first] of queue) {
+    if (x===tx && y===ty) return first;
+    for (const [dx,dy,key] of [[1,0,"d"],[0,1,"s"],[-1,0,"a"],[0,-1,"w"]]) {
+      const nx=x+dx,ny=y+dy,tile=rows[ny]?.[nx],cell=ny*19+nx;
+      if (!tile || tile==="#" || seen.has(cell)) continue;
+      if ((nx!==tx || ny!==ty) && "M^>".includes(tile)) continue;
+      seen.add(cell);
+      queue.push([nx,ny,first||key]);
+    }
+  }
+  return "";
+}
+
+const abyssIcons={
+  "@":["..mmmmm.","..mwwmm.",".mmkkkm.",".mmwkwm.","..mmmmm.","wmmbbmmw",".mmbbmm.","..m..m.."],
+  "e":["........","........","..rrrr..",".rrrrrr.","rrkwkwrr","rrrrrrrr","rkrkkrkr","........"],
+  "E":["g......g","gg.rr.gg",".rrrrrr.",".rkkkkr.","rrgyygrr",".rrrrrr.",".rrkkrr.",".g....g."],
+  "B":["y..yy..y","gygyygyg",".gggggg.","rrkrrkrr","rwyrrywr","rrrkkrrr","grrrrrrg",".g....g."],
+  "M":["...g....","..ggg...",".gggggg.","gggggggg","..wkkw..",".ggyygg.","gggyyggg","..g..g.."],
+  "$":["........",".gyyyyg.","gyggggyg","gkkkkkkg","yyyyyyyy","ggryyrrg","ggrrrrgg",".gggggg."],
+  "+":["...w....","..wmw...",".wmwmw..","..wmw...","...w....","..mmm...",".mmwwmm.","bbbbbbbb"],
+  ">":["kkkkkkkk","kkkkkkww","kkkkkkbb","kkkkwwbb","kkkkbbbb","kkwwbbbb","kkbbbbbb","wwbbbbbb"],
+  "g":["..llll..",".llllll.","llkllkll","llkllkll","llllllll","llllllll","ll.ll.ll","l......l"],
+  "^":["........","........","........","...r....",".r.w..r.",".wrwr.w.","rwrwrwrw","rrrrrrrr"],
+};
+const abyssInk={m:MINT,w:"#ffffff",k:"#08132b",g:"#d28b38",y:GOLD,b:"#7399ce",r:CORAL,l:LILAC};
+
+export function drawAbyssTile(ctx,token,x,y,size) {
+  const block=(color,u,v,w,h)=>{
+    ctx.fillStyle=color;
+    ctx.fillRect(x+u*size/8,y+v*size/8,w*size/8,h*size/8);
+  };
+  block("#0c1529",0,0,8,8);
+  if(token==="#"){
+    block("#3d5074",0,0,7.7,7);
+    block("#687fa7",0,0,7.7,1);
+    block("#273952",0,5,7.7,2);
+    return;
+  }
+  block(token==="@"?"#18525a":"#172641",.2,.2,7.6,7.6);
+  abyssIcons[token]?.forEach((row,v)=>{
+    for(let u=0;u<row.length;u++) if(row[u]!==".") block(abyssInk[row[u]],u,v,1.04,1.04);
+  });
+}
+
+// Expose only the merchant's current stock and current inventory indices.
+export function abyssPanelActions(text) {
+  const actions=[];
+  for (const [,id,price,count] of text.matchAll(/^([a-z0-9_]+): (\d+)g \(stock (\d+)\)$/gm)) {
+    if(Number(count)>0) actions.push(["buy "+id,"Buy "+id.replaceAll("_"," ")+" · "+price+"g"]);
+  }
+  for (const [,idx,name] of text.matchAll(/^(\d+): (.+?) x\d+ \(wt \d+\)$/gm))
+    actions.push(["equip "+idx,"Equip "+name]);
+  return actions;
 }
