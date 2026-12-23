@@ -43,13 +43,17 @@ def validate_catalog_metadata(app_id: str, meta: dict, icon_dir: Path) -> None:
     if not isinstance(primary, str) or not GENRE_SLUG_RE.fullmatch(primary):
         raise ValueError(f"missing or invalid primaryGenre {primary!r} for {app_id}")
     if primary != genres[0]:
-        raise ValueError(f"primaryGenre {primary!r} != genres[0] {genres[0]!r} for {app_id}")
+        raise ValueError(
+            f"primaryGenre {primary!r} != genres[0] {genres[0]!r} for {app_id}"
+        )
     icon_file = icon_dir / f"{app_id}.svg"
     if icon_dir.is_dir() and not icon_file.is_file():
         raise ValueError(f"missing cabinet icon SVG for {app_id}: {icon_file}")
     genre_icon_file = icon_dir / "genres" / f"{primary}.svg"
     if icon_dir.is_dir() and not genre_icon_file.is_file():
-        raise ValueError(f"missing genre fallback SVG for {app_id} ({primary}): {genre_icon_file}")
+        raise ValueError(
+            f"missing genre fallback SVG for {app_id} ({primary}): {genre_icon_file}"
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -128,9 +132,13 @@ def main(argv: list[str] | None = None) -> int:
         out.write_text(result)
     elif result != out.read_text():
         raise SystemExit("Regenerate packaged.json with python3 catalog.py --write")
-    print(f"Found {len(rows)} ID apps ({sum(not r['service'] for r in rows)} Roc modules)")
+    print(
+        f"Found {len(rows)} ID apps ({sum(not r['service'] for r in rows)} Roc modules)"
+    )
     if skipped:
-        print(f"Skipped {len(skipped)} apps with no browser surface: {', '.join(skipped)}")
+        print(
+            f"Skipped {len(skipped)} apps with no browser surface: {', '.join(skipped)}"
+        )
     return 0
 
 
