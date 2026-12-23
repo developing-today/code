@@ -206,6 +206,8 @@ final class IrohRemoteBridge {
             };
         } catch (JSONException failed) {
             return error("encode_failed");
+        } catch (RuntimeException failed) {
+            return error("transport_failed");
         }
     }
 
@@ -247,7 +249,9 @@ final class IrohRemoteBridge {
             if (sessionId <= 0L) {
                 return error("start_failed").put("fallback", "relay");
             }
-            activeSessions.add(sessionId);
+            if (!activeSessions.add(sessionId)) {
+                return error("duplicate_session");
+            }
         }
         return new JSONObject()
                 .put("type", "started")
@@ -312,7 +316,9 @@ final class IrohRemoteBridge {
             return error("unknown_session");
         }
         if (available) {
-            transport.stop(sessionId);
+            try {
+                transport.stop(sessionId);
+            } catch (RuntimeException ignored) {}
         }
         return new JSONObject()
                 .put("type", "stopped")
