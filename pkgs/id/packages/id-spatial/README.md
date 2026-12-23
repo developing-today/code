@@ -84,6 +84,13 @@ It checks the total before sampling, and accepts at most the supplied
 budget or 65,536 cells, whichever is smaller. This supports previews
 and brushes, not pathfinding or collision detection.
 
+Call `GridLine.waypoint_budget(bounds, waypoints)` when you only need
+the count, such as before allocating a preview buffer. It applies the
+same path validation and 65,536-cell hard cap without sampling. For
+three waypoints `(0,0) → (3,0) → (3,2)`, the result is 6: the two
+segments share the join cell. Compare the count with your own display
+budget and pass that budget to `trace_waypoints` if you need the cells.
+
 Use `FieldOfView.trace_budget(bounds, origin, radius)` to get the exact
 geometric budget required by `scan` without an opacity callback. It
 validates the same bounds, origin, and radius; walls do not lower the
