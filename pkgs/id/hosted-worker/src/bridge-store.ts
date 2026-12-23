@@ -922,17 +922,37 @@ export class BridgeStore {
   /** The applied prefix is a pure function of stored events and the
    * lowest fork proof; recompute the author's chain row from them. */
   private refreshAuthor(author: string): ChainState {
+    // Every seq below the stored next_seq is present (events are never
+    // removed but by the drain, which drops the chain row too), so the
+    // contiguous run is found by reading only from there: one or two
+    // rows per append, not the author's whole chain.
+    const prior = this.chainOf(author);
     const rows = this.sql
-      .exec("SELECT seq, id FROM bridge_events WHERE author = ? ORDER BY seq ASC", author)
+      .exec(
+        "SELECT seq, id FROM bridge_events WHERE author = ? AND seq >= ? ORDER BY seq ASC",
+        author,
+        prior.next_seq,
+      )
       .toArray();
-    let run = 0;
+    let run = prior.next_seq;
+    const idAt = new Map<number, string>();
     for (const row of rows) {
       if (Number(row.seq) !== run) break;
+      idAt.set(run, row.id as string);
       run += 1;
     }
     const proof = this.lowestProof(author);
     const next = proof ? Math.min(run, proof.seq) : run;
-    const head = next > 0 ? (rows[next - 1].id as string) : null;
+    // A fork below the old next_seq freezes the chain lower down: its
+    // head is then an event the forward read did not cover.
+    const head =
+      next === 0
+        ? null
+        : next === prior.next_seq
+          ? prior.head
+          : next > prior.next_seq
+            ? (idAt.get(next - 1) ?? null)
+            : (this.storedAt(author, next - 1)?.id ?? null);
     const chain: ChainState = { next_seq: next, head, frozen: proof !== null };
     this.sql.exec(
       `INSERT OR REPLACE INTO bridge_chains (author, next_seq, head, frozen)
