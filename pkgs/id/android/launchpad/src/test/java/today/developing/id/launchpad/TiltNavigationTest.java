@@ -110,6 +110,38 @@ public class TiltNavigationTest {
         assertNull(TiltNavigation.screenVerticalRate(sample, 45));
     }
 
+    @Test public void launchpadDefaultsStepOnAFlickButNotWhileReading() {
+        TiltSensorTest.FakeSource source = new TiltSensorTest.FakeSource();
+        TiltSensor sensor = new TiltSensor(source);
+        List<TiltNavigation.Action> actions = new ArrayList<TiltNavigation.Action>();
+        sensor.addListener(new TiltNavigation(TiltNavigation.DEFAULT_TRIGGER_RAD_S,
+                TiltNavigation.DEFAULT_NEUTRAL_RAD_S, TiltNavigation.DEFAULT_MAX_GAP_US,
+                () -> 0, actions::add));
+        sensor.activate(START_NS);
+        long now = START_NS;
+        // Hand tremor while reading, then one flick each way at 50 Hz.
+        double[] trace = {0.05, -0.2, 0.3, -0.1, 0.2, 2.1, 1.2, 0.1, -0.25, -2.4, -0.8, 0.0};
+        for (double rate : trace) {
+            now += STEP_NS;
+            source.reading(0f, (float) rate, 0f, now);
+        }
+        assertEquals(Arrays.asList(TiltNavigation.Action.RIGHT, TiltNavigation.Action.LEFT), actions);
+    }
+
+    @Test public void stepsMoveFocusLikeTabAndSurfaceRotationsAreQuarterTurns() {
+        // Oracle: android.view.View.FOCUS_FORWARD = 2, FOCUS_BACKWARD = 1
+        // (android-35 android.jar); Surface.ROTATION_0..270 = 0..3.
+        assertEquals(2, TiltNavigation.focusDirection(TiltNavigation.Action.RIGHT));
+        assertEquals(1, TiltNavigation.focusDirection(TiltNavigation.Action.LEFT));
+        assertEquals(0, TiltNavigation.degreesForSurfaceRotation(0));
+        assertEquals(90, TiltNavigation.degreesForSurfaceRotation(1));
+        assertEquals(180, TiltNavigation.degreesForSurfaceRotation(2));
+        assertEquals(270, TiltNavigation.degreesForSurfaceRotation(3));
+        assertEquals(-1, TiltNavigation.degreesForSurfaceRotation(4));
+        assertNull(TiltNavigation.screenVerticalRate(new TiltSensor.Sample(1, 1, 1, 0),
+                TiltNavigation.degreesForSurfaceRotation(-1)));
+    }
+
     @Test public void thresholdsMustLeaveRoomBetweenNeutralAndTrigger() {
         double[][] bad = {
             {0.5, 0.5}, {0.2, 0.5}, {1.0, -0.1}, {Double.NaN, 0.1}, {Double.POSITIVE_INFINITY, 0.1},
