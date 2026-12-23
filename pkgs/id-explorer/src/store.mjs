@@ -5,9 +5,115 @@ import packagedApps from "./packaged.json" with { type: "json" };
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
 import { POOL_EXCLUDED_IDS, isPoolExcluded } from "./pool-id.mjs";
 
+export const GENRE_CATALOG = Object.freeze([
+  "action", "action-roguelike", "adventure", "arcade", "automation",
+  "bbs-door", "beat-em-up", "board", "bot-wars", "bullet-heaven",
+  "calculator", "card", "collaboration", "cybersecurity", "deckbuilder",
+  "dev-tool", "dice", "dungeon-crawler", "economy", "everyday-tool",
+  "falling-sand", "fighting", "indie", "logic", "maze",
+  "mmorpg", "music", "platform", "precision-platformer", "productivity",
+  "programming", "push-your-luck", "puzzle", "replay-overlay", "roguelike",
+  "rpg", "sandbox", "simulation", "social", "strategy",
+  "survivors-like", "tabletop", "tactics", "utility",
+]);
+const GENRE_CATALOG_SET = new Set(GENRE_CATALOG);
+const GENRE_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const RESERVED_PROTO_IDS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+
+export function isValidGenreSlug(value) {
+  return typeof value === "string" && value.length >= 1 && value.length <= 32 &&
+    GENRE_SLUG_PATTERN.test(value) && !RESERVED_PROTO_IDS.has(value);
+}
+
+export function genreFallbackIcon(primaryGenre) {
+  const slug = typeof primaryGenre === "string" ? primaryGenre.trim() : "";
+  if (isValidGenreSlug(slug) && GENRE_CATALOG_SET.has(slug)) {
+    return `/try/store/cabinet-icons/genres/${slug}.svg`;
+  }
+  return "/try/store/cabinet-icons/genres/default.svg";
+}
+
+export function normalizeRegistrationGenres(primaryGenre, genres) {
+  const primary = typeof primaryGenre === "string" ? primaryGenre.trim() : "";
+  check(isValidGenreSlug(primary), "Choose a primary genre");
+  let extras = [];
+  if (genres !== undefined && genres !== null) {
+    check(Array.isArray(genres) && genres.length <= 8, "Invalid genres");
+    const seen = new Set([primary]);
+    for (const raw of genres) {
+      check(typeof raw === "string", "Invalid genres");
+      const slug = raw.trim();
+      check(isValidGenreSlug(slug), "Invalid genres");
+      if (!seen.has(slug)) {
+        seen.add(slug);
+        extras.push(slug);
+      }
+    }
+  }
+  const normalized = [primary, ...extras];
+  check(normalized.length <= 8, "Use up to 8 genres");
+  return { primaryGenre: primary, genres: normalized };
+}
+
+const FALLBACK_GENRES_BY_ID = new Map([
+  ["flight", ["simulation", "sandbox"]],
+  ["crew-calls", ["social", "productivity"]],
+  ["signal-loom", ["puzzle", "logic"]],
+  ["table-workshop", ["productivity", "utility"]],
+  ["peers", ["utility", "dev-tool"]],
+  ["graph", ["productivity", "utility"]],
+  ["web-wasm", ["platform", "dev-tool"]],
+  ["aurora-reach", ["action", "adventure"]],
+  ["chord-scale-finder", ["music", "utility"]],
+  ["color-contrast-palette", ["dev-tool", "utility"]],
+  ["data-schema-format", ["dev-tool", "programming"]],
+  ["date-business-days", ["calculator", "everyday-tool"]],
+  ["drive-time", ["calculator", "everyday-tool"]],
+  ["env-config-audit", ["dev-tool", "cybersecurity"]],
+  ["http-request-craft", ["dev-tool", "programming"]],
+  ["koi-koi", ["card", "tabletop"]],
+  ["layout", ["utility", "productivity"]],
+  ["lending", ["social", "productivity"]],
+  ["log-trace-slicer", ["dev-tool", "utility"]],
+  ["lora-link-budget", ["calculator", "utility"]],
+  ["mexican-train", ["board", "tabletop"]],
+  ["moving-load-estimator", ["calculator", "everyday-tool"]],
+  ["notes-wall", ["productivity", "collaboration"]],
+  ["notion", ["productivity", "collaboration"]],
+  ["password-entropy", ["cybersecurity", "utility"]],
+  ["paycheck-estimator", ["calculator", "everyday-tool"]],
+  ["recipe-scaler", ["calculator", "everyday-tool"]],
+  ["recommendations", ["social", "utility"]],
+  ["screen-dpi-aspect", ["calculator", "utility"]],
+  ["sticky-didit", ["productivity", "utility"]],
+  ["stitch-row-counter", ["everyday-tool", "utility"]],
+  ["yarn-yardage-scaler", ["calculator", "everyday-tool"]],
+]);
+
+function categoryFallbackGenre(item) {
+  if (item.kind === "platform") return "platform";
+  if (item.category === "game") return "arcade";
+  if (item.category === "simulation") return "simulation";
+  if (item.category === "social") return "social";
+  return "utility";
+}
+
+function ensureSeedGenres(item) {
+  const rawGenres = Array.isArray(item.genres) ? item.genres.filter(isValidGenreSlug) : [];
+  const rawPrimary = isValidGenreSlug(item.primaryGenre) ? item.primaryGenre : "";
+  const idFallback = FALLBACK_GENRES_BY_ID.get(item.id);
+  const primaryGenre = rawPrimary || rawGenres[0] || idFallback?.[0] || categoryFallbackGenre(item);
+  const sourceList = rawGenres.length ? rawGenres : (idFallback ?? [primaryGenre]);
+  const genres = [primaryGenre, ...new Set(sourceList.filter(g => g !== primaryGenre))].slice(0, 8);
+  const cabinetIcon = (typeof item.cabinetIcon === "string" && isSafeWebPath(item.cabinetIcon))
+    ? item.cabinetIcon
+    : genreFallbackIcon(primaryGenre);
+  return { ...item, primaryGenre, genres, cabinetIcon };
+}
+
 const PACKAGED_SEED_META = new Map(packagedApps.map(app => [app.id, app]));
 const SEED_META_FIELDS = [
-  "category", "genres", "tags", "playStyle", "era", "players",
+  "category", "primaryGenre", "genres", "tags", "playStyle", "era", "players",
   "mechanics", "hasReplayOverlay", "hasProgression",
   "graphIntegrated", "qualityTier", "qualityScore",
   "cabinetIcon", "screenshot",
@@ -30,8 +136,10 @@ const seeds = [
       if (pkgMeta[field] !== undefined) meta[field] = pkgMeta[field];
     }
   }
-  return {
+  const hardcodedGenres = FALLBACK_GENRES_BY_ID.get(id);
+  const entry = {
     ...meta,
+    ...(hardcodedGenres && !meta.genres?.length ? { primaryGenre: hardcodedGenres[0], genres: [...hardcodedGenres] } : {}),
     id, namespace:"id", name:id, title, description, launch, audience, required,
     kind: id === "web-wasm" ? "platform" : "app", platforms:["Web"],
     optional: asset === "/try/everyday.download" ? ["Local storage"] : [],
@@ -41,7 +149,8 @@ const seeds = [
       "/try/flight.download":"ID-Flight.html", "/try/tables.download":"ID-Tables.html", "/try/everyday.download":"ID-Everyday.html", "/try/runtime.mjs":"runtime.mjs",
     }[asset] ?? null
   };
-}).concat(bundled);
+  return entry;
+}).concat(bundled).map(ensureSeedGenres);
 
 function check(ok, message, status = 400) {
   if (!ok) throw Object.assign(new Error(message), {status});
@@ -79,7 +188,6 @@ const KNOWN_PLATFORMS = new Set([
   "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh",
 ]);
 const APP_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const RESERVED_PROTO_IDS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
 const PACKAGED_BY_ID = new Map(packagedApps.map(app => [app.id, app]));
 const WEB_APP_IDS = new Set(["super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
 const SERVICE_IDS = new Set(["atlas-notes", "meeting-planner"]);
@@ -228,6 +336,9 @@ export const WORLD_ONLY_APPS = [
     version: "0.1.0",
     kind: "app",
     programKind: "roc-world",
+    primaryGenre: "board",
+    genres: ["board", "strategy", "tabletop"],
+    cabinetIcon: "/try/store/cabinet-icons/hnefatafl.svg",
     worldOnly: true,
     platforms: ["World"],
     supportedPlatforms: ["roc-world"],
@@ -263,6 +374,9 @@ export const WORLD_ONLY_APPS = [
     version: "0.1.0",
     kind: "app",
     programKind: "roc-world",
+    primaryGenre: "strategy",
+    genres: ["strategy", "tactics"],
+    cabinetIcon: "/try/store/cabinet-icons/quiet-march.svg",
     worldOnly: true,
     platforms: ["World"],
     supportedPlatforms: ["roc-world"],
@@ -301,6 +415,9 @@ export const POOL_FIXTURES = [
     version: "1",
     kind: "fixture",
     programKind: "fixture",
+    primaryGenre: "arcade",
+    genres: ["arcade", "simulation"],
+    cabinetIcon: genreFallbackIcon("arcade"),
     worldOnly: false,
     platforms: ["Web"],
     supportedPlatforms: [],
@@ -631,6 +748,28 @@ export function discoverApp(entry) {
     isLocalService ? "local_service" :
     !hasAppResult ? "no_app_result" : null;
   const leaderboardEligible = !excluded && !isFixture && !isPlatform && !isLocalService && !isWebApp && hasAppResult;
+  const pkgMeta = typeof id === "string" ? PACKAGED_BY_ID.get(id) : undefined;
+  const idFallback = typeof id === "string" ? FALLBACK_GENRES_BY_ID.get(id) : undefined;
+  const rawEntryGenres = Array.isArray(entry.genres) ? entry.genres.filter(isValidGenreSlug) : [];
+  const rawPkgGenres = Array.isArray(pkgMeta?.genres) ? pkgMeta.genres.filter(isValidGenreSlug) : [];
+  const rawPrimary = isValidGenreSlug(entry.primaryGenre)
+    ? entry.primaryGenre
+    : isValidGenreSlug(pkgMeta?.primaryGenre)
+      ? pkgMeta.primaryGenre
+      : "";
+  const primaryGenre = rawPrimary
+    || rawEntryGenres[0]
+    || rawPkgGenres[0]
+    || idFallback?.[0]
+    || categoryFallbackGenre({ kind, category: entry.category ?? pkgMeta?.category });
+  const sourceGenres = rawEntryGenres.length ? rawEntryGenres : rawPkgGenres.length ? rawPkgGenres : (idFallback ?? [primaryGenre]);
+  const genres = [primaryGenre, ...new Set(sourceGenres.filter(g => g !== primaryGenre))].slice(0, 8);
+  const fallbackIcon = genreFallbackIcon(primaryGenre);
+  const cabinetIcon = (typeof entry.cabinetIcon === "string" && isSafeWebPath(entry.cabinetIcon))
+    ? entry.cabinetIcon
+    : (typeof pkgMeta?.cabinetIcon === "string" && isSafeWebPath(pkgMeta.cabinetIcon))
+      ? pkgMeta.cabinetIcon
+      : fallbackIcon;
 
   return {
     id,
@@ -641,6 +780,10 @@ export function discoverApp(entry) {
     version: entry.version ?? "0.1.0",
     kind,
     programKind,
+    primaryGenre,
+    genres,
+    cabinetIcon,
+    genreFallbackIcon: fallbackIcon,
     worldOnly: Boolean(entry.worldOnly) || (!hosts.web.supported && hosts.world.supported && !hosts.stdio.supported),
     launch: entry.launch ?? "",
     asset: entry.asset ?? null,
@@ -699,6 +842,27 @@ export function discoverManifest(rawManifest, hints = {}) {
   }
   if (app.purity !== undefined) {
     check(app.purity === "pure" || app.purity === "impure", "Invalid app.purity");
+  }
+  let primaryGenre;
+  if (app.primary_genre !== undefined) {
+    check(typeof app.primary_genre === "string" && isValidGenreSlug(app.primary_genre), "Invalid app.primary_genre");
+    primaryGenre = app.primary_genre;
+  }
+  let genres;
+  if (app.genres !== undefined) {
+    check(Array.isArray(app.genres) && app.genres.length >= 1 && app.genres.length <= 8, "Invalid app.genres");
+    for (const g of app.genres) {
+      check(typeof g === "string" && isValidGenreSlug(g), "Invalid app.genres entry");
+    }
+    check(new Set(app.genres).size === app.genres.length, "Duplicate genre in app.genres");
+    genres = [...app.genres];
+  }
+  if (primaryGenre !== undefined && genres !== undefined) {
+    genres = [primaryGenre, ...genres.filter(g => g !== primaryGenre)].slice(0, 8);
+  } else if (primaryGenre !== undefined) {
+    genres = [primaryGenre];
+  } else if (genres !== undefined) {
+    primaryGenre = genres[0];
   }
   let wasmBundle = null;
   if (platforms.wasm_bundle !== undefined) {
@@ -781,6 +945,8 @@ export function discoverManifest(rawManifest, hints = {}) {
     version,
     kind: hints.kind ?? "app",
     programKind,
+    primaryGenre,
+    genres,
     fromManifest: true,
     worldOnly,
     supportedPlatforms,
@@ -876,11 +1042,13 @@ export function manifest(m) {
   ) {
     check(false, "Pool tables have no ranked leaderboard.");
   }
+  const { primaryGenre, genres } = normalizeRegistrationGenres(m.primaryGenre, m.genres);
   return {
     namespace:text(m.namespace,66,"namespace",true), name,
     title:text(m.title,100,"title").trim() || Array.from(name).slice(0,100).join(""),
     description:text(m.description,2000,"description",true), version:text(m.version,40,"version",true),
-    kind:m.kind, platforms:list("platforms"), required:list("required"), optional:list("optional"),
+    kind:m.kind, primaryGenre, genres,
+    platforms:list("platforms"), required:list("required"), optional:list("optional"),
     degraded:text(m.degraded,500,"fallback"), audience:text(m.audience,200,"audience"),
     topology:m.topology, shards, capacity:number("capacity",1e9), tickRate:number("tickRate"),
     serverFps:number("serverFps"), minFps, recommendedFps,

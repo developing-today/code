@@ -66,7 +66,11 @@ impl Value {
 }
 
 /// A valid JSON number lexeme: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+/// Inputs longer than [`MAX_DECODE_BYTES`] are rejected.
 pub fn valid_number_lexeme(text: &str) -> bool {
+    if text.len() > MAX_DECODE_BYTES {
+        return false;
+    }
     let b = text.as_bytes();
     let mut i = 0;
     if i < b.len() && b[i] == b'-' {

@@ -402,20 +402,70 @@ export function createTapWalk(p){
   }
   return {set,cancel,steer,afterStep,target:()=>target}
 }
-const CATALOG_META_FIELDS = ['qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','category']
+const CATALOG_META_FIELDS = ['qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','category','primaryGenre','image','screenshot']
+const CATEGORY_PRIMARY_GENRE = Object.freeze({
+  game: 'arcade',
+  tool: 'productivity',
+  utility: 'utility',
+  social: 'social',
+  simulation: 'simulation',
+  platform: 'platform',
+})
+const FALLBACK_GENRES = Object.freeze({
+  rally: ['arcade', 'racing'],
+  driftline: ['arcade', 'racing'],
+  'aurora-reach': ['utility'],
+  'sky-courier': ['arcade', 'strategy'],
+  asteroids: ['arcade', 'action'],
+  'comet-rally': ['arcade', 'action'],
+  'cave-copter': ['arcade', 'action'],
+  bricks: ['arcade', 'action'],
+  'brass-darts': ['dice', 'push-your-luck'],
+  'artillery-wind': ['arcade', 'strategy'],
+  checkers: ['board', 'strategy'],
+  chess: ['board', 'strategy'],
+  backgammon: ['board', 'strategy'],
+  bridge: ['card', 'tabletop'],
+  battleship: ['board', 'strategy'],
+  'crank-castle': ['puzzle', 'strategy'],
+  'burrow-bell': ['roguelike', 'adventure'],
+  'dockyard-dash': ['arcade', 'action'],
+  'domino-topple': ['board', 'strategy'],
+  'falling-sand-lab': ['simulation', 'sandbox'],
+  garden: ['simulation', 'cozy'],
+  freecell: ['card', 'tabletop'],
+  'connect-four': ['board', 'strategy'],
+  'ant-colony-sim': ['simulation', 'sandbox'],
+})
+function fallbackMeta(id){
+  const genres=[...(FALLBACK_GENRES[id]||['arcade'])]
+  return {
+    primaryGenre: genres[0],
+    genres,
+    cabinetIcon: `/try/store/cabinet-icons/${id}.svg`,
+  }
+}
+function derivePrimaryGenre(o){
+  if(typeof o?.primaryGenre==='string'&&o.primaryGenre.trim())return o.primaryGenre.trim().toLowerCase()
+  const firstGenre=Array.isArray(o?.genres)&&typeof o.genres[0]==='string'?o.genres[0].trim().toLowerCase():''
+  if(firstGenre)return firstGenre
+  const cat=typeof o?.category==='string'?o.category.trim().toLowerCase():''
+  return Object.hasOwn(CATEGORY_PRIMARY_GENRE,cat)?CATEGORY_PRIMARY_GENRE[cat]:'arcade'
+}
 export function catalog(listings){
   const first='rally driftline aurora-reach sky-courier asteroids comet-rally cave-copter bricks brass-darts artillery-wind checkers chess backgammon bridge battleship crank-castle burrow-bell dockyard-dash domino-topple falling-sand-lab garden freecell connect-four ant-colony-sim'.split(' ')
-  const items=new Map([['rally',{id:'rally',title:'Rally'}]])
+  const items=new Map([['rally',{id:'rally',title:'Rally',...fallbackMeta('rally')}]])
   for(const o of listings){
     if(o.namespace==='id'&&!o.hidden&&o.id!=='rally'&&o.id!=='super'&&/^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/.test(o.launch)){
       const item={id:o.id,title:o.title,launch:o.launch}
       for(const field of CATALOG_META_FIELDS) if(o[field]!==undefined) item[field]=o[field]
+      if(item.primaryGenre===undefined) item.primaryGenre=derivePrimaryGenre(o)
       items.set(o.id,item)
     }
   }
   if(items.size===1)for(const id of first.slice(1)){
     const place={driftline:'live','aurora-reach':'reach','sky-courier':'haven'}[id]
-    items.set(id,{id,title:id.replaceAll('-',' '),launch:place?'/try/'+place+'/':'/try/player/?app='+id})
+    items.set(id,{id,title:id.replaceAll('-',' '),launch:place?'/try/'+place+'/':'/try/player/?app='+id,...fallbackMeta(id)})
   }
   // Immutable pinned order keeps every existing cabinet at its permanent coordinates.
   const extras=[...items.keys()].filter(id=>!CABINET_REGISTRY.includes(id))

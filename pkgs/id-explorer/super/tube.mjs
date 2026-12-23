@@ -41,6 +41,33 @@ export function fitLabel(text, maxChars = 12, maxLines = 1) {
   if (current) lines.push(current)
   return lines
 }
+// Pure case-insensitive search matcher for Warehouse kiosk entries.
+export function matchesWarehouseQuery(entry, needle) {
+  const q = String(needle ?? '').trim().toLowerCase()
+  if (!q) return true
+  if (!entry || typeof entry !== 'object') return false
+  const fields = []
+  const add = v => {
+    if (typeof v === 'string') {
+      if (v) fields.push(v)
+    } else if (typeof v === 'number' && Number.isFinite(v)) {
+      fields.push(String(v))
+    }
+  }
+  add(entry.title)
+  add(entry.id)
+  if (typeof entry.address === 'string') add(entry.address)
+  else if (validPt(entry.address)) add(dot(entry.address))
+  add(entry.slot)
+  add(entry.primaryGenre)
+  if (Array.isArray(entry.genres)) {
+    for (const g of entry.genres) add(g)
+  }
+  for (const f of fields) {
+    if (f.toLowerCase().includes(q)) return true
+  }
+  return false
+}
 // Normalize registered walk-in collection (object map, array, Set) to unique valid entry coords.
 function listWalkIns(registeredWalkIns) {
   const raw = Array.isArray(registeredWalkIns)
@@ -756,12 +783,22 @@ export function warehouse(api) {
     }
     function refresh() {
       list.replaceChildren()
-      const needle=search.value.trim().toLowerCase()
+      const needle=search.value
       let n=0
-      function row(p,title,focus) {
+      function row(p,title,focus,meta) {
         if(!allowed(p))return
-        const label=(mode==='quick'?'Go  ':'')+title+'  '+dot(p)
-        if(label.toLowerCase().includes(needle)&&n++<pages) button(label,()=>mode==='quick'?begin(o,p):choose(p,title,focus))
+        const genre=typeof meta?.primaryGenre==='string'?meta.primaryGenre.trim():''
+        const addr=dot(p)
+        const label=(mode==='quick'?'Go  ':'')+title+(genre?' · '+genre:'')+'  '+addr
+        const entry={
+          title:label,
+          id:meta?.id??focus,
+          address:addr,
+          slot:meta?.slot,
+          primaryGenre:meta?.primaryGenre,
+          genres:meta?.genres
+        }
+        if(matchesWarehouseQuery(entry,needle)&&n++<pages) button(label,()=>mode==='quick'?begin(o,p):choose(p,title,focus))
       }
       for(const p of Object.values(back?confirmed:prefs.marks)) row(p,back?'↩':'★')
       if(full){
@@ -772,7 +809,7 @@ export function warehouse(api) {
           const id=u.game?.id??u.game
           if(!id) continue
           const machine=get(here).find(o=>o.game?.id===id&&dist(o,u)<115)
-          if(machine)row(here,'▣ '+machine.label+' · '+visitor,id)
+          if(machine)row(here,'▣ '+machine.label+' · '+visitor,id,machine.game)
         }
         const wx = Math.floor(s.x / 4) * 4, wy = Math.floor(s.y / 4) * 4
         const isOrigin = wx === 0 && wy === 0
@@ -787,7 +824,7 @@ export function warehouse(api) {
             const localPt={x:wx+(alt%4),y:wy+Math.floor(alt/4)}
             if(((i+wx+wy)&3)===0 && address(localPt.x,localPt.y)) loc=localPt
           }
-          row(loc,g.title,g.id)
+          row(loc,g.title,g.id,g)
         }
       }
       if(n>pages) button('…',()=>{ pages+=16;refresh() })

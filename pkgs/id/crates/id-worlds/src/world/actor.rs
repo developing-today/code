@@ -3197,6 +3197,42 @@ mod replication_feed_tests {
                 prop_assert_eq!(tx.len(), 0);
             }
         });
+
+        // Oracle (#28258 item 3): persist_batch delegates to
+        // publish_replication_appends, skipping emission when unsubscribed and
+        // emitting [stamp, entries...] in order when a subscriber is attached.
+        let batch = vec![
+            JournalEntry::KvSet {
+                key: "b1".to_owned(),
+                value: "v1".to_owned(),
+            },
+            JournalEntry::KvSet {
+                key: "b2".to_owned(),
+                value: "v2".to_owned(),
+            },
+        ];
+        drop(late_sub);
+        actor.persist_batch(&batch).unwrap();
+        assert_eq!(actor.replication_sender.len(), 0);
+        let mut sub = actor.replication_sender.subscribe();
+        let expected_stamp = actor.core.append_stamp();
+        actor.persist_batch(&batch).unwrap();
+        let mut seen = Vec::new();
+        while let Ok(update) = sub.try_recv() {
+            match update {
+                ReplicationUpdate::Append {
+                    header_version,
+                    entry,
+                } => {
+                    assert_eq!(header_version, JOURNAL_VERSION_APPEND_STAMP);
+                    seen.push(entry);
+                }
+                _ => panic!("expected Append update from persist_batch"),
+            }
+        }
+        let mut expected_lines = vec![journal_entry_line(&expected_stamp)];
+        expected_lines.extend(batch.iter().map(journal_entry_line));
+        assert_eq!(seen, expected_lines);
     }
 
     #[test]
