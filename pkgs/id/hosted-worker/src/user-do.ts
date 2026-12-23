@@ -35,6 +35,7 @@ import {
 } from "./routing.ts";
 import { BLOB_HOLDER_PATH, HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
 import { HDR_METER_ROLLUP, METER_ROLLUP_PATH } from "./meter-rollup.ts";
+import { USAGE_METER_SCHEMA, readUsageMeter } from "./usage-meter.ts";
 import {
   issueNonce,
   mintVerifiedBridgeBatch,
@@ -453,6 +454,8 @@ export class UserDO {
       // this tenant database. SyncCoord stores coordination metadata
       // only; BridgeStore remains the event-content authority.
       for (const statement of SYNC_COORD_SCHEMA) sql.exec(statement);
+      // The trigger-kept storage meter, after every table it counts.
+      for (const statement of USAGE_METER_SCHEMA) sql.exec(statement);
       // #15484: the state of each open bridge WebSocket session, so
       // a session survives the object being evicted while its
       // socket hibernates. One row per socket, removed on close.
@@ -553,6 +556,24 @@ export class UserDO {
    * blob referenced by two users counts toward both — the
    * reference is what each user's storage pays for). */
   private usage() {
+    const meter = readUsageMeter(this.state.storage.sql);
+    if (meter !== null) {
+      return {
+        requests: Number(this.meta("requests") ?? "0"),
+        kv_count: meter.kvCount,
+        kv_bytes: meter.kvBytes,
+        blob_count: meter.blobCount,
+        blob_bytes: meter.blobBytes,
+        bridge_bytes: meter.bridgeBytes,
+        storage_bytes: meter.kvBytes + meter.blobBytes + meter.bridgeBytes,
+      };
+    }
+    return this.recountUsage();
+  }
+
+  /** Usage summed from every row: what the trigger-kept meter must
+   * always equal, and the fallback when the meter is missing. */
+  private recountUsage() {
     const sql = this.state.storage.sql;
     // LENGTH on TEXT counts characters; casting to BLOB counts the
     // UTF-8 bytes the ceiling is defined in (#11349).
