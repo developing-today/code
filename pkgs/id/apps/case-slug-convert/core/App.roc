@@ -2,6 +2,7 @@ import kit.Commands
 import kit.Panel
 import textkit.AsciiWords
 import util.Workspace
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -579,27 +580,27 @@ encode_ws_snapshot : Str, List(Str), Workspace.State -> Str
 encode_ws_snapshot = |active_input, saved, ws| {
     header = [
         "ws1",
-        "state\t${pct_encode(active_input)}",
+        "state\t${RocText.escape_line(active_input)}",
         "caps\t${ws.history_cap.to_str()}\t${ws.undo_cap.to_str()}\t${ws.next_seq.to_str()}",
-        "active\t${pct_encode(ws.active.input)}\t${pct_encode(ws.active.summary)}",
+        "active\t${RocText.escape_line(ws.active.input)}\t${RocText.escape_line(ws.active.summary)}",
     ]
-    saved_lines = List.map(saved, |item| "saved\t${pct_encode(item)}")
+    saved_lines = List.map(saved, |item| "saved\t${RocText.escape_line(item)}")
     preset_lines = List.map(ws.presets, |p|
-        "preset\t${pct_encode(p.name)}\t${pct_encode(p.input)}\t${pct_encode(p.summary)}")
+        "preset\t${RocText.escape_line(p.name)}\t${RocText.escape_line(p.input)}\t${RocText.escape_line(p.summary)}")
     history_lines = List.map(ws.history, |e|
-        "history\t${e.seq.to_str()}\t${pct_encode(e.label)}\t${pct_encode(e.input)}\t${pct_encode(e.summary)}")
+        "history\t${e.seq.to_str()}\t${RocText.escape_line(e.label)}\t${RocText.escape_line(e.input)}\t${RocText.escape_line(e.summary)}")
     slot_a_lines = match ws.slot_a {
         Empty => []
-        Pinned(e) => ["slot_a\t${e.seq.to_str()}\t${pct_encode(e.label)}\t${pct_encode(e.input)}\t${pct_encode(e.summary)}"]
+        Pinned(e) => ["slot_a\t${e.seq.to_str()}\t${RocText.escape_line(e.label)}\t${RocText.escape_line(e.input)}\t${RocText.escape_line(e.summary)}"]
     }
     slot_b_lines = match ws.slot_b {
         Empty => []
-        Pinned(e) => ["slot_b\t${e.seq.to_str()}\t${pct_encode(e.label)}\t${pct_encode(e.input)}\t${pct_encode(e.summary)}"]
+        Pinned(e) => ["slot_b\t${e.seq.to_str()}\t${RocText.escape_line(e.label)}\t${RocText.escape_line(e.input)}\t${RocText.escape_line(e.summary)}"]
     }
     undo_lines = List.map(ws.undo_stack, |s|
-        "undo\t${pct_encode(s.input)}\t${pct_encode(s.summary)}")
+        "undo\t${RocText.escape_line(s.input)}\t${RocText.escape_line(s.summary)}")
     redo_lines = List.map(ws.redo_stack, |s|
-        "redo\t${pct_encode(s.input)}\t${pct_encode(s.summary)}")
+        "redo\t${RocText.escape_line(s.input)}\t${RocText.escape_line(s.summary)}")
     all = List.concat(
         List.concat(List.concat(header, saved_lines), preset_lines),
         List.concat(
@@ -632,12 +633,12 @@ decode_ws_snapshot = |text| {
                 cols = Str.split_on(line, "\t")
                 tag = arg(cols, 0)
                 if tag == "state" and List.len(cols) == 2 {
-                    match pct_decode(arg(cols, 1)) {
+                    match RocText.unescape_line(arg(cols, 1)) {
                         Ok(inp) => { ..acc, input: inp, saw_state: Bool.True }
                         Err(_) => { ..acc, ok: Bool.False }
                     }
                 } else if tag == "saved" and List.len(cols) == 2 {
-                    match pct_decode(arg(cols, 1)) {
+                    match RocText.unescape_line(arg(cols, 1)) {
                         Ok(item) => { ..acc, saved: List.append(acc.saved, item) }
                         Err(_) => { ..acc, ok: Bool.False }
                     }
@@ -650,7 +651,7 @@ decode_ws_snapshot = |text| {
                         _ => { ..acc, ok: Bool.False }
                     }
                 } else if tag == "active" and List.len(cols) == 3 {
-                    match (pct_decode(arg(cols, 1)), pct_decode(arg(cols, 2))) {
+                    match (RocText.unescape_line(arg(cols, 1)), RocText.unescape_line(arg(cols, 2))) {
                         (Ok(inp), Ok(sum)) => {
                             ws = acc.ws
                             { ..acc, ws: { ..ws, active: { input: inp, summary: sum } }, saw_active: Bool.True }
@@ -658,7 +659,7 @@ decode_ws_snapshot = |text| {
                         _ => { ..acc, ok: Bool.False }
                     }
                 } else if tag == "preset" and List.len(cols) == 4 {
-                    match (pct_decode(arg(cols, 1)), pct_decode(arg(cols, 2)), pct_decode(arg(cols, 3))) {
+                    match (RocText.unescape_line(arg(cols, 1)), RocText.unescape_line(arg(cols, 2)), RocText.unescape_line(arg(cols, 3))) {
                         (Ok(name), Ok(inp), Ok(sum)) => {
                             ws = acc.ws
                             { ..acc, ws: { ..ws, presets: List.append(ws.presets, { name, input: inp, summary: sum }) } }
@@ -666,7 +667,7 @@ decode_ws_snapshot = |text| {
                         _ => { ..acc, ok: Bool.False }
                     }
                 } else if (tag == "history" or tag == "slot_a" or tag == "slot_b") and List.len(cols) == 5 {
-                    match (parse_u64(arg(cols, 1)), pct_decode(arg(cols, 2)), pct_decode(arg(cols, 3)), pct_decode(arg(cols, 4))) {
+                    match (parse_u64(arg(cols, 1)), RocText.unescape_line(arg(cols, 2)), RocText.unescape_line(arg(cols, 3)), RocText.unescape_line(arg(cols, 4))) {
                         (Ok(seq), Ok(lbl), Ok(inp), Ok(sum)) => {
                             entry = { seq, label: lbl, input: inp, summary: sum }
                             ws = acc.ws
@@ -682,7 +683,7 @@ decode_ws_snapshot = |text| {
                         _ => { ..acc, ok: Bool.False }
                     }
                 } else if (tag == "undo" or tag == "redo") and List.len(cols) == 3 {
-                    match (pct_decode(arg(cols, 1)), pct_decode(arg(cols, 2))) {
+                    match (RocText.unescape_line(arg(cols, 1)), RocText.unescape_line(arg(cols, 2))) {
                         (Ok(inp), Ok(sum)) => {
                             snap = { input: inp, summary: sum }
                             ws = acc.ws
@@ -784,66 +785,6 @@ parse_u64 = |text| {
             }
         })
         if res.ok { Ok(res.value) } else { Err(BadUint) }
-    }
-}
-
-pct_encode : Str -> Str
-pct_encode = |text| {
-    bytes = List.fold(Str.to_utf8(text), [], |out, b| {
-        if b == 37 or b == 9 or b == 10 or b == 13 or b < 32 {
-            List.concat(out, [37, hex_upper(b / 16), hex_upper(b % 16)])
-        } else {
-            List.append(out, b)
-        }
-    })
-    Str.from_utf8_lossy(bytes)
-}
-
-hex_upper : U8 -> U8
-hex_upper = |n| if n < 10 { 48 + n } else { 55 + n }
-
-hex_val : U8 -> Try(U8, [BadHex])
-hex_val = |b| {
-    if b >= 48 and b <= 57 {
-        Ok(b - 48)
-    } else if b >= 65 and b <= 70 {
-        Ok(b - 55)
-    } else if b >= 97 and b <= 102 {
-        Ok(b - 87)
-    } else {
-        Err(BadHex)
-    }
-}
-
-pct_decode : Str -> Try(Str, [BadEncoding])
-pct_decode = |text| {
-    bytes = Str.to_utf8(text)
-    decode_pct_loop(bytes, 0, List.len(bytes), [])
-}
-
-decode_pct_loop : List(U8), U64, U64, List(U8) -> Try(Str, [BadEncoding])
-decode_pct_loop = |bytes, pos, len, out| {
-    if pos >= len {
-        match Str.from_utf8(out) {
-            Ok(s) => Ok(s)
-            Err(_) => Err(BadEncoding)
-        }
-    } else {
-        b = List.get(bytes, pos) ?? 0
-        if b == 37 {
-            if pos + 2 >= len {
-                Err(BadEncoding)
-            } else {
-                hi_b = List.get(bytes, pos + 1) ?? 0
-                lo_b = List.get(bytes, pos + 2) ?? 0
-                match (hex_val(hi_b), hex_val(lo_b)) {
-                    (Ok(hi), Ok(lo)) => decode_pct_loop(bytes, pos + 3, len, List.append(out, hi * 16 + lo))
-                    _ => Err(BadEncoding)
-                }
-            }
-        } else {
-            decode_pct_loop(bytes, pos + 1, len, List.append(out, b))
-        }
     }
 }
 
