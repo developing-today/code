@@ -35,15 +35,46 @@ to 9.
 
 ## Record
 
-`Record.completion(c)` renders the record a Midway playthrough reads: one
-human seat, the level, the score as `score` and `p1`, the game's own numeric
-fields in the order given, and an `app_result` whose summary reads
-`<title> <phase> on <level>, <score> points`. Every text is escaped as a JSON
-string.
+`Record.completion(c)` renders the JSON object a one-seat Midway playthrough
+reads:
+
+```json
+{
+  "seat": 1,
+  "humans": 1,
+  "difficulty": 1,
+  "cpu": false,
+  "score": 42,
+  "p1": 42,
+  "<field>": 0,
+  "app_result": {
+    "app_id": "window-tax",
+    "result_kind": "completion",
+    "players": ["p1"],
+    "score": 42,
+    "outcome": "won",
+    "summary": "Window Tax won on Easy, 42 points"
+  }
+}
+```
+
+Each extra entry in `fields` is a `Record.Field` (`{ name : Str, value : U64 }`)
+emitted in the order given after `p1` (games with signed or non-`U64` record
+fields keep their own record renderer). Every text field is escaped as a JSON
+string via `id-json`.
 
 ## Consumers
 
-Lantern Logic, Window Tax and Mirror Market use both modules. The consumer
-tests are in [tests/Consumer.roc](tests/Consumer.roc); run them with
-`roc test packages/id-midway-kit/tests/package.roc`. Issue #29525 tracks moving
-the other games that copy this code.
+24 Midway games under `pkgs/id/apps/` import `id-midway-kit` (#29525, #29552):
+
+- **`Tape` and `Record` (15):** `binairo`, `bomber-arena`, `bridge-builder`,
+  `elevator-dispatch`, `fish-tank-sim`, `lantern-logic`, `marble-roll`,
+  `maze-race`, `mirror-market`, `particle-playground`, `shikaku`,
+  `tents-and-trees`, `tower-defense-grid`, `wildfire-spread`, and `window-tax`.
+- **`Tape` only (9, keeping custom record renderers such as `minesweeper`'s
+  signed count):** `artillery-wind`, `berzerk-rooms`, `cave-copter`,
+  `centipede-trail`, `domino-topple`, `lemming-rescue`, `minesweeper`,
+  `orbit-arcade`, and `river-crossing`.
+
+The consumer tests are in [tests/Consumer.roc](tests/Consumer.roc); run them
+with `roc test packages/id-midway-kit/tests/package.roc`.
