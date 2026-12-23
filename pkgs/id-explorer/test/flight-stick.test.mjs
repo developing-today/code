@@ -18,3 +18,15 @@ test("heading oracle • every bearing converges by the short arc and thrust wai
     assert.deepEqual(stickCommand(.03*x,.03*y,initial),[]);
   }
 });
+
+import {steerVector} from "../player/hold.mjs";
+
+test("intermediate throws burn less often, with the same guest inputs",()=>{
+  const count=x=>Array.from({length:12},(_,tick)=>stickCommand(x,0,0,tick).includes("w")).filter(Boolean).length;
+  assert.deepEqual([.5,.62,.75,.92].map(count),[0,3,6,12]);
+});
+test("Pacifism vertical controls compensate for the quarter-turn",()=>{
+  for(const [x,y] of [[1,0],[0,-1],[-1,0],[0,1],[.75,-.8]]) {
+    assert.deepEqual(steerVector(x,y,true),steerVector(-y,x));
+  }
+});

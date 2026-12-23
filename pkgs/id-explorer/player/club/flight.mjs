@@ -8,17 +8,20 @@ const steering = new Map([
 
 // The guest represents bearings clockwise from east in sixteenths of a turn.
 // The inner ring aims without acceleration. Push to the rim for thrust.
-export function stickCommand(x,y,angle) {
+export function stickCommand(x,y,angle,pulse=0) {
   const radius=Math.hypot(x,y);
   if (!Number.isFinite(radius) || radius<.16) return [];
   const target=Math.round(Math.atan2(y,x)*8/Math.PI);
   const delta=(target-angle+32)%16;
   const keys=delta===0?[]:[delta<=8?"d":"a"];
-  if (radius>=.72 && (delta<=1 || delta===15)) keys.push("w");
+  // A half throw turns without burning. At the rim every tick thrusts.
+  // Intermediate throws apply the exact same guest key at a lower cadence.
+  const period=radius>=.86 ? 1 : radius>=.69 ? 2 : radius>=.55 ? 4 : 0;
+  if (period && pulse%period===0 && (delta<=1 || delta===15)) keys.push("w");
   return keys;
 }
 
-export function installFlight({surface, pad, pause, send, running, begin=running}) {
+export function installFlight({surface, pad, pause, send, running, begin=running, vertical=()=>false}) {
   const stick=document.createElement("div");
   stick.className="thumbstick flight-stick";
   stick.setAttribute("aria-hidden","true");
@@ -29,9 +32,9 @@ export function installFlight({surface, pad, pause, send, running, begin=running
   const guide=document.createElement("div");
   guide.className="flight-guide";
   guide.textContent="Drag to aim · Push to edge for thrust · Hold Fire";
-  let pointer, x=0, y=0, angle=0;
+  let pointer, x=0, y=0, angle=0, pulse=0;
   function report(state) {
-    angle=state.angle??0;
+    angle=((state.angle??0)+(vertical()?12:0))%16;
     const speed=Math.round(Math.hypot(state.ship_vx??0,state.ship_vy??0));
     const bearing=(angle*22.5+90)%360;
     const reading="Heading "+bearing+"°   ·   Speed "+speed+" / tick";
@@ -39,14 +42,15 @@ export function installFlight({surface, pad, pause, send, running, begin=running
   }
   function center() {
     pointer=undefined;
-    x=y=0;
+    x=y=pulse=0;
     knob.style.transform="";
     delete stick.dataset.held;
   }
   function mount() {
     cancel();
     pad.classList.add("flight-controls");
-    pad.querySelector('[data-key="restart"]')?.remove();
+    const retry=pad.querySelector('[data-key="restart"]');
+    if (retry) retry.textContent="Play again";
     pad.append(meter,stick,guide);
   }
   function steer(event) {
@@ -61,7 +65,7 @@ export function installFlight({surface, pad, pause, send, running, begin=running
   stick.addEventListener("pointerdown",event=>{
     if (event.button!==0 || pointer!==undefined || document.hidden || !begin()) return;
     event.preventDefault();
-    stick.setPointerCapture(event.pointerId);
+    try { stick.setPointerCapture(event.pointerId); } catch { return; }
     pointer=event.pointerId;
     stick.dataset.held="";
     steer(event);
@@ -102,7 +106,7 @@ export function installFlight({surface, pad, pause, send, running, begin=running
   }
   function sample() {
     if (!running()) return [];
-    const active=new Set(stickCommand(x,y,angle));
+    const active=new Set(stickCommand(x,y,angle,++pulse));
     for (const entry of held.values()) {
       entry.age++;
       const key=entry.key;
