@@ -941,4 +941,54 @@ mod tests {
         assert!(unknown.fetch_sources.is_empty());
         assert!(unknown.fetch_source_lines().is_empty());
     }
+
+    #[test]
+    fn connect_once_refuses_when_load_bearing_or_uncomputable_class_is_denied() {
+        let accepted = baseline(&[CLASS_CHAT_READ]);
+        let declared = names(&["chat.history", "client.file.read"]);
+        let new = crate::cap_diff::message_set(&PROVIDER_REGISTRY, &declared, &BTreeSet::new());
+        let diff = accepted.evaluate(&new);
+        let load_bearing = refs(&[CLASS_FS_READ_SELECTED]);
+        let notice = notice_for_diff(
+            "world-1",
+            &PROVIDER_REGISTRY,
+            &declared,
+            &BTreeSet::new(),
+            &load_bearing,
+            &diff,
+            &[],
+            "deny",
+        );
+
+        let refused = apply_choice(
+            NoticeChoice::ConnectOnce,
+            &notice,
+            &new,
+            &refs(&[CLASS_FS_READ_SELECTED]),
+        );
+        assert_eq!(
+            refused,
+            AppliedChoice {
+                connects: false,
+                remembered: None,
+                load_bearing_refusal: true,
+            }
+        );
+
+        let uncomputable = uncomputable_notice("world-1", "deny");
+        let unknown_refused = apply_choice(
+            NoticeChoice::ConnectOnce,
+            &uncomputable,
+            &names(&[CLASS_UNKNOWN]),
+            &refs(&[CLASS_UNKNOWN]),
+        );
+        assert_eq!(
+            unknown_refused,
+            AppliedChoice {
+                connects: false,
+                remembered: None,
+                load_bearing_refusal: true,
+            }
+        );
+    }
 }
