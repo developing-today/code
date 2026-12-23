@@ -10,6 +10,7 @@ import {
   evidencePath,
   evidenceResponse,
   keysPath,
+  playerKeysPath,
   replayRoutes,
   runEnvironment,
   type runServices,
@@ -543,7 +544,7 @@ export class PublicLaunchpad {
         (id: string, max: number) => this.admitGraph("room:" + id, max),
         this.env.ROOM_DIRECTORY_ORIGINS,
       );
-    if (path === keysPath || path.startsWith(evidencePath))
+    if (path === keysPath || path === playerKeysPath || path.startsWith(evidencePath))
       return evidenceResponse(
         request,
         runEnvironment(this.env, origin),
@@ -1096,6 +1097,7 @@ export default {
       if (
         url.pathname === roomPath ||
         url.pathname === keysPath ||
+        url.pathname === playerKeysPath ||
         url.pathname.startsWith(evidencePath) ||
         url.pathname === runsPath ||
         url.pathname.startsWith(runsPath + "/") ||
