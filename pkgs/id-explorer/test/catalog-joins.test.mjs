@@ -122,20 +122,49 @@ test("ordered launch burst compares single-shard counts with the original multi-
   for (const shards of [2,1]) {
     const db = catalogDb();
     t.after(db.close);
-    let statements = 0, scans = 0, quotas = 0;
+    let statements = 0, scans = 0, quotas = 0, counted = 0;
     const c = new Catalog({exec(query,...args) {
       statements++;
       if (/count\(\*\).*FROM visits WHERE id = \? AND seen >/s.test(query)) scans++;
       if (/^SELECT count\(\*\) AS n FROM (visits|visit_order)$/.test(query)) quotas++;
+      if (/^SELECT coalesce\(sum\(n\), 0\) AS n FROM (visit_users|table_counts)/.test(query)) counted++;
       return db.sql.exec(query,...args);
     }},[{...app,shards}]);
     statements = 0;
     for (let i=0;i<users;i++) db.transactionSync(()=>
       c.write(actor(i),visit(i,"burst-session",100),100));
-    t.diagnostic(JSON.stringify({shards,users,statements,occupancyAggregates:scans,capacityChecks:quotas}));
+    t.diagnostic(JSON.stringify({shards,users,statements,occupancyAggregates:scans,capacityScans:quotas,capacityCounters:counted}));
     assert.equal(scans,shards === 1 ? 1 : users);
-    assert.equal(quotas,users*2);
+    // Both capacity checks read trigger-kept counters, never a full count (#29589).
+    assert.equal(quotas,0);
+    assert.equal(counted,users*2);
     const row = c.read(actor(0),100).listings[0];
     assert.deepEqual([row.active,row.peak,row.shardPeak,row.users],[users,users,users,users]);
   }
+});
+
+test("#29589 counters: a store written before the lifetime counters counts its visits once, then follows every write", t=>{
+  const db = catalogDb();
+  t.after(db.close);
+  db.sql.exec(`CREATE TABLE visits (id TEXT NOT NULL, actor TEXT NOT NULL, shard INTEGER NOT NULL, seen INTEGER, PRIMARY KEY(id, actor))`);
+  db.sql.exec(`CREATE TABLE visit_order (id TEXT NOT NULL, actor TEXT NOT NULL, session TEXT NOT NULL, started INTEGER NOT NULL, revision INTEGER, PRIMARY KEY(id, actor))`);
+  for (let i=0;i<300;i++) {
+    db.sql.exec("INSERT INTO visits VALUES (?,?,1,NULL)", i%3 ? app.id : "other", actor(1000+i).id);
+    db.sql.exec("INSERT INTO visit_order VALUES (?,?,'s',1,NULL)", app.id, actor(1000+i).id);
+  }
+  let c = new Catalog(db.sql,[app]);
+  const users = () => JSON.parse(c.responseBody(actor(0),100,100)).listings[0].users;
+  assert.equal(users(), 200);
+  assert.deepEqual(db.sql.exec("SELECT id, n FROM visit_users ORDER BY id").toArray(), [{id:"app",n:200},{id:"other",n:100}]);
+  assert.equal(db.sql.exec("SELECT n FROM table_counts WHERE name='visit_order'").toArray()[0].n, 300);
+  for (let i=0;i<5;i++) db.transactionSync(()=>c.write(actor(i),visit(i,"burst-session",100),100));
+  // A renewal or a second session for the same account adds no lifetime user.
+  db.transactionSync(()=>c.write(actor(0),visit(0,"burst-session",100,2),101));
+  assert.equal(users(), 205);
+  // Reopening the object keeps the counters instead of counting again.
+  c = new Catalog(db.sql,[app]);
+  assert.equal(users(), 205);
+  assert.equal(db.sql.exec("SELECT n FROM table_counts WHERE name='visit_order'").toArray()[0].n, 305);
+  assert.deepEqual(db.sql.exec("SELECT n FROM visit_users WHERE id='app'").toArray()[0].n,
+    db.sql.exec("SELECT count(*) AS n FROM visits WHERE id='app'").toArray()[0].n);
 });

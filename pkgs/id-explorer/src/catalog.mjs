@@ -29,12 +29,47 @@ function personal(id) {
   return typeof id === "string" && PERSONAL.test(id);
 }
 
+// Lifetime users per title and the visit_order size, kept by triggers so a
+// first visit and a projection no longer count every lifetime row (#29589).
+// A store that cannot create triggers keeps counting the tables.
+const COUNT_TRIGGERS = ["visits_users_insert", "visits_users_delete", "visit_order_count_insert", "visit_order_count_delete"];
+function countedTables(rows) {
+  try {
+    rows("CREATE TABLE IF NOT EXISTS visit_users (id TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+    rows("CREATE TABLE IF NOT EXISTS table_counts (name TEXT PRIMARY KEY, n INTEGER NOT NULL)");
+    const present = new Set(rows("SELECT name FROM sqlite_master WHERE type = 'trigger'").map(r => r.name));
+    if (COUNT_TRIGGERS.every(name => present.has(name))) return true;
+    for (const name of COUNT_TRIGGERS) rows(`DROP TRIGGER IF EXISTS ${name}`);
+    rows(`CREATE TRIGGER visits_users_insert AFTER INSERT ON visits BEGIN
+      INSERT INTO visit_users(id, n) VALUES (NEW.id, 1) ON CONFLICT(id) DO UPDATE SET n = n + 1;
+    END`);
+    rows(`CREATE TRIGGER visits_users_delete AFTER DELETE ON visits BEGIN
+      UPDATE visit_users SET n = n - 1 WHERE id = OLD.id;
+    END`);
+    rows(`CREATE TRIGGER visit_order_count_insert AFTER INSERT ON visit_order BEGIN
+      INSERT INTO table_counts(name, n) VALUES ('visit_order', 1) ON CONFLICT(name) DO UPDATE SET n = n + 1;
+    END`);
+    rows(`CREATE TRIGGER visit_order_count_delete AFTER DELETE ON visit_order BEGIN
+      UPDATE table_counts SET n = n - 1 WHERE name = 'visit_order';
+    END`);
+    // Rows written before the triggers existed are counted once, here.
+    rows("DELETE FROM visit_users");
+    rows("DELETE FROM table_counts");
+    if (rows("SELECT 1 FROM visits LIMIT 1").length) rows("INSERT INTO visit_users(id, n) SELECT id, count(*) FROM visits GROUP BY id");
+    if (rows("SELECT 1 FROM visit_order LIMIT 1").length) rows("INSERT INTO table_counts(name, n) SELECT 'visit_order', count(*) FROM visit_order");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function checkActor(actor) {
   requireValue(personal(actor?.id), "A personal identity is required.", 403);
 }
 
 export class Catalog {
   #sql;
+  #counted = false;
 
   constructor(sql, seeds) {
     this.#sql = sql;
@@ -90,6 +125,7 @@ export class Catalog {
       id TEXT NOT NULL, actor TEXT NOT NULL, session TEXT NOT NULL,
       started INTEGER NOT NULL, revision INTEGER, PRIMARY KEY(id, actor))`);
     this.rows("CREATE INDEX IF NOT EXISTS closed_visits ON visit_order(started) WHERE revision IS NULL");
+    this.#counted = countedTables(this.rows);
     this.rows(`CREATE TABLE IF NOT EXISTS release_history (
       seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, namespace TEXT NOT NULL,
       name TEXT NOT NULL, version TEXT NOT NULL, manifest TEXT NOT NULL,
@@ -130,8 +166,8 @@ export class Catalog {
       .filter(row => admin || !hidden.has(row.id))
       .map(({ manifest, ...row }) => ({ ...JSON.parse(manifest), ...row, hidden:hidden.has(row.id) }));
     const counters = new Map(this.rows("SELECT * FROM counters").map(row => [row.id, row]));
-    const users = new Map(this.rows("SELECT id, count(*) AS n FROM visits GROUP BY id")
-      .map(row => [row.id, row.n]));
+    const users = new Map(this.rows(this.#counted ? "SELECT id, n FROM visit_users"
+      : "SELECT id, count(*) AS n FROM visits GROUP BY id").map(row => [row.id, row.n]));
     const live = new Map();
     let expires = Infinity;
     for (const { id, shard, n, oldest } of this.rows(
@@ -441,7 +477,7 @@ export class Catalog {
     if ((op === "ping" && revision !== 1) || Math.abs(now - started) > START_WINDOW) return false;
     if (current.session !== null && (started < current.started ||
         (started === current.started && session <= current.session))) return false;
-    if (current.session === null && this.one("SELECT count(*) AS n FROM visit_order").n >= MAX_VISITS) {
+    if (current.session === null && this.#visitOrderSize() >= MAX_VISITS) {
       // At capacity, recycle closed rows that can no longer admit a replay.
       const evicted = this.rows(`DELETE FROM visit_order WHERE rowid IN (
         SELECT rowid FROM visit_order WHERE revision IS NULL AND started < ? LIMIT 32
@@ -452,6 +488,16 @@ export class Catalog {
       ON CONFLICT(id, actor) DO UPDATE SET session = excluded.session,
         started = excluded.started, revision = excluded.revision`, id, actor.id, session, started, next);
     return true;
+  }
+
+  #visitsSize() {
+    return this.#counted ? this.one("SELECT coalesce(sum(n), 0) AS n FROM visit_users").n
+      : this.one("SELECT count(*) AS n FROM visits").n;
+  }
+
+  #visitOrderSize() {
+    return this.#counted ? this.one("SELECT coalesce(sum(n), 0) AS n FROM table_counts WHERE name = 'visit_order'").n
+      : this.one("SELECT count(*) AS n FROM visit_order").n;
   }
 
   write(actor, command, now = Date.now()) {
@@ -577,7 +623,7 @@ export class Catalog {
       this.rows("UPDATE visits SET seen = ? WHERE id = ? AND actor = ?", now, id, actor.id);
       return result;
     }
-    if (current.shard === null) requireValue(this.one("SELECT count(*) AS n FROM visits").n < MAX_VISITS,
+    if (current.shard === null) requireValue(this.#visitsSize() < MAX_VISITS,
       "Visitor capacity reached.", 409);
     shared.delete(this.#sql);
     this.rows(`INSERT INTO visits(id, actor, shard, seen) VALUES (?, ?, ?, ?)
