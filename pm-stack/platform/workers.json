@@ -325,7 +325,7 @@
       "workflow": "id-hosted-worker-deploy.yml",
       "address": "https://id-hosted-worker.developing-today.workers.dev",
       "next": "Deployed via id-hosted-worker-deploy.yml using wrangler.deploy.toml (#27686). Verified HTTP 503 fail-closed on 2026-12-21. Omits WFP TENANT_WORKERS (10121) and FedRAMP R2 (10003) pending #28660; add /version SHA recording in follow-up.",
-      "lastDeployedCommit": null
+      "lastDeployedCommit": "b441ca0c9814b65da543ec8bd1c9c099f894c95d"
     },
     {
       "name": "id-mail",
