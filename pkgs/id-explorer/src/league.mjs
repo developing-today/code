@@ -1,3 +1,4 @@
+import { competitionKey } from "../player/club/competition.mjs";
 // Public leaderboards (`id.leaderboard/v1`) and legacy Midway / Pacifism / Wake Rush boards.
 // Strict trust provenance: client score claims are ALWAYS `self_reported` (or `offline`).
 // Only receipts signed by this host for a registered build can rank.
@@ -126,10 +127,9 @@ function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
   return rows;
 }
 
-// Receipt mode (live/replay) describes evidence. Game mode and build
-// describe the competition. Keep the winning row and its proof together.
+// Keep each winning row and its proof together.
 function replayKey(playerId, receipt, cohort, scope = "") {
-  return JSON.stringify([scope, playerId, receipt.buildSha256, receipt.gameMode, cohort]);
+  return JSON.stringify([scope, playerId, competitionKey(receipt, cohort)]);
 }
 
 function betterReplay(candidate, previous) {

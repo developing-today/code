@@ -1621,3 +1621,24 @@ test("shard oracle: keep each build, mode and cohort's high score with its origi
   const tied = make("witness", 90, "audited", "a", "solo");
   assert.equal(mergeShardStandings([[best], [tied]])[0].receipt, tied.receipt);
 });
+
+test("same executable keeps separate winners across signed competition boundaries", () => {
+  const make = (runId, score, patch = {}) => ({
+    playerId: actor(1).id, scope: "bricks", cohort: "standard", score, runId, updatedAt: 10,
+    trust: patch.mode === "live" ? "audited" : "verified",
+    receipt: { runId, score, appId: "bricks", issuer: "https://one.test", mode: "replay", gameMode: "solo",
+      buildSha256: "a".repeat(64), validatorSha256: "b".repeat(64), revision: "c".repeat(40),
+      abi: "id.roc-web-wasm/v1", settingsHash: "d".repeat(64), ...patch },
+  });
+  const rows = [
+    make("best", 90), make("validator", 80, { validatorSha256: "e".repeat(64) }),
+    make("source", 70, { revision: "f".repeat(40) }), make("abi", 60, { abi: "id.roc-web-wasm/v2" }),
+    make("rules", 50, { settingsHash: "1".repeat(64) }), make("server", 40, { issuer: "https://two.test" }),
+    make("old", 30, { settingsHash: undefined, settings: { speed: 1 } }),
+    make("fast", 20, { settingsHash: undefined, settings: { speed: 2 } }),
+  ];
+  const shards = [rows.slice(1, 4), [make("lower", 45, { mode: "live" }), ...rows.slice(4)], [rows[0]]];
+  for (const order of [shards, [...shards].reverse(), [mergeShardStandings(shards.slice(0, 2)), shards[2]]]) {
+    assert.deepEqual(mergeShardStandings(order).map(r => r.receipt), rows.map(r => r.receipt));
+  }
+});
