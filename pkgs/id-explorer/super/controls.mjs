@@ -2,7 +2,7 @@
 export const defaults={
   tapWalk:true,
   leftHanded:false,
-  controlSize:'large',
+  controlSize:'normal',
   runMode:'edge',
   showPad:'auto',
   cameraZoom:.8,
@@ -50,6 +50,10 @@ export function settings(api,prefs,update){
   const form=document.createElement('div')
   root.append(form)
   form.className='control-prefs'
+  const editor=document.createElement('button')
+  editor.textContent='Edit touch layout'
+  editor.onclick=()=>api.layout.edit()
+  form.append(editor)
   const selects=new Map()
   const info=document.createElement('small')
   const reset=document.createElement('button')
@@ -74,8 +78,8 @@ export function settings(api,prefs,update){
     if(key==='tapWalk')form.append(info)
   }
   const note=document.createElement('small')
-  note.textContent='Hiding the pad turns on tap walking. Stick edge hides the Run button. Games always fill Super.'
-  reset.textContent='Reset controls';reset.onclick=()=>{update({...defaults});sync()}
+  note.textContent='Hiding the pad turns on tap walking. Drag a control in the editor, then use the slider to resize it. Stick edge: inner ring walks, middle runs, outer sprints. Games always fill Super.'
+  reset.textContent='Reset controls';reset.onclick=()=>{api.layout.reset();update({...defaults});sync()}
   done.textContent='Done';done.onclick=api.close
   const bar=document.createElement('div')
   bar.append(reset,done);form.append(note,bar)

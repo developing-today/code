@@ -14,7 +14,7 @@ import {movement,near,catalog,gap,SPRINT_HOLD_SEC} from './play.mjs'
 import {options,settings,tapTarget,pollGamepad} from './controls.mjs'
 import {cabinetURL,cabinetView} from './cabinet.mjs'
 import {clickWalk,destinations} from './walk.mjs'
-import {touchControls} from './touch.mjs'
+import {touchControls,layoutControls} from './touch.mjs'
 import {art,seatedActor} from './art.mjs'
 import {warehouse,WAREHOUSE_HALF_W,WAREHOUSE_W,WAREHOUSE_H,directory as warehouseDirectory,layoutForStation,address as warehouseAddress} from './tube.mjs'
 import {atmosphere,alcoholStage,CHAT_CHANNELS,parseChatChannel,canHearMessage} from './atmosphere.mjs'
@@ -802,6 +802,10 @@ const GOTO_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const GOTO_RESERVED_IDS = new Set(['__proto__','constructor','prototype','super'])
 const SECRET_ROOM_RE = /^(?:backroom|den|office|secret|locked|private|service|void)$/i
 
+export function visibleWaypoint(target,player) {
+  return Boolean(target && (target.zone!=='warehouse' || player.y<220))
+}
+
 export function parseGotoTarget(search) {
   if (typeof search !== 'string' && !(search instanceof URLSearchParams)) return null
   const params = search instanceof URLSearchParams ? search : new URLSearchParams(search)
@@ -1034,6 +1038,7 @@ if (HAS_DOM) {
       save('controls',preferences)
       log('settings',{...preferences})
       touch.configure(preferences)
+      api.layout.apply()
       walker.cancel();wake()
     })
   }
@@ -1459,7 +1464,7 @@ if (HAS_DOM) {
       const ix=clamp(joy.x+drag.x+padState.x+Number(keyOwners.has('d'))-Number(keyOwners.has('a')),-1,1)
       const iy=clamp(joy.y+drag.y+padState.y+Number(keyOwners.has('s'))-Number(keyOwners.has('w')),-1,1)
       const isFast=fast()
-      const isSprint=drag.tier==='sprint'||padState.sprint||runHoldSec>=SPRINT_HOLD_SEC
+      const isSprint=drag.tier==='sprint'||padState.sprint||touch?.sprinting()===true
       return {x:ix,y:iy,fast:isFast,sprint:isSprint}
     }
   }
@@ -1474,6 +1479,8 @@ if (HAS_DOM) {
   }
   function updateGotoBanner(){
     if(!activeGoto||!gotoBanner||!gotoArrow)return
+    gotoBanner.hidden=!visibleWaypoint(activeGoto,player)
+    if(gotoBanner.hidden)return
     const dx=activeGoto.x-player.x, dy=activeGoto.y-player.y
     const dist=Math.hypot(dx,dy)
     if(dist<12){gotoArrow.textContent='●';return}
@@ -1636,7 +1643,7 @@ if (HAS_DOM) {
     // Skylights, weather, and indoor light stay strictly behind y>=220 in atmo.effects().
     atmo.draw(...scene)
     walker.draw(ctx)
-    if(activeGoto&&visible(activeGoto)){
+    if(visibleWaypoint(activeGoto,player)&&visible(activeGoto)){
       const gw=(activeGoto.object?.w||54)+16,gh=(activeGoto.object?.h||48)+16
       const pulse=reduced?1:0.65+0.35*Math.sin(time*0.006)
       ctx.save()
@@ -1751,7 +1758,7 @@ if (HAS_DOM) {
       ctx.fillText(entry.name.slice(0,12),edge.x+labelOffset,edge.y+labelY)
       ctx.restore()
     }
-    if(activeGoto){
+    if(visibleWaypoint(activeGoto,player)){
       const edge=computeOffscreenIndicator(activeGoto,x,y,w,h,28)
       if(edge){
         ctx.save()
@@ -1812,7 +1819,7 @@ if (HAS_DOM) {
     if(canMove&&padActionEdge)interact()
     if(canMove&&padJumpEdge&&!tube.riding()){walker.cancel();travel.jump(Boolean(padState.fast||keyOwners.has('shift')));log('input',{action:'jump'});wake()}
     const rawInput=directions()
-    if(canMove&&rawInput.fast&&Math.hypot(rawInput.x,rawInput.y)>0.1)runHoldSec+=dt
+    if(canMove&&rawInput.fast&&!touch.edgeActive()&&Math.hypot(rawInput.x,rawInput.y)>0.1)runHoldSec+=dt
     else runHoldSec=0
     const input={...rawInput,sprint:Boolean(rawInput.sprint||runHoldSec>=SPRINT_HOLD_SEC)}
     atmo.step(dt);player.drunk=atmo.drunk()
@@ -1845,6 +1852,8 @@ if (HAS_DOM) {
       else updateGotoBanner()
     }
     const kick=atmo.canKick()
+    const speed=canMove&&p.moving?(travel.sprinting()?'Sprint':effectiveInput.fast?'Run':'Walk'):''
+    if($('stick').dataset.speed!==speed)$('stick').dataset.speed=speed
     touch.context(active,!!travel.seat(),tube.riding(),kick)
     if(now-lastPose>=150||now<lastPose){
       api.contacts.poll()
@@ -1914,6 +1923,8 @@ if (HAS_DOM) {
     Object.assign(player,{id,name:identity.name,color:identity.color,avatar:identity.avatar,hue:n%360})
     hide=local('hide',false)
     Object.assign(api,connect(api,destination))
+    // Do not paint Reception while the profile-bound checkpoint is verified.
+    await api.positionReady
     const rawWrite=api.write
     if(typeof rawWrite==='function'){
       api.write=(k,v)=>rawWrite(k,k==='chess'?trimChessHistory(v,7500):v)
@@ -1961,10 +1972,14 @@ if (HAS_DOM) {
     refreshArcade()
     const gotoId=parseGotoTarget(location.search)
     if(gotoId){
+      const cleanURL=new URL(location.href)
+      cleanURL.searchParams.delete('goto')
+      history.replaceState(history.state,'',cleanURL)
       const target=locateCabinetByGameId(gotoId,hotel.objects,api.catalog)
       if(target)setGoto(target)
     }
     directions=startInput()
+    api.layout=layoutControls(api,preferences)
     scheduler=createFrameScheduler({prefersReducedMotion:isReduced()})
     log('start',{game:'super'});log('settings',{sound:!atmo.muted(),...preferences})
     say((api.rooms.current()?.name||'Public room')+' · Chat and movement are recorded')

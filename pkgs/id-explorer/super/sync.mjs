@@ -117,7 +117,7 @@ export function connect(api,route=null) {
   // Legacy snapshots contain no pending movement. New snapshots are bound
   // to the same digest as the first hello, including the random guest key.
   if(!restoring)restore()
-  identity.then(id=>{
+  const positionReady=identity.then(id=>{
     if(closed)return
     actor=id
     if(restoring){
@@ -711,7 +711,7 @@ export function connect(api,route=null) {
   return {
     stationPage:guarded(cursor=>stationPages.request({actor:attached,cursor})),
     rooms,safety:privateSafety,freight,registerStation,postcard:guarded(mail.postcard),
-    withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop,
+    positionReady,withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop,
     // Additive Batch B3 APIs (never break main.mjs or existing 19 keys):
     shop:guarded(shop.request),friends:guarded(friendsClient.request),
     subscribe,syncState,fixtureStates,achievements,displayAchievement,confirmed:readConfirmed,
