@@ -10,12 +10,12 @@
 
 Production profiling (eBPF `perf`, continuous flamegraphs) and crash/backtrace fidelity depend on how `rustc` emits frame pointers, unwind metadata, and DWARF sections.
 
-| Codegen Option | Accepted Values | Operational Semantics |
-| --- | --- | --- |
-| `-C force-frame-pointers` | `y`/`yes`/`on`/`true` (or bare), `n`/`no`/`off`/`false` | Forces emitting frame pointers in function prologues (`yes`). Setting `no` merely stops *forcing* them; target defaults still decide whether frame pointers are omitted. |
-| `-C force-unwind-tables` | `y`/`yes`/`on`/`true` (or bare), `n`/`no`/`off`/`false` | Forces emitting target unwind tables (`.eh_frame` / Windows `.pdata`). Passing `no` on a target that requires unwind tables produces a compiler error. |
-| `-C debuginfo` | `0`/`none`, `line-directives-only`, `line-tables-only`, `1`/`limited`, `2`/`full` | Controls DWARF/PDB richness from none (default) up to full type/variable debug info. |
-| `-C dwarf-version` | Integer DWARF version supported by target/LLVM | Pins emitted DWARF format version on DWARF-based platforms for compatibility with older debuggers or symbolizers. |
+| Codegen Option            | Accepted Values                                                                   | Operational Semantics                                                                                                                                                    |
+| ------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `-C force-frame-pointers` | `y`/`yes`/`on`/`true` (or bare), `n`/`no`/`off`/`false`                           | Forces emitting frame pointers in function prologues (`yes`). Setting `no` merely stops _forcing_ them; target defaults still decide whether frame pointers are omitted. |
+| `-C force-unwind-tables`  | `y`/`yes`/`on`/`true` (or bare), `n`/`no`/`off`/`false`                           | Forces emitting target unwind tables (`.eh_frame` / Windows `.pdata`). Passing `no` on a target that requires unwind tables produces a compiler error.                   |
+| `-C debuginfo`            | `0`/`none`, `line-directives-only`, `line-tables-only`, `1`/`limited`, `2`/`full` | Controls DWARF/PDB richness from none (default) up to full type/variable debug info.                                                                                     |
+| `-C dwarf-version`        | Integer DWARF version supported by target/LLVM                                    | Pins emitted DWARF format version on DWARF-based platforms for compatibility with older debuggers or symbolizers.                                                        |
 
 ## 2. Frame Pointers vs. Unwind Tables in Production
 

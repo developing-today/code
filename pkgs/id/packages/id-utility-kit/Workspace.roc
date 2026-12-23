@@ -122,6 +122,20 @@ Workspace := {}.{
     list_presets : State -> List(Preset)
     list_presets = |ws| ws.presets
 
+    ## Return Bool.True when a preset with the trimmed name exists.
+    has_preset : State, Str -> Bool
+    has_preset = |ws, raw_name| {
+        name = trim_ascii_ws(raw_name)
+        match find_preset(ws.presets, name) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
+    }
+
+    ## Return the number of saved presets.
+    preset_count : State -> U64
+    preset_count = |ws| List.len(ws.presets)
+
     ## Append a calculation entry to the bounded history ring buffer, evicting
     ## the oldest entries when capacity is exceeded. Monotonic seq always advances.
     record_entry : State, Str, Str, Str -> State
@@ -142,6 +156,23 @@ Workspace := {}.{
     recent_entries : State -> List(Entry)
     recent_entries = |ws| reverse_list(ws.history)
 
+    ## Return the number of retained history entries.
+    history_count : State -> U64
+    history_count = |ws| List.len(ws.history)
+
+    ## Return the most recently recorded history entry without reversing the list.
+    latest_entry : State -> Try(Entry, [EmptyHistory])
+    latest_entry = |ws| match last_item(ws.history) {
+        Ok(entry) => Ok(entry)
+        Err(_) => Err(EmptyHistory)
+    }
+
+    ## Look up a retained history entry by its stable sequence number.
+    find_entry : State, U64 -> Try(Entry, [HistoryEntryNotFound])
+    find_entry = |ws, seq|
+        List.fold(ws.history, Err(HistoryEntryNotFound), |prior, entry|
+            if entry.seq == seq { Ok(entry) } else { prior })
+
     ## Clear recorded history entries without resetting monotonic sequence numbers
     ## or modifying pinned comparison slots.
     clear_history : State -> State
@@ -158,18 +189,17 @@ Workspace := {}.{
     ## Pin retained history by stable sequence, independent of list position.
     ## Missing, cleared or evicted entries do not change either slot.
     pin_recent : State, [SlotA, SlotB], U64 -> Try(State, [HistoryEntryNotFound])
-    pin_recent = |ws, side, seq| {
-        found : Try(Entry, [HistoryEntryNotFound])
-        found = List.fold(ws.history, Err(HistoryEntryNotFound), |prior, entry|
-            if entry.seq == seq { Ok(entry) } else { prior })
-        match found {
-            Err(_) => Err(HistoryEntryNotFound)
-            Ok(entry) => match side {
-                SlotA => Ok(pin_slot_a(ws, entry))
-                SlotB => Ok(pin_slot_b(ws, entry))
-            }
+    pin_recent = |ws, side, seq| match find_entry(ws, seq) {
+        Err(_) => Err(HistoryEntryNotFound)
+        Ok(entry) => match side {
+            SlotA => Ok(pin_slot_a(ws, entry))
+            SlotB => Ok(pin_slot_b(ws, entry))
         }
     }
+
+    ## Swap comparison slots A and B in place.
+    swap_slots : State -> State
+    swap_slots = |ws| { ..ws, slot_a: ws.slot_b, slot_b: ws.slot_a }
 
     ## Clear both comparison slots A and B.
     clear_slots : State -> State
@@ -221,6 +251,14 @@ Workspace := {}.{
 
     can_redo : State -> Bool
     can_redo = |ws| List.len(ws.redo_stack) > 0
+
+    ## Return the number of snapshots currently on the undo stack.
+    undo_depth : State -> U64
+    undo_depth = |ws| List.len(ws.undo_stack)
+
+    ## Return the number of snapshots currently on the redo stack.
+    redo_depth : State -> U64
+    redo_depth = |ws| List.len(ws.redo_stack)
 
     ## Export workspace state (active snapshot, presets, recent history, pinned
     ## comparison slots) as RFC 4180 CSV with safe field escaping.

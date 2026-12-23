@@ -268,8 +268,10 @@ export function art(api,onReady) {
     const seatSide=seat&&(seatFacing==='e'||seatFacing==='w')
     const jump=seat?0:Math.max(0,p.jump||0),buzz=p.drunk||0
     const beat=pose?.waveSin??Math.sin(ms/124)
-    const swing=(dance||p.moving)&&!still?beat:0
-    const bounce=still?0:Math.round(pose?.bobPx??(p.moving?Math.abs(beat)*2:Math.sin(ms/382)*.7))
+    const walking=p.moving&&!seat&&!fall&&!jump&&!dance
+    const stride=Number.isFinite(p.stride)?Math.sin(2*Math.PI*p.stride):Math.sin(ms/86)
+    const swing=still?0:walking?stride:dance?beat:0
+    const bounce=still?0:Math.round(walking?Math.abs(stride)*4:pose?.bobPx??Math.sin(ms/382)*.7)
     const s=scaleFor(p)
     c.save()
     if(isStale) {
@@ -295,8 +297,8 @@ export function art(api,onReady) {
     if(fall) {c.translate(-19,-3);c.rotate(Math.PI*.46)}
     else if(!still)c.rotate((pose?.tiltRad??0)+buzz*.19*Math.sin(ms/250))
     if(!seat)for(const side of [-1,1]) {
-      const x=side*5-4+Math.round(swing*side*3)
-      const y=p.emote==='sleep'?0:jump?(side===1?-6:-3):Math.round(-4*Math.max(0,side*swing))
+      const x=side*5-4+Math.round(swing*side*(walking?5:3))
+      const y=p.emote==='sleep'?0:jump?(side===1?-6:-3):Math.round((walking?-7:-4)*Math.max(0,side*swing))
       box(c,x,-11+y,8,11,inkTone)
       box(c,x+2,-9+y,4,6,slate)
       box(c,x,-5+y,10,5,inkTone)
@@ -355,7 +357,7 @@ export function art(api,onReady) {
         continue
       }
       const angle=jump>9?2.42+.48*beat*side:pose&&(!oneArm||side===1)
-        ?pose.armAngle+(dance?side*.34*pose.armSwing:0):.14+swing*.46*side
+        ?pose.armAngle+(dance?side*.34*pose.armSwing:0):.14+swing*(walking?.80:.46)*side
       c.rotate(-side*angle)
       box(c,-4,-1,8,12,inkTone)
       box(c,-2,0,4,6,primary)

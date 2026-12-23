@@ -3,6 +3,11 @@
 # for `roc-stdio` using the local Zig 0.16.0 toolchain (completely offline).
 #
 # Set MUSL_PIECES=<dir> to supply pre-staged crt1.o/libc.a/libzigc.a/libcompiler_rt.a.
+#
+# ABI reference: builds `./host/build.zig` (`./host/src/stdio_host.zig`) into
+# `targets/x64musl/libhost.a` for `./platform.roc` (3-callback `roc_init`/
+# `roc_update`/`roc_view` line-oriented stdio ABI, distinct from the 8-callback
+# Plaza ABI v1 in `../roc-world/ABI.md`).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

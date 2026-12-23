@@ -6,8 +6,10 @@ import {
 } from "../web/live-session.mjs";
 import { WebWasmApp } from "../web/runtime.mjs";
 
-// Use the committed, import-free Roc Lounge build. Its plaza_* entry points
-// have the same calling convention as the web_* operations used in this test.
+// Use the committed, import-free Roc Lounge build (`../../roc-world/ABI.md`
+// `plaza_*` ABI v1 + capability protocol). Its `plaza_*` entry points share
+// the same calling convention as the `web_*` operations (`../ABI.md`) used
+// in this test.
 const bytes = readFileSync(new URL("../../lounge/lounge.wasm", import.meta.url));
 const wasm = new WebAssembly.Module(bytes);
 const build = sha256HexSync(bytes);

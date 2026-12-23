@@ -60,8 +60,8 @@ Run `roc test tests/package.roc` from the package folder with the pinned compile
 ## Settings and RunEnvelope
 
 - `Commands.parse_host_control` decodes unified `pause`, `resume`, `next_tick`, `restart [seed]`, `tick [dt]`, `frame ...`, and `settings ...` commands from plain lines or JSON control objects.
-- `Settings` validates declarative schemas (`BoolField`, `IntRangeField`, `EnumField`, `TextField`), applies JSON or `key=value` patches, and computes normalized `compute_cohort` keys excluding cosmetic fields.
-- `RunEnvelope` encodes `id.run/v1` metadata, `app_result` (gating `next_tick_assisted`, `adjusted`, `offline`, and excluding `pool` / `super-backroom-pool` without touching `pool-chemistry`), `wants` subscriptions, and total `id.snapshot/v1` envelopes.
+- `Settings` validates declarative schemas (`BoolField`, `IntRangeField`, `EnumField`, `TextField`): `defaults` builds initial entries, `apply_patch` applies JSON or `key=value` patches (returning `InvalidSettings`, `UnknownField(Str)`, or `InvalidValue(Str)`), `reset_field` restores a single key (or `UnknownField(Str)`), `get_bool` / `get_int` / `get_str` read typed values with fallbacks, `dirty_keys` and `is_default` inspect overrides, `compute_cohort` builds normalized cohort keys excluding cosmetic fields, and `encode_schema_json` / `encode_settings_json` / `encode_delta_json` emit canonical JSON.
+- `RunEnvelope` encodes `id.run/v1` metadata (`solo_run`, `provenance_label`, `result_kind_label`, `is_excluded_app`), `app_result` (`solo_points`, `gated_result`, `score_plan`, `encode_app_result`, `encode_run_records`, `starter_records`; gating `next_tick_assisted`, `adjusted`, `offline`, and excluding `pool` / `super-backroom-pool` without touching `pool-chemistry`), `wants` subscriptions (`wants_none`, `encode_wants`), and total `id.snapshot/v1` envelopes (`snapshot_from_meta`, `is_snapshot_for`, `encode_snapshot`, `decode_snapshot` returning `InvalidSnapshot` on malformed input).
 
 ## Pure games with optional live services
 

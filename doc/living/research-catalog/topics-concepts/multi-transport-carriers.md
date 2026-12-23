@@ -16,23 +16,25 @@
 ## 2. Standards, Mechanics & Routing Architecture
 
 ### Concurrent Connection Setup: Happy Eyeballs v2 & v3
+
 - **RFC 8305 (Happy Eyeballs v2):** Interleaves IPv6 and IPv4 connection attempts with a short stagger delay (`~250 ms`) so broken IPv6 paths never stall clients.
 - **Happy Eyeballs v3 (`draft-ietf-happy-happyeyeballs-v3`, Nov 2026):** Extends concurrent setup across **application protocols and SVCB/HTTPS DNS records** using a 3-level grouping/sorting pipeline (application protocol & security requirements first, then address family), treating unsigned SVCB records as opportunistic while honoring DNSSEC/DoH/DoT-protected records and dynamic DNS updates (`RFC 8765`) ([Happy Eyeballs v3 Draft](https://datatracker.ietf.org/doc/draft-ietf-happy-happyeyeballs-v3/)).
 - **Application to Carrier Racing:** Run a bounded race ladder: (1) Direct QUIC / Iroh or WebTransport (`0 ms` start), (2) TLS WebSocket / HTTP/2 (`250 ms` stagger if UDP 443 is blackholed), (3) Store-and-forward bundle queue (DTN / offline OPFS/SQLite) if all live carriers fail.
 
 ### Store-and-Forward & Asymmetric Links (DTN RFC 9171 / 9172)
+
 - **Bundle Protocol v7 (`RFC 9171`) & BPSec (`RFC 9172`):** Formalizes custody-based store-and-forward over heterogeneous **Convergence-Layer Adapters (CLAs)** (`RFC 9174` TCPCLv4, UDP, BLE, LoRa, sneakernet) with end-to-end block integrity/confidentiality independent of hop-by-hop TLS ([IETF Architecture / RFC 9171 & 9172](https://www.ietf.org/archive/id/draft-many-tiptop-ip-architecture-01.html)).
 - **Asymmetric Routing as First-Class:** Downlink and uplink do not need to share the same carrier—for example, high-bandwidth downlink via Cloudflare R2/CDN or MoQ relay paired with low-bandwidth uplink via HTTP POST, LoRa packet, or batched reconnect sync.
 
 ### Carrier Capability Contract Matrix
 
-| Carrier | Symmetry | Unreliable Datagrams | Typical Safe Payload MTU | Browser Native | Survives UDP-443 Block |
-| --- | --- | --- | --- | --- | --- |
-| **Iroh QUIC (Native)** | Bidirectional P2P + DERP relay | Yes (QUIC datagrams) | `~1,150 B` | No (needs bridge) | Yes (via HTTPS/DERP relay) |
-| **WebTransport (HTTP/3)** | Client -> Server | Yes (RFC 9221) | `~1,150 B` | Yes (Baseline Mar 2026) | No -> fall back to WS/MASQUE |
-| **WebRTC Data Channels** | Bidirectional P2P + TURN | Yes (`maxRetransmits: 0`) | `~1,200 B` | Yes (Universal) | Yes (via TURN-TLS 443) |
-| **TLS WebSocket / HTTP/2** | Bidirectional / Request-Reply | No (TCP HoL blocking) | Stream / chunked | Yes (Universal) | Yes (TCP 443) |
-| **DTN Bundle / Sneakernet** | Asymmetric / Unidirectional | No (immutable bundles) | Arbitrary (chunked) | Via File/OPFS/QR | Yes (fully air-gapped) |
+| Carrier                     | Symmetry                       | Unreliable Datagrams      | Typical Safe Payload MTU | Browser Native          | Survives UDP-443 Block       |
+| --------------------------- | ------------------------------ | ------------------------- | ------------------------ | ----------------------- | ---------------------------- |
+| **Iroh QUIC (Native)**      | Bidirectional P2P + DERP relay | Yes (QUIC datagrams)      | `~1,150 B`               | No (needs bridge)       | Yes (via HTTPS/DERP relay)   |
+| **WebTransport (HTTP/3)**   | Client -> Server               | Yes (RFC 9221)            | `~1,150 B`               | Yes (Baseline Mar 2026) | No -> fall back to WS/MASQUE |
+| **WebRTC Data Channels**    | Bidirectional P2P + TURN       | Yes (`maxRetransmits: 0`) | `~1,200 B`               | Yes (Universal)         | Yes (via TURN-TLS 443)       |
+| **TLS WebSocket / HTTP/2**  | Bidirectional / Request-Reply  | No (TCP HoL blocking)     | Stream / chunked         | Yes (Universal)         | Yes (TCP 443)                |
+| **DTN Bundle / Sneakernet** | Asymmetric / Unidirectional    | No (immutable bundles)    | Arbitrary (chunked)      | Via File/OPFS/QR        | Yes (fully air-gapped)       |
 
 ## 3. Failure Modes & Fault-Injection Testing
 

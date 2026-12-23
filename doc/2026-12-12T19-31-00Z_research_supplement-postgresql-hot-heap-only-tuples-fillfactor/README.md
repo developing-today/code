@@ -15,10 +15,10 @@ allowing opportunistic in-page pruning during normal queries.
 
 ## 2. Eligibility Conditions & Mechanics (`H97`)
 
-| Requirement | Rule | Consequence if Violated |
-| --- | --- | --- |
-| **No Indexed Columns Modified** | The `UPDATE` must not alter any column referenced by any index on the table (excluding summarizing indexes such as `BRIN`) | Falls back to a non-HOT ("cold") update; every index receives a new entry pointing to the new tuple |
-| **Free Space on Same Heap Page** | The heap page containing the old tuple must have enough free space to store the updated tuple version | New tuple migrates to another page; HOT chain breaks and new index entries are written |
+| Requirement                      | Rule                                                                                                                       | Consequence if Violated                                                                             |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| **No Indexed Columns Modified**  | The `UPDATE` must not alter any column referenced by any index on the table (excluding summarizing indexes such as `BRIN`) | Falls back to a non-HOT ("cold") update; every index receives a new entry pointing to the new tuple |
+| **Free Space on Same Heap Page** | The heap page containing the old tuple must have enough free space to store the updated tuple version                      | New tuple migrates to another page; HOT chain breaks and new index entries are written              |
 
 - **Redirected Line Pointers & Opportunistic Pruning**: Indexes continue to
   point to the original page item identifier (root line pointer). During normal
@@ -43,7 +43,7 @@ allowing opportunistic in-page pruning during normal queries.
 
 - **Avoid Gratuitous Indexes on Frequently Updated Columns**: Adding an index
   on a high-churn status or `updated_at` column disqualifies every update to
-  that column from HOT, amplifying write I/O across *all* indexes on the table.
+  that column from HOT, amplifying write I/O across _all_ indexes on the table.
 - **Rewrite Required After Changing `fillfactor`**: `ALTER TABLE t SET (fillfactor = 80)`
   only applies to newly filled pages; existing full pages need a rewrite (e.g.,
   `VACUUM FULL` or `pg_repack`) or natural tuple churn to realize the reserved

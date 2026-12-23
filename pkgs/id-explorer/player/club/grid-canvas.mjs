@@ -484,8 +484,13 @@ export function createGridCanvas(id, send) {
     }
   }
 
-  return function draw(pre, text, records, enabled = true) {
+  const puzzleState={};
+  return function draw(pre, text, records, enabled = true, snapshot) {
     if (!pre || !canvas) return false;
+    if(puzzleGuides.has(id) && send){
+      if(!enabled)return true;
+      if(drawPuzzle(pre,id,records,send,puzzleState,snapshot?.()??""))return true;
+    }
     const isSlipstream = id === "slipstream-sleds";
     const arcade=arcadeGrid(id,text);
     const grid = isSlipstream ? null : arcade ?? extractTextGrid(text, records);
@@ -646,4 +651,183 @@ export function abyssPanelActions(text) {
   for (const [,idx,name] of text.matchAll(/^(\d+): (.+?) x\d+ \(wt \d+\)$/gm))
     actions.push(["equip "+idx,"Equip "+name]);
   return actions;
+}
+
+// Input adapters for the Roc puzzles. Commands always go through the same
+// guest, history, private save and replay hooks as keyboard play.
+const puzzleGuides = new Map([
+  ["lights-out","Switch off the entire board. A tap flips a lamp and its four neighbours."],
+  ["eight-queens","Place eight queens without sharing a row, column or diagonal. Tap again to remove."],
+  ["knight-tour","Visit every square once. The highlighted squares are your next legal jumps."],
+  ["fifteen-puzzle","Slide a neighbouring tile into the gap. Put the numbers in order."],
+  ["nonogram-picross","Fill the runs shown along the edges. Leave at least one space between runs."],
+  ["sudoku","Select an empty square, then choose a digit. Each row, column and box uses 1–9 once."],
+  ["akari-lightup","Light every floor tile. Keep lamps out of each other's beams and match the wall numbers."],
+  ["hitori","Shade repeated digits without touching another shade or splitting the board."],
+]);
+
+export function puzzleCells(id,r,snapshot="",alternate=false) {
+  if (!puzzleGuides.has(id) || !r) return null;
+  const queens=id==="eight-queens", knight=id==="knight-tour", slide=id==="fifteen-puzzle";
+  const n=queens?8:slide?4:id==="akari-lightup"?7:id==="sudoku"?9:id==="lights-out"?5:r.size;
+  if (!Number.isInteger(n) || n<4 || n>15) return null;
+  const cells=[],path=[];
+  if (queens || knight) {
+    const parts=snapshot.split(":");
+    if (knight) {
+      if(parts[0]!=="K1"+n || !/^\d+$/.test(parts[1])) return null;
+      path.push(Number(BigInt(parts[1])%BigInt(n*n)));
+    } else if (!parts[0].startsWith("Q1")) return null;
+    const packed=knight?parts[2]:parts[0].slice(2);
+    if (typeof packed!=="string" || !/^(?:\d\d)*$/.test(packed)) return null;
+    for (let i=0;i<packed.length;i+=2) path.push(Number(packed.slice(i,i+2)));
+    if (path.length!==(knight?r.visited:r.queens)) return null;
+  }
+  for (let i=0;i<n*n;i++){
+    const y=Math.floor(i/n),x=i%n,spot=(y+1)+" "+(x+1),rc=""+y+x;
+    const dx=j=>Math.abs(x-j%n),dy=j=>Math.abs(y-Math.floor(j/n));
+    let text="",tone="",command="",label="";
+    if (queens) {
+      const placed=path.includes(i);
+      const attacked=path.some(j=>j!==i&&(!dx(j)||!dy(j)||dx(j)===dy(j)));
+      text=placed?"♛":attacked?"·":"";
+      tone=placed?(attacked?"danger":"gold"):attacked?"muted":"";
+      command=rc;label=placed?"Queen":attacked?"Attacked":"Open";
+    } else if(knight) {
+      const here=path.at(-1),visited=path.indexOf(i);
+      const canJump=visited===-1 && dx(here)*dy(here)===2;
+      text=here===i?"♞":visited!==-1?String(visited+1):canJump?"•":"";
+      tone=canJump?"target":here===i?"gold":visited!==-1?"muted":"";
+      if(canJump)command=rc;
+      label=canJump?"Jump here":here===i?"Knight":text;
+    } else if(slide){
+      const tile=r.tiles?.[i],gap=r.tiles?.indexOf(0);
+      if (!Number.isInteger(tile) || gap<0) return null;
+      text=tile?String(tile):"";
+      tone=tile===0?"hole":(tile===i+1?"target":"");
+      if (tile && dx(gap)+dy(gap)===1) command="move "+tile;
+      label=tile?"Tile "+tile:"Gap";
+    } else if(id==="lights-out"){
+      const lit=r.lights?.[y]?.[x]==="*";
+      tone=lit?"gold":"muted";text=lit?"●":"○";label=lit?"On":"Off";
+      command="press "+spot;
+    } else if(id==="akari-lightup"){
+      const ch=r.cells?.[i],coord="abcdefg"[y]+(x+1);
+      if (!ch)return null;
+      const wall=/\d/.test(ch);
+      tone=wall?"wall":ch==="!"?"danger":ch==="@"?"gold":ch==="+"?"lit":"";
+      text=wall?ch:ch==="!"?"!":ch==="@"?"☀":ch==="x"?"×":ch==="+"?"·":"";
+      if(!wall)command=(ch===(alternate?"x":"@") || !alternate && ch==="!"?"clear ":alternate?"mark ":"bulb ")+coord;
+      label=wall?"Wall "+ch:ch==="@"?"Lamp":ch==="+"?"Lit":ch==="!"?"Glare":ch==="x"?"Marked":"Dark";
+    } else if(id==="sudoku"){
+      const ch=r.cells?.[y]?.[x],fixed=r.givens?.[y]?.[x]!==".";
+      if (!ch)return null;
+      text=ch==="."?r.notes?.[i]||"":ch;
+      tone=r.conflicts?.includes(i)?"danger":fixed?"wall":ch==="."&&text?"notes":"";
+      if (!fixed)command="select "+spot;
+      label=(fixed?"Given ":"")+(text||"Empty");
+    } else if(id==="hitori"){
+      const mark=r.marks?.[y]?.[x];
+      text=r.digits?.[y]?.[x];
+      if(!text)return null;
+      tone=r.touching?.includes(i)?"danger":mark==="#"?"shade":mark==="o"?"target":r.duplicates?.includes(i)?"duplicate":"";
+      command=(mark===(alternate?"o":"#")?"clear ":alternate?"circle ":"shade ")+spot;
+      label=text+(mark==="#"?" shaded":mark==="o"?" kept":"");
+    } else {
+      const ch=r.cells?.[y]?.[x];
+      if (!ch)return null;
+      tone=ch==="#"?"target":"";text=ch==="x"?"×":"";
+      command=(ch===(alternate?"x":"#")?"clear ":alternate?"mark ":"fill ")+spot;
+      label=ch==="#"?"Filled":ch==="x"?"Marked":"Empty";
+    }
+    cells.push({text,tone,command,label});
+  }
+  return {n,cells};
+}
+
+function drawPuzzle(pre,id,r,send,state,snapshot) {
+  const board=puzzleCells(id,r,snapshot,state.alternate);
+  if (!board)return false;
+  const {n,cells}=board,root=pre.closest("#surface");
+  if(!root)return false;
+  const make=(tag,cls,label="")=>{
+    const el=document.createElement(tag);
+    el.className=cls;el.textContent=label;
+    return el;
+  };
+  const stage=make("div","touch-puzzle");
+  stage.dataset.puzzle=id;
+  const won=r.won || r.solved || ["tour_complete","solved"].includes(r.app_result?.outcome);
+  const summary=r.app_result?.outcome==="dead_end"?"No jumps left. Undo to try another route.":
+    won?"Solved! "+(r.picture||r.app_result?.summary||""):id==="lights-out"?r.lit+" lights left · "+r.moves+" moves · Par "+r.par:
+    id==="hitori"?r.duplicates.length+" duplicates · "+(r.connected?"Connected":"Split board"):
+    id==="akari-lightup"?r.lit+" / "+r.white+" lit · "+r.glare+" glare":r.app_result?.summary;
+  const status=make("strong","puzzle-status",summary);
+  status.setAttribute("role","status");
+  const grid=make("div","puzzle-grid");
+  grid.style.setProperty("--side",String(n));
+  const clues=id==="nonogram-picross";
+  if(clues){
+    grid.append(make("span",""));
+    for(const clue of r.col_clues)grid.append(make("span","puzzle-clue",clue.join("\n")||"0"));
+  }
+  function play(cmd,index) {
+    send(cmd);
+    root.querySelector('[data-puzzle-index="'+index+'"]')?.focus({preventScroll:true});
+  }
+  cells.forEach(({text,tone,command,label},i)=>{
+    if(clues && i%n===0)grid.append(make("span","puzzle-clue",r.row_clues[i/n].join(" ")||"0"));
+    const btn=make("button","puzzle-cell "+tone,text);
+    btn.type="button";
+    btn.dataset.puzzleIndex=String(i);
+    btn.setAttribute("aria-label","Row "+(Math.floor(i/n)+1)+", column "+(i%n+1)+" · "+(label||"Empty"));
+    if(i===r.selected)btn.setAttribute("aria-pressed","true");
+    if(command)btn.onclick=()=>play(command,i);
+    else btn.setAttribute("aria-disabled","true");
+    grid.append(btn);
+  });
+  const tools=make("div","puzzle-actions");
+  function action(label,cmd){
+    const button=make("button","",label);
+    button.type="button";
+    button.onclick=()=>send(cmd);
+    tools.append(button);
+    return button;
+  }
+  const mode={"sudoku":"Notes","hitori":"Keep","akari-lightup":"Mark","nonogram-picross":"Mark"}[id];
+  if(mode){
+    const toggle=action(mode,"");
+    toggle.setAttribute("aria-pressed",String(!!state.alternate));
+    toggle.onclick=()=>{
+      state.alternate=!state.alternate;
+      drawPuzzle(stage,id,r,send,state,snapshot);
+      root.querySelector(".puzzle-actions button")?.focus({preventScroll:true});
+    };
+  }
+  if(id==="sudoku"){
+    for(let d=1;d<=9;d++)action(String(d),(state.alternate?"n":"")+d).disabled=!cells[r.selected]?.command;
+    action("Erase","0").disabled=!cells[r.selected]?.command;
+  }
+  if (["knight-tour","eight-queens","akari-lightup"].includes(id))action("Undo","undo");
+  action("Reset",id==="fifteen-puzzle"?"restart":"reset");
+  if (id==="knight-tour")for(const size of [5,6,8])action(size+"×"+size,"size "+size);
+  if (id==="akari-lightup" || id==="fifteen-puzzle")action("Next puzzle","new");
+  stage.onkeydown=e=>{
+    if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
+    if (id==="sudoku" && /^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      play((state.alternate && e.key!=="0"?"n":"")+e.key,r.selected);
+      return;
+    }
+    const i=Number(e.target.dataset.puzzleIndex);
+    if (!Number.isInteger(i))return;
+    const next={ArrowLeft:i-1,ArrowRight:i+1,ArrowUp:i-n,ArrowDown:i+n}[e.key];
+    if (next!==undefined){
+      e.preventDefault();
+      grid.querySelector('[data-puzzle-index="'+next+'"]')?.focus();
+    }
+  };
+  stage.append(status,grid,tools,make("p","puzzle-guide",puzzleGuides.get(id)));
+  root.replaceChildren(stage);
+  return true;
 }

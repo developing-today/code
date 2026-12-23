@@ -14,12 +14,12 @@ The Kubelet Stats Receiver (stability: `beta` for metrics) pulls node, pod, cont
 
 ## 2. Authentication Modes and Endpoint Resolution (`G275`)
 
-| `auth_type` | Connection / Endpoint Semantics | Operational Caveat |
-| --- | --- | --- |
+| `auth_type`      | Connection / Endpoint Semantics                                                         | Operational Caveat                                                                                                  |
+| ---------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `serviceAccount` | Uses the pod's default service account token against the secure kubelet port (`10250`). | Standard DaemonSet mode; pair with explicit CA verification rather than `insecure_skip_verify: true` in production. |
-| `tls` | Authenticates via client certificate (`ca_file`, `cert_file`, `key_file`). | Requires valid kubelet server cert chain unless TLS verification is disabled. |
-| `kubeConfig` | Proxies through the Kubernetes API server; `endpoint` must specify the node name. | No hostname fallback when `endpoint` is omitted. |
-| `none` | Unauthenticated HTTP fallback (port `10255` when endpoint omitted). | Deprecated read-only port; disabled by default in modern Kubernetes distributions. |
+| `tls`            | Authenticates via client certificate (`ca_file`, `cert_file`, `key_file`).              | Requires valid kubelet server cert chain unless TLS verification is disabled.                                       |
+| `kubeConfig`     | Proxies through the Kubernetes API server; `endpoint` must specify the node name.       | No hostname fallback when `endpoint` is omitted.                                                                    |
+| `none`           | Unauthenticated HTTP fallback (port `10255` when endpoint omitted).                     | Deprecated read-only port; disabled by default in modern Kubernetes distributions.                                  |
 
 - When `endpoint` is omitted under `tls`, `serviceAccount`, or `none`, the receiver falls back to the Collector's hostname (which resolves to the node's network namespace if `hostNetwork` is enabled).
 

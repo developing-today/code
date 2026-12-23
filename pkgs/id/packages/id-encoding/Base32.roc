@@ -22,6 +22,45 @@ Base32 := {}.{
 
     decode_hex : Str -> Try(List(U8), [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
     decode_hex = |text| Radix.decode(text, hex_value, 5, 8)
+
+    ## Exact encoded UTF-8 byte length for padded Base32 / Base32hex output.
+    encoded_len : U64 -> U64
+    encoded_len = |byte_len| {
+        if byte_len == 0 { 0 }
+        else { ((byte_len - 1) / 5 + 1) * 8 }
+    }
+
+    ## Exact encoded UTF-8 byte length for unpadded Base32 / Base32hex output.
+    encoded_len_unpadded : U64 -> U64
+    encoded_len_unpadded = |byte_len| {
+        full = (byte_len / 5) * 8
+        rem = match byte_len % 5 {
+            0 => 0
+            1 => 2
+            2 => 4
+            3 => 5
+            _ => 7
+        }
+        full + rem
+    }
+
+    ## True when `text` is valid standard Base32 (either case, optional padding).
+    is_valid : Str -> Bool
+    is_valid = |text| {
+        match decode(text) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
+    }
+
+    ## True when `text` is valid extended-hex Base32 (either case, optional padding).
+    is_valid_hex : Str -> Bool
+    is_valid_hex = |text| {
+        match decode_hex(text) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
+    }
 }
 
 alphabet : List(U8)
@@ -59,3 +98,12 @@ expect Base32.decode_hex("CPN") == Err(BadLength)
 expect Base32.decode_hex("CPNMU==") == Err(BadPadding)
 expect Base32.decode_hex("CPNMW===") == Err(InvalidChar(4))
 expect Base32.decode_hex("CP======") == Err(TrailingBits)
+
+expect List.map([0, 1, 2, 3, 4, 5, 6], Base32.encoded_len) == [0, 8, 8, 8, 8, 8, 16]
+expect List.map([0, 1, 2, 3, 4, 5, 6], Base32.encoded_len_unpadded) == [0, 2, 4, 5, 7, 8, 10]
+expect Base32.is_valid("NBSWY3DP") == Bool.True
+expect Base32.is_valid("MZXW6") == Bool.True
+expect Base32.is_valid("MZXW1===") == Bool.False
+expect Base32.is_valid_hex("D1IMOR3F") == Bool.True
+expect Base32.is_valid_hex("CPNMU") == Bool.True
+expect Base32.is_valid_hex("CPNMW===") == Bool.False

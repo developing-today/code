@@ -18,15 +18,16 @@ drains indefinitely when an unhealthy pod blocks eviction.
 A `PodDisruptionBudget` accepts **only one** of `minAvailable` or `maxUnavailable`
 (mutually exclusive; either an integer or a percentage):
 
-| Field | Eviction Condition | Key Operational Constraint |
-| --- | --- | --- |
-| **`minAvailable`** | Eviction allowed only if at least `minAvailable` selected pods remain `Ready=True` afterward | Works across multiple controllers, but a fixed integer can deadlock drains if replica count is scaled down to `<= minAvailable` |
-| **`maxUnavailable`** | Eviction allowed only if at most `maxUnavailable` pods are unavailable afterward | Requires all selected pods to share a single managing controller; scales cleanly when HPA changes replica counts |
+| Field                | Eviction Condition                                                                           | Key Operational Constraint                                                                                                      |
+| -------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **`minAvailable`**   | Eviction allowed only if at least `minAvailable` selected pods remain `Ready=True` afterward | Works across multiple controllers, but a fixed integer can deadlock drains if replica count is scaled down to `<= minAvailable` |
+| **`maxUnavailable`** | Eviction allowed only if at most `maxUnavailable` pods are unavailable afterward             | Requires all selected pods to share a single managing controller; scales cleanly when HPA changes replica counts                |
 
 Setting `maxUnavailable: 0` (or `minAvailable: 100%`) blocks all voluntary
 evictions and will stall cluster node drains.
 
 Primary references:
+
 - Kubernetes Task -- Specifying a Disruption Budget: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
 - Kubernetes API Reference -- `PodDisruptionBudget` (`policy/v1`): https://kubernetes.io/docs/reference/kubernetes-api/policy/pod-disruption-budget-v1/
 
@@ -36,6 +37,7 @@ Kubernetes classifies a pod as healthy only when `status.conditions` has
 `type="Ready", status="True"`. When a pod is `Running` but unready (e.g., failing
 readiness probes during a bad rollout), `unhealthyPodEvictionPolicy` controls
 whether the Eviction API can remove it:
+
 - **`IfHealthyBudget` (default)**: Allows evicting running-but-unready pods only
   when the guarded workload is not already disrupted (`currentHealthy >= desiredHealthy`).
   If a single-replica or degraded deployment has `currentHealthy < desiredHealthy`,

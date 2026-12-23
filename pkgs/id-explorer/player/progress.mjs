@@ -134,6 +134,15 @@ export async function progressOwner(refresh=false) {
   } catch { return undefined; }
 }
 
+export function gameBackupEnabled() {
+  try { return privateSaves?.backupsEnabled()===true; } catch { return false; }
+}
+
+export async function signedInDevice(owner) {
+  if (!/^u-[a-f0-9]{64}$/.test(owner)) return false;
+  try { return await account()===owner; } catch { return false; }
+}
+
 export async function deviceOwner(owner) {
   try { return !!owner && !!await privateSaves?.isDeviceOwner(owner); }
   catch { return false; }

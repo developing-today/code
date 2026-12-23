@@ -2,7 +2,7 @@
 
 ## p2panda-sync 0.7.1
 
-**Origin.** `https://github.com/p2panda/p2panda`, rev `da80c05b95269926bf58121cf6a2d3dd5ca41dfc`, crate `p2panda-sync/`. The same rev as the other p2panda crates in `pkgs/id/Cargo.toml`. License `MIT OR Apache-2.0` (`p2panda-sync/LICENSES/`).
+**Origin.** Vendored from `https://github.com/p2panda/p2panda`, rev `da80c05b95269926bf58121cf6a2d3dd5ca41dfc`, crate `p2panda-sync/`; its `p2panda-*` Cargo dependencies track `https://github.com/dezren39/p2panda`, rev `4a8a7ea4b6e0da187108fba9a0085e0f9679aded`, matching `pkgs/id/Cargo.toml`. License `MIT OR Apache-2.0` (`p2panda-sync/LICENSES/`).
 
 **Why.** p2panda-sync depends on p2panda-store with its default features, and the default includes `sqlite`, which pulls in `sqlx`. The store is redb (explainers section 14), so the copy removes that default. Vendoring was chosen over a fork, so nothing is pushed or published.
 
@@ -10,7 +10,7 @@
 
 ```diff
 -p2panda-store = { workspace = true, default-features = true }
-+p2panda-store = { git = "https://github.com/p2panda/p2panda", rev = "da80c05b95269926bf58121cf6a2d3dd5ca41dfc", default-features = false }
++p2panda-store = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded", default-features = false }
 ```
 
 **Mechanical changes**, needed because this copy is outside the p2panda workspace:
@@ -34,13 +34,13 @@ git -C "$SRC/.." rev-parse HEAD                # da80c05b95269926bf58121cf6a2d3d
 
 **Deliberate exception (decision record #20562, adjudicating #19709).** The facade package itself ships `rusqlite` (bundled) for the durable board receipt adapter in `src/boards/receipts.rs` (PR #19737): one SQLite file where each accepted board record and its first local receipt commit in a single transaction. That is a deliberate, direct dependency of this package — not the p2panda `sqlx` path this vendoring exists to keep out. The guard therefore allows `rusqlite`/`libsqlite3-sys` in the root manifest and in the facade's active graph, and continues to ban `sqlx` and `sqlite` everywhere and any SQLite name in `id-store`'s or `id-events`' shipped dependencies.
 
-**Workspace exclusion.** Both vendored crates are listed in the root manifest's `[workspace] exclude`. Without that, Cargo treats path dependencies inside the workspace directory as members, and a member's feature graph joins the lock resolve: this crate's `test_utils` feature forwards to `p2panda-store/test_utils`, whose `sqlite` feature pulls the whole `sqlx` family into `Cargo.lock` even though no build here enables it. That is how `sqlx-sqlite` entered the lock at the #3447 workspace conversion (#4015); the exclusion plus a `cargo update -w` re-resolve removed it, with no version changes.
+**Workspace exclusion.** All three vendored crates (`vendor/p2panda-sync`, `vendor/p2panda-encryption`, `vendor/kdl`) are listed in the root manifest's `[workspace] exclude`. Without that, Cargo treats path dependencies inside the workspace directory as members, and a member's feature graph joins the lock resolve: this crate's `test_utils` feature forwards to `p2panda-store/test_utils`, whose `sqlite` feature pulls the whole `sqlx` family into `Cargo.lock` even though no build here enables it. That is how `sqlx-sqlite` entered the lock at the #3447 workspace conversion (#4015); the exclusion plus a `cargo update -w` re-resolve removed it, with no version changes.
 
 **To update.** Change the rev in the three places it appears (this file, the two git lines in `vendor/p2panda-sync/Cargo.toml`, and the git lines in `pkgs/id/Cargo.toml`). Then copy the crate again and reapply the changes above.
 
 ## p2panda-encryption 0.7.1 (DataScheme fork)
 
-**Origin.** `https://github.com/p2panda/p2panda`, rev `da80c05b95269926bf58121cf6a2d3dd5ca41dfc`, crate `p2panda-encryption/`. The same rev as the other p2panda crates in `pkgs/id/Cargo.toml`. License `MIT OR Apache-2.0` (`p2panda-encryption/LICENSES/`).
+**Origin.** Vendored from `https://github.com/p2panda/p2panda`, rev `da80c05b95269926bf58121cf6a2d3dd5ca41dfc`, crate `p2panda-encryption/`; its `p2panda-core` Cargo dependency tracks `https://github.com/dezren39/p2panda`, rev `4a8a7ea4b6e0da187108fba9a0085e0f9679aded`, matching `pkgs/id/Cargo.toml`. License `MIT OR Apache-2.0` (`p2panda-encryption/LICENSES/`).
 
 **Why.** The crate's `process_welcome` overwrites the joiner's membership with the welcome's copy, and that copy lacks the joiner, so the joiner is never welcomed and reads nothing. The fix, and `add_from_join` (the welcome carries no earlier secret, so the group needs an immediate update after each join), are in our fork and not upstream. Decision (owner): keep the fix in this repo. Source: the spike `doc/2026-10-11T03-44-33Z_design_groups_events_delegation/spikes/shared/s3-history/` (`logs/patch.diff`, `RESULTS.md`).
 
@@ -52,13 +52,13 @@ git -C "$SRC/.." rev-parse HEAD                # da80c05b95269926bf58121cf6a2d3d
 - `Cargo.toml`: every `workspace = true` is replaced by the root's value, since this copy is outside the p2panda workspace. `[lints] workspace = true` is removed. `p2panda-core` is the same git source and rev, with `default-features = false`, as upstream's workspace declares it. `[dev-dependencies]` is unchanged (none).
 - `LICENSES/` is added.
 
-**Scheme v1 (P4.4).** The encoding this fork ships is DataScheme scheme v1, named in the group's signed policy (`src/groups/policy.rs`, `Scheme`). Three changes, all in the fork:
+**Scheme v1 (P4.4).** The encoding this fork ships is DataScheme scheme v1, named in the group's signed policy (`crates/id-events/src/groups/policy.rs`, `Scheme`). Three changes, all in the fork:
 
 - `src/two_party/two_party.rs`: `#[serde(with = "serde_bytes")]` on `TwoPartyPlaintext.plaintext`. The stock layout is an array of integers, 146.5 bytes per epoch in the welcome. With it, 40.0 bytes per epoch.
 - `src/two_party/x3dh.rs`: the same attribute on `X3dhCiphertext.ciphertext`. Together with the one above, the two fields are byte strings.
 - `src/data_scheme/group_secret.rs`: `SecretBundleState` serializes its secrets sorted by (timestamp, ID), not in `HashMap` order. The bundle is encrypted inside the welcome, and sorting keeps its plaintext stable. The test is `bundle_bytes_do_not_depend_on_hash_map_order`.
 
-v1 and the stock layout do not decode each other. The stock layout is not shipped, so a group whose policy names it is refused when a session starts (`pkgs/id/src/encryption/scheme.rs`, `negotiate`), and nothing is migrated. Source: `doc/2026-10-11T11-08-42Z_design_remaining_work/research-round2/scheme-serde/RESULTS.md`.
+v1 and the stock layout do not decode each other. The stock layout is not shipped, so a group whose policy names it is refused when a session starts (`pkgs/id/crates/id-groups/src/encryption/scheme.rs`, `negotiate`), and nothing is migrated. Source: `doc/2026-10-11T11-08-42Z_design_remaining_work/research-round2/scheme-serde/RESULTS.md`.
 
 **Size.** `src/` differs from upstream in 6 files, 83 lines added and 4 removed. The S3 patch is 63 added and 2 removed in three files, and scheme v1 is the rest (20 added, 2 removed, in three files). `Cargo.toml` differs by 13 changed lines.
 

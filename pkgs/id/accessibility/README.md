@@ -44,8 +44,12 @@ participant:
 | `colour_dependence` | `none` (no information carried by colour) or `required`.                               |
 | `text_alternatives` | `full` (every state reachable as text), `partial`, or `none`.                          |
 
-The first carrier is `apps/chip8`, audited by the gate against the
-app's own sources: its keypad commands (`KeyDown`/`KeyUp`), its
-Fx0A blocking key wait (retry at `pc - 2`; no input expires), its
-monochrome framebuffer, and its stdio surface plus Screen JSON
-rendering. A declaration that drifts from the app fails the gate.
+Three apps in `pkgs/id/apps/*/app.toml` currently carry an
+`[accessibility]` declaration: `apps/chip8`, `apps/copper-current`,
+and `apps/loom-loop`. The first carrier, `apps/chip8`, is audited
+by `gate.py` against the app's own sources: its keypad commands
+(`KeyDown`/`KeyUp`), its Fx0A blocking key wait (retry at `pc - 2`;
+no input expires), its monochrome framebuffer, and its stdio surface
+plus Screen JSON rendering (`apps/chip8/game/Game.roc` and
+`apps/chip8/stdio/main.roc`). A declaration that drifts from the
+app fails the gate.

@@ -6,6 +6,7 @@
 ## 1. Responder Recommendations (R1-R4)
 
 Targeting globally routable Internet nodes, RFC 9715 details operational techniques to avoid IPv4/IPv6 fragmentation in DNS over UDP:
+
 - **No IPv6 Fragmentation & DF Hygiene (R1, R2)**: UDP responders should avoid IPv6 fragmentation (RFC 8200) and prevent IPv4 UDP fragmentation where safe (BSD-like systems can set the IP `DF` flag; Linux uses `IP_MTU_DISCOVER`, though RFC 9715 cautions that enabling IPv4 Path MTU Discovery for UDP in current Linux kernels is considered harmful).
 - **1400-Octet Payload Ceiling (R3, R4)**: Responders should size UDP replies to the minimum of the requestor's EDNS(0) UDP payload size (RFC 6891), interface MTU, operator-known network MTU, and the RECOMMENDED maximum DNS/UDP payload size of **1400 octets**. If an immediate MTU error occurs, responders may rebuild a smaller packet or set the `TC` (Truncated) bit to trigger TCP retry.
 

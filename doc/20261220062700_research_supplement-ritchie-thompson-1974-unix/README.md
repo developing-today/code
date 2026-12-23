@@ -4,7 +4,7 @@
 - **Track / Cells**: Track A (`A571-A573`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Ritchie, D. M., & Thompson, K. (July 1974), *The UNIX Time-Sharing System*, Communications of the ACM, Vol. 17, No. 7, pp. 365-375 (DOI: `10.1145/361011.361061`; revised from 4th ACM SOSP, October 15-17, 1973): https://dsf.berkeley.edu/cs262/unix.pdf
+  - Ritchie, D. M., & Thompson, K. (July 1974), _The UNIX Time-Sharing System_, Communications of the ACM, Vol. 17, No. 7, pp. 365-375 (DOI: `10.1145/361011.361061`; revised from 4th ACM SOSP, October 15-17, 1973): https://dsf.berkeley.edu/cs262/unix.pdf
   - Semantic Scholar Record: https://www.semanticscholar.org/paper/The-UNIX-time-sharing-system-Ritchie-Thompson/00335567e8a7c292f7b9e1a36b1a4f91fa62dceb
 
 ## 1. Architectural Context

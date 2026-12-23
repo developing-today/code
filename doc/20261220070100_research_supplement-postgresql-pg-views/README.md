@@ -13,11 +13,11 @@ In PostgreSQL (Section 53.39 in PostgreSQL 19 documentation), the system view `p
 
 Per the PostgreSQL documentation (`Table 53.39. pg_views Columns`), `pg_views` exposes four columns:
 
-| Column | Type | Catalog Reference | Description |
-| --- | --- | --- | --- |
-| `schemaname` | `name` | `pg_namespace.nspname` | Name of the schema containing the view. |
-| `viewname` | `name` | `pg_class.relname` | Name of the view. |
-| `viewowner` | `name` | `pg_authid.rolname` | Name of the role that owns the view. |
+| Column       | Type   | Catalog Reference           | Description                                        |
+| ------------ | ------ | --------------------------- | -------------------------------------------------- |
+| `schemaname` | `name` | `pg_namespace.nspname`      | Name of the schema containing the view.            |
+| `viewname`   | `name` | `pg_class.relname`          | Name of the view.                                  |
+| `viewowner`  | `name` | `pg_authid.rolname`         | Name of the role that owns the view.               |
 | `definition` | `text` | Reconstructed via ruleutils | View definition as a reconstructed `SELECT` query. |
 
 ## 3. Operational and Engineering Notes

@@ -19,3 +19,16 @@ T means ten. C, D, H and S mean clubs, diamonds, hearts and spades. An ace may b
 Seed zero route `xdzaazxxxxxxxxzdzdzx` keeps two aces on the first deal, redraws everything on the next three and keeps three tens on the last. It ends with seven chips.
 
 All chips are fictional, local to the run and have no monetary value. There are no purchases or external services. The seeded sequence is reproducible. Use `reset` to replay it.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/gilded-draw` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/gilded-draw-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

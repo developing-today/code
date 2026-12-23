@@ -1,5 +1,7 @@
-// Input and presentation for both ID browser hosts. The world remains
-// responsible for the clock, physics, scores, and all move validation.
+// Input and presentation metadata for both ID browser hosts (`../ABI.md`
+// and `../../roc-world/ABI.md`, including declared `time.tick` capability
+// subscriptions). The world remains responsible for the clock, physics,
+// scores, and all move validation.
 const arrows = [["a","←"],["w","↑"],["s","↓"],["d","→"]];
 const game = (name, hint, keys, caps=[], seats) => ({name, hint, keys, caps, seats});
 const clubGame = (family,mode,name,hint,keys,caps=[]) =>
