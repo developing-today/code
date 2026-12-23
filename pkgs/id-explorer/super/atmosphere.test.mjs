@@ -727,3 +727,25 @@ test('kick correction oracle • remote changes and rejected predictions take ef
   env.step()
   assert.equal(env.ballSignature(),home)
 })
+
+test('Stage oracle • effects increase by degree, still mode suppresses motion, color changes and storm shadows',async()=>{
+  const {alcoholStage}=await import('./atmosphere.mjs')
+  let prev=alcoholStage(0)
+  for(let i=0;i<=100;i++){
+    const fx=alcoholStage(i/100),still=alcoholStage(i/100,true)
+    for(const key of ['blurPx','swayX','swayY','brightness','saturate']){
+      assert.ok(fx[key]>=prev[key])
+      assert.equal(still[key],key==='brightness'||key==='saturate'?1:0)
+    }
+    prev=fx
+  }
+  assert.ok(prev.blurPx>0&&prev.swayX>0&&prev.swayY>0)
+  const storm={night:true,storm:true}
+  for(let i=0;i<3;i++){
+    const start=(367-i*37)*1000
+    assert.equal(overflight(start-1,i,storm),null)
+    assert.equal(overflight(start+599,i,storm).kind,'shadow')
+    assert.equal(overflight(start+601,i,storm),null)
+    assert.equal(overflight(start+300,i,storm,true),null)
+  }
+})

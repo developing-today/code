@@ -1885,3 +1885,46 @@ test('replay budget oracle: remaining distance carries across batches but cannot
   assert.equal(validateTrace(start,next.slice(0,1),credit).credit,500)
   assert.equal(validateTrace(start,next.slice(0,1),credit,()=>true,true),null)
 })
+
+test('Peer pose oracle • a stationary drink change, fall and recovery reach a second player in order',async t=>{
+  const {DatabaseSync}=await import('node:sqlite')
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const room=[]
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const world=new SuperWorld({storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>room})
+  const visitor=user=>{
+    let data={user,tokens:35,at:Date.now()}
+    const socket={readyState:1,packets:[],send:line=>socket.packets.push(JSON.parse(line)),
+      serializeAttachment:a=>data=structuredClone(a),deserializeAttachment:()=>structuredClone(data),
+      close:code=>assert.fail('Unexpected room closure '+code)}
+    room.push(socket)
+    return socket
+  }
+  const {sockets,player,sync}=await browserRoom(t)
+  const client=sockets[0]
+  await client.join()
+  const hello=client.sent[0],sender=visitor(hello.expected),observer=visitor('u-'+'1'.repeat(32))
+  const post=(socket,msg)=>world.webSocketMessage(socket,JSON.stringify(msg))
+  await post(sender,hello)
+  await post(observer,{type:'hi',key:'c'.repeat(36),batch:1,syncState:1})
+  assert.equal(observer.packets[0].people[0].drunk,0)
+  for(const [degree,expected,emote] of [[.32,.3,''],[.87,.9,''],[.87,.9,'fall'],[0,0,'']]){
+    player.drunk=degree
+    player.emote=emote
+    const before=client.sent.length
+    sync.pose()
+    sync.pose()
+    assert.equal(client.sent.length,before+1,'only one packet per stationary change')
+    const msg=client.sent.at(-1)
+    assert.deepEqual(msg.points,[])
+    assert.equal(msg.drunk,expected)
+    await post(sender,msg)
+    const packet=observer.packets.at(-1)
+    assert.equal(packet.type,'poses')
+    const peer=packet.players.find(p=>p.id===hello.expected)
+    assert.equal(peer.syncState,'live')
+    assert.equal(peer.drunk,expected)
+    assert.equal(peer.emote,emote)
+  }
+})
