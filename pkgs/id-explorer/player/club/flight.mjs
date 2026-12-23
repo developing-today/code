@@ -6,7 +6,72 @@ const steering = new Map([
   ["h","h"], ["r","restart"], ["restart","restart"],
 ]);
 
-export function installFlight({surface, pad, pause, send, running}) {
+// The guest represents bearings clockwise from east in sixteenths of a turn.
+// The inner ring aims without acceleration. Push to the rim for thrust.
+export function stickCommand(x,y,angle) {
+  const radius=Math.hypot(x,y);
+  if (!Number.isFinite(radius) || radius<.16) return [];
+  const target=Math.round(Math.atan2(y,x)*8/Math.PI);
+  const delta=(target-angle+32)%16;
+  const keys=delta===0?[]:[delta<=8?"d":"a"];
+  if (radius>=.72 && (delta<=1 || delta===15)) keys.push("w");
+  return keys;
+}
+
+export function installFlight({surface, pad, pause, send, running, begin=running}) {
+  const stick=document.createElement("div");
+  stick.className="thumbstick flight-stick";
+  stick.setAttribute("aria-hidden","true");
+  const knob=document.createElement("span");
+  stick.append(knob);
+  const meter=document.createElement("div");
+  meter.className="flight-meter";
+  const guide=document.createElement("div");
+  guide.className="flight-guide";
+  guide.textContent="Drag to aim · Push to edge for thrust · Hold Fire";
+  let pointer, x=0, y=0, angle=0;
+  function report(state) {
+    angle=state.angle??0;
+    const speed=Math.round(Math.hypot(state.ship_vx??0,state.ship_vy??0));
+    const bearing=(angle*22.5+90)%360;
+    const reading="Heading "+bearing+"°   ·   Speed "+speed+" / tick";
+    if (meter.textContent!==reading) meter.textContent=reading;
+  }
+  function center() {
+    pointer=undefined;
+    x=y=0;
+    knob.style.transform="";
+    delete stick.dataset.held;
+  }
+  function mount() {
+    cancel();
+    pad.classList.add("flight-controls");
+    pad.querySelector('[data-key="restart"]')?.remove();
+    pad.append(meter,stick,guide);
+  }
+  function steer(event) {
+    if (event.pointerId!==pointer) return;
+    const rect=stick.getBoundingClientRect();
+    const radius=Math.max(1,rect.width/2);
+    x=(event.clientX-rect.left-radius)/radius;
+    y=(event.clientY-rect.top-radius)/radius;
+    const scale=radius*.62/Math.max(1,Math.hypot(x,y));
+    knob.style.transform="translate("+x*scale+"px,"+y*scale+"px)";
+  }
+  stick.addEventListener("pointerdown",event=>{
+    if (event.button!==0 || pointer!==undefined || document.hidden || !begin()) return;
+    event.preventDefault();
+    stick.setPointerCapture(event.pointerId);
+    pointer=event.pointerId;
+    stick.dataset.held="";
+    steer(event);
+    for(const key of stickCommand(x,y,angle)) send(key);
+    surface.focus({preventScroll:true});
+  });
+  stick.addEventListener("pointermove",steer);
+  for(const type of ["pointerup","pointercancel","lostpointercapture"]) {
+    stick.addEventListener(type,event=>{if(event.pointerId===pointer) center();});
+  }
   const held = new Map();
   const button = key => [...pad.children].find(el=>steering.get(el.dataset.key)===key);
   function release(source) {
@@ -19,6 +84,7 @@ export function installFlight({surface, pad, pause, send, running}) {
     }
   }
   function cancel() {
+    center();
     for (const source of held.keys()) release(source);
   }
   function press(source,key) {
@@ -26,7 +92,7 @@ export function installFlight({surface, pad, pause, send, running}) {
     if (key==="restart") {
       cancel();
       send(key);
-    } else if (running()) {
+    } else if (begin()) {
       held.set(source,{key,age:0});
       const b=button(key);
       if (b) b.dataset.held="";
@@ -36,7 +102,7 @@ export function installFlight({surface, pad, pause, send, running}) {
   }
   function sample() {
     if (!running()) return [];
-    const active=new Set();
+    const active=new Set(stickCommand(x,y,angle));
     for (const entry of held.values()) {
       entry.age++;
       const key=entry.key;
@@ -87,5 +153,6 @@ export function installFlight({surface, pad, pause, send, running}) {
   window.addEventListener("blur",cancel);
   window.addEventListener("pagehide",cancel);
   document.addEventListener("visibilitychange",cancel);
-  return {cancel,sample};
+  mount();
+  return {cancel,sample,report,mount};
 }

@@ -103,8 +103,12 @@ id world join HOST_NODE --capability TOKEN       # then: arrows/WASD, Enter to s
 ## Standalone browser WASM (`roc-web-wasm`)
 
 All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
-shared between `program/main.roc` (`roc-world` for `id` CLI/server) and
-`web/main.roc` (`../../examples/roc-web-wasm/` for direct browser execution):
+shared across `program/main.roc` (`roc-world` for `id` CLI/server),
+`web/main.roc` (`roc-web-wasm`, `web/checkers-web.wasm`), and
+`stdio/main.roc` (`roc-stdio`, `stdio/build.sh`). With `line_mode = true`
+(`default_surface = "screen"`, `purity = "impure"`, `permissions = ["players"]`),
+`app.toml` also declares `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`,
+and `roc-ssh`:
 
 ```sh
 cd web

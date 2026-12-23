@@ -169,7 +169,7 @@ events; refused subscriptions use a `cap: "subscription"` event with `spec`,
 `ok: false`, and an error code. Host events are journaled when the program
 accepts them, so replay feeds the same events back through `plaza_update`.
 
-The runtime provider catalog is:
+Core runtime providers in the v1 capability protocol include (see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../crates/id-caps/src/world_caps/catalog.rs`](../../crates/id-caps/src/world_caps/catalog.rs) for the full catalog, including additional host-dispatched providers such as `kv.{get,set,delete}`, `blob.{put,get,delete}`, `http.{fetch,request}`, `ws.{connect,send,close}`, `net.{connect,send,close}`, `notify`, `device.info`, `form.{present,result,cancel}`, `loc.position`, and the `loc.watch` subscription):
 
 | Capability        | Behavior                                                                                                                                                                                                                |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -181,12 +181,13 @@ The runtime provider catalog is:
 | `chat.say`        | Commit a chat line from `args.text`; result contains its sequence.                                                                                                                                                      |
 | `chat.history`    | Read recent chat lines; `args.count` defaults to 16 and is capped at 64.                                                                                                                                                |
 | `records.read`    | Read a byte-bounded, key-ordered page of published records. `args.prefix` filters keys and `args.after` is an exclusive cursor; continue with `next_after`.                                                             |
-| `schedule.at`     | Schedule one event using printable-ASCII `args.id` (1–64 bytes) and Unix-millisecond `args.at`; at most 64 schedules may be pending, past times fire on the next wakeup, and times more than 30 days ahead are refused. |
+| `schedule.at`     | Schedule an event using printable-ASCII `args.id` (1–64 bytes) and Unix-millisecond `args.at`, with optional `args.interval_ms`, `args.count`, and `args.world`; at most 64 schedules may be pending, past times fire on the next wakeup, and times more than 30 days ahead are refused. |
 | `schedule.cancel` | Cancel a pending schedule by printable-ASCII `args.id`; result reports `{"cancelled": bool}`.                                                                                                                           |
 | `world.info`      | Read the world ID and current sequence.                                                                                                                                                                                 |
 
-The `Key`, `Screen`, `RocJson`, `RocGrid`, `RocCap`, and `RocText` names are
-platform modules exposed to Roc source, not runtime request providers. The
+The `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`,
+and `Line` names are platform modules exposed to Roc source by `platform.roc`,
+not runtime request providers. The
 server's grant/ceiling policy still applies to runtime capabilities; a known
 but ungranted request is returned as a refusal event, not silently executed.
 `wants` is a pure projection of the model: the program stores pending request
@@ -199,7 +200,11 @@ outstanding requests after replay.
 - Wasm export list and Roc-to-host declarations: [`platform.roc`](platform.roc).
 - Required/optional export checks, memory marshalling, and result handling:
   [`../../crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- Full capability protocol specification:
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - Capability schema, limits, and catalog:
-  [`../../crates/id-caps/src/world_caps.rs`](../../crates/id-caps/src/world_caps.rs).
+  [`../../crates/id-caps/src/world_caps.rs`](../../crates/id-caps/src/world_caps.rs) and
+  [`../../crates/id-caps/src/world_caps/catalog.rs`](../../crates/id-caps/src/world_caps/catalog.rs).
 - Capability execution and result values:
-  [`../../crates/id-worlds/src/world/actor.rs`](../../crates/id-worlds/src/world/actor.rs).
+  [`../../crates/id-worlds/src/world/actor.rs`](../../crates/id-worlds/src/world/actor.rs) and
+  [`../../crates/id-worlds/src/world/actor/execution/requests.rs`](../../crates/id-worlds/src/world/actor/execution/requests.rs).

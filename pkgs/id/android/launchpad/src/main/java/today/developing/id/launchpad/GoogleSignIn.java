@@ -67,7 +67,7 @@ final class GoogleSignIn {
         if (returning && !before.isEmpty()) return;
         CancellationSignal attempt = new CancellationSignal();
         pending = attempt;
-        progress = new AlertDialog.Builder(activity).setTitle("Sign in with Google")
+        if (!returning) progress = new AlertDialog.Builder(activity).setTitle("Sign in with Google")
                 .setMessage("Opening the Android account picker…")
                 .setNegativeButton("Cancel", (d, w) -> cancel())
                 .setOnCancelListener(d -> cancel()).show();
@@ -77,6 +77,7 @@ final class GoogleSignIn {
                     GoogleExchange.Challenge challenge = GoogleExchange.start();
                     activity.runOnUiThread(() -> choose(attempt, challenge, returning));
                 } catch (GoogleExchange.Rejected error) {
+                    if (error.needsPairing) { pairInstead(attempt, returning); return; }
                     unavailable(attempt, returning, normalizeFailureReason(
                             error.getMessage(),
                             "Google sign-in was rejected. Try again or use Google in your browser."));
@@ -92,6 +93,17 @@ final class GoogleSignIn {
     private boolean active(CancellationSignal signal) {
         return !closed && activity != null && pending == signal && !signal.isCanceled()
                 && !activity.isDestroyed() && !activity.isFinishing();
+    }
+
+    // A client mismatch cannot be fixed by retrying the same picker.
+    // A returning-account suggestion must never start pairing on its own.
+    private void pairInstead(CancellationSignal signal, boolean returning) {
+        activity.runOnUiThread(() -> {
+            if (!active(signal)) return;
+            boolean proceed = !returning && before.equals(session());
+            cancel();
+            if (proceed && browser != null) browser.run();
+        });
     }
 
     private void unavailable(CancellationSignal attempt, boolean returning, String reason) {
@@ -113,7 +125,7 @@ final class GoogleSignIn {
                 requestBuilder.addCredentialOption(new GetGoogleIdOption.Builder()
                         .setServerClientId(GoogleExchange.WEB_CLIENT_ID)
                         .setFilterByAuthorizedAccounts(true)
-                        .setAutoSelectEnabled(false)
+                        .setAutoSelectEnabled(true)
                         .setNonce(challenge.nonce).build());
             } else {
                 requestBuilder.addCredentialOption(new GetSignInWithGoogleOption.Builder(GoogleExchange.WEB_CLIENT_ID)
@@ -136,6 +148,7 @@ final class GoogleSignIn {
                                         GoogleExchange.Login login = GoogleExchange.finish(challenge, token);
                                         activity.runOnUiThread(() -> install(signal, login));
                                     } catch (GoogleExchange.Rejected error) {
+                                        if (error.needsPairing) { pairInstead(signal, returning); return; }
                                         failed(signal, normalizeFailureReason(
                                                 error.getMessage(),
                                                 "Launchpad couldn’t verify this Google sign-in. Try a fresh sign-in or use Google in your browser."));
@@ -155,11 +168,11 @@ final class GoogleSignIn {
                                 cancel();
                                 Toast.makeText(activity, "Google sign-in closed. You can still use a browser or device ID.", Toast.LENGTH_LONG).show();
                             }
-                            else failed(signal, "The Android account picker is unavailable. Use Google in your browser to sign in to this app.");
+                            else pairInstead(signal, false);
                         }
                     });
         } catch (RuntimeException unavailable) {
-            unavailable(signal, returning, "Google sign-in needs Google Play services. You can also approve this app in your browser.");
+            pairInstead(signal, returning);
         }
     }
 

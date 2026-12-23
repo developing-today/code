@@ -89,8 +89,9 @@ buildNpmPackage {
     '
   '';
 
-  # Refreshed after the vendored cross-spawn 7.1.2 lockfile change.
-  npmDepsHash = "sha256-D/+jHsZ4q0nQPWO1/oNBHgki5G7kRdte0Bj+yDfG5I8=";
+  # Keep this in sync with the vendored lock, including security updates.
+  # Run scripts/refresh-nix-dep-pins.sh --only pkgs/command-code.
+  npmDepsHash = "sha256-zM1FcjxTXmwv0MGCwwLYTamy6yGUALg8GZYURXmHrIk=";
 
   npmFlags = [
     "--ignore-scripts"

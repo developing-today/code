@@ -12,8 +12,9 @@ Several participants can share one board. Each has their own draft while
 typing, and only the author of a paste can retitle or delete it.
 
 The app is pure (L1, `permissions = []`): it asks the host for nothing.
-One `core/App.roc` drives every surface (roc-world, roc-web-wasm and
-roc-stdio, plus the line-mode text surfaces). SHA-256 is implemented in
+One `core/App.roc` drives all eight declared platforms (`roc-world`,
+`roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`,
+`roc-telnet`, and `roc-ssh`; `default_surface = "semantic"` via `Ui.render_json`). SHA-256 is implemented in
 Roc and checked against the FIPS 180-2 vectors.
 
 ## Commands

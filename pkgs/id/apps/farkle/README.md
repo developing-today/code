@@ -34,10 +34,19 @@ restores a new game.
 
 ## Build and test
 
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
+with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and
+`permissions = []` (web bundle: `web/farkle-web.wasm`).
+
 ```sh
+# roc-world host
 cd program
 ROC=/path/to/roc ZIG=zig ./build.sh
 roc test main.roc
+
+# roc-web-wasm and roc-stdio hosts (from pkgs/id/apps/farkle/)
+bash web/build.sh
+bash stdio/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

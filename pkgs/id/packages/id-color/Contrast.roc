@@ -154,6 +154,49 @@ Contrast := {}.{
             }
         }
     }
+
+    ## Opaque black (`#000000`).
+    black : Color
+    black = { r: 0, g: 0, b: 0 }
+
+    ## Opaque white (`#ffffff`).
+    white : Color
+    white = { r: 255, g: 255, b: 255 }
+
+    ## Construct an opaque sRGB color from 8-bit channel values.
+    rgb : U8, U8, U8 -> Color
+    rgb = |r, g, b| { r, g, b }
+
+    ## Complement of `is_light`: true when white text contrasts better than black.
+    is_dark : Color -> Bool
+    is_dark = |c| !is_light(c)
+
+    ## Check whether an evaluated report satisfies a named WCAG `Target`.
+    meets_target : Report, Target -> Bool
+    meets_target = |report, target| match target {
+        Target.AaNormal => report.aa_normal
+        Target.AaLarge => report.aa_large
+        Target.AaaNormal => report.aaa_normal
+        Target.AaaLarge => report.aaa_large
+    }
+
+    ## Pick the candidate with the highest contrast ratio against `background`,
+    ## preserving preference order on ties. Enforces the 64-candidate palette cap.
+    best_contrast : Color, List(Color) -> Try(Selection, PaletteFailure)
+    best_contrast = |background, candidates| {
+        if List.len(candidates) > 64 {
+            Err(PaletteFailure.TooManyCandidates)
+        } else {
+            best = List.fold(candidates, { chosen: Selection.NoMatch, ratio: 0.U64 }, |acc, front| {
+                ratio = evaluate(front, background).ratio_hundredths
+                match acc.chosen {
+                    Selection.NoMatch => { chosen: Selection.Chosen(front), ratio }
+                    Selection.Chosen(_) => if ratio > acc.ratio { { chosen: Selection.Chosen(front), ratio } } else { acc }
+                }
+            })
+            Ok(best.chosen)
+        }
+    }
 }
 
 hex_digit : U8 -> U8
@@ -218,3 +261,18 @@ linear = [
     8713671192, 8796223969, 8879231179, 8962693534, 9046611744, 9130986518, 9215818563, 9301108584,
     9386857285, 9473065367, 9559733532, 9646862479, 9734452904, 9822505503, 9911020971, 10000000000,
 ]
+
+expect Contrast.to_hex(Contrast.black) == "#000000"
+expect Contrast.to_hex(Contrast.white) == "#ffffff"
+expect Contrast.is_dark(Contrast.black) == Bool.True
+expect Contrast.is_dark(Contrast.white) == Bool.False
+expect Contrast.meets_target(Contrast.evaluate(Contrast.black, Contrast.white), Contrast.Target.AaaNormal) == Bool.True
+expect Contrast.ratio_str(Contrast.evaluate(Contrast.black, Contrast.white)) == "21.00:1"
+expect match Contrast.best_contrast(Contrast.white, [Contrast.rgb(128, 128, 128), Contrast.black, Contrast.white]) {
+    Ok(Contrast.Selection.Chosen(c)) => c == Contrast.black
+    _ => Bool.False
+}
+expect match Contrast.best_contrast(Contrast.white, []) {
+    Ok(Contrast.Selection.NoMatch) => Bool.True
+    _ => Bool.False
+}

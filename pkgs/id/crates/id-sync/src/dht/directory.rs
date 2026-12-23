@@ -324,18 +324,10 @@ pub async fn refresh(
         };
         let remote = connection.remote_id();
         ensure!(remote == expected, "unexpected discovery endpoint");
-        let (mut send, mut recv) = connection.open_bi().await?;
-        send.write_all(service.as_bytes()).await?;
-        send.finish()?;
-        let bytes = recv.read_to_end(8).await?;
-        let expiry = u64::from_be_bytes(bytes.as_slice().try_into()?);
-        Ok(check_expiry(expiry, now()?)?.then(|| {
+        let hint = query(&connection, service).await?;
+        Ok(hint.map(|hint| {
             (
-                Hint {
-                    endpoint: remote.to_string(),
-                    service: service.to_owned(),
-                    expires_at: expiry,
-                },
+                hint,
                 Session {
                     local: endpoint.id(),
                     connection,
@@ -345,6 +337,69 @@ pub async fn refresh(
     })
     .await
     .context("service probe timed out")?
+}
+
+async fn query(connection: &Connection, service: &str) -> Result<Option<Hint>> {
+    let (mut send, mut recv) = connection.open_bi().await?;
+    send.write_all(service.as_bytes()).await?;
+    send.finish()?;
+    let bytes = recv.read_to_end(8).await?;
+    let expiry = u64::from_be_bytes(bytes.as_slice().try_into()?);
+    Ok(check_expiry(expiry, now()?)?.then(|| Hint {
+        endpoint: connection.remote_id().to_string(),
+        service: service.to_owned(),
+        expires_at: expiry,
+    }))
+}
+
+/// A room and the optional services that answered on its authenticated connection.
+/// These hints do not establish player counts, ownership or score validity.
+#[derive(Debug, Serialize)]
+pub struct RoomListing {
+    /// Confirmed room selector and endpoint.
+    #[serde(flatten)]
+    pub room: Hint,
+    /// Independently expiring services. Empty means none could be confirmed.
+    pub services: Vec<Hint>,
+}
+
+impl RoomListing {
+    /// Prune stale capabilities just before presenting a batch of listings.
+    pub fn retain_live(&mut self, at: u64) -> bool {
+        self.services.retain(|hint| hint.expires_at > at);
+        self.room.expires_at > at
+    }
+}
+
+/// Refresh a room and check matching services without a second discovery or dial.
+/// Probe failures cannot erase a confirmed room or reuse older capability claims.
+pub async fn refresh_room(
+    endpoint: &Endpoint,
+    peer: EndpointAddr,
+    selector: &str,
+    prior: Option<Session>,
+) -> Result<Option<(RoomListing, Session)>> {
+    let name = selector
+        .strip_prefix("room:")
+        .context("expected room:name")?;
+    let Some((room, session)) = refresh(endpoint, peer, selector, prior).await? else {
+        return Ok(None);
+    };
+    let mut services = Vec::new();
+    // Directory handlers accept one stream at a time. Share a single budget
+    // across optional probes and keep completed replies if the rest time out.
+    let _ = timeout(DEADLINE, async {
+        for kind in ["presence", "board", "replay"] {
+            match query(&session.connection, &format!("{kind}:{name}")).await {
+                Ok(Some(hint)) => services.push(hint),
+                Ok(None) => {}
+                Err(_) => break,
+            }
+        }
+    })
+    .await;
+    let mut listing = RoomListing { room, services };
+    Ok(listing.retain_live(now()?).then_some((listing, session)))
 }
 
 /// Use just the specified TLS relay, including behind an HTTP tunnel without
@@ -542,7 +597,12 @@ mod tests {
         let a = Router::builder(first.clone())
             .accept(
                 ALPN,
-                Directory::new(vec!["room:arcade".into(), "board:arcade".into()]).unwrap(),
+                Directory::new(vec![
+                    "room:arcade".into(),
+                    "board:arcade".into(),
+                    "presence:arcade".into(),
+                ])
+                .unwrap(),
             )
             .spawn();
         let b = Router::builder(second.clone())
@@ -551,6 +611,31 @@ mod tests {
                 Directory::new(vec!["room:arcade".into(), "replay:arcade".into()]).unwrap(),
             )
             .spawn();
+        // Oracle: two independent providers of the same room must never
+        // inherit one another's presence or replay capabilities.
+        let (mut room, session) = refresh_room(&client, first.addr(), "room:arcade", None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(room.services.len(), 2);
+        assert_eq!(room.services[0].service, "presence:arcade");
+        assert_eq!(room.services[1].service, "board:arcade");
+        assert!(
+            room.services
+                .iter()
+                .all(|h| h.endpoint == room.room.endpoint)
+        );
+        room.services[0].expires_at = 1;
+        assert!(room.retain_live(1));
+        assert_eq!(room.services.len(), 1);
+        assert!(!room.retain_live(room.room.expires_at));
+        let (other, _) = refresh_room(&client, second.addr(), "room:arcade", Some(session))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(other.services.len(), 1);
+        assert_eq!(other.services[0].service, "replay:arcade");
+        assert_eq!(other.services[0].endpoint, second.id().to_string());
         // Oracle: repeated reads use a fresh stream on one live connection.
         // An absent selector immediately retires the session.
         let (_, session) = refresh(&client, first.addr(), "room:arcade", None)
@@ -577,7 +662,7 @@ mod tests {
             assert_eq!(hint.endpoint, server.id().to_string());
             assert_eq!(hint.service, "room:arcade");
             assert!(
-                probe(&client, server.addr(), "presence:arcade")
+                probe(&client, server.addr(), "presence:other")
                     .await
                     .unwrap()
                     .is_none()

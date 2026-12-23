@@ -46,6 +46,8 @@ export const R2_MAX_PART_BYTES = 5 * 1024 * 1024 * 1024;
 export const R2_DEFAULT_PART_BYTES = 8 * 1024 * 1024;
 export const R2_MAX_PARTS = 10_000;
 export const R2_STAGING_TTL_SECONDS = 24 * 60 * 60;
+export const R2_OUTBOARD_CHUNK_BYTES = 16 * 1024;
+export const R2_OUTBOARD_HEADER_BYTES = 128;
 
 export type R2RangeLike = { offset?: number; length?: number } | { suffix: number };
 export interface R2GetOptionsLike { range?: R2RangeLike }
@@ -114,7 +116,7 @@ export const R2_CAPABILITY_MATRIX: AdapterCapabilityMatrix = {
   notes: [
     "Multipart uploads stream fixed-size parts in bounded memory using native crypto.DigestStream('SHA-256') when available (falling back to native runtime crypto or optimized pure-TS Sha256); publish() and putPublishedStream() verify SHA-256 and size across all streamed parts and call abort() before complete() on any mismatch.",
     "Staging receipts live in .receipt.json sidecars (with optional HMAC+etag binding for single-pass conditional copyObject promotion when supported by the binding); unknown-hash streaming uploads stage to tmp_<id> and promote via server-side copyObject/copyPart or bounded-memory range copy once finalized.",
-    "Server-side byte-range reads forward R2GetOptions { range: { offset, length } } and verify returned range metadata and exact byte length only (cannot verify full-object SHA-256 without reading the whole object, pending Bao outboard sidecars #22901/#23062); full-object reads and legacy non-range fallback reads verify SHA-256 against the content ID.",
+    "Objects larger than 16 KiB publish an authenticated 16 KiB chunk-group Merkle .outboard sidecar (idob/v1, HMAC-SHA-256 bound to partition/contentId/size/root) so server-sliced R2 byte-range reads verify O(log N) inclusion proofs and per-chunk SHA-256 before emitting bytes; legacy objects without an .outboard sidecar fall back to verifying range metadata and exact byte length only, while full-object and non-range fallback reads verify SHA-256 against the content ID.",
     "Head sizes are advisory; full-object reads and legacy non-range fallback reads verify bytes against the content ID on every serve.",
   ],
 };
@@ -409,6 +411,364 @@ function publishedKey(partition: Partition, contentId: string): string {
   return `objects/${partition.jurisdiction}/${partition.tier}/${contentId}`;
 }
 
+function stagingOutboardKey(partition: Partition, stagingId: string): string {
+  return `${stagingKey(partition, stagingId)}.outboard`;
+}
+
+function outboardKey(partition: Partition, contentId: string): string {
+  return `${publishedKey(partition, contentId)}.outboard`;
+}
+
+const OUTBOARD_MAGIC = new Uint8Array([0x69, 0x64, 0x6f, 0x62, 0x2f, 0x76, 0x31, 0x00]); // "idob/v1\0"
+const OUTBOARD_MAC_VERSION = "idob/v1";
+const OUTBOARD_LEAF_PREFIX = 0x00;
+const OUTBOARD_NODE_PREFIX = 0x01;
+
+function hexToBytes32(hex: string): Uint8Array {
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+async function hmacSha256Bytes(key: Uint8Array, message: string): Promise<Uint8Array> {
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    key as BufferSource,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(message) as BufferSource);
+  return new Uint8Array(sig);
+}
+
+function outboardMacMessage(
+  partition: Partition,
+  contentId: string,
+  sizeBytes: number,
+  chunkBytes: number,
+  leafCount: number,
+  merkleRootHex: string,
+): string {
+  return [
+    OUTBOARD_MAC_VERSION,
+    partition.jurisdiction,
+    partition.tier,
+    contentId,
+    String(sizeBytes),
+    String(chunkBytes),
+    String(leafCount),
+    merkleRootHex,
+  ].join("\n");
+}
+
+async function sha256Leaf(chunk: Uint8Array): Promise<Uint8Array> {
+  const prefixed = new Uint8Array(1 + chunk.length);
+  prefixed[0] = OUTBOARD_LEAF_PREFIX;
+  prefixed.set(chunk, 1);
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", prefixed as BufferSource));
+}
+
+async function sha256Parent(left: Uint8Array, right: Uint8Array): Promise<Uint8Array> {
+  const combined = new Uint8Array(65);
+  combined[0] = OUTBOARD_NODE_PREFIX;
+  combined.set(left, 1);
+  combined.set(right, 33);
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", combined as BufferSource));
+}
+
+interface MerkleLayout {
+  levelOffsets: number[];
+  levelCounts: number[];
+  totalNodes: number;
+  totalBytes: number;
+}
+
+function computeMerkleLayout(leafCount: number): MerkleLayout {
+  const levelOffsets: number[] = [];
+  const levelCounts: number[] = [];
+  let offset = R2_OUTBOARD_HEADER_BYTES;
+  let count = leafCount;
+  let totalNodes = 0;
+  for (;;) {
+    levelOffsets.push(offset);
+    levelCounts.push(count);
+    offset += count * 32;
+    totalNodes += count;
+    if (count <= 1) break;
+    count = Math.ceil(count / 2);
+  }
+  return { levelOffsets, levelCounts, totalNodes, totalBytes: offset };
+}
+
+interface RangeProofSibling {
+  level: number;
+  idx: number;
+  offset: number;
+  side: "left" | "right";
+}
+
+function computeRangeProofPositions(layout: MerkleLayout, firstLeaf: number, lastLeaf: number): RangeProofSibling[] {
+  const siblings: RangeProofSibling[] = [];
+  let lo = firstLeaf;
+  let hi = lastLeaf;
+  for (let level = 0; level < layout.levelCounts.length - 1; level++) {
+    const levelOffset = layout.levelOffsets[level];
+    const levelCount = layout.levelCounts[level];
+    if ((lo & 1) === 1) {
+      siblings.push({ level, idx: lo - 1, offset: levelOffset + (lo - 1) * 32, side: "left" });
+    }
+    if ((hi & 1) === 0 && hi + 1 < levelCount) {
+      siblings.push({ level, idx: hi + 1, offset: levelOffset + (hi + 1) * 32, side: "right" });
+    }
+    lo = lo >>> 1;
+    hi = hi >>> 1;
+  }
+  return siblings;
+}
+
+class OutboardBuilder {
+  private pending = new Uint8Array(R2_OUTBOARD_CHUNK_BYTES);
+  private pendingLen = 0;
+  private leaves: Uint8Array[] = [];
+  private totalBytes = 0;
+
+  async update(chunk: Uint8Array): Promise<void> {
+    let off = 0;
+    while (off < chunk.length) {
+      const avail = chunk.length - off;
+      if (this.pendingLen === 0 && avail >= R2_OUTBOARD_CHUNK_BYTES) {
+        this.leaves.push(await sha256Leaf(chunk.subarray(off, off + R2_OUTBOARD_CHUNK_BYTES)));
+        this.totalBytes += R2_OUTBOARD_CHUNK_BYTES;
+        off += R2_OUTBOARD_CHUNK_BYTES;
+        continue;
+      }
+      const take = Math.min(R2_OUTBOARD_CHUNK_BYTES - this.pendingLen, avail);
+      this.pending.set(chunk.subarray(off, off + take), this.pendingLen);
+      this.pendingLen += take;
+      this.totalBytes += take;
+      off += take;
+      if (this.pendingLen === R2_OUTBOARD_CHUNK_BYTES) {
+        this.leaves.push(await sha256Leaf(this.pending));
+        this.pendingLen = 0;
+      }
+    }
+  }
+
+  async build(capabilityKey: Uint8Array, partition: Partition, contentId: string): Promise<Uint8Array | null> {
+    if (this.totalBytes <= R2_OUTBOARD_CHUNK_BYTES) return null;
+    if (this.pendingLen > 0) {
+      this.leaves.push(await sha256Leaf(this.pending.subarray(0, this.pendingLen)));
+      this.pendingLen = 0;
+    }
+    const leafCount = this.leaves.length;
+    const layout = computeMerkleLayout(leafCount);
+    const out = new Uint8Array(layout.totalBytes);
+
+    let levelNodes = this.leaves;
+    for (let level = 0; level < layout.levelCounts.length; level++) {
+      const baseOff = layout.levelOffsets[level];
+      for (let j = 0; j < levelNodes.length; j++) out.set(levelNodes[j], baseOff + j * 32);
+      if (levelNodes.length === 1) break;
+      const next: Uint8Array[] = [];
+      for (let j = 0; j < levelNodes.length; j += 2) {
+        if (j + 1 < levelNodes.length) {
+          next.push(await sha256Parent(levelNodes[j], levelNodes[j + 1]));
+        } else {
+          next.push(levelNodes[j]);
+        }
+      }
+      levelNodes = next;
+    }
+
+    const merkleRoot = levelNodes[0];
+    const headerMac = await hmacSha256Bytes(
+      capabilityKey,
+      outboardMacMessage(
+        partition,
+        contentId,
+        this.totalBytes,
+        R2_OUTBOARD_CHUNK_BYTES,
+        leafCount,
+        bytesToHex(merkleRoot),
+      ),
+    );
+    const view = new DataView(out.buffer);
+    out.set(OUTBOARD_MAGIC, 0);
+    view.setUint32(8, Math.floor(this.totalBytes / 0x100000000), false);
+    view.setUint32(12, this.totalBytes >>> 0, false);
+    view.setUint32(16, R2_OUTBOARD_CHUNK_BYTES, false);
+    view.setUint32(20, leafCount, false);
+    // Bytes 24..32 stay zero (reserved).
+    out.set(merkleRoot, 32);
+    out.set(headerMac, 64);
+    out.set(hexToBytes32(contentId), 96);
+    return out;
+  }
+}
+
+interface ParsedOutboardHeader {
+  sizeBytes: number;
+  chunkBytes: number;
+  leafCount: number;
+  merkleRoot: Uint8Array;
+}
+
+type OutboardHeaderLoadResult =
+  | { status: "missing" }
+  | { status: "corrupt" }
+  | { status: "valid"; header: ParsedOutboardHeader; layout: MerkleLayout; fullBytes: Uint8Array | null };
+
+async function readRangeSlice(
+  store: R2ListableBucket,
+  key: string,
+  offset: number,
+  length: number,
+  expectedTotalSize: number,
+): Promise<Uint8Array | null> {
+  const found = await store.get(key, { range: { offset, length } });
+  if (!found) return null;
+  if (!Number.isSafeInteger(found.size) || found.size !== expectedTotalSize) {
+    await cancelBody(found.body);
+    return null;
+  }
+  if (found.range !== undefined) {
+    if (!matchesExactRange(found.range, offset, length)) {
+      await cancelBody(found.body);
+      return null;
+    }
+    return readCappedBody(found.body, length);
+  }
+  const full = await readCappedBody(found.body, found.size);
+  if (full === null || offset + length > full.length) return null;
+  return full.slice(offset, offset + length);
+}
+
+async function loadAndVerifyOutboardHeader(
+  store: R2ListableBucket,
+  obKey: string,
+  contentId: string,
+  partition: Partition,
+  capabilityKey: Uint8Array,
+): Promise<OutboardHeaderLoadResult> {
+  const found = await store.get(obKey, { range: { offset: 0, length: R2_OUTBOARD_HEADER_BYTES } });
+  if (!found) return { status: "missing" };
+  if (!Number.isSafeInteger(found.size) || found.size < R2_OUTBOARD_HEADER_BYTES + 64) {
+    await cancelBody(found.body);
+    return { status: "corrupt" };
+  }
+  let fullBytes: Uint8Array | null = null;
+  let headerBytes: Uint8Array | null;
+  if (found.range !== undefined) {
+    if (!matchesExactRange(found.range, 0, R2_OUTBOARD_HEADER_BYTES)) {
+      await cancelBody(found.body);
+      return { status: "corrupt" };
+    }
+    headerBytes = await readCappedBody(found.body, R2_OUTBOARD_HEADER_BYTES);
+  } else {
+    fullBytes = await readCappedBody(found.body, found.size);
+    headerBytes = fullBytes === null ? null : fullBytes.subarray(0, R2_OUTBOARD_HEADER_BYTES);
+  }
+  if (headerBytes === null || headerBytes.length !== R2_OUTBOARD_HEADER_BYTES) {
+    return { status: "corrupt" };
+  }
+  for (let i = 0; i < OUTBOARD_MAGIC.length; i++) {
+    if (headerBytes[i] !== OUTBOARD_MAGIC[i]) return { status: "corrupt" };
+  }
+  for (let i = 24; i < 32; i++) {
+    if (headerBytes[i] !== 0) return { status: "corrupt" };
+  }
+  const view = new DataView(headerBytes.buffer, headerBytes.byteOffset, headerBytes.byteLength);
+  const sizeHi = view.getUint32(8, false);
+  const sizeLo = view.getUint32(12, false);
+  const sizeBytes = sizeHi * 0x100000000 + sizeLo;
+  const chunkBytes = view.getUint32(16, false);
+  const leafCount = view.getUint32(20, false);
+  if (
+    !Number.isSafeInteger(sizeBytes) ||
+    sizeBytes <= R2_OUTBOARD_CHUNK_BYTES ||
+    chunkBytes !== R2_OUTBOARD_CHUNK_BYTES ||
+    leafCount !== Math.ceil(sizeBytes / chunkBytes)
+  ) {
+    return { status: "corrupt" };
+  }
+  const layout = computeMerkleLayout(leafCount);
+  if (found.size !== layout.totalBytes) return { status: "corrupt" };
+  const storedId = headerBytes.subarray(96, 128);
+  if (!timingSafeEqualBytes(storedId, hexToBytes32(contentId))) return { status: "corrupt" };
+  const merkleRoot = headerBytes.slice(32, 64);
+  const storedMac = headerBytes.subarray(64, 96);
+  const expectedMac = await hmacSha256Bytes(
+    capabilityKey,
+    outboardMacMessage(partition, contentId, sizeBytes, chunkBytes, leafCount, bytesToHex(merkleRoot)),
+  );
+  if (!timingSafeEqualBytes(storedMac, expectedMac)) return { status: "corrupt" };
+  return {
+    status: "valid",
+    header: { sizeBytes, chunkBytes, leafCount, merkleRoot },
+    layout,
+    fullBytes,
+  };
+}
+
+async function fetchAndVerifyRangeLeaves(
+  store: R2ListableBucket,
+  obKey: string,
+  header: ParsedOutboardHeader,
+  layout: MerkleLayout,
+  fullBytes: Uint8Array | null,
+  firstLeaf: number,
+  lastLeaf: number,
+): Promise<Uint8Array | null> {
+  const leafSpanOffset = layout.levelOffsets[0] + firstLeaf * 32;
+  const leafSpanLen = (lastLeaf - firstLeaf + 1) * 32;
+  const leafHashes = fullBytes !== null
+    ? fullBytes.slice(leafSpanOffset, leafSpanOffset + leafSpanLen)
+    : await readRangeSlice(store, obKey, leafSpanOffset, leafSpanLen, layout.totalBytes);
+  if (leafHashes === null || leafHashes.length !== leafSpanLen) return null;
+
+  const proofPositions = computeRangeProofPositions(layout, firstLeaf, lastLeaf);
+  const siblingsByLevel = new Map<number, { left?: Uint8Array; right?: Uint8Array }>();
+  for (const pos of proofPositions) {
+    const hash = fullBytes !== null
+      ? fullBytes.slice(pos.offset, pos.offset + 32)
+      : await readRangeSlice(store, obKey, pos.offset, 32, layout.totalBytes);
+    if (hash === null || hash.length !== 32) return null;
+    const slot = siblingsByLevel.get(pos.level) ?? {};
+    if (pos.side === "left") slot.left = hash;
+    else slot.right = hash;
+    siblingsByLevel.set(pos.level, slot);
+  }
+
+  let nodes: Uint8Array[] = [];
+  for (let i = 0; i <= lastLeaf - firstLeaf; i++) {
+    nodes.push(leafHashes.slice(i * 32, (i + 1) * 32));
+  }
+  for (let level = 0; level < layout.levelCounts.length - 1; level++) {
+    const slot = siblingsByLevel.get(level);
+    if (slot?.left) nodes.unshift(slot.left);
+    if (slot?.right) nodes.push(slot.right);
+    const next: Uint8Array[] = [];
+    for (let j = 0; j < nodes.length; j += 2) {
+      if (j + 1 < nodes.length) {
+        next.push(await sha256Parent(nodes[j], nodes[j + 1]));
+      } else {
+        next.push(nodes[j]);
+      }
+    }
+    nodes = next;
+  }
+  if (nodes.length !== 1 || !timingSafeEqualBytes(nodes[0], header.merkleRoot)) return null;
+  return leafHashes;
+}
+
 function toUint8Array(chunk: unknown): Uint8Array {
   if (chunk instanceof Uint8Array) return chunk;
   if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk);
@@ -594,7 +954,12 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
   resumeMultipartUpload(key: string, uploadId: string): R2MultipartUploadLike {
     const stagingPrefix = `staging/${this.partition.jurisdiction}/${this.partition.tier}/`;
     const objectPrefix = `objects/${this.partition.jurisdiction}/${this.partition.tier}/`;
-    const hasUnsafeChars = /[\u0000-\u001f\u007f\\]/.test(key) || key.includes("..") || key.includes("//") || key.endsWith(".receipt.json");
+    const hasUnsafeChars =
+      /[\u0000-\u001f\u007f\\]/.test(key) ||
+      key.includes("..") ||
+      key.includes("//") ||
+      key.endsWith(".receipt.json") ||
+      key.endsWith(".outboard");
     let ok = false;
     if (!hasUnsafeChars && key.startsWith(stagingPrefix)) {
       const suffix = key.slice(stagingPrefix.length);
@@ -644,6 +1009,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       stagedAt: opts?.now ?? new Date().toISOString(),
     };
     const sKey = stagingKey(this.partition, stagingId);
+    const sObKey = stagingOutboardKey(this.partition, stagingId);
     let etag: string | undefined;
     if (bytes.length > this.partSizeBytes && typeof this.primary.createMultipartUpload === "function") {
       const partCount = Math.ceil(bytes.length / this.partSizeBytes);
@@ -659,6 +1025,12 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       } catch (err) { await upload.abort().catch(() => {}); throw err; }
     } else {
       etag = extractEtag(await this.primary.put(sKey, bytes));
+    }
+    if (bytes.length > R2_OUTBOARD_CHUNK_BYTES) {
+      const outboardBuilder = new OutboardBuilder();
+      await outboardBuilder.update(bytes);
+      const outboard = await outboardBuilder.build(this.capabilityKey, this.partition, sha);
+      if (outboard !== null) await this.primary.put(sObKey, outboard);
     }
     await this.writeReceiptSidecar(stagingId, receipt.stagedAt, sha, bytes.length, etag);
     return receipt;
@@ -682,6 +1054,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     const expectedSizeBytes = opts?.expectedSizeBytes;
     const directTarget = opts?.expectedSha256 !== undefined;
     const hasher = createIncrementalSha256();
+    const outboardBuilder = new OutboardBuilder();
     let totalBytes = 0;
     let pending: Uint8Array[] = [];
     let pendingLen = 0;
@@ -689,6 +1062,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     let uploadKey = "";
     let tmpReceipt = "";
     let wroteTmpReceipt = false;
+    let wroteStagingOutboardKey = "";
     let completedUpload = false;
     const uploadedParts: R2UploadedPartLike[] = [];
     let nextPartNumber = 1;
@@ -741,6 +1115,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           if (pendingLen === 0 && avail > this.partSizeBytes) {
             const part = chunk.subarray(off, off + this.partSizeBytes);
             await hasher.update(part);
+            await outboardBuilder.update(part);
             totalBytes += part.length;
             off += part.length;
             await flushFullPart(part);
@@ -749,6 +1124,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           const take = Math.min(this.partSizeBytes - pendingLen, avail);
           const slice = chunk.slice(off, off + take);
           await hasher.update(slice);
+          await outboardBuilder.update(slice);
           totalBytes += slice.length;
           pending.push(slice);
           pendingLen += slice.length;
@@ -761,7 +1137,16 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
 
       if (!upload) {
         const single = pendingLen === 0 ? new Uint8Array(0) : concatChunks(pending, pendingLen);
-        return await this.writeSinglePartStaging(sha, single, stagedAt);
+        const receipt = await this.writeSinglePartStaging(sha, single, stagedAt);
+        if (totalBytes > R2_OUTBOARD_CHUNK_BYTES) {
+          const outboard = await outboardBuilder.build(this.capabilityKey, this.partition, sha);
+          if (outboard !== null) {
+            const sObKey = stagingOutboardKey(this.partition, receipt.stagingId);
+            await this.primary.put(sObKey, outboard);
+            wroteStagingOutboardKey = sObKey;
+          }
+        }
+        return receipt;
       }
 
       if (pendingLen > 0) {
@@ -780,6 +1165,14 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           await this.primary.delete(tmpReceipt).catch(() => {});
         }
       }
+      if (totalBytes > R2_OUTBOARD_CHUNK_BYTES) {
+        const outboard = await outboardBuilder.build(this.capabilityKey, this.partition, sha);
+        if (outboard !== null) {
+          const sObKey = stagingOutboardKey(this.partition, finalId);
+          await this.primary.put(sObKey, outboard);
+          wroteStagingOutboardKey = sObKey;
+        }
+      }
       await this.writeReceiptSidecar(finalId, stagedAt, sha, totalBytes, finalEtag);
       return { stagingId: finalId, contentId: sha, sizeBytes: totalBytes, sha256: sha, stagedAt };
     } catch (err) {
@@ -787,6 +1180,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       if (upload && !completedUpload) await upload.abort().catch(() => {});
       if (!directTarget && uploadKey) await this.primary.delete(uploadKey).catch(() => {});
       if (!directTarget && wroteTmpReceipt) await this.primary.delete(tmpReceipt).catch(() => {});
+      if (wroteStagingOutboardKey) await this.primary.delete(wroteStagingOutboardKey).catch(() => {});
       throw err;
     }
   }
@@ -810,6 +1204,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     }
     const pubKey = publishedKey(this.partition, id);
     const hasher = createIncrementalSha256();
+    const outboardBuilder = new OutboardBuilder();
     let totalBytes = 0;
     let pending: Uint8Array[] = [];
     let pendingLen = 0;
@@ -857,6 +1252,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           if (pendingLen === 0 && avail > this.partSizeBytes) {
             const part = chunk.subarray(off, off + this.partSizeBytes);
             await hasher.update(part);
+            await outboardBuilder.update(part);
             totalBytes += part.length;
             off += part.length;
             await flushFullPart(part);
@@ -865,6 +1261,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
           const take = Math.min(this.partSizeBytes - pendingLen, avail);
           const slice = chunk.slice(off, off + take);
           await hasher.update(slice);
+          await outboardBuilder.update(slice);
           totalBytes += slice.length;
           pending.push(slice);
           pendingLen += slice.length;
@@ -880,6 +1277,10 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       if (!upload) {
         const single = pendingLen === 0 ? new Uint8Array(0) : concatChunks(pending, pendingLen);
         await this.primary.put(pubKey, single);
+        if (totalBytes > R2_OUTBOARD_CHUNK_BYTES) {
+          const outboard = await outboardBuilder.build(this.capabilityKey, this.partition, id);
+          if (outboard !== null) await this.primary.put(outboardKey(this.partition, id), outboard);
+        }
         void (opts.now ?? new Date().toISOString());
         return { contentId: id, sizeBytes: totalBytes, servedFromReplica: 0 };
       }
@@ -892,6 +1293,10 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
 
       await upload.complete(uploadedParts);
       completed = true;
+      if (totalBytes > R2_OUTBOARD_CHUNK_BYTES) {
+        const outboard = await outboardBuilder.build(this.capabilityKey, this.partition, id);
+        if (outboard !== null) await this.primary.put(outboardKey(this.partition, id), outboard);
+      }
       void (opts.now ?? new Date().toISOString());
       return { contentId: id, sizeBytes: totalBytes, servedFromReplica: 0 };
     } catch (err) {
@@ -1010,7 +1415,9 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     }
     const sKey = stagingKey(this.partition, stagingId);
     const rKey = receiptKey(this.partition, stagingId);
+    const sObKey = stagingOutboardKey(this.partition, stagingId);
     const pubKey = publishedKey(this.partition, id);
+    const pubObKey = outboardKey(this.partition, id);
 
     // Fast path: when the bucket supports atomic conditional server-side copyObject
     // AND the receipt carries a valid HMAC-SHA256 binding (partition, stagingId, sha256,
@@ -1035,6 +1442,17 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         if (timingSafeEqualStr(sidecar.mac, expectedMac)) {
           const copied = await this.primary.copyObject(sKey, pubKey, { ifMatch: sidecar.etag });
           if (copied && (copied.size === undefined || copied.size === sidecar.sizeBytes)) {
+            if (sidecar.sizeBytes > R2_OUTBOARD_CHUNK_BYTES) {
+              const obCopied = await this.primary.copyObject(sObKey, pubObKey);
+              if (!obCopied) {
+                const sObObj = await this.primary.get(sObKey);
+                if (sObObj) {
+                  const sObBytes = await readAllBytes(sObObj.body);
+                  await this.primary.put(pubObKey, sObBytes);
+                }
+              }
+              await this.primary.delete(sObKey).catch(() => {});
+            }
             await this.primary.delete(sKey);
             await this.primary.delete(rKey);
             void (opts?.now ?? new Date().toISOString());
@@ -1059,6 +1477,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       throw new FailClosed(409, "publish_unverified", "staged bytes fail checksum/size verification; nothing was published");
     }
     let publishedSize = 0;
+    const outboardBuilder = new OutboardBuilder();
     if (staged.size > this.partSizeBytes) {
       if (typeof this.primary.createMultipartUpload !== "function") {
         await cancelBody(staged.body);
@@ -1088,6 +1507,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
             throw new FailClosed(409, "publish_unverified", "staged bytes fail checksum/size verification; nothing was published");
           }
           await hasher.update(part);
+          await outboardBuilder.update(part);
           parts.push(await upload.uploadPart(partNumber++, part));
         }
         if ((await hasher.digestHex()) !== id || publishedSize !== staged.size) {
@@ -1118,10 +1538,16 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         );
       }
       publishedSize = bytes.length;
+      if (publishedSize > R2_OUTBOARD_CHUNK_BYTES) await outboardBuilder.update(bytes);
       await this.primary.put(pubKey, bytes);
+    }
+    if (publishedSize > R2_OUTBOARD_CHUNK_BYTES) {
+      const outboard = await outboardBuilder.build(this.capabilityKey, this.partition, id);
+      if (outboard !== null) await this.primary.put(pubObKey, outboard);
     }
     await this.primary.delete(sKey);
     await this.primary.delete(rKey);
+    await this.primary.delete(sObKey).catch(() => {});
     void (opts?.now ?? new Date().toISOString());
     return { contentId: id, sizeBytes: publishedSize, servedFromReplica: 0 };
   }
@@ -1154,21 +1580,43 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
 
   async readStream(contentId: string, capability: ObjectReadCapability, opts?: { now?: string; maxBytes?: number }): Promise<ReadStreamResult> {
     const opened = await this.openVerifiedReplica(contentId, capability, opts?.now ?? new Date().toISOString(), opts?.maxBytes);
-    const body = opened.serverSliced
-      ? this.createBoundedSliceStream(opened.body, opened.rangeLength)
-      : this.createVerifiedStream(opened.body, opened.id, opened.size, opened.isRanged ? opened.rangeStart : undefined, opened.isRanged ? opened.rangeEnd : undefined, opts?.maxBytes);
+    const body = opened.outboard
+      ? this.createOutboardVerifiedRangeStream(
+          opened.body,
+          opened.outboard.leafHashes,
+          opened.outboard.alignedStart,
+          opened.outboard.alignedLen,
+          opened.rangeStart,
+          opened.rangeEnd,
+          opened.outboard.chunkBytes,
+        )
+      : opened.serverSliced
+        ? this.createBoundedSliceStream(opened.body, opened.rangeLength)
+        : this.createVerifiedStream(opened.body, opened.id, opened.size, opened.isRanged ? opened.rangeStart : undefined, opened.isRanged ? opened.rangeEnd : undefined, opts?.maxBytes);
     return { body, head: { contentId: opened.id, sizeBytes: opened.size, servedFromReplica: opened.servedFromReplica } };
   }
 
   private async openVerifiedReplica(
     contentId: string, capability: ObjectReadCapability, now: string, maxBytes?: number,
-  ): Promise<{ id: string; size: number; servedFromReplica: number; body: ReadableStream<Uint8Array>; isRanged: boolean; rangeStart: number; rangeEnd: number; rangeLength: number; serverSliced: boolean }> {
+  ): Promise<{
+    id: string;
+    size: number;
+    servedFromReplica: number;
+    body: ReadableStream<Uint8Array>;
+    isRanged: boolean;
+    rangeStart: number;
+    rangeEnd: number;
+    rangeLength: number;
+    serverSliced: boolean;
+    outboard?: { leafHashes: Uint8Array; alignedStart: number; alignedLen: number; chunkBytes: number };
+  }> {
     const id = parseContentId(contentId);
     await verifyReadCapability(this.capabilityKey, id, this.partition, capability, now);
     if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 0)) {
       throw new FailClosed(400, "invalid_read_limit", "expected a non-negative byte limit");
     }
     const key = publishedKey(this.partition, id);
+    const obKey = outboardKey(this.partition, id);
     const isRanged = capability.rangeStart !== undefined;
     const rangeStart = capability.rangeStart ?? 0;
     const rangeEnd = capability.rangeEnd ?? 0;
@@ -1177,6 +1625,36 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     const stores: R2BucketLike[] = [this.primary, ...this.replicaBuckets];
     for (let i = 0; i < stores.length; i++) {
       const store = stores[i] as R2ListableBucket;
+      if (isRanged) {
+        const ob = await loadAndVerifyOutboardHeader(store, obKey, id, this.partition, this.capabilityKey);
+        if (ob.status === "corrupt") continue;
+        if (ob.status === "valid") {
+          if (rangeStart >= ob.header.sizeBytes || rangeEnd > ob.header.sizeBytes) {
+            throw new FailClosed(416, "range_not_satisfiable", "capability range lies outside the object");
+          }
+          if (maxBytes !== undefined && rangeLength > maxBytes) { overLimit = true; continue; }
+          const firstLeaf = Math.floor(rangeStart / ob.header.chunkBytes);
+          const lastLeaf = Math.floor((rangeEnd - 1) / ob.header.chunkBytes);
+          const alignedStart = firstLeaf * ob.header.chunkBytes;
+          const alignedEnd = Math.min(ob.header.sizeBytes, (lastLeaf + 1) * ob.header.chunkBytes);
+          const alignedLen = alignedEnd - alignedStart;
+          const leafHashes = await fetchAndVerifyRangeLeaves(store, obKey, ob.header, ob.layout, ob.fullBytes, firstLeaf, lastLeaf);
+          if (leafHashes === null) continue;
+          const found = await store.get(key, { range: { offset: alignedStart, length: alignedLen } });
+          if (!found) continue;
+          if (!Number.isSafeInteger(found.size) || found.size !== ob.header.sizeBytes) { await cancelBody(found.body); continue; }
+          if (found.range !== undefined) {
+            if (!matchesExactRange(found.range, alignedStart, alignedLen)) { await cancelBody(found.body); continue; }
+            return {
+              id, size: ob.header.sizeBytes, servedFromReplica: i, body: found.body,
+              isRanged, rangeStart, rangeEnd, rangeLength, serverSliced: true,
+              outboard: { leafHashes, alignedStart, alignedLen, chunkBytes: ob.header.chunkBytes },
+            };
+          }
+          if (maxBytes !== undefined && found.size > maxBytes) { await cancelBody(found.body); overLimit = true; continue; }
+          return { id, size: found.size, servedFromReplica: i, body: found.body, isRanged, rangeStart, rangeEnd, rangeLength, serverSliced: false };
+        }
+      }
       const found = isRanged ? await store.get(key, { range: { offset: rangeStart, length: rangeLength } }) : await store.get(key);
       if (!found) continue;
       if (!Number.isSafeInteger(found.size) || found.size < 0) { await cancelBody(found.body); continue; }
@@ -1195,6 +1673,123 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     }
     if (overLimit) throw new FailClosed(413, "object_too_large", "object exceeds the remaining byte limit");
     throw new FailClosed(404, "object_not_found", "no verified replica holds this content");
+  }
+
+  private createOutboardVerifiedRangeStream(
+    source: ReadableStream<Uint8Array>,
+    leafHashes: Uint8Array,
+    alignedStart: number,
+    alignedLen: number,
+    rangeStart: number,
+    rangeEnd: number,
+    chunkBytes: number,
+  ): ReadableStream<Uint8Array> {
+    const reader = source.getReader();
+    const chunkBuf = new Uint8Array(chunkBytes);
+    let bufLen = 0;
+    let seen = 0;
+    let chunkIdx = 0;
+    let released = false;
+    const release = () => { if (!released) { released = true; reader.releaseLock(); } };
+    const fail = async (controller: ReadableStreamDefaultController<Uint8Array>, err: unknown, cancelSource = true) => {
+      if (cancelSource) await reader.cancel().catch(() => {});
+      release();
+      controller.error(err);
+    };
+    const verifyAndEmit = async (
+      controller: ReadableStreamDefaultController<Uint8Array>,
+      chunk: Uint8Array,
+      chunkOffset: number,
+    ): Promise<boolean> => {
+      const expected = leafHashes.subarray(chunkIdx * 32, (chunkIdx + 1) * 32);
+      const actual = await sha256Leaf(chunk);
+      if (expected.length !== 32 || !timingSafeEqualBytes(actual, expected)) {
+        await fail(controller, new FailClosed(502, "corrupt_object_stream", "range chunk failed outboard SHA-256 verification"));
+        return false;
+      }
+      chunkIdx++;
+      const absStart = alignedStart + chunkOffset;
+      const absEnd = absStart + chunk.length;
+      if (absEnd > rangeStart && absStart < rangeEnd) {
+        const s = Math.max(0, rangeStart - absStart);
+        const e = Math.min(chunk.length, rangeEnd - absStart);
+        controller.enqueue(chunk.slice(s, e));
+      }
+      return true;
+    };
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        let emitted = false;
+        while (!emitted) {
+          let readResult: ReadableStreamReadResult<Uint8Array>;
+          try {
+            readResult = await reader.read();
+          } catch (err) {
+            release();
+            controller.error(err);
+            return;
+          }
+          const { value, done } = readResult;
+          if (done) {
+            if (seen !== alignedLen) {
+              await fail(controller, new FailClosed(502, "truncated_range_read", `range read ended at ${seen} of ${alignedLen} bytes`), false);
+              return;
+            }
+            if (bufLen > 0) {
+              const tailOffset = seen - bufLen;
+              const ok = await verifyAndEmit(controller, chunkBuf.subarray(0, bufLen), tailOffset);
+              bufLen = 0;
+              if (!ok) return;
+            }
+            release();
+            controller.close();
+            return;
+          }
+          let data: Uint8Array;
+          try {
+            data = toUint8Array(value);
+          } catch (err) {
+            await fail(controller, err);
+            return;
+          }
+          if (data.length === 0) continue;
+          if (seen + data.length > alignedLen) {
+            await fail(controller, new FailClosed(502, "overlong_range_read", `range read exceeded expected ${alignedLen} bytes`));
+            return;
+          }
+          let off = 0;
+          while (off < data.length) {
+            const avail = data.length - off;
+            if (bufLen === 0 && avail >= chunkBytes) {
+              const chunkOffset = seen;
+              seen += chunkBytes;
+              const slice = data.subarray(off, off + chunkBytes);
+              off += chunkBytes;
+              const ok = await verifyAndEmit(controller, slice, chunkOffset);
+              if (!ok) return;
+              emitted = true;
+              continue;
+            }
+            const take = Math.min(chunkBytes - bufLen, avail);
+            chunkBuf.set(data.subarray(off, off + take), bufLen);
+            bufLen += take;
+            seen += take;
+            off += take;
+            if (bufLen === chunkBytes) {
+              const chunkOffset = seen - chunkBytes;
+              bufLen = 0;
+              const ok = await verifyAndEmit(controller, chunkBuf, chunkOffset);
+              if (!ok) return;
+              emitted = true;
+            }
+          }
+        }
+      },
+      async cancel() {
+        await reader.cancel().catch(() => {});
+        release();
+      },
+    });
   }
 
   private createBoundedSliceStream(source: ReadableStream<Uint8Array>, expectedLength: number): ReadableStream<Uint8Array> {
@@ -1338,6 +1933,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       now,
     );
     const key = publishedKey(this.partition, id);
+    const obKey = outboardKey(this.partition, id);
     const isRanged = capability.rangeStart !== undefined;
     const rangeStart = capability.rangeStart ?? 0;
     const rangeEnd = capability.rangeEnd ?? 0;
@@ -1346,6 +1942,48 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     const stores: R2BucketLike[] = [this.primary, ...this.replicaBuckets];
     for (let i = 0; i < stores.length; i++) {
       const store = stores[i] as R2ListableBucket;
+      if (isRanged) {
+        const ob = await loadAndVerifyOutboardHeader(store, obKey, id, this.partition, this.capabilityKey);
+        if (ob.status === "corrupt") continue;
+        if (ob.status === "valid") {
+          if (rangeStart >= ob.header.sizeBytes || rangeEnd > ob.header.sizeBytes) {
+            throw new FailClosed(416, "range_not_satisfiable", "capability range lies outside the object");
+          }
+          if (maxBytes !== undefined && rangeLength > maxBytes) { overLimit = true; continue; }
+          const firstLeaf = Math.floor(rangeStart / ob.header.chunkBytes);
+          const lastLeaf = Math.floor((rangeEnd - 1) / ob.header.chunkBytes);
+          const alignedStart = firstLeaf * ob.header.chunkBytes;
+          const alignedEnd = Math.min(ob.header.sizeBytes, (lastLeaf + 1) * ob.header.chunkBytes);
+          const alignedLen = alignedEnd - alignedStart;
+          const leafHashes = await fetchAndVerifyRangeLeaves(store, obKey, ob.header, ob.layout, ob.fullBytes, firstLeaf, lastLeaf);
+          if (leafHashes === null) continue;
+          const found = await store.get(key, { range: { offset: alignedStart, length: alignedLen } });
+          if (!found) continue;
+          if (!Number.isSafeInteger(found.size) || found.size !== ob.header.sizeBytes) { await cancelBody(found.body); continue; }
+          let aligned: Uint8Array | null;
+          if (found.range !== undefined) {
+            if (!matchesExactRange(found.range, alignedStart, alignedLen)) { await cancelBody(found.body); continue; }
+            aligned = await readCappedBody(found.body, alignedLen);
+          } else {
+            const full = await readCappedBody(found.body, found.size);
+            aligned = full === null ? null : full.slice(alignedStart, alignedEnd);
+          }
+          if (aligned === null || aligned.length !== alignedLen) continue;
+          let chunksValid = true;
+          for (let idx = 0; idx <= lastLeaf - firstLeaf; idx++) {
+            const chunkOff = idx * ob.header.chunkBytes;
+            const chunkSlice = aligned.subarray(chunkOff, Math.min(alignedLen, chunkOff + ob.header.chunkBytes));
+            const actual = await sha256Leaf(chunkSlice);
+            const expected = leafHashes.subarray(idx * 32, (idx + 1) * 32);
+            if (!timingSafeEqualBytes(actual, expected)) { chunksValid = false; break; }
+          }
+          if (!chunksValid) continue;
+          return {
+            bytes: aligned.slice(rangeStart - alignedStart, rangeEnd - alignedStart),
+            head: { contentId: id, sizeBytes: ob.header.sizeBytes, servedFromReplica: i },
+          };
+        }
+      }
       const found = isRanged ? await store.get(key, { range: { offset: rangeStart, length: rangeLength } }) : await store.get(key);
       if (!found) continue;
       if (isRanged) {
@@ -1398,12 +2036,17 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       throw new FailClosed(400, "delete_fence_invalid", "fence reverifiedAt is in the future");
     }
     const key = publishedKey(this.partition, id);
+    const obKey = outboardKey(this.partition, id);
     let existed = false;
     for (const store of [this.primary, ...this.replicaBuckets]) {
       const meta = await store.head(key);
       if (meta !== null && meta !== undefined) {
         existed = true;
         await store.delete(key);
+      }
+      const obMeta = await store.head(obKey);
+      if (obMeta !== null && obMeta !== undefined) {
+        await store.delete(obKey);
       }
     }
     this.audit({
@@ -1441,6 +2084,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     }
     const prefix = `staging/${this.partition.jurisdiction}/${this.partition.tier}/`;
     const reapedReceipts = new Set<string>();
+    const reapedOutboards = new Set<string>();
     let reaped = 0;
     for await (const key of this.stagingKeys(prefix)) {
       if (!key.startsWith(prefix)) continue;
@@ -1457,15 +2101,34 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         const stagedAt = typeof sidecar?.stagedAt === "string" ? sidecar.stagedAt : null;
         const stagedAtMs = stagedAt === null ? Number.NaN : Date.parse(stagedAt);
         if (Number.isNaN(stagedAtMs) || stagedAtMs < cutoffMs) {
+          const sObKey = stagingOutboardKey(this.partition, stagingId);
           await this.primary.delete(key);
+          await this.primary.delete(sObKey).catch(() => {});
           reapedReceipts.add(key);
+          reapedOutboards.add(sObKey);
           reaped++;
         }
+        continue;
+      }
+      if (key.endsWith(".outboard")) {
+        if (reapedOutboards.has(key)) continue;
+        const stagingId = key.slice(prefix.length, -".outboard".length);
+        if (!STAGING_ID_RE.test(stagingId) && !TMP_STAGING_ID_RE.test(stagingId)) continue;
+        const dataKey = stagingKey(this.partition, stagingId);
+        const rKey = receiptKey(this.partition, stagingId);
+        const dataMeta = await this.primary.head(dataKey);
+        if (dataMeta !== null && dataMeta !== undefined) continue;
+        const receiptMeta = await this.primary.head(rKey);
+        if (receiptMeta !== null && receiptMeta !== undefined) continue;
+        await this.primary.delete(key);
+        reapedOutboards.add(key);
+        reaped++;
         continue;
       }
       const stagingId = key.slice(prefix.length);
       if (!STAGING_ID_RE.test(stagingId) && !TMP_STAGING_ID_RE.test(stagingId)) continue;
       const rKey = receiptKey(this.partition, stagingId);
+      const sObKey = stagingOutboardKey(this.partition, stagingId);
       const sidecar = await readJson(this.primary, rKey);
       const stagedAt = typeof sidecar?.stagedAt === "string" ? sidecar.stagedAt : null;
       const stagedAtMs = stagedAt === null ? Number.NaN : Date.parse(stagedAt);
@@ -1475,7 +2138,9 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       if (Number.isNaN(stagedAtMs) || stagedAtMs < cutoffMs) {
         await this.primary.delete(key);
         await this.primary.delete(rKey);
+        await this.primary.delete(sObKey).catch(() => {});
         reapedReceipts.add(rKey);
+        reapedOutboards.add(sObKey);
         reaped++;
       }
     }

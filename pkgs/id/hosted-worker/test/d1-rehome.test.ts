@@ -395,3 +395,34 @@ test("rehomeEventLog produces identical state with bounded concurrent verificati
   assert.equal(report.authors, 4);
   assert.deepEqual(await d1Concurrent.canonical(), shape);
 });
+
+test("drainDueAt and drainRehomedEventLog reject retention intervals that overflow Date range", async () => {
+  assert.equal(drainDueAt(FLIPPED_AT, Number.MAX_VALUE), null);
+  assert.equal(drainDueAt(FLIPPED_AT, 8_640_000_000_000_001), null);
+
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  const shape = src.store.canonical();
+
+  await assert.rejects(
+    () => drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS, Number.MAX_VALUE),
+    (e: unknown) => e instanceof DrainError && e.code === "drain_not_rehomed",
+  );
+  assert.deepEqual(src.store.canonical(), shape, "overflowed retention must fail closed without touching the DO");
+});
+
+test("drainRehomedEventLog counts multiple missing DO events without dropping them", async () => {
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  const frank = await importIdKey(new Uint8Array(32).fill(78));
+  src.store.ingestBatch(await chainOf(frank, 3), NOW + 2);
+  const shape = src.store.canonical();
+
+  await assert.rejects(
+    () => drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS),
+    (e: unknown) => e instanceof DrainError && e.code === "drain_target_missing" && /lacks 3 event\(s\)/.test(e.message),
+  );
+  assert.deepEqual(src.store.canonical(), shape);
+});

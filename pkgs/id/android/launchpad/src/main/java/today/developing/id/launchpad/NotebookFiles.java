@@ -18,6 +18,7 @@ import java.io.OutputStream;
 import java.nio.charset.CharacterCodingException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /** One page, one port and at most one user-selected document at a time. */
 final class NotebookFiles {
@@ -90,6 +91,9 @@ final class NotebookFiles {
         } catch (ActivityNotFoundException | SecurityException unavailable) {
             pending = null;
             send(id, "error", null, "No document picker is available.");
+        } catch (RuntimeException failure) {
+            pending = null;
+            if (id != 0) send(id, "error", null, "Could not open the document picker.");
         }
     }
 
@@ -105,33 +109,53 @@ final class NotebookFiles {
             finish(request, "error", null, "Choose a document from the system picker.");
             return true;
         }
-        io.execute(() -> {
-            if (pending != request) return;
-            ContentResolver resolver = activity.getContentResolver();
-            try {
-                String text;
-                if (request.bytes == null) {
-                    try (InputStream input = resolver.openInputStream(document)) {
-                        if (input == null) throw new IOException();
-                        text = NotebookDocument.read(input);
+        try {
+            io.execute(() -> {
+                if (pending != request) return;
+                ContentResolver resolver = activity.getContentResolver();
+                try {
+                    String text;
+                    if (request.bytes == null) {
+                        try (InputStream input = resolver.openInputStream(document)) {
+                            if (input == null) throw new IOException();
+                            text = NotebookDocument.read(input);
+                        }
+                    } else {
+                        try (OutputStream out = openWritableStream(resolver, document)) {
+                            if (out == null) throw new IOException();
+                            out.write(request.bytes);
+                        }
+                        text = null;
                     }
-                } else {
-                    try (OutputStream out = resolver.openOutputStream(document, "wt")) {
-                        if (out == null) throw new IOException();
-                        out.write(request.bytes);
-                    }
-                    text = null;
+                    postFinish(request, "ok", text, null);
+                } catch (CharacterCodingException invalid) {
+                    postFinish(request, "error", null, "Choose a UTF-8 notebook.");
+                } catch (IOException | RuntimeException failure) {
+                    String message = request.bytes == null ? "Choose a readable notebook up to 256 KiB."
+                            : "Could not write the file. Try another location.";
+                    postFinish(request, "error", null, message);
                 }
-                activity.runOnUiThread(() -> finish(request, "ok", text, null));
-            } catch (CharacterCodingException invalid) {
-                activity.runOnUiThread(() -> finish(request, "error", null, "Choose a UTF-8 notebook."));
-            } catch (IOException | RuntimeException failure) {
-                String message = request.bytes == null ? "Choose a readable notebook up to 256 KiB."
-                        : "Could not write the file. Try another location.";
-                activity.runOnUiThread(() -> finish(request, "error", null, message));
-            }
-        });
+            });
+        } catch (RejectedExecutionException shuttingDown) {
+            if (pending == request) pending = null;
+        }
         return true;
+    }
+
+    private static OutputStream openWritableStream(ContentResolver resolver, Uri document) throws IOException {
+        try {
+            return resolver.openOutputStream(document, "wt");
+        } catch (IllegalArgumentException | UnsupportedOperationException unsupportedMode) {
+            return resolver.openOutputStream(document, "w");
+        }
+    }
+
+    private void postFinish(NotebookDocument request, String status, String text, String error) {
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            if (pending == request) pending = null;
+            return;
+        }
+        activity.runOnUiThread(() -> finish(request, status, text, error));
     }
 
     private void finish(NotebookDocument request, String status, String text, String error) {

@@ -303,9 +303,9 @@ the synchronous path's behaviour:
   `TENANCY_DB`, and the configured OAuth provider vars/secrets. The
   D1 store holds pending PKCE state, opaque browser sessions, and an
   append-only session audit; provider token values are not persisted.
-  Deployment still needs its real D1 bindings and provider settings;
-  this source tree intentionally contains no account-specific database
-  IDs or provider secret.
+  The Wrangler configuration declares public database IDs, the OAuth
+  client ID, endpoints and a deployment-specific tenant pin. Supply
+  the client secret separately.
 - `.github/workflows/pm-service-deploy.yml` — the design §4
   versions standard: test, `wrangler versions upload` stamped
   with the full commit SHA and timestamp, health gate after
@@ -316,6 +316,51 @@ the synchronous path's behaviour:
 ```sh
 cd pm-stack/pm-service && bun test && bun run typecheck
 ```
+
+### Browser identity activation and rollback (#14866, #9077)
+
+1. Check the production Worker revision and retain the previous Cloudflare
+   version ID. Confirm Access protects the console host and the edge forwards
+   `/login`, `/oauth/callback` and `/logout` to PM_SERVICE. Direct
+   workers.dev access remains health-only. Register the exact HTTPS callback
+   URI on the selected OAuth client. Supply its own client secret to the
+   Worker. Never reuse a secret when changing providers.
+2. Verify `PM_BROWSER_BINDING_ID`, `PM_BROWSER_JURISDICTION` and
+   `PM_BROWSER_DATABASE_ID` against both the active user_hosted D1 record
+   in central tenancy and that region’s configured D1 binding. This Worker
+   serves one PM database. Another tenant needs its own deployment or
+   explicitly partitioned storage before gaining access.
+3. For Google, perform an upstream sign-in while independently authenticated
+   to the target tenancy account through an existing linked door. Verify
+   both identities. In the serialized tenancy control plane follow
+   [linkDoor](../../pkgs/id/hosted-worker/src/identity-link.ts) with the
+   authenticated session and fresh Google proof. Commit the link and
+   identity_link_event together atomically. Require a matching actor
+   binding, active account, provider subject and audit event on readback.
+   Keep the original door. A missing session, ambiguous ownership, a
+   historical link to another account or an unavailable transactional
+   adapter stops activation. Never match emails, copy a laptop provider
+   row without proof, or infer identity from the single owner record.
+4. For devtoday, register the client and exact callback in the provider
+   registry. Set that client's `binding_ids` map from the verified
+   provider account ID to the matching active tenancy binding. Verify
+   the existing devtoday link matches the signed subject. The ID token
+   must include the binding, roles, jti and nonce. Google authenticates
+   a subject only. In both modes the Worker resolves actual permissions
+   from live D1 grants on every request.
+5. Test a fresh authenticated login, a private PM read and logout. Check
+   session audit event counts without logging credentials. Confirm that
+   a different account gets no data, reusing state fails and denied
+   callbacks stop at 403. Monitor callback failures, 503s, access
+   denials and unexpected session volume alongside the SHA health gate.
+   The signed fixture and SQLite-backed tests cover revocation and a
+   concurrent callback without modifying any live grants.
+6. On regression, promote the captured version with the deploy workflow's
+   `rollback_version` input, verify production health and the Access gate,
+   and retain both databases and prior provider credentials. Revoke any
+   incorrect link using the audited unlink ceremony with a surviving
+   active door. Preserve the audit trail. Clients with pre-upgrade
+   sessions must sign in again.
 
 ## CF-5d — M5 read waves over tenant-DB projections (#14970)
 

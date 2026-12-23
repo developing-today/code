@@ -41,9 +41,13 @@ when feedback is active.
 
 Import [the package](core/main.roc) and call `Flight.policy(tick, mode)` for a
 typed record or `Flight.line(tick, mode)` for the wire representation. The
-[native adapter](main.roc) maps one input line to one tick. The [WebAssembly
-adapter](web/main.roc) ignores participant-zero host events such as resizing,
-exports state as JSON and supports checkpoint restore. A malformed checkpoint
+[native adapter](main.roc) binds [roc-stdio](../roc-stdio/README.md)
+(`--target=x64musl`, built by `build.sh` via `../roc-toolchain.sh` and
+`../roc-stdio/build-host.sh`) and maps one input line to one tick. The
+[WebAssembly adapter](web/main.roc) binds [roc-web-wasm ABI v1](../roc-web-wasm/ABI.md)
+(`--target=wasm32 --wasm-memory=8454144`, 14 `web_*` exports plus `memory`,
+built and validated by `verify.sh`), ignores participant-zero host events such
+as resizing, exports state as JSON and supports checkpoint restore. A malformed checkpoint
 starts the initial migration. Avoid interpreting an imported checkpoint as
 permission to take over a world.
 
@@ -114,7 +118,7 @@ feedback between explicit preset commands.
 
 ## Verification
 
-`bash verify.sh` also needs Node.js and wasm-tools. It tests Roc policy examples,
+`bash verify.sh` also needs Python 3, Node.js, and `wasm-tools`. It tests Roc policy examples,
 builds both targets and drives the real browser WebAssembly runtime from Node.
 It checks the native trace byte for byte against the fixture, then compares
 WebAssembly output with both the fixture and native output. The second scenario

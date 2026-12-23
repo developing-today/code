@@ -59,6 +59,15 @@ omits bytes restored to their original value and uses the same sorted,
 bounded representation. The caller still chooses the actual base and
 wire encoding; composition does not change either format or identity.
 
+Use `FrameDelta.reverse_edits(old, edits, max_bytes)` to prepare a game
+editor's undo entry before discarding the original frame. It validates
+the forward edits against `old` and returns replacements for just the
+affected bytes, without constructing the new full frame. Apply those
+reverse edits to the immediate result of the forward edit, not to
+`old` or to a later frame of the same length. Keep the editor's revision
+with the undo entry; the codec neither matches revisions nor manages
+history. The existing delta representation is unchanged.
+
 `Rle.normalize(runs, max_bytes)` validates the same expanded length
 as `decode`, then merges adjacent equal runs without expanding
 them. Nonadjacent runs remain in order. The result is the same
@@ -69,6 +78,20 @@ half-open decoded byte window without expanding the surrounding bytes.
 The complete stream must still be valid and fit the expanded-byte
 budget; corruption after the requested window is not ignored. Empty
 windows at the end are allowed. An out-of-bounds window is not clipped.
+
+Use `Rle.slice_runs(runs, offset, length, max_bytes)` if the consumer
+can keep the window compressed. It returns canonical runs for the
+same half-open range. For example, counts of 3 and 2 for the same
+byte form one run of length 3 when slicing offset 2 for three bytes.
+The source's full expanded length still has to fit `max_bytes`;
+a short window does not exempt the rest of the stream from validation.
+This returns run records, not a new wire format.
+
+Use `Rle.byte_at(runs, offset, max_bytes)` for an occasional single-cell
+inspection. It returns one byte, not a one-element list, and rejects
+the end offset rather than returning an empty value. It validates the
+whole stream on each call. For a contiguous viewport row or repeated
+reads, decode or slice one window instead of revalidating for each cell.
 
 `FrameDelta.measure_between(old, next, max_bytes)` reports raw bytes,
 the exact v1 sparse envelope size, and changed-byte count without
