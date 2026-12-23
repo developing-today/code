@@ -10,16 +10,19 @@ The second binary, `id-native-shell`, has a hand-rolled argument parser in `crat
 
 The clap derive parser lives in the `id-cli` crate, in `src/cli/`:
 
-| File                                                                     | What it declares                                                                                                                              |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cli/mod.rs`                                                             | The `Cli` struct with the global flags, the top-level `Command` enum, the `serve` arguments, and the families that have no file of their own. |
-| `cli/world.rs`                                                           | The `world` family: one argument struct per subcommand.                                                                                       |
-| `cli/tag.rs`                                                             | The `tag` family.                                                                                                                             |
-| `cli/groups.rs`                                                          | The `group` family, plus `delegate` and `revoke`.                                                                                             |
-| `cli/gallery.rs`                                                         | The `gallery` family.                                                                                                                         |
-| `cli/walk.rs`                                                            | The `walk` family.                                                                                                                            |
-| `cli/claim.rs`, `cli/doc.rs`, `cli/writer_sets.rs`, `cli/match_audit.rs` | The `claim`, `doc`, `writer-sets` and `match-audit` families.                                                                                 |
-| `cli/tests.rs`                                                           | The parser test suite for the whole `cli` module.                                                                                             |
+| File                                                                                | What it declares                                                                                                                              |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cli/mod.rs`                                                                        | The `Cli` struct with the global flags, the top-level `Command` enum, the `serve` arguments, and the families that have no file of their own. |
+| `cli/world.rs`                                                                      | The `world` family: one argument struct per subcommand.                                                                                       |
+| `cli/graph.rs`                                                                      | The `graph` family (`GraphArgs`, `GraphCommand`, and transfer/query argument structs).                                                        |
+| `cli/tag.rs`                                                                        | The `tag` family.                                                                                                                             |
+| `cli/groups.rs`                                                                     | The `group` family, plus `delegate` and `revoke`.                                                                                             |
+| `cli/host.rs`, `cli/hosted.rs`, `cli/nav.rs`                                        | The `host`, `hosted`, and `nav` families.                                                                                                     |
+| `cli/login.rs`, `cli/setup.rs`, `cli/mcp.rs`                                        | The `login`, `setup`, and `mcp` families.                                                                                                     |
+| `cli/gallery.rs`, `cli/registry.rs`, `cli/shell_listing.rs`, `cli/walk.rs`          | The `gallery`, `registry`, `shell-listing`, and `walk` families.                                                                              |
+| `cli/petname.rs`, `cli/moderation.rs`, `cli/talk.rs`                                | The `petname`, `moderation`, and `talk` families.                                                                                             |
+| `cli/claim.rs`, `cli/doc.rs`, `cli/writer_sets.rs`, `cli/match_audit.rs`            | The `claim`, `doc`, `writer-sets` and `match-audit` families.                                                                                 |
+| `cli/tests.rs`, `cli/world_limits_args_tests.rs`                                    | The parser test suites for the `cli` module and world-limits argument validation.                                                             |
 
 Declare the new command in the file for its family: a variant on the family's command enum, an argument struct with one `#[arg]` field per flag or positional, and doc comments on both. The doc comments are the help text — clap renders them — so each one states what the argument does, its literal default where it has one, and any requirement or conflict a caller would otherwise have to read the handler to learn. Follow the family's existing conventions for the repeated shapes:
 
@@ -34,8 +37,6 @@ If the new syntax interacts with argument rewriting, check `cli::normalize_args`
 
 Choose whether a capability should disappear from the parser or remain discoverable with an explicit unavailable response:
 
-| Shape                                               | Precedent                                                                                                                                                                       | Behaviour in a build without the feature                                                                                                      |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | Shape                                               | Precedent                                                                                                                                                                       | Behaviour in a build without the feature                                                                                                      |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | Parser variant gated with `#[cfg(feature = "...")]` | `login serve` is only present with `web`; use this when the command itself should be absent from a profile.                                                                     | Clap reports an unrecognized subcommand, and the help tree does not show it.                                                                  |
@@ -53,7 +54,7 @@ Handler rules, from the existing code:
 - A handler returns `anyhow::Result<()>`. An error propagated out of `main` prints `Error:` followed by the error chain to stderr and exits with status `1`. There is no per-command exit-code table and no `process::exit` call in the `id` binary or in `id-cli`.
 - Multi-target handlers aggregate partial failures into one error instead of failing on the first target. The precedents are `put` and `get`, whose aggregated messages begin `some puts failed:` and `some gets failed:`.
 - Empty input is guarded explicitly, with a message that names the missing input. Precedents: `no files provided`, `no sources provided`.
-- A handler that operates locally and remotely goes through the family's existing chooser instead of opening the store directly. For file commands that is the meta-client layer in `id-cli` (`MetaClient` in `src/meta_client.rs`); the local-serve lock file decides whether operations proxy to a running `serve`.
+- A handler that operates locally and remotely goes through the family's existing chooser instead of opening the store directly. For file commands that is the meta-client layer in `id-cli` (`MetaClient` in `crates/id-cli/src/meta_client.rs`); the local-serve lock file decides whether operations proxy to a running `serve`.
 
 ## 3. The dispatch: `pkgs/id/src/main.rs`
 

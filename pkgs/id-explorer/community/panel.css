@@ -1229,3 +1229,52 @@ button[aria-pressed="true"] {
   border: 1px solid rgba(255, 206, 97, 0.45);
   color: #ffdf8c;
 }
+
+/* The section index shares the phone viewport with the latest topics. */
+.room-reader .forum-index {
+  flex: none;
+  max-height: 50%;
+  overflow: auto;
+  padding: 0 0.55rem;
+  margin: 0.35rem 0;
+  background: var(--id-raised, #1d2c40);
+}
+.room-reader .forum-index > summary {
+  padding: 0.5rem 0;
+  min-height: 44px;
+}
+.discussion-directory > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0 0.8rem;
+}
+.discussion-directory a,
+.current-section {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 46px;
+  gap: 0.5rem;
+  padding: 0.35rem;
+  border-top: 1px solid var(--id-border, #455b76);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.discussion-directory a:is(:focus-visible, :hover) {
+  background: var(--id-panel, #151e2c);
+  text-decoration: underline;
+}
+.discussion-directory small {
+  flex-shrink: 0;
+  color: var(--id-text, #d7e4f4);
+  font-variant-numeric: tabular-nums;
+}
+.switch-room .discussion-directory {
+  max-height: 42dvh;
+  overflow-y: auto;
+  margin: 0.4rem 0 0.9rem;
+}
+.room-reader .current-section {
+  flex: none;
+  flex-wrap: wrap;
+}

@@ -92,4 +92,29 @@ final class CatalogRouting {
         }
         return ORIGIN + resolvedPath;
     }
+
+    /** True when the listing ID supports optional room deep-links in the web player. */
+    static boolean isRoomCapableApp(String id) {
+        return supportsRoom(id);
+    }
+
+    /** True when a URL targets this Launchpad's hosted origin with a path separator. */
+    static boolean isHostedOriginUrl(String url) {
+        return url != null && url.startsWith(ORIGIN + "/");
+    }
+
+    /** True when a URL is the exact canonical hosted Super Roc app URL. */
+    static boolean isSuperUrl(String url) {
+        return SUPER_URL.equals(url);
+    }
+
+    /** Builds a hosted player URL for a valid listing ID, appending room only when supported and valid. */
+    static String playerUrl(String id, String room) {
+        if (!validId(id)) throw new IllegalArgumentException("Invalid listing ID");
+        String path = "/try/player/?app=" + id;
+        if (isRoomCapableApp(id) && validRoom(room)) {
+            path += "&room=" + room;
+        }
+        return ORIGIN + path;
+    }
 }

@@ -3,6 +3,8 @@ id = "horde-survival"
 name = "Horde Survival"
 version = "0.1.0"
 description = "Last 480 beats in an arena that fills with monsters. Your weapons fire on their own; walk, gather gems and pick one of three upgrades at every level up."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

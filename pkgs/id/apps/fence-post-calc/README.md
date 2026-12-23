@@ -4,9 +4,20 @@ Enter `posts 12 1.8` for a fence run: a 12 m run with a maximum spacing of 1.8 m
 
 Enter `balusters 2000 90` for a railing: a 2000 mm railing with 90 mm balusters needs 10 balusters, leaving 1100 mm of clear space spread over 11 gaps (both ends included) — exactly 100 mm per gap, meeting the 100 mm maximum-gap rule. The app picks the smallest baluster count whose gaps all stay at or under 100 mm. All arithmetic is exact integer arithmetic (centimetres and millimetres), rounded once at display. Invalid entries leave the previous result intact.
 
+## Workspace & ASCII Diagram
+
+This `featured` utility includes `id-utility-kit` workspace support:
+
+- Built-in carpentry presets: `templates`, `template <name>` (`privacy`, `garden`, `picket`, `deck-rail`, `porch-rail`, `stair-rail`)
+- Saved presets: `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets`
+- History & undo/redo: `history`, `history clear`, `undo`, `redo`
+- Pin & side-by-side compare: `pin a`, `pin b`, `pin a <seq>`, `pin b <seq>`, `pin clear`, `compare`
+- Escape-free ASCII elevation diagram (`<= 78` cols): `diagram` (alias `ascii`)
+- Exports: `export csv`, `export md`, `export json`, `export graph`
+
 ## Hosts and checks
 
-Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which contains the original inputs in plain text.
+Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the canonical snapshot string, which restores strictly and falls back to the initial state on malformed input.
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 

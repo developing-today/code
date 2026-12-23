@@ -1,9 +1,10 @@
 // A device key survives sign-in changes. Private save access never grants
 // a posting session. Linking always requires both proofs and user review.
+import { rememberSignOut } from "./device-id.mjs";
 import {PairingStartGate, pairingErrorKind, pairingErrorMessage, recoverPairingApproval} from "./pairing-recovery.mjs";
 
 const android=typeof navigator!=="undefined" && /IDLaunchpadAndroid\//.test(navigator.userAgent);
-const picker=android && /\bIDGoogle\/1\b/.test(navigator.userAgent) && typeof location!=="undefined" && location.pathname==="/try/store/";
+const picker=android && document.documentElement.dataset.androidGoogle==="ready" && /\bIDGoogle\/1\b/.test(navigator.userAgent) && typeof location!=="undefined" && location.pathname==="/try/store/";
 const pairingStartGate=new PairingStartGate();
 
 function waitBeforePairingStart(button,error) {
@@ -73,6 +74,7 @@ async function signedIn(id,ticket) {
   const who=await fetch("/try/player/profile",{cache:"no-store"});
   if (!who.ok || (await who.json()).id!==id)
     throw new Error("Launchpad couldn’t confirm the signed-in ID. Check that cookies are enabled and try again.");
+  rememberSignOut(false);
   changed();
   await clearShellCache();
   if (ticket) location.replace("/try/store/?android="+ticket);
@@ -276,6 +278,7 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
 }
 export async function signOut() {
   try {
+    rememberSignOut(true);
     await auth({op:"logout"});
   } finally {
     await clearShellCache();

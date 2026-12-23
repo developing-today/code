@@ -1,6 +1,6 @@
 # Wire Gauge Ampacity & Voltage-Drop Calculator
 
-Look up a wire size and see what a run of it does at a given current.
+Choose a wire size and metal, enter the one-way length, current, supply voltage and drop limit, then tap **Calculate**. You can also enter commands one at a time.
 
 ```text
 wire 12

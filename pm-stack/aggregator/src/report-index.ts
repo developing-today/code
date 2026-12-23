@@ -27,7 +27,7 @@ export interface ReportIndexQuery {
 
 export function reportIndexEntries(records: ReportRecord[]): ReportIndexEntry[] {
   return records
-    .map((record) => {
+    .map((record): ReportIndexEntry => {
       const links = [
         ...new Set([
           ...record.sources.map((source) => source.uri),

@@ -39,6 +39,7 @@ export const SYNC_COORD_SCHEMA = [
      updated_ms INTEGER NOT NULL,
      PRIMARY KEY (tenant_id, peer_id))`,
   `CREATE INDEX IF NOT EXISTS sync_coord_session ON sync_coord(session_id)`,
+  `CREATE INDEX IF NOT EXISTS sync_coord_tenant_state_updated ON sync_coord(tenant_id, state, updated_ms DESC, peer_id ASC)`,
 ];
 
 export const LIVE_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -185,6 +186,38 @@ export class SyncCoord {
       )
       .toArray();
     return rows.map(parseSyncCoordRow);
+  }
+
+  /** Count expired active sessions whose TTL has elapsed for this tenant in O(1) memory. */
+  countStale(nowMs: number = this.now()): number {
+    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
+    const rows = this.sql
+      .exec(
+        `SELECT COUNT(*) AS n FROM sync_coord
+         WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ?`,
+        this.tenantId,
+        cutoff,
+      )
+      .toArray();
+    return rows.length > 0 ? Number(rows[0].n) : 0;
+  }
+
+  /**
+   * Transition expired active sessions for this tenant to `idle` while
+   * preserving their durable watermarks and last-progress timestamps.
+   * Returns the number of sessions transitioned.
+   */
+  expireStale(nowMs: number = this.now()): number {
+    const stale = this.countStale(nowMs);
+    if (stale === 0) return 0;
+    const cutoff = nowMs - LIVE_SESSION_TTL_MS;
+    this.sql.exec(
+      `UPDATE sync_coord SET state = 'idle'
+       WHERE tenant_id = ? AND state = 'active' AND updated_ms <= ?`,
+      this.tenantId,
+      cutoff,
+    );
+    return stale;
   }
 }
 

@@ -166,7 +166,8 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
       !row.copy && enabled() ? "Private backup on" :
       !row.copy ? owner && !row.enabled ? "Back up this app" : "On this device" :
       row.enabled && row.earlier ? "Earlier version · Saved on device" :
-      row.enabled && !row.unsent && row.base && remote?.head === row.base ? "Backed up" :
+      row.enabled && !row.unsent && row.base && remote?.head === row.base ?
+        (meta.id==="abyss-ledger" ? "Backed up to your private graph" : "Backed up") :
       row.enabled && row.unsent ? "Saved on device · Backup pending" :
       previousSession ? "Checkpoint from "+when(row.copy.time) : "Saved on device");
     if ($("note").textContent !== note) $("note").textContent = note;

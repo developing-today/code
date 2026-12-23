@@ -94,6 +94,7 @@ final class GoogleSignIn {
                     GoogleExchange.Challenge challenge = GoogleExchange.start();
                     activity.runOnUiThread(() -> choose(attempt, challenge, returning));
                 } catch (GoogleExchange.Rejected error) {
+                    if (error.needsPairing) { pairInstead(attempt, returning); return; }
                     unavailable(attempt, returning, normalizeFailureReason(
                             error.getMessage(),
                             "Google sign-in was rejected. Try again or use Google in your browser."));
@@ -109,6 +110,17 @@ final class GoogleSignIn {
     private boolean active(CancellationSignal signal) {
         return !closed && activity != null && pending == signal && !signal.isCanceled()
                 && !activity.isDestroyed() && !activity.isFinishing();
+    }
+
+    // A client mismatch cannot be fixed by retrying the same picker.
+    // A returning-account suggestion must never start pairing on its own.
+    private void pairInstead(CancellationSignal signal, boolean returning) {
+        activity.runOnUiThread(() -> {
+            if (!active(signal)) return;
+            boolean proceed = !returning && before.equals(session());
+            cancel();
+            if (proceed && browser != null) browser.run();
+        });
     }
 
     private void unavailable(CancellationSignal attempt, boolean returning, String reason) {
@@ -153,6 +165,7 @@ final class GoogleSignIn {
                                         GoogleExchange.Login login = GoogleExchange.finish(challenge, token);
                                         activity.runOnUiThread(() -> install(signal, login));
                                     } catch (GoogleExchange.Rejected error) {
+                                        if (error.needsPairing) { pairInstead(signal, returning); return; }
                                         failed(signal, normalizeFailureReason(
                                                 error.getMessage(),
                                                 "Launchpad couldn’t verify this Google sign-in. Try a fresh sign-in or use Google in your browser."));

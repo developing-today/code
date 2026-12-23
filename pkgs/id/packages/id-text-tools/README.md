@@ -75,3 +75,37 @@ scalars occupy two and four UTF-8 bytes, respectively.
 
 These offsets are UTF-8 bytes, not JavaScript string indexes or
 visual cursor positions.
+
+`AsciiWords.slug_preview(text, input_budget, output_budget)` keeps the
+longest prefix of whole words whose hyphenated form fits. For
+`HTTPServer2Mode`, an output budget of 12 yields `http-server2` and
+one omitted word. It stops at the first nonfitting word rather than
+skipping ahead. A zero output budget still validates the whole input.
+This is a preview, not a uniqueness or reserved-name check.
+
+Use `EditSpan.utf16_to_byte` before passing browser selection offsets
+to byte-based edit helpers. Use `byte_to_utf16` to return positions
+to the browser. For `aé🙂z`, the byte boundaries 0, 1, 3, 7, 8 map to
+UTF-16 positions 0, 1, 2, 4, 5. UTF-16 position 3 is inside a
+surrogate pair and is rejected. The 4,096-byte input limit applies;
+neither conversion tries to detect visual grapheme boundaries.
+
+`EditSpan.utf16_range_to_bytes(text, lo, hi)` converts a half-open
+browser selection in one forward scan. In `aé🙂z`, a UTF-16 selection
+`[2, 4)` becomes byte range `[3, 7)`. For an insertion at a valid
+cursor, equal endpoints return an empty byte range. Reverse selections,
+out-of-range endpoints, and split surrogate pairs return errors instead
+of rounding or clamping the request.
+
+### Replace a browser selection and restore the cursor
+
+Using the exact editor text revision `aé🙂z`, convert the UTF-16
+selection `[2, 4)` to byte range `[3, 7)`, then replace that range
+with `€`. This produces `aé€z`.
+
+To put the cursor after the replacement, add its three UTF-8 bytes to
+the original byte start (giving byte offset 6) and call
+`byte_to_utf16` on the **new** string. It returns position 3. Do not
+reuse the old UTF-16 stop: the replacement occupies one code unit
+while the emoji occupied two. If the text revision changed between
+selection and edit, reject it or use an editor-specific rebase.

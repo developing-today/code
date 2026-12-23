@@ -31,3 +31,16 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Workspace commands
+
+This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history, A/B comparison, undo/redo, and safe exports:
+
+- `preset save <name>` / `preset load <name>` / `preset del <name>` / `presets`
+- `history` (newest-first) / `history clear`
+- `pin a` / `pin b` / `compare`
+- `undo` / `redo`
+- `export csv` / `export md` / `export json` / `export graph`
+
+Plain legacy snapshots (for example `dose 30000 10 30`) remain accepted by `restore`, and non-default workspace state serializes cleanly with a `ws1` header (falling back to the initial state on malformed snapshots). Terminal output via `stdio_view` is escape-free ASCII wrapped to at most 78 columns.
+

@@ -150,6 +150,8 @@ nav [aria-pressed="true"] {
 .tools nav button:focus-visible,
 #shelf button:focus-visible,
 .mood-chip:focus-visible,
+.genre-chip:focus-visible,
+#directory-genre:focus-visible,
 #publisher button:focus-visible,
 #clear-filters:focus-visible {
   outline: 3px solid var(--id-warm, #ffd58a);
@@ -512,14 +514,17 @@ dialog::backdrop {
 }
 #form > #google:not(:empty) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.6rem;
   justify-items: start;
   margin-block: 1rem;
   overflow-wrap: anywhere;
 }
-#google > div,
-#google iframe {
-  max-width: 100%;
+/* GIS adds transparent gutters outside its button. Shrinking its iframe
+   to the wrapper width cuts off the right edge of the control. */
+#form > #google > div {
+  justify-self: stretch;
+  min-width: 0;
 }
 #google > [role="status"],
 #form-error {
@@ -1290,10 +1295,39 @@ dialog::backdrop {
   border-color: rgba(255, 206, 136, 0.45);
   color: var(--id-warm, #ffce88);
 }
+.directory-filters {
+  flex-wrap: wrap;
+}
 #directory-genre {
-  flex: 1;
+  flex: 1 1 160px;
   min-height: 44px;
   font-size: 1rem;
+}
+.genre-chip {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  background: var(--id-raised, #16263d);
+  color: var(--accent);
+  border: 1px solid var(--id-border, #2a4063);
+}
+.genre-chip:hover:not(:disabled) {
+  background: var(--id-raised, #173431);
+  border-color: var(--accent);
+}
+.genre-chip[aria-pressed="true"] {
+  background: var(--id-raised, #173431);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.genre-chip[aria-pressed="true"]:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--id-bg, #0b111c),
+    inset 0 0 0 1px var(--accent);
 }
 #random-app,
 #directory-random {
@@ -1330,13 +1364,16 @@ dialog::backdrop {
 @media (forced-colors: active) {
   .tools nav button[aria-pressed="true"],
   #shelf [aria-pressed="true"],
-  .mood-chip[aria-pressed="true"] {
+  .mood-chip[aria-pressed="true"],
+  .genre-chip[aria-pressed="true"] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
   .tools nav button:focus-visible,
   #shelf button:focus-visible,
   .mood-chip:focus-visible,
+  .genre-chip:focus-visible,
+  #directory-genre:focus-visible,
   #publisher button:focus-visible,
   #clear-filters:focus-visible {
     outline: 3px solid Highlight;
@@ -1614,4 +1651,62 @@ dialog::backdrop {
 .collections-status {
   color: var(--accent);
   min-height: 1.2em;
+}
+
+header .bar {
+  flex-wrap: wrap;
+  padding-block: 8px;
+}
+.discover-controls,
+.shelf-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.discover-controls {
+  margin: 14px 0;
+}
+.discover-controls > * {
+  min-height: 44px;
+  padding-inline: 10px;
+  font-size: 0.875rem;
+}
+#theme-prefs {
+  color: var(--accent);
+}
+.shelf-heading .because-title {
+  color: var(--ink);
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+#all-races {
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  padding: 6px 10px;
+}
+.because-shelf {
+  grid-template-columns: minmax(0, 1fr);
+  margin-bottom: 12px;
+}
+.because-card > span {
+  min-width: 0;
+}
+@media (max-width: 740px) {
+  .because-card {
+    flex-basis: min(190px, 59vw);
+    grid-template-columns: 38px minmax(0, 1fr);
+    padding: 8px;
+  }
+  .because-card .art {
+    width: 38px;
+    height: 38px;
+  }
+  .discover-controls > * {
+    max-width: calc(50% - 3px);
+    font-size: 0.8125rem;
+    padding-inline: 6px;
+  }
 }

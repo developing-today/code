@@ -3,6 +3,8 @@ id = "orbit-arcade"
 name = "Gravity Gunner"
 version = "0.1.0"
 description = "Hunt six satellites around a central mass. Your ship, its shots and the debris all follow orbital rings: inner rings run faster, burns move you between rings, and shots curve along the ring they were fired on."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

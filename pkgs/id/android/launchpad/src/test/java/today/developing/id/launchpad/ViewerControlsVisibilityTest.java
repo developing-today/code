@@ -92,7 +92,43 @@ public final class ViewerControlsVisibilityTest {
         f.controls.toggleFromTap();
 
         assertTrue(f.controls.isVisible());
+        assertFalse(f.controls.isFullScreen());
+        assertFalse(f.controls.hasOpenMenu());
+        assertEquals(0, f.controls.openMenuCount());
         assertEquals(0, f.changes.size());
         assertNull(f.scheduler.pending);
+    }
+
+    @Test public void userInteractionReschedulesAndCloseCancelsPendingHide() {
+        Fixture f = new Fixture();
+        f.controls.enterFullScreen();
+        assertTrue(f.controls.isFullScreen());
+        f.controls.menuOpened();
+        assertTrue(f.controls.hasOpenMenu());
+        assertEquals(1, f.controls.openMenuCount());
+        f.controls.menuClosed();
+        assertFalse(f.controls.hasOpenMenu());
+
+        f.controls.userInteraction();
+        assertTrue(f.scheduler.pending != null);
+        f.controls.close();
+        assertNull(f.scheduler.pending);
+        assertTrue(f.controls.isVisible());
+    }
+
+    @Test public void constructorRejectsNullDependencies() {
+        Fixture f = new Fixture();
+        try {
+            new ViewerControlsVisibility(null, f.changes::add);
+            throw new AssertionError("expected NullPointerException for null scheduler");
+        } catch (NullPointerException expected) {
+            // expected
+        }
+        try {
+            new ViewerControlsVisibility(f.scheduler, null);
+            throw new AssertionError("expected NullPointerException for null listener");
+        } catch (NullPointerException expected) {
+            // expected
+        }
     }
 }

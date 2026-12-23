@@ -1,5 +1,7 @@
 package today.developing.id.launchpad;
 
+import java.util.Objects;
+
 /** Owns the timed visibility policy for the shared viewer toolbar. */
 final class ViewerControlsVisibility {
     static final long AUTO_HIDE_DELAY_MS = 4_000;
@@ -21,11 +23,25 @@ final class ViewerControlsVisibility {
     private int openMenus;
 
     ViewerControlsVisibility(Scheduler scheduler, Listener listener) {
-        this.scheduler = scheduler;
-        this.listener = listener;
+        this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
+        this.listener = Objects.requireNonNull(listener, "listener");
     }
 
     boolean isVisible() { return visible; }
+
+    boolean isFullScreen() { return fullScreen; }
+
+    boolean hasOpenMenu() { return openMenus > 0; }
+
+    int openMenuCount() { return openMenus; }
+
+    void userInteraction() {
+        if (fullScreen && visible && openMenus == 0) scheduleHide();
+    }
+
+    void close() {
+        cancelHide();
+    }
 
     void enterFullScreen() {
         fullScreen = true;

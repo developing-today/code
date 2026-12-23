@@ -113,7 +113,7 @@ The second group system lives in the signed event log. The model — group recor
 
 The CLI writes group actions to a log file: the global flag `--groups-log <FILE>`, with runtime default `groups.jsonl` in the data directory. `id group --json` prints one JSON object per action, and an array for `list`. A refused action exits non-zero, and its event stays in the log.
 
-Group creation takes a template. `id group create --template <normal|friendship>` defaults to `normal`. A friendship group requires `--with <ACCOUNT>`, has exactly two members, and rejects `--max`: the error is `a friendship has two members, so it takes no --max`. A normal group takes `--max <N>` and `--admins-on-create`.
+Group creation takes a template. `id group create --template <normal|friendship>` defaults to `normal`. A normal group makes its creator Admin and optionally takes `--max <N>`. A friendship group requires `--with <ACCOUNT>`, has exactly two members, has no Admin unless `--admins-on-create` is passed (which makes both friends Admin), and rejects `--max`: the error is `a friendship has two members, so it takes no --max`.
 
 Membership commands are `id group add <GROUP> <MEMBER>` with `--role` defaulting to `read`, `id group role <GROUP> <MEMBER> <ROLE>`, `id group remove <GROUP> <MEMBER>`, `id group policy <GROUP>` and `id group list`. Removal takes `--mode` from `server-default`, `revoke`, `transfer`, `keep-prior`, `reassign-to-group`; the successor flags `--successor-kind` and `--successor <ACCOUNT>` require `--mode transfer`.
 
@@ -121,7 +121,7 @@ One command is a stub, and the book states it plainly. `id group join <INVITE>` 
 
 ## Delegation and revocation
 
-Delegation is two top-level commands over the group log. `id delegate <GROUP> <GRANTEE>` grants a role: `--scope <ROLE>` defaults to `read`, `--redelegate` permits the grantee to delegate further, and `--mode` takes `keep_prior`, `cascade` or `transfer`. The command prints the delegation's event ID. `id revoke <GROUP> <GRANT>` revokes, where the grant argument is the event ID that `delegate` printed. Both commands accept `--json`.
+Delegation is two top-level commands over the group log. `id delegate <GROUP> <GRANTEE>` grants a role: `--scope <ROLE>` defaults to `read`, `--redelegate` permits the grantee to delegate further, `--expires-at <UNIX_SECONDS>` sets an optional signed expiry bound, and `--mode` takes `keep_prior`, `cascade` or `transfer`. The command prints the delegation's event ID. `id revoke <GROUP> <GRANT>` revokes, where the grant argument is the event ID that `delegate` printed. Both commands accept `--json`.
 
 The same delegation vocabulary is present in the event store's group projection (`id_events::groups::delegation`) and in the world layer's agent delegation (`id_caps::agent_delegation`, with `Delegation`, `JoinGrant` and `verify_join`). The generic invite-delegation design — encoding, depth, leakage and group live-set semantics — is a design record, carried in [Design: identity, directory, groups and delegation](../design/identity-directory-groups.md).
 

@@ -759,6 +759,7 @@ final class HostedLinks {
         "usw1-1.relay.n0.iroh.link",
         "euc1-1.relay.n0.iroh.link",
         "aps1-1.relay.n0.iroh.link",
+        "relay.security.cab",
     };
 
     private static final List<String> IROH_RELAY_PING_HOST_LIST =

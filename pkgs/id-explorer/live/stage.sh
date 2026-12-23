@@ -9,6 +9,8 @@ dest=$1
 app=../id/examples/roc-kit-live
 runtime=../id/examples/roc-web-wasm
 mkdir "$dest/live"
+mkdir "$dest/live/races"
+cp live/races/{index.html,race.css,race.mjs,course.mjs} "$dest/live/races/"
 cp "$app/web/"{index.html,river.mjs} "$dest/live/"
 # Apply Launchpad's presentation only to the web host. Keep the Roc example,
 # session logic, controls and downloadable edition independent of the hotel.

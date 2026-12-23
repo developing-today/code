@@ -203,7 +203,7 @@ async function exercise(page, mf) {
     assert.equal(guest.actor.admin, false);
     assert.deepEqual(guest.namespaces, []);
     const listing = {namespace: clientHeaders["x-publisher"], name: "Visitor", version: "1",
-      kind: "app", description: "demo", platforms: ["Web"], topology: "local"};
+      kind: "app", description: "demo", platforms: ["Web"], topology: "local", primaryGenre: "utility"};
     const denied = await mf.dispatchFetch(home + "api", {
       method: "POST", headers: {...clientHeaders, origin, "content-type": "application/json"},
       body: JSON.stringify({op: "publish", listing, filename: "visitor.dat", base64: "YWJj"}),

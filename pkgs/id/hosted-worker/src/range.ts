@@ -85,6 +85,9 @@ export function compareBytes(a: Uint8Array, b: Uint8Array): number {
 }
 
 export function keyBytes(key: SyncKey): Uint8Array {
+  if (!Number.isSafeInteger(key.seq) || key.seq < 0) {
+    throw new RangeError(`sync key seq must be a non-negative safe integer (got ${key.seq})`);
+  }
   const out = new Uint8Array(KEY_LEN);
   out.set(hexToBytes(key.author), 0);
   let seq = BigInt(key.seq);
@@ -107,6 +110,37 @@ export function keyFromBytes(bytes: Uint8Array): SyncKey {
     seq: Number(seq),
     id: bytesToHex(bytes.subarray(40, 72)),
   };
+}
+
+export interface RangeFlightStats {
+  total: number;
+  skip: number;
+  fp: number;
+  ids: number;
+  idCount: number;
+}
+
+/** Summarize entry-mode counts and ID payload volume for a reconciliation flight. */
+export function flightStats(entries: readonly RangeEntry[]): RangeFlightStats {
+  let skip = 0;
+  let fp = 0;
+  let ids = 0;
+  let idCount = 0;
+  for (const entry of entries) {
+    switch (entry.mode.t) {
+      case "skip":
+        skip += 1;
+        break;
+      case "fp":
+        fp += 1;
+        break;
+      case "ids":
+        ids += 1;
+        idCount += entry.mode.ids.length;
+        break;
+    }
+  }
+  return { total: entries.length, skip, fp, ids, idCount };
 }
 
 export type EntryMode =
@@ -185,9 +219,9 @@ export class RangeParty {
     return this.ids;
   }
 
-  /** Index of the first key whose prefix is not below `bound`. */
-  private idx(bound: Uint8Array): number {
-    let lo = 0;
+  /** Index of the first key at or after `start` whose prefix is not below `bound`. */
+  private idx(bound: Uint8Array, start = 0): number {
+    let lo = start;
     let hi = this.keyRaw.length;
     const boundLen = bound.length;
     while (lo < hi) {
@@ -235,7 +269,7 @@ export class RangeParty {
    * into `learned`. The flight's bounds must already be checked. */
   respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): RangeEntry[] {
     const out: RangeEntry[] = [];
-    let lower: Uint8Array | null = null;
+    let lo = 0;
     const pushSkip = (upper: Uint8Array | null) => {
       const last = out[out.length - 1];
       if (last && last.mode.t === "skip") {
@@ -245,8 +279,9 @@ export class RangeParty {
       out.push({ upper, mode: { t: "skip" } });
     };
     for (const entry of msg) {
-      const lo = lower === null ? 0 : this.idx(lower);
-      const hi = entry.upper === null ? this.len : this.idx(entry.upper);
+      // Bounds in `msg` are strictly increasing (enforced by checkBounds), so
+      // `lo` advances monotonically to each entry's `hi` without re-searching.
+      const hi = entry.upper === null ? this.len : this.idx(entry.upper, lo);
       switch (entry.mode.t) {
         case "skip":
           pushSkip(entry.upper);
@@ -287,7 +322,7 @@ export class RangeParty {
           break;
         }
       }
-      lower = entry.upper;
+      lo = hi;
     }
     return out;
   }

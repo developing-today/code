@@ -43,9 +43,10 @@ import {
 } from "./replay-viewer.mjs";
 import { renderSurface } from "./renderer.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
+import { recordAppGraphSnapshot } from "./graph-sync.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
-import { createGridCanvas } from "./club/grid-canvas.mjs";
+import { createGridCanvas, abyssPanelActions, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -728,6 +729,7 @@ const hints = {
   "slipstream-sleds":"Choose one action for each rider; the round resolves when both have chosen.",
 };
 const buttons = {
+  "abyss-ledger":["map","w","f","a","x","d","z","s","stairs","inv","talk","ledger","quests","shop","commands"],
   "chess":["a","w","s","d"," "], "checkers":["a","w","s","d"," "],
   "pacifism":["a","w","s","d","restart"], "asteroids":["ArrowLeft","ArrowUp","ArrowRight"," ","h","restart"],
   "space-invaders":["a","d"," ","Enter"], "territory":["h","j","k","l"," "],
@@ -742,6 +744,7 @@ const buttons = {
 };
 const arrowNames = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"];
 const touchLabels = {
+  "abyss-ledger":["Map","↑","Skill","←","Wait","→","Tonic","↓","To stairs","Bag","Talk","Run history","Quests","Shop","Commands"],
   "chess":["←","↑","↓","→","Select"], "checkers":["←","↑","↓","→","Select"],
   "pacifism":["←","↑","↓","→","Restart"], "asteroids":["Turn ←","Thrust","Turn →","Fire","Jump","Restart"],
   "space-invaders":["←","→","Fire","Next"], "territory":["←","↓","↑","→","Claim"],
@@ -790,6 +793,10 @@ function syncWindowTaxLevel(view) {
 function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
+  if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
+    $("keys").classList.add("grid-direction-pad");
+    $("line").hidden=true;
+  }
   arcadeControls?.destroy();
   arcadeControls = undefined;
   caveThrust?.destroy();
@@ -799,6 +806,11 @@ function controls(kind) {
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
   const needsResetButton = Boolean(game) && !keys.includes("reset") && !keys.includes("restart");
   const allKeys = needsResetButton ? [...keys, "reset"] : keys;
+  if (id==="abyss-ledger") {
+    $("line").hidden=true;
+    $("keys").classList.add("abyss-controls");
+    surface.classList.add("abyss-surface");
+  }
   $("keys").replaceChildren(...allKeys.map((key,i)=>{
     const isAddedReset = needsResetButton && i === allKeys.length - 1;
     const b = document.createElement("button");
@@ -809,12 +821,29 @@ function controls(kind) {
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
     b.onclick = () => {
+      if (id==="abyss-ledger") {
+        if (key==="commands") {
+          $("line").hidden=!$("line").hidden;
+          if (!$("line").hidden) $("command").focus();
+          return;
+        }
+        if (key==="stairs") {
+          const rows=extractTextGrid(app.view())?.rows;
+          if (!rows) { input("map"); return; }
+          const y=rows.findIndex(row=>row.includes(">"));
+          const step=y<0 ? "" : abyssStep(rows,rows[y].indexOf(">"),y);
+          if (step) input(step);
+          else $("keys").querySelector('[data-key="stairs"]').textContent="Path blocked";
+          return;
+        }
+      }
       if (id==="basalt-borough" && key==="retry" && !confirm("Start this district over? Earlier stars will stay.")) return;
       input(!pad && screenKeys.includes(key) ? encode(key) : key);
       surface.focus({preventScroll:true});
     };
     return b;
   }));
+  pilot?.mount();
   if (id==="cave-copter") {
     caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,()=>
       !replayActive && !paused && !restoring && !browsing && document.body.dataset.state==="ready",
@@ -840,7 +869,7 @@ function controls(kind) {
     };
     $("keys").after(modeBtn);
   }
-  if (id==="window-tax") syncWindowTaxLevel(app.view());
+  if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(app.view());
   if (isDedicatedUtility || shouldHideCommandLine(id)) $("line").hidden=true;
   if (id==="pacifism") {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
@@ -1111,6 +1140,7 @@ async function newPacifismRun(event) {
 }
 function input(text,repeating=false) {
   if (replayActive || typeof text !== "string" || pair?.input(text) || table?.busy()) return;
+  if (id==="tunnel-digger" && awaitingStart && !["restart","reset"].includes(text)) $("pause").click();
   playerAudio?.onInput(text, {
     isCalculator: calculators.has(id),
     isNote: id === "obsidian" || id === "notebook" || id === "checklist",
@@ -1522,11 +1552,13 @@ function paint(preserve = false, steering = false) {
     $("records").textContent=app.recordsRaw();
     return "semantic";
   }
+  if (pilot && !illustrated) pilot.report(app.records());
   if ((id==="asteroids" || id==="pacifism") && illustrated) {
     // These games expose sub-cell positions in records. Reuse the canvas
     // through every input, including when a finger is being dragged.
     const raw=app.recordsRaw();
     const state=JSON.parse(raw);
+    pilot?.report(state);
     if (id==="pacifism") {
       // Only the 100 ms guest clock and pilot changes affect the portrait.
       // Steering at 40 Hz never needs the expensive 68 × 22 terminal view.
@@ -1580,7 +1612,7 @@ function paint(preserve = false, steering = false) {
     nestedMain.replaceWith(replacement);
   }
   surface.dataset.kind = kind;
-  if (id==="window-tax") syncWindowTaxLevel(view);
+  if (id==="window-tax" || id==="river-crossing") syncWindowTaxLevel(view);
   if (scorebook && !pair?.live) scorebook.sync(app.records());
   if (id === "basalt-borough") {
     const state = app.records();
@@ -1626,7 +1658,7 @@ function paint(preserve = false, steering = false) {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
     const pre = surface.querySelector(".plain-pre");
-    if (game) {
+    if (game && id!=="river-crossing") {
       const availableArt = drawClub ? drawClub(pre,id,game.family,illustrated,scorebook?.style())
         : id === "loomdeep" || drawTiles(pre,id,illustrated);
       if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);
@@ -1700,13 +1732,29 @@ function paint(preserve = false, steering = false) {
       if (rhythmCanvas) surface.prepend(rhythmCanvas);
       $("graphics").hidden = false;
     } else if (gridCanvas) {
-      const preEl = surface.querySelector("pre.plain-pre, pre.screen-grid");
-      if (preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated)) {
+      const preEl = id==="fifteen-puzzle" ? surface : surface.querySelector("pre.plain-pre, pre.screen-grid");
+      if (id==="abyss-ledger") {
+        const stairs=$("keys").querySelector('[data-key="stairs"]');
+        if (stairs) stairs.textContent="To stairs";
+        for (const [key,label] of abyssPanelActions(rawText)) {
+          const action=document.createElement("button");
+          action.textContent=label;
+          action.onclick=()=>input(key);
+          surface.append(action);
+        }
+      }
+      if (preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated, ()=>app.snapshot())) {
         $("graphics").hidden = false;
       }
     }
   }
   $("records").textContent = app.recordsRaw();
+  try {
+    const graphRecords = app.records()?.graph_records;
+    if (typeof graphRecords === "string" && graphRecords.length > 0) {
+      recordAppGraphSnapshot(id, recoveryOwner || "local", graphRecords);
+    }
+  } catch {}
   syncRetryEmphasis();
   syncClocks();
   motion?.paint(surface,parsed.text||view,id==="loomdeep"?app.records():null);
@@ -2398,6 +2446,9 @@ function cabinetTools() {
 }
 
 async function start() {
+  if (!edition && document.body.dataset.privateSaves==="device" && window===window.top && !hasOverride(new URL(location.href).searchParams)) {
+    await import(new URL("/try/store/device-id.mjs",location.href).href).then(m=>m.openDeviceSession()).catch(()=>false);
+  }
   if (id==="garden" && !edition) {
     const main=document.querySelector("main");
     await mountGarden(main);
@@ -2437,7 +2488,11 @@ async function start() {
   document.title = $("title").textContent = meta.title;
   checklistLocalization = id === "checklist"
     ? await loadChecklistLocalization({appVersion:meta.version}) : null;
-  const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
+  // Abyss stores its run ledger in the snapshot. The hosted progress
+  // service packs each revision as a private graph under the active ID.
+  const privateLedger=id==="abyss-ledger" && !edition && document.body.hasAttribute("data-private-saves");
+  const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]) &&
+    !(privateLedger && (cap==="graph" || cap==="graph.read")));
   const unsupportedLabels = [...new Set(unsupported.map(capName))];
   const notes = unsupportedLabels.length ? "This local session can't reach "+formatList(unsupportedLabels)+
     " — the app still works with what's saved in this browser" : "";
@@ -2448,8 +2503,17 @@ async function start() {
   const url = "./apps/"+id+"-web.wasm";
   // Keep the bytes for an isolated candidate when reopening a save.
   let bytes;
-  if (edition) bytes = Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0));
-  else {
+  if (edition) {
+    const encoded = Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0));
+    // Decode only the selected guest. Hashing and save/replay pins use the
+    // original Wasm bytes, exactly as they do in the hosted player.
+    if (edition.compression === "gzip") {
+      const stream = new Blob([encoded]).stream().pipeThrough(new DecompressionStream("gzip"));
+      bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    } else {
+      bytes = encoded;
+    }
+  } else {
     const response = await fetch(url);
     if (!response.ok) throw new Error("Could not load the app.");
     bytes = await response.arrayBuffer();
@@ -2592,7 +2656,7 @@ async function start() {
         seated.clear();
         join();
         const freshIntervals = parseTickIntervals(app.wants());
-        awaitingStart = paused = Boolean(classic && id !== "asteroids" && freshIntervals.length > 0);
+        awaitingStart = paused = Boolean(classic && (immersive || id !== "asteroids") && freshIntervals.length > 0);
         startFreshRunSession({
           seed: currentSeed,
           paused,
@@ -2707,6 +2771,7 @@ async function start() {
   gridCanvas = (!classic && !table && !rhythmView && id !== "loomdeep" && id !== "cloud-cobbler")
     ? createGridCanvas(id, input)
     : null;
+  if (id==="tunnel-digger" && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   // Timer requests from the first render need a recorder too.
   startFreshRunSession({
     seed: currentSeed,
@@ -2722,15 +2787,23 @@ async function start() {
     boroughTools($("keys"),app.records());
   }
   if (id==="asteroids") {
+    const flightReady=()=>!replayActive && !browsing && !restoring && !document.hidden &&
+      document.body.dataset.state==="ready" && document.body.dataset.cabinet!=="tools";
     pilot=installFlight({
       surface,pad:$("keys"),pause:$("pause"),
-      running:()=>!replayActive && !paused && !browsing && !restoring && document.body.dataset.state==="ready",
+      running:()=>flightReady() && !paused,
+      begin:()=>{
+        if (!flightReady()) return false;
+        if (awaitingStart) $("pause").click();
+        return !paused;
+      },
       send:key=>{
         if (replayActive) return;
         if (key==="restart") paused=awaitingStart=false;
         input(key);
       },
     });
+    pilot.report(app.records());
     cancelHold=pilot.cancel;
   } else if ((game || id === "sokoban") && id !== "cave-copter") {
     cancelHold = installHold($("keys"),id,input,()=>
@@ -2966,6 +3039,15 @@ $("step").onclick = () => {
   awaitingStart = false;
   intervals.forEach((ms) => tick(ms, "next_tick"));
 };
+if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
+  document.addEventListener("keydown",e=>{
+    if (e.target!==document.body || e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey ||
+        document.body.dataset.cabinet==="tools" || document.querySelector("dialog[open]") ||
+        !/^(Arrow(Left|Right|Up|Down)|[wasdvp. ]|Enter)$/i.test(e.key)) return;
+    e.preventDefault();
+    input(e.key);
+  });
+}
 surface.onkeydown = e=>{
   if (replayActive || pilot || e.defaultPrevented) return; // A held-key controller handled this press.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;

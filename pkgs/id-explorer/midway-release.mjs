@@ -1,5 +1,6 @@
 // Shared by the publisher and the isolated two-game release fixture.
 import {readFile,writeFile} from "node:fs/promises";
+import {gzipSync,gunzipSync} from "node:zlib";
 import {createHash} from "node:crypto";
 import {join} from "node:path";
 import {build} from "esbuild";
@@ -7,9 +8,16 @@ import {offlinePlayer} from "./offline-player.mjs";
 
 export async function writeMidway(dir,games,modules) {
   const read = (name,encoding)=>readFile(join(dir,name),encoding);
+  const wasm = Object.create(null);
+  for (const {id} of games) {
+    const raw = Buffer.from(modules[id],"base64");
+    const packed = gzipSync(raw,{level:9});
+    if (!gunzipSync(packed).equals(raw)) throw Error("Midway compression mismatch: "+id);
+    wasm[id] = packed.toString("base64");
+  }
 const arcade = await build({
   entryPoints:[join(dir,"player/player.mjs")], format:"iife", bundle:true, minify:true,
-  write:false, define:{MIDWAY_EDITION:JSON.stringify({catalog:games,wasm:modules})},
+  write:false, define:{MIDWAY_EDITION:JSON.stringify({catalog:games,wasm,compression:"gzip"})},
 });
 const playerCss =
   await read("player/player.css","utf8")+"\n"+
@@ -21,6 +29,9 @@ const shell = offlinePlayer(await read("player/index.html","utf8"))
     ${playerCss}</style></head>`)
   .replace("</body>",()=>"<script>"+arcade.outputFiles[0].text+"</script></body>");
 if (/\b(?:href|src)="/.test(shell.split("<script>")[0])) throw new Error("External Midway resource");
+const size = Buffer.byteLength(shell);
+if (size > 25*1024*1024) throw Error("Midway exceeds the 25 MiB asset limit: "+size+" bytes");
+console.log("Offline Midway:",games.length,"games,",size,"bytes");
 await writeFile(join(dir,"midway.download"),shell);
 // Lock the worker to exactly the reviewed games and bytes in this build.
 const release = {

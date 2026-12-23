@@ -75,6 +75,14 @@ final class AppUpdates {
                 ? "Update Launchpad to " + latest.version : "App updates";
     }
 
+    /** Action button label for an available update, pure for JVM testing. */
+    static String actionLabel(UpdateRelease release, boolean cached, Locale locale) {
+        if (release == null) return "";
+        Locale effective = locale != null ? locale : Locale.getDefault();
+        return cached ? "Install " + release.version
+                : String.format(effective, "Download %s  ·  %.1f MB", release.version, release.size / 1e6);
+    }
+
     private boolean available() {
         return archive != null && isUpdateAvailable(latest, archive.installed);
     }
@@ -91,7 +99,7 @@ final class AppUpdates {
     }
 
     void open() {
-        if (archive == null || dialog != null) return;
+        if (closed || archive == null || dialog != null) return;
         LinearLayout body = new LinearLayout(host);
         body.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(20 * host.getResources().getDisplayMetrics().density);
@@ -148,8 +156,7 @@ final class AppUpdates {
         progress.setIndeterminate(!measuring);
         if (update && !busy) {
             boolean ready = archive.cached(latest);
-            action.setText(ready ? "Install " + latest.version
-                    : String.format(Locale.getDefault(), "Download %s  ·  %.1f MB", latest.version, latest.size / 1e6));
+            action.setText(actionLabel(latest, ready, Locale.getDefault()));
             action.setOnClickListener(v -> {
                 if (busy) return;
                 if (ready) install(false);

@@ -993,7 +993,8 @@ export class UserDO {
       await target.ensureSchema();
       let events: { snapshot: number; delta: number; authors: number; already_rehomed: boolean };
       try {
-        events = { ...(await rehomeEventLog(source, target, Date.now())), already_rehomed: false };
+        const rehomed = await rehomeEventLog(source, target, Date.now());
+        events = { snapshot: rehomed.snapshot, delta: rehomed.delta, authors: rehomed.authors, already_rehomed: false };
       } catch (e) {
         if (!(e instanceof RehomeError) || e.code !== "rehome_target_not_empty") throw e;
         events = { snapshot: 0, delta: 0, authors: await verifyRehomed(source, target), already_rehomed: true };

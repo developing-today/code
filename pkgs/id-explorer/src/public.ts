@@ -6,7 +6,14 @@ import { progressPath, progressInternal, routeProgress, serveProgress } from "./
 import { routeSaves, savePath, saveInternal, serveSaves, sweepSaves } from "./save-objects.mjs";
 import { runsInternal, runsPath, routeRuns, serveRuns, sweepRuns } from "./runs.mjs";
 import { sessionPath, saveActor, saveSession } from "./save-session.mjs";
-import { evidencePath, evidenceResponse, keysPath, runEnvironment, type runServices } from "./run-evidence.mjs";
+import {
+  evidencePath,
+  evidenceResponse,
+  keysPath,
+  replayRoutes,
+  runEnvironment,
+  type runServices,
+} from "./run-evidence.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
@@ -16,6 +23,7 @@ import { circleResponse } from "./circles.mjs";
 import { kenneyThumbnail } from "../graph/kenney/worker.mjs";
 import { graphResponse } from "./graph.mjs";
 import { chatPath, chatInternal, routeChat, serveChat, notifyChat, closeReader } from "./chat-stream.mjs";
+import { roomPath, roomResponse } from "./room-directory.mjs";
 import { pairRelayPath, pairRelayInternal, routePairRelay, servePairRelay } from "./pair-relay.mjs";
 import {
   privateStreamPath,
@@ -30,7 +38,7 @@ import {
   notifyPrivateActors,
 } from "./private-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
-import { validClientId } from "./google.mjs";
+import { androidPresenters, validClientId } from "./google.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { starterResponse } from "./starter";
 import { authenticateStoreToken, storeResponse } from "./store.mjs";
@@ -55,6 +63,7 @@ interface Env {
   STARTER: Fetcher;
   VERSION?: string;
   RUN_ISSUER_ORIGIN?: string;
+  ROOM_DIRECTORY_ORIGINS?: string;
   RUN_SERVICES?: ReturnType<typeof runServices>;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_ANDROID_CLIENT_ID?: string;
@@ -442,6 +451,7 @@ function ifNoneMatchHit(header: string | null, etag: string): boolean {
 
 export class PublicLaunchpad {
   accounts: PublisherAccounts;
+  private roomSeats = new Map<string, { game: string; version: string; code: string; expires: number }>();
   liveModule?: WebAssembly.Module;
   realmModule?: WebAssembly.Module;
   gardenModule?: WebAssembly.Module;
@@ -525,6 +535,14 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const { pathname: path, origin } = new URL(request.url);
+    if (path === roomPath)
+      return roomResponse(
+        request,
+        this.roomSeats,
+        request.method === "POST" ? await this.accounts.actor(request) : null,
+        (id: string, max: number) => this.admitGraph("room:" + id, max),
+        this.env.ROOM_DIRECTORY_ORIGINS,
+      );
     if (path === keysPath || path.startsWith(evidencePath))
       return evidenceResponse(
         request,
@@ -935,6 +953,8 @@ export default {
             version: 1,
             visibility: "public",
             endpoint: new URL("/try/graph/api", url).href,
+            gameRooms: new URL(roomPath, url).href,
+            replays: replayRoutes(url.origin, env.RUN_ISSUER_ORIGIN),
             rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections", sprites: "sprites" },
             feeds: ["recent", "forum", "chat", "links", "connections", "room", "target"],
             feedPage: { max: 50, cursors: ["before", "after"], signedIn: ["mine"] },
@@ -1074,6 +1094,7 @@ export default {
       if (url.pathname === "/try/haven/api" && !signedIn) return routeHaven(request, env.STORE, null);
       if (url.pathname === "/try/realms/api" && !signedIn) return routeRealm(request, env.STORE, null);
       if (
+        url.pathname === roomPath ||
         url.pathname === keysPath ||
         url.pathname.startsWith(evidencePath) ||
         url.pathname === runsPath ||
@@ -1138,6 +1159,7 @@ export default {
           headers.set("x-save-admission", Array.from(new Uint8Array(hash, 0, 12)).join("."));
         }
         if (url.pathname === "/try/store/auth") {
+          if (/^Dalvik[/]/.test(request.headers.get("user-agent") || "")) headers.set("user-agent", "Dalvik/legacy");
           const client =
             Math.floor(Date.now() / 60000) + ":auth:" + (request.headers.get("cf-connecting-ip") || "local");
           const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(client));
@@ -1256,7 +1278,9 @@ export default {
         const cabinet =
           noOverride &&
           url.searchParams.get("cabinet") === "1" &&
-          /^\/try\/(?:player|live|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(url.pathname);
+          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(
+            url.pathname,
+          );
         if (cabinet)
           rewrite.on("body", {
             element(el) {
@@ -1265,7 +1289,7 @@ export default {
           });
         const saves =
           noOverride &&
-          /^\/try\/(?:(?:store|sprites|player|flight|tables|crew|signal|live|reach|haven|realms)\/(?:index\.html)?|realms\/(?:hollow|expedition)(?:\.html)?|index\.html)?$/.test(
+          /^\/try\/(?:(?:store|sprites|player|flight|tables|crew|signal|live(?:\/races)?|reach|haven|realms)\/(?:index\.html)?|realms\/(?:hollow|expedition)(?:\.html)?|index\.html)?$/.test(
             url.pathname,
           );
         if (noOverride) {
@@ -1518,6 +1542,13 @@ export default {
           ["/try/store/", "/try/realms/", "/try/haven/", "/try/sprites/"].includes(url.pathname) &&
           validClientId(env.GOOGLE_CLIENT_ID)
         ) {
+          if (url.pathname === "/try/store/" && androidPresenters(env.GOOGLE_ANDROID_CLIENT_ID).length) {
+            rewrite.on("html", {
+              element(el) {
+                el.setAttribute("data-android-google", "ready");
+              },
+            });
+          }
           // Only public sign-in pages may load Google, after the user opts in.
           const policy = result.headers.get("content-security-policy")!;
           result.headers.set(
