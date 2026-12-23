@@ -31,7 +31,7 @@ specialized packages still cover [simulation data structures & snapshots](id-sim
 
 ## Additional specialized and game-rule packages
 
-The repository currently ships **77** pure Roc packages under `pkgs/id/packages/`. Beyond the 13 core/domain kits and 11 specialized packages linked above, the following 53 packages are available in the tree (searchable with `python3 scripts/roc-kit.py list --all`):
+The repository currently ships **78** pure Roc packages under `pkgs/id/packages/`. Beyond the 13 core/domain kits and 11 specialized packages linked above, the following 54 packages are available in the tree (searchable with `python3 scripts/roc-kit.py list --all`):
 
 | Package | Exported modules | Summary |
 | --- | --- | --- |
@@ -63,6 +63,7 @@ The repository currently ships **77** pure Roc packages under `pkgs/id/packages/
 | [id-hidden-view](id-hidden-view/README.md) | `HiddenView` | Use `HiddenView.own_only` for games where players may only see their own hand, |
 | [id-lexicon-ledger](id-lexicon-ledger/README.md) | `Ledger` | Read four environmental observations and map four marks to the words in |
 | [id-mastermind](id-mastermind/package.roc) | `Mastermind` | Pure Roc package (`id-mastermind/package.roc`). |
+| [id-midway-kit](id-midway-kit/README.md) | `Tape`, `Record` | Save a seeded Midway game as a key tape, restore it by replaying, and render its completion record. |
 | [id-odds](id-odds/README.md) | `DiceSum`, `WeightedTable` | `DiceSum.distribution(dice, sides)` counts the possible sums of up to |
 | [id-orb-merge](id-orb-merge/README.md) | `Contact`, `Drop`, `Game` | `Contact.resolve(orbs)` handles one contact after a host has moved orbs. |
 | [id-pathfinding](id-pathfinding/README.md) | `GridPath` | `GridPath.shortest(bounds, start, goal, max_visited, walkable)` returns a |
