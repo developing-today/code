@@ -4,6 +4,14 @@ Deterministic 7-bag Tetromino stacker wrapping [`id-tetromino`](../../packages/i
 
 Pure multi-platform Roc app targeting `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
+## Manifest & Capabilities
+
+From `app.toml` and `game/Game.roc`:
+
+- **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, web route `/tetromino-well`, `wasm_bundle = "web/tetromino-well-web.wasm"`
+- **Manifest purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]`
+- **Runtime `wants` envelope**: `Game.program.wants` returns `{"v":1,"subscribe":[],"requests":[]}` (zero host capability requests; `id.tetromino-well/v1:` graph triples are emitted inline in `records` and the `graph` view)
+
 ## Controls
 
 | Command | Action |

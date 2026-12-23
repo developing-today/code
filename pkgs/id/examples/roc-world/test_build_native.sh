@@ -2,6 +2,9 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET="$SCRIPT_DIR/build-native.sh"
+# ABI reference: tests `./build-native.sh`, which builds `targets/x64musl/libhost.a`
+# from `./host/src/native_worker.zig` (8-opcode framed stdin/stdout worker
+# implementing the 8-callback Plaza ABI v1 in `./ABI.md` for `./platform.roc`).
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
