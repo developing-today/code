@@ -1,7 +1,11 @@
 # github-ci Worker
 
-The GitHub webhook receiver (developing-today/code#5693). It writes
-only to Turso; it is the sole receiver for every fleet repo.
+The GitHub webhook receiver (developing-today/code#5693). It is the
+sole receiver for every fleet repo; since the 2026-11-25 Turso → D1
+move in `wrangler.toml`, `TURSO_PLATFORM_URL` (`d1gw://fleet-platform`)
+and `TURSO_QUEUE_URL` (`d1gw://fleet-queue`) route through the `D1GW`
+service binding (`d1-gateway`, entrypoint `Gateway`) rather than direct
+Turso HTTP endpoints (no Postgres anywhere).
 
 ## Shape
 
@@ -22,6 +26,9 @@ only to Turso; it is the sole receiver for every fleet repo.
   fallback when the var is unset), plus the fleet-queue stores that
   replace PG `agent.repo_snapshots` (`agent_repo_snapshots`) and
   `agent.watermarks` (`agent_watermarks`, `dirty:<repo>` keys).
+- `src/drain.ts` & `src/thresholds.ts` — C2 threshold-drain signals
+  (`#15834`, design D4.1/D4.2): count-leg signaling on append plus the
+  `*/5 * * * *` age-sweep cron raising `drain-due:<kind>`.
 
 ## Broker route (#6925)
 
@@ -37,9 +44,13 @@ plus the broker's own `X-Agent-Token` (the broker does not read
 no Access headers → 403 at the edge; Access headers with a wrong
 agent token → 401 from the broker; both correct → the broker
 answers. Unsetting `EVENTS_BROKER_URL` reverts the sink to the
-direct-Turso INSERT fallback with no code change.
+direct store INSERT fallback (through `D1GW` per `wrangler.toml`) with no code change.
 
-## Writes (Turso only — no Postgres anywhere)
+## Writes (D1 via `D1GW` gateway — no Postgres anywhere)
+
+`wrangler.toml` points `TURSO_PLATFORM_URL = "d1gw://fleet-platform"`
+and `TURSO_QUEUE_URL = "d1gw://fleet-queue"` through the `D1GW`
+service binding (`service = "d1-gateway"`, `entrypoint = "Gateway"`).
 
 - `workflow_run` → `ci_events` in **fleet-platform**,
   `INSERT OR IGNORE` on `dedupe_key`, `id` unset (dedupe_key is
@@ -70,6 +81,14 @@ npm ci
 npm test        # vitest + @cloudflare/vitest-plugin
 npm run dev     # local Worker preview
 ```
+
+## Scheduled triggers & CI workflows
+
+- **Worker cron triggers** (`wrangler.toml` `[triggers]`, `src/index.ts` `scheduled`, registered in `doc/fleet-schedule-registry.md` Surface 7):
+  - `*/5 * * * *` (every 5 min UTC): C2 drain age sweep (`#15834`, `src/drain.ts`, `src/thresholds.ts`) — checks each queued kind's oldest item past its `drain:<kind>` cursor and sets `drain-due:<kind>` when the age threshold is reached.
+  - `17 4 * * *` (daily 04:17 UTC): `ci_events` 90-day hot retention prune (`#6581`) against `fleet-platform` via `D1GW`.
+- **Nightly test workflow** (`.github/workflows/github-ci-worker-tests.yml`, `#7674`, registered in `doc/fleet-schedule-registry.md` Surface 4): runs `npm ci` and `npm test` (vitest) daily at `17 7 * * *` UTC and on `workflow_dispatch`.
+- **Release workflow** (`.github/workflows/github-ci-worker-deploy.yml`, `#18339`): runs on `workflow_dispatch` and on pushes to `main` touching `pkgs/github-ci/worker/**`, `.github/scripts/cf-worker-version-release.sh`, `.github/scripts/record-worker-deploy.sh`, `.github/workflows/cf-worker-versions-release.yml`, `.github/workflows/github-ci-worker-deploy.yml`, or `scripts/tests/test_cf_worker_version_release.py`.
 
 ## Production release
 
@@ -121,7 +140,7 @@ The flip is complete and the Edge Function is retired:
 
 ## Retention (90 days hot)
 
-`ci_events` keeps 90 days hot in Turso, per the #5693 design. The
+`ci_events` keeps 90 days hot in `fleet-platform` (via `D1GW`, migrated from Turso on 2026-11-25), per the #5693 design. The
 Worker's daily `17 4 * * *` cron prunes rows older than 90 days when
 deployed. The manual `scripts/prune-ci-events.py` remains available
 for an operator-run dry-run or repair:
