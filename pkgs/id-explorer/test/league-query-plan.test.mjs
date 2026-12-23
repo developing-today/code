@@ -34,5 +34,5 @@ test("league reads use an indexed runs_public search for an exact settings cohor
   assert.equal(response.status, 200);
   assert.equal((await response.json()).sources.runsPublic, true);
   assert.equal(plans.length, 1, JSON.stringify(plans));
-  assert.match(plans[0], /SEARCH runs_public USING INDEX runs_public_board .*app_id=\?.*settings_hash=\?/);
+  assert.match(plans[0], /SEARCH runs_public USING INDEX runs_public_board_rank .*app_id=\?.*settings_hash=\?/);
 });
