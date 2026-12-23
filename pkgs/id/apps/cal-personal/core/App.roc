@@ -181,11 +181,11 @@ wants = |model| {
     if List.is_empty(requests) {
         "{}"
     } else {
-        encode_json_safe(RocJson.Object([
+        RocJson.encode_or(RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "subscribe", value: RocJson.Array([]) },
             { key: "requests", value: RocJson.Array(requests) },
-        ]))
+        ]), "{}")
     }
 }
 
@@ -502,11 +502,11 @@ handle_host_event : Model, Str -> Model
 handle_host_event = |model, raw| match RocJson.decode(raw) {
     Err(_) => model
     Ok(event) => {
-        cap = json_str_or(event, "cap", "")
+        cap = RocJson.get_string_or(event, "cap", "")
         if cap == "result" {
-            id = json_str_or(event, "id", "")
+            id = RocJson.get_string_or(event, "id", "")
             answered = RocCap.answered(model.cap, id)
-            ok = json_bool_or(event, "ok", Bool.False)
+            ok = RocJson.get_bool_or(event, "ok", Bool.False)
             after = { ..model, cap: RocCap.done(model.cap, id) }
             if answered == "time.now" {
                 now = match RocJson.get(event, "value") {
@@ -529,8 +529,8 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
             } else {
                 model
             }
-        } else if cap == "schedule" and json_str_or(event, "event", "") == "fired" {
-            sid = json_str_or(event, "id", "")
+        } else if cap == "schedule" and RocJson.get_string_or(event, "event", "") == "fired" {
+            sid = RocJson.get_string_or(event, "id", "")
             match List.find_first(model.scheduled, |a| a.sid == sid) {
                 Err(_) => model
                 Ok(alarm) => {
@@ -2048,7 +2048,7 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| {
     occs = month_occurrences(model.events, model.month)
-    encode_json_safe(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("cal-personal") },
         { key: "month", value: RocJson.String(fmt_month(model.month)) },
         { key: "events", value: RocJson.Number(U64.to_str(List.len(model.events))) },
@@ -2059,12 +2059,12 @@ records = |model| {
         { key: "alarms_refused", value: RocJson.Number(U64.to_str(model.refused)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
         { key: "ics", value: RocJson.String(export_ics(model.events)) },
-    ]))
+    ]), "{}")
 }
 
 ## The events travel as their own `.ics` export, so a restore is an import.
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("CAL1") },
     { key: "ics", value: RocJson.String(export_ics(model.events)) },
     { key: "next_id", value: RocJson.Number(U64.to_str(model.next_id)) },
@@ -2083,7 +2083,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "scheduled", value: RocJson.Array(List.map(model.scheduled, alarm_json)) },
     { key: "fired", value: RocJson.Number(U64.to_str(model.fired)) },
     { key: "refused", value: RocJson.Number(U64.to_str(model.refused)) },
-]))
+]), "{}")
 
 alarm_json : Alarm -> RocJson
 alarm_json = |a| RocJson.Object([
@@ -2098,9 +2098,9 @@ alarm_json = |a| RocJson.Object([
 ## app could have made.
 alarm_from_json : RocJson -> List(Alarm)
 alarm_from_json = |doc| {
-    sid = json_str_or(doc, "sid", "")
-    req = json_str_or(doc, "req", "")
-    uid = Line.format_line(json_str_or(doc, "uid", ""))
+    sid = RocJson.get_string_or(doc, "sid", "")
+    req = RocJson.get_string_or(doc, "req", "")
+    uid = Line.format_line(RocJson.get_string_or(doc, "uid", ""))
     if Str.starts_with(sid, "alarm-") and Str.count_utf8_bytes(sid) <= 26 and Str.starts_with(req, "r") and uid != "" {
         [{ sid: sid, req: req, uid: uid, at: json_u64_or(doc, "at", 0), start: json_u64_or(doc, "start", 0) }]
     } else {
@@ -2112,11 +2112,11 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "CAL1" {
+        if RocJson.get_string_or(obj, "v", "") != "CAL1" {
             init(0)
         } else {
             base = init(0)
-            imported = import_ics(base, Str.to_utf8(json_str_or(obj, "ics", "")))
+            imported = import_ics(base, Str.to_utf8(RocJson.get_string_or(obj, "ics", "")))
             pending = match RocJson.get(obj, "pending") {
                 Ok(v) => match RocJson.as_array(v) {
                     Ok(items) => List.map(items, |item| match RocJson.as_string(item) {
@@ -2150,11 +2150,11 @@ restore = |raw| match RocJson.decode(raw) {
                 agenda_from: max_u64(json_u64_or(obj, "agenda_from", base.agenda_from), 1),
                 agenda_days: if days == 0 or days > 366 { 7 } else { days },
                 pending: pending,
-                exported: json_bool_or(obj, "exported", Bool.False),
+                exported: RocJson.get_bool_or(obj, "exported", Bool.False),
                 steps: json_u64_or(obj, "steps", 0),
-                last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY cal-personal")),
+                last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY cal-personal")),
                 cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), requests),
-                has_now: json_bool_or(obj, "has_now", Bool.False),
+                has_now: RocJson.get_bool_or(obj, "has_now", Bool.False),
                 now_ms: json_u64_or(obj, "now_ms", 0),
                 next_sid: max_u64(json_u64_or(obj, "next_sid", 1), 1),
                 scheduled: scheduled,
@@ -2377,30 +2377,6 @@ bytes_to_str : List(U8) -> Str
 bytes_to_str = |bytes| match Str.from_utf8(bytes) {
     Ok(s) => s
     Err(_) => ""
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 json_u64_or : RocJson, Str, U64 -> U64

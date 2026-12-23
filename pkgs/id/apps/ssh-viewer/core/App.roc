@@ -362,7 +362,7 @@ handle_pty = |model, cmd| {
 
 format_osc133_block : CommandBlock -> Str
 format_osc133_block = |blk| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "surface", value: RocJson.String("osc133") },
             { key: "command", value: RocJson.String(Line.sanitize(blk.command)) },
@@ -378,7 +378,7 @@ format_osc133_block = |blk| {
                 ]),
             },
         ]),
-    )
+    "{}")
 }
 
 # --- Host-Key Store Helpers ------------------------------------------------
@@ -517,7 +517,7 @@ records = |model| {
             },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("ssh-viewer") },
             { key: "banner", value: RocJson.String(model.banner) },
@@ -538,7 +538,7 @@ records = |model| {
             { key: "last_msg", value: RocJson.String(model.last_msg) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -556,7 +556,7 @@ snapshot = |model| {
             { key: "raw_pty_granted", value: RocJson.Bool(b.raw_pty_granted) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.String("SSH1") },
             { key: "kexinit_seen", value: RocJson.Bool(model.kexinit_seen) },
@@ -574,37 +574,37 @@ snapshot = |model| {
             { key: "last_msg", value: RocJson.String(model.last_msg) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "SSH1" {
+        if RocJson.get_string_or(obj, "v", "") != "SSH1" {
             init(0)
         } else {
-            dm_raw = json_str_or(obj, "display_mode", "text")
+            dm_raw = RocJson.get_string_or(obj, "display_mode", "text")
             dm = if dm_raw == "alternate" or dm_raw == "primary" or dm_raw == "text" { dm_raw } else { "text" }
-            surf_raw = json_str_or(obj, "surface", "osc133_command_blocks")
+            surf_raw = RocJson.get_string_or(obj, "surface", "osc133_command_blocks")
             surf = if surf_raw == "raw_pty" { "raw_pty" } else { "osc133_command_blocks" }
             {
                 banner: "SSH-2.0-id-ssh-viewer",
                 protocol_version: "2.0",
                 kexinit_code: 20,
-                kexinit_seen: json_bool_or(obj, "kexinit_seen", Bool.False),
-                handshake_state: json_str_or(obj, "handshake_state", "idle"),
-                connected: json_bool_or(obj, "connected", Bool.False),
-                host: json_str_or(obj, "host", ""),
-                host_key_verified: json_bool_or(obj, "host_key_verified", Bool.False),
+                kexinit_seen: RocJson.get_bool_or(obj, "kexinit_seen", Bool.False),
+                handshake_state: RocJson.get_string_or(obj, "handshake_state", "idle"),
+                connected: RocJson.get_bool_or(obj, "connected", Bool.False),
+                host: RocJson.get_string_or(obj, "host", ""),
+                host_key_verified: RocJson.get_bool_or(obj, "host_key_verified", Bool.False),
                 known_hosts: decode_known_hosts(obj),
                 display_mode: dm,
                 surface: surf,
-                raw_pty_granted: json_bool_or(obj, "raw_pty_granted", Bool.False),
-                instance_bound: json_bool_or(obj, "instance_bound", Bool.True),
+                raw_pty_granted: RocJson.get_bool_or(obj, "raw_pty_granted", Bool.False),
+                instance_bound: RocJson.get_bool_or(obj, "instance_bound", Bool.True),
                 command_blocks: decode_blocks(obj),
-                last_error: json_str_or(obj, "last_error", ""),
-                last_msg: json_str_or(obj, "last_msg", "READY ssh-viewer banner=SSH-2.0-id-ssh-viewer display=text surface=osc133_command_blocks"),
+                last_error: RocJson.get_string_or(obj, "last_error", ""),
+                last_msg: RocJson.get_string_or(obj, "last_msg", "READY ssh-viewer banner=SSH-2.0-id-ssh-viewer display=text surface=osc133_command_blocks"),
                 steps: json_u64_or(obj, "steps", 0),
             }
         }
@@ -614,8 +614,8 @@ decode_known_hosts : RocJson -> List(HostKeyEntry)
 decode_known_hosts = |obj| match RocJson.get(obj, "known_hosts") {
     Ok(v) => match RocJson.as_array(v) {
         Ok(items) => List.fold(items, [], |acc, it| {
-            h = json_str_or(it, "host", "")
-            fp = json_str_or(it, "fingerprint", "")
+            h = RocJson.get_string_or(it, "host", "")
+            fp = RocJson.get_string_or(it, "fingerprint", "")
             if h != "" and fp != "" {
                 List.append(acc, { host: h, fingerprint: fp })
             } else {
@@ -631,12 +631,12 @@ decode_blocks : RocJson -> List(CommandBlock)
 decode_blocks = |obj| match RocJson.get(obj, "command_blocks") {
     Ok(v) => match RocJson.as_array(v) {
         Ok(items) => List.fold(items, [], |acc, it| {
-            c = json_str_or(it, "command", "")
+            c = RocJson.get_string_or(it, "command", "")
             if c != "" {
                 List.append(acc, {
                     command: c,
                     exit_status: json_u64_or(it, "exit_status", 0),
-                    raw_pty_granted: json_bool_or(it, "raw_pty_granted", Bool.False),
+                    raw_pty_granted: RocJson.get_bool_or(it, "raw_pty_granted", Bool.False),
                 })
             } else {
                 acc
@@ -663,30 +663,6 @@ parse_bool_param = |cmd, key, fallback| match Line.param(cmd, key) {
         } else {
             fallback
         }
-    }
-    Err(_) => fallback
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
     }
     Err(_) => fallback
 }

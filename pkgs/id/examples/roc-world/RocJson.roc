@@ -178,6 +178,42 @@ RocJson := [Null, Bool(Bool), Number(Str), String(Str), Array(List(RocJson)), Ob
 		Err(error) => Err(error)
 	}
 
+	## Look up `key` and return its string, or `fallback` when the key is
+	## missing, the value is not an object, or the member is another type.
+	get_string_or : RocJson, Str, Str -> Str
+	get_string_or = |value, key, fallback| match get_string(value, key) {
+		Ok(found) => found
+		Err(_) => fallback
+	}
+
+	## Look up `key` and return its boolean, or `fallback` otherwise.
+	get_bool_or : RocJson, Str, Bool -> Bool
+	get_bool_or = |value, key, fallback| match get_bool(value, key) {
+		Ok(found) => found
+		Err(_) => fallback
+	}
+
+	## Look up `key` and return its array items, or `fallback` otherwise.
+	get_array_or : RocJson, Str, List(RocJson) -> List(RocJson)
+	get_array_or = |value, key, fallback| match get_array(value, key) {
+		Ok(found) => found
+		Err(_) => fallback
+	}
+
+	## A string value's text, or `fallback` for any other value.
+	as_string_or : RocJson, Str -> Str
+	as_string_or = |value, fallback| match as_string(value) {
+		Ok(found) => found
+		Err(_) => fallback
+	}
+
+	## Encode `value`, or return `fallback` when it is too large or too deep.
+	encode_or : RocJson, Str -> Str
+	encode_or = |value, fallback| match encode(value) {
+		Ok(text) => text
+		Err(_) => fallback
+	}
+
 	parse_value : List(U8), U64, U64 -> Outcome({ value : RocJson, next : U64 })
 	parse_value = |bytes, at, depth| {
 		match byte_at(bytes, at) {
@@ -749,3 +785,22 @@ expect {
 	and Outcome.error_is(RocJson.get_string(obj, "count"), DecodeError.WrongType)
 	and Outcome.error_is(RocJson.get_bool(obj, "name"), DecodeError.WrongType)
 }
+
+expect {
+	doc = RocJson.Object([
+		{ key: "name", value: RocJson.String("Ada") },
+		{ key: "ok", value: RocJson.Bool(Bool.True) },
+		{ key: "items", value: RocJson.Array([RocJson.Number("1"), RocJson.Number("2")]) },
+	])
+	RocJson.get_string_or(doc, "name", "none") == "Ada"
+	and RocJson.get_string_or(doc, "ok", "none") == "none"
+	and RocJson.get_string_or(doc, "missing", "none") == "none"
+	and RocJson.get_string_or(RocJson.Null, "name", "none") == "none"
+	and RocJson.get_bool_or(doc, "ok", Bool.False)
+	and RocJson.get_bool_or(doc, "name", Bool.True)
+	and List.len(RocJson.get_array_or(doc, "items", [])) == 2
+	and List.is_empty(RocJson.get_array_or(doc, "name", []))
+}
+expect RocJson.as_string_or(RocJson.String("x"), "y") == "x" and RocJson.as_string_or(RocJson.Number("3"), "y") == "y"
+expect RocJson.encode_or(RocJson.Array([RocJson.Bool(Bool.True), RocJson.Null]), "{}") == "[true,null]"
+expect RocJson.encode_or(RocJson.String(Str.repeat("x", 70000)), "{}") == "{}"

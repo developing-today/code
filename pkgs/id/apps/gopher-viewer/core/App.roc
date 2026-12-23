@@ -188,12 +188,12 @@ request_doc = |id, cap, args| {
         { key: "cap", value: RocJson.String(cap) },
         { key: "args", value: args },
     ])
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "requests", value: RocJson.Array([request]) },
         ]),
-    )
+    "{}")
 }
 
 idle_net : U64 -> NetState
@@ -403,15 +403,15 @@ handle_host_event : Model, Str -> Model
 handle_host_event = |model, raw| match RocJson.decode(raw) {
     Err(_) => model
     Ok(event) => {
-        cap = json_str_or(event, "cap", "")
+        cap = RocJson.get_string_or(event, "cap", "")
         net = model.net
         if cap == "result" {
-            id = json_str_or(event, "id", "")
+            id = RocJson.get_string_or(event, "id", "")
             if net.stage == "idle" or id != "net-${U64.to_str(net.req)}" {
                 model
-            } else if !json_bool_or(event, "ok", Bool.False) {
-                err = json_str_or(event, "error", "failed")
-                reason = json_str_or(event, "reason", "")
+            } else if !RocJson.get_bool_or(event, "ok", Bool.False) {
+                err = RocJson.get_string_or(event, "error", "failed")
+                reason = RocJson.get_string_or(event, "reason", "")
                 m = with_msg(model, trim_str("ERR net ${err} ${reason}"))
                 { ..m, net: idle_net(net.req) }
             } else if net.stage == "connect" {
@@ -428,9 +428,9 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                 model
             }
         } else if cap == "net" and net.socket != 0 and json_u64_or(event, "socket", 0) == net.socket {
-            kind = json_str_or(event, "type", "")
+            kind = RocJson.get_string_or(event, "type", "")
             if kind == "data" {
-                chunk = b64_decode(json_str_or(event, "data", ""))
+                chunk = b64_decode(RocJson.get_string_or(event, "data", ""))
                 room = max_fetch_bytes - List.len(net.buffer)
                 next = if List.len(chunk) > room {
                     { ..net, buffer: List.concat(net.buffer, List.sublist(chunk, { start: 0, len: room })), truncated: Bool.True }
@@ -439,7 +439,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                 }
                 { ..model, net: next }
             } else if kind == "closed" {
-                finish_fetch(model, json_str_or(event, "reason", ""))
+                finish_fetch(model, RocJson.get_string_or(event, "reason", ""))
             } else {
                 model
             }
@@ -870,7 +870,7 @@ records = |model| {
         ])
     })
     doc_json = List.map(model.doc_lines, |ln| RocJson.String(ln))
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("gopher-viewer") },
             { key: "selector", value: RocJson.String(model.current_selector) },
@@ -883,13 +883,13 @@ records = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
     hist_json = List.map(model.history, |h| RocJson.String(h))
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "app", value: RocJson.String("gopher-viewer") },
@@ -902,7 +902,7 @@ snapshot = |model| {
             { key: "last_msg", value: RocJson.String(model.last_msg) },
             { key: "net_req", value: RocJson.Number(U64.to_str(model.net.req)) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -910,13 +910,13 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(obj) => {
-            app_tag = json_str_or(obj, "app", "")
-            sel = json_str_or(obj, "current_selector", "")
+            app_tag = RocJson.get_string_or(obj, "app", "")
+            sel = RocJson.get_string_or(obj, "current_selector", "")
             if app_tag != "gopher-viewer" or sel == "" {
                 init(0)
             } else {
-                vmode = json_str_or(obj, "view_mode", "menu")
-                raw_payload = json_str_or(obj, "raw_payload", sample_root_gophermap)
+                vmode = RocJson.get_string_or(obj, "view_mode", "menu")
+                raw_payload = RocJson.get_string_or(obj, "raw_payload", sample_root_gophermap)
                 if vmode == "doc" {
                     lines = unstuff_gopher_text(raw_payload)
                     {
@@ -926,10 +926,10 @@ restore = |raw| {
                         items: [],
                         doc_lines: lines,
                         history: json_str_list_or(obj, "history"),
-                        last_query: json_str_or(obj, "last_query", ""),
+                        last_query: RocJson.get_string_or(obj, "last_query", ""),
                         degraded_count: 0,
                         steps: json_u64_or(obj, "steps", 0),
-                        last_msg: json_str_or(obj, "last_msg", "READY"),
+                        last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                         net: idle_net(json_u64_or(obj, "net_req", 0)),
                     }
                 } else {
@@ -941,10 +941,10 @@ restore = |raw| {
                         items: parsed.items,
                         doc_lines: [],
                         history: json_str_list_or(obj, "history"),
-                        last_query: json_str_or(obj, "last_query", ""),
+                        last_query: RocJson.get_string_or(obj, "last_query", ""),
                         degraded_count: parsed.degraded_count,
                         steps: json_u64_or(obj, "steps", 0),
-                        last_msg: json_str_or(obj, "last_msg", "READY"),
+                        last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                         net: idle_net(json_u64_or(obj, "net_req", 0)),
                     }
                 }
@@ -1054,21 +1054,6 @@ trim_end_idx = |bytes, end| {
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
@@ -1109,15 +1094,6 @@ parse_u64_loop = |bytes, idx, len, acc, fallback| {
             fallback
         }
     }
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 ## Bytes as text; a reply that is not UTF-8 shows `?` for each

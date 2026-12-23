@@ -737,7 +737,7 @@ records = |model| {
         0
     }
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("docs-viewer") },
             { key: "doc_title", value: RocJson.String(doc.doc_title) },
@@ -755,12 +755,12 @@ records = |model| {
             { key: "parse_error", value: RocJson.String(model.parse_error) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "markdown", value: RocJson.String(model.markdown) },
@@ -774,7 +774,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -783,7 +783,7 @@ restore = |raw| {
         Err(_) => init(0)
         Ok(obj) => {
             ver = json_u64_or(obj, "v", 0)
-            md = json_str_or(obj, "markdown", "")
+            md = RocJson.get_string_or(obj, "markdown", "")
             if ver != 1 or md == "" {
                 init(0)
             } else {
@@ -793,14 +793,14 @@ restore = |raw| {
                 {
                     markdown: md,
                     page: p,
-                    search_query: json_str_or(obj, "search_query", ""),
-                    show_toc: json_bool_or(obj, "show_toc", Bool.True),
-                    exported_pdf: json_bool_or(obj, "exported_pdf", Bool.False),
-                    parse_status: json_str_or(obj, "parse_status", "idle"),
-                    parse_kind: json_str_or(obj, "parse_kind", ""),
-                    parse_error: json_str_or(obj, "parse_error", ""),
+                    search_query: RocJson.get_string_or(obj, "search_query", ""),
+                    show_toc: RocJson.get_bool_or(obj, "show_toc", Bool.True),
+                    exported_pdf: RocJson.get_bool_or(obj, "exported_pdf", Bool.False),
+                    parse_status: RocJson.get_string_or(obj, "parse_status", "idle"),
+                    parse_kind: RocJson.get_string_or(obj, "parse_kind", ""),
+                    parse_error: RocJson.get_string_or(obj, "parse_error", ""),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: json_str_or(obj, "last_msg", "RESTORED"),
+                    last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
                 }
             }
         }
@@ -1009,34 +1009,10 @@ parse_u64_loop = |bytes, idx, len, acc, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
         Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
         Err(_) => fallback
     }
     Err(_) => fallback

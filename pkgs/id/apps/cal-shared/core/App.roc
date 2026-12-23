@@ -657,7 +657,7 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| {
     ops = current_ops(model)
-    encode_json_safe(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("cal-shared") },
         { key: "replica", value: RocJson.String(model.current) },
         { key: "viewer", value: RocJson.String(model.viewer) },
@@ -668,7 +668,7 @@ records = |model| {
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
         { key: "freebusy", value: RocJson.String(freebusy_ics(model, model.viewer)) },
-    ]))
+    ]), "{}")
 }
 
 ## An operation as one tab-separated line; the title is last because it may
@@ -756,13 +756,13 @@ restore_model : Str -> Model
 restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "CALS1" {
+        if RocJson.get_string_or(obj, "v", "") != "CALS1" {
             init(0)
         } else {
             base = init(0)
             replicas = List.keep_if(List.map(json_array_or(obj, "replicas"), restore_replica), |r| valid_name(r.name))
-            current = json_str_or(obj, "current", "")
-            viewer = json_str_or(obj, "viewer", "")
+            current = RocJson.get_string_or(obj, "current", "")
+            viewer = RocJson.get_string_or(obj, "viewer", "")
             days = json_u64_or(obj, "days", 7)
             if List.is_empty(replicas) or !(List.any(replicas, |r| r.name == current)) {
                 base
@@ -774,9 +774,9 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
                     viewer: if valid_name(viewer) { viewer } else { current },
                     from: max_u64(json_u64_or(obj, "from", base.from), 1),
                     days: if days == 0 or days > 62 { 7 } else { days },
-                    show_freebusy: json_bool_or(obj, "show_freebusy", Bool.False),
+                    show_freebusy: RocJson.get_bool_or(obj, "show_freebusy", Bool.False),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY cal-shared")),
+                    last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY cal-shared")),
                 }
             }
         }
@@ -784,7 +784,7 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
 
 restore_replica : RocJson -> Replica
 restore_replica = |item| {
-    name = json_str_or(item, "name", "")
+    name = RocJson.get_string_or(item, "name", "")
     lines = List.map(json_array_or(item, "ops"), |v| match RocJson.as_string(v) {
         Ok(s) => s
         Err(_) => ""
@@ -955,30 +955,6 @@ encode_snapshot : RocJson -> Str
 encode_snapshot = |val| match RocJson.encode_document(val) {
     Ok(s) => s
     Err(_) => crash "Unable to encode replica snapshot"
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 json_u64_or : RocJson, Str, U64 -> U64

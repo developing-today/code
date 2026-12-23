@@ -196,19 +196,19 @@ handle_form_result : Model, Str -> Model
 handle_form_result = |model, raw| match RocJson.decode(raw) {
     Err(_) => model
     Ok(doc) => {
-        form_id = json_str_or(doc, "form_id", "")
-        action_id = json_str_or(doc, "action_id", "")
+        form_id = RocJson.get_string_or(doc, "form_id", "")
+        action_id = RocJson.get_string_or(doc, "action_id", "")
         values = json_field(doc, "values")
         if form_id == "add_task" and action_id == "add_task" {
-            added = handle_add(model, [json_str_or(values, "id", ""), json_str_or(values, "text", "")])
-            uid = json_str_or(values, "id", "")
+            added = handle_add(model, [RocJson.get_string_or(values, "id", ""), RocJson.get_string_or(values, "text", "")])
+            uid = RocJson.get_string_or(values, "id", "")
             if Str.starts_with(added.last_msg, "ADDED ") {
                 { ..added, selected_uid: uid, editing: Bool.False }
             } else {
                 added
             }
         } else if form_id == "edit_task" and action_id == "save_edit" {
-            text = json_str_or(values, "text", "")
+            text = RocJson.get_string_or(values, "text", "")
             if text == "" {
                 { ..model, last_msg: "ERROR: missing_text" }
             } else {
@@ -967,7 +967,7 @@ records = |model| {
     # and filter without parsing table labels or reading deleted text.
     items = all_items(ops)
     live = List.keep_if(items, |it| it.list == model.list)
-    encode_json_safe(RocJson.Object([
+    RocJson.encode_or(RocJson.Object([
         { key: "app_id", value: RocJson.String("checklist") },
         { key: "replica", value: RocJson.String(model.current) },
         { key: "list", value: RocJson.String(model.list) },
@@ -998,7 +998,7 @@ records = |model| {
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
         { key: "graph_records", value: RocJson.String(graph_records_of(live)) },
-    ]))
+    ]), "{}")
 }
 
 ## Emit newline-delimited ID-graph triples (subject<TAB>predicate<TAB>json_object)
@@ -1129,14 +1129,14 @@ restore_model : Str -> Model
 restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "CHK1" {
+        if RocJson.get_string_or(obj, "v", "") != "CHK1" {
             init(0)
         } else {
             base = init(0)
             replicas = List.keep_if(List.map(json_array_or(obj, "replicas"), restore_replica), |r| valid_name(r.name))
-            current = json_str_or(obj, "current", "")
-            list = json_str_or(obj, "list", "")
-            selected_uid = json_str_or(obj, "selected_uid", "")
+            current = RocJson.get_string_or(obj, "current", "")
+            list = RocJson.get_string_or(obj, "list", "")
+            selected_uid = RocJson.get_string_or(obj, "selected_uid", "")
             selected_exists = selected_uid == "" or List.any(all_items(current_ops({ ..base, replicas: replicas, current: current })), |it| it.uid == selected_uid)
             if List.is_empty(replicas) or !(List.any(replicas, |r| r.name == current)) or !selected_exists {
                 base
@@ -1146,12 +1146,12 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
                     replicas: replicas,
                     current: current,
                     list: if valid_name(list) { list } else { default_list },
-                    show_done: json_bool_or(obj, "show_done", Bool.True),
+                    show_done: RocJson.get_bool_or(obj, "show_done", Bool.True),
                     selected_uid: selected_uid,
-                    editing: json_bool_or(obj, "editing", Bool.False) and selected_uid != "",
+                    editing: RocJson.get_bool_or(obj, "editing", Bool.False) and selected_uid != "",
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY checklist")),
-                    locale: if known_locale(json_str_or(obj, "locale", "")) { json_str_or(obj, "locale", "") } else { base_locale },
+                    last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY checklist")),
+                    locale: if known_locale(RocJson.get_string_or(obj, "locale", "")) { RocJson.get_string_or(obj, "locale", "") } else { base_locale },
                 }
             }
         }
@@ -1159,7 +1159,7 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
 
 restore_replica : RocJson -> Replica
 restore_replica = |item| {
-    name = json_str_or(item, "name", "")
+    name = RocJson.get_string_or(item, "name", "")
     lines = List.map(json_array_or(item, "ops"), |v| match RocJson.as_string(v) {
         Ok(s) => s
         Err(_) => ""
@@ -1292,34 +1292,10 @@ encode_snapshot = |val| match RocJson.encode_document(val) {
     Err(_) => crash "Unable to encode replica snapshot"
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_field : RocJson, Str -> RocJson
 json_field = |obj, key| match RocJson.get(obj, key) {
     Ok(value) => value
     Err(_) => RocJson.Null
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 json_u64_or : RocJson, Str, U64 -> U64
@@ -1647,7 +1623,7 @@ expect {
     and Str.contains(digest(current_ops(saved)), "m1|todo|Milk|x|---")
     and records(restore(snapshot(arabic))) == records(arabic)
     and restore(snapshot(arabic)).locale == "ar"
-    and help_text == "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ> | sync <from> <to> | syncall | conflicts | quit"
+    and help_text == "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ> | graph [export] | sync <from> <to> | syncall | conflicts | quit"
 }
 
 # A freshly restored writer recovers its old edits from a peer, then

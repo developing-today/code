@@ -506,7 +506,7 @@ records = |model| {
 
     body_json = List.map(cur.body, |ln| RocJson.String(ln))
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("decks") },
             { key: "clamped_index", value: RocJson.Number(U64.to_str(clamped)) },
@@ -519,12 +519,12 @@ records = |model| {
             { key: "overview", value: RocJson.Array(overview_json) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "deck_md", value: RocJson.String(model.deck_md) },
@@ -534,7 +534,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -543,7 +543,7 @@ restore = |raw| {
         Err(_) => init(0)
         Ok(obj) => {
             ver = json_u64_or(obj, "v", 0)
-            md = json_str_or(obj, "deck_md", "")
+            md = RocJson.get_string_or(obj, "deck_md", "")
             if ver != 1 or md == "" {
                 init(0)
             } else {
@@ -553,10 +553,10 @@ restore = |raw| {
                 {
                     deck_md: md,
                     slide_index: idx,
-                    show_notes: json_bool_or(obj, "show_notes", Bool.True),
-                    outline_mode: json_bool_or(obj, "outline_mode", Bool.False),
+                    show_notes: RocJson.get_bool_or(obj, "show_notes", Bool.True),
+                    outline_mode: RocJson.get_bool_or(obj, "outline_mode", Bool.False),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: json_str_or(obj, "last_msg", "RESTORED"),
+                    last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
                 }
             }
         }
@@ -768,34 +768,10 @@ parse_u64_loop = |bytes, idx, len, acc, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
         Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
         Err(_) => fallback
     }
     Err(_) => fallback
