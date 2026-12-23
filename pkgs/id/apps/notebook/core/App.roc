@@ -1438,7 +1438,7 @@ export_ipynb = |model| {
             },
             { key: "cells", value: RocJson.Array(cells_j) },
         ]),
-    , "{}")
+    "{}")
 }
 
 encode_ipynb_cell : NbCell -> RocJson
@@ -1639,7 +1639,7 @@ records = |model| {
             { key: "last_reply", value: RocJson.String(model.last_reply) },
             { key: "graph_records", value: RocJson.String(graph_records_of(model)) },
         ]),
-    , "{}")
+    "{}")
 }
 
 ## Emit newline-delimited ID-graph triples (subject<TAB>predicate<TAB>json_object)
@@ -1705,7 +1705,7 @@ snapshot = |model| {
             { key: "last_reply", value: RocJson.String(model.last_reply) },
             { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
         ]),
-    , "{}")
+    "{}")
 }
 
 restore : Str -> Model

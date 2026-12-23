@@ -799,7 +799,7 @@ expect {
 	and RocJson.get_bool_or(doc, "ok", Bool.False)
 	and RocJson.get_bool_or(doc, "name", Bool.True)
 	and List.len(RocJson.get_array_or(doc, "items", [])) == 2
-	and RocJson.get_array_or(doc, "name", []) == []
+	and List.is_empty(RocJson.get_array_or(doc, "name", []))
 }
 expect RocJson.as_string_or(RocJson.String("x"), "y") == "x" and RocJson.as_string_or(RocJson.Number("3"), "y") == "y"
 expect RocJson.encode_or(RocJson.Array([RocJson.Bool(Bool.True), RocJson.Null]), "{}") == "[true,null]"

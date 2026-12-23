@@ -1346,7 +1346,7 @@ records = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
         ]),
-    , "{}")
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -1373,7 +1373,7 @@ snapshot = |model| {
             { key: "last_reply", value: RocJson.String(model.last_reply) },
             { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
         ]),
-    , "{}")
+    "{}")
 }
 
 restore : Str -> Model

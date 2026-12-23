@@ -193,7 +193,7 @@ request_doc = |id, cap, args| {
             { key: "v", value: RocJson.Number("1") },
             { key: "requests", value: RocJson.Array([request]) },
         ]),
-    , "{}")
+    "{}")
 }
 
 idle_net : U64 -> NetState
@@ -883,7 +883,7 @@ records = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    , "{}")
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -902,7 +902,7 @@ snapshot = |model| {
             { key: "last_msg", value: RocJson.String(model.last_msg) },
             { key: "net_req", value: RocJson.Number(U64.to_str(model.net.req)) },
         ]),
-    , "{}")
+    "{}")
 }
 
 restore : Str -> Model

@@ -378,7 +378,7 @@ format_osc133_block = |blk| {
                 ]),
             },
         ]),
-    , "{}")
+    "{}")
 }
 
 # --- Host-Key Store Helpers ------------------------------------------------
@@ -538,7 +538,7 @@ records = |model| {
             { key: "last_msg", value: RocJson.String(model.last_msg) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    , "{}")
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -574,7 +574,7 @@ snapshot = |model| {
             { key: "last_msg", value: RocJson.String(model.last_msg) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    , "{}")
+    "{}")
 }
 
 restore : Str -> Model
