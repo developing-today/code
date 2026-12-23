@@ -154,9 +154,12 @@ Store the selected quest ID independently of the page index. After
 changing a filter, refreshing quest data, or reordering pinned rows,
 call `page_containing` with the current list and filter. On success,
 render the returned page and keep focus on that ID, even if its page
-changed. Pressing next or previous can use `adjacent` to pick the new
-ID, then `page_containing` to bring it into view; `Boundary` leaves
-the current focus in place.
+changed. When a key press also needs the destination page, call
+`QuestLog.adjacent_page(entries, filter, anchor, direction, limit)`.
+It validates and orders the visible quests once, then returns the selected
+row, its aligned page offset, and the page to render. Use `adjacent` if
+you only need the new row. In either case, `Boundary` leaves the current
+focus in place, and `NotVisible` means the anchor is no longer selectable.
 
 If the old ID is no longer visible, use `project_index` to clamp the
 requested page. Clear the stale selection and let the host decide
