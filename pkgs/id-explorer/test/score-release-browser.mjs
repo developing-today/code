@@ -239,7 +239,20 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       const peerText = await page.locator("#check").textContent();
       assert.match(peerText, /Locally checked · client-simulated/);
       assert.doesNotMatch(peerText, /Live server-verified|Server-replayed/);
-      console.log("Peer replay checked locally with foreign pin and historical validator");
+      const peerDownload = page.waitForEvent("download", {timeout:15000});
+      await page.locator("#replay-offline-verifier").evaluate(button => button.click());
+      const peerSaved = resolve(dir, "peer.html");
+      await (await peerDownload).saveAs(peerSaved);
+      const remoteCopy = await page.context().browser().newPage({offline:true});
+      remoteCopy.on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
+      await remoteCopy.goto(pathToFileURL(peerSaved).href);
+      await remoteCopy.getByText("Locally reproduced score 50", {exact:true}).waitFor({timeout:20000});
+      assert.match(await remoteCopy.locator("body").innerText(), /claimed host is unconfirmed/);
+      await remoteCopy.getByText("Run details", {exact:true}).click();
+      assert.ok((await remoteCopy.locator("#identity").innerText()).includes("Pinned peer key " + pin));
+      assert.deepEqual(requests, []);
+      await remoteCopy.close();
+      console.log("Peer replay checked locally and offline with foreign pin and historical validator");
       assert.deepEqual(errors, []);
       console.log("Release Bricks", digest, "accepted offline and live, 50 points,", live.observation.batches,
         "witness batches, filtered by build and revision, anonymous replay verified");

@@ -898,9 +898,10 @@ async function offlineReplay(pins) {
       return id === "worker" ? encoded : data;
     };
     const [source, bytes, evidence] = await Promise.all(["worker", "guest", "evidence"].map(read));
-    const bundle = JSON.parse(new TextDecoder().decode(evidence));
+    const {bundle, peerPin} = JSON.parse(new TextDecoder().decode(evidence));
     const receipt = bundle.summary.receipt;
-    byId("identity").textContent = [receipt.appId, "Revision " + receipt.revision,
+    byId("identity").textContent = [receipt.appId, "Claimed host " + receipt.issuer,
+      peerPin ? "Pinned peer key " + peerPin : "Host key checked at export", "Revision " + receipt.revision,
       "Guest " + pins.guest, "Worker " + pins.worker, "Evidence " + receipt.evidenceSha256].join("\n");
     // Chromium cannot load blob module workers from opaque file origins.
     worker = new Worker("data:text/javascript;base64," + source, {type:"module"});
@@ -942,12 +943,12 @@ function encodeReplayBytes(bytes) {
   return chunks.join("");
 }
 
-export async function offlineReplayHtml(input, deps) {
+export async function offlineReplayHtml(input, deps, peerPin = null) {
   const signal = AbortSignal.timeout(30000);
   const bundle = structuredClone({header:input.header, frames:input.frames,
     summary:{receipt:input.summary?.receipt}});
-  const proof = await replayReceiptStatus(bundle, deps, signal);
-  if (!proof.receiptChecked) throw Error("Select a run with a receipt signed by this host.");
+  const proof = await replayReceiptStatus(bundle, deps, signal, peerPin);
+  if (!proof.receiptChecked) throw Error("Select a run with a signed receipt.");
   const receipt = bundle.summary.receipt;
   const root = "/try/validators/v1/release/" + proof.revision;
   const read = async path => archiveBytes(await fetch(path, {mode:"same-origin",
@@ -964,7 +965,7 @@ export async function offlineReplayHtml(input, deps) {
       !manifest.apps?.some(a => a.appId === receipt.appId && a.buildSha256 === guest.digest &&
         a.validatorSha256 === guest.digest)) throw Error("Archived release does not match this receipt.");
   const encode = value => new TextEncoder().encode(value);
-  const evidence = encode(JSON.stringify(bundle));
+  const evidence = encode(JSON.stringify({bundle, peerPin}));
   const pins = {worker:workerHash, guest:guest.digest, evidence:await deps.computeWasmSha256(evidence)};
   const script = "(" + offlineReplay.toString() + ")(" + JSON.stringify(pins) + ");";
   const hash = encodeReplayBytes(new Uint8Array(await crypto.subtle.digest("SHA-256", encode(script))));
@@ -974,7 +975,7 @@ export async function offlineReplayHtml(input, deps) {
 <style>body{color:#e8f2ff;background:#101926;font:1rem system-ui;max-width:54rem;margin:auto;padding:1rem}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}input{width:100%}h1{color:#7be8cc;font-size:1.45rem}</style>
 <h1 id="result">Checking the recorded simulation…</h1>
-<p>Launchpad checked the host signature at export. This file checks the simulation locally. Only open files from sources you trust.</p>
+<p>${peerPin ? "Peer signature checked against the supplied key at export. The claimed host is unconfirmed." : "Launchpad checked the host signature at export."} This file checks the simulation locally. Only open files from sources you trust.</p>
 <details><summary>Run details</summary><pre id="identity"></pre></details>
 <p id="position"></p><input hidden id="frame" aria-label="Replay frame" type="range" min="0"><pre id="view"></pre>
 <script type="application/octet-stream" id="worker">${encodeReplayBytes(worker)}</script>
@@ -1378,7 +1379,7 @@ export function mountReplayPanel({
   const offlineBtn = el(doc, "button", "", "Save offline verifier");
   offlineBtn.type = "button";
   offlineBtn.id = "replay-offline-verifier";
-  offlineBtn.title = "Download this host-signed run with its original game and replay worker.";
+  offlineBtn.title = "Download this signed run with its original game and replay worker.";
   const dlHtmlBtn = el(doc, "button", "", "Export transcript HTML");
   dlHtmlBtn.type = "button";
   dlHtmlBtn.id = "replay-export-html";
@@ -1499,6 +1500,7 @@ export function mountReplayPanel({
 
   let controller = null;
   let activeViewerBundle = null;
+  let activePeerPin = null;
   let availableRuns = [];
   let inReplayMode = false;
 
@@ -1710,6 +1712,7 @@ export function mountReplayPanel({
     }
     controller?.close();
     activeViewerBundle = bundle;
+    activePeerPin = peerPin;
     renderedBundleRef = null;
     renderedDivergedSeq = null;
     timelineButtons = [];
@@ -1839,6 +1842,7 @@ export function mountReplayPanel({
     controller?.close();
     controller = null;
     activeViewerBundle = null;
+    activePeerPin = null;
     evidence.textContent = receiptStatus.textContent = comparison.textContent = "";
     if (inReplayMode) {
       inReplayMode = false;
@@ -1948,7 +1952,8 @@ export function mountReplayPanel({
     offlineBtn.textContent = "Preparing verifier…";
     try {
       const bundle = await requireExportBundle();
-      const content = await offlineReplayHtml(bundle, await resolveDeps(deps));
+      const pin = bundle === activeViewerBundle ? activePeerPin : null;
+      const content = await offlineReplayHtml(bundle, await resolveDeps(deps), pin);
       downloadBlob(doc, "offline-replay.html", content, "text/html");
     } catch (err) {
       statusEl.textContent = "Offline export unavailable. " + err.message;
