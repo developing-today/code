@@ -34,9 +34,15 @@ class SharedHelperGuard(unittest.TestCase):
         self.assertEqual(guard.main(["--root", str(root)]), 0)
 
     def test_an_allowed_copy_passes(self):
-        rel, name = next(iter(guard.ALLOWED))
-        root = self.tree({rel: guard.CANON[name][0]})
-        self.assertEqual(guard.violations(root), [])
+        rel = "apps/demo/core/App.roc"
+        root = self.tree({rel: guard.CANON["range"][0]})
+        saved = dict(guard.ALLOWED)
+        guard.ALLOWED[(rel, "range")] = "waiting for its lib alias"
+        try:
+            self.assertEqual(guard.violations(root), [])
+        finally:
+            guard.ALLOWED.clear()
+            guard.ALLOWED.update(saved)
 
     def test_unknown_arguments_exit_two(self):
         with self.assertRaises(SystemExit) as caught:
