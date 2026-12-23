@@ -48,6 +48,11 @@
 //! checked against the embedded F13.1 contract before it is
 //! returned, and every frame it folds is checked on the way in —
 //! conformance on the frames it does send, per the design's Done.
+//!
+//! For constrained wire sessions, [`thin_profile`] provides the
+//! `WireProfile::Thin` postcard-v1 wire adapter and single-room client
+//! state machine (`S3.16`, `#27689`, `#28004`), reusing the `#![no_std]`
+//! codec types and constants from `id_wire`.
 
 use std::collections::BTreeSet;
 use std::fmt;
