@@ -4493,6 +4493,25 @@
     "tags": ["cli", "game", "indie", "solo", "strategy", "terminal-text", "wasm", "world"],
     "title": "Mirror Lasers"
   },
+  "mirror-market": {
+    "cabinetIcon": "/try/store/cabinet-icons/mirror-market.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": ["puzzle", "logic"],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "mirror-market",
+    "mechanics": ["mirror-trades", "reversible-moves", "par-score"],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "puzzle",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/mirror-market.png",
+    "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
+    "title": "Mirror Market"
+  },
   "moon-wheel": {
     "cabinetIcon": "/try/store/cabinet-icons/moon-wheel.svg",
     "category": "game",

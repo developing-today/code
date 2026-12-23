@@ -76,6 +76,10 @@ export { TenantOpsDO } from "./tenant-ops.ts";
 // behind the same authenticated edge as the tenancy routes, and
 // the scheduled handler drives its GC sweep.
 export { PublicPlaneDO } from "./public-plane-do.ts";
+// The plaintext blob holder ledger (#29536): one object per
+// (jurisdiction, hash shard), called only by UserDO and the scheduled
+// handler with an internal header the front door never forwards.
+export { BlobHolderDO } from "./blob-holder-do.ts";
 
 interface Env extends CapabilitiesEnv {
   USERS: ObjectNamespaceLike;

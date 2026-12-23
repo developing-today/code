@@ -24,13 +24,16 @@
 
 import {
   FailClosed,
+  blobHolderStub,
   blobsBindingFor,
   parseBindingId,
   parseJurisdiction,
   type BlobsEnv,
   type Jurisdiction,
+  type ObjectNamespaceLike,
   type R2BucketLike,
 } from "./routing.ts";
+import { BLOB_HOLDER_PATH, HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
 import {
   issueNonce,
   mintVerifiedBridgeBatch,
@@ -238,6 +241,11 @@ interface Env extends BlobsEnv {
    * serving index. Absent = the serving index is the only record,
    * as before. */
   TENANT_DB?: D1Binding;
+  /** #29536: the jurisdiction-restricted BlobHolderDO namespace. When
+   * bound, a plaintext upload admits this binding as a holder of the
+   * hash before the bytes are written or reused, and a plaintext delete
+   * releases it last. Absent = no holder ledger, as before. */
+  BLOB_HOLDERS?: ObjectNamespaceLike;
   /** #15538: the D1 plane's byte ceiling; unset = the per-database
    * cap. A malformed value fails writes closed. */
   TENANT_D1_CEILING_BYTES?: string;
@@ -821,6 +829,35 @@ export class UserDO {
   /** The commit point of a mutation: check the fence, then count the
    * mutation. Call it with no await between it and the write, so a
    * freeze cannot land between the check and the commit. */
+  /** One call to the hash's BlobHolderDO shard (#29536). Null when
+   * no holder namespace is bound. Any failure is a FailClosed 503, so
+   * an upload never references bytes without a holder row. */
+  private async blobHolderCall(
+    jurisdiction: Jurisdiction,
+    hash: string,
+    bindingId: string,
+    route: "admit" | "release",
+  ): Promise<{ action?: string } | null> {
+    const ns = this.env.BLOB_HOLDERS;
+    if (ns === undefined) return null;
+    const unavailable = () =>
+      new FailClosed(503, "blob_holder_unavailable", `the blob holder ledger could not ${route} this blob; retry later`);
+    let res: Response;
+    try {
+      res = await blobHolderStub(ns, jurisdiction, hash.slice(0, 2)).fetch(
+        new Request(`https://hosted.internal${BLOB_HOLDER_PATH}${route}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", [HDR_BLOB_HOLDER]: "1" },
+          body: JSON.stringify({ hash, binding: bindingId }),
+        }),
+      );
+    } catch {
+      throw unavailable();
+    }
+    if (!res.ok) throw unavailable();
+    return (await res.json()) as { action?: string };
+  }
+
   private commitPoint(): void {
     this.assertNotFenced();
     this.state.storage.sql.exec(
@@ -2163,7 +2200,18 @@ export class UserDO {
           const priorRef = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray();
           await this.admitWrite("write", priorRef.length === 0 ? bytes.byteLength : 0);
           const key = blobObjectKey(bindingId, hash, clientSideEncryption);
-          const existing = await bucket.head(key);
+          // #29536: register this binding as a holder of shared
+          // plaintext bytes before they are reused, so the holder
+          // ledger never collects bytes a reference still needs. A
+          // `restage` answer means the bytes were fenced for delete:
+          // put them again instead of trusting a head that may race
+          // the delete.
+          let restage = false;
+          if (!clientSideEncryption && priorRef.length === 0) {
+            const admitted = await this.blobHolderCall(jurisdiction as Jurisdiction, hash, bindingId, "admit");
+            restage = admitted?.action === "restage";
+          }
+          const existing = restage ? null : await bucket.head(key);
           if (!existing) await bucket.put(key, bytes);
           const createdAt = new Date().toISOString();
           // #15538: the tenant's D1 record is authoritative, so it is
@@ -2256,7 +2304,16 @@ export class UserDO {
           // no later read can find a reference without bytes. A failed
           // R2 delete leaves an unreachable orphan, never a broken
           // reference; the route reports it as `reclaimed: false`.
-          if (!clientSideEncryption) return json({ hash, deleted: true, reclaimed: false });
+          if (!clientSideEncryption) {
+            // #29536: release this binding's holder row last. A failed
+            // release leaves an extra holder, which only delays GC.
+            try {
+              await this.blobHolderCall(jurisdiction as Jurisdiction, hash, bindingId, "release");
+            } catch {
+              // The reference is already gone; the bytes wait for a later release.
+            }
+            return json({ hash, deleted: true, reclaimed: false });
+          }
           let reclaimed = true;
           try {
             await blobsBindingFor(this.env, jurisdiction as Jurisdiction).delete(
