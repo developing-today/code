@@ -235,8 +235,14 @@ impl NamespaceDelegation {
     }
 
     fn validate(&self) -> Result<(), NamespaceDelegationError> {
-        ed25519_dalek::VerifyingKey::from_bytes(&self.delegate_key)
+        let delegate_vk = ed25519_dalek::VerifyingKey::from_bytes(&self.delegate_key)
             .map_err(|_| invalid("delegate_key", "must be a valid Ed25519 public key"))?;
+        if delegate_vk.is_weak() {
+            return Err(invalid(
+                "delegate_key",
+                "must not be a weak small-order Ed25519 public key",
+            ));
+        }
         if self.prefix_components.is_empty() || self.prefix_components.len() > MAX_PATH_COMPONENTS {
             return Err(invalid(
                 "prefix_components",
@@ -387,6 +393,12 @@ pub fn open(
     {
         return Err(NamespaceDelegationError::WrongDomain);
     }
+    if envelope.body.subject.is_some() {
+        return Err(invalid(
+            "subject",
+            "must be absent on namespace delegation envelopes",
+        ));
+    }
     if envelope.body.payload_id.content_id().profile() != NAMESPACE_DELEGATION_ID_PROFILE {
         return Err(NamespaceDelegationError::WrongPayloadProfile);
     }
@@ -514,5 +526,89 @@ fn envelope_ref_from(value: &Value) -> Result<EnvelopeId, NamespaceDelegationErr
         | Err(TermError::TooLarge { .. }) => {
             Err(invalid("supersedes", "must be a signed-envelope reference"))
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::clone_on_copy)]
+mod tests {
+    use super::*;
+
+    fn valid_delegate_key() -> [u8; 32] {
+        SigningKey::from_bytes(&[7u8; 32]).verifying_key().to_bytes()
+    }
+
+    #[test]
+    fn rejects_weak_small_order_delegate_key() {
+        let err = NamespaceDelegation::new(
+            LogicalGraphId::new([1u8; 32]),
+            vec!["docs".to_owned()],
+            BindingComparison::Exact,
+            [0u8; 32],
+            1_700_000_000,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            NamespaceDelegationError::Invalid {
+                field: "delegate_key",
+                problem: "must not be a weak small-order Ed25519 public key",
+            }
+        );
+    }
+
+    #[test]
+    fn open_rejects_unexpected_envelope_subject() {
+        let signer = SigningKey::from_bytes(&[3u8; 32]);
+        let delegation = NamespaceDelegation::new(
+            LogicalGraphId::new([2u8; 32]),
+            vec!["docs".to_owned()],
+            BindingComparison::Exact,
+            valid_delegate_key(),
+            1_700_000_000,
+            None,
+        )
+        .unwrap();
+        let payload = delegation.payload_bytes().unwrap();
+        let payload_id = PayloadId::of(NAMESPACE_DELEGATION_ID_PROFILE, &payload).unwrap();
+        let body = Body {
+            domain: NAMESPACE_DELEGATION_DOMAIN.to_owned(),
+            context: NAMESPACE_DELEGATION_SCHEMA.to_owned(),
+            subject: Some(payload_id.content_id().clone()),
+            graph: Some(delegation.namespace_id),
+            predecessor: None,
+            signer_id: "delegator".to_owned(),
+            key: signer.verifying_key().to_bytes(),
+            suite: SUITE_ED25519.to_owned(),
+            payload_id,
+            payload_length: payload.len() as u64,
+        };
+        let envelope = Envelope::sign(body, payload, &signer).unwrap();
+        let err = open(envelope, &ProfileDispatch::default()).unwrap_err();
+        assert_eq!(
+            err,
+            NamespaceDelegationError::Invalid {
+                field: "subject",
+                problem: "must be absent on namespace delegation envelopes",
+            }
+        );
+    }
+
+    #[test]
+    fn sign_and_open_accepts_valid_delegation() {
+        let signer = SigningKey::from_bytes(&[5u8; 32]);
+        let delegation = NamespaceDelegation::new(
+            LogicalGraphId::new([4u8; 32]),
+            vec!["docs".to_owned()],
+            BindingComparison::Exact,
+            valid_delegate_key(),
+            1_700_000_000,
+            None,
+        )
+        .unwrap();
+        let signed = delegation.sign("delegator", &signer).unwrap();
+        let opened = open(signed.envelope, &ProfileDispatch::default()).unwrap();
+        assert_eq!(opened.delegation, delegation);
     }
 }
