@@ -1647,7 +1647,7 @@ expect {
     and Str.contains(digest(current_ops(saved)), "m1|todo|Milk|x|---")
     and records(restore(snapshot(arabic))) == records(arabic)
     and restore(snapshot(arabic)).locale == "ar"
-    and help_text == "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ> | sync <from> <to> | syncall | conflicts | quit"
+    and help_text == "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ> | graph [export] | sync <from> <to> | syncall | conflicts | quit"
 }
 
 # A freshly restored writer recovers its old edits from a peer, then

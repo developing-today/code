@@ -286,12 +286,12 @@ restore = |text|
     }
 
 valid_board : Str -> Bool
-valid_board = |board|
+valid_board = |board| {
     cells = Str.to_utf8(board)
-    List.len(cells) == board_cells and
-    List.all(cells, |cell|
-        cell == empty_cell or cell == attacker_cell or cell == defender_cell or cell == king_cell) and
-    count_cell(board, king_cell) == 1
+    List.len(cells) == board_cells
+        and List.all(cells, |cell| cell == empty_cell or cell == attacker_cell or cell == defender_cell or cell == king_cell)
+        and count_cell(board, king_cell) == 1
+}
 
 field : RocJson, Str -> RocJson
 field = |doc, key|
