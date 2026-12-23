@@ -196,6 +196,26 @@ export function publicPlaneStub(
   );
 }
 
+// Obtain the plaintext blob holder ledger stub for one shard of one
+// jurisdiction (#29536), from the restricted namespace only. The name
+// is `<jurisdiction>:<shard>`; BlobHolderDO parses it back.
+export function blobHolderStub(
+  ns: ObjectNamespaceLike,
+  jurisdiction: Jurisdiction,
+  shard: string,
+): { fetch(req: Request): Promise<Response> } {
+  const checkedJurisdiction = parseJurisdiction(jurisdiction);
+  if (!/^[0-9a-f]{2}$/.test(shard)) {
+    throw new FailClosed(400, "holder_invalid_shard", "shard must be two lowercase hex characters");
+  }
+  return restrictedStub(
+    ns,
+    `${checkedJurisdiction}:${shard}`,
+    checkedJurisdiction,
+    "jurisdiction-restricted blob holder namespace unavailable; failing closed",
+  );
+}
+
 // Obtain the per-tenant operations stub for (bindingId, jurisdiction)
 // from the restricted namespace only (#15481). Same boundary as
 // userStub(): the TENANT_OPS namespace is jurisdiction-restricted,
