@@ -587,3 +587,86 @@ test('gate alarm & lockout oracle (#28270) • closing occupied Arcade escalates
   assert.deepEqual(reloads,['Arcade'])
 })
 
+test('sound timing oracle (#28327) • stepAutoClose and act defer gate cue until confirmed and suppress rejected optimistic writes',t=>{
+  const played=[]
+  class FakeAudioContext{
+    constructor(){this.currentTime=0;this.state='running';this.destination={}}
+    createGain(){return {gain:{value:1,setValueAtTime(){},exponentialRampToValueAtTime(){},setTargetAtTime(){}},connect(){}}}
+    createOscillator(){
+      return {type:'triangle',frequency:{setValueAtTime(hz){played.push(hz)},exponentialRampToValueAtTime(){}},connect(){},start(){},stop(){}}
+    }
+    resume(){return Promise.resolve()}
+  }
+  const listeners=new Map()
+  const prevWin=globalThis.window,prevCtx=globalThis.AudioContext,prevNow=Date.now
+  let fakeNow=1_700_000_000_000
+  Date.now=()=>fakeNow
+  globalThis.AudioContext=FakeAudioContext
+  globalThis.window={addEventListener:(k,fn)=>listeners.set(k,fn),removeEventListener:k=>listeners.delete(k)}
+  t.after(()=>{
+    Date.now=prevNow
+    if(prevWin===undefined)delete globalThis.window;else globalThis.window=prevWin
+    if(prevCtx===undefined)delete globalThis.AudioContext;else globalThis.AudioContext=prevCtx
+  })
+
+  const confirmed={breakroom:false,rails1:true,gate1s:false}
+  const optimistic={}
+  const hotel=floor({read:(k,f)=>optimistic[k]??confirmed[k]??f,catalog:[]})
+  const door=hotel.objects.find(o=>o.kind==='shutter'&&o.key==='breakroom')
+  const env=atmosphere({
+    player:{x:door.x+80,y:door.y},
+    people:()=>[],
+    objects:hotel.objects,
+    room:hotel.room,
+    online:()=>true,
+    read:(k,f)=>optimistic[k]??confirmed[k]??f,
+    confirmed:(k,f)=>confirmed[k]??f,
+    local:(_k,d)=>d,
+    save(){},
+    say(){},
+    write:(k,v)=>{optimistic[k]=v;return true},
+  })
+  listeners.get('pointerdown')()
+  const gatePlays=()=>played.filter(hz=>hz===196||hz===247)
+  // Clear any ambient oscillator started by pointerdown/initial step.
+  played.length=0
+
+  // 1. stepAutoClose optimistic write must not fire gate sound before confirmation.
+  env.step(0.1)
+  fakeNow+=1100
+  env.step(0.1)
+  assert.equal(optimistic.breakroom,true,'auto-close wrote optimistic true')
+  assert.deepEqual(gatePlays(),[],'unconfirmed auto-close must not fire gate sound prematurely')
+
+  // Server rejects optimistic write -> reverts without firing any gate sound.
+  delete optimistic.breakroom
+  env.step(0.1)
+  assert.deepEqual(gatePlays(),[],'rejected auto-close must never fire gate sound')
+
+  // After retry backoff, optimistic write succeeds and server confirms -> fires gate cue once.
+  fakeNow+=2600
+  env.step(0.1)
+  fakeNow+=1100
+  env.step(0.1)
+  assert.equal(optimistic.breakroom,true)
+  assert.deepEqual(gatePlays(),[],'still waiting for server confirmation')
+  delete optimistic.breakroom
+  confirmed.breakroom=true
+  env.step(0.1)
+  assert.deepEqual(gatePlays(),[196,247],'confirmed auto-close must fire gate sound cue')
+  env.step(0.1)
+  assert.deepEqual(gatePlays(),[196,247],'gate sound cue must fire exactly once')
+
+  // 2. act() opening breakroom also waits for confirmation before firing gate cue.
+  played.length=0
+  assert.equal(env.act(door),true)
+  assert.equal(optimistic.breakroom,false)
+  assert.deepEqual(gatePlays(),[],'unconfirmed act() open must not fire gate sound prematurely')
+  delete optimistic.breakroom
+  confirmed.breakroom=false
+  env.step(0.1)
+  assert.deepEqual(gatePlays(),[196,247],'confirmed act() open must fire gate sound cue once')
+  env.dispose()
+})
+
+
