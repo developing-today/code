@@ -19,9 +19,9 @@ HexRules := {}.{
         q = magnitude(dq)
         r = magnitude(dr)
         s = magnitude(ds)
-        if q >= r and q >= s { q.to_u64() }
-        else if r >= s { r.to_u64() }
-        else { s.to_u64() }
+        if q >= r and q >= s { q.to_u64_wrap() }
+        else if r >= s { r.to_u64_wrap() }
+        else { s.to_u64_wrap() }
     }
 
     magnitude : I64 -> I64
