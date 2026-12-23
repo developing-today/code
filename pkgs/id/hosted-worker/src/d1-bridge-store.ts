@@ -209,6 +209,7 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS bridge_proof_headers (
      id TEXT PRIMARY KEY, author TEXT NOT NULL, seq INTEGER NOT NULL,
      bytes BLOB NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS bridge_proof_headers_author_seq ON bridge_proof_headers(author, seq)`,
   `CREATE TABLE IF NOT EXISTS bridge_waiting (
      id TEXT PRIMARY KEY, author TEXT NOT NULL, seq INTEGER NOT NULL,
      bytes BLOB NOT NULL, arrived_at INTEGER NOT NULL,
@@ -315,6 +316,10 @@ const SYNC_FROM = `
   ORDER BY seq, id`;
 
 const syncBinds = (author: string, from: number) => [author, from, author, from, author, from];
+
+/** Every author the log knows, sorted. See knownAuthors. */
+const KNOWN_AUTHORS =
+  "SELECT author FROM bridge_chains UNION SELECT author FROM bridge_proof_headers UNION SELECT author FROM bridge_waiting ORDER BY author";
 
 /** Bindings whose schema this isolate has already ensured. */
 const schemaEnsured = new WeakMap<D1Binding, Promise<void>>();
@@ -669,7 +674,10 @@ export class D1BridgeStore {
   async knownAuthors(): Promise<string[]> {
     const { results } = await this.db
       .prepare(
-        "SELECT author FROM bridge_chains UNION SELECT author FROM bridge_events UNION SELECT author FROM bridge_proof_headers UNION SELECT author FROM bridge_waiting ORDER BY author",
+        // Every stored event's author has a chain row (appendEvent and
+        // recordFork write both in one batch), so bridge_events adds no
+        // author and is left out: a UNION over it read every event.
+        KNOWN_AUTHORS,
       )
       .bind()
       .all<{ author: unknown }>();
@@ -759,13 +767,16 @@ export class D1BridgeStore {
    * One query, so a pull costs one read per author that has
    * something to send, not one per author it knows. */
   private async syncTops(): Promise<Map<string, number>> {
+    // Per-author MAX on each table's (author, seq) index: a seek per
+    // author, not a scan of every event. -1 marks an author with no
+    // entry, which no frontier can be behind.
     const { results } = await this.db
       .prepare(
-        `SELECT author, MAX(seq) AS top FROM (
-           SELECT author, seq FROM bridge_events
-           UNION ALL SELECT author, seq FROM bridge_proof_headers
-           UNION ALL SELECT author, seq FROM bridge_waiting)
-         GROUP BY author ORDER BY author`,
+        `SELECT a.author AS author, MAX(
+           COALESCE((SELECT MAX(seq) FROM bridge_events e WHERE e.author = a.author), -1),
+           COALESCE((SELECT MAX(seq) FROM bridge_proof_headers p WHERE p.author = a.author), -1),
+           COALESCE((SELECT MAX(seq) FROM bridge_waiting w WHERE w.author = a.author), -1)) AS top
+         FROM (${KNOWN_AUTHORS}) a ORDER BY a.author`,
       )
       .bind()
       .all<{ author: unknown; top: unknown }>();

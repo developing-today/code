@@ -384,3 +384,31 @@ test("the D1 stored-bytes meter is kept by triggers and always equals a full rec
   assert.equal(await store.storedBytes(), await store.sumStoredBytes());
   assert.ok((await store.storedBytes()) > 0);
 });
+
+test("a D1 pull and a HELLO read no table of events in full", async () => {
+  const { binding, db } = fakeD1();
+  const seen: string[] = [];
+  const watched: D1Binding = {
+    prepare(query: string) {
+      seen.push(query);
+      return binding.prepare(query);
+    },
+    batch: (statements) => binding.batch(statements),
+  };
+  const store = new D1BridgeStore(watched);
+  await store.ensureSchema();
+  const keys = await Promise.all([91, 92, 93].map((f) => importIdKey(new Uint8Array(32).fill(f))));
+  for (const k of keys) await store.ingestBatch(await chainOf(k, 3), NOW);
+  seen.length = 0;
+  await store.heads();
+  await store.eventsFrom(new Map(keys.map((k) => [k.publicHex, 3])), 10);
+  const scans = seen
+    .filter((q) => /^\s*select/i.test(q))
+    .flatMap((q) => {
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${q}`).all(...new Array((q.match(/\?/g) ?? []).length).fill("")) as {
+        detail: string;
+      }[];
+      return plan.map((p) => p.detail).filter((d) => /^SCAN (bridge_events|e)\b/.test(d));
+    });
+  assert.deepEqual(scans, []);
+});
