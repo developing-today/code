@@ -3,12 +3,20 @@ DiceSum := {}.{
     Distribution := { minimum : U64, counts : List(U64), total : U64 }.{}
     Failure := [TooManyDice, InvalidSides].{}
 
+    ## Maximum number of dice accepted by distribution.
+    max_dice : U64
+    max_dice = 16
+
+    ## Maximum number of faces per die accepted by distribution.
+    max_sides : U64
+    max_sides = 12
+
     ## Up to 16 identical dice, 1–12 faces each. Counts are ordered by
     ## increasing sum. Zero dice have one outcome with sum zero.
     distribution : U64, U64 -> Try(Distribution, Failure)
     distribution = |dice, sides| {
-        if dice > 16 { Err(Failure.TooManyDice) }
-        else if sides == 0 or sides > 12 { Err(Failure.InvalidSides) }
+        if dice > max_dice { Err(Failure.TooManyDice) }
+        else if sides == 0 or sides > max_sides { Err(Failure.InvalidSides) }
         else {
             final = List.fold(List.repeat(Bool.True, dice), { counts: [1], total: 1 }, |state, _|
                 { counts: convolve(state.counts, sides), total: state.total * sides }
@@ -72,6 +80,25 @@ DiceSum := {}.{
             )
         }
     }
+
+    ## Largest achievable sum in a generated distribution.
+    maximum : Distribution -> U64
+    maximum = |result| {
+        if List.is_empty(result.counts) { result.minimum }
+        else { result.minimum + List.len(result.counts) - 1 }
+    }
+
+    ## Count outcomes whose sum is greater than or equal to target.
+    count_at_least : Distribution, U64 -> U64
+    count_at_least = |result, target| count_between(result, target, maximum(result))
+
+    ## Count outcomes whose sum is less than or equal to target.
+    count_at_most : Distribution, U64 -> U64
+    count_at_most = |result, target| count_between(result, result.minimum, target)
+
+    ## Highest outcome multiplicity (the mode frequency) in the distribution.
+    mode_count : Distribution -> U64
+    mode_count = |result| List.fold(result.counts, 0, |best, ways| if ways > best { ways } else { best })
 }
 
 convolve : List(U64), U64 -> List(U64)
@@ -84,4 +111,20 @@ convolve = |counts, sides| {
             sum + ways
         })
     })
+}
+
+# Unit expectations for DiceSum bounds, tail queries, mode_count, and sum_at_rank.
+expect {
+    d = DiceSum.distribution(2, 6) ?? { minimum: 0, counts: [], total: 0 }
+    DiceSum.max_dice == 16
+        and DiceSum.max_sides == 12
+        and d.minimum == 2
+        and DiceSum.maximum(d) == 12
+        and d.total == 36
+        and DiceSum.count_at(d, 7) == 6
+        and DiceSum.mode_count(d) == 6
+        and DiceSum.count_at_least(d, 10) == 6
+        and DiceSum.count_at_most(d, 4) == 6
+        and DiceSum.sum_at_rank(d, 0) == Ok(2)
+        and DiceSum.sum_at_rank(d, 35) == Ok(12)
 }

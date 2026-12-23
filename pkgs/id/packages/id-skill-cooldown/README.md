@@ -26,3 +26,11 @@ Use `Roster.spend_batch` for an action that consumes several charges at
 once. It accepts up to 16 ability IDs in order, including repeated IDs
 for multiple charges on one ability. If any spend fails, no replacement
 roster is returned. An empty batch is a no-op.
+
+## Exported API
+
+- **`Cooldown`**: `start`, `spend`, `ticks_until`, `advance`, `reset`, and
+  read-only queries `can_spend`, `is_full`, `is_empty`, and `missing_charges`.
+- **`Roster`**: `start`, `status`, `ticks_until`, `spend`, `spend_batch`,
+  `advance`, and read-only queries `ability_count`, `has_ability`, `can_spend`,
+  `ready_ids`, and `all_full`.

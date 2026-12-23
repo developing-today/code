@@ -1,6 +1,6 @@
 # Oh Hell (oh-hell)
 
-Oh Hell for 3 to 5 seats on `roc-world`, `roc-web-wasm` and `roc-stdio`, with exact bids, trump from the up-card and per-viewer hands. Part of the card games in the hidden-information game suite (#21455).
+Oh Hell for 3 to 5 seats on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`), with exact bids, trump from the up-card and per-viewer hands. Part of the card games in the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
 

@@ -177,9 +177,8 @@ export fn plaza_view(model: usize) usize {
     return @intFromPtr(last_out.asSlice().ptr);
 }
 
-/// Structured records projected from the model: a JSON object the host
-/// stores and replicates. Shares the `plaza_out_len` output slot with view.
 /// Render at a connection's viewport; the program decides its own layout.
+/// Shares the `plaza_out_len` output slot with view.
 export fn plaza_layout(model: usize, width: u64, height: u64) usize {
     ensure();
     last_out.decref(&roc_host);
@@ -188,6 +187,8 @@ export fn plaza_layout(model: usize, width: u64, height: u64) usize {
     return @intFromPtr(last_out.asSlice().ptr);
 }
 
+/// Structured records projected from the model: a JSON object the host
+/// stores and replicates. Shares the `plaza_out_len` output slot with view.
 export fn plaza_records(model: usize) usize {
     ensure();
     last_out.decref(&roc_host);

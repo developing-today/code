@@ -26,12 +26,24 @@ counts as two digits each, then the move count. One that play could not leave
 (seeds other than 48, a side to move when a row is empty, or a finished game
 with seeds still in the pits) restores a new game.
 
-## Build and test
+## Platforms, build, and test
+
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
+(`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/mancala-web.wasm"`,
+`purity = "pure"`, `permissions = []`). All 47 `expect` tests live in `game/Game.roc`.
 
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+# Unit tests (game/Game.roc via game/main.roc)
+roc test game/main.roc
+
+# roc-world module (program/mancala.wasm)
+bash program/build.sh
+
+# roc-web-wasm bundle (web/mancala-web.wasm)
+bash web/build.sh
+
+# native roc-stdio binary (stdio/mancala-stdio)
+bash stdio/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

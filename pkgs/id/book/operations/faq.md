@@ -24,7 +24,7 @@ The agents-in-worlds code contains a translator and policy point: `mcp_bridge` m
 
 ## What does the hosted edition run today?
 
-A local-only scaffold. The `pkgs/id/hosted-worker` package runs under `wrangler dev` and its test harness; its config authorises no production deployment, and locally it fails closed with 503 `jurisdiction_unavailable` for every fully valid request, by design, because local workerd does not implement jurisdiction restrictions. There is no hosted URL, no deployed per-user service, and no operator action that turns the scaffold into one. See [Running a node: serve, worlds and the hosted edition](services.md) and [The hosted edition](../concepts/hosted.md).
+`pkgs/id/hosted-worker` ships two Wrangler configs. Production deploys declaratively via `wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml` (#27686), binding `UserDO`, `TenantOpsDO`, and `PublicPlaneDO` Durable Objects, the provisioned `TENANCY_DB` D1 database, US and EU R2 buckets (`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`), and the `23 */6 * * *` cron trigger (`TENANT_WORKERS` and `BLOBS_FEDRAMP` remain omitted due to Cloudflare account entitlements and fail closed when absent). Local development and tests stay on `wrangler.toml` under `wrangler dev`, where valid requests still fail closed with 503 `jurisdiction_unavailable` by design because local workerd does not enforce jurisdiction restrictions. See [Running a node: serve, worlds and the hosted edition](services.md) and [The hosted edition](../concepts/hosted.md).
 
 ## How do two nodes find each other?
 

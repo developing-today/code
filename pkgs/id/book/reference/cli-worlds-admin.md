@@ -707,6 +707,59 @@ $ id world create 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd
 
 Failures: a name outside the charset is refused, exit `1`. A wrong admin token is refused, exit `1`.
 
+## `program` (`updates`, `update`, `history`, `policy`)
+
+Manages the installed program bundle and update policy for a durable world directory (holding `journal.jsonl`). Source: `WorldCommand::Program(WorldProgramArgs)` / `ProgramCommand` in `pkgs/id/crates/id-cli/src/cli/world.rs` and `pkgs/id/crates/id-cli/src/commands/world/program.rs`.
+
+```
+id world program updates <DIR> [--bundle <FILE>]... [--json]
+id world program update <DIR> --bundle <FILE> [--trust-key <HEX>]... [--seed <N>] [--approve] [--json]
+id world program history <DIR> [--json]
+id world program policy <DIR> <pinned|tracking> [--json]
+```
+
+### `program updates`
+
+Lists which of the given bundle files are later releases of the world's installed program line. Changes nothing.
+
+| Flag | Argument | Default | Meaning |
+| ---- | -------- | ------- | ------- |
+| `<DIR>` | directory path | required | Directory of the world (holding `journal.jsonl`). |
+| `--bundle` | file path | none | Program bundle file to check (repeatable). |
+| `--json` | switch | off | Print one JSON object instead of text lines. |
+
+### `program update`
+
+Updates the world's installed program to a later release from a bundle file while carrying the running state into the new version. An update outside the envelope (a new ABI or wider capabilities) only applies when `--approve` is passed; without it nothing changes.
+
+| Flag | Argument | Default | Meaning |
+| ---- | -------- | ------- | ------- |
+| `<DIR>` | directory path | required | Directory of the world (holding `journal.jsonl`). |
+| `--bundle` | file path | required | Program bundle file of the later release. |
+| `--trust-key` | 64 hex chars | none | Author key whose bundles the world trusts (repeatable); omitted keeps no trust list. |
+| `--seed` | integer (`u64`) | `1` | Deterministic seed supplied to the program's initializer. |
+| `--approve` | switch | off | Approve an update that falls outside the envelope. |
+| `--json` | switch | off | Print one JSON object instead of text lines. |
+
+### `program history`
+
+Lists the world's bundle installs, oldest first, as recorded in its journal (each version, journal sequence, and install policy). Reads only; the world is not opened.
+
+| Flag | Argument | Default | Meaning |
+| ---- | -------- | ------- | ------- |
+| `<DIR>` | directory path | required | Directory of the world (holding `journal.jsonl`). |
+| `--json` | switch | off | Print one JSON object instead of text lines. |
+
+### `program policy`
+
+Sets how the world's bundle install follows later versions. The change is journaled and survives a restart.
+
+| Flag | Argument | Default | Meaning |
+| ---- | -------- | ------- | ------- |
+| `<DIR>` | directory path | required | Directory of the world (holding `journal.jsonl`). |
+| `<POLICY>` | `pinned` or `tracking` | required positional | `pinned` keeps the exact installed content hash; `tracking` discovers later versions on the install's own `(author, name)` line. |
+| `--json` | switch | off | Print one JSON object instead of text lines. |
+
 ## `journal check` and `journal backup`
 
 Inspects or copies a durable world directory's `journal.jsonl`. Local only; no host is contacted. The local read-only reports over the same directory are `fork`, `provenance` and `owner` in [World commands: joining and playing](cli-worlds.md).
