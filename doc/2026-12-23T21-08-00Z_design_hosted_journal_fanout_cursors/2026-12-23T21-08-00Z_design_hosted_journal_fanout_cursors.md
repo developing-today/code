@@ -156,3 +156,13 @@ The D1 store (`src/d1-bridge-store.ts`) now numbers its log the same way, and a 
 - The backfill is one D1 transaction per page and derives the next reserved offset from the rows already numbered, so concurrent writers share no cursor.
 - Tenant Worker scripts keep the code they were uploaded with, so an older script can keep appending without offsets. Once the reserved range is full, any entry still without an offset takes the next live one at the next backfill. Its offset can then be later than a newer event's from the same author, only while an older and a newer script write the same tenant during a script re-upload.
 - The D1 rehome replays in its own order, then `adoptLogOffsets` replaces the D1 numbering with the source's, so a reader's cursor keeps its meaning across the move. A rehome run again after success adopts again, which is harmless.
+
+## 2026-12-23T23-10-00Z Update: slice 2
+
+`src/log-consumers.ts` (#29595) implements the groups over either store. This step wires them up:
+
+- `src/log-routes.ts` serves `/v1/log`, `/v1/log/groups` and `/v1/log/groups/{group}` (create, state, `poll`, `commit`, `seek`) on the UserDO, behind the front door's binding authentication, for whichever store holds the tenant's log.
+- A leased poll returns at most 64 entries and includes each event's id and signed bytes, so a reader needs no peer session.
+- `bridge_consumer_groups` is created with the bridge schema in both stores and joins `MIGRATED_TABLES`. The D1 rehome copies each group's cursor, without leases.
+
+Cross-tenant operator groups (section 6) and the push hint (slice 4) are not built yet. The first reader (slice 3) is next.

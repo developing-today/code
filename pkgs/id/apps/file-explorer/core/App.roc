@@ -2,6 +2,7 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import layout.Layout
+import lib.RocText
 
 ## File Explorer — Composable two-pane `id-layout` explorer over the ID store
 ## and capability-gated (`client.file.read`) scoped local filesystem.
@@ -200,8 +201,8 @@ is_path_traversal = |raw_path| {
     len = List.len(bytes)
     has_nul_or_bs = List.any(bytes, |b| b == 0 or b == 92)
     starts_slash = len > 0 and byte_at(bytes, 0) == 47
-    clean = bytes_to_str(bytes)
-    low = bytes_to_str(lowercase_bytes(bytes))
+    clean = RocText.text_of(bytes)
+    low = RocText.text_of(lowercase_bytes(bytes))
     has_nul_or_bs
         or starts_slash
         or clean == ".."
@@ -689,9 +690,9 @@ split_first_word = |s| {
     len = List.len(bytes)
     i0 = skip_sp(bytes, 0, len)
     i1 = skip_non_sp(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
+    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
     i2 = skip_sp(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
+    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
     { first: first, rest: rest }
 }
 
@@ -709,7 +710,7 @@ trim_spaces_str = |s| {
     len = List.len(bytes)
     i0 = skip_sp(bytes, 0, len)
     i1 = trim_sp_end(bytes, len)
-    if i0 >= i1 { "" } else { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) }
+    if i0 >= i1 { "" } else { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) }
 }
 
 trim_sp_end : List(U8), U64 -> U64
@@ -720,19 +721,13 @@ lower_byte : U8 -> U8
 lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
 
 lower_ascii : Str -> Str
-lower_ascii = |s| bytes_to_str(List.map(Str.to_utf8(s), lower_byte))
+lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), lower_byte))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bs| List.map(bs, lower_byte)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 is_hex64 : Str -> Bool
 is_hex64 = |s| {

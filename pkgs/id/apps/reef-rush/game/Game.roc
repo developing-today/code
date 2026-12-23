@@ -7,6 +7,7 @@
 import rng.Rng
 import lib.RocText
 import kit.Record
+import lib.RocList
 
 
 Agent : { id : U64, x : I64, y : I64, vx : I64, vy : I64 }
@@ -265,9 +266,6 @@ seed_count = 90
 beds : List(Bed)
 beds = [{ x: 175, y: 150 }, { x: 825, y: 150 }, { x: 825, y: 850 }, { x: 175, y: 850 }]
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 budget : U64 -> U64
 budget = |difficulty| if difficulty == 1 { 72 } else if difficulty == 2 { 56 } else { 44 }
 
@@ -336,7 +334,7 @@ swim_tick = |sim, target_x, target_y| {
 
 swim : Model -> Model
 swim = |m| {
-    sim = List.fold(indices(ticks_per_swim), m.sim, |acc, _i| swim_tick(acc, lure_x(m), lure_y(m)))
+    sim = List.fold(RocList.indices(ticks_per_swim), m.sim, |acc, _i| swim_tick(acc, lure_x(m), lure_y(m)))
     moves = m.moves + 1
     fed = if in_bed(sim, current_bed(m)) * 2 >= school_size { m.fed + 1 } else { m.fed }
     phase = if fed == 4 { "won" } else if moves >= budget(m.difficulty) { "lost" } else { "in_progress" }
@@ -409,7 +407,7 @@ square = |m, col, row| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(grid_rows), |row| Str.join_with(List.map(indices(grid_columns), |col| square(m, col, row)), "")), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(grid_rows), |row| Str.join_with(List.map(RocList.indices(grid_columns), |col| square(m, col, row)), "")), "\n")
 
 notice : Model -> Str
 notice = |m|
@@ -489,7 +487,7 @@ expect Str.contains(records(play(new_game(0), route_zero)), "\"outcome\":\"won\"
 
 expect {
     initial = begin(5, 3)
-    lost = List.fold(indices(44), initial, |m, _i| update(m, 1, "x"))
+    lost = List.fold(RocList.indices(44), initial, |m, _i| update(m, 1, "x"))
     retry = update(lost, 1, "r")
     lost.phase == "lost" and lost.moves == 44 and
         Str.contains(view(lost), "R retry same level") and

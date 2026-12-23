@@ -2,6 +2,8 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import rng.Rng
+import lib.RocText
+import lib.RocList
 
 ## pentomino-tiling: cover a rectangle with all twelve pentominoes, each
 ## used once, turned and flipped as you like.
@@ -188,11 +190,11 @@ shape_text : List(Cell) -> Str
 shape_text = |shape_cells| {
     h = List.fold(shape_cells, 0, |acc, x| if x.r + 1 > acc { x.r + 1 } else { acc })
     w = List.fold(shape_cells, 0, |acc, x| if x.c + 1 > acc { x.c + 1 } else { acc })
-    Str.join_with(List.map(seq(h), |r| bytes_to_str(List.map(seq(w), |c| if List.any(shape_cells, |x| x == { r: r, c: c }) { 35 } else { 46 }))), "/")
+    Str.join_with(List.map(seq(h), |r| RocText.text_of(List.map(seq(w), |c| if List.any(shape_cells, |x| x == { r: r, c: c }) { 35 } else { 46 }))), "/")
 }
 
 letter : U8 -> Str
-letter = |p| bytes_to_str([p])
+letter = |p| RocText.text_of([p])
 
 ## A piece name typed in either case, or 0.
 piece_of : Str -> U8
@@ -212,7 +214,7 @@ deal = |model| {
     puzzle = model.puzzle + 1
     lines = List.get(boards, (model.seed + puzzle) % List.len(boards)) ?? []
     variant = (Rng.step(model.seed * 2654435761 + puzzle * 40503 + 7) / 1024) % 4
-    across = if variant % 2 == 1 { List.map(lines, |l| bytes_to_str(backwards(Str.to_utf8(l)))) } else { lines }
+    across = if variant % 2 == 1 { List.map(lines, |l| RocText.text_of(backwards(Str.to_utf8(l)))) } else { lines }
     turned = if variant >= 2 { backwards(across) } else { across }
     height = List.len(turned)
     width = List.len(Str.to_utf8(List.first(turned) ?? ""))
@@ -554,11 +556,11 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "PENTOMINO-1" {
+        if RocJson.get_string_or(obj, "v", "") != "PENTOMINO-1" {
             init(0)
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
-            viewer = json_str_or(obj, "viewer", "p1")
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
             moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
             steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or List.len(moves) > max_moves or !(List.any(viewers, |v| v == viewer)) {
@@ -568,7 +570,7 @@ restore = |raw| match RocJson.decode(raw) {
                 if Str.starts_with(played.last_msg, "ERROR") or List.len(played.moves) != List.len(moves) {
                     init(0)
                 } else {
-                    { ..played, viewer: viewer, steps: steps, last_msg: json_str_or(obj, "last_msg", "") }
+                    { ..played, viewer: viewer, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
                 }
             }
         }
@@ -592,22 +594,10 @@ backwards : List(a) -> List(a)
 backwards = |list| List.fold(list, [], |acc, x| List.prepend(acc, x))
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
@@ -634,12 +624,6 @@ parse_u64_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => RocJson.as_string_or(v, fallback)
-    Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str
@@ -700,7 +684,7 @@ expect {
     and List.len(List.keep_if(seq(30), |s| init(s + 1).rows == 6)) > 0
     and List.len(List.keep_if(seq(30), |s| init(s + 1).rows == 5)) > 0
     and List.len(List.keep_if(seq(30), |s| init(s + 1).rows == 4)) > 0
-    and List.all(seq(20), |s| good_board(List.map(seq(init(s + 1).rows), |r| bytes_to_str(List.sublist(init(s + 1).solution, { start: r * init(s + 1).cols, len: init(s + 1).cols })))))
+    and List.all(seq(20), |s| good_board(List.map(seq(init(s + 1).rows), |r| RocText.text_of(List.sublist(init(s + 1).solution, { start: r * init(s + 1).cols, len: init(s + 1).cols })))))
 }
 
 # Placing, removing and undoing.
@@ -786,7 +770,7 @@ expect {
     m = run(init(13), ["hint", "hint"])
     r = records(m)
     has_text(r, "\"app_id\":\"pentomino-tiling\"") and has_text(r, "\"board\"") and has_text(r, "\"covered\"")
-    and !(has_text(r, "solution")) and !(has_text(r, bytes_to_str(List.sublist(m.solution, { start: 0, len: m.cols }))))
+    and !(has_text(r, "solution")) and !(has_text(r, RocText.text_of(List.sublist(m.solution, { start: 0, len: m.cols }))))
     and has_text(view(m), "Pentomino Tiling") and has_text(stdio_view(m), "PENTOMINO viewer=p1 puzzle=1")
     and has_text(stdio_view(m), "10 of 60 cells covered")
 }

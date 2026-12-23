@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { BRIDGE_SCHEMA, BridgeStore } from "../src/bridge-store.ts";
-import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
+import { D1_BRIDGE_SCHEMA, D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
 import { adoptLogOffsets, rehomeEventLog } from "../src/d1-rehome.ts";
 import { importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
@@ -177,10 +177,11 @@ test("the D1 rehome keeps the Durable Object's offsets, and D1 numbers on", asyn
   const batches = await mixedBatches();
   const source = doStore();
   for (const [i, batch] of batches.entries()) source.ingestBatch(batch, NOW + i);
-  const { store: target } = await d1Store();
+  const { store: target, db } = await d1Store();
   await rehomeEventLog(source, target, NOW + 10);
   assert.deepEqual(shape(await target.logOffsetsAfter(0)), shape(source.logOffsetsAfter(0)));
   assert.equal(await target.logHead(), source.logHead());
+  assert.deepEqual(db.prepare("SELECT group_id FROM bridge_consumer_groups").all(), []);
   // Adoption again is harmless.
   assert.equal(await adoptLogOffsets(source, target), source.logOffsetsAfter(0).length);
   const c = await importIdKey(new Uint8Array(32).fill(85));
@@ -226,3 +227,188 @@ function fakeD1Wrap(db: DatabaseSync): D1Binding {
     },
   };
 }
+
+test("the D1 rehome copies consumer-group cursors without their leases", async () => {
+  const batches = await mixedBatches();
+  const sourceDb = new DatabaseSync(":memory:");
+  const sql = {
+    exec(query: string, ...params: unknown[]) {
+      const stmt = sourceDb.prepare(query);
+      if (/^\s*select/i.test(query)) {
+        const rows = stmt.all(...(params as never[])) as Record<string, unknown>[];
+        return { toArray: () => rows };
+      }
+      stmt.run(...(params as never[]));
+      return { toArray: () => [] as Record<string, unknown>[] };
+    },
+  };
+  for (const statement of BRIDGE_SCHEMA) sql.exec(statement);
+  const source = new BridgeStore(sql as never);
+  for (const [i, batch] of batches.entries()) source.ingestBatch(batch, NOW + i);
+  sql.exec(
+    `INSERT INTO bridge_consumer_groups (group_id, committed, lease_id, lease_holder, lease_until, lease_from, lease_to, created_ms, updated_ms)
+     VALUES ('search', 3, 'l1', 'w1', ${NOW + 60_000}, 4, 5, ${NOW}, ${NOW}), ('meter', 0, NULL, NULL, NULL, NULL, NULL, ${NOW}, ${NOW})`,
+  );
+  const { store: target, db } = await d1Store();
+  await rehomeEventLog(source, target, NOW + 10);
+  assert.deepEqual(
+    db
+      .prepare("SELECT group_id, committed, lease_id FROM bridge_consumer_groups ORDER BY group_id")
+      .all()
+      .map((r) => ({ ...r })),
+    [
+      { group_id: "meter", committed: 0, lease_id: null },
+      { group_id: "search", committed: 3, lease_id: null },
+    ],
+  );
+});
+
+test("the D1 canonical shape reads each author's chain in one query, not one per event", async () => {
+  const a = await importIdKey(new Uint8Array(32).fill(86));
+  const { binding } = fakeD1();
+  let queries = 0;
+  const counted: D1Binding = {
+    prepare(query: string) {
+      queries++;
+      return binding.prepare(query);
+    },
+    batch: (statements) => binding.batch(statements),
+  };
+  const store = new D1BridgeStore(counted);
+  await store.ensureSchema();
+  const events = await chainOf(a, 40);
+  await store.ingestBatch(events, NOW);
+  queries = 0;
+  const shape = await store.canonical();
+  assert.equal(shape.applied[a.publicHex].length, 40);
+  assert.equal(shape.applied[a.publicHex][39], events[39].id);
+  assert.ok(queries < 12, `expected a bounded number of queries for canonical(), got ${queries}`);
+});
+
+test("a D1 pull queries only the authors with something past the caller's frontier", async () => {
+  const { binding } = fakeD1();
+  let queries = 0;
+  const counted: D1Binding = {
+    prepare(query: string) {
+      queries++;
+      return binding.prepare(query);
+    },
+    batch: (statements) => binding.batch(statements),
+  };
+  const store = new D1BridgeStore(counted);
+  await store.ensureSchema();
+  const keys = await Promise.all(Array.from({ length: 30 }, (_, i) => importIdKey(new Uint8Array(32).fill(100 + i))));
+  const chains = await Promise.all(keys.map((k) => chainOf(k, 2)));
+  await store.ingestBatch(chains.flat(), NOW);
+  const positions = new Map(keys.map((k) => [k.publicHex, 2]));
+  const behind = keys[7].publicHex;
+  positions.set(behind, 1);
+  queries = 0;
+  const page = await store.eventsFrom(positions, 10);
+  assert.deepEqual(
+    page.events.map((e) => [e.author, e.seq]),
+    [[behind, 1]],
+  );
+  assert.equal(page.more, false);
+  assert.ok(queries <= 3, `expected a pull to skip caught-up authors, got ${queries} queries`);
+  // A full page at one author's end still reports a later author's events.
+  positions.set(keys[20].publicHex, 0);
+  const sorted = [behind, keys[20].publicHex].sort();
+  const full = await store.eventsFrom(positions, 1);
+  assert.equal(full.events[0].author, sorted[0]);
+  assert.equal(full.more, true);
+});
+
+test("a D1 log set up before the offset tables gains them on first use", async () => {
+  const { binding, db } = fakeD1();
+  // The schema a tenant rehomed before #22870 was created with.
+  for (const statement of D1_BRIDGE_SCHEMA) {
+    if (!statement.includes("bridge_log_offsets") && !statement.includes("bridge_consumer_groups")) db.exec(statement);
+  }
+  const a = await importIdKey(new Uint8Array(32).fill(87));
+  // The UserDO opens the store per request without ensureSchema.
+  const store = new D1BridgeStore(binding);
+  const outcomes = await store.ingestBatch(await chainOf(a, 2), NOW);
+  assert.deepEqual(
+    outcomes.map((o) => o.kind),
+    ["accepted", "accepted"],
+  );
+  assert.equal(await store.logHead(), 2);
+  assert.equal(await new D1BridgeStore(binding).logOffsetsReady(), true);
+});
+
+test("the D1 stored-bytes meter is kept by triggers and always equals a full recount", async () => {
+  const { binding, db } = fakeD1();
+  const a = await importIdKey(new Uint8Array(32).fill(88));
+  const b = await importIdKey(new Uint8Array(32).fill(89));
+  // A database that already held events before the meter existed.
+  for (const statement of D1_BRIDGE_SCHEMA) {
+    if (!statement.includes("stored_bytes")) db.exec(statement);
+  }
+  const old = new D1BridgeStore(binding);
+  const aChain = await chainOf(a, 4);
+  await old.ingestBatch(aChain.slice(0, 2), NOW);
+  db.exec("DELETE FROM bridge_meta WHERE key = 'stored_bytes'");
+  for (const t of [
+    "events_ins",
+    "events_del",
+    "proofs_ins",
+    "proofs_del",
+    "waiting_pre",
+    "waiting_ins",
+    "waiting_del",
+  ]) {
+    db.exec(`DROP TRIGGER IF EXISTS bridge_bytes_${t}`);
+  }
+  const store = new D1BridgeStore(fakeD1Wrap(db));
+  await store.ensureSchema();
+  assert.equal(await store.storedBytes(), await store.sumStoredBytes());
+
+  // Waiting, release, a fork and expiry all move the meter.
+  const bChain = await chainOf(b, 3);
+  await store.ingestBatch([bChain[2], bChain[1]], NOW + 1);
+  assert.equal(await store.storedBytes(), await store.sumStoredBytes());
+  await store.ingestBatch([bChain[0], ...aChain.slice(2)], NOW + 2);
+  const rival = await signEvent(a, {
+    seq: 3,
+    backlink: aChain[2].idBytes,
+    kind: "message",
+    body: new TextEncoder().encode("rival"),
+  });
+  await store.ingestBatch([rival], NOW + 3);
+  assert.equal(await store.storedBytes(), await store.sumStoredBytes());
+  const c = await importIdKey(new Uint8Array(32).fill(90));
+  const cChain = await chainOf(c, 2);
+  await store.ingestBatch([cChain[1]], NOW + 4);
+  await store.expireWaiting(NOW + 4 + 8 * 24 * 3600 * 1000);
+  assert.equal(await store.storedBytes(), await store.sumStoredBytes());
+  assert.ok((await store.storedBytes()) > 0);
+});
+
+test("a D1 pull and a HELLO read no table of events in full", async () => {
+  const { binding, db } = fakeD1();
+  const seen: string[] = [];
+  const watched: D1Binding = {
+    prepare(query: string) {
+      seen.push(query);
+      return binding.prepare(query);
+    },
+    batch: (statements) => binding.batch(statements),
+  };
+  const store = new D1BridgeStore(watched);
+  await store.ensureSchema();
+  const keys = await Promise.all([91, 92, 93].map((f) => importIdKey(new Uint8Array(32).fill(f))));
+  for (const k of keys) await store.ingestBatch(await chainOf(k, 3), NOW);
+  seen.length = 0;
+  await store.heads();
+  await store.eventsFrom(new Map(keys.map((k) => [k.publicHex, 3])), 10);
+  const scans = seen
+    .filter((q) => /^\s*select/i.test(q))
+    .flatMap((q) => {
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${q}`).all(...new Array((q.match(/\?/g) ?? []).length).fill("")) as {
+        detail: string;
+      }[];
+      return plan.map((p) => p.detail).filter((d) => /^SCAN (bridge_events|e)\b/.test(d));
+    });
+  assert.deepEqual(scans, []);
+});

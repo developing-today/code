@@ -1,6 +1,7 @@
 # Five hands of Jacks or Better. Choice is a card index and pick
 # stores five hold bits. A draw replaces unheld cards left to right.
 import lib.RocText
+import rng.Rng
 
 Model : {
     seed : U64, rng : U64, chips : U64, rounds : U64,
@@ -30,13 +31,8 @@ Draw : { rng : U64, index : U64 }
 
 sample : U64, U64 -> Draw
 sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else {
-        { rng: next, index: raw % width }
-    }
+    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 text_at : List(Str), U64 -> Str

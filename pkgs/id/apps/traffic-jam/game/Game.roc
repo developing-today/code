@@ -1,4 +1,6 @@
 import lib.RocJson
+import lib.RocText
+import lib.RocList
 
 ## Traffic Jam: slide the red car X out of a gridlocked 6x6 lot.
 ##
@@ -126,7 +128,7 @@ init = |seed| {
 board : Model, U64 -> Model
 board = |model, ep| {
     cells = lot_bytes(level_of(ep))
-    cars = List.fold(range(0, size * size), [], |acc, i| {
+    cars = List.fold(RocList.range(0, size * size), [], |acc, i| {
         b = List.get(cells, i) ?? 46
         if b == 46 or List.any(acc, |c| c.id == b) {
             acc
@@ -177,7 +179,7 @@ path_of : Car, Str, U64 -> Try({ cells : List(U64), pos : U64 }, [Illegal])
 path_of = |car, dir, n| {
     row = car.pos / size
     col = car.pos % size
-    steps = range(0, n)
+    steps = RocList.range(0, n)
     if n == 0 {
         Err(Illegal)
     } else if car.horiz and dir == "r" and col + car.len + n <= size {
@@ -198,7 +200,7 @@ path_of = |car, dir, n| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "" {
         model
     } else if Str.contains(raw, "{") {
@@ -220,7 +222,7 @@ update = |model, _player, raw| {
 ## `select <ID>`, or a slide such as `Bl2` (vehicle, direction, cells).
 canonical : List(Str) -> Try(Str, [Unknown])
 canonical = |args| {
-    first = lower(List.get(args, 0) ?? "")
+    first = RocText.lowercase(List.get(args, 0) ?? "")
     count = List.len(args)
     if count == 1 and (first == "undo" or first == "restart") {
         Ok(first)
@@ -239,7 +241,7 @@ canonical = |args| {
         }
     } else if count == 2 or count == 3 {
         id = vehicle_id(List.get(args, 0) ?? "")
-        dir = direction(lower(List.get(args, 1) ?? ""))
+        dir = direction(RocText.lowercase(List.get(args, 1) ?? ""))
         n = if count == 3 { U64.from_str(List.get(args, 2) ?? "") } else { Ok(1) }
         match (id, dir, n) {
             (Ok(i), Ok(d), Ok(k)) => Ok(slide_text({ id: i, dir: d, n: k }))
@@ -289,7 +291,7 @@ parse_slide = |text| {
         Err(Bad)
     } else {
         id = vehicle_id(byte_str(List.get(bytes, 0) ?? 0))
-        dir = direction(lower(byte_str(List.get(bytes, 1) ?? 0)))
+        dir = direction(RocText.lowercase(byte_str(List.get(bytes, 1) ?? 0)))
         rest = List.drop_first(bytes, 2)
         n =
             if List.is_empty(rest) {
@@ -457,7 +459,7 @@ toward = |car, x, y| {
 ## ---- views -------------------------------------------------------------------
 
 grid_rows : Model -> List(Str)
-grid_rows = |model| List.map(range(0, size), |y| Str.join_with(List.map(range(0, size), |x| cell_char(model, y * size + x)), ""))
+grid_rows = |model| List.map(RocList.range(0, size), |y| Str.join_with(List.map(RocList.range(0, size), |x| cell_char(model, y * size + x)), ""))
 
 cell_char : Model, U64 -> Str
 cell_char = |model, cell| match occupant(model, cell) {
@@ -583,17 +585,8 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 byte_str : U8 -> Str
 byte_str = |b| match Str.from_utf8([b]) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
     Ok(t) => t
     Err(_) => ""
 }
@@ -649,7 +642,7 @@ click = |x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary
 ## Every episode lays out a lot whose vehicles are two or three cells long,
 ## never overlap, include exactly one horizontal X on the exit row, and are
 ## cleared by their solution in exactly par moves.
-expect List.all(range(0, episode_count), |ep| {
+expect List.all(RocList.range(0, episode_count), |ep| {
     g = start_of(ep)
     level = level_of(ep)
     filled = List.count_if(lot_bytes(level), |b| b != 46)
@@ -662,7 +655,7 @@ expect List.all(range(0, episode_count), |ep| {
 
 ## No episode starts cleared, the bank is graded by par, and dropping the
 ## last move of a solution leaves X in the lot.
-expect List.all(range(0, episode_count), |ep| {
+expect List.all(RocList.range(0, episode_count), |ep| {
     g = start_of(ep)
     !(g.won) and !(play(g, List.drop_last(moves_of(ep), 1)).won)
 })

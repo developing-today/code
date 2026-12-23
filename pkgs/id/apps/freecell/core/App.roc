@@ -2,6 +2,8 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import rng.Rng
+import lib.RocText
+import lib.RocList
 
 ## freecell: FreeCell solitaire with numbered deals.
 ##
@@ -170,8 +172,8 @@ handle_move : Model, List(Str) -> Model
 handle_move = |model, args| {
     first = Str.to_utf8(arg(args, 0))
     compact = List.len(first) == 2
-    from_text = if compact { bytes_to_str(List.take_first(first, 1)) } else { arg(args, 0) }
-    to_text = if compact { bytes_to_str(List.drop_first(first, 1)) } else { arg(args, 1) }
+    from_text = if compact { RocText.text_of(List.take_first(first, 1)) } else { arg(args, 0) }
+    to_text = if compact { RocText.text_of(List.drop_first(first, 1)) } else { arg(args, 1) }
     count_text = if compact { arg(args, 1) } else { arg(args, 2) }
     from = parse_place(from_text)
     to = parse_place(to_text)
@@ -573,7 +575,7 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "FREECELL1" {
+        if RocJson.get_string_or(obj, "v", "") != "FREECELL1" {
             init(0)
         } else {
             deal_no = RocJson.get_u64_or(obj, "deal", 0)
@@ -599,7 +601,7 @@ restore = |raw| match RocJson.decode(raw) {
                     moves: RocJson.get_u64_or(obj, "moves", 0),
                     journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
                     steps: RocJson.get_u64_or(obj, "steps", 0),
-                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY freecell")),
+                    last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY freecell")),
                 }
             }
         }
@@ -629,7 +631,7 @@ suit_chars : List(U8)
 suit_chars = Str.to_utf8("CDHS")
 
 card_name : U64 -> Str
-card_name = |card| if card >= 52 { "none" } else { bytes_to_str([List.get(rank_chars, rank(card)) ?? 63, List.get(suit_chars, suit(card)) ?? 63]) }
+card_name = |card| if card >= 52 { "none" } else { RocText.text_of([List.get(rank_chars, rank(card)) ?? 63, List.get(suit_chars, suit(card)) ?? 63]) }
 
 deck_text : List(U64) -> Str
 deck_text = |cards| Str.join_with(List.map(cards, card_name), " ")
@@ -676,22 +678,10 @@ log = |model, line| { ..model, journal: List.take_last(List.append(model.journal
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
@@ -718,12 +708,6 @@ parse_u64_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => RocJson.as_string_or(v, fallback)
-    Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str

@@ -1,6 +1,7 @@
 import lib.RocCap
 import kit.Tape
 import rng.Rng
+import lib.RocList
 
 # Domino Topple: build a chain reaction that knocks over every flag.
 #
@@ -77,9 +78,6 @@ flag = 9
 
 downed : U64
 downed = 10
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
@@ -245,7 +243,7 @@ tick = |m| {
 ## ---- play ----------------------------------------------------------------------
 
 placed : Model -> U64
-placed = |m| List.len(List.keep_if(indices(List.len(m.field)), |c| c != m.starter and standing(field_at(m, c))))
+placed = |m| List.len(List.keep_if(RocList.indices(List.len(m.field)), |c| c != m.starter and standing(field_at(m, c))))
 
 steer : Model, Str -> Model
 steer = |m, key| {
@@ -332,7 +330,7 @@ glyph = |m, c| {
 board : Model -> Str
 board = |m| {
     w = width(m.difficulty)
-    Str.join_with(List.map(indices(height(m.difficulty)), |y| "${Str.join_with(List.map(indices(w), |x| glyph(m, y * w + x)), "")} |"), "\n")
+    Str.join_with(List.map(RocList.indices(height(m.difficulty)), |y| "${Str.join_with(List.map(RocList.indices(w), |x| glyph(m, y * w + x)), "")} |"), "\n")
 }
 
 notice : Model -> Str
@@ -393,7 +391,7 @@ repeat : Str, U64 -> Str
 repeat = |text, n| Str.join_with(List.repeat(text, n), "")
 
 cells_of : Model, U64 -> List(U64)
-cells_of = |m, code| List.keep_if(indices(List.len(m.field)), |c| field_at(m, c) == code)
+cells_of = |m, code| List.keep_if(RocList.indices(List.len(m.field)), |c| field_at(m, c) == code)
 
 ## Seed 0 on Normal: a fork under the starter, a ball along the bottom row,
 ## and a ball up column 7 that forks into two more balls.

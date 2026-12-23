@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import rng.Rng
+import lib.RocList
 
 ## mexican-train: Mexican Train dominoes with a double-twelve set for two to
 ## four seats, personal trains, the Mexican train, train markers, doubles
@@ -634,13 +635,13 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "MEXTRAIN-1" {
+        if RocJson.get_string_or(obj, "v", "") != "MEXTRAIN-1" {
             init(0)
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
             players = RocJson.get_u64_or(obj, "players", 0)
             rounds = RocJson.get_u64_or(obj, "rounds", 0)
-            viewer = json_str_or(obj, "viewer", "p1")
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
             moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
             steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or players < 2 or players > max_seats or rounds < 1 or rounds > max_rounds or List.len(moves) > max_moves or !(seat_index(viewer) < players or viewer == "spectator") {
@@ -650,7 +651,7 @@ restore = |raw| match RocJson.decode(raw) {
                 if Str.starts_with(played.last_msg, "ERROR") or List.len(played.moves) != List.len(moves) {
                     init(0)
                 } else {
-                    { ..played, viewer: viewer, steps: steps, last_msg: json_str_or(obj, "last_msg", "") }
+                    { ..played, viewer: viewer, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
                 }
             }
         }
@@ -688,13 +689,7 @@ log = |model, line| { ..model, journal: List.take_last(List.append(model.journal
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -724,12 +719,6 @@ parse_u64_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => RocJson.as_string_or(v, fallback)
-    Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str

@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # A two-player game of Go on a 9x9 board, scored by area with a komi of 7.
 #
@@ -49,7 +50,7 @@ init = |_seed| { board: empty_board, previous: empty_board, turn: "X", passes: 0
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(0)
     } else if model.winner != "" {
@@ -197,25 +198,6 @@ bytes_to_str : List(U8), Str -> Str
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
     Ok(text) => text
     Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
 }
 
 field = |value, key|

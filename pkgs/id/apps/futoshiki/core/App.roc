@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocList
 
 ## futoshiki: 5x5 Futoshiki with seeded deals that each have one solution.
 ##
@@ -593,13 +594,13 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "FUTOSHIKI1" {
+        if RocJson.get_string_or(obj, "v", "") != "FUTOSHIKI1" {
             init(0)
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
             puzzle = RocJson.get_u64_or(obj, "puzzle", 999)
             transform = RocJson.get_u64_or(obj, "transform", 999)
-            cell_bytes = Str.to_utf8(json_str_or(obj, "cells", ""))
+            cell_bytes = Str.to_utf8(RocJson.get_string_or(obj, "cells", ""))
             cells = List.map(cell_bytes, digit_value)
             pencils = List.map(RocJson.get_array_or(obj, "pencils", []), json_num)
             header_ok = seed >= 1 and seed <= max_seed and puzzle < List.len(bank) and transform < 16
@@ -621,7 +622,7 @@ restore = |raw| match RocJson.decode(raw) {
                         hints: RocJson.get_u64_or(obj, "hints", 0),
                         journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
                         steps: RocJson.get_u64_or(obj, "steps", 0),
-                        last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY futoshiki")),
+                        last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY futoshiki")),
                     }
                 }
             }
@@ -642,13 +643,7 @@ log = |model, line| { ..model, journal: List.take_last(List.append(model.journal
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -677,12 +672,6 @@ parse_u64_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => RocJson.as_string_or(v, fallback)
-    Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str

@@ -2,6 +2,8 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import rng.Rng
+import lib.RocText
+import lib.RocList
 
 ## battleship: two-player Battleship with per-viewer views and committed
 ## placements.
@@ -745,19 +747,19 @@ word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digit
 sha256_hex : List(U8) -> Str
 sha256_hex = |bytes| {
     hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    bytes_to_str(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
+    RocText.text_of(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
 }
 
 # --- Formatting and parsing helpers ----------------------------------------
 
 row_letter : U64 -> Str
-row_letter = |row| bytes_to_str([(65 + row).to_u8_wrap()])
+row_letter = |row| RocText.text_of([(65 + row).to_u8_wrap()])
 
 lower : Str -> Str
-lower = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+lower = |text| RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 upper : Str -> Str
-upper = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
+upper = |text| RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
 
 fmt_coord : U64 -> Str
 fmt_coord = |cell| "${row_letter(cell / side)}${U64.to_str(cell % side + 1)}"
@@ -792,13 +794,7 @@ holds = |list, value| List.any(list, |x| x == value)
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 keep_oks : List(a), (a -> Try(b, e)) -> List(b)
 keep_oks = |list, f| List.fold(list, [], |acc, x| match f(x) {
@@ -807,7 +803,7 @@ keep_oks = |list, f| List.fold(list, [], |acc, x| match f(x) {
 })
 
 short_commit : Str -> Str
-short_commit = |commit| bytes_to_str(List.take_first(Str.to_utf8(commit), 16))
+short_commit = |commit| RocText.text_of(List.take_first(Str.to_utf8(commit), 16))
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -837,12 +833,6 @@ parse_u64_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
 }
 
 json_u64_or : RocJson, Str, U64 -> U64

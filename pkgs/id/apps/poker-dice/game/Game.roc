@@ -1,6 +1,7 @@
 # Eight rounds for each of four seats. Five dice, the first roll and up
 # to two re-rolls holding any dice, then the hand stands as a poker hand.
 import lib.RocText
+import rng.Rng
 
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
@@ -55,11 +56,8 @@ number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(byt
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
 sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else { { rng: next, index: raw % width } }
+    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 faces : List(U64)

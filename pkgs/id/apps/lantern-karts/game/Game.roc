@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # Three laps of the festival route. Both karts read the same pre-tick
 # state for drafting. Finishing together is a tie, even at different speeds.
@@ -120,7 +121,7 @@ steer = |car, key| {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, ev| {
-    key = if List.len(Str.to_utf8(ev)) <= 512 { trim_ascii(ev) } else { "" }
+    key = if List.len(Str.to_utf8(ev)) <= 512 { RocText.trim(ev) } else { "" }
     if key == "reset" {
         init(0)
     } else if over(m) {
@@ -202,7 +203,7 @@ records = |m| {
 # Save a version, both pending controls and two bytes per completed
 # tick. Each kart moves at least once per two ticks, so 144 ticks suffice.
 snapshot : Model -> Str
-snapshot = |m| bytes_to_str(List.concat([75, 49, m.a.input, m.b.input], m.tape), "")
+snapshot = |m| RocText.text_of(List.concat([75, 49, m.a.input, m.b.input], m.tape))
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, index| match List.get(bytes, index) {
@@ -229,31 +230,6 @@ restore = |text| {
         candidate = if over(m) or !valid(m.a, a) or !valid(m.b, b) { m } else { { ..m, a: with_input(m.a, a), b: with_input(m.b, b) } }
         if snapshot(candidate) == text { candidate } else { init(0) }
     }
-}
-
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
 }
 
 field = |value, name|

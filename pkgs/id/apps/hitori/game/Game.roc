@@ -1,4 +1,6 @@
 import lib.RocJson
+import lib.RocList
+import lib.RocText
 
 ## Hitori: shade cells of a square digit grid so that
 ## - no digit repeats among the unshaded cells of any row or column,
@@ -78,7 +80,7 @@ rng_next = |state| {
 shuffle : List(U64), U64 -> { items : List(U64), state : U64 }
 shuffle = |items, state| {
     n = List.len(items)
-    List.fold(range(0, n), { items, state }, |acc, k| {
+    List.fold(RocList.range(0, n), { items, state }, |acc, k| {
         i = n - 1 - k
         if i == 0 {
             acc
@@ -107,20 +109,20 @@ init = |seed| deal(seed, List.get(sizes, seed % List.len(sizes)) ?? 5)
 deal : U64, U64 -> Model
 deal = |seed, n| {
     state0 = rng_next(U64.bitwise_xor(seed, 11400714819323198485))
-    rows = shuffle(range(0, n), state0)
-    cols = shuffle(range(0, n), rows.state)
-    labels = shuffle(range(1, n + 1), cols.state)
-    latin = List.map(range(0, n * n), |i| {
+    rows = shuffle(RocList.range(0, n), state0)
+    cols = shuffle(RocList.range(0, n), rows.state)
+    labels = shuffle(RocList.range(1, n + 1), cols.state)
+    latin = List.map(RocList.range(0, n * n), |i| {
         r = List.get(rows.items, i / n) ?? 0
         c = List.get(cols.items, i % n) ?? 0
         List.get(labels.items, (r + c) % n) ?? 1
     })
-    order = shuffle(range(0, n * n), labels.state)
+    order = shuffle(RocList.range(0, n * n), labels.state)
     answer = List.fold(order.items, List.repeat(Bool.False, n * n), |acc, i| {
         trial = set_bool(acc, i, Bool.True)
         if List.any(neighbours(n, i), |j| List.get(acc, j) ?? Bool.False) or !(connected(n, trial)) { acc } else { trial }
     })
-    digits = List.fold(range(0, n * n), { digits: latin, state: order.state }, |acc, i| {
+    digits = List.fold(RocList.range(0, n * n), { digits: latin, state: order.state }, |acc, i| {
         if !(List.get(answer, i) ?? Bool.False) {
             acc
         } else {
@@ -129,7 +131,7 @@ deal = |seed, n| {
             ## column, so this cell repeats a digit and has to go.
             r = i / n
             c = i % n
-            line = if s % 2 == 0 { List.map(range(0, n), |k| r * n + k) } else { List.map(range(0, n), |k| k * n + c) }
+            line = if s % 2 == 0 { List.map(RocList.range(0, n), |k| r * n + k) } else { List.map(RocList.range(0, n), |k| k * n + c) }
             donors = List.keep_if(line, |j| j != i and !(List.get(answer, j) ?? Bool.False))
             count = List.len(donors)
             donor = if count == 0 { i } else { List.get(donors, (s / 2) % count) ?? i }
@@ -164,10 +166,10 @@ neighbours = |n, i| {
 ## True when the cells not shaded form one side-by-side connected region.
 connected : U64, List(Bool) -> Bool
 connected = |n, dark| {
-    whites = List.keep_if(range(0, n * n), |i| !(List.get(dark, i) ?? Bool.False))
+    whites = List.keep_if(RocList.range(0, n * n), |i| !(List.get(dark, i) ?? Bool.False))
     match List.first(whites) {
         Ok(start) => {
-            reached = List.fold(range(0, n * n), set_bool(List.repeat(Bool.False, n * n), start, Bool.True), |seen, _step| {
+            reached = List.fold(RocList.range(0, n * n), set_bool(List.repeat(Bool.False, n * n), start, Bool.True), |seen, _step| {
                 List.map_with_index(seen, |was, i| {
                     was or (!(List.get(dark, i) ?? Bool.False) and List.any(neighbours(n, i), |j| List.get(seen, j) ?? Bool.False))
                 })
@@ -186,9 +188,9 @@ duplicates : Model -> List(U64)
 duplicates = |model| {
     n = model.size
     dark = dark_of(model)
-    List.keep_if(range(0, n * n), |i| {
+    List.keep_if(RocList.range(0, n * n), |i| {
         d = List.get(model.digits, i) ?? 0
-        !(List.get(dark, i) ?? Bool.False) and List.any(range(0, n * n), |j| j != i and !(List.get(dark, j) ?? Bool.False) and (List.get(model.digits, j) ?? 0) == d and (j / n == i / n or j % n == i % n))
+        !(List.get(dark, i) ?? Bool.False) and List.any(RocList.range(0, n * n), |j| j != i and !(List.get(dark, j) ?? Bool.False) and (List.get(model.digits, j) ?? 0) == d and (j / n == i / n or j % n == i % n))
     })
 }
 
@@ -196,7 +198,7 @@ duplicates = |model| {
 touching : Model -> List(U64)
 touching = |model| {
     dark = dark_of(model)
-    List.keep_if(range(0, model.size * model.size), |i| (List.get(dark, i) ?? Bool.False) and List.any(neighbours(model.size, i), |j| List.get(dark, j) ?? Bool.False))
+    List.keep_if(RocList.range(0, model.size * model.size), |i| (List.get(dark, i) ?? Bool.False) and List.any(neighbours(model.size, i), |j| List.get(dark, j) ?? Bool.False))
 }
 
 solved : Model -> Bool
@@ -207,7 +209,7 @@ solved = |model| List.is_empty(duplicates(model)) and List.is_empty(touching(mod
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed, model.size) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
@@ -219,7 +221,7 @@ update = |model, _player, raw| {
     } else if List.len(args) == 1 {
         shorthand(model, command)
     } else {
-        apply_move(model, Str.join_with(List.map(args, lower), " "))
+        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
     }
 }
 
@@ -346,10 +348,10 @@ mark_char : U64 -> Str
 mark_char = |m| if m == shaded { "#" } else if m == circled { "o" } else { "." }
 
 mark_rows : Model -> List(Str)
-mark_rows = |model| List.map(range(0, model.size), |r| Str.join_with(List.map(List.sublist(model.marks, { start: r * model.size, len: model.size }), mark_char), ""))
+mark_rows = |model| List.map(RocList.range(0, model.size), |r| Str.join_with(List.map(List.sublist(model.marks, { start: r * model.size, len: model.size }), mark_char), ""))
 
 digit_rows : Model -> List(Str)
-digit_rows = |model| List.map(range(0, model.size), |r| Str.join_with(List.map(List.sublist(model.digits, { start: r * model.size, len: model.size }), |d| d.to_str()), ""))
+digit_rows = |model| List.map(RocList.range(0, model.size), |r| Str.join_with(List.map(List.sublist(model.digits, { start: r * model.size, len: model.size }), |d| d.to_str()), ""))
 
 view : Model -> Str
 view = |model| {
@@ -379,8 +381,8 @@ view = |model| {
             }
         "${body}${flag}"
     }
-    lines = List.map(range(0, n), |r| "${pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(range(0, n), |c| cell_text(r * n + c)), "")}")
-    header = "   ${Str.join_with(List.map(range(1, n + 1), |c| pad_left(c.to_str(), 2)), " ")}"
+    lines = List.map(RocList.range(0, n), |r| "${pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(RocList.range(0, n), |c| cell_text(r * n + c)), "")}")
+    header = "   ${Str.join_with(List.map(RocList.range(1, n + 1), |c| pad_left(c.to_str(), 2)), " ")}"
     status =
         if model.won {
             "SOLVED in ${List.len(model.history).to_str()} moves"
@@ -468,15 +470,6 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
 pad_left : Str, U64 -> Str
 pad_left = |text, width| {
     len = List.len(Str.to_utf8(text))
@@ -518,7 +511,7 @@ strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values
 solving_moves : Model -> List(Str)
 solving_moves = |model| {
     n = model.size
-    cells = List.keep_if(range(0, n * n), |i| List.get(model.answer, i) ?? Bool.False)
+    cells = List.keep_if(RocList.range(0, n * n), |i| List.get(model.answer, i) ?? Bool.False)
     List.map(cells, |i| "shade ${(i / n + 1).to_str()} ${(i % n + 1).to_str()}")
 }
 
@@ -535,14 +528,14 @@ expect deal(1, 7).digits != deal(2, 7).digits
 
 ## The generator's shading keeps shaded cells apart and the rest connected,
 ## shades something, and leaves every line free of repeats.
-expect List.all(range(0, 12), |s| {
+expect List.all(RocList.range(0, 12), |s| {
     g = init(s)
     answered = { ..g, marks: List.map(g.answer, |b| if b { shaded } else { plain }) }
     List.any(g.answer, |b| b) and solved(answered) and List.all(g.digits, |d| d >= 1 and d <= g.size)
 })
 
 ## The fresh deal has repeats to resolve and is not already solved.
-expect List.all(range(0, 8), |s| !(List.is_empty(duplicates(init(s)))) and !(init(s).won))
+expect List.all(RocList.range(0, 8), |s| !(List.is_empty(duplicates(init(s)))) and !(init(s).won))
 
 ## Illegal moves leave the state unchanged.
 expect {

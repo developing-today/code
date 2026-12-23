@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocList
 
 ## dipole-antenna: element lengths for half-wave dipoles, quarter-wave
 ## verticals and folded dipoles.
@@ -368,10 +369,10 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "DIPOLE1" {
+        if RocJson.get_string_or(obj, "v", "") != "DIPOLE1" {
             init(0)
         } else {
-            input = Line.format_line(json_str_or(obj, "input", ""))
+            input = Line.format_line(RocJson.get_string_or(obj, "input", ""))
             inputs = List.map(RocJson.get_array_or(obj, "saved", []), |v| Line.format_line(json_as_str(v)))
             current = if input == "" { Ok("") } else { recomputed(input) }
             saved = List.map(inputs, |s| { input: s, result: recomputed(s) ?? "" })
@@ -386,7 +387,7 @@ restore = |raw| match RocJson.decode(raw) {
                         saved: saved,
                         journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
                         steps: RocJson.get_u64_or(obj, "steps", 0),
-                        last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY dipole-antenna")),
+                        last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY dipole-antenna")),
                     }
                 }
             }
@@ -407,13 +408,7 @@ log = |model, line| { ..model, journal: List.take_last(List.append(model.journal
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -442,12 +437,6 @@ parse_u64_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => RocJson.as_string_or(v, fallback)
-    Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str
