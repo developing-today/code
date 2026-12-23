@@ -111,7 +111,7 @@ export function resultArchive({storage, prefix, owner, room='hotel', current, re
   }
   function sync(){
     if(!valid()||!page)return
-    if(!ready()){retry();return}
+    if(!ready()){if(entries().some(item=>item.pending))retry();return}
     if(sending)return sending
     const start=generation
     sending=Promise.resolve().then(async()=>{
@@ -203,8 +203,9 @@ export function personal(api) {
   return [...groups.values()].map(best)
 }
 function best(rows) {
-  const longest=rows.reduce((a,b)=>a.ticks>=b.ticks?a:b)
   const list=rows.sort(compare).slice(0,top)
+  // When several rounds tie for duration, prefer the highest score.
+  const longest=rows.reduce((a,b)=>a.ticks>=b.ticks?a:b)
   if (!list.includes(longest)) list.push(longest)
   return list
 }
@@ -543,7 +544,8 @@ export function boards(api,game,transcript) {
     clear.textContent='Clear records'
     toggle.textContent=enabled(api)?'Pause recording':'Resume recording'
     toggle.className=enabled(api)?'':'br-enable'
-    save.hidden=poolGame||!game||!transcript||!enabled(api)||groups.some(g=>g.some(r=>r.id===transcript.head?.id))||api.results?.rows().some(r=>r.id===transcript.head?.id)
+    const recorded=row=>row.id===transcript?.head?.id&&row.game===game?.id
+    save.hidden=Boolean(poolGame||!game||!transcript||!enabled(api)||groups.some(g=>g.some(recorded))||api.results?.rows().some(recorded))
     clear.hidden=!groups.length
     list.replaceChildren()
     if(!groups.length)add(list,'p',enabled(api)?'Finish a round to set your first personal best.':'Recording is paused.')

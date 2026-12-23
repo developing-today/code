@@ -233,7 +233,7 @@ export function rally(api,watch=false,deal) {
     note.textContent=api.withdrawScore?.()?'Removal requested. Prior activity stays in the room log.':'Connect to remove your score.'
   }
   const own=get('[data-own]'),eligibility=get('[data-eligibility]'),resultLine=get('[data-result]')
-  const previous=watch?null:(api.results?.rows()??personal(api).flat()).filter(row=>row.game==='rally').sort((a,b)=>b.started-a.started)[0]
+  const previous=watch||!api.local?null:(api.results?.rows()??personal(api).flat()).filter(row=>row.game==='rally').sort((a,b)=>b.started-a.started)[0]
   own.hidden=watch||!previous
   if(previous)own.textContent='Last saved turn · '+previous.score+' pts · Personal'
   let controls=null,shownRows=null,wasOnline,playedTeam='',signedAtStart=false,sharedAtStart=false,lastExplanation=''
