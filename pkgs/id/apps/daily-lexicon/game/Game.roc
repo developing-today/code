@@ -1,5 +1,6 @@
 import daily.Daily
 import replay.Overlay
+import json.JsonText
 
 ## Daily Lexicon — daily seeded five-letter word & trivia sprint.
 ## Wraps id-daily-lexicon (duplicate-aware G/Y/. grading, daily state, replay
@@ -1263,37 +1264,15 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 # JSON Export (records)
 # ---------------------------------------------------------------------------
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 records : Model -> Str
 records = |m| {
     guess_count = List.len(m.rows)
     won_bool = m.status == Won
     verified = daily_replay_ok(m)
-    guesses_json = Str.join_with(List.map(m.rows, |r| json_quote(r.guess)), ",")
+    guesses_json = Str.join_with(List.map(m.rows, |r| JsonText.quote(r.guess)), ",")
     dist_json = Str.join_with(List.map(m.dist, |v| v.to_str()), ",")
     overlay_json = Overlay.encode_json(m.timeline)
-    answer_json = if m.status == Playing { "null" } else { json_quote(m.answer) }
+    answer_json = if m.status == Playing { "null" } else { JsonText.quote(m.answer) }
     outcome_str = status_slug(m.status)
     summary = "Daily Lexicon ${mode_slug(m.mode)} #${m.day.to_str()} ${outcome_str}, attempts ${guess_count.to_str()}/6, streak ${m.current_streak.to_str()}, score ${m.total_score.to_str()}"
     app_result = Str.join_with([
@@ -1301,20 +1280,20 @@ records = |m| {
         "\"result_kind\":\"completion\"",
         "\"players\":[\"p1\"]",
         "\"score\":${m.total_score.to_str()}",
-        "\"outcome\":${json_quote(outcome_str)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(outcome_str)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     Str.join_with([
         "{\"app_id\":\"daily-lexicon\"",
         "\"seed\":${m.seed.to_str()}",
         "\"day\":${m.day.to_str()}",
-        "\"mode\":${json_quote(mode_slug(m.mode))}",
+        "\"mode\":${JsonText.quote(mode_slug(m.mode))}",
         "\"round\":${m.round.to_str()}",
         "\"hard_mode\":${if m.hard_mode { "true" } else { "false" }}",
         "\"clue_revealed\":${if m.clue_revealed { "true" } else { "false" }}",
         "\"attempts\":${guess_count.to_str()}",
         "\"won\":${if won_bool { "true" } else { "false" }}",
-        "\"status\":${json_quote(outcome_str)}",
+        "\"status\":${JsonText.quote(outcome_str)}",
         "\"answer\":${answer_json}",
         "\"streak\":${m.current_streak.to_str()}",
         "\"max_streak\":${m.max_streak.to_str()}",

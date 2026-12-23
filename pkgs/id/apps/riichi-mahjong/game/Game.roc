@@ -1,5 +1,6 @@
 import hash.Sha256
 import rng.Rng
+import json.JsonText
 
 ## Pure-Roc 4-player Riichi Mahjong with SHA-256 wall commitment
 ## (via id-hash) and a solvable-by-construction Shanghai Solitaire mode.
@@ -1901,28 +1902,6 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 # JSON Records Export
 # ---------------------------------------------------------------------------
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 score_of : Model -> U64
 score_of = |m| {
     e_pts = get_i64(m.points, 0)
@@ -1944,15 +1923,15 @@ records = |m| {
         "\"result_kind\":\"completion\"",
         "\"players\":[\"p1\"]",
         "\"score\":${sc.to_str()}",
-        "\"outcome\":${json_quote(m.phase)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(m.phase)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     Str.join_with([
         "{\"app_id\":\"riichi-mahjong\"",
-        "\"mode\":${json_quote(mode_str)}",
+        "\"mode\":${JsonText.quote(mode_str)}",
         "\"seed\":${m.seed.to_str()}",
         "\"round\":${m.round.to_str()}",
-        "\"wall_commit\":${json_quote(m.wall_commit)}",
+        "\"wall_commit\":${JsonText.quote(m.wall_commit)}",
         "\"wall_verified\":${if verified { "true" } else { "false" }}",
         "\"wall_revealed\":${if m.wall_revealed { "true" } else { "false" }}",
         "\"live_wall\":${live.to_str()}",
@@ -1963,7 +1942,7 @@ records = |m| {
         "\"score\":${sc.to_str()}",
         "\"shanghai_cleared\":${m.shanghai_cleared.to_str()}",
         "\"shanghai_remaining\":${shanghai_remaining(m).to_str()}",
-        "\"phase\":${json_quote(m.phase)}",
+        "\"phase\":${JsonText.quote(m.phase)}",
         "\"app_result\":${app_result}}",
     ], ",")
 }

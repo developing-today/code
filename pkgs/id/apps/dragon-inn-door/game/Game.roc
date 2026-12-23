@@ -5,6 +5,7 @@ import rpg.Npc
 import rpg.Quest
 import rpg.Combat
 import econ.Currency
+import json.JsonText
 
 ## Legend of the Red Dragon (LORD)-inspired daily-turn fantasy tavern BBS door RPG.
 ## Integrates id-dragon-inn (daily tavern turns & cellar orders), id-rpg-core
@@ -1908,28 +1909,6 @@ graph_triples = |m| {
     List.concat(List.concat(hero_t, quest_t), List.concat(slay_t, ev_t))
 }
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 score_of : Model -> U64
 score_of = |m| m.xp + m.dragon_slain * 1000 + m.level * 100 + m.kills * 10 + m.prestige
 
@@ -1947,11 +1926,11 @@ records = |m| {
         "\"result_kind\":\"completion\"",
         "\"players\":[\"p1\"]",
         "\"score\":${pts.to_str()}",
-        "\"outcome\":${json_quote(m.phase)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(m.phase)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     triples_json = Str.join_with(
-        List.map(graph_triples(m), |t| "{\"subject\":${json_quote(t.s)},\"predicate\":${json_quote(t.p)},\"object\":${json_quote(t.o)}}"),
+        List.map(graph_triples(m), |t| "{\"subject\":${JsonText.quote(t.s)},\"predicate\":${JsonText.quote(t.p)},\"object\":${JsonText.quote(t.o)}}"),
         ",",
     )
     Str.join_with([
@@ -1971,7 +1950,7 @@ records = |m| {
         "\"prestige\":${m.prestige.to_str()}",
         "\"renown\":${m.inn_state.renown.to_str()}",
         "\"score\":${pts.to_str()}",
-        "\"inn_snapshot\":${json_quote(inn_tok)}",
+        "\"inn_snapshot\":${JsonText.quote(inn_tok)}",
         "\"graph_records\":[${triples_json}]",
         "\"app_result\":${app_result}}",
     ], ",")

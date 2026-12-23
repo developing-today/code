@@ -1,5 +1,6 @@
 import ember.Engine
 import econ.Currency
+import json.JsonText
 
 ## Ember Engine — an unfolding pure-Roc text incremental game inspired by
 ## A Dark Room, Candy Box, and Universal Paperclips.
@@ -1407,28 +1408,6 @@ graph_triples = |m| {
     List.concat(List.concat(core_t, milestones_t), res_t)
 }
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 bool_json : Bool -> Str
 bool_json = |b| if b { "true" } else { "false" }
 
@@ -1444,18 +1423,18 @@ records = |m| {
         "\"result_kind\":\"completion\"",
         "\"players\":[\"p1\"]",
         "\"score\":${pts.to_str()}",
-        "\"outcome\":${json_quote(outcome)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(outcome)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     triples_json = Str.join_with(
-        List.map(graph_triples(m), |t| "{\"subject\":${json_quote(t.s)},\"predicate\":${json_quote(t.p)},\"object\":${json_quote(t.o)}}"),
+        List.map(graph_triples(m), |t| "{\"subject\":${JsonText.quote(t.s)},\"predicate\":${JsonText.quote(t.p)},\"object\":${JsonText.quote(t.o)}}"),
         ",",
     )
     Str.join_with([
         "{\"app_id\":\"ember-engine-idle\"",
         "\"seed\":${m.seed.to_str()}",
         "\"phase\":${m.phase.to_str()}",
-        "\"phase_name\":${json_quote(phase_name(m.phase))}",
+        "\"phase_name\":${JsonText.quote(phase_name(m.phase))}",
         "\"warmth\":${m.warmth.to_str()}",
         "\"max_warmth\":${m.max_warmth.to_str()}",
         "\"embers\":${m.embers.to_str()}",
@@ -1486,7 +1465,7 @@ records = |m| {
         "\"victory_count\":${m.victory_count.to_str()}",
         "\"score\":${pts.to_str()}",
         "\"conserved\":${bool_json(conserved)}",
-        "\"engine_snapshot\":${json_quote(eng_tok)}",
+        "\"engine_snapshot\":${JsonText.quote(eng_tok)}",
         "\"graph_records\":[${triples_json}]",
         "\"app_result\":${app_result}}",
     ], ",")
