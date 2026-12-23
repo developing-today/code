@@ -29,7 +29,7 @@ try {
         for(const [width,height] of [[730,350],[360,680]]){
           await page.setViewportSize({width,height});
           await page.locator(".tabletop").waitFor({timeout:3000});
-          const b=await page.locator(".tabletop").boundingBox();
+          const b=await page.locator(".tabletop").evaluate(el=>el.getBoundingClientRect().toJSON());
           console.log(app,width,b);
           assert.ok(b.width>245 && Math.abs(b.width-b.height)<2 && b.y>=0 && b.y+b.height<=height);
           assert.equal(await page.locator(".tabletop").evaluate(el=>getComputedStyle(el).display),"grid");
@@ -49,7 +49,7 @@ try {
           assert.equal(await page.inputValue(".board-mode"),"tactical");
         }
       } else {
-        const deck=await page.locator(app==="pacifism"?".flight-deck":".flight-stick").boundingBox();
+        const deck=await page.locator(app==="pacifism"?".flight-deck":".flight-stick").evaluate(el=>el.getBoundingClientRect().toJSON());
         assert.ok(deck && deck.y>=0 && deck.y+deck.height<=681,app+" controls fit");
       }
       if(app==="chess"){
@@ -59,7 +59,7 @@ try {
         const frame=page.frameLocator("#session");
         await frame.locator('body[data-direct-game="store"][data-cabinet="play"][data-state="ready"]').waitFor({timeout:20000});
         assert.equal(await frame.locator("#leave-game").count(),0);
-        assert.ok((await frame.locator(".tabletop").boundingBox()).x>=32);
+        assert.ok((await frame.locator(".tabletop").evaluate(el=>el.getBoundingClientRect().toJSON())).x>=32);
       }
       assert.deepEqual(errors,[]);
       console.log("PASS",app);
@@ -68,7 +68,8 @@ try {
         const el=document.querySelector(s); if (!el) return null;
         return [s,el.getBoundingClientRect(),getComputedStyle(el).display,el.hidden]; })])));
       console.error(app,errors,await page.locator("#status").textContent(),(await page.locator("#records").textContent()).slice(0,450));
-      throw error;
+      console.error(error);
+      process.exitCode=1;
     }
     await page.close();
   }
