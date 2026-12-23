@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {floor,spawn} from './floor.mjs'
-import {catalog,gap,movement} from './play.mjs'
+import {catalog,gap,movement,near} from './play.mjs'
 import {warehouse,WAREHOUSE_W,WAREHOUSE_H} from './tube.mjs'
 import {clickWalk,destinations} from './walk.mjs'
-import {obstacleMap,validateTrace} from './world.mjs'
+import {obstacleMap,validateTrace,controls} from './world.mjs'
 
 function hotel(start=spawn){
   const p={...start},states={},actions=[],messages=[],log=[]
@@ -268,4 +268,52 @@ test('#27935 route oracle • 230,400 px online walk refines a single district a
   assert.equal(h.nav.active(),false)
   assert.equal(h.log.at(-1)[1].phase,'cancel')
   assert.equal(h.actions.length,0)
+})
+
+test('Door oracle • X and tap can open from both sides, then a tap can cross the threshold',()=>{
+  for(const side of [-1,1]){
+    const {p,api,states,nav,actions,finish}=hotel({x:-72+side*38,y:1310})
+    states.breakroom=true
+    const door=api.objects.find(o=>o.key==='breakroom')
+    assert.equal(near(p,api.objects),door)
+    assert.equal(door.label,'Open door')
+    assert.equal(nav.go(door),true)
+    finish()
+    assert.deepEqual(actions,[door])
+    assert.equal(controls(api.read).check('breakroom',false,p,[p]),'')
+    states.breakroom=false
+    assert.equal(door.label,'')
+    assert.equal(nav.go({x:-72-side*36,y:1310}),true)
+    finish()
+    assert.ok((p.x+72)*side<0)
+    assert.equal(actions.length,1)
+  }
+})
+
+test('Reception oracle • the rug between each tabletop and armchairs is traversable, bases stay solid',()=>{
+  for(const x of [-250,-1130])for(const scaleClass of ['small','medium','large']){
+    const tableY=x===-250?3390:3120
+    const {p,api,feet,blocked}=hotel({x:x-125,y:tableY+31,scaleClass})
+    const table=api.objects.find(o=>o.x===x&&o.y===tableY)
+    assert.ok(blocked(table))
+    for(let i=0;i<105;i++){
+      feet.step(1/60,{x:1,y:0},api.objects)
+      assert.ok(!blocked(p))
+    }
+    assert.ok(p.x>x+125,'cross the entire front of '+table.kind+' at '+scaleClass)
+    p.x=x
+    for(let i=0;i<25;i++)feet.step(1/60,{x:0,y:-1},api.objects)
+    assert.ok(!blocked(p)&&p.y>tableY&&p.y<=tableY+30)
+  }
+})
+
+test('Shared trace oracle • height clears a low tabletop only, never the hotel wall',()=>{
+  const {blocked}=hotel()
+  const start={x:-250,y:3430,n:0}
+  const end={x:-250,y:3390,n:1,ms:150}
+  for(const jump of [0,24,59,Infinity,'25']){
+    assert.equal(validateTrace(start,[{...end,jump}],150,blocked),null)
+  }
+  assert.ok(validateTrace(start,[{...end,jump:25}],150,blocked))
+  assert.equal(validateTrace({x:-250,y:2670,n:0},[{...end,y:2620,jump:58}],150,blocked),null)
 })

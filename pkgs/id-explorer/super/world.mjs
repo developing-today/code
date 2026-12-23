@@ -369,8 +369,12 @@ export function validateTrace(start,points,elapsed,blocked=()=>false,continuing=
       const crossing=p.x+(q.x-p.x)*(220-p.y)/(q.y-p.y)
       if(Math.abs(crossing)>60) return null
     }
+    // Samples are spaced up to 150 ms apart. Preserve the higher end of
+    // an arc between samples, but require actual support at its endpoint.
+    const height=v=>Number.isFinite(v)&&v>0&&v<=58?v:0
     for(let i=1,steps=Math.max(1,Math.ceil(d/8));i<=steps;i++) {
-      if(blocked({x:p.x+(q.x-p.x)*i/steps,y:p.y+(q.y-p.y)*i/steps})) return null
+      const jump=i===steps?height(q.jump):Math.max(height(p.jump),height(q.jump))
+      if(blocked({x:p.x+(q.x-p.x)*i/steps,y:p.y+(q.y-p.y)*i/steps,jump})) return null
     }
     remaining-=d
     p=q
@@ -497,7 +501,8 @@ function spatialMap(read,objects,kindSet) {
     return (
       (read('arcade',false)&&inside(p,-1472,208,-72,1852))||(read('den',false)&&inside(p,1900,208,3084,1312))||
       inside(p,2630,220,3072,570)||inside(p,72,220,840,780)||
-      obstacles.some(o=>o!==ignore&&Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid)
+      obstacles.some(o=>o!==ignore&&Math.abs(o.x-p.x)<o.w/2&&Math.abs(o.y-p.y)<o.h/2&&o.solid&&
+        !(o.surfaceHeight&&Number.isFinite(p.jump)&&p.jump>=o.surfaceHeight&&p.jump<=58))
     )
   }
 }
@@ -2219,7 +2224,7 @@ export class SuperWorld {
     }
     // Advisory provenance only. The trace above must validate either way.
     const catchUp=m.catchUp===true&&m.points.length>0
-    this.save(ws,a,'pose',{player:p,...(catchUp?{catchUp:true}:{}),points:m.points.map(({x,y,n,ms})=>({x,y,n,ms}))})
+    this.save(ws,a,'pose',{player:p,...(catchUp?{catchUp:true}:{}),points:m.points.map(({x,y,n,ms,jump})=>({x,y,n,ms,...(Number.isFinite(jump)&&jump>0&&jump<=58?{jump}:{})}))})
     if(refusal&&Number.isSafeInteger(m.seatRequest))
       send(ws,{type:'seat-denied',request:m.seatRequest,reason:refusal})
   }

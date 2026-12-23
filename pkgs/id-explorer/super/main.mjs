@@ -20,9 +20,9 @@ import {warehouse,WAREHOUSE_HALF_W,WAREHOUSE_W,WAREHOUSE_H,directory as warehous
 import {atmosphere,alcoholStage,CHAT_CHANNELS,parseChatChannel,canHearMessage} from './atmosphere.mjs'
 import {backroom,createPoolAnimator,shoot} from './backroom.mjs'
 import {connect} from './sync.mjs'
-import {history as journal, createIdentityWatcher} from './history.mjs'
+import {history as journal, createIdentityWatcher, privatePage} from './history.mjs'
 import {wardrobe,skin,visit} from './wardrobe.mjs'
-import {boards,isPoolGame,resolveBoardSource} from './boards.mjs'
+import {boards,isPoolGame,resolveBoardSource,resultArchive} from './boards.mjs'
 import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
@@ -477,6 +477,8 @@ export function isBackroomShrouded(p, shroudAlpha) {
 }
 
 export function painterOrderY(o) {
+  // Elevated feet should paint above the tabletop even on its north half.
+  if(!o?.kind && o?.jump>=25)return (o.y??0)+Math.min(128,o.jump*4)
   return Number.isFinite(o?.paintY) ? o.paintY : (o?.y ?? 0)
 }
 
@@ -957,6 +959,7 @@ if (HAS_DOM) {
     api.contacts?.lock?.()
   }
   function disposeIdentityWatcher(){
+    api.results?.stop()
     for(const [target,type,fn] of identityListeners.splice(0)){
       target?.removeEventListener?.(type,fn)
     }
@@ -985,6 +988,7 @@ if (HAS_DOM) {
         if(roomClosed)return
         if(scope==='guest'&&st.status==='transient')return
         setIdentityLocked(st.privateControlsLocked)
+        if(!st.privateControlsLocked)void api.results?.sync()
       },
       onTransientError:()=>{
         if(roomClosed||scope==='guest')return
@@ -1654,7 +1658,7 @@ if (HAS_DOM) {
       ctx.restore()
     }
     if(active&&!tube.riding()&&!travel.seat()&&!atmo.canKick()&&visible(active)){
-      const aw=(active.w||28)+10,ah=(active.h||28)+10
+      const aw=(active.topW||active.w||28)+10,ah=(active.topH||active.h||28)+10
       ctx.save()
       ctx.strokeStyle=active.kind==='gate'?'#ffd97acc':'#78f0bd99'
       ctx.lineWidth=2.5
@@ -1683,11 +1687,7 @@ if (HAS_DOM) {
     }
     const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
     if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>230&&y-h/2<1830){
-      ctx.save()
-      ctx.globalAlpha=shroudAlpha
-      ctx.fillStyle='#130e22'
-      ctx.fillRect(-62,230,892,1600)
-      ctx.restore()
+      hotel.coverInterior(...scene,shroudAlpha)
     }
     if(tube.riding())tube.drawRide(ctx,(c,px,py)=>sprites.avatar(c,{...player,x:px,y:py}))
     if(y+h/2>=220)atmo.effects(...scene)
@@ -1902,6 +1902,17 @@ if (HAS_DOM) {
     scope=hotelScope(store?.actor)
     if(destination&&(destination.invalid||!account(scope)||!navigator.onLine))return roomDenied()
     attachIdentityWatcher()
+    try {
+      api.results=resultArchive({
+        storage:localStorage,prefix:storageKey(scope,place,'records.round.v1.'),owner:scope,room:place,
+        current:api.owner,ready:()=>!identityLocked&&!roomClosed&&navigator.onLine!==false,
+        page:account(scope)?privatePage:null,
+      })
+      const retry=()=>{void api.results.sync()}
+      window.addEventListener('online',retry)
+      identityListeners.push([window,'online',retry])
+      retry()
+    } catch { say('Private result storage unavailable') }
     const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({
       id,title,launch,namespace,featured,category,surface,primaryGenre,qualityTier,qualityScore,
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,

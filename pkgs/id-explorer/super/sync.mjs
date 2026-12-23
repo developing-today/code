@@ -59,7 +59,7 @@ function restorePoints(anchor,points) {
   for(const q of points){
     if(!validPoint(q)||q.n!==prev.n+1||!Number.isFinite(q.ms)||q.ms<0||
        Math.hypot(q.x-prev.x,q.y-prev.y)>.4*Math.min(q.ms,1000)+4)return null
-    clean.push({x:q.x,y:q.y,n:q.n,ms:q.ms})
+    clean.push({x:q.x,y:q.y,n:q.n,ms:q.ms,...(Number.isFinite(q.jump)&&q.jump>0&&q.jump<=58?{jump:q.jump}:{})})
     prev=q
   }
   return clean
@@ -376,7 +376,7 @@ export function connect(api,route=null) {
     if(moved) {
       dirty=true
       if(pending.length>=journalLimit) overflow=true
-      else pending.push({x:p.x,y:p.y,ms,n:++n})
+      else pending.push({x:p.x,y:p.y,ms,n:++n,...(p.jump>0?{jump:Math.round(p.jump)}:{})})
     }
     if(!online()) return
     if(overflow) return reset(anchor)
