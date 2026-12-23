@@ -114,7 +114,14 @@ try {
   await frame.locator("#replay-panel > summary").click();
   await frame.locator("#replay-load").click();
   await frame.locator('body[data-cabinet="replay"] #replay-banner').waitFor();
-  assert.equal(await frame.locator("#surface").isVisible(),true);
+  // The banner mounts before isolated verification produces the first frame.
+  // Require a rendered view rather than sampling the transient empty surface.
+  try{
+    await frame.locator("#surface:not(:empty)").waitFor({state:"visible"});
+  }catch(error){
+    console.error("Replay verification",await frame.locator("#replay-verify-status").textContent());
+    throw error;
+  }
   assert.equal(await frame.locator("#keys").isVisible(),false);
   await frame.locator("#replay-exit").click();
   await frame.locator('body[data-cabinet="tools"] #cabinet-tools').waitFor();
