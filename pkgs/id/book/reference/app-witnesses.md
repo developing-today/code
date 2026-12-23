@@ -246,7 +246,7 @@ The [QOTD manifest](../../apps/qotd/app.toml) and
 | Declared host | QOTD (`qotd`, utility) | Tic-tac-toe (`tic-tac-toe`, game) |
 | --- | --- | --- |
 | `roc-world` | Unverified here | Unverified here |
-| `roc-web-wasm` | Unverified here | Unverified here |
+| `roc-web-wasm` | Unverified here | Pass: Chromium player above (`b7bf7a3e77f0a4861232d009e41c809b2408d638`) |
 | `roc-stdio` | Pass: native session below | Pass: native session below |
 | `roc-html` | Unverified here | Unverified here |
 | `roc-gopher` | Unverified here | Unverified here |
@@ -255,8 +255,9 @@ The [QOTD manifest](../../apps/qotd/app.toml) and
 | `roc-ssh` | Unverified here | Unverified here |
 
 “Unverified here” means this ledger has no execution receipt for that app/host;
-it does not mean unsupported or known broken. A passing stdio session does not
-prove the web, world, HTML or network adapters. Receipts are revision-specific,
+it does not mean unsupported or known broken. A passing `roc-stdio` session (or
+a `roc-web-wasm` receipt for one app) does not prove any other declared host,
+adapter, or app. Receipts are revision-specific,
 not promises that every subsequent revision or operating system works.
 
 ### Recorded native receipts — 2026-12-11 UTC
