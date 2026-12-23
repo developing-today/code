@@ -15,6 +15,8 @@
 #
 # Board squares are 0 for open, 1 for a shutter and 2 for a dot, a note that
 # the room stays open. Tenants are 0 for none, else their clear diagonals.
+import rng.Rng
+
 Model : {
     seed : U64, difficulty : U64, side : U64, truth : List(U64), tenants : List(U64),
     row_clues : List(U64), col_clues : List(U64), board : List(U64),
@@ -57,14 +59,11 @@ total = |xs| List.fold(xs, 0, |a, v| a + v)
 
 Draw : { rng : U64, index : U64 }
 
-## Park-Miller draws, rejecting the top sliver so every index is equally likely.
+## Park-Miller draws from id-rng, rejecting the top sliver so every index is equally likely.
 sample : U64, U64 -> Draw
 sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
+    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 ## ---- light ------------------------------------------------------------------
