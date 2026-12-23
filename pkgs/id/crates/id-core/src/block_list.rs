@@ -213,3 +213,66 @@ impl<T: BlockList + ?Sized> BlockList for std::sync::Arc<T> {
         (**self).lookup(kind, value)
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    #[derive(Debug)]
+    struct StaticIpBlocks {
+        blocked: Vec<Vec<u8>>,
+        fail_on: Option<Vec<u8>>,
+    }
+
+    impl BlockList for StaticIpBlocks {
+        fn is_blocked(&self, kind: BlockKind, value: &[u8]) -> bool {
+            kind == BlockKind::Ip && self.blocked.iter().any(|b| b.as_slice() == value)
+        }
+
+        fn lookup(&self, kind: BlockKind, value: &[u8]) -> BlockLookup {
+            if kind == BlockKind::Ip
+                && self
+                    .fail_on
+                    .as_deref()
+                    .is_some_and(|target| target == value)
+            {
+                return BlockLookup::Indeterminate(BlockLookupFailure::Storage);
+            }
+            if self.is_blocked(kind, value) {
+                BlockLookup::Blocked
+            } else {
+                BlockLookup::Unblocked
+            }
+        }
+    }
+
+    #[test]
+    fn ipv4_mapped_ipv6_matches_ipv4_block_entry() {
+        let list = StaticIpBlocks {
+            blocked: vec![b"203.0.113.7".to_vec()],
+            fail_on: None,
+        };
+        let mapped = IpAddr::V6(Ipv4Addr::new(203, 0, 113, 7).to_ipv6_mapped());
+        let other_v6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
+
+        assert!(list.ip_blocked(&mapped));
+        assert_eq!(list.ip_lookup(&mapped), BlockLookup::Blocked);
+        assert!(!list.ip_blocked(&other_v6));
+        assert_eq!(list.ip_lookup(&other_v6), BlockLookup::Unblocked);
+    }
+
+    #[test]
+    fn ipv4_mapped_ipv6_preserves_indeterminate_when_unblocked() {
+        let list = StaticIpBlocks {
+            blocked: vec![],
+            fail_on: Some(b"203.0.113.7".to_vec()),
+        };
+        let mapped = IpAddr::V6(Ipv4Addr::new(203, 0, 113, 7).to_ipv6_mapped());
+        assert_eq!(
+            list.ip_lookup(&mapped),
+            BlockLookup::Indeterminate(BlockLookupFailure::Storage)
+        );
+    }
+}
