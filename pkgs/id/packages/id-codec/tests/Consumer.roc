@@ -119,3 +119,20 @@ expect List.all(List.map_with_index(List.repeat(Bool.True, 10), |_, index| index
         }
     )
 )
+
+# At the expanded-byte cap, adjacent same-value runs still collapse across
+# a clipped boundary, and a tiny window cannot bypass the source budget.
+expect {
+    at_cap = [{ value: 6, count: 32768 }, { value: 6, count: 32768 }]
+    match (
+        Rle.slice_runs(at_cap, 32767, 2, 65536),
+        Rle.slice_runs(at_cap, 65535, 1, 65536),
+        Rle.slice_runs(at_cap, 65536, 0, 65536),
+        Rle.slice_runs(at_cap, 65536, 1, 65536),
+        Rle.slice_runs(at_cap, 0, 1, 65535),
+    ) {
+        (Ok([{ value: 6, count: 2 }]), Ok([{ value: 6, count: 1 }]), Ok([]),
+            Err(Rle.WindowFailure.Outside), Err(Rle.WindowFailure.Malformed(Rle.Failure.OverByteBudget))) => Bool.True
+        _ => Bool.False
+    }
+}
