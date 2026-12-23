@@ -537,3 +537,120 @@ mod tests {
         assert_eq!(mixed.band_for(HotnessSignal::CommandRate), None);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn sample_strategy() -> impl Strategy<Value = HotnessSample> {
+        (
+            0u64..=10_000_000u64,
+            0u64..=1_000_000u64,
+            0u64..=1_000u64,
+            prop::option::of(0u64..=200_000u64),
+            prop::option::of(0u64..=200_000u64),
+        )
+            .prop_map(
+                |(at_ms, commands_total, queue_depth, command_p95_us, journal_p95_us)| {
+                    HotnessSample {
+                        at_ms,
+                        commands_total,
+                        queue_depth,
+                        command_p95_us,
+                        journal_p95_us,
+                    }
+                },
+            )
+    }
+
+    proptest! {
+        #[test]
+        fn report_band_equals_max_fired_band_and_is_sorted_worst_first(
+            samples in prop::collection::vec(sample_strategy(), 0..=10),
+            min_samples in 0usize..=5usize,
+            ceiling in 0u64..=20_000u64,
+        ) {
+            let thresholds = HotnessThresholds {
+                min_samples,
+                command_rate_ceiling_per_minute: ceiling,
+                ..HotnessThresholds::default()
+            };
+            let report = evaluate(&samples, &thresholds);
+            prop_assert_eq!(report.samples, samples.len());
+            prop_assert!(
+                report
+                    .fired
+                    .windows(2)
+                    .all(|pair| pair[0].band >= pair[1].band)
+            );
+            let expected_band = report
+                .fired
+                .first()
+                .map_or(HotnessBand::Healthy, |sig| sig.band);
+            prop_assert_eq!(report.band, expected_band);
+
+            if samples.is_empty() || samples.len() < min_samples {
+                prop_assert_eq!(report.band, HotnessBand::Healthy);
+                prop_assert!(report.fired.is_empty());
+            }
+
+            let json = serde_json::to_string(&report).unwrap();
+            let decoded: HotnessReport = serde_json::from_str(&json).unwrap();
+            prop_assert_eq!(decoded, report);
+        }
+
+        #[test]
+        fn single_healthy_sample_suppresses_latency_signals(
+            mut samples in prop::collection::vec(sample_strategy(), 3..=8),
+            healthy_idx in 0usize..8usize,
+        ) {
+            let thresholds = HotnessThresholds::default();
+            let idx = healthy_idx % samples.len();
+            samples[idx].command_p95_us = Some(thresholds.command_latency_warning_us.saturating_sub(1));
+            samples[idx].journal_p95_us = None;
+            let report = evaluate(&samples, &thresholds);
+            prop_assert!(
+                !report
+                    .fired
+                    .iter()
+                    .any(|s| s.signal == HotnessSignal::CommandLatency)
+            );
+            prop_assert!(
+                !report
+                    .fired
+                    .iter()
+                    .any(|s| s.signal == HotnessSignal::JournalLatency)
+            );
+        }
+
+        #[test]
+        fn command_rate_suppressed_when_elapsed_non_positive_or_ceiling_zero(
+            mut samples in prop::collection::vec(sample_strategy(), 3..=6),
+            base_at in 1000u64..=50_000u64,
+            zero_ceiling in any::<bool>(),
+        ) {
+            let thresholds = HotnessThresholds {
+                command_rate_ceiling_per_minute: if zero_ceiling { 0 } else { 1_000 },
+                ..HotnessThresholds::default()
+            };
+            if !zero_ceiling {
+                if let Some(first) = samples.first_mut() {
+                    first.at_ms = base_at;
+                }
+                if let Some(last) = samples.last_mut() {
+                    last.at_ms = base_at;
+                }
+            }
+            let report = evaluate(&samples, &thresholds);
+            prop_assert!(
+                !report
+                    .fired
+                    .iter()
+                    .any(|s| s.signal == HotnessSignal::CommandRate)
+            );
+        }
+    }
+}
