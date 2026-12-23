@@ -157,6 +157,26 @@ impl AdapterError {
     pub const fn is_transient(&self) -> bool {
         matches!(self, Self::Transient(_) | Self::Timeout)
     }
+
+    /// Whether this error is a fatal authentication or credential failure.
+    #[must_use]
+    pub const fn is_fatal_auth(&self) -> bool {
+        matches!(self, Self::Auth { .. })
+    }
+
+    /// Whether this error is a deterministic client/contract refusal that
+    /// must never be retried or counted as a transient backend outage.
+    #[must_use]
+    pub const fn is_client_refusal(&self) -> bool {
+        matches!(
+            self,
+            Self::WriteRefused
+                | Self::QueryRefused(_)
+                | Self::TypeMismatch { .. }
+                | Self::SizeRefused { .. }
+                | Self::NonFiniteReal
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -451,6 +471,18 @@ impl Row {
             .iter()
             .position(|name| name == column)
             .and_then(|idx| self.values.get(idx))
+    }
+
+    /// Number of decoded column values in this row.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Whether this row carries no decoded column values.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
     }
 }
 
@@ -798,6 +830,36 @@ impl PublicationScope {
     /// looks collections up by name instead.
     pub fn collections(&self) -> impl Iterator<Item = &PublishedCollection> {
         self.collections.values()
+    }
+
+    /// Total number of published collections in this scope.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.collections.len()
+    }
+
+    /// Whether this scope contains no published collections.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.collections.is_empty()
+    }
+
+    /// Number of published collections served live from the source store.
+    #[must_use]
+    pub fn live_count(&self) -> usize {
+        self.collections
+            .values()
+            .filter(|c| c.mode == PublicServingMode::Live)
+            .count()
+    }
+
+    /// Number of published collections served from materialized replicas.
+    #[must_use]
+    pub fn replica_count(&self) -> usize {
+        self.collections
+            .values()
+            .filter(|c| c.mode == PublicServingMode::MaterializedReplica)
+            .count()
     }
 }
 
@@ -4432,5 +4494,59 @@ mod tests {
             PublicationScope::from_record(&retired, [live("objects")]),
             Err(AdapterError::Config(_))
         ));
+    }
+
+    #[test]
+    fn adapter_error_classification_and_row_scope_metrics() {
+        let auth = AdapterError::Auth {
+            credential_ref: "env:LIBSQL_TOKEN".to_owned(),
+        };
+        assert!(auth.is_fatal_auth());
+        assert!(!auth.is_transient());
+        assert!(!auth.is_client_refusal());
+
+        assert!(AdapterError::WriteRefused.is_client_refusal());
+        assert!(AdapterError::QueryRefused("bad".to_owned()).is_client_refusal());
+        assert!(AdapterError::NonFiniteReal.is_client_refusal());
+        assert!(!AdapterError::Timeout.is_client_refusal());
+        assert!(!AdapterError::Timeout.is_fatal_auth());
+
+        let empty_row = Row {
+            columns: Vec::new(),
+            values: Vec::new(),
+        };
+        assert!(empty_row.is_empty());
+        assert_eq!(empty_row.len(), 0);
+
+        let one_row = Row {
+            columns: vec!["id".to_owned()],
+            values: vec![IdValue::Integer(42)],
+        };
+        assert!(!one_row.is_empty());
+        assert_eq!(one_row.len(), 1);
+
+        let empty_scope = PublicationScope::default();
+        assert!(empty_scope.is_empty());
+        assert_eq!(empty_scope.len(), 0);
+        assert_eq!(empty_scope.live_count(), 0);
+        assert_eq!(empty_scope.replica_count(), 0);
+
+        let scope = PublicationScope::new([
+            PublishedCollection {
+                name: "notes".to_owned(),
+                mode: PublicServingMode::Live,
+                replica_alias: None,
+            },
+            PublishedCollection {
+                name: "catalog".to_owned(),
+                mode: PublicServingMode::MaterializedReplica,
+                replica_alias: Some("replica_a".to_owned()),
+            },
+        ])
+        .expect("valid mixed scope");
+        assert!(!scope.is_empty());
+        assert_eq!(scope.len(), 2);
+        assert_eq!(scope.live_count(), 1);
+        assert_eq!(scope.replica_count(), 1);
     }
 }
