@@ -181,10 +181,13 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       const saved = resolve(dir, "replay.html");
       await (await pending).saveAs(saved);
       const local = await page.context().browser().newPage({offline:true});
+      local.on("console", msg => console.log("Verifier console",msg.text().slice(0,260)));
+      local.on("pageerror", err => console.log("Verifier error",err.message));
       const requests = [];
       local.on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
       await local.goto(pathToFileURL(saved).href);
-      await local.locator("#result").filter({hasText:"Locally reproduced score 50"}).waitFor({timeout:15000});
+      await local.waitForFunction(() => !document.querySelector("#result")?.textContent.startsWith("Checking"),null,{timeout:20000});
+      assert.equal(await local.locator("#result").textContent(), "Locally reproduced score 50");
       assert.ok(await local.locator("#frame").isVisible());
       assert.match(await local.locator("#identity").innerText(), new RegExp(revision));
       const original = readFileSync(saved,"utf8");

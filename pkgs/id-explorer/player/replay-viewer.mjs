@@ -910,10 +910,11 @@ async function offlineReplay(pins) {
       worker.postMessage({bundle, bytes, digest:pins.guest, validatorRevision:receipt.revision,
         validatorObjectId:pins.guest}, [bytes.buffer]);
     });
+    if (result.error) throw Error(result.error);
     const v = result.verification;
-    if (result.error || v?.verified !== true || v.original !== true || v.digest !== pins.guest ||
+    if (v?.verified !== true || v.original !== true || v.digest !== pins.guest ||
         v.validatorRevision !== receipt.revision || v.score !== receipt.score ||
-        !Array.isArray(result.views) || !result.views.length) throw Error("Simulation did not match");
+        !Array.isArray(result.views) || !result.views.length) throw Error("Simulation did not match. " + (v?.error || v?.status || ""));
     const slider = byId("frame");
     slider.max = result.views.length - 1;
     slider.oninput = () => {
