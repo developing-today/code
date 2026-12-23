@@ -328,7 +328,7 @@ status = "landed"
 sources = ["pkgs/id/book/research/charter.md", "pkgs/id/tests/bridge_fixtures.rs", "pkgs/id/hosted-worker/test/bridge-store.test.ts", "pkgs/id/hosted-worker/test/three-store-equivalence.test.ts", "pkgs/id/hosted-worker/test/three-store-remainder.test.ts", "pkgs/id/hosted-worker/test/policy-snapshot-matrix.test.ts"]
 depends_on = "signed inputs, bounded waiting policy, fixed clock and finite causal cut"
 evidence = "#22076's shared fixture now pins the same signed inputs and causal cut across native, Durable Object, and D1 stores. PR #23217 added the native/hosted ingest cut; #23561 added D1 as a third oracle and the loopback trace; #23683 pinned resume-watermark, denied-pull, and unsupported-envelope refusal behavior; #24032/#24110 pinned fork/frozen behavior on hosted stores and native; #24178 added the hosted policy-snapshot matrix; #24457 added its native matrix and application-visible projection; #24895 makes the hosted matrix consume the same fixture and assert both canonical and application-visible projections for all five policy cells. The registered native and hosted suites now compare accepted IDs, refusal classes, visible records, and application-visible events across the three store implementations."
-unblocks = "cross-backend conformance, operations parity scripts; IDEA-0630"}
+unblocks = "cross-backend conformance, operations parity scripts; IDEA-0630"
 issues = [22076]
 
 [[idea]]
