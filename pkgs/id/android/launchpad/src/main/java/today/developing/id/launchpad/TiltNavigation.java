@@ -27,6 +27,17 @@ public final class TiltNavigation implements TiltSensor.Listener {
         int degrees();
     }
 
+    /**
+     * Provisional Launchpad thresholds: a deliberate wrist flick passes 1.5 rad/s
+     * while holding a phone to read stays well under 0.35 rad/s. At
+     * {@code SENSOR_DELAY_GAME} readings arrive about every 20 ms, so a 200 ms
+     * gap means the stream stalled. #21844 replaces these with values measured
+     * from recorded traces.
+     */
+    public static final double DEFAULT_TRIGGER_RAD_S = 1.5;
+    public static final double DEFAULT_NEUTRAL_RAD_S = 0.35;
+    public static final long DEFAULT_MAX_GAP_US = 200_000L;
+
     private final double triggerRadS;
     private final double neutralRadS;
     private final long maxGapUs;
@@ -65,6 +76,23 @@ public final class TiltNavigation implements TiltSensor.Listener {
             default: return null;
         }
     }
+
+    /**
+     * Degrees for an Android {@code Surface.ROTATION_*} value (0..3), or -1 for
+     * any other value, which {@link #screenVerticalRate} treats as no axis.
+     */
+    static int degreesForSurfaceRotation(int surfaceRotation) {
+        return surfaceRotation >= 0 && surfaceRotation <= 3 ? surfaceRotation * 90 : -1;
+    }
+
+    /** The keyboard focus direction a step stands for: Tab forward, Shift+Tab back. */
+    static int focusDirection(Action action) {
+        return action == Action.RIGHT ? FOCUS_FORWARD : FOCUS_BACKWARD;
+    }
+
+    /** {@code View.FOCUS_FORWARD} and {@code View.FOCUS_BACKWARD}, without Android on the JVM. */
+    static final int FOCUS_BACKWARD = 0x00000001;
+    static final int FOCUS_FORWARD = 0x00000002;
 
     /** Map one sample; returns the action it fires, or null. */
     Action accept(TiltSensor.Sample sample, int angleDeg) {
