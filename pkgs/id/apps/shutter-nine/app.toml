@@ -3,6 +3,8 @@ id = "shutter-nine"
 name = "Shutter Nine"
 version = "0.1.0"
 description = "Fold numbered wooden shutters to match the dice. Try to clear all nine."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

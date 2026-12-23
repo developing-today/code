@@ -396,7 +396,8 @@ fn row_holder(row: &Value) -> Option<(String, String)> {
 /// Reconcile every local claim in `replica` against the broker:
 /// already honored by the same (worker, lane) is synced; held
 /// by a different identity is a double-claim, reported and never
-/// replayed over; unheld is replayed through claim-by-id, and a
+/// replayed over; terminal is reported lost without replay;
+/// otherwise unheld is replayed through claim-by-id, and a
 /// refusal is resolved by one re-read — a different holder raced
 /// in (double-claim), we hold it after all (synced), or the
 /// claim did not survive (lost).
@@ -406,9 +407,20 @@ pub(super) fn sync_up_via_broker(
 ) -> Result<ReconcileReport, ReplicaError> {
     let mut report = ReconcileReport::default();
     for claim in replica.local_claims()? {
-        let holder = broker
-            .broker_row(claim.task_id)
-            .and_then(|row| row_holder(&row));
+        let row = broker.broker_row(claim.task_id);
+        // A terminal broker result is authoritative (#22556, task 26857).
+        // Preserve the discrepancy for reconciliation, but never issue
+        // another /claim for work we already know has ended.
+        if matches!(
+            row.as_ref()
+                .and_then(|r| r.get("status"))
+                .and_then(Value::as_str),
+            Some("done" | "cancelled" | "failed")
+        ) {
+            report.lost_claims.push(claim.task_id);
+            continue;
+        }
+        let holder = row.as_ref().and_then(row_holder);
         match holder {
             Some((w, l)) if w == claim.worker && l == claim.lane => {
                 report.synced_claims.push(claim.task_id);
@@ -962,6 +974,28 @@ mod tests {
         assert_eq!(report.synced_claims, vec![31]);
         assert!(report.zero_lost(), "{report:?}");
         assert!(broker.claim_calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn sync_reports_terminal_claims_without_attempting_replay() {
+        // Oracle: the broker's terminal states (turso_queue::lane_share)
+        // cannot be claimed again. Repeated sync must retain the warning.
+        for status in ["done", "cancelled", "failed"] {
+            let (_tmp, mut replica) = seeded_replica("sync-terminal", &[]);
+            replica.claim(26857, "worker-a", "lane-x", 300).unwrap();
+            let broker = FakeBroker::new();
+            broker
+                .rows
+                .borrow_mut()
+                .insert(26857, json!({"id":26857, "status":status}));
+            for _ in 0..2 {
+                let report = sync_up_via_broker(&mut replica, &broker).unwrap();
+                assert_eq!(report.lost_claims, vec![26857], "{status}");
+                assert!(report.synced_claims.is_empty());
+                assert!(report.double_claims.is_empty());
+                assert!(broker.claim_calls.borrow().is_empty());
+            }
+        }
     }
 
     #[test]

@@ -3,6 +3,8 @@ id = "sudoku"
 name = "Sudoku"
 version = "0.1.0"
 description = "Classic 9x9 number placement: seeded easy, medium and hard deals, each carved from a full grid while a solver confirms one solution. Pencil candidates, conflict highlighting and a mistake counter."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

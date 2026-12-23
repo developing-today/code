@@ -93,6 +93,8 @@ export const PUBLISH_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
      kind         TEXT NOT NULL,
      published_at TEXT NOT NULL
    )`,
+  `CREATE INDEX IF NOT EXISTS publish_index_entry_by_tenant
+     ON publish_index_entry (tenant_id, published_at DESC, content_hash)`,
 ];
 
 /** The publish_record kind vocabulary (tenancy baseline §2.1). */
@@ -152,6 +154,33 @@ export interface PublishIndexEntry {
   tenantId: string;
   kind: string;
   publishedAt: string;
+}
+
+export const DEFAULT_PUBLISH_LIST_LIMIT = 100;
+export const MAX_PUBLISH_LIST_LIMIT = 500;
+const BATCH_LOOKUP_CHUNK_SIZE = 100;
+
+export interface PublishListCursor {
+  publishedAt: string;
+  contentHash: string;
+}
+
+export interface PublishListOptions {
+  kind?: string;
+  cursor?: PublishListCursor;
+  limit?: number;
+}
+
+export interface PublishListPage {
+  items: PublishIndexEntry[];
+  hasMore: boolean;
+  nextCursor: PublishListCursor | null;
+}
+
+export interface PublishIndexStats {
+  liveEntries: number;
+  distinctTenants: number;
+  byKind: Record<string, number>;
 }
 
 const PREIMAGE_DOMAIN = "id/hosted-tenancy/publish/v1";
@@ -413,6 +442,16 @@ export function retract(sql: PublishIndexSql, input: RetractInput, deps: Publish
  * live (retraction itself is a follow-on slice; the read side
  * honours the marker from the start).
  */
+function rowToPublishEntry(row: Record<string, unknown>): PublishIndexEntry {
+  return {
+    contentHash: row.content_hash as string,
+    publishId: row.publish_id as string,
+    tenantId: row.tenant_id as string,
+    kind: row.kind as string,
+    publishedAt: row.published_at as string,
+  };
+}
+
 export function lookupPublish(sql: PublishIndexSql, contentHash: string): PublishIndexEntry | null {
   const row = one(
     sql,
@@ -423,11 +462,115 @@ export function lookupPublish(sql: PublishIndexSql, contentHash: string): Publis
     contentHash,
   );
   if (!row) return null;
+  return rowToPublishEntry(row);
+}
+
+/**
+ * Batched live lookup across multiple content hashes. Chunked to stay well
+ * below SQLite's bind-parameter ceiling while avoiding N sequential queries
+ * when hydrating feeds or index views.
+ */
+export function lookupPublishBatch(
+  sql: PublishIndexSql,
+  contentHashes: readonly string[],
+): Map<string, PublishIndexEntry> {
+  const out = new Map<string, PublishIndexEntry>();
+  const unique = [...new Set(contentHashes)];
+  if (unique.length === 0) return out;
+  for (let i = 0; i < unique.length; i += BATCH_LOOKUP_CHUNK_SIZE) {
+    const chunk = unique.slice(i, i + BATCH_LOOKUP_CHUNK_SIZE);
+    const placeholders = chunk.map(() => "?").join(", ");
+    const rows = sql
+      .exec(
+        `SELECT e.content_hash, e.publish_id, e.tenant_id, e.kind, e.published_at
+         FROM publish_index_entry e
+         JOIN publish_record r ON r.publish_id = e.publish_id
+         WHERE e.content_hash IN (${placeholders}) AND r.retracted_at IS NULL`,
+        ...chunk,
+      )
+      .toArray();
+    for (const row of rows) {
+      const entry = rowToPublishEntry(row);
+      out.set(entry.contentHash, entry);
+    }
+  }
+  return out;
+}
+
+/**
+ * Keyset-paginated listing of live published entries for one tenant,
+ * newest first (`published_at DESC, content_hash ASC`), backed by
+ * `publish_index_entry_by_tenant`.
+ */
+export function listPublishedByTenant(
+  sql: PublishIndexSql,
+  tenantId: string,
+  opts: PublishListOptions = {},
+): PublishListPage {
+  const limit = opts.limit ?? DEFAULT_PUBLISH_LIST_LIMIT;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PUBLISH_LIST_LIMIT) {
+    throw new Error(`publish list limit must be an integer in 1..=${MAX_PUBLISH_LIST_LIMIT}`);
+  }
+  if (opts.kind !== undefined && !PUBLISH_KIND_SET.has(opts.kind)) {
+    throw new Error(`unknown publish kind: ${opts.kind}`);
+  }
+  const where: string[] = ["e.tenant_id = ?", "r.retracted_at IS NULL"];
+  const params: (string | number | null)[] = [tenantId];
+  if (opts.kind !== undefined) {
+    where.push("e.kind = ?");
+    params.push(opts.kind);
+  }
+  if (opts.cursor !== undefined) {
+    where.push("(e.published_at < ? OR (e.published_at = ? AND e.content_hash > ?))");
+    params.push(opts.cursor.publishedAt, opts.cursor.publishedAt, opts.cursor.contentHash);
+  }
+  params.push(limit + 1);
+  const rows = sql
+    .exec(
+      `SELECT e.content_hash, e.publish_id, e.tenant_id, e.kind, e.published_at
+       FROM publish_index_entry e
+       JOIN publish_record r ON r.publish_id = e.publish_id
+       WHERE ${where.join(" AND ")}
+       ORDER BY e.published_at DESC, e.content_hash ASC
+       LIMIT ?`,
+      ...params,
+    )
+    .toArray();
+  const hasMore = rows.length > limit;
+  const items = (hasMore ? rows.slice(0, limit) : rows).map(rowToPublishEntry);
+  const last = items[items.length - 1];
+  const nextCursor = hasMore && last ? { publishedAt: last.publishedAt, contentHash: last.contentHash } : null;
+  return { items, hasMore, nextCursor };
+}
+
+/** Aggregate live entry telemetry for public-plane observability. */
+export function publishIndexStats(sql: PublishIndexSql): PublishIndexStats {
+  const kindRows = sql
+    .exec(
+      `SELECT e.kind, COUNT(*) AS n
+       FROM publish_index_entry e
+       JOIN publish_record r ON r.publish_id = e.publish_id
+       WHERE r.retracted_at IS NULL
+       GROUP BY e.kind`,
+    )
+    .toArray();
+  const byKind: Record<string, number> = {};
+  let liveEntries = 0;
+  for (const row of kindRows) {
+    const n = Number(row.n ?? 0);
+    byKind[String(row.kind)] = n;
+    liveEntries += n;
+  }
+  const tenantRow = one(
+    sql,
+    `SELECT COUNT(DISTINCT e.tenant_id) AS n
+     FROM publish_index_entry e
+     JOIN publish_record r ON r.publish_id = e.publish_id
+     WHERE r.retracted_at IS NULL`,
+  );
   return {
-    contentHash: row.content_hash as string,
-    publishId: row.publish_id as string,
-    tenantId: row.tenant_id as string,
-    kind: row.kind as string,
-    publishedAt: row.published_at as string,
+    liveEntries,
+    distinctTenants: Number(tenantRow?.n ?? 0),
+    byKind,
   };
 }

@@ -3,6 +3,8 @@ id = "base-encoding-inspect"
 name = "Base Encoding Inspector"
 version = "0.1.0"
 description = "Encode text or bytes as hex, base32, base58 and base64, decode any of them, and point at the first invalid character."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "emberhold"
 name = "Emberhold"
 version = "0.1.0"
 description = "Dig ore, assign farmers, forge defenses and grow enough food to keep a mountain settlement alive."
+primary_genre = "roguelike"
+genres = ["roguelike", "adventure"]
 
 [program]
 kind = "roc-world"

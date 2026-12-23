@@ -3,6 +3,8 @@ id = "file-drop-share"
 name = "File Drop"
 version = "0.1.0"
 description = "Share a file by ticket and QR code with a time limit, a download limit and a BLAKE3 check of every download."
+primary_genre = "social"
+genres = ["social", "collaboration"]
 
 [program]
 kind = "roc-world"

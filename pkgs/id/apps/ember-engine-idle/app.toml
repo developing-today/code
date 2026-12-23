@@ -3,6 +3,8 @@ id = "ember-engine-idle"
 name = "Ember Engine"
 version = "0.1.0"
 description = "Unfolding pure-Roc text incremental game: stoke the hearth, build the kiln and forge, dispatch seeded expeditions, and ignite the Signal Beacon."
+primary_genre = "incremental"
+genres = ["incremental", "bbs-door", "strategy"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "pebble-sow"
 name = "Pebble Sow"
 version = "0.1.0"
 description = "Sow polished stones around six tide pools and capture the opposite catch."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

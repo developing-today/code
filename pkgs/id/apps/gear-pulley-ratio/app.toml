@@ -3,6 +3,8 @@ id = "gear-pulley-ratio"
 name = "Gear & Pulley Ratio"
 version = "0.1.0"
 description = "Gear and pulley ratios, output RPM, torque multiplication and belt length."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "http-status-ref"
 name = "HTTP Status & Header Reference"
 version = "0.1.0"
 description = "Look up HTTP status codes and common headers offline, with retry and caching advice."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

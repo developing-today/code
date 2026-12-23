@@ -3,6 +3,8 @@ id = "sokoban"
 name = "Sokoban Episodes"
 version = "0.1.0"
 description = "Warehouse box-pushing puzzle: push every crate onto a goal across seven episodes, with undo, move and push counters, a corner deadlock warning and per-episode best scores."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

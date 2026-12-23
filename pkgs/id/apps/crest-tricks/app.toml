@@ -3,6 +3,8 @@ id = "crest-tricks"
 name = "Crest Tricks"
 version = "0.1.0"
 description = "Take the most tricks in a short duel between rival heralds."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

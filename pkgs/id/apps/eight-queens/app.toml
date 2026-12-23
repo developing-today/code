@@ -3,6 +3,8 @@ id = "eight-queens"
 name = "Eight Queens"
 version = "0.1.0"
 description = "Place 8 queens on an 8x8 board so none attacks another, with conflict counting, undo, and a found-solutions counter."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

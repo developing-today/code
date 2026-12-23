@@ -3,6 +3,8 @@ id = "compass-flip"
 name = "Compass Flip"
 version = "0.1.0"
 description = "Bracket rival lines with your discs to take over a four-color board."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

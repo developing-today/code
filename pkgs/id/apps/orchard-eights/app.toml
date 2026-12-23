@@ -3,6 +3,8 @@ id = "orchard-eights"
 name = "Orchard Eights"
 version = "0.1.0"
 description = "Race the fox to empty a basket of fruit cards. Eights change the season."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"
