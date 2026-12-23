@@ -4,15 +4,17 @@ This chapter is the whole system on one page: the crates, the surfaces,
 how a file moves, how a world runs, and where data lives. Every other
 part of this book expands one section of this page.
 
-## The workspace: a facade plus 27 crates
+## The workspace: a facade plus 36 workspace members
 
-`pkgs/id/` is a Rust workspace of 28 packages: the root package `id`
-version `0.1.0` (the facade) and 27 crates under `pkgs/id/crates/`.
-Default members are 22 packages: the root plus 21 crates. Six crates —
-the three shell crates (`id-native-shell`, `id-hw-shell`, `id-tui-shell`),
-`id-android-remote`, `id-bevy-bridge`, and `id-bevy-presenter` — are
-workspace members but not default members, so a plain `cargo build` in
-`pkgs/id/` never acquires the Bevy desktop or shell dependencies. Three vendored
+`pkgs/id/` is a Rust workspace of 37 packages: the root package `id`
+version `0.1.0` (the facade) and 36 `workspace.members` (31 crates under
+`pkgs/id/crates/`, `firmware`, and four `examples/flock-*` crates).
+Default members are 25 packages: the root plus 24 crates. Twelve workspace
+members — `id-pcap`, the three shell crates (`id-native-shell`,
+`id-hw-shell`, `id-tui-shell`), `id-android-remote`, `id-bevy-bridge`,
+`id-bevy-presenter`, `firmware`, and the four `examples/flock-*` crates —
+are not default members, so a plain `cargo build` in
+`pkgs/id/` never acquires the Bevy desktop, hardware, or flock dependencies. Three vendored
 crates — `vendor/p2panda-sync`, `vendor/p2panda-encryption`, and the
 `vendor/kdl` fork — are excluded from the workspace.
 
@@ -77,15 +79,20 @@ declared by explicit `[[bin]]` sections in their `Cargo.toml`
   WebSocket protocols (collaborative editing, tag changes, and the world
   session bridge). A second, program-only router holds 14 paths and is
   what a publication mount serves.
-- **The hosted Worker scaffold** (`pkgs/id/hosted-worker`). A Cloudflare
+- **The hosted Worker** (`pkgs/id/hosted-worker`). A Cloudflare
   Worker front door forwards already-authenticated requests to one
-  `UserDO` Durable Object per bound user; the object exposes 16 method
-  routes over key-value data, blob references, usage, export, the storage
-  contract, and the signed-object bridge. It is a local-only scaffold: its `wrangler.toml`
-  authorizes no account-level deployment, and under local `workerd` it
-  fails closed with 503 `jurisdiction_unavailable` for every fully valid
-  request, by design. A second package, `pkgs/id/worker-poc`, is a proof
-  of concept that runs one example world in a Worker isolate; it is not
+  `UserDO` Durable Object per bound user; the object exposes 29 method
+  routes across 26 paths (15 client/bridge paths with 18 method routes over
+  key-value data, blob references, custody, usage, export, the storage
+  contract, and the signed-object bridge, plus 11 internal `/v1/migration/*`
+  paths). Its local `wrangler.toml` authorizes no account-level deployment,
+  and under local `workerd` it fails closed with 503 `jurisdiction_unavailable`
+  for every fully valid request, by design; declarative production deployment
+  uses `wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml`
+  (#27686) with provisioned `TENANCY_DB` (migrations `0001`–`0005`,
+  `schema_version = 5`) and US/EU R2 buckets (`BLOBS_US`, `WORLD_BLOBS_US`,
+  `BLOBS_EU`, `WORLD_BLOBS_EU`). A second package, `pkgs/id/worker-poc`, is a
+  proof of concept that runs one example world in a Worker isolate; it is not
   a production path.
 - **The native shell** (`id-native-shell`, Bevy). A desktop client for
   the F13.1 shell contract in `pkgs/id/contract/shell-contract.v1.json`
@@ -139,9 +146,9 @@ The general MCP gateway has a stdio host; graph publication resolution and endpo
 2. **Compile.** The program compiles to an import-free Wasm module under
    Plaza ABI v1: the module may export `memory` plus 16 `plaza_*` export names
    and imports nothing — no WASI, no filesystem, no network, no clock,
-   no randomness. Nine Roc guest apps ship in the tree (surveyed
-   2026-11-23), including the packaged two-player tic-tac-toe in
-   `pkgs/id/apps/tic-tac-toe/`.
+   no randomness. Alongside the standalone example guests in `pkgs/id/examples/`,
+   338 packaged apps ship under `pkgs/id/apps/*/app.toml`, including the
+   packaged two-player tic-tac-toe in `pkgs/id/apps/tic-tac-toe/`.
 3. **Host.** Only `id serve --world` hosts a world. Hosting requires
    `--world-admin-token`; the world name defaults to `lobby` and its
    files live in `.id-worlds/<NAME>/`. The host runs the guest in the
@@ -177,7 +184,7 @@ The general MCP gateway has a stdio host; graph publication resolution and endpo
 | Directory accounts, groups, invites                    | Directory journal, one JSON entry per line, 17 entry kinds                                            | `directory.jsonl` beside the server config that provisions it                                                         |
 | World state                                            | Per-world journal plus content-addressed Wasm modules                                                 | `.id-worlds/<NAME>/` in the data directory                                                                            |
 | Node and client keys                                   | Key files                                                                                             | `.iroh-key` and `.iroh-key-client` in the data directory; keysets in `.id-keyset.jsonl` and `.id-keyset-client.jsonl` |
-| Hosted user data                                       | One `UserDO` Durable Object per bound user (SQLite schema version 3) plus an R2 bucket for blob bytes | In the hosted Worker scaffold only; no deployment exists                                                              |
+| Hosted user data                                       | One `UserDO` Durable Object per bound user (SQLite schema version 3) plus US/EU R2 buckets for blob bytes and `TENANCY_DB` D1 (`schema_version = 5`) | Deployed via `pkgs/id/hosted-worker/wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml` (#27686); local `wrangler.toml` stays fail-closed |
 
 The full inventory is [Data stores and schemas](../reference/data-stores.md).
 

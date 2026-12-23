@@ -19,6 +19,9 @@ if [ -z "${WASM_OPT:-}" ]; then
 fi
 
 # The world platform (host adapter + ABI) is shared by every app.
+# ABI contract: ../roc-world/ABI.md (Plaza ABI v1: 16 plaza_* exports +
+# linear memory, plaza_abi_version() -> 1, paired guest-profile getters,
+# zero imports) and ../roc-world/platform.roc.
 (cd ../roc-world && bash ./build-host.sh >/dev/null)
 
 # Built without --debug and shrunk below (F11.15, #555) so the checked-in

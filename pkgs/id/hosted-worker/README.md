@@ -7,7 +7,13 @@ central binding/account checks. It strips caller-supplied identity/context
 headers and jurisdiction/binding query overrides, then forwards a 30-second
 signed caller context through the optional `WORLD_SESSION_SERVICE` binding.
 Missing service or context configuration fails closed. The local-only
-`wrangler.toml` does not provision a production service binding or secret.
+`wrangler.toml` does not provision a production service binding or secret;
+declarative production deployment uses `wrangler.deploy.toml` and
+`.github/workflows/id-hosted-worker-deploy.yml` (#27686), which provision
+`TENANCY_DB` (applying `tenancy/migrations/0001`–`0005`), US/EU R2 buckets
+(`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`), and the
+`23 */6 * * *` cron trigger while omitting account-entitled bindings
+(`TENANT_WORKERS`, `BLOBS_FEDRAMP`, `WORLD_BLOBS_FEDRAMP`).
 
 The Rust session adapter must verify `x-id-world-caller-context` before
 populating the shared caller-jurisdiction guard. This package change provides
@@ -40,8 +46,10 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   routed request binds the object immutably to its
   (binding_id, jurisdiction); a common guard runs before every read or
   write and fails closed on unrouted requests, identity mismatch, or a
-  runtime-reported jurisdiction mismatch. Routes (14 paths,
-  16 method routes): `GET /v1/state`; `GET /v1/usage` (usage,
+  runtime-reported jurisdiction mismatch. Routes (26 paths,
+  29 method routes total: 15 client/bridge paths with 18 method routes
+  plus 11 internal `/v1/migration/*` paths with 11 method routes):
+  `GET /v1/state`; `GET /v1/custody`; `GET /v1/usage` (usage,
   ceiling, `at_cap`, `budget_step` and `watermark`); `GET
 /v1/storage` (contract version, head, backend manifest,
   capability flags, declared limits and budget — see the storage
@@ -53,10 +61,12 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   strictly from the authoritative jurisdiction and deduped within each
   bucket — except client-encrypted blobs (§7 of the #2258 spec), whose
   R2 keys are scoped to the owning binding and dedupe only per user.
-  DELETE drops only this user's reference); and the signed-object bridge routes (`GET
-/v1/bridge/challenge`, `GET /v1/bridge/heads`, `POST
-/v1/bridge/pull`, `GET /v1/bridge/export`, `GET /v1/bridge/ws`),
-  covered in the bridge section below. Storage
+  DELETE drops only this user's reference); the signed-object bridge
+  routes (`GET /v1/bridge/challenge`, `POST /v1/bridge/b02-snapshot`,
+  `GET /v1/bridge/heads`, `POST /v1/bridge/push`, `POST /v1/bridge/pull`,
+  `GET /v1/bridge/export`, `GET /v1/bridge/ws`), covered in the bridge
+  section below; and the 11 `/v1/migration/*` routes (`GET /v1/migration/target`,
+  `GET /v1/migration/fence`, `POST /v1/migration/{freeze,unfreeze,seal,snapshot,import,activate,discard,rehome-d1,event-log/serve-d1}`). Storage
   metering and the per-user ceiling (`USER_CEILING_BYTES`) are
   implemented, not later steps. So is the per-binding request cap
   (#15485): with `USER_REQUEST_CEILING` set, requests past that many
@@ -373,6 +383,15 @@ serves no authoritative snapshot.
   The produced sets are pinned to
   `test/fixtures/hosted-export-sets.json`, which the Rust suite
   verifies through `build_export` + `verify_import`.
+
+## Scheduled GC sweep (#12807, #27686)
+
+`wrangler.toml` and `wrangler.deploy.toml` declare a Cloudflare Cron Trigger
+at `23 */6 * * *` (every six hours at `:23` UTC). On each tick, the Worker's
+`scheduled` handler (`src/worker.ts`) drives the `PublicPlaneDO` garbage
+collection sweep (`src/public-plane-do.ts`) across jurisdictions, ending in
+the CDN epoch advance. Tracked under Surface 7 in
+`doc/fleet-schedule-registry.md` (#17373, #27686).
 
 ## Tests
 

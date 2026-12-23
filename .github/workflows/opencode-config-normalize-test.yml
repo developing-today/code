@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: opencode-config-normalize-test-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: opencode-config-normalize-test-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

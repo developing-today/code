@@ -6,8 +6,10 @@ import {
 } from "../web/live-session.mjs";
 import { WebWasmApp } from "../web/runtime.mjs";
 
-// Use the committed, import-free Roc Lounge build. Its plaza_* entry points
-// have the same calling convention as the web_* operations used in this test.
+// Use the committed, import-free Roc Lounge build (`../../roc-world/ABI.md`
+// `plaza_*` ABI v1 + capability protocol). Its `plaza_*` entry points share
+// the same calling convention as the `web_*` operations (`../ABI.md`) used
+// in this test.
 const bytes = readFileSync(new URL("../../lounge/lounge.wasm", import.meta.url));
 const wasm = new WebAssembly.Module(bytes);
 const build = sha256HexSync(bytes);
@@ -199,4 +201,57 @@ test("receipt bytes survive import without granting trust", () => {
   assert.notEqual(bundle.summary.trust, "verified");
   source.summary.receipt.signature = "x".repeat(65536);
   assert.throws(() => exportRunJson(source), /oversized receipt/);
+});
+
+test("rejected frames leave the current lifecycle, sequence and real guest intact", () => {
+  const guest = lounge();
+  const run = new RunSession({ appId: "lounge", guest, clock: () => 100, checkpointStride: 1 });
+  const bad = { playerId: { toString() { throw Error("bad player"); } }, nowMs: 200 };
+  const rejected = attempt => {
+    const before = run.exportBundle(), snapshot = guest.snapshot();
+    assert.throws(attempt, /bad player|too complex|too large|byte cap/i);
+    assert.deepEqual(run.exportBundle(), before);
+    assert.equal(guest.snapshot(), snapshot);
+  };
+  rejected(() => run.start(bad));
+  assert.equal(run.start().seq, 1);
+  rejected(() => run.pause(bad));
+  rejected(() => run.input("1", bad));
+  rejected(() => run.tick({ ...bad, now: 200 }));
+  rejected(() => run.input("1", { actorType: "x".repeat(1048577) }));
+  let nested = {};
+  for (let n = 0; n < 30; n++) nested = { nested };
+  rejected(() => run.input(nested));
+  assert.equal(run.pause({ nowMs: 101 }).seq, 2);
+  rejected(() => run.nextTick({ ...bad, now: 200 }));
+  rejected(() => run.resume(bad));
+  assert.equal(run.resume({ nowMs: 102 }).seq, 3);
+  rejected(() => run.end(bad));
+  const input = run.input("1", { nowMs: 103 });
+  assert.equal(input.seq, 4);
+  assert.equal(input.stateHash, sha256HexSync(guest.snapshot()));
+  assert.equal(run.end({ nowMs: 104 }).seq, 5);
+  assert.doesNotThrow(() => exportRunJson(run.exportBundle()));
+});
+
+test("a rejected oversized input never reaches the guest or consumes a sequence", () => {
+  const guest = lounge(), run = recording(guest, { maxFrameBytes: 1024 });
+  const before = guest.snapshot();
+  assert.throws(() => run.input("1", { aiMode: "a".repeat(1024) }), /byte cap/);
+  assert.equal(guest.snapshot(), before);
+  assert.equal(run.summary.updates, 0);
+  assert.equal(run.summary.truncated, true);
+  assert.equal(run.input("1").seq, 2);
+});
+
+test("offline codecs reject matching nonnumeric scores in both summary record paths", () => {
+  for (const score of [true, "999"]) {
+    for (const records of [{ score }, { app_result: { score } }]) {
+      const run = recording(lounge(), { getRecords: () => ({ app_result: { score } }) });
+      run.end();
+      const bundle = run.exportBundle();
+      bundle.summary.records = records;
+      assert.throws(() => exportRunJson(bundle), /Invalid summary records score/);
+    }
+  }
 });

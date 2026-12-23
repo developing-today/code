@@ -1,3 +1,11 @@
+// Browser catalog and host shell for standalone roc-web-wasm apps.
+//
+// ABI contract (`../ABI.md`, `web_*` ABI v1; `../../roc-world/ABI.md`):
+// delegates wasm32 guest calls and view/wants parsing to `./runtime.mjs`
+// (`encodeKeyEvent`, `parseTickIntervals`, `parseView`, `wantsPlayers`),
+// session lifecycle to `./embed.mjs` (`WasmSessionPool`, `registerRocWasmApp`),
+// and UTF-8 text/Screen JSON rendering to `./renderer.mjs`.
+
 import { midway, gameKey } from "./midway.mjs";
 import {
   encodeKeyEvent,

@@ -1,8 +1,8 @@
 // Loaded only after a player opts in. All relay traffic lives in this
 // worker, which has a narrower set of destinations than a generic URL dialer.
 import { Endpoint, EndpointAddr } from "./iroh-web.mjs";
-import { relayHosts } from "./iroh-relays.mjs";
-import { peerMode, publicSeat } from "./peers.mjs";
+import { relayHosts } from "./iroh-relays.mjs?v=public1";
+import { peerMode, publicSeat } from "./peers.mjs?v=public1";
 
 const relayUrls = relayHosts.map(name => "https://"+name+"/");
 const encoder = new TextEncoder();

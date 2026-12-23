@@ -214,6 +214,10 @@ async function exercise(page, mf) {
     await fakeGoogle(page);
     await page.goto(home);
     await page.locator("#title").waitFor();
+    // A fresh public profile starts with an authenticated device session.
+    // Exercise explicit sign-out before checking the anonymous experience.
+    await signedIn(true);
+    await page.click("#account");
     await signedIn(false);
     assert.equal(await page.locator('script[src*="accounts.google.com"]').count(),0);
     // The local table tool has no public composer or injected room client.
@@ -490,6 +494,7 @@ async function exercise(page, mf) {
     await page.setViewportSize({width:360,height:800});
     for (const [id,room] of [["irc","chat"],["phpbb","forum"]]) {
       await page.goto(social+id);
+      if (room==="forum") await panel.locator(".write-topic").click();
       await panel.locator(".public-composer textarea").waitFor();
       const workspace = page.locator("details#local-workspace");
       assert.equal(await workspace.evaluate(node=>node.open),false);
@@ -536,6 +541,7 @@ async function exercise(page, mf) {
         page.waitForURL(url=>url.searchParams.get("room")==="other-room"),
         dialog.getByRole("button",{name:"Open room"}).click(),
       ]);
+      if (room==="forum") await panel.locator(".write-topic").click();
       await panel.getByLabel("Message to everyone in #other-room").waitFor();
       assert.equal(await panel.locator(".public-composer textarea").inputValue(),"");
       if (room==="forum") assert.equal(await panel.locator('input[aria-label="Topic title"]').inputValue(),"");
@@ -556,6 +562,7 @@ async function exercise(page, mf) {
       const parentId = await panel.locator("li").getAttribute("id");
       const permalink = await panel.getByText("Post link").getAttribute("href");
       assert.equal(new URL(permalink,origin).searchParams.get("thread"),parentId);
+      if(room==="forum" && !await panel.locator(".public-composer").isVisible())await panel.locator(".write-topic").click();
       await panel.locator(".public-composer textarea").fill("Unfinished room draft");
       await panel.getByText("Reply",{exact:true}).click();
       assert.equal(await panel.locator(".public-composer textarea").inputValue(),"");
@@ -712,6 +719,7 @@ async function exercise(page, mf) {
     try {
       await draftTab.goto(social+"phpbb");
       const room = draftTab.locator("[data-public-room][data-primary]");
+      await room.locator(".write-topic").click();
       await room.locator('input[aria-label="Topic title"]').fill("Private draft title");
       await room.locator(".public-composer textarea").fill("Unfinished topic");
       await room.getByText("Reply", {exact:true}).click();

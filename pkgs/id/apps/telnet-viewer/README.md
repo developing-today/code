@@ -18,3 +18,21 @@ Multi-platform Roc Telnet client state machine (`roc-world`, `roc-web-wasm`, `ro
 - `send <text>`
 - `disconnect`
 - `quit`
+
+## Platforms and Build
+
+Declared in `app.toml`:
+
+- **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
+- **Web Interface:** `route = "/telnet-viewer"`, `wasm_bundle = "web/telnet-viewer-web.wasm"`
+- **Purity & Permissions:** `purity = "impure"`, `permissions = ["net.connect"]` (note: `core/App.roc` currently emits `wants = |_model| "{}"` without requesting `net.connect`)
+
+Build and check from `pkgs/id/apps/telnet-viewer/`:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

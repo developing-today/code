@@ -6,7 +6,7 @@ The [native CLI](#native-graph-in-the-main-id-binary) needs only the ID binary. 
 
 ## Native graph in the main ID binary
 
-`id graph` is part of the regular Rust binary. It has no Python runtime dependency. Use a trusted build of the project binary, since many systems have an unrelated command named `id`. Choose a private collection directory explicitly. The local host and this directory's Python tools use the same SQLite descriptors, content bucket and v1/v2 packs. Do not run concurrent maintenance on a collection.
+`id graph` is part of the regular Rust binary. It has no Python runtime dependency. Use a trusted build of the project binary, since many systems have an unrelated command named `id`. Choose a private collection directory explicitly. The local host and this directory's Python tools use the same SQLite descriptors, content bucket and v1/v2 packs. Do not run concurrent maintenance on a collection. Separate from `--store` portable SQLite collections, `id graph query-ir` executes `GraphQueryIR` or `GraphJoinIR` JSON specs directly against a persistent `redb` `GraphIndex` (`--index <PATH>`, optional `--query <PATH>` or stdin, `--allow-graph <HEX64>` / `--allow-all-graphs`, `--policy-epoch`, `--limit`, `--cursor`, `--sort-by`, `--sort-dir asc|desc`, `--max-intermediate-rows`, `--max-steps`, and `--low-disclosure`).
 
 ### One proposal, two hosts
 
@@ -117,7 +117,7 @@ Use `bind` to map variables to known IDs. The native store traverses a single fr
 | Pure Rust | `id_core::portable_graph` provides descriptor constructors, `plan::evaluate`, `syntax::parse`, `query::query` and `query::select` |
 | Native Rust host | `id::graph::GraphStore` opens one scope and exposes apply, query, selection, file and pack operations |
 | Pure Roc | [Graph.plan](../../packages/id-graph/README.md) emits proposals, including [Core Graph](../../apps/core-graph/README.md) public parent links |
-| Local app or script | JSON on stdin to `id graph eval`, `apply` or `query`. [Atlas Notes](../../apps/atlas-notes/README.md) can save an authorized revision via `graph N`. |
+| Local app or script | JSON on stdin to `id graph eval`, `apply` or `query` (or `id graph query-ir --index <PATH>` against a persistent `redb` `GraphIndex`). [Atlas Notes](../../apps/atlas-notes/README.md) can save an authorized revision via `graph N`. |
 | Other ID hosts | Transport proposals and authorized snapshots through your existing host boundary. No guest receives an automatic filesystem or subprocess grant. |
 
 ### Query across collections

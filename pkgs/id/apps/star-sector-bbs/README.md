@@ -21,7 +21,7 @@ Wraps three zero-dependency packages:
 | `refuel [qty]` | `fuel` | 1 | Refill fuel tank (defaults to full tank) |
 | `repair [hp]` | `rep` | 1 | Repair hull (`2 CR/HP` at Stardock S4, `3 CR/HP` elsewhere) |
 | `upgrade <part>` | `up` | 1 | Upgrade `cargo`, `hull`, `engine`, or `shields` (`L1..L5`; base cost at S4, +25% remote) |
-| `bank [deposit\|withdraw <amt>]` | — | 0 | Galactic Bank savings with 2%/day interest (conserved from `treasury`) |
+| `bank [deposit|withdraw <amt>]` | — | 0 | Galactic Bank savings with 2%/day interest (conserved from `treasury`) |
 | `callsign <name>` | `nick` | 0 | Change pilot handle (validated by `Identity.validate_handle`) |
 | `say <msg>` | `chat` | 0 | Post to Global subspace comms (`Chat.post`) |
 | `nextday` | `day` | 0 | Advance day, refresh 24 turns, pay savings interest, drift markets |
@@ -56,14 +56,14 @@ Every non-zero seed deterministically adds a rim shortcut lane, adjusts hazard/b
 
 Ranks: `Deckhand` (`<1000`), `Courier` (`>=1000`), `Free Trader` (`>=2500`), `Syndicate Captain` (`>=5000`), `Sector Mogul` (`>=10000`).
 
-## Multi-Host BBS Fit
+## Multi-Host BBS Fit & Manifest
 
-All views are pure ASCII, <= 76 columns wide, line-mode friendly, and require zero host clocks, RNG, or network calls. Supported surfaces declared in `app.toml`:
+All views are pure ASCII, <= 76 columns wide, line-mode friendly, and require zero host clocks, RNG, or network calls. Declared in `app.toml`:
 
-- `roc-world` (`program/main.roc`)
-- `roc-web-wasm` (`web/main.roc`, `web/build.sh`)
-- `roc-stdio` (`stdio/main.roc`)
-- Text/BBS surfaces: `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- `id`: `"star-sector-bbs"`, `route`: `"/star-sector-bbs"`, `mode`: `"adapter"`
+- `default_surface`: `"text"`, `line_mode`: `true`, `wasm_bundle`: `"web/star-sector-bbs-web.wasm"`
+- `purity`: `"pure"`, `permissions`: `["graph", "graph.read"]` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
+- Supported surfaces: `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, `web/build.sh` delegating to `pkgs/id/scripts/build-midway.sh`), `roc-stdio` (`stdio/main.roc`), and text/BBS surfaces (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 
 ## Export Schemas
 
@@ -73,7 +73,7 @@ Emitted by `Game.program.records` and via the `"records"` toggle in `Game.stdio_
 - `conserved`: boolean from `Currency.conserved(bank)`
 - `market`: current sector quotes (`sector`, `name`, `fuel_price`, `ore`/`organics`/`equipment` `{ buy, sell }`)
 - `day`, `turns_left`, `net_worth`, `credits`, `savings`, `sector`, `fuel`, `max_fuel`, `hull`, `max_hull`, `cargo_used`, `cargo_cap`, `rank`, `contract_met`, `callsign`, `warps`, `trades`, `chat_count`, `core_milestone`, `core_replay_ok`
-- `graph_records`: array of `id.star-sector-bbs/v1:...` triples
+- `graph_records`: array of `id.star-sector-bbs/v1:...` triples (trade history retains up to `max_trade_history = 24` entries; ship log retains `max_log_entries = 8` entries)
 
 ### Graph Triples (`graph` view)
 - `id.star-sector-bbs/v1:sector:<id>|kind=<kind>|name=<name>`
@@ -84,7 +84,20 @@ Emitted by `Game.program.records` and via the `"records"` toggle in `Game.stdio_
 ### Canonical Snapshot (`SS1:...`)
 - Format: `SS1:<seed>:<pct_encoded_cmd1>;<pct_encoded_cmd2>;...`
 - Only accepted state-changing commands are stored; `;`, `%`, `\n`, and `\r` are percent-encoded.
-- `restore` validates the prefix, seed, escapes, and canonical replay equality (`snapshot(replayed) == s`), falling back to `init(0)` on any malformed input.
+- `restore` validates the `SS1:` prefix, canonical 1–6 digit decimal `seed` (`< 1000000`), percent-escapes, and canonical replay equality (`snapshot(replayed) == s`), falling back to `init(0)` on any malformed input.
+
+## Verification
+
+From the repository root (`game/Game.roc` defines 34 inline `expect` tests; only `web/build.sh` is provided for bundle builds):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/star-sector-bbs/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/star-sector-bbs/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/star-sector-bbs/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/star-sector-bbs/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/star-sector-bbs/web/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app star-sector-bbs
+```
 
 ## Verified Seed-0 Run
 
@@ -107,7 +120,7 @@ COMMS <trader-vega> Ore cheap at Ceres Mine [S2], sells high at Eden Garden [S3]
 >> Docked at Sol Hub [S1]. Reach 2500 CR net worth (or trade endlessly). Type help.
 ```
 
-Command sequence: `warp 2`, `buy ore 20`, `warp 3`, `sell ore 20`, `buy organics 20`, `warp 1`, `sell organics 20`, `records`:
+Command sequence: `warp 2`, `buy ore 20`, `warp 3`, `sell ore 20`, `buy organics 20`, `warp 1`, `sell organics 20`, `records` (abridged excerpt; the actual JSON emits the full `graph_records` array of 53 triples rather than a count field):
 
 ```json
 {
@@ -121,7 +134,7 @@ Command sequence: `warp 2`, `buy ore 20`, `warp 3`, `sell ore 20`, `buy organics
   "trades": 4,
   "warps": 3,
   "core_replay_ok": true,
-  "graph_records_count": 53,
+  "graph_records": ["... 53 id.star-sector-bbs/v1 triples ..."],
   "app_result": {
     "app_id": "star-sector-bbs",
     "result_kind": "score",

@@ -40,3 +40,21 @@ gate rejects new work instead of wrapping tickets.
 Use the states returned by the API. Persisting or restoring arbitrary records
 requires application validation. Run `roc test tests/package.roc` from this
 directory for the public consumer and short-trace invariants.
+
+## Exported functions and nominal types
+
+- `Request`
+  - Functions: `initial`, `begin`, `complete`, `cancel`, `is_active`, `is_idle`, `current_ticket`, `matches`, `can_begin`.
+  - Types: `State := { ticket, active }`, `Reply := { state, accepted }`, `Failure := [Exhausted]`.
+- `Backoff`
+  - Functions: `next`, `remaining`, `total_wait`, `is_exhausted`, `schedule` (materializes up to 64 retry delays as `Try(List(U64), [TooManyRetries])`), `remaining_wait`.
+  - Types: `Policy := { initial, ceiling, retries }`, `Decision := [Stop, Wait(U64)]`.
+- `Debounce`
+  - Functions: `idle`, `arm`, `cancel`, `is_armed`, `is_due`, `poll`, `remaining`.
+  - Types: `State := [Idle, Armed(U64, U64)]`, `Poll := { state, fire }`.
+- `Agenda`
+  - Functions: `schedule`, `cancel`, `drain : List(Job), U64 -> Batch`, `wake`, `has_key`, `find`, `due_count`, `next_delay`.
+  - Types: `Job := { key, due, payload }`, `Batch := { ready, pending }`.
+- `History`
+  - Functions: `start`, `can_undo`, `can_redo`, `clear`, `push`, `undo`, `redo`, `undo_depth`, `redo_depth`, `is_empty`.
+  - Types: `State := { current, past, future, capacity }`.

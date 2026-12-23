@@ -2955,3 +2955,19 @@ test('R11 transfer rollback on flushPoses/loadPlace throw and alarm try/finally 
   await ownerDo.world.alarm()
   assert.equal(ownerDo.alarms.length,0)
 })
+
+test('#27688 policy oracle • admission and continued access require identical authoritative evidence',async()=>{
+  const {evaluateAccess,permits}=await import('./places-server.mjs')
+  const place={owner,public:true,allow:[],block:[],hash:null,minCoins:5,
+    requiredAchievements:['reception_greeter'],requiredTitles:['Patron']}
+  const full={coinBalance:()=>5,hasAchievement:()=>true,hasTitle:()=>true}
+  for(const [context,allowed] of [
+    [full,true],[{},false],[{...full,roleDenied:true},false],
+    ...Object.keys(full).map(key=>[{...full,[key]:undefined},false]),
+    ...[4,5.5,'5',Infinity,NaN].map(balance=>[{...full,coinBalance:()=>balance},false])
+  ]){
+    assert.equal(evaluateAccess(place,friend,{},context).allowed,allowed)
+    assert.equal(permits(place,friend,0,context),allowed)
+  }
+  assert.equal(permits(place,owner,0,{}),true)
+})

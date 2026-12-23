@@ -21,6 +21,83 @@ const SKIP_APPS = new Set([
   "rhythm-lanes", "metronome-tap-tempo",
 ]);
 
+// Use exact guest dimensions: river rows contain no wall markers and
+// tunnel rows can consist entirely of open spaces. Preserve every cell.
+export function arcadeGrid(id,text) {
+  const spec=new Map([
+    ["river-crossing",[1,11,9,"Y"]],
+    ["tunnel-digger",[1,16,12,"@"]],
+    ["chomper-maze",[2,7,7,"@"]],
+  ]).get(id);
+  if(!spec)return null;
+  const [startLine,w,h,hero]=spec;
+  const rows=String(text).replaceAll("\r","").split("\n").slice(startLine,startLine+h).map(line=>[...line]);
+  if(rows.length!==h || !rows.every(row=>row.length===w))return null;
+  const py=rows.findIndex(row=>row.includes(hero));
+  if(py<0 && !rows.some(row=>row.includes("X")))return null;
+  return {rows,startLine,endLine:startLine+h-1,hero:[rows[py]?.indexOf(hero)??-1,py]};
+}
+
+export function arcadeTap(id,[px,py],x,y) {
+  if(px<0 || py<0)return "";
+  const dx=x-px,dy=y-py;
+  if(!dx && !dy)return id==="tunnel-digger"?"pump":id==="chomper-maze"?"wait":"";
+  if(Math.abs(dx)>=Math.abs(dy))return dx>0?"d":"a";
+  return dy>0?"s":"w";
+}
+
+function drawArcade(ctx,id,grid,zones,records) {
+  const {rows,hero}=grid;
+  const cell=Math.floor(Math.min(464/rows[0].length,280/rows.length));
+  const left=(480-cell*rows[0].length)/2,top=(288-cell*rows.length)/2;
+  ctx.fillStyle=INK;
+  ctx.fillRect(0,0,480,288);
+  rows.forEach((row,r)=>row.forEach((token,c)=>{
+    const x=left+cell*c,y=top+cell*r;
+    const box=(color,u,v,w,h)=>{
+      ctx.fillStyle=color;
+      ctx.fillRect(x+u*cell/10,y+v*cell/10,w*cell/10,h*cell/10);
+    };
+    const eye=(color,accent)=>{
+      box(color,2,2,6,6); box(color,1,4,8,3);
+      box(INK,2,4,6,2); box(accent,3,4,1,1); box(accent,6,4,1,1);
+      box(color,2,8,2,1); box(color,6,8,2,1);
+    };
+    if(id==="river-crossing"){
+      const bank=r===0||r===4||r===8;
+      box(bank?"#265339":r<4?"#125282":"#263245",0,0,10,10);
+      if (token==="~") {box("#2677a5",1,r+2,4,.5);box("#3c9ec1",6,7,2,.5);}
+      if (token===".") box("#d5c895",1,0,4,.45);
+      if (token==="C") {
+        box(INK,1,1,7,8);box(r===6?GOLD:CORAL,0,2,10,6);
+        box(SURFACE,2,3,6,4);box(SKY,r===6?6:2,3,2,4);
+      }
+      if (token==="=") {box("#874232",0,2,10,6);box("#d78749",0,2,10,2);box("#bd6739",2,5,6,1);}
+      if (token==="o") {box(MINT,1,2,8,6);box("#147957",2,1,6,8);box("#65b871",3,3,4,4);}
+      if (token==="#") {box("#387241",0,2,10,7);box("#67a554",2,1,5,2);}
+      if (token==="_"||token==="!") {box(GOLD,0,0,10,9);box("#18363f",1,1,8,8);}
+      if (token==="!") {box(IVORY,2,3,6,2);box(GOLD,4,2,2,5);}
+      if (token==="Y"||token==="@") {eye(token==="Y"?MINT:"#80b259",IVORY);box(IVORY,3,1,1,2);box(IVORY,6,1,1,2);}
+    } else if (id==="tunnel-digger"){
+      if(token==="#") {box(r%2?"#824735":"#73412e",0,0,10,10);box("#ac6642",c%4,2,3,1);box("#542d27",5,7,2,1);}
+      if(token==="a"||token==="A"){box(token==="A"?GOLD:CORAL,1,3,8,5);box("#c74b4a",2,8,6,1);box(MINT,5,1,3,2);box(IVORY,2,4,2,1);}
+      if(token==="@"){
+        eye(SKY,IVORY);box(GOLD,1,2,8,2);box(GOLD,3,1,4,1);
+        const [u,v]=[[4,0],[0,4],[4,8],[8,4]][records?.digger?.[2]??2];
+        box(IVORY,u,v,2,2);
+      }
+      if("e123".includes(token)){eye(LILAC,IVORY);for(let i=0;i<Number(token);i++)box(GOLD,1+i*3,0,2,1);}
+    } else {
+      if(token==="#"){box("#314875",.3,.3,9.4,9.4);box("#658fbe",.3,.3,9.4,1);box("#1c2d56",2,3,6,5);}
+      if(token===".")box(IVORY,4.25,4.25,1.5,1.5);
+      if(token==="O"){box(LILAC,2,2,6,6);box(IVORY,4,4,2,2);}
+      if(token==="@"){eye(MINT,IVORY);box(GOLD,4,0,2,3);}
+      if("GgX".includes(token)){eye(token==="g"?SKY:CORAL,IVORY);box(IVORY,1,1,2,2);box(IVORY,7,1,2,2);}
+    }
+    zones.push([x,y,cell,cell,()=>arcadeTap(id,hero,c,r)]);
+  }));
+}
+
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   if (typeof ctx.roundRect === "function") {
@@ -336,6 +413,11 @@ function drawExtractedGrid(ctx, id, grid, zones) {
       const pal = tilePalette(token, id);
       const x = left + c * cell;
       const y = top + r * cell;
+      if (id==="abyss-ledger") {
+        drawAbyssTile(ctx,token,x,y,cell);
+        zones.push([x,y,cell,cell,()=>abyssStep(grid.rows,c,r)]);
+        continue;
+      }
       const pad = cell >= 16 ? 1.5 : 0.75;
       ctx.fillStyle = pal.bg;
       roundRect(ctx, x + pad, y + pad, cell - pad * 2, cell - pad * 2, Math.min(4, cell * 0.2));
@@ -402,10 +484,16 @@ export function createGridCanvas(id, send) {
     }
   }
 
-  return function draw(pre, text, records, enabled = true) {
+  const puzzleState={};
+  return function draw(pre, text, records, enabled = true, snapshot) {
     if (!pre || !canvas) return false;
+    if(puzzleGuides.has(id) && send){
+      if(!enabled)return true;
+      if(drawPuzzle(pre,id,records,send,puzzleState,snapshot?.()??""))return true;
+    }
     const isSlipstream = id === "slipstream-sleds";
-    const grid = isSlipstream ? null : extractTextGrid(text, records);
+    const arcade=arcadeGrid(id,text);
+    const grid = isSlipstream ? null : arcade ?? extractTextGrid(text, records);
     if (!isSlipstream && !grid) return false;
     if (!enabled) return true;
 
@@ -423,7 +511,9 @@ export function createGridCanvas(id, send) {
     ctx.save();
     try {
       ctx.setTransform(canvas.width / 480, 0, 0, canvas.height / 288, 0, 0);
-      if (isSlipstream) {
+      if (arcade) {
+        drawArcade(ctx,id,arcade,zones,records);
+      } else if (isSlipstream) {
         drawSlipstreamSleds(ctx, parseSlipstreamState(text, records), zones);
       } else {
         drawExtractedGrid(ctx, id, grid, zones);
@@ -435,6 +525,12 @@ export function createGridCanvas(id, send) {
     }
 
     const lines = String(text || "").replace(/\r/g, "").split("\n");
+    if(arcade){
+      if(id!=="tunnel-digger" && lines.at(-1)?.startsWith("WASD"))lines.pop();
+      if(id==="river-crossing")lines.push("Ride logs and turtles to the gold bays. Avoid cars and water.");
+      if(id==="tunnel-digger")lines.push("Face a burrower and pump four times. Watch for falling apples.");
+      if(id==="chomper-maze")lines.push("Collect crystals. Violet blocks let you chase the sentry.");
+    }
     const start = isSlipstream ? 1 : grid.startLine;
     const end = isSlipstream ? Math.max(1, lines.length - 1) : grid.endLine;
     const title = document.createElement("span");
@@ -460,6 +556,11 @@ export function createGridCanvas(id, send) {
         heading.style.whiteSpace = "pre-wrap";
         heading.style.overflowWrap = "anywhere";
       }
+    }
+    if (id==="abyss-ledger") {
+      lines.pop(); // Keyboard shortcut list is still available in Text mode.
+      if (lines.at(-1)?.startsWith("Floor 1. WASD")) lines.pop();
+      lines.push("Tap a tile to step or attack. Gold hat · merchant. White steps · descend.");
     }
     const footerText = end >= 0 && end + 1 < lines.length
       ? lines.slice(end + 1).join("\n")
@@ -487,4 +588,246 @@ export function createGridCanvas(id, send) {
     pre.replaceChildren(title, heading, hidden, canvas, footer);
     return true;
   };
+}
+
+// Each tap is exactly one Roc turn. Recompute after every step so the
+// player can react to moving enemies, hazards and newly uncovered tiles.
+export function abyssStep(rows,tx,ty) {
+  const sy=rows.findIndex(row=>row.includes("@"));
+  if (sy<0 || !rows[ty]?.[tx] || rows[ty][tx]==="#") return "";
+  const sx=rows[sy].indexOf("@");
+  const seen=new Set([sy*19+sx]), queue=[[sx,sy,""]];
+  for (const [x,y,first] of queue) {
+    if (x===tx && y===ty) return first;
+    for (const [dx,dy,key] of [[1,0,"d"],[0,1,"s"],[-1,0,"a"],[0,-1,"w"]]) {
+      const nx=x+dx,ny=y+dy,tile=rows[ny]?.[nx],cell=ny*19+nx;
+      if (!tile || tile==="#" || seen.has(cell)) continue;
+      if ((nx!==tx || ny!==ty) && "M^>".includes(tile)) continue;
+      seen.add(cell);
+      queue.push([nx,ny,first||key]);
+    }
+  }
+  return "";
+}
+
+const abyssIcons={
+  "@":["..mmmmm.","..mwwmm.",".mmkkkm.",".mmwkwm.","..mmmmm.","wmmbbmmw",".mmbbmm.","..m..m.."],
+  "e":["........","........","..rrrr..",".rrrrrr.","rrkwkwrr","rrrrrrrr","rkrkkrkr","........"],
+  "E":["g......g","gg.rr.gg",".rrrrrr.",".rkkkkr.","rrgyygrr",".rrrrrr.",".rrkkrr.",".g....g."],
+  "B":["y..yy..y","gygyygyg",".gggggg.","rrkrrkrr","rwyrrywr","rrrkkrrr","grrrrrrg",".g....g."],
+  "M":["...g....","..ggg...",".gggggg.","gggggggg","..wkkw..",".ggyygg.","gggyyggg","..g..g.."],
+  "$":["........",".gyyyyg.","gyggggyg","gkkkkkkg","yyyyyyyy","ggryyrrg","ggrrrrgg",".gggggg."],
+  "+":["...w....","..wmw...",".wmwmw..","..wmw...","...w....","..mmm...",".mmwwmm.","bbbbbbbb"],
+  ">":["kkkkkkkk","kkkkkkww","kkkkkkbb","kkkkwwbb","kkkkbbbb","kkwwbbbb","kkbbbbbb","wwbbbbbb"],
+  "g":["..llll..",".llllll.","llkllkll","llkllkll","llllllll","llllllll","ll.ll.ll","l......l"],
+  "^":["........","........","........","...r....",".r.w..r.",".wrwr.w.","rwrwrwrw","rrrrrrrr"],
+};
+const abyssInk={m:MINT,w:"#ffffff",k:"#08132b",g:"#d28b38",y:GOLD,b:"#7399ce",r:CORAL,l:LILAC};
+
+export function drawAbyssTile(ctx,token,x,y,size) {
+  const block=(color,u,v,w,h)=>{
+    ctx.fillStyle=color;
+    ctx.fillRect(x+u*size/8,y+v*size/8,w*size/8,h*size/8);
+  };
+  block("#0c1529",0,0,8,8);
+  if(token==="#"){
+    block("#3d5074",0,0,7.7,7);
+    block("#687fa7",0,0,7.7,1);
+    block("#273952",0,5,7.7,2);
+    return;
+  }
+  block(token==="@"?"#18525a":"#172641",.2,.2,7.6,7.6);
+  abyssIcons[token]?.forEach((row,v)=>{
+    for(let u=0;u<row.length;u++) if(row[u]!==".") block(abyssInk[row[u]],u,v,1.04,1.04);
+  });
+}
+
+// Expose only the merchant's current stock and current inventory indices.
+export function abyssPanelActions(text) {
+  const actions=[];
+  for (const [,id,price,count] of text.matchAll(/^([a-z0-9_]+): (\d+)g \(stock (\d+)\)$/gm)) {
+    if(Number(count)>0) actions.push(["buy "+id,"Buy "+id.replaceAll("_"," ")+" · "+price+"g"]);
+  }
+  for (const [,idx,name] of text.matchAll(/^(\d+): (.+?) x\d+ \(wt \d+\)$/gm))
+    actions.push(["equip "+idx,"Equip "+name]);
+  return actions;
+}
+
+// Input adapters for the Roc puzzles. Commands always go through the same
+// guest, history, private save and replay hooks as keyboard play.
+const puzzleGuides = new Map([
+  ["lights-out","Switch off the entire board. A tap flips a lamp and its four neighbours."],
+  ["eight-queens","Place eight queens without sharing a row, column or diagonal. Tap again to remove."],
+  ["knight-tour","Visit every square once. The highlighted squares are your next legal jumps."],
+  ["fifteen-puzzle","Slide a neighbouring tile into the gap. Put the numbers in order."],
+  ["nonogram-picross","Fill the runs shown along the edges. Leave at least one space between runs."],
+  ["sudoku","Select an empty square, then choose a digit. Each row, column and box uses 1–9 once."],
+  ["akari-lightup","Light every floor tile. Keep lamps out of each other's beams and match the wall numbers."],
+  ["hitori","Shade repeated digits without touching another shade or splitting the board."],
+]);
+
+export function puzzleCells(id,r,snapshot="",alternate=false) {
+  if (!puzzleGuides.has(id) || !r) return null;
+  const queens=id==="eight-queens", knight=id==="knight-tour", slide=id==="fifteen-puzzle";
+  const n=queens?8:slide?4:id==="akari-lightup"?7:id==="sudoku"?9:id==="lights-out"?5:r.size;
+  if (!Number.isInteger(n) || n<4 || n>15) return null;
+  const cells=[],path=[];
+  if (queens || knight) {
+    const parts=snapshot.split(":");
+    if (knight) {
+      if(parts[0]!=="K1"+n || !/^\d+$/.test(parts[1])) return null;
+      path.push(Number(BigInt(parts[1])%BigInt(n*n)));
+    } else if (!parts[0].startsWith("Q1")) return null;
+    const packed=knight?parts[2]:parts[0].slice(2);
+    if (typeof packed!=="string" || !/^(?:\d\d)*$/.test(packed)) return null;
+    for (let i=0;i<packed.length;i+=2) path.push(Number(packed.slice(i,i+2)));
+    if (path.length!==(knight?r.visited:r.queens)) return null;
+  }
+  for (let i=0;i<n*n;i++){
+    const y=Math.floor(i/n),x=i%n,spot=(y+1)+" "+(x+1),rc=""+y+x;
+    const dx=j=>Math.abs(x-j%n),dy=j=>Math.abs(y-Math.floor(j/n));
+    let text="",tone="",command="",label="";
+    if (queens) {
+      const placed=path.includes(i);
+      const attacked=path.some(j=>j!==i&&(!dx(j)||!dy(j)||dx(j)===dy(j)));
+      text=placed?"♛":attacked?"·":"";
+      tone=placed?(attacked?"danger":"gold"):attacked?"muted":"";
+      command=rc;label=placed?"Queen":attacked?"Attacked":"Open";
+    } else if(knight) {
+      const here=path.at(-1),visited=path.indexOf(i);
+      const canJump=visited===-1 && dx(here)*dy(here)===2;
+      text=here===i?"♞":visited!==-1?String(visited+1):canJump?"•":"";
+      tone=canJump?"target":here===i?"gold":visited!==-1?"muted":"";
+      if(canJump)command=rc;
+      label=canJump?"Jump here":here===i?"Knight":text;
+    } else if(slide){
+      const tile=r.tiles?.[i],gap=r.tiles?.indexOf(0);
+      if (!Number.isInteger(tile) || gap<0) return null;
+      text=tile?String(tile):"";
+      tone=tile===0?"hole":(tile===i+1?"target":"");
+      if (tile && dx(gap)+dy(gap)===1) command="move "+tile;
+      label=tile?"Tile "+tile:"Gap";
+    } else if(id==="lights-out"){
+      const lit=r.lights?.[y]?.[x]==="*";
+      tone=lit?"gold":"muted";text=lit?"●":"○";label=lit?"On":"Off";
+      command="press "+spot;
+    } else if(id==="akari-lightup"){
+      const ch=r.cells?.[i],coord="abcdefg"[y]+(x+1);
+      if (!ch)return null;
+      const wall=/\d/.test(ch);
+      tone=wall?"wall":ch==="!"?"danger":ch==="@"?"gold":ch==="+"?"lit":"";
+      text=wall?ch:ch==="!"?"!":ch==="@"?"☀":ch==="x"?"×":ch==="+"?"·":"";
+      if(!wall)command=(ch===(alternate?"x":"@") || !alternate && ch==="!"?"clear ":alternate?"mark ":"bulb ")+coord;
+      label=wall?"Wall "+ch:ch==="@"?"Lamp":ch==="+"?"Lit":ch==="!"?"Glare":ch==="x"?"Marked":"Dark";
+    } else if(id==="sudoku"){
+      const ch=r.cells?.[y]?.[x],fixed=r.givens?.[y]?.[x]!==".";
+      if (!ch)return null;
+      text=ch==="."?r.notes?.[i]||"":ch;
+      tone=r.conflicts?.includes(i)?"danger":fixed?"wall":ch==="."&&text?"notes":"";
+      if (!fixed)command="select "+spot;
+      label=(fixed?"Given ":"")+(text||"Empty");
+    } else if(id==="hitori"){
+      const mark=r.marks?.[y]?.[x];
+      text=r.digits?.[y]?.[x];
+      if(!text)return null;
+      tone=r.touching?.includes(i)?"danger":mark==="#"?"shade":mark==="o"?"target":r.duplicates?.includes(i)?"duplicate":"";
+      command=(mark===(alternate?"o":"#")?"clear ":alternate?"circle ":"shade ")+spot;
+      label=text+(mark==="#"?" shaded":mark==="o"?" kept":"");
+    } else {
+      const ch=r.cells?.[y]?.[x];
+      if (!ch)return null;
+      tone=ch==="#"?"target":"";text=ch==="x"?"×":"";
+      command=(ch===(alternate?"x":"#")?"clear ":alternate?"mark ":"fill ")+spot;
+      label=ch==="#"?"Filled":ch==="x"?"Marked":"Empty";
+    }
+    cells.push({text,tone,command,label});
+  }
+  return {n,cells};
+}
+
+function drawPuzzle(pre,id,r,send,state,snapshot) {
+  const board=puzzleCells(id,r,snapshot,state.alternate);
+  if (!board)return false;
+  const {n,cells}=board,root=pre.closest("#surface");
+  if(!root)return false;
+  const make=(tag,cls,label="")=>{
+    const el=document.createElement(tag);
+    el.className=cls;el.textContent=label;
+    return el;
+  };
+  const stage=make("div","touch-puzzle");
+  stage.dataset.puzzle=id;
+  const won=r.won || r.solved || ["tour_complete","solved"].includes(r.app_result?.outcome);
+  const summary=r.app_result?.outcome==="dead_end"?"No jumps left. Undo to try another route.":
+    won?"Solved! "+(r.picture||r.app_result?.summary||""):id==="lights-out"?r.lit+" lights left · "+r.moves+" moves · Par "+r.par:
+    id==="hitori"?r.duplicates.length+" duplicates · "+(r.connected?"Connected":"Split board"):
+    id==="akari-lightup"?r.lit+" / "+r.white+" lit · "+r.glare+" glare":r.app_result?.summary;
+  const status=make("strong","puzzle-status",summary);
+  status.setAttribute("role","status");
+  const grid=make("div","puzzle-grid");
+  grid.style.setProperty("--side",String(n));
+  const clues=id==="nonogram-picross";
+  if(clues){
+    grid.append(make("span",""));
+    for(const clue of r.col_clues)grid.append(make("span","puzzle-clue",clue.join("\n")||"0"));
+  }
+  function play(cmd,index) {
+    send(cmd);
+    root.querySelector('[data-puzzle-index="'+index+'"]')?.focus({preventScroll:true});
+  }
+  cells.forEach(({text,tone,command,label},i)=>{
+    if(clues && i%n===0)grid.append(make("span","puzzle-clue",r.row_clues[i/n].join(" ")||"0"));
+    const btn=make("button","puzzle-cell "+tone,text);
+    btn.type="button";
+    btn.dataset.puzzleIndex=String(i);
+    btn.setAttribute("aria-label","Row "+(Math.floor(i/n)+1)+", column "+(i%n+1)+" · "+(label||"Empty"));
+    if(i===r.selected)btn.setAttribute("aria-pressed","true");
+    if(command)btn.onclick=()=>play(command,i);
+    else btn.setAttribute("aria-disabled","true");
+    grid.append(btn);
+  });
+  const tools=make("div","puzzle-actions");
+  function action(label,cmd){
+    const button=make("button","",label);
+    button.type="button";
+    button.onclick=()=>send(cmd);
+    tools.append(button);
+    return button;
+  }
+  const mode={"sudoku":"Notes","hitori":"Keep","akari-lightup":"Mark","nonogram-picross":"Mark"}[id];
+  if(mode){
+    const toggle=action(mode,"");
+    toggle.setAttribute("aria-pressed",String(!!state.alternate));
+    toggle.onclick=()=>{
+      state.alternate=!state.alternate;
+      drawPuzzle(stage,id,r,send,state,snapshot);
+      root.querySelector(".puzzle-actions button")?.focus({preventScroll:true});
+    };
+  }
+  if(id==="sudoku"){
+    for(let d=1;d<=9;d++)action(String(d),(state.alternate?"n":"")+d).disabled=!cells[r.selected]?.command;
+    action("Erase","0").disabled=!cells[r.selected]?.command;
+  }
+  if (["knight-tour","eight-queens","akari-lightup"].includes(id))action("Undo","undo");
+  action("Reset",id==="fifteen-puzzle"?"restart":"reset");
+  if (id==="knight-tour")for(const size of [5,6,8])action(size+"×"+size,"size "+size);
+  if (id==="akari-lightup" || id==="fifteen-puzzle")action("Next puzzle","new");
+  stage.onkeydown=e=>{
+    if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
+    if (id==="sudoku" && /^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      play((state.alternate && e.key!=="0"?"n":"")+e.key,r.selected);
+      return;
+    }
+    const i=Number(e.target.dataset.puzzleIndex);
+    if (!Number.isInteger(i))return;
+    const next={ArrowLeft:i-1,ArrowRight:i+1,ArrowUp:i-n,ArrowDown:i+n}[e.key];
+    if (next!==undefined){
+      e.preventDefault();
+      grid.querySelector('[data-puzzle-index="'+next+'"]')?.focus();
+    }
+  };
+  stage.append(status,grid,tools,make("p","puzzle-guide",puzzleGuides.get(id)));
+  root.replaceChildren(stage);
+  return true;
 }

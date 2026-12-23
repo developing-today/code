@@ -600,3 +600,23 @@ expect {
         _ => Bool.False
     }
 }
+
+# Oracle: pure budget and reset inspection helpers match decode_batch_with_limits accounting.
+expect {
+    frames = [RowAdded([1, 2, 3]), RowRemoved("é"), Reset]
+    Graph.frame_payload_bytes(RowAdded([1, 2, 3])) == 3 and
+        Graph.frame_payload_bytes(RowRemoved("é")) == 2 and
+        Graph.frame_payload_bytes(Reset) == 0 and
+        Graph.batch_payload_bytes(frames) == 5 and
+        Graph.batch_has_reset(frames) and
+        !Graph.batch_has_reset([RowAdded([1]), RowRemoved("ok")])
+}
+
+expect {
+    pages = [
+        { prior: 0, through: 2, frames: [RowAdded([1]), RowRemoved("a")] },
+        { prior: 2, through: 3, frames: [] },
+        { prior: 3, through: 5, frames: [Reset] },
+    ]
+    Graph.pages_frame_count(pages) == 3 and Graph.pages_frame_count([]) == 0
+}

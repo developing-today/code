@@ -87,8 +87,10 @@ sessions — a failed tick can never look like a reading:
 ```bash
 node opencode-usage-export.mjs --out-dir ~/atlas/opencode-usage-export
 node --test pm-stack/opencode-usage-export/opencode-usage-export.test.mjs   # offline: fixture SQLite stores
-./install-laptop.sh                            # on the laptop: install + enable the 15-min timer
+./install-laptop.sh                            # on the laptop: install + enable the 15-min timer (no CLI args; exits 2 otherwise)
 ```
+
+`install-laptop.sh` takes no arguments (exits `2` on any argument per `#3352`), copies `opencode-usage-export.mjs` into `~/atlas/opencode-usage-export/`, renders `@NODE@` into `~/.config/systemd/user/opencode-usage-export.service` (`Type=oneshot`, `TimeoutStartSec=120`), installs `opencode-usage-export.timer` (`OnCalendar=*:0/15`, `RandomizedDelaySec=20`, `Persistent=true`), enables the timer, and triggers one immediate run. Fleet-wide schedule inventory is tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).
 
 Reads use `node:sqlite` (Node ≥ 22) opened read-only with
 `query_only` on; the exporter never writes to the store.

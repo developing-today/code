@@ -3,6 +3,8 @@ id = "calc-prog"
 name = "Programmer calculator"
 version = "0.1.0"
 description = "Fixed-width (8/16/32/64-bit) register with wrapping arithmetic, bitwise ops, shifts, rotations, byte swap, bit toggles and simultaneous DEC/HEX/OCT/BIN, signed or unsigned."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

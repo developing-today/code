@@ -16,8 +16,48 @@ Base64 := {}.{
     encode_url : List(U8) -> Str
     encode_url = |bytes| Radix.encode(bytes, url, 6, 0)
 
+    encode_url_padded : List(U8) -> Str
+    encode_url_padded = |bytes| Radix.encode(bytes, url, 6, 4)
+
     decode_url : Str -> Try(List(U8), [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
     decode_url = |text| Radix.decode(text, url_value, 6, 4)
+
+    ## Exact encoded UTF-8 byte length for padded Base64 output.
+    encoded_len : U64 -> U64
+    encoded_len = |byte_len| {
+        if byte_len == 0 { 0 }
+        else { ((byte_len - 1) / 3 + 1) * 4 }
+    }
+
+    ## Exact encoded UTF-8 byte length for unpadded Base64 output.
+    encoded_len_unpadded : U64 -> U64
+    encoded_len_unpadded = |byte_len| {
+        full = (byte_len / 3) * 4
+        rem = match byte_len % 3 {
+            0 => 0
+            1 => 2
+            _ => 3
+        }
+        full + rem
+    }
+
+    ## True when `text` is valid standard Base64 (padded or unpadded).
+    is_valid : Str -> Bool
+    is_valid = |text| {
+        match decode(text) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
+    }
+
+    ## True when `text` is valid URL-safe Base64 (padded or unpadded).
+    is_valid_url : Str -> Bool
+    is_valid_url = |text| {
+        match decode_url(text) {
+            Ok(_) => Bool.True
+            Err(_) => Bool.False
+        }
+    }
 }
 
 standard : List(U8)
@@ -61,3 +101,13 @@ expect Base64.encode_unpadded(Str.to_utf8("hello")) == "aGVsbG8"
 expect Base64.decode(Base64.encode_unpadded(Str.to_utf8("hello"))) == Ok(Str.to_utf8("hello"))
 expect Base64.decode("+/9mbw==") == Ok([251, 255, 102, 111])
 expect Base64.decode_url("+/9mbw==") == Err(InvalidChar(0))
+
+expect Base64.encode_url_padded([251, 255, 102, 111]) == "-_9mbw=="
+expect Base64.decode_url(Base64.encode_url_padded([251, 255, 102, 111])) == Ok([251, 255, 102, 111])
+expect List.map([0, 1, 2, 3, 4, 5, 6], Base64.encoded_len) == [0, 4, 4, 4, 8, 8, 8]
+expect List.map([0, 1, 2, 3, 4, 5, 6], Base64.encoded_len_unpadded) == [0, 2, 3, 4, 6, 7, 8]
+expect Base64.is_valid("aGVsbG8=") == Bool.True
+expect Base64.is_valid("aGVsbG8") == Bool.True
+expect Base64.is_valid("-_9mbw==") == Bool.False
+expect Base64.is_valid_url("-_9mbw") == Bool.True
+expect Base64.is_valid_url("+/9mbw==") == Bool.False

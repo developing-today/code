@@ -124,14 +124,18 @@ browser approval in both the hosted store and a live discussion.
   runtime thread, exposes explicit connection errors, and never starts a host
   or listener.
 - The capability is used for the join only, is not logged or persisted, and
-  the UI field does not save its contents. The APK requests only Android's
-  normal `INTERNET` permission; it does not request `VpnService`.
+  the UI field does not save its contents. The APK requests Android's
+  `INTERNET` and `NFC` permissions (`android.hardware.nfc` is optional,
+  with an `NDEF_DISCOVERED` filter for `id:` URIs); it does not request
+  `VpnService`.
 - `check-android-shell.sh`: SDK-free structural check for manifest permission
   shape, JNI wiring, and explicit disconnected/error states.
 
-Tap/drag/scroll relay, cell mapping, ID-record storage/serving, and live-screen
-click-through remain later work on #1831. The presence of a connected view does
-not claim that input relay works.
+The shell and `id-android-remote` bridge now implement v1 single-touch, drag,
+and release-only fling relay (`nativeTouch`, `nativeFling`) with surface-cell
+mapping and producer-side refusal notices for unsupported gestures such as
+multitouch, plus `id:` URI NDEF validation (`nativeValidateIdUri`). ID-record
+storage/serving and full live-screen click-through remain later work on #1831.
 
 ### Build
 

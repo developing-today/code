@@ -12,7 +12,7 @@ const IDENTITY_CLIENT_ID_KEY = "id_identity_client_id";
 const IDENTITY_REFRESHED_AT_KEY = "id_identity_refreshed_at";
 
 /** How often to re-validate identity with the server (milliseconds). */
-const IDENTITY_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const IDENTITY_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 /**
  * Server token lifetime (milliseconds): identity.rs rejects a token
@@ -33,14 +33,21 @@ export const IDENTITY_EXPIRY_WARNING_WINDOW_MS = 3 * 24 * 60 * 60 * 1000; // 3 d
 
 /** Expiry instant (epoch ms) for a session refreshed at `refreshedAtMs`. */
 export function sessionExpiryMs(refreshedAtMs: number | null): number | null {
-  if (refreshedAtMs === null || !Number.isFinite(refreshedAtMs)) return null;
+  if (refreshedAtMs === null || !Number.isFinite(refreshedAtMs) || refreshedAtMs <= 0) return null;
   return refreshedAtMs + IDENTITY_SESSION_TTL_MS;
 }
 
-/** Milliseconds until expiry, or null when no usable stamp exists. */
+/** Milliseconds until expiry, or null when either timestamp is unusable. */
 export function sessionTimeToExpiryMs(nowMs: number, refreshedAtMs: number | null): number | null {
+  if (!Number.isFinite(nowMs)) return null;
   const expiry = sessionExpiryMs(refreshedAtMs);
   return expiry === null ? null : expiry - nowMs;
+}
+
+/** True when a usable refreshed-at stamp exists and its session TTL has elapsed. */
+export function isSessionExpired(nowMs: number, refreshedAtMs: number | null): boolean {
+  const remaining = sessionTimeToExpiryMs(nowMs, refreshedAtMs);
+  return remaining !== null && remaining <= 0;
 }
 
 /**
@@ -97,6 +104,20 @@ let temporarySince = 0;
 
 export function isTemporaryIdentity(): boolean {
   return temporary !== null;
+}
+
+/** Clear both in-memory fallback and persisted browser identity keys. */
+export function clearStoredIdentity(): void {
+  temporary = null;
+  temporarySince = 0;
+  try {
+    localStorage.removeItem(IDENTITY_TOKEN_KEY);
+    localStorage.removeItem(IDENTITY_CLIENT_ID_KEY);
+    localStorage.removeItem(IDENTITY_NAME_KEY);
+    localStorage.removeItem(IDENTITY_REFRESHED_AT_KEY);
+  } catch {
+    // Restricted WebViews may deny localStorage access; in-memory state is already cleared.
+  }
 }
 
 export function getStoredIdentity(): IdentityState | null {

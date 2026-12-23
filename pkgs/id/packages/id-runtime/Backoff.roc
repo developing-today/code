@@ -19,6 +19,21 @@ Backoff := {}.{
     ## Sum all retry waits for the policy, saturating at U64 max on overflow.
     total_wait : Policy -> U64
     total_wait = |policy| sum_waits(policy.initial, policy.ceiling, policy.retries, 0, 0)
+
+    ## True once `used` retries have reached or exceeded the policy budget.
+    is_exhausted : Policy, U64 -> Bool
+    is_exhausted = |policy, used| used >= policy.retries
+
+    ## Materialize up to 64 retry delays in zero-based attempt order.
+    schedule : Policy -> Try(List(U64), [TooManyRetries])
+    schedule = |policy| {
+        if policy.retries > 64 { Err(TooManyRetries) }
+        else { Ok(build_schedule(policy.initial, policy.ceiling, policy.retries, 0, List.with_capacity(policy.retries))) }
+    }
+
+    ## Sum the remaining retry waits starting at `used`, saturating at U64 max.
+    remaining_wait : Policy, U64 -> U64
+    remaining_wait = |policy, used| sum_waits(policy.initial, policy.ceiling, policy.retries, used, 0)
 }
 
 ## Clamp before doubling, so even the largest policy takes at most 64 doublings.
@@ -42,3 +57,26 @@ sum_waits = |initial, ceiling, retries, used, acc| {
         }
     }
 }
+
+build_schedule : U64, U64, U64, U64, List(U64) -> List(U64)
+build_schedule = |initial, ceiling, retries, used, acc| {
+    if used >= retries { acc }
+    else {
+        delay = grow(initial, ceiling, used)
+        build_schedule(initial, ceiling, retries, used + 1, List.append(acc, delay))
+    }
+}
+
+expect !Backoff.is_exhausted({ initial: 5, ceiling: 19, retries: 4 }, 0)
+expect !Backoff.is_exhausted({ initial: 5, ceiling: 19, retries: 4 }, 3)
+expect Backoff.is_exhausted({ initial: 5, ceiling: 19, retries: 4 }, 4)
+expect Backoff.is_exhausted({ initial: 5, ceiling: 19, retries: 4 }, 99)
+expect Backoff.schedule({ initial: 5, ceiling: 19, retries: 4 }) == Ok([5, 10, 19, 19])
+expect Backoff.schedule({ initial: 5, ceiling: 19, retries: 0 }) == Ok([])
+expect Backoff.schedule({ initial: 5, ceiling: 19, retries: 65 }) == Err(TooManyRetries)
+expect Backoff.remaining_wait({ initial: 5, ceiling: 19, retries: 4 }, 0) == 53
+expect Backoff.remaining_wait({ initial: 5, ceiling: 19, retries: 4 }, 1) == 48
+expect Backoff.remaining_wait({ initial: 5, ceiling: 19, retries: 4 }, 3) == 19
+expect Backoff.remaining_wait({ initial: 5, ceiling: 19, retries: 4 }, 4) == 0
+expect Backoff.remaining_wait({ initial: 5, ceiling: 19, retries: 4 }, 99) == 0
+expect Backoff.remaining_wait({ initial: 18446744073709551615, ceiling: 18446744073709551615, retries: 4 }, 1) == 18446744073709551615

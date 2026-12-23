@@ -24,7 +24,7 @@ The agents-in-worlds code contains a translator and policy point: `mcp_bridge` m
 
 ## What does the hosted edition run today?
 
-A local-only scaffold. The `pkgs/id/hosted-worker` package runs under `wrangler dev` and its test harness; its config authorises no production deployment, and locally it fails closed with 503 `jurisdiction_unavailable` for every fully valid request, by design, because local workerd does not implement jurisdiction restrictions. There is no hosted URL, no deployed per-user service, and no operator action that turns the scaffold into one. See [Running a node: serve, worlds and the hosted edition](services.md) and [The hosted edition](../concepts/hosted.md).
+`pkgs/id/hosted-worker` ships two Wrangler configs. Production deploys declaratively via `wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml` (#27686), binding `UserDO`, `TenantOpsDO`, and `PublicPlaneDO` Durable Objects, the provisioned `TENANCY_DB` D1 database, US and EU R2 buckets (`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`), and the `23 */6 * * *` cron trigger (`TENANT_WORKERS` and `BLOBS_FEDRAMP` remain omitted due to Cloudflare account entitlements and fail closed when absent). Local development and tests stay on `wrangler.toml` under `wrangler dev`, where valid requests still fail closed with 503 `jurisdiction_unavailable` by design because local workerd does not enforce jurisdiction restrictions. See [Running a node: serve, worlds and the hosted edition](services.md) and [The hosted edition](../concepts/hosted.md).
 
 ## How do two nodes find each other?
 
@@ -36,7 +36,7 @@ That binary is GNU coreutils `id`, a different program that happens to share the
 
 ## Is there a backup command?
 
-No whole-node backup or restore verb exists. The narrow exceptions are `id world journal backup <DIR> <OUT>` for one world's journal (the output path must not already exist, and the journal must pass `journal check` first) and the `id key export` family for keys. Everything else is the operator copying the data directory with serve stopped, as laid out — and marked unverified as a product procedure — in [Backup, restore and data directories](backup-and-restore.md).
+Yes. Whole-node `IDBUNDLE/2` backup and restore are shipped under `id backup` (`create`, `verify`, `restore`, `push`, `pull`) and `id restore` (`crates/id-cli/src/cli/backup.rs`, #22035), supporting consistent online archiving and optional `BagIt` v1.0 companions. Narrower verbs also exist: `id world journal backup <DIR> <OUT>` for one world's journal (the output path must not already exist, and the journal must pass `journal check` first), `id host export` / `id host import` for a hosted world, and the `id key export` family for keys. The full command surface and underlying data-directory layout are in [Backup, restore and data directories](backup-and-restore.md).
 
 ## Can anyone write to my node?
 

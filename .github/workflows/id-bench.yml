@@ -52,7 +52,7 @@ permissions:
 # run_id so every merged tree gets its own completed run; PR runs share
 # a per-ref group so a new push supersedes the stale run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:

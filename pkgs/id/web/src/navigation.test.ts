@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { AUTOSAVE_DEBOUNCE_MS, AutoSaveManager } from "./auto-save";
 import { createNavigation, type Navigation } from "./navigation";
 
 /**
@@ -155,6 +156,41 @@ describe("navigateTo supersession", () => {
     expect(window.location.href).toContain("/files");
     expect(document.getElementById("main")!.innerHTML).toBe("");
     expect(onMainSwapped).not.toHaveBeenCalled();
+  });
+
+  it("closes the editor before a renamed destination fetch can overlap an old-name autosave", async () => {
+    vi.useFakeTimers();
+    try {
+      const files = new Map([["old.md", "intended edits"]]);
+      // The successful rename has already moved the saved content to its new
+      // path before the destination page starts loading.
+      files.set("new.md", files.get("old.md")!);
+      files.delete("old.md");
+      const autoSave = new AutoSaveManager(async () => {
+        files.set("old.md", "stale autosave snapshot");
+        return { ok: true };
+      });
+      closeEditor.mockImplementation(() => autoSave.cancel());
+      autoSave.onContentChange();
+
+      const navigation = nav.navigateTo("/edit/new.md", true, true);
+      await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS);
+
+      const closedBeforeResponse = closeEditor.mock.calls.length === 1;
+      const oldPathWasRecreated = files.has("old.md");
+      const contentAtNewPath = files.get("new.md");
+      pending.get("/edit/new.md")!.resolve("<p>renamed document</p>");
+      await navigation;
+
+      // Oracle: closeEditor cancels the old-name autosave before the deferred
+      // response can settle; ordinary navigation keeps its existing supersession
+      // contract in the tests above.
+      expect(closedBeforeResponse).toBe(true);
+      expect(oldPathWasRecreated).toBe(false);
+      expect(contentAtNewPath).toBe("intended edits");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

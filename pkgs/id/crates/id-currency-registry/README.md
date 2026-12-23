@@ -24,12 +24,23 @@ This crate is the authority for which u32 means what.
     (§2.4).
   - `currency_issuer` — issuer/minter grants, drafted from §4.2.
   - `account` — the index of deterministic factory accounts,
-    drafted from §3. (Derivation itself is F2.)
-- `src/` — the allocator and registry semantics over a `Store`
-  seam, with an in-memory store enforcing the same constraints, so
-  the behaviour is testable without a database. Production writes
-  go through the gateway's signed path (design §2.5); this crate
-  states the registry rules that path must enforce.
+    drafted from §3 (derivation itself is implemented in
+    `src/factory.rs`, slice F2, issue #2318).
+- `migrations/0002_grants.up.sql` / `0002_grants.down.sql`
+  (`MIGRATION_0002_UP` / `MIGRATION_0002_DOWN`, slice G1, #2294) —
+  the `grant_record` table for refundable pending-transfer grants
+  (states `pending`, `posted`, `voided`, `expired`,
+  `clawback_pending`, `clawback_settled`, `debt`; `correction_of`
+  lineage; partial unique index `grant_record_live_key_hash`
+  enforcing at most one live non-voided grant per `steam_key_hash`).
+- `src/` — six public modules: `allocator`, `registry`, and `store`
+  (the `Store` seam and in-memory store enforcing registry
+  constraints without a database; production writes go through the
+  gateway's signed path, design §2.5), `factory` (slice F2, #2318:
+  BLAKE3 `derive_account_id`, idempotent `Factory::ensure_account` /
+  `ensure_currency_accounts`, and `transfer_code`), `grants` (slice
+  G1, #2294: `Grant`, `GrantStore`, `InMemoryGrantStore`, and
+  `PendingLedger`), and feature-gated `postgres`.
 - `src/postgres.rs` (feature `postgres`) — `PostgresStore`, the
   same seam written through to the migration `0001` tables and
   loaded back on open (#10070 item 1). It vets each write with the
