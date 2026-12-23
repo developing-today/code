@@ -155,6 +155,10 @@ pub enum WebRouteAdmissionOutcome<T> {
     },
 }
 
+const MAX_METHOD_LEN: usize = 16;
+const MAX_PATH_LEN: usize = 4096;
+const SHA256_HEX_LEN: usize = 64;
+
 fn check_web_route_carrier(envelope: &Envelope) -> Result<WebRouteRequest, LifecycleRejection> {
     if envelope.body.domain != WEB_ROUTE_DOMAIN {
         return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
@@ -170,21 +174,112 @@ fn check_web_route_carrier(envelope: &Envelope) -> Result<WebRouteRequest, Lifec
             problem: "is not a decodable WebRouteRequest JSON payload",
         }))
     })?;
-    if request.method.is_empty() || !request.method.bytes().all(|b| b.is_ascii_uppercase()) {
-        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
-            EnvelopeError::Field {
-                field: "payload",
-                problem: "web route method must be non-empty uppercase ASCII",
-            },
-        )));
-    }
-    if !request.path.starts_with('/') || request.path.contains("..") {
-        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
-            EnvelopeError::Field {
-                field: "payload",
-                problem: "web route path must start with '/' and not traverse parents",
-            },
-        )));
-    }
+    validate_web_route_request(&request)?;
     Ok(request)
+}
+
+fn validate_web_route_request(request: &WebRouteRequest) -> Result<(), LifecycleRejection> {
+    if request.method.is_empty()
+        || request.method.len() > MAX_METHOD_LEN
+        || !request.method.bytes().all(|b| b.is_ascii_uppercase())
+    {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "payload",
+                problem: "web route method must be 1..=16 uppercase ASCII bytes",
+            },
+        )));
+    }
+    if !request.path.starts_with('/')
+        || request.path.len() > MAX_PATH_LEN
+        || request.path.contains("..")
+        || request.path.contains('\\')
+        || request.path.bytes().any(|b| b.is_ascii_control())
+    {
+        return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+            EnvelopeError::Field {
+                field: "payload",
+                problem: "web route path must start with '/', be <= 4096 bytes, and omit traversal, backslashes, or control bytes",
+            },
+        )));
+    }
+    if let Some(digest) = &request.body_sha256 {
+        if digest.len() != SHA256_HEX_LEN
+            || !digest
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(LifecycleRejection::Gate(AdmissionRejection::Malformed(
+                EnvelopeError::Field {
+                    field: "payload",
+                    problem: "web route body_sha256 must be 64 lowercase hex characters",
+                },
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn sample_request() -> WebRouteRequest {
+        WebRouteRequest {
+            method: "POST".to_owned(),
+            path: "/api/v1/items".to_owned(),
+            body_sha256: Some("0123456789abcdef".repeat(4)),
+        }
+    }
+
+    #[test]
+    fn accepts_valid_request_with_and_without_body_digest() {
+        assert!(validate_web_route_request(&sample_request()).is_ok());
+        let mut no_body = sample_request();
+        no_body.method = "GET".to_owned();
+        no_body.body_sha256 = None;
+        assert!(validate_web_route_request(&no_body).is_ok());
+    }
+
+    #[test]
+    fn rejects_empty_lowercase_or_oversized_method() {
+        for bad_method in ["", "post", "GET ", &"A".repeat(MAX_METHOD_LEN + 1)] {
+            let mut req = sample_request();
+            req.method = bad_method.to_owned();
+            assert!(validate_web_route_request(&req).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_traversal_control_chars_backslashes_and_oversized_path() {
+        let oversized = format!("/{}", "a".repeat(MAX_PATH_LEN));
+        for bad_path in [
+            "api/v1/items",
+            "/api/../secret",
+            "/api\\secret",
+            "/api/v1/items\r\nX-Injected: 1",
+            "/api/v1/items\0",
+            oversized.as_str(),
+        ] {
+            let mut req = sample_request();
+            req.path = bad_path.to_owned();
+            assert!(validate_web_route_request(&req).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_body_sha256() {
+        for bad_digest in [
+            "",
+            "deadbeef",
+            &"A".repeat(SHA256_HEX_LEN),
+            &"g".repeat(SHA256_HEX_LEN),
+            &"0".repeat(SHA256_HEX_LEN + 1),
+        ] {
+            let mut req = sample_request();
+            req.body_sha256 = Some(bad_digest.to_owned());
+            assert!(validate_web_route_request(&req).is_err());
+        }
+    }
 }
