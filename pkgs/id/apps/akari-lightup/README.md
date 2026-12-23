@@ -6,6 +6,17 @@ that every white cell is lit, no bulb shines on another bulb, and every
 numbered wall touches exactly that many bulbs. A bulb lights its own cell and
 every cell along its row and column until a wall.
 
+## Manifest & Capabilities (`app.toml`)
+
+- **App ID / Version:** `akari-lightup` (`0.1.0`)
+- **Program:** `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `mode = "adapter"`, `route = "/akari-lightup"`
+- **WASM bundle:** `web/akari-lightup-web.wasm`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface / input:** `default_surface = "text"`, `line_mode = true`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []`
+- **Runtime `wants` (`game/Game.roc`):** emits `{"v":1,"subscribe":[],"requests":[]}`.
+
 ## Controls
 
 - `bulb b3` puts a bulb in row B, column 3, `mark b3` marks it as no bulb and
@@ -33,17 +44,20 @@ is the one that was kept.
 
 ## State and records
 
-`records()` reports the puzzle number, the walls with their numbers, every cell
-as shown on the board, the lit and white cell counts, the bulbs that shine on
-another bulb, the walls with the right number of bulbs, the move count,
-whether it is won, the board and a hash. The answer never appears in the
-records or the view.
+`records()` emits JSON with `app_id` (`"akari-lightup"`), `seed`, `puzzle`,
+`walls`, `cells`, `lit`, `white`, `glare`, `walls_right`, `moves`, `won`,
+`message`, `board`, `hash`, `history_length`, and `app_result` (`app_id`,
+`result_kind: "puzzle"`, `players: ["player"]`, `outcome: "won" | "in_progress"`,
+`summary`). The answer never appears in the records or the view.
 
-A snapshot holds the seed, every accepted command and the hash. Restoring
-replays the commands and refuses the snapshot when the replay hash does not
-match.
+A snapshot is a JSON object with `version` (`1`), `seed`, `history` (every
+accepted command), and `hash`. `restore` replays `history` from `init(seed)`
+and falls back to `init(0)` if any required field, type, version, replay step,
+or digest hash fails validation.
 
 ## Build and test
+
+`game/Game.roc` includes 12 `expect` tests covering puzzle solving, glare detection, undo/new/reset handling, `records`, and JSON snapshot/restore validation.
 
 From the repository root (remote CI is the supported verification path):
 
