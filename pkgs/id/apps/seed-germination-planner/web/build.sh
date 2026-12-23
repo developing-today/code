@@ -16,3 +16,5 @@ mv seed-germination-planner-web.wasm.opt seed-germination-planner-web.wasm
 $WASM_TOOLS strip seed-germination-planner-web.wasm -o seed-germination-planner-web.wasm.stripped
 mv seed-germination-planner-web.wasm.stripped seed-germination-planner-web.wasm
 $WASM_TOOLS validate seed-germination-planner-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget seed-germination-planner seed-germination-planner-web.wasm

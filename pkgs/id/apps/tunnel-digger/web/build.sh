@@ -17,3 +17,5 @@ $WASM_TOOLS strip tunnel-digger-web.wasm -o tunnel-digger-web.wasm.stripped
 mv tunnel-digger-web.wasm.stripped tunnel-digger-web.wasm
 $WASM_TOOLS validate tunnel-digger-web.wasm
 echo "Built tunnel-digger-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget tunnel-digger tunnel-digger-web.wasm

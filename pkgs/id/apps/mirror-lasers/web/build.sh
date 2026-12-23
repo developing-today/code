@@ -18,3 +18,5 @@ mv mirror-lasers-web.wasm.opt mirror-lasers-web.wasm
 mv mirror-lasers-web.wasm.stripped mirror-lasers-web.wasm
 "$WASM_TOOLS" validate mirror-lasers-web.wasm
 echo "Built mirror-lasers-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget mirror-lasers mirror-lasers-web.wasm

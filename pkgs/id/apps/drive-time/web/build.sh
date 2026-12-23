@@ -16,3 +16,5 @@ mv drive-time-web.wasm.opt drive-time-web.wasm
 $WASM_TOOLS strip drive-time-web.wasm -o drive-time-web.wasm.stripped
 mv drive-time-web.wasm.stripped drive-time-web.wasm
 $WASM_TOOLS validate drive-time-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget drive-time drive-time-web.wasm

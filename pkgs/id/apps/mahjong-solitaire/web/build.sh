@@ -17,3 +17,5 @@ $WASM_TOOLS strip mahjong-solitaire-web.wasm -o mahjong-solitaire-web.wasm.strip
 mv mahjong-solitaire-web.wasm.stripped mahjong-solitaire-web.wasm
 $WASM_TOOLS validate mahjong-solitaire-web.wasm
 echo "Built mahjong-solitaire-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget mahjong-solitaire mahjong-solitaire-web.wasm

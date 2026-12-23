@@ -16,3 +16,5 @@ mv print-fit-web.wasm.opt print-fit-web.wasm
 $WASM_TOOLS strip print-fit-web.wasm -o print-fit-web.wasm.stripped
 mv print-fit-web.wasm.stripped print-fit-web.wasm
 $WASM_TOOLS validate print-fit-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget print-fit print-fit-web.wasm

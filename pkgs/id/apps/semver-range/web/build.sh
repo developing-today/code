@@ -16,3 +16,5 @@ mv semver-range-web.wasm.opt semver-range-web.wasm
 $WASM_TOOLS strip semver-range-web.wasm -o semver-range-web.wasm.stripped
 mv semver-range-web.wasm.stripped semver-range-web.wasm
 $WASM_TOOLS validate semver-range-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget semver-range semver-range-web.wasm
