@@ -373,4 +373,40 @@ mod tests {
         };
         assert!(verify_ticket(&frame, "lobby", &blank_publisher).is_none());
     }
+
+    #[test]
+    fn provenance_without_active_module_hash_is_a_reply_error() {
+        let frame = json!({
+            "type": "module_info",
+            "active_module_hash": null,
+            "active_module_provenance": build(),
+        });
+        assert!(matches!(
+            verify_module_info(&frame),
+            Err(ReleaseError::Reply(msg)) if msg.contains("active_module_provenance")
+        ));
+    }
+
+    #[test]
+    fn verify_ticket_rejects_empty_or_whitespace_expectations() {
+        let frame = json!({
+            "type": "module_info",
+            "world_id": "lobby",
+            "active_module_hash": null,
+            "active_module_provenance": null,
+        });
+        let empty_world = TicketRelease {
+            module_hash: "a".repeat(64),
+            release_identity: "rel-1".to_owned(),
+            publisher: "pub-1".to_owned(),
+        };
+        assert!(verify_ticket(&frame, "   ", &empty_world).is_none());
+
+        let blank_publisher = TicketRelease {
+            module_hash: "a".repeat(64),
+            release_identity: "rel-1".to_owned(),
+            publisher: " ".to_owned(),
+        };
+        assert!(verify_ticket(&frame, "lobby", &blank_publisher).is_none());
+    }
 }
