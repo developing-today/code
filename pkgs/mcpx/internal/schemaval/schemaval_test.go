@@ -248,6 +248,31 @@ func TestFormatsAreAnnotations(t *testing.T) {
 	mustValidate(t, s, `"not-an-email"`)
 }
 
+func TestFormatsAreAnnotationsForLegacyDrafts(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		schema string
+	}{
+		{
+			name:   "draft-04",
+			schema: `{"$schema":"http://json-schema.org/draft-04/schema#","type":"object","properties":{"address":{"type":"string","format":"email"}}}`,
+		},
+		{
+			name:   "draft-06",
+			schema: `{"$schema":"http://json-schema.org/draft-06/schema#","type":"object","properties":{"address":{"type":"string","format":"email"}}}`,
+		},
+		{
+			name:   "draft-07",
+			schema: `{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"address":{"type":"string","format":"email"}}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := mustCompile(t, tc.schema)
+			mustValidate(t, s, `{"address":"not-an-email"}`)
+		})
+	}
+}
+
 // A malformed schema is a CompileError, not a dialect or ref error.
 func TestMalformedSchema(t *testing.T) {
 	_, err := Compile(json.RawMessage(`{"type": 123}`))

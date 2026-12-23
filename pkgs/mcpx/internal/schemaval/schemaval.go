@@ -169,6 +169,15 @@ func Compile(raw json.RawMessage) (*Schema, error) {
 	if err != nil {
 		return nil, &CompileError{Err: err}
 	}
+	// jsonschema/v6 always asserts `format` for drafts before 2019-09,
+	// and exposes no option to disable that default. v1 treats formats as
+	// annotations for every supported dialect, so remove the keyword from
+	// schema objects before compilation for draft-04/06/07. Other instance
+	// data (for example a `const` containing a `format` property) is left
+	// untouched.
+	if dialect == DialectDraft04 || dialect == DialectDraft06 || dialect == DialectDraft07 {
+		makeFormatsAnnotations(doc)
+	}
 	c := jsonschema.NewCompiler()
 	c.UseLoader(offlineLoader{})
 	if err := c.AddResource(baseURL, doc); err != nil {
@@ -189,6 +198,50 @@ func Compile(raw json.RawMessage) (*Schema, error) {
 		return nil, classifyCompileError(err)
 	}
 	return &Schema{inner: sch, dialect: dialect}, nil
+}
+
+// makeFormatsAnnotations removes `format` keywords from a schema and its
+// inline subschemas. The caller only uses this for legacy drafts because
+// jsonschema/v6 defaults to format assertions in those dialects.
+func makeFormatsAnnotations(value any) {
+	schema, ok := value.(map[string]any)
+	if !ok {
+		return
+	}
+	delete(schema, "format")
+
+	for _, keyword := range []string{"$defs", "definitions", "properties", "patternProperties"} {
+		if children, ok := schema[keyword].(map[string]any); ok {
+			for _, child := range children {
+				makeFormatsAnnotations(child)
+			}
+		}
+	}
+	for _, keyword := range []string{"allOf", "anyOf", "oneOf"} {
+		if children, ok := schema[keyword].([]any); ok {
+			for _, child := range children {
+				makeFormatsAnnotations(child)
+			}
+		}
+	}
+	if items, ok := schema["items"].([]any); ok {
+		for _, child := range items {
+			makeFormatsAnnotations(child)
+		}
+	} else {
+		makeFormatsAnnotations(schema["items"])
+	}
+	for _, keyword := range []string{
+		"additionalItems", "additionalProperties", "contains", "else", "if",
+		"not", "propertyNames", "then",
+	} {
+		makeFormatsAnnotations(schema[keyword])
+	}
+	if dependencies, ok := schema["dependencies"].(map[string]any); ok {
+		for _, dependency := range dependencies {
+			makeFormatsAnnotations(dependency)
+		}
+	}
 }
 
 // dialectOf reads the top-level $schema declaration and applies the
