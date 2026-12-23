@@ -36,7 +36,7 @@ That binary is GNU coreutils `id`, a different program that happens to share the
 
 ## Is there a backup command?
 
-No whole-node backup or restore verb exists. The narrow exceptions are `id world journal backup <DIR> <OUT>` for one world's journal (the output path must not already exist, and the journal must pass `journal check` first) and the `id key export` family for keys. Everything else is the operator copying the data directory with serve stopped, as laid out — and marked unverified as a product procedure — in [Backup, restore and data directories](backup-and-restore.md).
+Yes. Whole-node `IDBUNDLE/2` backup and restore are shipped under `id backup` (`create`, `verify`, `restore`, `push`, `pull`) and `id restore` (`crates/id-cli/src/cli/backup.rs`, #22035), supporting consistent online archiving and optional `BagIt` v1.0 companions. Narrower verbs also exist: `id world journal backup <DIR> <OUT>` for one world's journal (the output path must not already exist, and the journal must pass `journal check` first), `id host export` / `id host import` for a hosted world, and the `id key export` family for keys. The full command surface and underlying data-directory layout are in [Backup, restore and data directories](backup-and-restore.md).
 
 ## Can anyone write to my node?
 

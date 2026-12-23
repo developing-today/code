@@ -1,3 +1,12 @@
+## Minimal counter example — Plaza guest ABI v1 (`../roc-world/ABI.md`).
+##
+## Implements the 8-callback `../roc-world/platform.roc` contract (`init`,
+## `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`),
+## exporting linear `memory` and the 16 `plaza_*` symbols on `wasm32`
+## (`plaza_abi_version() -> 1` plus the paired Roc profile getters
+## `plaza_compiler_dialect_version() -> 1` and `plaza_state_codec_version() -> 1`).
+## Emits `Screen` JSON v1 from `view`/`layout`, `{}` from `wants`, and a total
+## `utf8-text-v1` `I64` round-trip in `snapshot`/`restore`.
 app [program] { pf: platform "../roc-world/platform.roc" }
 
 import pf.Screen

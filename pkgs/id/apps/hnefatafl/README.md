@@ -14,5 +14,7 @@ are row-major indices from 0 to 120, with row 0 at the north edge. The king is
 Run the pure-core oracles with:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/hnefatafl/program/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/hnefatafl/game/main.roc
 ```
+
+Manifest metadata (`app.toml`): `supported = ["roc-world"]`, `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`.

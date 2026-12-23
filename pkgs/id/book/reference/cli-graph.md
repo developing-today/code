@@ -2,7 +2,7 @@
 
 Source: `pkgs/id/crates/id-cli/src/cli/graph.rs`, `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/src/graph/mod.rs` and `pkgs/id/crates/id-core/src/portable_graph.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
 
-`id graph` works on portable graph collections: descriptors, files and links addressed by content ID, held in one private collection directory the host names explicitly. It landed as one top-level command with 24 leaf commands in #24388, with the peer-sync (#24458), federated (#24500), expression (#24532) and indexed-namespace (#24588) slices completing the surface. The library underneath is the facade's `graph` module (the portable local graph host) over `id_core::portable_graph` (portable graph descriptors and graph-pack bytes, without storage or network access); see [The id facade crate](../library/facade.md) and [The crates](../library/crates.md).
+`id graph` works on portable graph collections: descriptors, files and links addressed by content ID, held in one private collection directory the host names explicitly. It defines one top-level command with 25 leaf commands: the original 24 landed across #24388, peer-sync (#24458), federated (#24500), expression (#24532) and indexed-namespace (#24588), and `query-ir` added direct `GraphIndex` execution. The library underneath is the facade's `graph` module (the portable local graph host) over `id_core::portable_graph` (portable graph descriptors and graph-pack bytes, without storage or network access); see [The id facade crate](../library/facade.md) and [The crates](../library/crates.md).
 
 The discipline is host-selected scope: a store represents one caller-authorized scope, and a graph plan can add descriptors within it but cannot select a store, read a file or fetch bytes. Only the host supplies paths to the separate transfer methods. Pure evaluation (`eval`, `snapshot`) needs no store at all.
 
@@ -17,7 +17,7 @@ id graph [--store <DIR>] [--inline <BYTES>] <COMMAND>
 | `--store`  | `DIR`    | none    | Private graph collection directory. Commands other than pure evaluation use the directory named here. |
 | `--inline` | `BYTES`  | `4096`  | Inline payload threshold in bytes. Zero stores nonempty files in the bucket.                    |
 
-## The 24 leaf commands
+## The 25 leaf commands
 
 | Command          | What it does                                                                                          |
 | ---------------- | ----------------------------------------------------------------------------------------------------- |
@@ -33,8 +33,9 @@ id graph [--store <DIR>] [--inline <BYTES>] <COMMAND>
 | `link <FROM> <RELATION> <TO>` | Create a directed or symmetric link between descriptors, including other links (`--note`, `--undirected`). |
 | `property <SUBJECT> <KEY> <VALUE>` | Annotate a descriptor with a typed assertion (a JSON string, boolean or safe integer). |
 | `match <PATTERN>` | Match nodes, links and cycles with filters, projections, ordering and aggregates (repeatable `--also` joins another local collection read-only, up to seven). |
-| `path <FROM> <TO>` | Find a shortest path; set both IDs equal to find a non-empty cycle (`--relation` repeatable up to sixteen, `--direction` one of out, in, either or undirected, `--max-hops` 1–64, default 16). |
+| `path <FROM> <TO>` | Find a shortest path; set both IDs equal to find a non-empty cycle (`--relation` repeatable up to sixteen, `--direction` one of out, in, either or undirected, `--max-hops` 1–64, default 16, repeatable `--also` up to seven). |
 | `query`          | Read a structured JSON graph query from stdin (repeatable `--also`, as for `match`).                 |
+| `query-ir`       | Execute a `GraphQueryIR` or `GraphJoinIR` JSON spec directly against a persistent `redb` `GraphIndex` (`--index` required, `--query` optional file or stdin, repeatable `--allow-graph` or `--allow-all-graphs`, `--policy-epoch` default 0, `--limit` 1–1000, `--cursor`, `--sort-by` / `--sort-dir` `asc`/`desc` and `--max-intermediate-rows` for `kind="join"`, `--max-steps` default 1,000,000, `--low-disclosure`). |
 | `federate`       | Run a signed query across local and explicitly trusted remote collections, under a trusted local JSON route policy (`--policy`; `--match`, `--split`, `--direct`, `--replicate`, `--fanout` 1–8 default 4, `--timeout` 1–120 s default 30, `--relay`, `--explain`). |
 | `query-host`     | Serve a bounded number of signed graph queries or act as a forwarding peer (`--policy`, `--ticket`, `--requests` 1–4096 default 32, `--timeout` 1–86400 s default 300, `--relay`). |
 | `bind <PATH> <TARGET>` | Sign a name with this device's Iroh identity, advancing its generation (`--replace` confirms all the local heads to replace, required for conflicts). |

@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -97,6 +98,11 @@ final class HostedLinks {
         if (!resourceUri(uri)) return false;
         String path = uri.getRawPath();
         return PAGE.matcher(path).matches() || path.equals("/try/realms/hollow") || path.equals("/try/realms/expedition");
+    }
+
+    static boolean isSameOrigin(String value) {
+        URI uri = https(value);
+        return uri != null && Catalog.ORIGIN.equals("https://" + uri.getRawAuthority());
     }
 
     static boolean resource(String value) {
@@ -223,6 +229,8 @@ final class HostedLinks {
         String origin() { return origin; }
         String targetLabel() { return summary; }
         boolean canOpen() { return kind != LinkKind.INVALID && canonicalUrl != null; }
+        boolean isExternal() { return kind == LinkKind.EXTERNAL; }
+        boolean isHandoff() { return kind == LinkKind.HANDOFF; }
 
         @Override public boolean equals(Object other) {
             if (this == other) return true;
@@ -267,6 +275,14 @@ final class HostedLinks {
             this.message = message == null ? "" : message;
             this.retryUrl = retryUrl;
             this.canRetry = canRetry && retryUrl != null;
+        }
+
+        boolean isSuccess() { return outcome == HandoffOutcome.SUCCESS; }
+
+        boolean isFailure() {
+            return outcome == HandoffOutcome.EXPIRED
+                    || outcome == HandoffOutcome.CANCELLED
+                    || outcome == HandoffOutcome.FAILED;
         }
 
         @Override public boolean equals(Object other) {
@@ -750,6 +766,23 @@ final class HostedLinks {
         "relay.security.cab",
     };
 
+    private static final List<String> IROH_RELAY_PING_HOST_LIST =
+            Collections.unmodifiableList(Arrays.asList(IROH_RELAY_PING_HOSTS));
+
+    /** Immutable view of the public Iroh relay hosts allowed for latency pings. */
+    static List<String> irohRelayPingHosts() {
+        return IROH_RELAY_PING_HOST_LIST;
+    }
+
+    /** True when {@code host} exactly matches a canonical public Iroh relay host. */
+    static boolean isIrohRelayHost(String host) {
+        if (host == null) return false;
+        for (String relayHost : IROH_RELAY_PING_HOSTS) {
+            if (relayHost.equals(host)) return true;
+        }
+        return false;
+    }
+
     /** Exact public Iroh relay latency ping endpoints allowed from hosted Launchpad pages. */
     static boolean irohRelayPing(String currentUrl, String requestUrl) {
         if (!page(currentUrl) || handoff(currentUrl) || requestUrl == null) return false;
@@ -769,14 +802,7 @@ final class HostedLinks {
         String authority = uri.getRawAuthority();
         String host = uri.getHost();
         if (authority == null || host == null || !host.equals(authority)) return false;
-        boolean allowed = false;
-        for (String relayHost : IROH_RELAY_PING_HOSTS) {
-            if (relayHost.equals(host)) {
-                allowed = true;
-                break;
-            }
-        }
-        if (!allowed) return false;
+        if (!isIrohRelayHost(host)) return false;
         return "/ping".equals(uri.getRawPath());
     }
 }

@@ -122,6 +122,15 @@ DRAFT:
   [3] Haste Lv 1 — faster cooldowns
 ```
 
+## Platforms & Manifest
+
+Declared in `app.toml` (web route `/horde-vanguard`):
+
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/horde-vanguard-web.wasm"`
+- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]`
+- **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh`
+
 ## Verification
 
 ```sh

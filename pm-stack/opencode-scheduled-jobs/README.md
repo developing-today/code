@@ -13,7 +13,7 @@ update it in the same change as any deployed schedule.
 
 | Job                       | Route                      | Cadence | State                                                                                 |
 | ------------------------- | -------------------------- | ------- | ------------------------------------------------------------------------------------- |
-| `quota-freshness-summary` | `opencode-route/workhorse` | hourly  | enabled 2026-11-21 after explicit pilot decision; first hourly firing observed exit 0 |
+| `quota-freshness-summary` | `opencode-route/workhorse` | `OnCalendar=hourly` (`RandomizedDelaySec=5m`, `Persistent=true`) | enabled 2026-11-21 after explicit pilot decision; first hourly firing observed exit 0 |
 
 The pilot reads `~/.local/state/pm-aggregator/quota-current.json`, but
 `summarize.py` passes only provider names, status, timestamps, and window
