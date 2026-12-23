@@ -9,6 +9,13 @@ import pf.RocCap
 #
 # Host events are decoded into JSON values and requests/records are encoded
 # from values with the pure-Roc library provided by the platform.
+#
+# Plaza guest ABI v1 (`../roc-world/ABI.md`, `../roc-world/platform.roc`):
+# implements the 8-callback `program` record compiling to linear `memory` and
+# 16 `plaza_*` exports on `wasm32` (`plaza_abi_version() -> 1` plus the paired
+# Roc profile getters). `wants` emits the `"v": 1` capability envelope,
+# host capability/subscription events are specified on participant 0, and
+# `snapshot`/`restore` preserve `RocCap` pending requests in `utf8-text-v1`.
 
 Model : {
 	joins : U64,
