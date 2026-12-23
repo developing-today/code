@@ -11,7 +11,7 @@ SCRIPT="$BASE/.github/scripts/check-ci-policy-agreement.sh"
 # Oracle for #27652's app-manifest policy decision: the CLI suite remains
 # in the manual ID smoke runner, while the app-roster PR exception stays
 # limited to roster freshness paths.
-if ! grep -Fq 'app_manifest::tests remains in the manual ID smoke check, not the id-docs' "$BASE/.github/ci-policy.md"; then
+if ! grep -Fq '`app_manifest::tests` remains in the manual ID smoke check, not the id-docs' "$BASE/.github/ci-policy.md"; then
   echo 'FAIL: ci-policy.md does not record the #27652 app-manifest decision'
   exit 1
 fi
