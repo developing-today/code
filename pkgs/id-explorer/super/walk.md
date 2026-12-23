@@ -25,6 +25,7 @@ The route retains the hotel portals and generates each warehouse turn as the pla
 Long paths may be slower than travel by tube. A tap near a wall never requests an extended tour just to reach the other side. The graph uses fixed entrances and a bounded search. It can miss narrow gaps and cannot promise a shortest path. Other visitors do not block paths. Walking farther does not raise the offline transport's pending movement limit. If an offline trip exceeds that limit, reconnect requires the existing confirmation or correction flow.
 
 The additional Fleet cases exercise the bar and service openings, sampled traces with the server validator, mixed hotel and warehouse travel, manual override, changed deals and requests up to 230,400 pixels with a bound on district queries. Measure p95 and p99 across section refinements on small phones with a 10 ms target, then 1 ms. Persist validated motion chunks before allowing longer offline paths.
+
 ## Implementation contract (`walk.mjs`)
 
 - **Exports**: `clickWalk(api, tube, interact)` returns `{ go, steer, cancel, draw, active }`; `destinations(api)` returns `{ section, label, go(walker) }` entries across the 6 public kinds `['desk', 'music', 'bar', 'jukebox', 'shop', 'cabinet']` (`section`: `'Arcade'` for cabinets, `'Hotel'` otherwise; cabinet label `(o.slot + 1) + ' · ' + o.game.title`).

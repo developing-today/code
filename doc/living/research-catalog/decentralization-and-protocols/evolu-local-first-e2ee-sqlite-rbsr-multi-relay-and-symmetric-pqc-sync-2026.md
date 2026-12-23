@@ -26,14 +26,15 @@ Evolu (`evoluhq/evolu`, **MIT-licensed**, ~1,900 GitHub stars in October 2026, r
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Evolu (MIT, RBSR + E2EE SQLite) | LiveStore (`0.4.0+` License Shift) | Jazz (CoValues) |
-| :--- | :--- | :--- | :--- |
-| Encryption & privacy | Always-on 256-bit symmetric E2EE (zero-knowledge relays) | Server/DO sees plaintext events by default | E2EE CoValues with group key rotation |
-| License | **MIT** (libraries + Evolu Relay) | Size-gated source-available tracked for `0.4.0+` (`#1511`) | Permissive / commercial cloud |
-| Sync topology | Stateless RBSR across multiple independent relays | Git-like push/pull to Cloudflare DO / Electric | Sync mesh / Jazz Cloud |
-| Maturity & bus factor | Single lead maintainer; frequent breaking API changes since 2022; production in Trezor Suite | Beta, active multi-contributor team | Classic `0.20` -> v2 transition |
+| Dimension             | Evolu (MIT, RBSR + E2EE SQLite)                                                              | LiveStore (`0.4.0+` License Shift)                         | Jazz (CoValues)                       |
+| :-------------------- | :------------------------------------------------------------------------------------------- | :--------------------------------------------------------- | :------------------------------------ |
+| Encryption & privacy  | Always-on 256-bit symmetric E2EE (zero-knowledge relays)                                     | Server/DO sees plaintext events by default                 | E2EE CoValues with group key rotation |
+| License               | **MIT** (libraries + Evolu Relay)                                                            | Size-gated source-available tracked for `0.4.0+` (`#1511`) | Permissive / commercial cloud         |
+| Sync topology         | Stateless RBSR across multiple independent relays                                            | Git-like push/pull to Cloudflare DO / Electric             | Sync mesh / Jazz Cloud                |
+| Maturity & bus factor | Single lead maintainer; frequent breaking API changes since 2022; production in Trezor Suite | Beta, active multi-contributor team                        | Classic `0.20` -> v2 transition       |
 
 ### Key Failure Modes
+
 - **API Churn & Single-Maintainer Risk**: Independent 2026 evaluation notes that while Evolu runs in production in Trezor Suite, it has one primary maintainer and has undergone many major breaking API revisions since 2022 ([FAUN 2026 Review](https://faun.dev/toolbox/evolu-vs-sqlite-sync/)).
 - **Per-Owner Sync & Missing Large-Scale Benchmarks**: Sync is scoped per owner without published throughput/storage benchmarks for very large multi-million-row histories, and full-history retention grows local and relay storage unless bounded ([FAUN 2026 Review](https://faun.dev/toolbox/evolu-vs-sqlite-sync/)).
 - **No Server-Side Partial Queries / Permissions**: Because relays are strictly zero-knowledge and cannot read payloads, server-side SQL filtering or fine-grained server-enforced row ACLs are impossible by design.

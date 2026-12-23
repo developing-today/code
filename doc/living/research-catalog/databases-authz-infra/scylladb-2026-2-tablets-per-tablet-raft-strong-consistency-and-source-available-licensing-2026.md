@@ -27,15 +27,16 @@ ScyllaDB originated as a C++ Seastar shard-per-core reimplementation of Apache C
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | ScyllaDB (`2026.2` Tablets + Raft) | CockroachDB / YugabyteDB | Trade-Off |
-| :--- | :--- | :--- | :--- |
-| Data model | Wide-column CQL + Alternator (DynamoDB API) | Distributed SQL (PostgreSQL wire) | ScyllaDB trades relational joins/multi-row ACID SQL for raw shard-per-core throughput |
-| Consistency | Multi-consistency (tunable eventual + experimental per-tablet Raft) | Serializable / Snapshot Isolation SQL by default | Lets teams mix eventual high-volume tables and strongly consistent tables in one cluster |
-| Scaling unit | Per-table tablets (parallel node add/remove) | Raft ranges / DocDB tablets | Online vNode-to-Tablet migration still experimental in `2026.2` |
-| Licensing | Core releases now **source-available** (formerly AGPL) | CockroachDB BSL/enterprise; YugabyteDB Apache-2.0 core | Source-available license restricts managed-service/redistribution use cases |
+| Dimension    | ScyllaDB (`2026.2` Tablets + Raft)                                  | CockroachDB / YugabyteDB                               | Trade-Off                                                                                |
+| :----------- | :------------------------------------------------------------------ | :----------------------------------------------------- | :--------------------------------------------------------------------------------------- |
+| Data model   | Wide-column CQL + Alternator (DynamoDB API)                         | Distributed SQL (PostgreSQL wire)                      | ScyllaDB trades relational joins/multi-row ACID SQL for raw shard-per-core throughput    |
+| Consistency  | Multi-consistency (tunable eventual + experimental per-tablet Raft) | Serializable / Snapshot Isolation SQL by default       | Lets teams mix eventual high-volume tables and strongly consistent tables in one cluster |
+| Scaling unit | Per-table tablets (parallel node add/remove)                        | Raft ranges / DocDB tablets                            | Online vNode-to-Tablet migration still experimental in `2026.2`                          |
+| Licensing    | Core releases now **source-available** (formerly AGPL)              | CockroachDB BSL/enterprise; YugabyteDB Apache-2.0 core | Source-available license restricts managed-service/redistribution use cases              |
 
 ### Key Failure Modes
-- **Hot Single-Partition Bottleneck**: A single CQL partition always lives inside one tablet. Tablet splitting divides *ranges of partitions*, never the contents of a single oversized or hot partition—poor partition-key design still saturates one shard ([SoftwareMill Sep 2026](https://softwaremill.com/scylladb-beyond-cassandra-tablets-raft/)).
+
+- **Hot Single-Partition Bottleneck**: A single CQL partition always lives inside one tablet. Tablet splitting divides _ranges of partitions_, never the contents of a single oversized or hot partition—poor partition-key design still saturates one shard ([SoftwareMill Sep 2026](https://softwaremill.com/scylladb-beyond-cassandra-tablets-raft/)).
 - **Experimental Strong Consistency & Forwarding Hop (`2026.2`)**: Strongly Consistent Tables and online vNode-to-Tablet migration remain experimental in `2026.2`, and until `2026.3` leader-aware drivers land, non-leader requests pay an extra intra-cluster forwarding hop ([ScyllaDB Raft Strong Consistency](https://www.scylladb.com/2026/06/24/raft-strong-consistency/)).
 - **Licensing Lock-In**: Moving off AGPL to source-available core releases creates legal review friction compared to Apache-2.0/MIT engines (e.g., YugabyteDB core, FoundationDB, TigerBeetle).
 

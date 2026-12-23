@@ -30,14 +30,15 @@ Cosmopolitan Libc (`jart/cosmopolitan`) compiles C and C++ into **Actually Porta
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Cosmopolitan APE (`v5.0`/`v5.1`) | Per-Target Static Builds (`zig cc` / Rust musl) | Trade-Off |
-| :--- | :--- | :--- | :--- |
-| Distribution | 1 fat binary runs on 6 OSes × 2 arches | 6–12 target artifacts in CI/release matrix | Zero platform-picker friction for CLI/edge tools; larger single file |
-| Dynamic linking / GPU | `cosmo_dlopen()` + `cosmo_dltramp()` (`v5.1` improved host libc coop) | Native OS dynamic linker (`ld.so` / `dyld` / `LoadLibrary`) | Host GPU/Vulkan/Metal drivers remain significantly trickier from APE |
-| Linux execution | May require `binfmt_misc` APE interpreter on some distros | Native ELF executes everywhere directly | NixOS/container images need either `sh ./app.com` or `binfmt_misc` |
-| Windows quirks | True `vfork()`, `fcntl()` locks, non-admin symlinks in `v5.0`; `mmap` granularity (`_SC_GRANSIZE`) | Native Win32/MSVC | Self-modifying code is not preserved across Windows `fork()`, and Windows cannot punch holes in `mmap` mappings |
+| Dimension             | Cosmopolitan APE (`v5.0`/`v5.1`)                                                                   | Per-Target Static Builds (`zig cc` / Rust musl)             | Trade-Off                                                                                                       |
+| :-------------------- | :------------------------------------------------------------------------------------------------- | :---------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------- |
+| Distribution          | 1 fat binary runs on 6 OSes × 2 arches                                                             | 6–12 target artifacts in CI/release matrix                  | Zero platform-picker friction for CLI/edge tools; larger single file                                            |
+| Dynamic linking / GPU | `cosmo_dlopen()` + `cosmo_dltramp()` (`v5.1` improved host libc coop)                              | Native OS dynamic linker (`ld.so` / `dyld` / `LoadLibrary`) | Host GPU/Vulkan/Metal drivers remain significantly trickier from APE                                            |
+| Linux execution       | May require `binfmt_misc` APE interpreter on some distros                                          | Native ELF executes everywhere directly                     | NixOS/container images need either `sh ./app.com` or `binfmt_misc`                                              |
+| Windows quirks        | True `vfork()`, `fcntl()` locks, non-admin symlinks in `v5.0`; `mmap` granularity (`_SC_GRANSIZE`) | Native Win32/MSVC                                           | Self-modifying code is not preserved across Windows `fork()`, and Windows cannot punch holes in `mmap` mappings |
 
 ### Key Failure Modes
+
 - **Windows `mmap` Alignment & Hole-Punching**: Callers must align `mmap()` addresses and offsets to `sysconf(_SC_GRANSIZE)` (64 KiB on Windows) and cannot assume Linux-style partial `munmap()` hole carving ([APE Specification](https://github.com/jart/cosmopolitan/blob/master/ape/specification.md)).
 - **`binfmt_misc` & Security Policies**: Some Linux distributions (and hardened containers/WSL configs) reject executing APE polyglot headers directly without registering the APE `binfmt_misc` loader; macOS Gatekeeper / notarization also complicates unsigned polyglot binaries.
 - **Rust / Zig Toolchain Integration**: `cosmocc` is a GCC 16.2 / LLVM 23 C/C++ toolchain; targeting APE directly from `rustc` or `zig` requires custom target specs or linking static libraries compiled via `cosmocc` rather than turnkey `cargo build`.

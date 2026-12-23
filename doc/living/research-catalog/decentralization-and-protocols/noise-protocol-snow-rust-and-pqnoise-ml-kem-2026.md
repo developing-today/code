@@ -7,7 +7,7 @@
 - **Parent Epic**: `Refs #20785`
 - **Related**:
   - [PQNoise & Hybrid `ML-KEM` Handshakes for P2P Relays & Custom Transports (Starter)](./pqnoise-ml-kem-hybrid-handshakes-for-p2p-relays-starter.md)
-  - [Quinn (`quinn 0.11.12` & `quinn-proto 0.11.19`): Sans-I/O Rust QUIC](./quinn-rs-quic-proto-transport-for-iroh-and-http3-2026.md) *(in b039)*
+  - [Quinn (`quinn 0.11.12` & `quinn-proto 0.11.19`): Sans-I/O Rust QUIC](./quinn-rs-quic-proto-transport-for-iroh-and-http3-2026.md) _(in b039)_
 
 ## 1. Executive Summary & Scope
 
@@ -31,12 +31,12 @@ The **Noise Protocol Framework** (Trevor Perrin) is a minimalist cryptographic h
 
 ## 4. Design Trade-Offs & Failure Modes
 
-| Dimension | Strength | Trade-Off / Failure Mode |
-| :--- | :--- | :--- |
-| **No X.509 / No Negotiation** | Tiny attack surface, zero downgrade attacks, `no_std` embedded/Wasm friendly | No built-in CA hierarchy or key-discovery protocol; peers must exchange static public keys out of band or layer a PKI/DID/SPIFFE layer |
-| **Hybrid `X25519 + ML-KEM-768` (HFS)** | Immediate defense against HNDL while retaining classical X25519 security | Larger handshake messages (~1.1–1.2 KB `ML-KEM-768` public key + ciphertext), which can exceed single-packet UDP MTU (`1,200`–`1,280 B`) or `500 B` LoRa/Reticulum MTUs, requiring framing/fragmentation |
-| **Pure-KEM `pqXX` (`ekem`/`skem`)** | Eliminates classical ECDH entirely | Extra message-size overhead and less battle-tested wire interoperability across libraries than classical `Noise_XX` or TLS 1.3 `X25519MLKEM768` |
-| **Transport Message Size Limit** | Clean 65,535-byte AEAD frame bound (`65,519 B` plaintext + 16 B tag) | Applications must implement length-prefixed framing on TCP or reliable/loss-tolerant framing on UDP; nonce reuse or counter wraparound is catastrophic if transport state is cloned |
+| Dimension                              | Strength                                                                     | Trade-Off / Failure Mode                                                                                                                                                                                 |
+| :------------------------------------- | :--------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **No X.509 / No Negotiation**          | Tiny attack surface, zero downgrade attacks, `no_std` embedded/Wasm friendly | No built-in CA hierarchy or key-discovery protocol; peers must exchange static public keys out of band or layer a PKI/DID/SPIFFE layer                                                                   |
+| **Hybrid `X25519 + ML-KEM-768` (HFS)** | Immediate defense against HNDL while retaining classical X25519 security     | Larger handshake messages (~1.1–1.2 KB `ML-KEM-768` public key + ciphertext), which can exceed single-packet UDP MTU (`1,200`–`1,280 B`) or `500 B` LoRa/Reticulum MTUs, requiring framing/fragmentation |
+| **Pure-KEM `pqXX` (`ekem`/`skem`)**    | Eliminates classical ECDH entirely                                           | Extra message-size overhead and less battle-tested wire interoperability across libraries than classical `Noise_XX` or TLS 1.3 `X25519MLKEM768`                                                          |
+| **Transport Message Size Limit**       | Clean 65,535-byte AEAD frame bound (`65,519 B` plaintext + 16 B tag)         | Applications must implement length-prefixed framing on TCP or reliable/loss-tolerant framing on UDP; nonce reuse or counter wraparound is catastrophic if transport state is cloned                      |
 
 ## 5. Benchmarks, Standards & Verification Separation
 

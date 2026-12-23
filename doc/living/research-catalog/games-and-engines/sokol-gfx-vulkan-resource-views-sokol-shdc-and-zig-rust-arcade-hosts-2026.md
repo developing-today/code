@@ -22,20 +22,21 @@ Sokol (`floooh/sokol`) is a suite of standalone, minimal C99 single-header libra
    - Replaced pre-baked `sg_attachments` with transient attachment structs (eliminating combinatorial attachment pre-baking), added storage-buffer binding offsets (aligned to 256 bytes for Android WebGPU compatibility), enabled mipmap/slice texture views (on modern backends; unsupported on WebGL/GLES3/GL4.1), and allowed binding multiple storage images in a single compute pass via `sg_apply_bindings()` ([Sokol Resource View Update](https://floooh.github.io/2025/08/17/sokol-gfx-view-update.html)).
 3. **Experimental Vulkan Backend (Dec 2025)**:
    - Implemented in ~3 kloc using modern Vulkan features (`vkBeginRendering`/`vkEndRendering`), double-buffered fixed-size delete queues for deferred destruction, access-state tracking for staging uploads, and one command buffer per pass so pipeline barriers sit cleanly outside dynamic render passes ([Sokol Vulkan Backend](https://floooh.github.io/2025/12/01/sokol-vulkan-backend-1.html)).
-   - Frame pacing note: because swapchain/sync waits can stall when `sokol_gfx` calls begin, Sokol recommends placing heavy CPU game simulation *before* `sokol_gfx` calls inside the frame callback.
+   - Frame pacing note: because swapchain/sync waits can stall when `sokol_gfx` calls begin, Sokol recommends placing heavy CPU game simulation _before_ `sokol_gfx` calls inside the frame callback.
 4. **`sokol-shdc` Offline Shader Cross-Compiler**:
    - Compiles a single annotated GLSL source (`@vs`, `@fs`, `@program`) through **`glslang` → `SPIRV-Tools` → `SPIRV-Cross` (GLSL/HLSL/MSL) + `Tint` (WGSL)** plus Vulkan SPIR-V, emitting ready-to-import C, Zig (`sokol_zig`), Rust (`sokol_rust`), or YAML-reflected shader modules with automatic clip-space and Y-flip fixups ([sokol-shdc Docs](https://github.com/floooh/sokol-tools/blob/master/docs/sokol-shdc.md)).
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Sokol (`sokol_gfx` + `sokol-shdc`) | `wgpu` / `SDL3` (`SDL_GPU`) | Trade-Off |
-| :--- | :--- | :--- | :--- |
-| Footprint & Wasm size | Ultra-small C99 headers; Wasm is first-class | Larger Rust (`wgpu`) or C (`SDL3`) runtime | Ideal for sub-1 MB arcade/fantasy-console shells in Wasm |
-| Language FFI | Clean C99 ABI + auto-generated `sokol-zig` & `sokol-rust` | Rust-native (`wgpu`) or C ABI (`SDL3`) | Direct fit for Zig-based `Roc` platforms with zero C++ toolchain |
-| Safety & validation | Runtime handle-flavor validation in debug builds (`sg_view` types are runtime flavors) | Rust borrow/type checks (`wgpu`) | Mismatched `sg_view` bindslot types fail at runtime, not compile time |
-| Vulkan maturity | Experimental (rudimentary GPU memory allocator; double-compiled SPIR-V in `sokol-shdc`) | Production Vulkan (`wgpu` / `SDL_GPU`) | Production Linux/Android Vulkan games should watch allocator maturation or use GLES3/WebGPU |
+| Dimension             | Sokol (`sokol_gfx` + `sokol-shdc`)                                                      | `wgpu` / `SDL3` (`SDL_GPU`)                | Trade-Off                                                                                   |
+| :-------------------- | :-------------------------------------------------------------------------------------- | :----------------------------------------- | :------------------------------------------------------------------------------------------ |
+| Footprint & Wasm size | Ultra-small C99 headers; Wasm is first-class                                            | Larger Rust (`wgpu`) or C (`SDL3`) runtime | Ideal for sub-1 MB arcade/fantasy-console shells in Wasm                                    |
+| Language FFI          | Clean C99 ABI + auto-generated `sokol-zig` & `sokol-rust`                               | Rust-native (`wgpu`) or C ABI (`SDL3`)     | Direct fit for Zig-based `Roc` platforms with zero C++ toolchain                            |
+| Safety & validation   | Runtime handle-flavor validation in debug builds (`sg_view` types are runtime flavors)  | Rust borrow/type checks (`wgpu`)           | Mismatched `sg_view` bindslot types fail at runtime, not compile time                       |
+| Vulkan maturity       | Experimental (rudimentary GPU memory allocator; double-compiled SPIR-V in `sokol-shdc`) | Production Vulkan (`wgpu` / `SDL_GPU`)     | Production Linux/Android Vulkan games should watch allocator maturation or use GLES3/WebGPU |
 
 ### Key Failure Modes
+
 - **Runtime `sg_view` Mismatch**: All resource view flavors share the `sg_view` handle type; binding a texture view to a storage-buffer slot compiles cleanly and is caught only when Sokol's debug validation layer is active ([Sokol Resource View Update](https://floooh.github.io/2025/08/17/sokol-gfx-view-update.html)).
 - **Premature Parent Resource Destruction**: Unlike ref-counted D3D/WebGPU/Metal objects, destroying a parent `sg_image` while an `sg_view` is still in use causes dangling GPU references.
 - **Shader Bytecode Compilation Host Constraints**: Compiling precompiled HLSL bytecode requires running `sokol-shdc` on Windows, and Metal bytecode requires macOS (source-level GLSL/MSL/HLSL/WGSL/SPIR-V cross-compilation works on Linux CI) ([sokol-shdc Docs](https://github.com/floooh/sokol-tools/blob/master/docs/sokol-shdc.md)).

@@ -7,7 +7,7 @@
 - **Parent Epic**: `Refs #20785`
 - **Related**:
   - [LiveStore Event Sourcing vs. CRDTs (`Automerge` / `Loro` / `Jazz`) for Local-First Apps (Starter)](./livestore-event-sourcing-vs-crdt-local-first-starter.md)
-  - [Jazz (`garden-co/jazz`): CoValues, `cojson` & E2EE Local-First CRDTs](./jazz-covalues-cojson-e2ee-local-first-crdt-2026.md) *(in b039)*
+  - [Jazz (`garden-co/jazz`): CoValues, `cojson` & E2EE Local-First CRDTs](./jazz-covalues-cojson-e2ee-local-first-crdt-2026.md) _(in b039)_
 
 ## 1. Executive Summary & Scope
 
@@ -37,13 +37,13 @@
 
 ## 4. Design Trade-Offs & Failure Modes
 
-| Dimension | Strength | Trade-Off / Failure Mode |
-| :--- | :--- | :--- |
+| Dimension                                 | Strength                                                                                 | Trade-Off / Failure Mode                                                                                                                                   |
+| :---------------------------------------- | :--------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Event Sourcing + SQLite Materializers** | Full SQL joins/aggregations, deterministic state rebuilds, clean Redux-like mental model | Not a true decentralized P2P CRDT; requires a central sync authority to order canonical events (Git-like rebase conflicts must be handled by event design) |
-| **Cloudflare Durable Objects Sync** | Zero-ops, globally edge-deployed sync with DO SQLite persistence (`@livestore/sync-cf`) | Single-DO throughput limits per room/tenant; no built-in end-to-end encryption (unlike Jazz CoValues) unless layered at the event payload level |
-| **Web OPFS + Wasm SQLite** | Instant synchronous local SQL queries with zero network latency | Adds a few hundred KB to web bundles; private browsing in Safari/Firefox falls back to ephemeral in-memory storage |
-| **Licensing Risk (`#1511`, Jul 2026)** | Prior releases remain Apache-2.0 | Planned shift to a **size-gated source-available license** (`0.4.0+`) introduces commercial/compliance friction compared to pure MIT/Apache-2.0 stacks |
-| **Maturity** | Strong DX and multi-framework adapters | Officially beta in late 2026; schema/materializer migrations and large-event-log compaction require careful validation before production |
+| **Cloudflare Durable Objects Sync**       | Zero-ops, globally edge-deployed sync with DO SQLite persistence (`@livestore/sync-cf`)  | Single-DO throughput limits per room/tenant; no built-in end-to-end encryption (unlike Jazz CoValues) unless layered at the event payload level            |
+| **Web OPFS + Wasm SQLite**                | Instant synchronous local SQL queries with zero network latency                          | Adds a few hundred KB to web bundles; private browsing in Safari/Firefox falls back to ephemeral in-memory storage                                         |
+| **Licensing Risk (`#1511`, Jul 2026)**    | Prior releases remain Apache-2.0                                                         | Planned shift to a **size-gated source-available license** (`0.4.0+`) introduces commercial/compliance friction compared to pure MIT/Apache-2.0 stacks     |
+| **Maturity**                              | Strong DX and multi-framework adapters                                                   | Officially beta in late 2026; schema/materializer migrations and large-event-log compaction require careful validation before production                   |
 
 ## 5. Benchmarks, Standards & Verification Separation
 
