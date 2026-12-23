@@ -11,3 +11,14 @@ Commands work the same on every host:
 - `example`, `reset` and `help`.
 
 All money is in whole cents. Each cheque rounds half up to the cent, and so does each rate's share of a cheque and of the year, so the app notes when the cheques add up to a little more or less than the yearly figure. Rates are the ones you enter: the app knows no tax tables, and its figures are an estimate, not tax advice. It makes no network requests.
+
+## Platforms & Capabilities
+
+Declared in `app.toml` and `core/App.roc`:
+
+- **Route:** `/paycheck-estimator`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input:** `default_surface = "semantic"`, `line_mode = true`
+- **Web WASM bundle:** `web/paycheck-estimator-web.wasm`
+- **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`)
+- **Build & test scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh`, `test-web.mjs`
