@@ -429,8 +429,10 @@ export class BridgeStore {
   knownAuthors(): string[] {
     const rows = this.sql
       .exec(
+        // Every stored event's author has a chain row (refreshAuthor
+        // runs on every store and fork), so bridge_events adds none and
+        // is left out: a UNION over it read every event on each HELLO.
         `SELECT author FROM bridge_chains
-       UNION SELECT author FROM bridge_events
        UNION SELECT author FROM bridge_waiting
        UNION SELECT author FROM bridge_proof_ids
        ORDER BY author`,

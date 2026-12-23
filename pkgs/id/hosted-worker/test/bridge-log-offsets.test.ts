@@ -307,3 +307,38 @@ test("the Durable Object pull page matches the whole-set pull it replaced, page 
     }
   }
 });
+
+test("a Durable Object HELLO and pull read no table of events in full", async () => {
+  const db = new DatabaseSync(":memory:");
+  const seen: string[] = [];
+  const sql = {
+    exec(query: string, ...params: unknown[]) {
+      seen.push(query);
+      const stmt = db.prepare(query);
+      if (/^\s*select/i.test(query)) {
+        const rows = stmt.all(...(params as never[])) as Record<string, unknown>[];
+        return { toArray: () => rows };
+      }
+      stmt.run(...(params as never[]));
+      return { toArray: () => [] as Record<string, unknown>[] };
+    },
+  };
+  const store = open(sql as never);
+  const keys = await Promise.all([76, 77, 78].map((f) => importIdKey(new Uint8Array(32).fill(f))));
+  for (const k of keys) store.ingestBatch(await chainOf(k, 3), NOW);
+  seen.length = 0;
+  store.heads();
+  store.eventsFrom(new Map(keys.map((k) => [k.publicHex, 3])), 10);
+  const scans = seen
+    .filter((q) => /^\s*select/i.test(q))
+    .flatMap((q) =>
+      (
+        db.prepare(`EXPLAIN QUERY PLAN ${q}`).all(...new Array((q.match(/\?/g) ?? []).length).fill("")) as {
+          detail: string;
+        }[]
+      )
+        .map((p) => p.detail)
+        .filter((d) => /^SCAN (bridge_events|e)\b/.test(d)),
+    );
+  assert.deepEqual(scans, []);
+});
