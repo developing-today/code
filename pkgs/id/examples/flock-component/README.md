@@ -2,8 +2,11 @@
 
 Run one steering policy from Node through the browser ABI and from Rust through
 a typed component. The component embeds the original `flock.wasm` byte for byte.
-The standalone crate and its optional Cranelift compiler stay outside the ID
-workspace and CLI.
+The `flock-component-contract` crate is a non-default member of the `pkgs/id`
+Cargo workspace (`pkgs/id/Cargo.toml` lists `examples/flock-component` under
+`[workspace].members`, omitted from `default-members`), so it and its optional
+`replay` feature (`wasmtime/cranelift`) stay outside default workspace builds
+and the `id` CLI.
 
 ## Try the comparison
 

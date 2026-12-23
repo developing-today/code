@@ -1,5 +1,14 @@
 ## A small, dependency-free JSON value type for portable world programs.
 ## Number stores the exact JSON number lexeme, avoiding implicit float loss.
+##
+## ABI contract (`ABI.md`, Capability protocol): `RocJson` is a pure
+## platform module exposed to Roc source (not a runtime capability
+## provider) for UTF-8 JSON payloads crossing `plaza_wants`,
+## `plaza_records`, `plaza_update`, and `plaza_snapshot` / `plaza_restore`.
+## Default bounds: `max_input_bytes = 65536`, `max_output_bytes = 65536`,
+## `max_nesting_depth = 64` (use `decode_bounded` / `encode_document` for
+## host-bounded local documents). Exposed by `platform.roc`,
+## `platform-pure.roc`, `platform-no-caps.roc`, and `package.roc`.
 DecodeError := [InvalidJson, InputTooLarge, NestingTooDeep, OutputTooLarge, InvalidNumber, MissingField, WrongType]
 
 decode_error_code : DecodeError -> U8

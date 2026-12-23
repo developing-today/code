@@ -27,6 +27,9 @@ final class ViewerControls {
     static final int DARK_SURFACE = 0xff101922;
     static final int MIN_TEXT_SCALE = 85;
     static final int MAX_TEXT_SCALE = 150;
+    static final int DEFAULT_TEXT_SCALE = 100;
+    static final int TEXT_SCALE_STEP = 5;
+    static final int TEXT_SCALE_MAX_PROGRESS = (MAX_TEXT_SCALE - MIN_TEXT_SCALE) / TEXT_SCALE_STEP;
     private static final int LIGHT_BAR_CONTROLLER_MASK =
             WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                     | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
@@ -95,6 +98,17 @@ final class ViewerControls {
     /** Clamps persisted textScale values to the supported [85%, 150%] SeekBar range. */
     static int clampTextScale(int scale) {
         return Math.max(MIN_TEXT_SCALE, Math.min(MAX_TEXT_SCALE, scale));
+    }
+
+    /** Converts a persisted textScale percentage into a clamped SeekBar progress step. */
+    static int textScaleProgress(int scale) {
+        return (clampTextScale(scale) - MIN_TEXT_SCALE) / TEXT_SCALE_STEP;
+    }
+
+    /** Converts a SeekBar progress step into a clamped textScale percentage. */
+    static int progressToTextScale(int progress) {
+        int clamped = Math.max(0, Math.min(TEXT_SCALE_MAX_PROGRESS, progress));
+        return MIN_TEXT_SCALE + clamped * TEXT_SCALE_STEP;
     }
 
     /** Computes a positive WebView textZoom from the baseline zoom and a clamped percentage scale. */
@@ -200,6 +214,7 @@ final class ViewerControls {
 
     /** Registers a predictive-back callback on API 33+; returns an opaque token to unregister. */
     static Object registerBackCallback(Activity host, Runnable action) {
+        if (host == null || action == null) return null;
         if (Build.VERSION.SDK_INT >= 33) {
             return BackCompat.register(host, action);
         }
@@ -208,7 +223,8 @@ final class ViewerControls {
 
     /** Unregisters a previously registered predictive-back callback on API 33+. */
     static void unregisterBackCallback(Activity host, Object token) {
-        if (Build.VERSION.SDK_INT >= 33 && token != null) {
+        if (host == null || token == null) return;
+        if (Build.VERSION.SDK_INT >= 33) {
             BackCompat.unregister(host, token);
         }
     }
@@ -232,6 +248,7 @@ final class ViewerControls {
     }
 
     boolean isFull() { return full; }
+    boolean hasCustomView() { return custom != null; }
 
     /** Apply the initial immersive state without the expand() toast:
      * recreation must be silent, and a saved windowed state must not expand. */
@@ -288,8 +305,12 @@ final class ViewerControls {
     @SuppressWarnings("deprecation")
     private void setFull(boolean enabled) {
         if (enabled == full) return;
-        if (enabled && Build.VERSION.SDK_INT < 30)
-            originalUi = host.getWindow().getDecorView().getSystemUiVisibility();
+        if (enabled && Build.VERSION.SDK_INT < 30) {
+            Window window = host.getWindow();
+            if (window != null) {
+                originalUi = window.getDecorView().getSystemUiVisibility();
+            }
+        }
         full = enabled;
         toolbar.setVisibility(enabled ? View.GONE : View.VISIBLE);
         root.setKeepScreenOn(full && prefs.getBoolean("keepAwake", false));
@@ -306,6 +327,7 @@ final class ViewerControls {
     @SuppressWarnings("deprecation")
     private void bars() {
         Window window = host.getWindow();
+        if (window == null) return;
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController control = window.getInsetsController();
             if (control == null) return;
@@ -347,12 +369,12 @@ final class ViewerControls {
         content.addView(label);
         SeekBar size = new SeekBar(host);
         size.setContentDescription("Text size");
-        size.setMax(13);
-        size.setProgress((clampTextScale(prefs.getInt("textScale", 100)) - MIN_TEXT_SCALE) / 5);
-        label.setText("Text size · " + (85 + size.getProgress() * 5) + "%");
+        size.setMax(TEXT_SCALE_MAX_PROGRESS);
+        size.setProgress(textScaleProgress(prefs.getInt("textScale", DEFAULT_TEXT_SCALE)));
+        label.setText("Text size · " + progressToTextScale(size.getProgress()) + "%");
         size.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar slider, int value, boolean byUser) {
-                label.setText("Text size · " + (85 + value * 5) + "%");
+                label.setText("Text size · " + progressToTextScale(value) + "%");
             }
             @Override public void onStartTrackingTouch(SeekBar slider) {}
             @Override public void onStopTrackingTouch(SeekBar slider) {}
@@ -378,7 +400,7 @@ final class ViewerControls {
                 })
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Save", (dialog, which) -> {
-                    prefs.edit().putInt("textScale", 85 + size.getProgress() * 5)
+                    prefs.edit().putInt("textScale", progressToTextScale(size.getProgress()))
                             .putBoolean("startFull", start.isChecked())
                             .putBoolean("keepAwake", awake.isChecked()).apply();
                     apply();
@@ -388,10 +410,23 @@ final class ViewerControls {
     }
 
     void audioSettings(AudioBridge bridge, LaunchpadAudio audio) {
-        showAudioDialog(host, root, bridge, audio, null);
+        AlertDialog dialog = createAudioDialog(host, root, bridge, audio, null);
+        dialog.setOnDismissListener(ignored -> menuClosed());
+        menuOpened();
+        dialog.show();
     }
 
     static void showAudioDialog(
+            Activity host,
+            View anchor,
+            AudioBridge bridge,
+            LaunchpadAudio audio,
+            Runnable onChange
+    ) {
+        createAudioDialog(host, anchor, bridge, audio, onChange).show();
+    }
+
+    static AlertDialog createAudioDialog(
             Activity host,
             View anchor,
             AudioBridge bridge,
@@ -484,6 +519,6 @@ final class ViewerControls {
                     else AudioPreferences.save(host, next);
                     if (bridge != null) bridge.sendPrefs(next);
                     if (onChange != null) onChange.run();
-                }).show();
+                }).create();
     }
 }

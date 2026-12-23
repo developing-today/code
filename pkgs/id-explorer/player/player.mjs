@@ -349,7 +349,11 @@ let immersive = window.parent !== window && presentation.get("cabinet")==="1" &&
   id===queryId && !["irc","phpbb","midway","launchpad"].includes(id);
 if (immersive) document.body.dataset.cabinet="play";
 const motion = playable ? createMotion(id) : null;
-const drawClassic = classic ? atlas(id,input) : null;
+// The live camera and the input adapters use the same quarter-turn.
+// Store snapshots, peer data, rules and replay inputs stay in world coordinates.
+const verticalFlight=()=>immersive && illustrated && (id==="asteroids" || id==="pacifism") &&
+  innerHeight>innerWidth*1.3;
+const drawClassic = classic ? atlas(id,input,verticalFlight) : null;
 let pair, profile, notebook, notebookNodes, notebookSource, progress, checklistFactory;
 let browsing = false, trail;
 function moveGuest(seat,key) {
@@ -1015,7 +1019,7 @@ function controls(kind) {
   if (classic) {
     const active=()=>!replayActive && !restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
     arcadeControls=installArcade({
-      id,pad:$("keys"),surface,encode,response:arena?.response,
+      id,pad:$("keys"),surface,encode,response:arena?.response,vertical:verticalFlight,
       begin(){
         if (!active()) return false;
         // Starting the first movement also starts a fresh round. A deliberate
@@ -1577,6 +1581,11 @@ function paint(preserve = false, steering = false) {
     const raw=app.recordsRaw();
     const state=JSON.parse(raw);
     pilot?.report(state);
+    const over=state.phase==="lost";
+    if (over!==document.body.hasAttribute("data-flight-over")) {
+      document.body.toggleAttribute("data-flight-over",over);
+      if (over) cancelHold();
+    }
     if (id==="pacifism") {
       // Only the 100 ms guest clock and pilot changes affect the portrait.
       // Steering at 40 Hz never needs the expensive 68 × 22 terminal view.
@@ -2849,7 +2858,7 @@ async function start() {
     const flightReady=()=>!replayActive && !browsing && !restoring && !document.hidden &&
       document.body.dataset.state==="ready" && document.body.dataset.cabinet!=="tools";
     pilot=installFlight({
-      surface,pad:$("keys"),pause:$("pause"),
+      surface,pad:$("keys"),pause:$("pause"),vertical:verticalFlight,
       running:()=>flightReady() && !paused,
       begin:()=>{
         if (!flightReady()) return false;

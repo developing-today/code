@@ -33,7 +33,7 @@ all-or-nothing restore, keep intermediate worlds private and publish
 only the final successful world: the second call cannot undo a world
 already published by the caller.
 
-`SimSnapshot` provides zero-dependency 64-bit FNV-1a checksums (`fnv1a64`, `checksum_u64s`, `checksum_fixed`), deterministic seed mixing (`mix_seed`), and self-verifying snapshot envelopes (`encode_envelope`, `decode_envelope`, `verify_envelope`).
+`SimSnapshot` provides zero-dependency 64-bit FNV-1a checksums (`fnv_offset`, `fnv_step`, `fnv1a64`, `checksum_str`, `checksum_u64s`, `checksum_fixed`, `checksum_hex`, `hex_u64`), deterministic seed mixing (`mix_seed`), and self-verifying snapshot envelopes (`encode_envelope`, `decode_envelope`, `verify_envelope` returning `InvalidFormat` or `ChecksumMismatch`, `is_valid_envelope`, and `same_state`).
 
 Multi-component ECS queries, scheduling, and host integration are out of scope.
 
@@ -81,3 +81,15 @@ would also be refused.
 aggregate usage and headroom using the same limits as replay. It does
 not step a world or check per-frame durations, control IDs, or step limits.
 A successful budget report is not a guarantee that replay succeeds.
+
+## Exported Module Surface
+
+- **`BitBoard`**: `empty`, `from_mask`, `to_mask`, `slot`, `contains`, `insert`, `remove`, `toggle` (`Outside`), `union`, `intersect`, `difference`, `count`, `occupied_bounds` (`Empty`), `rotate_clockwise`, `mirror_columns`, `step`, `neighbors`, `neighbors_eight`, `reachable_within`, `shortest_steps`, `shortest_goals`, `shortest_first_moves`, `shortest_route` (`Outside`/`Unreachable`), `shortest_path`.
+- **`Fixed`**: `scale`, `zero`, `one`, `from_raw`, `to_raw`, `from_int`, `to_int`, `floor_int`, `ceil_int`, `round_int_even`, `add`, `sub`, `negate`, `abs`, `sign`, `min`, `max`, `clamp` (`InvalidRange`), `mul`, `sum_products`, `difference_products`, `div` (`Overflow`/`DivideByZero`), `sqrt` (`NegativeInput`/`Overflow`), `hypot`.
+- **`DenseGrid`**: `filled`, `from_cells`, `dimensions`, `values`, `get`, `replace`, `set`, `set_cells`, `changed_cells`, `window`, `clipped_window`, `clipped_window_signed`, `get_wrapped`, `wrapped_window`, `get_wrapped_signed`, `wrapped_window_signed`, `paste`, `paste_clipped`, `fill_rectangle`, `fill_rectangle_clipped`, `copy_within`, `rotate_clockwise`, `rotate_counterclockwise`, `rotate_half_turn`, `transpose`, `flip_horizontal`, `flip_vertical`.
+- **`SparseSet`**: `empty` (`InvalidLimits`), `len`, `dense_keys`, `dense_items`, `ordered_entries` (`OverSnapshotBudget`/`InvalidStore`), `ordered_page`, `ordered_page_in`, `get` (`Outside`/`Missing`), `put` (`Outside`/`Full`), `swap_values` (`Outside`/`Missing`), `remove` (`Outside`/`Missing`).
+- **`Entities`**: `empty` (`InvalidLimit`), `count`, `capacity`, `is_empty`, `recycled_count`, `exhausted_count`, `remaining_capacity`, `is_full`, `generation_of` (`NotLive`), `is_live`, `live_handles` (`OverBudget`), `spawn` (`Full`), `retire` (`Stale`).
+- **`ComponentWorld`**: `empty` (`InvalidLimits`), `entity_count`, `component_count`, `is_empty`, `is_live`, `spawn`, `spawn_with` (`Full`), `has_component`, `get`, `put`, `update`, `put_rows`, `take_component`, `swap_components`, `component_rows`, `select_rows`, `retire`.
+- **`Kinematics`**: `zero`, `add`, `sub`, `negate`, `scale`, `magnitude`, `dot`, `cross`, `lerp` (`InvalidFraction`/`Overflow`), `within_radius`, `within_manhattan_radius`, `within_chebyshev_radius` (`NegativeRadius`), `boxes_overlap`, `box_intersection`, `box_enclosure`, `nearest_box_point`, `box_contains_point` (`InvalidBounds`), `circle_intersects_box` (`InvalidBounds`/`NegativeRadius`), `step` (`NegativeDuration`/`Overflow`).
+- **`MotionBatch`**: `max_step_controls`, `max_replay_frames`, `max_replay_controls`, `step_budget`, `step`, `step_idle`, `replay_budget`, `replay`, `total_controls`, `total_duration` (`NegativeDuration`/`Overflow`).
+- **`SimSnapshot`**: `fnv_offset`, `fnv_step`, `fnv1a64`, `checksum_str`, `checksum_u64s`, `checksum_fixed`, `checksum_hex`, `hex_u64`, `mix_seed`, `encode_envelope`, `decode_envelope`, `verify_envelope`, `is_valid_envelope`, `same_state`.

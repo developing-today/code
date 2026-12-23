@@ -44,12 +44,27 @@ A pure, deterministic, persistent Roc roguelike inspired by *NetHack*, *Brogue*,
 | `reset` / `restart` | Start a new run preserving ledger, ghosts, and meta-progression |
 | `records` | Emit JSON record bundle (including `overlay` JSON) in stdio mode |
 
-## Targets & Verification
+## Snapshot, Restore & Capabilities
 
-- `program/main.roc` (`roc-world`)
-- `web/main.roc` + `web/build.sh` (`roc-web-wasm`)
-- `stdio/main.roc` (`roc-stdio`, uses `Game.stdio_program`)
+- **Snapshot / Restore (`game/Game.roc`):** `snapshot` emits `AL1|<base_seed>|<fnv1a64_checksum>|<escaped_cmds>` where `%`, `|`, and `\n` in commands are percent-escaped (`%25`, `%7C`, `%0A`) and `<fnv1a64_checksum>` is the 64-bit FNV-1a digest of `<base_seed>|<escaped_cmds>`. `restore` verifies the `AL1|` prefix and checksum, replays the command log from `init(seed)`, and requires an exact round-trip match (`snapshot(replayed) == raw`), falling back to `init(0)` on any mismatch.
+- **`wants` (`game/Game.roc`):** Always returns `{"v":1,"subscribe":[],"requests":[]}` (no live capability subscriptions or requests are emitted by the guest).
+
+## Manifest (`app.toml`) & Verification
+
+- **App metadata:** `id = "abyss-ledger"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`.
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/abyss-ledger"`.
+- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/abyss-ledger-web.wasm"`.
+- **Purity & permissions:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]` (note: `game/Game.roc` `wants` currently returns an empty subscription/request document).
+- **Targets & inline checks:**
+  - `program/main.roc` (`roc-world`)
+  - `web/main.roc` + `web/build.sh` (`roc-web-wasm`)
+  - `stdio/main.roc` (`roc-stdio`, uses `Game.stdio_program`)
+  - `9` inline `expect` checks in `game/Game.roc`.
 
 ```bash
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app abyss-ledger
 ```
+
+## Manifest metadata
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/abyss-ledger` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and `wasm_bundle = "web/abyss-ledger-web.wasm"`.

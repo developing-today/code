@@ -69,3 +69,7 @@ node pkgs/id/apps/cube-drills/test-web.mjs
 ```
 
 All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+
+## Manifest metadata
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/cube-drills` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/cube-drills-web.wasm"`.

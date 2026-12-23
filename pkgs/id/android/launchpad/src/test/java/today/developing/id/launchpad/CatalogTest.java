@@ -240,6 +240,53 @@ public class CatalogTest {
         assertThrows(JSONException.class, () -> Catalog.bundled(null));
     }
 
+    @Test public void publicLinkAndParametersFailClosedOnMalformedInputs() throws Exception {
+        assertNull(Catalog.publicLink(null));
+        assertNull(Catalog.publicLink("not a valid uri [bad]"));
+        assertNull(Catalog.publicLink("https://id.developing.today/try/store/?id=%zz"));
+        assertNull(Catalog.publicLink("https://id.developing.today/try/store/?id=chess#frag"));
+        assertNotNull(Catalog.publicLink("  " + Catalog.STORE + "?id=chess  "));
+        assertNull(Catalog.parameters(null));
+    }
+
+    @Test public void launchOptionsViewStateAndTargetExposeValueSemanticsAndQueries() throws JSONException {
+        Catalog.LaunchOptions local = new Catalog.LaunchOptions(listing("chess"), null, true);
+        assertTrue(local.hasOfflineOption());
+        assertFalse(local.requiresStoreReview());
+        assertFalse(local.isRoomLaunch());
+
+        Catalog.LaunchOptions review = new Catalog.LaunchOptions(listing("chess").put("namespace", "g-studio"), null, true);
+        assertFalse(review.hasOfflineOption());
+        assertTrue(review.requiresStoreReview());
+        assertFalse(review.isRoomLaunch());
+
+        Catalog.LaunchOptions room = new Catalog.LaunchOptions(listing("irc"), "books", true);
+        assertFalse(room.hasOfflineOption());
+        assertFalse(room.requiresStoreReview());
+        assertTrue(room.isRoomLaunch());
+
+        Catalog.ViewState def1 = new Catalog.ViewState(null, "", -1, 5);
+        Catalog.ViewState def2 = new Catalog.ViewState("", "All", 0, 0);
+        assertTrue(def1.isDefault());
+        assertFalse(def1.hasActiveQuery());
+        assertFalse(def1.hasActiveFilter());
+        assertEquals(def1, def2);
+        assertEquals(def1.hashCode(), def2.hashCode());
+
+        Catalog.ViewState filtered = new Catalog.ViewState(" chess ", "Games", 2, -8);
+        assertFalse(filtered.isDefault());
+        assertTrue(filtered.hasActiveQuery());
+        assertTrue(filtered.hasActiveFilter());
+        assertNotEquals(def1, filtered);
+
+        Catalog.Target plain = new Catalog.Target("chess", null);
+        Catalog.Target withRoom = new Catalog.Target("irc", "books");
+        assertFalse(plain.hasRoom());
+        assertTrue(withRoom.hasRoom());
+        assertEquals(new Catalog.Target("irc", "books"), withRoom);
+        assertEquals(new Catalog.Target("irc", "books").hashCode(), withRoom.hashCode());
+        assertNotEquals(plain, withRoom);
+    }
     @Test public void racingRoutesRoundTripThroughAndroidWithoutPrivateState() throws JSONException {
         String path = "/try/live/races/?game=";
         for (String id : new String[]{"summit-circuit","powder-gates","windward","skyline-roll"}) {

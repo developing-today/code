@@ -2791,3 +2791,83 @@ body[data-cabinet="play"][data-state="ready"]:is([data-table="chess"], [data-tab
 body[data-direct-game="store"][data-cabinet="play"][data-state="ready"] main:not(.bc) {
   padding-left: max(34px, env(safe-area-inset-left));
 }
+
+/* Live flight controls. Keep Fire and both steering zones visible without
+   scrolling the pad. Tabbing still exposes the separate turn buttons. */
+body[data-midway="asteroids"] #keys.flight-controls [data-key="restart"] {
+  display: none;
+}
+body[data-cabinet="play"][data-flight-over] #controls #keys [data-key="restart"] {
+  display: block;
+  grid-area: fire;
+  background: var(--accent);
+  color: #102337;
+  font-weight: 800;
+  min-height: 48px;
+}
+body[data-cabinet="play"][data-flight-over] #controls #keys.flight-controls [data-key=" "],
+body[data-cabinet="play"][data-flight-over][data-midway="pacifism"] #controls #keys .flight-deck {
+  display: none;
+}
+body[data-cabinet="play"][data-flight-over][data-midway="pacifism"] #controls #keys [data-key="restart"] {
+  grid-area: auto / 1 / auto / -1;
+}
+body[data-cabinet="play"][data-midway="asteroids"] #controls #keys.flight-controls {
+  grid-template-areas: "meter meter meter" "stick fire fire" "stick thrust jump" "guide guide guide";
+  grid-template-rows: auto repeat(2, clamp(48px, 9dvh, 82px)) auto;
+  gap: 4px 6px;
+}
+body[data-cabinet="play"][data-midway="asteroids"] .flight-stick {
+  width: min(98%, 18dvh, 164px);
+}
+body[data-cabinet="play"][data-midway="asteroids"]
+  #keys.flight-controls
+  :is([data-key="ArrowLeft"], [data-key="ArrowRight"]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+body[data-cabinet="play"][data-midway="asteroids"]
+  #keys.flight-controls
+  :is([data-key="ArrowLeft"], [data-key="ArrowRight"]):focus-visible {
+  position: fixed;
+  bottom: 12px;
+  left: 12px;
+  height: 48px;
+  width: 120px;
+  z-index: 5;
+  clip-path: none;
+}
+body[data-cabinet="play"][data-midway="asteroids"] #controls #keys.flight-controls [data-key=" "] {
+  background: #ffcc6e;
+  color: #341c27;
+  box-shadow: inset 0 -4px #cc7543;
+  border: none;
+}
+body[data-cabinet="play"][data-midway="asteroids"] #controls #keys.flight-controls [data-key=" "][data-held] {
+  background: #76ffdc;
+  box-shadow: inset 0 3px #329b9b;
+}
+body[data-cabinet="play"][data-midway="pacifism"] #keys .flight-deck {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(100%, 420px);
+  justify-self: center;
+}
+body[data-cabinet="play"][data-midway="pacifism"] :is(.thumbstick, .direction-pad) {
+  width: min(96%, 21dvh, 162px);
+}
+@media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
+  body[data-cabinet="play"][data-midway="asteroids"] #controls #keys.flight-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "meter meter" "stick fire" "stick jump" "thrust thrust" "guide guide";
+    grid-template-rows: auto repeat(2, clamp(46px, 15dvh, 76px)) auto auto;
+  }
+  body[data-cabinet="play"][data-midway="asteroids"] .flight-stick {
+    width: min(98%, 30dvh, 156px);
+  }
+  body[data-cabinet="play"][data-midway="pacifism"] :is(.thumbstick, .direction-pad) {
+    width: min(96%, 38dvh, 160px);
+  }
+}

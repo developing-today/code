@@ -21,4 +21,27 @@ the preview to the first available contract and preserves holds.
 Easy computers bank their first roll. Normal computers keep matching
 dice. Hard computers can instead pursue runs or full houses. **B** plays
 one human decision automatically. **C** advances a CPU on manual hosts.
-Use **reset** to restart the same seed.
+Use **reset** to restart the same seed. Snapshots use the `V4` seed-and-path
+encoding in `game/Game.roc` (recomputing scores from the initial seed and
+recorded move path; malformed snapshots fall back to `init(0)`).
+
+## Platforms and capabilities
+
+Declared in `app.toml`:
+
+- Route: `/vault-dice` (`[interfaces.web]`, `mode = "adapter"`)
+- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- Surface & input: `default_surface = "text"`, `line_mode = true`
+- Web WASM bundle: `web/vault-dice-web.wasm`
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
+
+## Tests and builds
+
+Run in the pinned ID build environment from `pkgs/id/apps/vault-dice/` (each build script delegates to `scripts/build-midway.sh`):
+
+```sh
+roc test game/main.roc        # 25 expect checks in game/Game.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

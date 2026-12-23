@@ -11,3 +11,15 @@ A win on turn 30 counts. Otherwise the match ends in a draw at that limit. Only 
 Both players use the same controls. There are no reserved seats or clock. Send `reset` for a fresh match. All seeds use the same board. The version 1 save holds the cursor, selection and up to 30 legal turns.
 
 At seed 0 play `xsxwdxssdxwxsaaxwddxwx` one letter at a time. **A** slides the right-hand stone up to complete the top row on turn seven.
+## Hosts and checks
+
+Supports the three platforms declared in `app.toml`: `roc-world`, `roc-web-wasm`, and `roc-stdio`, using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/morris-mill-web.wasm"`, `purity = "pure"`, and `permissions = []`.
+
+From `pkgs/id/apps/morris-mill` inside the pinned ID build environment on a Fleet runner:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

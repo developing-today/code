@@ -41,6 +41,25 @@ try {
   console.log("PASS: compact home, verified ID, settings and unavailable Android provider");
   // Isolate the host from the guest, which has its own mobile browser tests.
   await page.route("**/try/player/?app=chess*",route=>route.fulfill({contentType:"text/html",body:"<main>Chess</main>"}));
+  await page.route("**/try/live/races/**",route=>route.fulfill({contentType:"text/html",body:"<main>Race</main>"}));
+  const races=page.locator("#racing-shelf");
+  await races.locator('[data-pick="windward"]').waitFor();
+  assert.deepEqual((await races.locator("[data-pick]").evaluateAll(nodes=>nodes.map(n=>n.dataset.pick))).slice(0,4),
+    ["summit-circuit","windward","powder-gates","skyline-roll"]);
+  await races.locator('[data-pick="windward"]').tap();
+  await page.locator("#player.immersive[open] #session").waitFor();
+  assert.match(await page.getAttribute("#session","src"),/races\/\?game=windward/);
+  await page.locator("#stop").tap();
+  await page.waitForFunction(()=>!document.fullscreenElement && !document.querySelector("#player").open);
+  await page.goto(home+"?apps=1&category=touch-games");
+  await page.locator('#directory-list button[data-id="chess"]').waitFor();
+  assert.equal(await page.locator("#directory-category").inputValue(),"Touch games");
+  for (const id of ["sudoku","asteroids","windward","eight-queens","pacifism"])
+    assert.equal(await page.locator('#directory-list button[data-id="'+id+'"]').count(),1,id);
+  for (const id of ["wire-gauge-calculator","wire-gauge","brass-lantern-if","phpbb","irc"])
+    assert.equal(await page.locator('#directory-list button[data-id="'+id+'"]').count(),0,id);
+  console.log("PASS: touch game discovery, sailing, and one-tap race launch");
+  await page.locator("#directory-close").tap();
   await page.locator("#games").tap();
   await page.locator('#directory-list button[data-id="chess"]').tap();
   const session=page.locator("#player.immersive[open] #session");

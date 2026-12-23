@@ -57,3 +57,33 @@ decision passes the sustained-demand rule.
 
 These are deterministic request counts for toy traces, not observed
 latency, production cost, a shipped planner, or authorization to move data.
+
+## Public modules, errors, and bounds
+
+Verified against `lib.rs`, `clock.rs`, `journal.rs`, and `verify.sh`:
+
+- **Root (`lib.rs`)**: `Direction { from: u16, to: u16 }`,
+  `Outcome::{Delivered, Partitioned}`, `Observation { arrival, sequence,
+  direction, message_id, outcome }`, and `Plan` (`new`, `fork`,
+  `partition`, `remove_partition`, `set_link_timing`, `clear_link_timing`,
+  `remaining_event_slots`, `send`, `send_with_duplicate`, `trace_through`,
+  `trace_between`, `observe_between`, `trace`).
+  - `PlanError`: `InvalidPartition`, `TooManyPartitions`, `TooManyEvents`,
+    `JitterTooLarge`, `InvalidLink`, `TooManyLinkTimings`,
+    `DeadlineOverflow`, `InvalidTraceWindow`.
+  - Hard bounds: `MAX_EVENTS = 4096`, `MAX_PARTITIONS = 128`,
+    `MAX_LINK_TIMINGS = 128`, `MAX_JITTER = 65_535`.
+- **Clock (`clock.rs`)**: `PeerClocks` (`set_offset`, `schedule_offset`,
+  `cancel_offset`, `local_tick`, `project`), `ReceiverReading { event,
+  local_tick }`, and `ClockError::{TooManyPeers, TooManyChanges,
+  OutOfRange { peer, global_tick, offset }}`. Hard bounds:
+  `MAX_OFFSET_PEERS = 128`, `MAX_OFFSET_CHANGES = 256`.
+- **Journal (`journal.rs`)**: `VirtualJournal` (`stage`, `commit`,
+  `stage_batch`, `commit_batch`, `crash`, `crash_during_single_append`,
+  `reopen`, `reopen_with_repair`, `committed`) and
+  `JournalError::{InvalidLength, Full, AlreadyStaged, NothingStaged,
+  Offline, WrongCommitKind}`. Hard bounds: `MAX_RECORD_BYTES = 4096`,
+  `MAX_RECORDS = 128`.
+- **Harness (`verify.sh`)**: compiles `lib.rs` with
+  `rustc --edition=2024 --test`, accepts at most one `module::test_name`
+  filter, and exits `2` on invalid filter syntax or an unmatched test name.
