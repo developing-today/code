@@ -210,6 +210,12 @@ export class BridgeStore {
     return rows.length > 0 ? Number(rows[0].value) : 0;
   }
 
+  /** The first offset after the range reserved for entries that were
+   * in the log before offsets existed, minus one (0 when none were). */
+  logReservedEnd(): number {
+    return this.backfillMeta()?.end ?? 0;
+  }
+
   /** Commit-order entries after `after`, oldest first. */
   logOffsetsAfter(after: number, limit = 500): LogOffset[] {
     return this.sql
