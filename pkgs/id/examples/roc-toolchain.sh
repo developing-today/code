@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Shared compiler guard for every checked-in Roc example module.
+# ABI reference: pins the Roc compiler (`../nix/roc-version`) shared across
+# `./roc-world/ABI.md` (`./roc-world/platform.roc`, Plaza ABI v1),
+# `./roc-web-wasm/ABI.md` (`./roc-web-wasm/platform.roc`, Web Wasm ABI v1),
+# and `./roc-stdio/platform.roc` (native `x64musl` 3-callback stdio ABI).
 
 ID_ROC_VERSION_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/nix/roc-version"
 ID_ROC_EXPECTED_VERSION="$(<"$ID_ROC_VERSION_FILE")"
