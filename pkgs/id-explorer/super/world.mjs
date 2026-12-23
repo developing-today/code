@@ -1423,11 +1423,15 @@ export class SuperWorld {
       this.sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',p.id,p.x,p.y,a.n,a.time)
     })
     ws.serializeAttachment(a)
-    if(kind==='pose')this.queuePose(ws,data.catchUp?{...p,[bufferedPose]:true}:p)
-    else {
-      const proj=presence(a)
-      this.publish({type:'pose',player:proj,at:a.trip?Date.now():undefined},ws,undefined,{pos:proj,topic:kind==='trip'?'trip':'pose'})
+    if(kind==='pose'){
+      // Match the grouped path. Once the transaction and socket checkpoint
+      // succeed, a sparse sender need not wait for every observer's frame.
+      send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
+      this.queuePose(ws,data.catchUp?{...p,[bufferedPose]:true}:p)
+      return
     }
+    const proj=presence(a)
+    this.publish({type:'pose',player:proj,at:a.trip?Date.now():undefined},ws,undefined,{pos:proj,topic:kind==='trip'?'trip':'pose'})
     send(ws,{type:'ack',x:p.x,y:p.y,n:a.n})
   }
   administer(ws,a,m) {

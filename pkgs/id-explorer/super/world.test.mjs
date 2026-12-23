@@ -1928,3 +1928,28 @@ test('Peer pose oracle • a stationary drink change, fall and recovery reach a 
     assert.equal(peer.emote,emote)
   }
 })
+
+test('Sparse receipt oracle • acknowledge only committed and checkpointed poses before peer delivery',()=>{
+  for(const fail of ['', 'record', 'anchor', 'commit', 'checkpoint', 'receipt']){
+    const events=[],packets=[]
+    const mark=stage=>{
+      events.push(stage)
+      if(stage===fail)throw Error('simulated '+stage)
+    }
+    const world=Object.create(SuperWorld.prototype)
+    world.ctx={storage:{transactionSync:fn=>{fn();mark('commit')}}}
+    world.sql={exec:()=>mark('anchor')}
+    world.record=()=>mark('record')
+    world.queuePose=()=>mark('peers')
+    const ws={serializeAttachment:()=>mark('checkpoint'),send:raw=>{mark('receipt');packets.push(JSON.parse(raw))}}
+    const save=()=>world.save(ws,{player:{id:'player',x:15,y:38},n:7,time:500},'pose',{points:[]})
+    if(fail&&fail!=='receipt'){
+      assert.throws(save,/simulated/)
+      assert.ok(!events.includes('receipt')&&!events.includes('peers'))
+    }else{
+      save()
+      assert.deepEqual(events,['record','anchor','commit','checkpoint','receipt','peers'])
+      assert.deepEqual(packets,fail?[]:[{type:'ack',x:15,y:38,n:7}])
+    }
+  }
+})
