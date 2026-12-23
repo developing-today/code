@@ -7,3 +7,20 @@ Enter flour, water and starter in whole grams (flour 1-99999, water and starter 
 Use `example` for the sample or `reset` to clear it. Saved inputs restore the last valid calculation. The same local Roc program runs in the browser, world and line hosts.
 
 Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset load <name>`, `preset del <name>`, `presets`, `history`, `history clear`, `pin a`, `pin b`, `compare`, `undo`, `redo`, and `export csv|md|json|graph`.
+
+## Manifest & Adapters (`app.toml`)
+
+- **App ID / Version**: `sourdough-hydration` (`0.1.0`)
+- **Web Interface**: `mode = "adapter"`, `route = "/sourdough-hydration"`, `wasm_bundle = "web/sourdough-hydration-web.wasm"`
+- **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input**: `default_surface = "semantic"`, `line_mode = true`
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []`
+
+The `program/`, `web/`, and `stdio/` adapters wrap `core/App.roc` (`core/main.roc`). From `pkgs/id`, inside `nix develop`:
+
+```sh
+roc test apps/sourdough-hydration/core/main.roc
+bash apps/sourdough-hydration/program/build.sh
+bash apps/sourdough-hydration/web/build.sh
+bash apps/sourdough-hydration/stdio/build.sh
+```
