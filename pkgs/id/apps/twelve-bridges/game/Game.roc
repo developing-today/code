@@ -10,6 +10,8 @@
 # Before each draw the mover is checked: with no bridge left to cross, the
 # mover is trapped and loses at once, and no card is drawn for that turn.
 # Every turn burns a bridge, so a game lasts at most twelve crossings.
+import rng.Rng
+
 Model : {
     seed : U64, colours : List(U64), deck : List(U64), intact : List(U64),
     a : U64, b : U64, cursor : U64, moves : List(U64), outcome : Str,
@@ -54,14 +56,11 @@ put = |xs, i, v| List.set(xs, i, v) ?? xs
 
 Draw : { rng : U64, index : U64 }
 
-## Park-Miller draws, rejecting the top sliver so every index is equally likely.
+## Park-Miller draws from id-rng, rejecting the top sliver so every index is equally likely.
 sample : U64, U64 -> Draw
 sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
+    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 Deck : { cards : List(U64), rng : U64 }
