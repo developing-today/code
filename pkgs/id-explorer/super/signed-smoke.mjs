@@ -405,18 +405,17 @@ async function privateRoute(client){
   await press(page,'Back up new routes privately')
   await button(page,'Pause private backup').waitFor()
   await close(page)
-  await menu(page)
-  await press(page,'Settings')
-  const values={cameraZoom:'1.25',tapWalk:'false',leftHanded:'true',controlSize:'compact',showPad:'on',runMode:'hold',fullScreen:'false'}
-  for(const [key,value] of Object.entries(values))await page.locator('#pref-'+key).selectOption(value)
-  await press(page,'Done')
-
   // The east-facing chair is immediately below the table's west edge.
   await page.keyboard.down('ArrowDown')
   try{await page.locator('#hint').filter({hasText:'Sit'}).waitFor()}
   finally{await page.keyboard.up('ArrowDown')}
   await page.keyboard.press('x')
   await page.locator('#world[data-motion=seated]').waitFor()
+  await page.locator('#settings').click()
+  const values={cameraZoom:'1.25',tapWalk:'false',leftHanded:'true',controlSize:'compact',showPad:'on',runMode:'hold',fullScreen:'false'}
+  for(const [key,value] of Object.entries(values))await page.locator('#pref-'+key).selectOption(value)
+  await press(page,'Done')
+
   await openJournal(page)
   const end=async p=>{
     const slider=p.getByRole('slider',{name:'Event number'})
