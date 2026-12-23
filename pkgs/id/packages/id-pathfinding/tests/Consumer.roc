@@ -327,3 +327,22 @@ expect {
         _ => Bool.False
     }
 }
+
+# Report one extra point needed for the next step, not all omitted steps.
+expect {
+    walk_bounds = { columns: 4, rows: 1 }
+    walk = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 }]
+    match (
+        GridPath.walk_budget(walk_bounds, walk, [9, 2, 7, 1], 8),
+        GridPath.walk_budget(walk_bounds, walk, [9, 2, 7, 1], 12),
+        GridPath.walk_budget(walk_bounds, walk, [9, 2, 7, 0], 0),
+    ) {
+        (Ok(partial), Ok(full), Err(GridPath.RouteCostFailure.Blocked)) => match (partial.stop, full.stop) {
+            (GridPath.WalkStop.NeedMore(1), GridPath.WalkStop.Fits) =>
+                partial.remaining == 6 and partial.affordable.cost == 2 and List.len(partial.affordable.cells) == 2
+                    and full.remaining == 2 and full.affordable.cost == 10 and List.len(full.affordable.cells) == 4
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
