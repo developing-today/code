@@ -1,8 +1,17 @@
 # Battleship (battleship)
 
-Two-player Battleship for `roc-world`, `roc-web-wasm` and `roc-stdio`, and the first app of the hidden-information game suite (#21455).
+Two-player Battleship for `roc-world`, `roc-web-wasm`, `roc-stdio`, and the text/network surfaces declared in `app.toml`, and the first app of the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source, so the same commands give the same game on every platform.
+
+## Architecture & platforms
+
+- Pure game logic: `core/App.roc` (exported via `core/main.roc`)
+- `roc-world` target: `program/main.roc`
+- `roc-web-wasm` target: `web/main.roc` (bundle: `web/battleship-web.wasm`, web adapter route: `/battleship`)
+- `roc-stdio` line target: `stdio/main.roc` (`App.stdio_program`)
+- Supported platforms (`app.toml`): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- Surface & manifest metadata: `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
 
 ## How a game goes
 
@@ -32,7 +41,7 @@ The commitment is a plain SHA-256 in Roc, checked against the FIPS 180-2 test ve
 | `ready <salt>`                | Commit the placement; the salt is 8 to 64 of `a-z 0-9 - _` |
 | `fire <A1..J10>`              | Fire at the other grid, on your turn                       |
 | `reveal`                      | After the game, check both commitments                     |
-| `reset`                       | Start a new game                                           |
+| `reset`                       | Start a new game (preserving the current `viewer`)         |
 | `help`, `quit`                | Show the commands, or end the session                      |
 
 Ships are the carrier (5), battleship (4), cruiser (3), submarine (3) and destroyer (2). Rows are letters A to J and columns are numbers 1 to 10.
@@ -47,6 +56,12 @@ Ships are the carrier (5), battleship (4), cruiser (3), submarine (3) and destro
 | `*`         | A hit on your own ship                      |
 | `o`         | A miss                                      |
 | `.`         | Water, or a square you cannot see           |
+
+## Protocol surface (`wants`, `records`, `snapshot`)
+
+- `wants`: `"{}"` (pure; no host subscriptions or capability requests)
+- `records`: JSON object containing `app_id` (`"battleship"`), `viewer`, `phase`, `winner`, `commits`, `shots`, `journal`, `steps`, `last_msg`, and `app_result` (`app_id: "battleship"`, `result_kind: "match"`, `players: ["p1", "p2"]`, `outcome`: `"in_progress"` or winner).
+- `snapshot` / `restore`: JSON object (`"v": "BSHIP1"`) storing `viewer`, `phase`, `turn`, `winner`, `revealed`, `steps`, `last_msg`, `journal`, and `seats` (`name`, `layout`, `shots`, `salt`, `commit`).
 
 ## Build and test
 
