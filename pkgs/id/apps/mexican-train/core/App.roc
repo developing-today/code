@@ -636,12 +636,12 @@ restore = |raw| match RocJson.decode(raw) {
         if json_str_or(obj, "v", "") != "MEXTRAIN-1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            players = json_u64_or(obj, "players", 0)
-            rounds = json_u64_or(obj, "rounds", 0)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            players = RocJson.get_u64_or(obj, "players", 0)
+            rounds = RocJson.get_u64_or(obj, "rounds", 0)
             viewer = json_str_or(obj, "viewer", "p1")
             moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
-            steps = json_u64_or(obj, "steps", 0)
+            steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or players < 2 or players > max_seats or rounds < 1 or rounds > max_rounds or List.len(moves) > max_moves or !(seat_index(viewer) < players or viewer == "spectator") {
                 init(0)
             } else {
@@ -741,15 +741,6 @@ json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
 
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 # --- Tests ---------------------------------------------------------------------
 

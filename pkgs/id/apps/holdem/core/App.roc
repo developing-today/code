@@ -801,10 +801,10 @@ restore = |raw| match RocJson.decode(raw) {
         if json_str_or(obj, "v", "") != "HOLDEM1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            players = json_u64_or(obj, "players", 0)
-            start_stack = json_u64_or(obj, "start_stack", 0)
-            hand_no = json_u64_or(obj, "hand_no", 0)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            players = RocJson.get_u64_or(obj, "players", 0)
+            start_stack = RocJson.get_u64_or(obj, "start_stack", 0)
+            hand_no = RocJson.get_u64_or(obj, "hand_no", 0)
             phase = json_str_or(obj, "phase", "")
             viewer = json_str_or(obj, "viewer", "p1")
             stacks = List.map(RocJson.get_array_or(obj, "stacks", []), json_num)
@@ -822,13 +822,13 @@ restore = |raw| match RocJson.decode(raw) {
             } else if total(stacks) + total(contrib) != players * start_stack or !List.all(seq(players), |s| at(bets, s) <= at(contrib, s)) {
                 init(0)
             } else {
-                saved_raise = json_u64_or(obj, "min_raise", 0)
+                saved_raise = RocJson.get_u64_or(obj, "min_raise", 0)
                 deck = shuffled(seed, hand_no)
                 base = new_match(seed, players, start_stack, "p1")
                 {
                     ..base,
                     hand_no: hand_no,
-                    button: json_u64_or(obj, "button", 0) % players,
+                    button: RocJson.get_u64_or(obj, "button", 0) % players,
                     deck: deck,
                     commit: commitment(hand_no, deck),
                     stacks: stacks,
@@ -839,13 +839,13 @@ restore = |raw| match RocJson.decode(raw) {
                     allin: allin,
                     acted: acted,
                     phase: phase,
-                    turn: json_u64_or(obj, "turn", 0) % players,
+                    turn: RocJson.get_u64_or(obj, "turn", 0) % players,
                     current_bet: bring_in(phase, bets),
                     min_raise: if saved_raise < big_blind or saved_raise > players * start_stack { big_blind } else { saved_raise },
-                    winner: json_u64_or(obj, "winner", 99),
+                    winner: RocJson.get_u64_or(obj, "winner", 99),
                     viewer: if seat_index(viewer) < players or viewer == "spectator" { viewer } else { "p1" },
                     journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY holdem")),
                 }
             }
@@ -991,15 +991,6 @@ json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
     Ok(s) => parse_u64_or(s, 0)
     Err(_) => 0
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 # --- SHA-256 ---------------------------------------------------------------
