@@ -2,7 +2,7 @@
 
 Verified against GitHub's GraphQL schema (2026-11-30):
 - All 8 mutations (`addBlockedBy`, `removeBlockedBy`, `addSubIssue`, `removeSubIssue`,
-  `addLabelsToLabelable`, `removeLabelsFromLabelable`, `addComment`, `closeIssue`)
+  `addLabelsToLabelable`, `removeLabelsFromLabelable`, `addComment`)
   are GA without requiring any `GraphQL-Features` preview header.
 - Manual cursor pagination avoids `gh api --paginate` multi-object stdout JSON errors
   and inner-connection `pageInfo` ambiguity.
@@ -49,11 +49,6 @@ _NOT_FOUND_RE = re.compile(
     r"(NOT_FOUND|HTTP 404|Could not resolve to an Issue|Not Found)",
     re.IGNORECASE,
 )
-
-VALID_CLOSE_REASONS: frozenset[str] = frozenset(
-    {"COMPLETED", "NOT_PLANNED", "DUPLICATE"}
-)
-
 
 class GraphQLError(RuntimeError):
     """Base error for GraphQL / gh CLI execution failures."""
@@ -463,21 +458,6 @@ mutation ($subjectId: ID!, $body: String!) {
   }
 }
 """
-
-CLOSE_ISSUE_MUTATION = """
-mutation ($issueId: ID!, $stateReason: IssueClosedStateReason!) {
-  closeIssue(input: { issueId: $issueId, stateReason: $stateReason }) {
-    issue {
-      id
-      number
-      state
-      stateReason
-      url
-    }
-  }
-}
-"""
-
 
 def _safe_nodes(connection: Any) -> list[dict[str, Any]]:
     if not isinstance(connection, dict):
@@ -1053,17 +1033,4 @@ class GitHubGraphQLClient:
         return self.execute(
             ADD_COMMENT_MUTATION,
             {"subjectId": subject_id, "body": body},
-        )
-
-    def close_issue(
-        self, issue_id: str, state_reason: str = "COMPLETED"
-    ) -> dict[str, Any]:
-        reason = state_reason.upper()
-        if reason not in VALID_CLOSE_REASONS:
-            raise ValueError(
-                f"Invalid close state_reason {state_reason!r}; must be one of {sorted(VALID_CLOSE_REASONS)}"
-            )
-        return self.execute(
-            CLOSE_ISSUE_MUTATION,
-            {"issueId": issue_id, "stateReason": reason},
         )
