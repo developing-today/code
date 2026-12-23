@@ -310,6 +310,7 @@ export function movement(p, api = {}) {
           if (!o || !o.solid || gap(q, o) >= r) continue
           const inside = gap(p, o) < r
           if (o.kind === 'chair' && (inside || p.jump > 18)) continue
+          if (o.surfaceHeight && (inside || p.jump >= o.surfaceHeight)) continue
           if (o.kind === 'rail' || o.kind === 'gate') {
             if (inside || p.jump > 32) continue
             // Low rail/gate impact while running or sprinting trips.
@@ -338,6 +339,12 @@ export function movement(p, api = {}) {
     if (p.moving) {
       const faceDir = Math.hypot(vx, vy) > RUN_SPEED + 1 ? vx / Math.hypot(vx, vy) : x
       if (Math.abs(faceDir) > .15) p.face = Math.sign(faceDir)
+    }
+    // Feet can land on a low tabletop, then walk off either edge. A
+    // grounded approach still collides with the base, even at full sprint.
+    for (const o of list) {
+      if (o?.surfaceHeight && o.solid && gap(p, o) < r)
+        p.jump = Math.max(p.jump, o.surfaceHeight)
     }
     // Resolve balance once per landing, on the first actual movement.
     // A held direction or drink-induced sway can be moving on touchdown.

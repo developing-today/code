@@ -477,6 +477,8 @@ export function isBackroomShrouded(p, shroudAlpha) {
 }
 
 export function painterOrderY(o) {
+  // Elevated feet should paint above the tabletop even on its north half.
+  if(!o?.kind && o?.jump>=25)return (o.y??0)+Math.min(128,o.jump*4)
   return Number.isFinite(o?.paintY) ? o.paintY : (o?.y ?? 0)
 }
 

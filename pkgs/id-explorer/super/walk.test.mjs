@@ -306,3 +306,14 @@ test('Reception oracle • the rug between each tabletop and armchairs is traver
     assert.ok(!blocked(p)&&p.y>tableY&&p.y<=tableY+30)
   }
 })
+
+test('Shared trace oracle • height clears a low tabletop only, never the hotel wall',()=>{
+  const {blocked}=hotel()
+  const start={x:-250,y:3430,n:0}
+  const end={x:-250,y:3390,n:1,ms:150}
+  for(const jump of [0,24,59,Infinity,'25']){
+    assert.equal(validateTrace(start,[{...end,jump}],150,blocked),null)
+  }
+  assert.ok(validateTrace(start,[{...end,jump:25}],150,blocked))
+  assert.equal(validateTrace({x:-250,y:2670,n:0},[{...end,y:2620,jump:58}],150,blocked),null)
+})

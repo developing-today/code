@@ -93,7 +93,7 @@ export function floor(api) {
     // model drives navigation, server validation and player collisions;
     // allow even large feet (13px radius) right up to the visible edge.
     const topW=116,topH=54,inset=13
-    place(kind,x,y,topW-2*inset,topH-2*inset,kind==='cards'?'Cards':'',{topW,topH})
+    place(kind,x,y,topW-2*inset,topH-2*inset,kind==='cards'?'Cards':'',{topW,topH,surfaceHeight:25})
     seat(x-84,y+72,tone,{facing:'e'})
     seat(x+84,y+72,tone,{facing:'w'})
     if(booth)for(const o of objects.slice(first)){
@@ -138,8 +138,8 @@ export function floor(api) {
   place('music',-1200,1910,176,58,'Compose')
   couch(-966,2030,'teal','s')
   couch(276,2080,'teal','s')
-  place('pool',538,1200,122,226,'Pool')
-  place('chess',550,1540,82,76,'Chess')
+  place('pool',538,1200,122,226,'Pool',{surfaceHeight:32})
+  place('chess',550,1540,82,76,'Chess',{surfaceHeight:25})
   seat(550,1468,'metal',{activity:'chess',facing:'s'})
   seat(550,1612,'metal',{activity:'chess',facing:'n'})
   place('crt',730,870,134,60,'Computer')

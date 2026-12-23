@@ -160,21 +160,24 @@ test('Chair exit oracle • jumping off a perch leaves no balance check on the b
   assert.equal(random.mock.callCount(),0)
 })
 
-test('Table oracle • every face of a lounge, card, chess or pool table blocks the whole run-jump arc',()=>{
+test('Table oracle • grounded feet stop, jumping feet clear the real top and walk off either edge',()=>{
   for(const kind of ['table','cards','chess','pool']){
     const table=objects.find(o=>o.kind===kind)
-    for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]])for(const phase of [0,6,12,18,24]){
+    for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]){
       const half=(x?table.w:table.h)/2
-      const {p,jump,step}=driver(table.x-x*(half+88),table.y-y*(half+88),[table])
-      let distance
-      for(let frame=0;frame<65;frame++){
-        if(frame===phase)jump(true)
-        step(1,{x,y,fast:true})
-        distance=(table.x-p.x)*x+(table.y-p.y)*y-half
-        assert.ok(distance>=10,kind+' penetration on frame '+frame)
+      const {p,jump,step}=driver(table.x-x*(half+40),table.y-y*(half+40),[table])
+      const input={x,y,fast:true}
+      const along=()=> (p.x-table.x)*x+(p.y-table.y)*y
+      step(30,input)
+      assert.ok(along()<=-half-10)
+      jump(true)
+      for(let i=0;i<85;i++){
+        step(1,input)
+        if(Math.abs(along())<half+10)assert.ok(p.jump>=table.surfaceHeight)
       }
-      assert.ok(distance<=10+278/60+1e-6,kind+' approach did not reach the table')
+      assert.ok(along()>half+10,kind+' did not clear')
       assert.equal(p.jump,0)
+      assert.equal(p.emote,'')
     }
   }
 })
