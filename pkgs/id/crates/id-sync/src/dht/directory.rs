@@ -379,7 +379,9 @@ pub async fn refresh_room(
     selector: &str,
     prior: Option<Session>,
 ) -> Result<Option<(RoomListing, Session)>> {
-    let name = selector.strip_prefix("room:").context("expected room:name")?;
+    let name = selector
+        .strip_prefix("room:")
+        .context("expected room:name")?;
     let Some((room, session)) = refresh(endpoint, peer, selector, prior).await? else {
         return Ok(None);
     };
@@ -618,7 +620,11 @@ mod tests {
         assert_eq!(room.services.len(), 2);
         assert_eq!(room.services[0].service, "presence:arcade");
         assert_eq!(room.services[1].service, "board:arcade");
-        assert!(room.services.iter().all(|h| h.endpoint == room.room.endpoint));
+        assert!(
+            room.services
+                .iter()
+                .all(|h| h.endpoint == room.room.endpoint)
+        );
         room.services[0].expires_at = 1;
         assert!(room.retain_live(1));
         assert_eq!(room.services.len(), 1);
