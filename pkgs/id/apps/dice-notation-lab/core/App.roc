@@ -481,7 +481,7 @@ expect List.take_first(lines(update(init(0), 1, "d4-10")), 4) == ["Dice: d4-10",
 expect List.get(lines(update(init(0), 1, "1d4-2")), 4) == Ok("-1: 1/4 25.00%")
 expect List.get(lines(update(init(0), 1, "4D6KH3")), 2) == Ok("Mean: 12.2446")
 # Big tables show the summary only.
-expect List.last(lines(update(init(0), 1, "10d20"))) == Ok("Table: 181 totals, too many to list here.")
+expect List.last(lines(update(init(0), 1, "10d20"))) == Ok("Table: 191 totals, too many to list here.")
 expect List.fold(distribution(parse_dice("7d100").dice), 0, |acc, c| acc + c) == 100000000000000
 # Seeded rolls: seed 0 rolls 1 6 6 1 first, and seed 42 rolls 1 3 5 5 then 2 3 1 6.
 expect List.get(lines(update(fixture, 1, "roll")), 4) == Ok("Roll 1: 1 6 6 1 | kept 6 6 1 | total 13")
