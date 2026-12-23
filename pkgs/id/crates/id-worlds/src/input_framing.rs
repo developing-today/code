@@ -314,7 +314,7 @@ fn scan_escape(bytes: &[u8]) -> Result<Option<usize>, AssemblyError> {
         CSI | SS3 => scan_sequence(bytes),
         byte if byte < 0x80 => Ok(Some(2)),
         _ => match utf8_scalar(bytes, 1)? {
-            Some(width) => Ok(Some(1 + width)),
+            Some(width) => Ok(Some(1usize.saturating_add(width))),
             None => Ok(None),
         },
     }
@@ -327,7 +327,7 @@ fn scan_escape(bytes: &[u8]) -> Result<Option<usize>, AssemblyError> {
 fn scan_sequence(bytes: &[u8]) -> Result<Option<usize>, AssemblyError> {
     for (index, &byte) in bytes.iter().enumerate().skip(2) {
         match byte {
-            0x40..=0x7e => return Ok(Some(index + 1)),
+            0x40..=0x7e => return Ok(Some(index.saturating_add(1))),
             0x20..=0x3f => {}
             _ => return Err(malformed(bytes)),
         }
@@ -355,11 +355,16 @@ fn utf8_scalar(bytes: &[u8], start: usize) -> Result<Option<usize>, AssemblyErro
             });
         }
     };
-    let end = start + width;
+    let Some(end) = start.checked_add(width) else {
+        return Err(AssemblyError::InvalidUtf8 {
+            token: bytes.to_vec(),
+        });
+    };
     let available_end = end.min(bytes.len());
-    if bytes[start + 1..available_end]
-        .iter()
-        .any(|byte| byte & 0xc0 != 0x80)
+    let cont_start = start.saturating_add(1);
+    if bytes
+        .get(cont_start..available_end)
+        .is_some_and(|tail| tail.iter().any(|byte| byte & 0xc0 != 0x80))
     {
         return Err(AssemblyError::InvalidUtf8 {
             token: bytes.to_vec(),
@@ -368,7 +373,12 @@ fn utf8_scalar(bytes: &[u8], start: usize) -> Result<Option<usize>, AssemblyErro
     if bytes.len() < end {
         return Ok(None);
     }
-    match std::str::from_utf8(&bytes[start..end]) {
+    let Some(slice) = bytes.get(start..end) else {
+        return Err(AssemblyError::InvalidUtf8 {
+            token: bytes.to_vec(),
+        });
+    };
+    match std::str::from_utf8(slice) {
         Ok(_) => Ok(Some(width)),
         Err(_) => Err(AssemblyError::InvalidUtf8 {
             token: bytes.to_vec(),
@@ -691,5 +701,164 @@ mod tests {
         );
         assert_eq!(assembler.queue_lost(), AssemblyError::QueueLoss);
         assert!(assembler.is_empty());
+    }
+
+    mod proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        fn valid_token_strategy() -> impl Strategy<Value = Vec<u8>> {
+            let ascii_non_esc = (0x00u8..=0x7fu8)
+                .prop_filter("non-ESC ASCII", |&b| b != ESC)
+                .prop_map(|b| vec![b]);
+            let multibyte_utf8 = any::<char>()
+                .prop_filter("non-ASCII scalar", |c| !c.is_ascii())
+                .prop_map(|c| c.to_string().into_bytes());
+            let alt_ascii = (0x00u8..=0x7fu8)
+                .prop_filter("non-ESC/CSI/SS3", |&b| b != ESC && b != CSI && b != SS3)
+                .prop_map(|b| vec![ESC, b]);
+            let alt_utf8 = any::<char>()
+                .prop_filter("non-ASCII scalar", |c| !c.is_ascii())
+                .prop_map(|c| {
+                    let mut v = vec![ESC];
+                    v.extend_from_slice(c.to_string().as_bytes());
+                    v
+                });
+            let csi_or_ss3 = (
+                prop_oneof![Just(CSI), Just(SS3)],
+                prop::collection::vec(0x20u8..=0x3fu8, 0..=16),
+                0x40u8..=0x7eu8,
+            )
+                .prop_map(|(intro, params, final_b)| {
+                    let mut v = Vec::with_capacity(params.len() + 3);
+                    v.push(ESC);
+                    v.push(intro);
+                    v.extend_from_slice(&params);
+                    v.push(final_b);
+                    v
+                });
+            prop_oneof![ascii_non_esc, multibyte_utf8, alt_ascii, alt_utf8, csi_or_ss3]
+        }
+
+        proptest! {
+            #[test]
+            fn arbitrary_chunk_splits_preserve_exact_tokens_and_finish_cleanly(
+                expected in prop::collection::vec(valid_token_strategy(), 0..=12),
+                chunk_sizes in prop::collection::vec(1usize..=7, 1..=32),
+            ) {
+                let mut stream = Vec::new();
+                for token in &expected {
+                    stream.extend_from_slice(token);
+                }
+                let mut assembler = InputAssembler::default();
+                let now = Instant::now();
+                let mut emitted = Vec::new();
+                let mut offset = 0;
+                let mut size_idx = 0;
+                while offset < stream.len() {
+                    let step = chunk_sizes[size_idx % chunk_sizes.len()];
+                    let end = (offset + step).min(stream.len());
+                    emitted.extend(assembler.push(&stream[offset..end], now).unwrap());
+                    offset = end;
+                    size_idx += 1;
+                }
+                prop_assert_eq!(emitted, expected);
+                prop_assert!(assembler.is_empty());
+                prop_assert!(assembler.finish().is_ok());
+            }
+
+            #[test]
+            fn push_filtered_preserves_forward_order_across_chunk_splits(
+                expected in prop::collection::vec(valid_token_strategy(), 0..=12),
+                chunk_sizes in prop::collection::vec(1usize..=5, 1..=32),
+            ) {
+                struct ConsumeCsi;
+                impl ReplyFilter for ConsumeCsi {
+                    fn classify(&mut self, token: &[u8]) -> ReplyDisposition {
+                        if token.len() >= 3 && token[0] == ESC && token[1] == CSI {
+                            ReplyDisposition::Consume
+                        } else {
+                            ReplyDisposition::Forward
+                        }
+                    }
+                }
+
+                let mut stream = Vec::new();
+                let mut expected_forwarded = Vec::new();
+                for token in &expected {
+                    stream.extend_from_slice(token);
+                    if !(token.len() >= 3 && token[0] == ESC && token[1] == CSI) {
+                        expected_forwarded.push(token.clone());
+                    }
+                }
+                let mut assembler = InputAssembler::default();
+                let mut filter = ConsumeCsi;
+                let now = Instant::now();
+                let mut emitted = Vec::new();
+                let mut offset = 0;
+                let mut size_idx = 0;
+                while offset < stream.len() {
+                    let step = chunk_sizes[size_idx % chunk_sizes.len()];
+                    let end = (offset + step).min(stream.len());
+                    emitted.extend(
+                        assembler
+                            .push_filtered(&stream[offset..end], now, &mut filter)
+                            .unwrap(),
+                    );
+                    offset = end;
+                    size_idx += 1;
+                }
+                prop_assert_eq!(emitted, expected_forwarded);
+                prop_assert!(assembler.finish().is_ok());
+            }
+
+            #[test]
+            fn max_token_bytes_enforces_exact_inclusive_cap(
+                param_len in 0usize..=64,
+                limit in 1usize..=64,
+            ) {
+                let mut token = Vec::with_capacity(param_len + 3);
+                token.push(ESC);
+                token.push(CSI);
+                token.extend(std::iter::repeat_n(b'1', param_len));
+                token.push(b'u');
+
+                let mut assembler = InputAssembler::new(Limits::new(limit, INCOMPLETE_TOKEN_DEADLINE));
+                let result = assembler.push(&token, Instant::now());
+                if token.len() <= limit {
+                    prop_assert_eq!(result.unwrap(), vec![token]);
+                    prop_assert!(assembler.is_empty());
+                } else {
+                    prop_assert_eq!(result, Err(AssemblyError::TokenTooLong { limit }));
+                }
+            }
+
+            #[test]
+            fn deadline_boundary_accepts_before_and_rejects_at_or_after(
+                deadline_ms in 1u64..=5_000,
+                elapsed_ms in 0u64..=10_000,
+            ) {
+                let t0 = Instant::now();
+                let mut assembler = InputAssembler::new(Limits::new(
+                    MAX_TOKEN_BYTES,
+                    Duration::from_millis(deadline_ms),
+                ));
+                prop_assert!(assembler.push(&[ESC], t0).unwrap().is_empty());
+                let check = assembler.check_deadline(t0 + Duration::from_millis(elapsed_ms));
+                if elapsed_ms < deadline_ms {
+                    prop_assert!(check.is_ok());
+                    prop_assert_eq!(assembler.pending_len(), 1);
+                } else {
+                    prop_assert_eq!(
+                        check,
+                        Err(AssemblyError::IncompleteToken {
+                            token: vec![ESC],
+                            reason: IncompleteReason::Deadline,
+                        })
+                    );
+                    prop_assert!(assembler.is_empty());
+                }
+            }
+        }
     }
 }
