@@ -70,28 +70,6 @@ final class Edges {
         };
     }
 
-    static boolean hasNonZeroInsets(int insetLeft, int insetTop, int insetRight, int insetBottom) {
-        return insetLeft > 0 || insetTop > 0 || insetRight > 0 || insetBottom > 0;
-    }
-
-    static int horizontalInsetTotal(int insetLeft, int insetRight) {
-        return Math.max(0, insetLeft) + Math.max(0, insetRight);
-    }
-
-    static int verticalInsetTotal(int insetTop, int insetBottom) {
-        return Math.max(0, insetTop) + Math.max(0, insetBottom);
-    }
-
-    static int[] maxInsets(int leftA, int topA, int rightA, int bottomA,
-            int leftB, int topB, int rightB, int bottomB) {
-        return new int[]{
-                Math.max(0, Math.max(leftA, leftB)),
-                Math.max(0, Math.max(topA, topB)),
-                Math.max(0, Math.max(rightA, rightB)),
-                Math.max(0, Math.max(bottomA, bottomB))
-        };
-    }
-
     static void apply(View root) {
         if (root == null || Build.VERSION.SDK_INT < 35) return;
         int left = root.getPaddingLeft(), top = root.getPaddingTop();

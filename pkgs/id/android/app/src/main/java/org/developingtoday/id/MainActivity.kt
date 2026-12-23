@@ -180,8 +180,8 @@ class MainActivity : Activity() {
                     val cellHeight = surface.lineHeight.coerceAtLeast(1)
                     val vxCells = pixelsPerSecondToCells(vx, cellWidth)
                     val vyCells = pixelsPerSecondToCells(vy, cellHeight.toFloat())
-                    if (vxCells != null && vyCells != null) {
-                        native.nativeFling(sessionId, col, line, vxCells, vyCells)
+                    if (shouldRelayFling(vxCells, vyCells)) {
+                        native.nativeFling(sessionId, col, line, vxCells!!, vyCells!!)
                     }
                 }
             }
@@ -203,7 +203,7 @@ class MainActivity : Activity() {
             setText(savedInstanceState?.getString(STATE_WORLD).orEmpty())
         }.also { worldInput = it }
         val capability = EditText(this).apply {
-            hint = if (capabilityNeedsReentry) "Re-enter join capability" else CAPABILITY_HINT
+            hint = capabilityHintText(capabilityNeedsReentry)
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             isSaveEnabled = false
@@ -380,8 +380,9 @@ class MainActivity : Activity() {
             NdefReadOutcome.Ready -> "Ready to scan one NDEF ID record"
         }
         ndefPreviewView?.apply {
-            text = candidate?.let { "Tag text: ${NdefUriDecoder.previewText(it)}" }.orEmpty()
-            visibility = if (candidate == null) View.GONE else View.VISIBLE
+            val preview = formatNdefPreview(candidate)
+            text = preview.orEmpty()
+            visibility = if (preview == null) View.GONE else View.VISIBLE
         }
         ndefDetailsButton?.apply {
             visibility = if (outcome is NdefReadOutcome.Validated) View.VISIBLE else View.GONE
@@ -452,7 +453,7 @@ class MainActivity : Activity() {
                         "connecting" -> status.text = "Connecting to world host…"
                         "error" -> {
                             stopSession()
-                            status.text = "Connection failed: ${snapshot.optString("error", "unknown error")}"
+                            status.text = formatErrorStatus(snapshot.optString("error", ""))
                             return
                         }
                         else -> {
@@ -529,5 +530,26 @@ class MainActivity : Activity() {
             val cells = -velocityPx.toDouble() / cellSizePx.toDouble()
             return cells.takeIf { it.isFinite() }
         }
+
+        internal fun shouldRelayFling(vxCells: Double?, vyCells: Double?): Boolean =
+            vxCells != null &&
+                vyCells != null &&
+                NativeBridge.isFiniteFlingVelocity(vxCells, vyCells) &&
+                (vxCells != 0.0 || vyCells != 0.0)
+
+        internal fun capabilityHintText(needsReentry: Boolean): String =
+            if (needsReentry) "Re-enter join capability" else CAPABILITY_HINT
+
+        internal fun formatErrorStatus(rawError: String?): String {
+            val detail = rawError?.trim().orEmpty()
+            return if (detail.isEmpty()) {
+                "Connection failed: unknown error"
+            } else {
+                "Connection failed: $detail"
+            }
+        }
+
+        internal fun formatNdefPreview(candidate: String?): String? =
+            candidate?.let { "Tag text: ${NdefUriDecoder.previewText(it)}" }
     }
 }

@@ -411,8 +411,6 @@ final class ViewerControls {
 
     void audioSettings(AudioBridge bridge, LaunchpadAudio audio) {
         AlertDialog dialog = createAudioDialog(host, root, bridge, audio, null);
-        dialog.setOnDismissListener(ignored -> menuClosed());
-        menuOpened();
         dialog.show();
     }
 
