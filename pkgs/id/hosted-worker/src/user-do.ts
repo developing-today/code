@@ -165,6 +165,12 @@ export const HDR_CSE = "x-hosted-client-side-encryption";
  * owning binding, so they dedupe only per user: the service
  * never stores one user's ciphertext as another user's object,
  * and identical ciphertext uploaded by two users is two objects. */
+/** Meta key prefix for a holder release that failed on delete and is
+ * retried by the next holder sync (#29536). */
+const HOLDER_RELEASE_PENDING = "holder_release_pending:";
+/** Most plaintext hashes one holder sync call admits. */
+export const HOLDER_SYNC_PAGE = 500;
+
 export function blobObjectKey(bindingId: string, hash: string, clientSideEncryption: boolean): string {
   return clientSideEncryption ? `cse/${bindingId}/${hash}` : hash;
 }
@@ -829,6 +835,60 @@ export class UserDO {
   /** The commit point of a mutation: check the fence, then count the
    * mutation. Call it with no await between it and the write, so a
    * freeze cannot land between the check and the commit. */
+  /** Holder sync (#29536 slices 3 and 4): admit this binding for a
+   * page of the plaintext hashes it references, then retry every
+   * release that failed on delete. Idempotent, so the backfill driver
+   * and reconcile can call it as often as they like. Only the internal
+   * caller reaches it: the front door strips HDR_BLOB_HOLDER. */
+  private async syncBlobHolders(
+    req: Request,
+    url: URL,
+    bindingId: string,
+    jurisdiction: Jurisdiction,
+    clientSideEncryption: boolean,
+  ): Promise<Record<string, unknown>> {
+    if (req.headers.get(HDR_BLOB_HOLDER) !== "1") {
+      throw new FailClosed(404, "not_found", "no such route");
+    }
+    if (this.env.BLOB_HOLDERS === undefined) {
+      throw new FailClosed(503, "blob_holder_unavailable", "no blob holder namespace is bound");
+    }
+    if (clientSideEncryption) return { admitted: 0, released: 0, next: null, client_side_encryption: true };
+    const after = url.searchParams.get("after") ?? "";
+    if (after !== "" && !/^[0-9a-f]{64}$/.test(after)) {
+      throw new FailClosed(400, "invalid_cursor", "after must be a 64-character lowercase hex hash");
+    }
+    const rawLimit = url.searchParams.get("limit");
+    const limit = rawLimit === null ? HOLDER_SYNC_PAGE : Number(rawLimit);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > HOLDER_SYNC_PAGE) {
+      throw new FailClosed(400, "invalid_limit", `limit must be an integer from 1 to ${HOLDER_SYNC_PAGE}`);
+    }
+    const hashes = this.state.storage.sql
+      .exec("SELECT hash FROM blobs WHERE hash > ? ORDER BY hash LIMIT ?", after, limit)
+      .toArray()
+      .map((r) => String(r.hash));
+    for (const hash of hashes) await this.blobHolderCall(jurisdiction, hash, bindingId, "admit");
+    let released = 0;
+    const pending = this.state.storage.sql
+      .exec("SELECT key FROM meta WHERE key LIKE ? ORDER BY key", `${HOLDER_RELEASE_PENDING}%`)
+      .toArray()
+      .map((r) => String(r.key));
+    for (const key of pending) {
+      const hash = key.slice(HOLDER_RELEASE_PENDING.length);
+      // A hash referenced again since the failed delete keeps its holder row.
+      const held = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray().length > 0;
+      if (!held) await this.blobHolderCall(jurisdiction, hash, bindingId, "release");
+      this.state.storage.sql.exec("DELETE FROM meta WHERE key = ?", key);
+      released += held ? 0 : 1;
+    }
+    return {
+      admitted: hashes.length,
+      released,
+      next: hashes.length === limit ? hashes[hashes.length - 1] : null,
+      client_side_encryption: false,
+    };
+  }
+
   /** One call to the hash's BlobHolderDO shard (#29536). Null when
    * no holder namespace is bound. Any failure is a FailClosed 503, so
    * an upload never references bytes without a holder row. */
@@ -2175,6 +2235,19 @@ export class UserDO {
         this.openBridgeSession(server, attachment);
         return new Response(null, { status: 101, webSocket: client } as unknown as ResponseInit);
       }
+      if (url.pathname === "/v1/blob-holders/sync" && req.method === "POST") {
+        return await this.serializedWrite(async () =>
+          json(
+            await this.syncBlobHolders(
+              req,
+              url,
+              bindingId,
+              jurisdiction as Jurisdiction,
+              clientSideEncryption,
+            ),
+          ),
+        );
+      }
       const blobHashMatch = url.pathname.match(/^\/v1\/blobs\/([0-9a-f]{64})$/);
       if (url.pathname === "/v1/blobs" && req.method === "PUT") {
         return await this.serializedWrite(async () => {
@@ -2310,7 +2383,9 @@ export class UserDO {
             try {
               await this.blobHolderCall(jurisdiction as Jurisdiction, hash, bindingId, "release");
             } catch {
-              // The reference is already gone; the bytes wait for a later release.
+              // The reference is already gone; the bytes wait for the
+              // next holder sync, which retries this release.
+              this.setMeta(`${HOLDER_RELEASE_PENDING}${hash}`, "1");
             }
             return json({ hash, deleted: true, reclaimed: false });
           }

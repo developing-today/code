@@ -17,6 +17,7 @@ The worker's `wrangler.toml` (compatibility date `2025-06-01`, name `id-hosted-w
 - `USERS` — a Durable Object namespace bound to the `UserDO` class, migration tag `v1`, with SQLite-backed classes (`new_sqlite_classes = ["UserDO"]`).
 - `TENANT_OPS` — a Durable Object namespace bound to the `TenantOpsDO` class, migration tag `v2`. The front door routes owner-scoped `/v1/tenant` calls to it (#15481).
 - `PUBLIC_PLANE` — a Durable Object namespace bound to the `PublicPlaneDO` class, migration tag `v3`, one object per jurisdiction (#12807). The front door routes `/v1/publications` calls to it.
+- `BLOB_HOLDERS` — a Durable Object namespace bound to the `BlobHolderDO` class, migration tag `v4`, one object per jurisdiction and two-hex-character hash shard (#29536). Plaintext uploads admit their binding as a holder of the hash and deletes release it, so a later GC can tell when no user references the shared bytes. Ledgers start dry and delete nothing until a backfill completes.
 - `TENANCY_DB` — a D1 database (`id-hosted-tenancy`), the central account/binding registry the front door checks every request against.
 - `TENANT_WORKERS` — a dispatch namespace binding (`id-tenant-workers`, `#15538`) for dispatching per-tenant User Worker scripts isolated to their own `TENANT_DB` binding.
 - `FRONT_DOOR_CALLERS` — an optional string variable: the caller directory (#15479), a JSON array of `{ token, bindingId, jurisdiction, irohId?, clientSideEncryption? }` records. Absent means no callers are admitted.
