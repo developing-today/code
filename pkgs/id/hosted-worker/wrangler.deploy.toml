@@ -28,6 +28,10 @@ class_name = "TenantOpsDO"
 name = "PUBLIC_PLANE"
 class_name = "PublicPlaneDO"
 
+[[durable_objects.bindings]]
+name = "BLOB_HOLDERS"
+class_name = "BlobHolderDO"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["UserDO"]
@@ -39,6 +43,10 @@ new_sqlite_classes = ["TenantOpsDO"]
 [[migrations]]
 tag = "v3"
 new_sqlite_classes = ["PublicPlaneDO"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["BlobHolderDO"]
 
 # Surface 7 schedule registered in doc/fleet-schedule-registry.md (#17373, #27686).
 [triggers]
