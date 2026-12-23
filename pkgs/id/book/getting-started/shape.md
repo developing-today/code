@@ -4,13 +4,13 @@ This chapter is the whole system on one page: the crates, the surfaces,
 how a file moves, how a world runs, and where data lives. Every other
 part of this book expands one section of this page.
 
-## The workspace: a facade plus 36 workspace members
+## The workspace: a facade plus 37 workspace members
 
-`pkgs/id/` is a Rust workspace of 37 packages: the root package `id`
-version `0.1.0` (the facade) and 36 `workspace.members` (31 crates under
+`pkgs/id/` is a Rust workspace of 38 packages: the root package `id`
+version `0.1.0` (the facade) and 37 `workspace.members` (32 crates under
 `pkgs/id/crates/`, `firmware`, and four `examples/flock-*` crates).
-Default members are 25 packages: the root plus 24 crates. Twelve workspace
-members — `id-pcap`, the three shell crates (`id-native-shell`,
+Default members are 25 packages: the root plus 24 crates. Thirteen workspace
+members — `id-wire`, `id-pcap`, the three shell crates (`id-native-shell`,
 `id-hw-shell`, `id-tui-shell`), `id-android-remote`, `id-bevy-bridge`,
 `id-bevy-presenter`, `firmware`, and the four `examples/flock-*` crates —
 are not default members, so a plain `cargo build` in
@@ -147,7 +147,7 @@ The general MCP gateway has a stdio host; graph publication resolution and endpo
    Plaza ABI v1: the module may export `memory` plus 16 `plaza_*` export names
    and imports nothing — no WASI, no filesystem, no network, no clock,
    no randomness. Alongside the standalone example guests in `pkgs/id/examples/`,
-   338 packaged apps ship under `pkgs/id/apps/*/app.toml`, including the
+   371 packaged apps ship under `pkgs/id/apps/*/app.toml`, including the
    packaged two-player tic-tac-toe in `pkgs/id/apps/tic-tac-toe/`.
 3. **Host.** Only `id serve --world` hosts a world. Hosting requires
    `--world-admin-token`; the world name defaults to `lobby` and its
