@@ -158,3 +158,19 @@ expect List.all(List.map_with_index(List.repeat(Bool.True, 9), |_, index| index)
         _ => Bool.False
     }
 )
+
+## Summaries count adjacent runs, not distinct byte values, without decoding.
+expect {
+    split_runs : List(Rle.Run)
+    split_runs = [{ value: 7, count: 2 }, { value: 7, count: 1 },
+        { value: 9, count: 2 }, { value: 7, count: 1 }]
+    match (Rle.summarize(split_runs, 6), Rle.normalize(split_runs, 6),
+        Rle.summarize([], 0), Rle.summarize(split_runs, 5),
+        Rle.summarize(List.append(split_runs, { value: 3, count: 0 }), 6)) {
+        (Ok(summary), Ok(canonical), Ok(empty), Err(Rle.Failure.OverByteBudget), Err(Rle.Failure.EmptyRun)) =>
+            summary.expanded_bytes == 6 and summary.input_runs == 4
+            and summary.canonical_runs == 3 and summary.canonical_runs == List.len(canonical)
+            and empty.expanded_bytes == 0 and empty.input_runs == 0 and empty.canonical_runs == 0
+        _ => Bool.False
+    }
+}
