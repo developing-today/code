@@ -949,9 +949,11 @@ mod tests {
         }
         // Each bound is at most a third above the one below it, so the upper
         // bound a percentile reports overstates the observation by at most that.
-        assert!(BUCKET_BOUNDS_US
-            .windows(2)
-            .all(|pair| pair[1] * 3 <= pair[0] * 4));
+        assert!(
+            BUCKET_BOUNDS_US
+                .windows(2)
+                .all(|pair| pair[1] * 3 <= pair[0] * 4)
+        );
     }
 
     #[test]
@@ -974,7 +976,10 @@ mod tests {
     #[test]
     fn memory_budget_ledger_reaches_world_and_host_snapshots() {
         let first = WorldMetrics::default();
-        assert_eq!(first.snapshot(0).memory_budget, MemoryBudgetSnapshot::default());
+        assert_eq!(
+            first.snapshot(0).memory_budget,
+            MemoryBudgetSnapshot::default()
+        );
         first.record_memory_budget(&MemoryBudgetSnapshot {
             limit_bytes: 1_000,
             charged_bytes: 400,
