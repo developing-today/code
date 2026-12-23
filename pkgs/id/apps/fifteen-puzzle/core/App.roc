@@ -357,7 +357,7 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "FIFTEEN1" {
+        if RocJson.get_string_or(obj, "v", "") != "FIFTEEN1" {
             init(0)
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
@@ -371,7 +371,7 @@ restore = |raw| match RocJson.decode(raw) {
                     moves: RocJson.get_u64_or(obj, "moves", 0),
                     journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
                     steps: RocJson.get_u64_or(obj, "steps", 0),
-                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY fifteen-puzzle")),
+                    last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY fifteen-puzzle")),
                 }
             }
         }
@@ -425,12 +425,6 @@ parse_u64_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => RocJson.as_string_or(v, fallback)
-    Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str

@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## SSH Viewer — RFC 4253 SSH-2.0 banner/KEXINIT, host-key store, ID_DISPLAY,
 ## and #5902 OSC 133 vs raw PTY capability separation.
@@ -716,7 +717,7 @@ tail_after_first_space = |s| {
     if i2 >= len {
         ""
     } else {
-        bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 }))
+        RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 }))
     }
 }
 
@@ -741,19 +742,13 @@ trim_end_idx = |bytes, end|
     if end == 0 { 0 } else if byte_at(bytes, end - 1) == 32 { trim_end_idx(bytes, end - 1) } else { end }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_ascii_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_ascii_bytes(Str.to_utf8(s)))
 
 lowercase_ascii_bytes : List(U8) -> List(U8)
 lowercase_ascii_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Unit Expect Tests -----------------------------------------------------
 

@@ -2,6 +2,7 @@ import lib.Line
 import lib.RocJson
 import cards.Cards
 import rng.Rng
+import lib.RocText
 
 ## Bridge deal foundation for the hidden-information starter suite (#21455).
 ## A seed and hand number determine one 52-card deal; views reveal a hand only
@@ -501,8 +502,8 @@ restore = |raw| {
             Err(_) => init(0)
             Ok(obj) => {
                 seed = RocJson.get_u64_or(obj, "seed", 1000000007)
-                viewer = json_str_or(obj, "viewer", "n")
-                version = json_str_or(obj, "v", "")
+                viewer = RocJson.get_string_or(obj, "viewer", "n")
+                version = RocJson.get_string_or(obj, "v", "")
                 if (version != "BRIDGE1" and version != "BRIDGE2") or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
                     init(0)
                 } else {
@@ -521,7 +522,7 @@ restore = |raw| {
                         next = update(acting, 0, "play ${List.get(command.args, 1) ?? ""}")
                         { model: next, valid: acc.valid and !Str.starts_with(next.last_msg, "ERROR:") }
                     })
-                    notice = json_str_or(obj, "notice", "")
+                    notice = RocJson.get_string_or(obj, "notice", "")
                     if !played.valid { init(0) }
                     else if is_notice(viewer, notice) { { ..played.model, viewer, last_msg: notice } }
                     else { { ..played.model, viewer } }
@@ -646,12 +647,6 @@ expect {
     and view(unknown) == view(legacy)
 }
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
     if count > 18 or start + count > List.len(bytes) {
@@ -677,12 +672,6 @@ parse_u64_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => RocJson.as_string_or(v, fallback)
-    Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str
@@ -809,7 +798,7 @@ word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digit
 sha256_hex : List(U8) -> Str
 sha256_hex = |bytes| {
     hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    bytes_to_str(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
+    RocText.text_of(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
 }
 
 

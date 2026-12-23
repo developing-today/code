@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 ## Traffic Jam: slide the red car X out of a gridlocked 6x6 lot.
 ##
@@ -198,7 +199,7 @@ path_of = |car, dir, n| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "" {
         model
     } else if Str.contains(raw, "{") {
@@ -220,7 +221,7 @@ update = |model, _player, raw| {
 ## `select <ID>`, or a slide such as `Bl2` (vehicle, direction, cells).
 canonical : List(Str) -> Try(Str, [Unknown])
 canonical = |args| {
-    first = lower(List.get(args, 0) ?? "")
+    first = RocText.lowercase(List.get(args, 0) ?? "")
     count = List.len(args)
     if count == 1 and (first == "undo" or first == "restart") {
         Ok(first)
@@ -239,7 +240,7 @@ canonical = |args| {
         }
     } else if count == 2 or count == 3 {
         id = vehicle_id(List.get(args, 0) ?? "")
-        dir = direction(lower(List.get(args, 1) ?? ""))
+        dir = direction(RocText.lowercase(List.get(args, 1) ?? ""))
         n = if count == 3 { U64.from_str(List.get(args, 2) ?? "") } else { Ok(1) }
         match (id, dir, n) {
             (Ok(i), Ok(d), Ok(k)) => Ok(slide_text({ id: i, dir: d, n: k }))
@@ -289,7 +290,7 @@ parse_slide = |text| {
         Err(Bad)
     } else {
         id = vehicle_id(byte_str(List.get(bytes, 0) ?? 0))
-        dir = direction(lower(byte_str(List.get(bytes, 1) ?? 0)))
+        dir = direction(RocText.lowercase(byte_str(List.get(bytes, 1) ?? 0)))
         rest = List.drop_first(bytes, 2)
         n =
             if List.is_empty(rest) {
@@ -588,12 +589,6 @@ range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a)
 
 byte_str : U8 -> Str
 byte_str = |b| match Str.from_utf8([b]) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
     Ok(t) => t
     Err(_) => ""
 }

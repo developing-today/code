@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 ## Shogi: Japanese chess on a 9x9 board, for two players at one screen.
 ##
@@ -405,7 +406,7 @@ sfen = |pos, ply| {
             } else {
                 k = kind_of(p)
                 mark = if k >= 9 and k != king { "+" } else { "" }
-                name = if side_of(p) == 2 { lower(letter(k)) } else { letter(k) }
+                name = if side_of(p) == 2 { RocText.lowercase(letter(k)) } else { letter(k) }
                 gap_text = if st.gap > 0 { st.gap.to_str() } else { "" }
                 { text: "${st.text}${gap_text}${mark}${name}", gap: 0.U64 }
             }
@@ -414,7 +415,7 @@ sfen = |pos, ply| {
     })
     in_hand = List.fold([1, 2], "", |acc, s| List.fold([rook, bishop, gold, silver, knight, lance, pawn], acc, |text, k| {
         n = hand_count(pos, s, k)
-        name = if s == 2 { lower(letter(k)) } else { letter(k) }
+        name = if s == 2 { RocText.lowercase(letter(k)) } else { letter(k) }
         if n == 0 { text } else if n == 1 { "${text}${name}" } else { "${text}${n.to_str()}${name}" }
     }))
     side = if pos.turn == 1 { "b" } else { "w" }
@@ -444,7 +445,7 @@ init = |seed| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "new" and List.len(args) == 2 {
         match U64.from_str(List.get(args, 1) ?? "") {
             Ok(seed) => init(seed)
@@ -470,8 +471,8 @@ update = |model, _player, raw| {
 play_text : Model, Str -> Model
 play_text = |model, text| {
     moves = legal_moves(model.pos)
-    exact = List.keep_if(moves, |m| lower(usi(m)) == text)
-    forced = List.keep_if(moves, |m| m.promote and lower(usi(m)) == "${text}+" and List.all(moves, |n| lower(usi(n)) != text))
+    exact = List.keep_if(moves, |m| RocText.lowercase(usi(m)) == text)
+    forced = List.keep_if(moves, |m| m.promote and RocText.lowercase(usi(m)) == "${text}+" and List.all(moves, |n| RocText.lowercase(usi(n)) != text))
     match List.get(List.concat(exact, forced), 0) {
         Ok(m) => commit(model, m)
         Err(_) => model
@@ -574,7 +575,7 @@ piece_text = |p| {
         " . "
     } else {
         k = kind_of(p)
-        name = if side_of(p) == 2 { lower(letter(k)) } else { letter(k) }
+        name = if side_of(p) == 2 { RocText.lowercase(letter(k)) } else { letter(k) }
         if k >= 9 and k != king { "+${name} " } else { " ${name} " }
     }
 }
@@ -720,12 +721,6 @@ set_at : List(U64), U64, U64 -> List(U64)
 set_at = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
 }
 
 json_strings : List(Str) -> RocJson
