@@ -1,8 +1,9 @@
-# CI policy — automatic CI runs nightly on main
+# CI policy — automatic CI runs nightly on main, with narrow PR exceptions
 
-Owner ruling, 2026-11-13: turn off all push and PR triggers and required
-checks that run CI except on main. This supersedes the fast-PR-tier rules
-from #1779/#7089 and the November 8 PR-only guard dispositions.
+Owner ruling, 2026-11-13: turn off push and PR triggers and required checks
+that run CI except on main, with the narrow PR exceptions recorded below.
+This supersedes the fast-PR-tier rules from #1779/#7089 and the November 8
+PR-only guard dispositions.
 
 ## Nightly main CI (owner ruling, 2026-11-16)
 
@@ -78,7 +79,14 @@ A red `host-eval` therefore means "fix work is filed and routed", never
   roster, its generator/tests, and the workflow itself. It runs the existing
   docs and roster freshness checks before merge; it does not deploy. The
   agreement checker and workflow tests enforce this exception's file and path
-  boundary. All other PR-derived triggers remain forbidden.
+  boundary. Other PR-derived triggers remain forbidden except the deploy check
+  below.
+- **Narrow exception — `deploy-flake-checks.yml` (#7322, 2026-12-23).**
+  Its `pull_request` trigger is limited to `pkgs/deploy/**`, `lib/default.nix`,
+  and the workflow itself. It runs the `basic: deploy flake checks` job for the
+  two deploy-list checks. This restores the missing suite signal without adding
+  a required status check or a merge-queue trigger; the agreement checker
+  enforces the workflow and path boundary.
 - Tag-push triggers are disabled, including `goreleaser` and `mcpx-release`.
   Their manual snapshot runs remain; automatic tag publication no longer runs.
 - Existing schedules, workflow_dispatch inputs, release-published collectors,
@@ -176,8 +184,9 @@ never a state that persists by default.
 | fleet-delivery            | main push, path gated; 30m fallback | yes    |
 
 Other former PR venues retain their existing main/manual/nightly venues;
-`deploy-flake-checks` remains manually runnable. Historical `basic:` job
-names are retained for compatibility but no longer mean required PR checks.
+`deploy-flake-checks` runs on its narrow PR paths and remains manually
+runnable. Historical `basic:` job names are retained for compatibility but
+do not make a check a required PR status.
 The legacy PR-only job conditions remain unreachable and may be cleaned up
 separately; this change does not silently enable their publication behavior.
 
