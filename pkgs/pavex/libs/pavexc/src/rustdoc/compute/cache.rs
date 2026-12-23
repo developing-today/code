@@ -756,7 +756,7 @@ mod bincode_cache_tests {
     use super::{MAX_CACHE_BLOB_BYTES, deserialize_access_log, deserialize_cache, serialize_cache};
 
     #[test]
-    fn access_log_codec_is_pinned_to_legacy_fixed_integer_little_endian_bytes() {
+    fn cache_codec_is_pinned_to_legacy_fixed_integer_little_endian_bytes() {
         // Golden oracle: bincode's legacy convenience codec encodes u32(42) as four LE bytes.
         let encoded = serialize_cache(&42_u32).unwrap();
         assert_eq!(encoded, 42_u32.to_le_bytes());
