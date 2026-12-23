@@ -385,10 +385,18 @@ impl fmt::Display for CurationError {
 impl std::error::Error for CurationError {}
 
 fn is_gemini_url(url: &str) -> bool {
-    url.get(..9)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("gemini://"))
-        && url.len() > 9
-        && !url.chars().any(char::is_control)
+    let Some(rest) = url
+        .get(..9)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("gemini://"))
+        .and_then(|_| url.get(9..))
+    else {
+        return false;
+    };
+    if rest.is_empty() || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !authority.is_empty()
 }
 
 fn kind(name: &str) -> Result<ObjectKind, CurationError> {
