@@ -150,6 +150,41 @@ describe("navigateTo supersession", () => {
     expect(document.getElementById("main")!.innerHTML).toBe("");
     expect(onMainSwapped).not.toHaveBeenCalled();
   });
+
+  it("closes the editor before a renamed destination fetch can overlap an old-name autosave", async () => {
+    let oldPathRecreated = false;
+    let autosaveTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      oldPathRecreated = true;
+      autosaveTimer = null;
+    }, 0);
+    closeEditor.mockImplementation(() => {
+      if (autosaveTimer !== null) {
+        clearTimeout(autosaveTimer);
+        autosaveTimer = null;
+      }
+    });
+
+    // The third argument is added for the rename-only close-before-fetch path.
+    // Keep the test executable on the pre-fix branch so it proves the race.
+    const navigateAfterRename = nav.navigateTo as unknown as (
+      url: string,
+      pushUrl: boolean,
+      closeEditorBeforeFetch: boolean,
+    ) => Promise<void>;
+    const navigation = navigateAfterRename("/edit/new.md", true, true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const closedBeforeResponse = closeEditor.mock.calls.length === 1;
+    const oldPathWasRecreated = oldPathRecreated;
+    pending.get("/edit/new.md")!.resolve("<p>renamed document</p>");
+    await navigation;
+
+    // Oracle: closeEditor cancels the old-name autosave before the deferred
+    // response can settle; ordinary navigation keeps its existing supersession
+    // contract in the tests above.
+    expect(closedBeforeResponse).toBe(true);
+    expect(oldPathWasRecreated).toBe(false);
+  });
 });
 
 describe("fetchPartial supersession (per target)", () => {
