@@ -526,7 +526,7 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "OBS1" {
             init(0)
         } else {
-            restored_notes = List.map(arr_field(doc, "notes"), |item| {
+            restored_notes = List.map(RocJson.get_array_or(doc, "notes", []), |item| {
                 name = str_field(item, "name")
                 content = str_field(item, "content")
                 pol = str_field(item, "policy")
@@ -552,31 +552,19 @@ restore = |text| match RocJson.decode(text) {
 
 # --- Shared wasm32-safe helpers --------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
+str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
     Ok(s) => s
     Err(_) => ""
 }
 
 u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
+u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
     Ok(s) => match U64.from_str(s) {
         Ok(n) => n
         Err(_) => 0
     }
     Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
 }
 
 tail_after_first_space : Str -> Str

@@ -438,17 +438,17 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "NOT1" {
             init(0)
         } else {
-            pages = List.map(arr_field(doc, "pages"), |item| {
+            pages = List.map(RocJson.get_array_or(doc, "pages", []), |item| {
                 id: str_field(item, "id"),
                 external_id: str_field(item, "external_id"),
                 title: str_field(item, "title"),
                 policy: str_field(item, "policy"),
-                blocks: List.map(arr_field(item, "blocks"), |b| {
+                blocks: List.map(RocJson.get_array_or(item, "blocks", []), |b| {
                     kind: str_field(b, "kind"),
                     text: str_field(b, "text"),
                 }),
             })
-            rows = List.map(arr_field(doc, "rows"), |item| {
+            rows = List.map(RocJson.get_array_or(doc, "rows", []), |item| {
                 id: str_field(item, "id"),
                 title: str_field(item, "title"),
                 status: str_field(item, "status"),
@@ -470,31 +470,19 @@ restore = |text| match RocJson.decode(text) {
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
+str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
     Ok(s) => s
     Err(_) => ""
 }
 
 u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
+u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
     Ok(s) => match U64.from_str(s) {
         Ok(n) => n
         Err(_) => 0
     }
     Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
 }
 
 tail_after_first_space : Str -> Str

@@ -505,8 +505,8 @@ blueprint_json = |bp| RocJson.Object([
     { key: "height", value: RocJson.Number(height.to_str()) },
     { key: "hash", value: RocJson.Number(bp.hash.to_str()) },
     { key: "counts", value: counts_json(bp.grid) },
-    { key: "rows", value: json_strings(rows_text(bp.grid)) },
-    { key: "grid", value: json_strings(hex_rows(bp.grid)) },
+    { key: "rows", value: RocJson.from_strings(rows_text(bp.grid)) },
+    { key: "grid", value: RocJson.from_strings(hex_rows(bp.grid)) },
 ])
 
 blueprint_ops : Blueprint, U64 -> List(Graph.Operation)
@@ -617,7 +617,7 @@ records = |model| {
             { key: "brush", value: RocJson.Number(model.brush.to_str()) },
             { key: "counts", value: counts_json(model.grid) },
             { key: "hash", value: RocJson.Number(grid_hash(model.grid).to_str()) },
-            { key: "rows", value: json_strings(rows_text(model.grid)) },
+            { key: "rows", value: RocJson.from_strings(rows_text(model.grid)) },
             { key: "blueprints", value: RocJson.Array(List.map(model.blueprints, blueprint_json)) },
             { key: "graph_records", value: graph_val },
             {
@@ -674,7 +674,7 @@ snapshot = |model| {
         { key: "tick", value: RocJson.Number(model.tick.to_str()) },
         { key: "element", value: RocJson.Number(model.element.to_str()) },
         { key: "brush", value: RocJson.Number(model.brush.to_str()) },
-        { key: "grid", value: json_strings(hex_rows(model.grid)) },
+        { key: "grid", value: RocJson.from_strings(hex_rows(model.grid)) },
         { key: "hash", value: RocJson.Number(grid_hash(model.grid).to_str()) },
     ]
     fields = if List.is_empty(model.blueprints) {
@@ -728,9 +728,6 @@ set_flag = |list, i| match List.set(list, i, Bool.True) {
     Ok(next) => next
     Err(_) => list
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
@@ -842,7 +839,7 @@ expect {
             { key: "tick", value: RocJson.Number("5") },
             { key: "element", value: RocJson.Number("1") },
             { key: "brush", value: RocJson.Number("1") },
-            { key: "grid", value: json_strings(hex_rows(m.grid)) },
+            { key: "grid", value: RocJson.from_strings(hex_rows(m.grid)) },
             { key: "hash", value: RocJson.Number(h.to_str()) },
         ]),
     )

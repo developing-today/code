@@ -578,7 +578,7 @@ records = |model| encode(
         { key: "size", value: RocJson.Number(model.size.to_str()) },
         { key: "row_clues", value: json_clues(model.row_clues) },
         { key: "col_clues", value: json_clues(model.col_clues) },
-        { key: "cells", value: json_strings(grid_rows(model.cells, model.size)) },
+        { key: "cells", value: RocJson.from_strings(grid_rows(model.cells, model.size)) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
         { key: "picture", value: RocJson.String(if model.won { model.name } else { "" }) },
@@ -608,8 +608,8 @@ snapshot = |model| encode(
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size_pref", value: RocJson.Number(model.size_pref.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "cells", value: json_strings(grid_rows(model.cells, model.size)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "cells", value: RocJson.from_strings(grid_rows(model.cells, model.size)) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
 )
@@ -652,9 +652,6 @@ set_at = |list, i, v| match List.set(list, i, v) {
 
 min_u64 = |a, b| if a < b { a } else { b }
 max_u64 = |a, b| if a > b { a } else { b }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 json_clues : List(List(U64)) -> RocJson
 json_clues = |clues| RocJson.Array(List.map(clues, |clue| RocJson.Array(List.map(clue, |v| RocJson.Number(v.to_str())))))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }

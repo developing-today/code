@@ -388,26 +388,26 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "SD1" {
             init(0)
         } else {
-            revs = List.map(arr_field(doc, "revs"), |i| {
+            revs = List.map(RocJson.get_array_or(doc, "revs", []), |i| {
                 note_id: str_field(i, "note_id"),
                 rev_id: str_field(i, "rev_id"),
                 supersedes: str_field(i, "supersedes"),
                 author: str_field(i, "author"),
                 body: str_field(i, "body"),
             })
-            exps = List.map(arr_field(doc, "exps"), |i| {
+            exps = List.map(RocJson.get_array_or(doc, "exps", []), |i| {
                 id: str_field(i, "id"),
                 title: str_field(i, "title"),
                 cadence: str_field(i, "cadence"),
                 target_count: u64_field(i, "target_count"),
                 streak: u64_field(i, "streak"),
             })
-            comps = List.map(arr_field(doc, "comps"), |i| {
+            comps = List.map(RocJson.get_array_or(doc, "comps", []), |i| {
                 id: str_field(i, "id"),
                 expectation_id: str_field(i, "expectation_id"),
                 author: str_field(i, "author"),
             })
-            trusted = List.map(arr_field(doc, "trusted"), as_str_or_empty)
+            trusted = List.map(RocJson.get_array_or(doc, "trusted", []), as_str_or_empty)
             {
                 revs: revs,
                 expectations: exps,
@@ -424,14 +424,8 @@ restore = |text| match RocJson.decode(text) {
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
+str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
     Ok(s) => s
     Err(_) => ""
 }
@@ -443,18 +437,12 @@ as_str_or_empty = |val| match RocJson.as_string(val) {
 }
 
 u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
+u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
     Ok(s) => match U64.from_str(s) {
         Ok(n) => n
         Err(_) => 0
     }
     Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
 }
 
 tail_after_first_space : Str -> Str

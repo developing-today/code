@@ -295,8 +295,8 @@ records = |model| {
         { key: "app_id", value: RocJson.String("anagram-arena") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "rack", value: RocJson.String(bytes_to_str(model.order, "")) },
-        { key: "found", value: json_strings(model.found) },
-        { key: "misses", value: json_strings(model.misses) },
+        { key: "found", value: RocJson.from_strings(model.found) },
+        { key: "misses", value: RocJson.from_strings(model.misses) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
         { key: "target", value: RocJson.Number(target_score.to_str()) },
         { key: "turns_used", value: RocJson.Number(model.turns.to_str()) },
@@ -305,7 +305,7 @@ records = |model| {
         { key: "over", value: RocJson.Bool(model.over) },
         { key: "won", value: RocJson.Bool(won(model)) },
         { key: "best_word", value: RocJson.String(if model.over { rack.base } else { "" }) },
-        { key: "missed_words", value: json_strings(missed) },
+        { key: "missed_words", value: RocJson.from_strings(missed) },
         { key: "app_result", value: RocJson.Object([
             { key: "app_id", value: RocJson.String("anagram-arena") },
             { key: "result_kind", value: RocJson.String("score") },
@@ -322,9 +322,9 @@ snapshot : Model -> Str
 snapshot = |model| encode(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: json_strings(model.history) },
-    { key: "found", value: json_strings(model.found) },
-    { key: "misses", value: json_strings(model.misses) },
+    { key: "history", value: RocJson.from_strings(model.history) },
+    { key: "found", value: RocJson.from_strings(model.found) },
+    { key: "misses", value: RocJson.from_strings(model.misses) },
     { key: "score", value: RocJson.Number(model.score.to_str()) },
     { key: "turns", value: RocJson.Number(model.turns.to_str()) },
     { key: "over", value: RocJson.Bool(model.over) },
@@ -372,9 +372,6 @@ byte_at : List(U8), U64 -> U8
 byte_at = |bytes, index| List.get(bytes, index) ?? 0
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 upper_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }), "")
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }

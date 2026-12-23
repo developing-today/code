@@ -722,9 +722,6 @@ hash = |model| {
     List.fold(words, Rng.step(U64.bitwise_xor(model.game, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w)))
 }
 
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
-
 json_numbers : List(U64) -> RocJson
 json_numbers = |items| RocJson.Array(List.map(items, |item| RocJson.Number(item.to_str())))
 
@@ -748,7 +745,7 @@ records = |model| {
         { key: "viewer", value: RocJson.String(model.viewer) },
         { key: "scores", value: RocJson.Array(List.map(model.scores, |s| RocJson.Number(s.to_str()))) },
         { key: "red_threes", value: json_numbers(model.red3) },
-        { key: "melds", value: RocJson.Array(List.map(model.melds, |ms| json_strings(List.map(ms, meld_text)))) },
+        { key: "melds", value: RocJson.Array(List.map(model.melds, |ms| RocJson.from_strings(List.map(ms, meld_text)))) },
         { key: "hand_sizes", value: json_numbers(List.map(model.hands, List.len)) },
         { key: "stock", value: RocJson.Number((108 - model.next).to_str()) },
         { key: "pile_size", value: RocJson.Number(List.len(model.pile).to_str()) },
@@ -762,7 +759,7 @@ records = |model| {
         { key: "app_result", value: RocJson.Object([
             { key: "app_id", value: RocJson.String("canasta") },
             { key: "result_kind", value: RocJson.String("score") },
-            { key: "players", value: json_strings(seats) },
+            { key: "players", value: RocJson.from_strings(seats) },
             { key: "outcome", value: RocJson.String(outcome) },
             { key: "summary", value: RocJson.String(summary(model)) },
         ]) },
