@@ -45,10 +45,17 @@ test("Examples & Fixtures holds verified reference/first-slice apps and excludes
   const packaged = JSON.parse(readFileSync(resolve(PKG_DIR, "src/packaged.json"), "utf8"));
   const byId = new Map(packaged.map((entry) => [entry.id, entry]));
 
-  for (const id of ["burrow", "colony", "cells", "orbit", "aquarium-stocking", "launchpad", "lounge"]) {
+  for (const id of ["burrow", "colony", "cells", "orbit"]) {
     const entry = byId.get(id);
     assert.ok(entry, `Expected ${id} in packaged.json`);
     assert.equal(category(entry), "Examples & Fixtures", `Expected ${id} under Examples & Fixtures`);
+  }
+
+  assert.equal(category(byId.get("lounge")), "Social", "Expected graduated lounge under Social");
+  for (const id of ["aquarium-stocking", "launchpad"]) {
+    const entry = byId.get(id);
+    assert.ok(entry, `Expected ${id} in packaged.json`);
+    assert.equal(category(entry), "Tools", `Expected graduated ${id} under Tools`);
   }
 
   for (const id of ["checklist", "obsidian", "notebook", "bookmarks"]) {
