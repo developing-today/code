@@ -468,4 +468,256 @@ mod tests {
                 && attr["value"]["stringValue"] == "UpdateCaps")
         );
     }
+
+    mod proptest_invariants {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        #[derive(Clone, Debug)]
+        enum AuditOp {
+            UpdateCaps {
+                outcome: &'static str,
+                revoke: Vec<&'static str>,
+                grant: Vec<&'static str>,
+            },
+            SetCapsCeiling {
+                outcome: &'static str,
+                ceiling: Vec<&'static str>,
+            },
+            ProviderUse {
+                outcome: &'static str,
+                capability: Option<&'static str>,
+            },
+            Other {
+                action: &'static str,
+                outcome: &'static str,
+            },
+        }
+
+        fn cap_name_strategy() -> impl Strategy<Value = &'static str> {
+            prop_oneof![
+                Just("kv"),
+                Just("blob"),
+                Just("notify"),
+                Just("time.now"),
+                Just("chat.say"),
+                Just("*"),
+            ]
+        }
+
+        fn admin_outcome_strategy() -> impl Strategy<Value = &'static str> {
+            prop_oneof![
+                Just("accepted"),
+                Just("refused"),
+                Just("denied"),
+                Just("error"),
+            ]
+        }
+
+        fn provider_outcome_strategy() -> impl Strategy<Value = &'static str> {
+            prop_oneof![
+                Just("first_use_grant"),
+                Just("allowed"),
+                Just("denied"),
+                Just("error"),
+            ]
+        }
+
+        fn audit_op_strategy() -> impl Strategy<Value = AuditOp> {
+            prop_oneof![
+                (
+                    admin_outcome_strategy(),
+                    proptest::collection::vec(cap_name_strategy(), 0..=4),
+                    proptest::collection::vec(cap_name_strategy(), 0..=4),
+                )
+                    .prop_map(|(outcome, revoke, grant)| AuditOp::UpdateCaps {
+                        outcome,
+                        revoke,
+                        grant,
+                    }),
+                (
+                    admin_outcome_strategy(),
+                    proptest::collection::vec(cap_name_strategy(), 0..=4),
+                )
+                    .prop_map(|(outcome, ceiling)| AuditOp::SetCapsCeiling { outcome, ceiling }),
+                (
+                    provider_outcome_strategy(),
+                    proptest::option::of(cap_name_strategy()),
+                )
+                    .prop_map(|(outcome, capability)| AuditOp::ProviderUse {
+                        outcome,
+                        capability,
+                    }),
+                (
+                    prop_oneof![Just("SetIsolation"), Just("Start"), Just("Stop")],
+                    admin_outcome_strategy(),
+                )
+                    .prop_map(|(action, outcome)| AuditOp::Other { action, outcome }),
+            ]
+        }
+
+        fn op_to_record(op: &AuditOp, idx: usize, timestamp_ms: u64, corr: String) -> AuditRecord {
+            let mut r = match op {
+                AuditOp::UpdateCaps {
+                    outcome,
+                    revoke,
+                    grant,
+                } => record(
+                    "UpdateCaps",
+                    outcome,
+                    serde_json::json!({"revoke": revoke, "grant": grant}),
+                ),
+                AuditOp::SetCapsCeiling { outcome, ceiling } => {
+                    record("SetCapsCeiling", outcome, serde_json::json!({"ceiling": ceiling}))
+                }
+                AuditOp::ProviderUse {
+                    outcome,
+                    capability,
+                } => {
+                    let params = match capability {
+                        Some(cap) => serde_json::json!({"capability": cap}),
+                        None => serde_json::json!({"capability": 42}),
+                    };
+                    record("provider_use", outcome, params)
+                }
+                AuditOp::Other { action, outcome } => record(action, outcome, serde_json::json!({})),
+            };
+            r.timestamp_ms = timestamp_ms;
+            r.world_id = format!("world-{}", idx % 3);
+            r.correlation_id = corr;
+            r
+        }
+
+        proptest! {
+            #[test]
+            fn replay_grants_matches_reference_state_machine(
+                ops in proptest::collection::vec(audit_op_strategy(), 0..=40),
+            ) {
+                let records: Vec<AuditRecord> = ops
+                    .iter()
+                    .enumerate()
+                    .map(|(i, op)| op_to_record(op, i, i as u64, format!("corr:{i}")))
+                    .collect();
+
+                let mut expected_granted = BTreeSet::new();
+                let mut expected_ceiling: Option<BTreeSet<String>> = None;
+                for op in &ops {
+                    match op {
+                        AuditOp::UpdateCaps {
+                            outcome: "accepted",
+                            revoke,
+                            grant,
+                        } => {
+                            for name in revoke {
+                                expected_granted.remove(*name);
+                            }
+                            for name in grant {
+                                expected_granted.insert((*name).to_owned());
+                            }
+                        }
+                        AuditOp::SetCapsCeiling {
+                            outcome: "accepted",
+                            ceiling,
+                        } => {
+                            expected_ceiling =
+                                Some(ceiling.iter().map(|s| (*s).to_owned()).collect());
+                        }
+                        AuditOp::ProviderUse {
+                            outcome: "first_use_grant",
+                            capability: Some(cap),
+                        } => {
+                            expected_granted.insert((*cap).to_owned());
+                        }
+                        _ => {}
+                    }
+                }
+
+                let actual = replay_grants(&records);
+                prop_assert_eq!(actual.granted, expected_granted);
+                prop_assert_eq!(actual.ceiling, expected_ceiling);
+            }
+
+            #[test]
+            fn jsonl_export_round_trips_and_preserves_replay(
+                ops in proptest::collection::vec(audit_op_strategy(), 0..=32),
+            ) {
+                let log = WorldAuditLog::new();
+                for (i, op) in ops.iter().enumerate() {
+                    log.record(op_to_record(op, i, i as u64 * 10, format!("c:{i}")));
+                }
+                prop_assert_eq!(log.len(), ops.len());
+                prop_assert_eq!(log.is_empty(), ops.is_empty());
+
+                let jsonl = log.to_jsonl();
+                let parsed: Vec<AuditRecord> = jsonl
+                    .lines()
+                    .map(|line| serde_json::from_str(line).expect("audit jsonl parses"))
+                    .collect();
+                prop_assert_eq!(parsed.as_slice(), log.records().as_slice());
+                prop_assert_eq!(replay_grants(&parsed), replay_grants(&log.records()));
+            }
+
+            #[test]
+            fn otlp_export_preserves_count_timestamps_severity_and_attributes(
+                entries in proptest::collection::vec(
+                    (
+                        audit_op_strategy(),
+                        any::<u64>(),
+                        proptest::option::of("[a-z0-9:-]{1,16}"),
+                    ),
+                    0..=24,
+                ),
+            ) {
+                let records: Vec<AuditRecord> = entries
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (op, ts, corr))| {
+                        op_to_record(op, i, *ts, corr.clone().unwrap_or_default())
+                    })
+                    .collect();
+
+                let payload = export_otlp_json(&records);
+                let resource_attrs = payload["resourceLogs"][0]["resource"]["attributes"]
+                    .as_array()
+                    .expect("resource attributes");
+                let expected_world = records
+                    .first()
+                    .map(|r| r.world_id.as_str())
+                    .unwrap_or("");
+                prop_assert_eq!(
+                    resource_attrs[1]["value"]["stringValue"].as_str(),
+                    Some(expected_world)
+                );
+
+                let log_records = payload["resourceLogs"][0]["scopeLogs"][0]["logRecords"]
+                    .as_array()
+                    .expect("logRecords");
+                prop_assert_eq!(log_records.len(), records.len());
+
+                for (raw, exported) in records.iter().zip(log_records.iter()) {
+                    let expected_nanos = (u128::from(raw.timestamp_ms) * 1_000_000).to_string();
+                    prop_assert_eq!(
+                        exported["timeUnixNano"].as_str(),
+                        Some(expected_nanos.as_str())
+                    );
+                    let is_ok = matches!(
+                        raw.outcome.as_str(),
+                        "accepted" | "allowed" | "first_use_grant"
+                    );
+                    prop_assert_eq!(
+                        exported["severityNumber"].as_i64(),
+                        Some(if is_ok { 9 } else { 13 })
+                    );
+                    prop_assert_eq!(
+                        exported["severityText"].as_str(),
+                        Some(if is_ok { "INFO" } else { "WARN" })
+                    );
+                    let attrs = exported["attributes"].as_array().expect("attributes");
+                    let expected_attr_count = if raw.correlation_id.is_empty() { 5 } else { 6 };
+                    prop_assert_eq!(attrs.len(), expected_attr_count);
+                }
+            }
+        }
+    }
 }
