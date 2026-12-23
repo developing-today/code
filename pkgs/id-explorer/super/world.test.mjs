@@ -1817,3 +1817,28 @@ test('chunked commit rollback & duplicate coalescing oracle (#27692) • mid-chu
 })
 
 
+
+test('#27665 fixture status oracle • an old live snapshot stays stale until reconnected',async t=>{
+  const {browser,sockets,sync}=await browserRoom(t)
+  const state={
+    fridge:{rev:1,value:{open:false},syncState:'live'},
+    cards:{rev:1,value:{index:3},syncState:'stale'},
+    chess:{rev:1,value:{},syncState:'offline-authored*'},
+    rack:{rev:1,value:{}}
+  }
+  await sockets[0].join({state})
+  assert.equal(sync.syncState('fridge'),'live')
+  assert.equal(sync.syncState('cards'),'stale')
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  assert.deepEqual(sync.fixtureStates(),{fridge:'stale',cards:'stale',chess:'offline-authored*',rack:'stale'})
+  assert.equal(sync.read('fridge').open,false)
+  sync.write('cards',{index:4})
+  assert.equal(sync.syncState('cards'),'offline-authored*')
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  assert.equal(sync.syncState('fridge'),'stale')
+  await sockets[1].join({state:{fridge:{rev:2,value:{open:true},syncState:'live'}}})
+  assert.equal(sync.syncState('fridge'),'live')
+  assert.equal(sync.read('fridge').open,true)
+})
