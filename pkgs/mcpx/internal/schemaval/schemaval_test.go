@@ -131,6 +131,28 @@ func TestUnresolvedInternalRef(t *testing.T) {
 	}
 }
 
+func TestUnresolvedInternalAnchor(t *testing.T) {
+	_, err := Compile(json.RawMessage(`{"$ref": "#missing"}`))
+	var ure *UnresolvedRefError
+	if !errors.As(err, &ure) {
+		t.Fatalf("err = %T %v, want UnresolvedRefError", err, err)
+	}
+	if ure.Ref != "#missing" {
+		t.Fatalf("UnresolvedRefError.Ref = %q, want %q", ure.Ref, "#missing")
+	}
+}
+
+func TestInternalAnchorReference(t *testing.T) {
+	s := mustCompile(t, `{
+		"$defs": {
+			"positive": {"$anchor": "positive", "type": "integer", "minimum": 1}
+		},
+		"$ref": "#positive"
+	}`)
+	mustValidate(t, s, `2`)
+	_ = mustNotValidate(t, s, `0`)
+}
+
 // (e) A remote $ref is a compile error and produces zero HTTP traffic.
 func TestRemoteRefMakesNoRequests(t *testing.T) {
 	var hits atomic.Int64

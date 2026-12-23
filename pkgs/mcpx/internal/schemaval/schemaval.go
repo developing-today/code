@@ -230,6 +230,10 @@ func classifyCompileError(err error) error {
 	if errors.As(err, &ptrErr) {
 		return &UnresolvedRefError{Ref: ptrErr.URL, Err: err}
 	}
+	var anchorErr *jsonschema.AnchorNotFoundError
+	if errors.As(err, &anchorErr) {
+		return &UnresolvedRefError{Ref: anchorErr.Reference, Err: err}
+	}
 	return &CompileError{Err: err}
 }
 
