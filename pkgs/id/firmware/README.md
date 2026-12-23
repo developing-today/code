@@ -2,15 +2,27 @@
 
 Host-buildable Rust skeleton of the ESP32 firmware from design #8001:
 a closed-subset speaker against the #7976 `FakeBroker`, sharing the
-workspace wire-bound crates (`id-caps` manifest + bounds, the
-`id::device_bridge` broker/credential/topic contract) so the limits
-are one definition, not two matching numbers.
+workspace wire-bound crates (`id-caps` manifest + bounds, `id-wire`
+`WireProfile::Thin` postcard-v1 codec, and the `id::device_bridge`
+broker/credential/topic contract) so the limits are one definition,
+not two matching numbers.
 
+- `src/lib.rs` — library root re-exporting `FirmwareDevice`,
+  `JitteredBackoff`, `ThinClient`, `DeviceManifest`, and
+  `id::device_bridge` contract items.
 - `src/device.rs` — the device: fail-closed connect, retained
   manifest, 1 Hz tick floor, bounded journal with exact reconnect
   gap, per-device jittered backoff, closed-subset guard (I-1).
 - `src/target.rs` — ESP-IDF target configuration as data, separated
   from host-test support.
+- `src/thin_profile.rs` — `WireProfile::Thin` postcard-v1 wire
+  adapter (`encode_thin_frame`, `decode_thin_frame`, `ThinError`,
+  re-exported `id_wire` constants/types) and `ThinClient`
+  single-room MCU state machine enforcing `target::TICK_FLOOR_MS`
+  (1,000 ms floor); standalone and not yet wired over embedded
+  radio, serial, or live iroh transport (`S3.16`, `#27689`, `#28004`).
+- `src/main.rs` — host-buildable placeholder entrypoint that prints
+  the target posture and points to the conformance suite.
 - `tests/conformance.rs` — the FakeDevice conformance suite, this
   slice's acceptance gate.
 
