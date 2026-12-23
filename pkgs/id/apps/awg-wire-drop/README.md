@@ -14,6 +14,17 @@ volts 12
 the circuit as a whole drops 1.563 V, 13.0%, and the planner suggests 4 AWG to
 stay within 3%.
 
+## Manifest & Capabilities (`app.toml`)
+
+- **App ID / Version:** `awg-wire-drop` (`0.1.0`)
+- **Program:** `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `mode = "adapter"`, `route = "/awg-wire-drop"`
+- **WASM bundle:** `web/awg-wire-drop-web.wasm`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface / input:** `default_surface = "semantic"`, `line_mode = true`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []`
+- **Runtime `wants` (`core/App.roc`):** emits `{}`.
+
 ## Where the numbers come from
 
 - **Resistance:** from the AWG diameter formula, or the nominal mm² area, with
@@ -26,11 +37,34 @@ stay within 3%.
 
 Check your local code before you wire anything; this is a planning aid.
 
-| Command                      | What it does                                 |
-| ---------------------------- | -------------------------------------------- |
-| `wire <gauge> [metal]`       | Picks a size: `12`, `1/0`, `0000`, `2.5mm2`. |
-| `metal copper \| aluminium`  | Changes the metal.                           |
-| `run <metres>` / `run <n>ft` | Sets the one-way length.                     |
-| `current <amps>`             | Sets the load current.                       |
-| `volts <supply>`             | Sets the supply voltage for the percentage.  |
-| `max <percent>`              | Sets the out-and-back drop to size for.      |
+## Commands & Bounds
+
+Inputs are single-line commands capped at `512` UTF-8 bytes (`Commands.read(raw, 512)`). Defaults start at `copper`, `volts = 12 V`, `max = 3.0%`.
+
+| Command                      | What it does                                                                                   |
+| ---------------------------- | ---------------------------------------------------------------------------------------------- |
+| `wire <gauge> [metal]`       | Picks a size: AWG `18` to `4/0` (`12`, `1/0`, `0000`) or metric `0.75` to `120 mm²` (`2.5mm2`). |
+| `metal copper \| aluminium`  | Changes the metal (aliases: `cu`, `aluminum`, `al`).                                           |
+| `run <metres>` / `run <n>ft` | Sets the one-way length (`0.1` to `300 m`, up to 3 decimal places).                            |
+| `current <amps>`             | Sets the load current (`0.001` to `200 A`, up to 3 decimal places; trailing `A`/`a` optional). |
+| `volts <supply>`             | Sets the supply voltage (`1` to `1000 V`, up to 3 decimal places; trailing `V`/`v` optional).  |
+| `max <percent>`              | Sets the out-and-back drop limit (`0.1` to `50%`, 1 decimal place; trailing `%` optional).     |
+| `example`                    | Loads the worked 12 AWG copper, 15 m, 10 A, 12 V example.                                      |
+| `help` / `reset`             | Shows usage help or resets to initial defaults (`init(0)`).                                    |
+
+## State, Records & Snapshots
+
+- **`records`:** exported via `Panel.records(panel(model))`.
+- **Snapshot (`awg-wire-drop 1`):** 9-line plain-text record (`awg-wire-drop 1`, `wire <label|none>`, `metal <copper|aluminium>`, `run <mm>`, `current <mA>`, `volts <mV>`, `max <tenths>`, `ok <0|1>`, `message <text>`). `restore` validates all fields and ranges and requires canonical round-trip equality (`snapshot(state) == text`), falling back to `init(0)` on any malformed input.
+
+## Build & Test
+
+`core/App.roc` includes 15 `expect` tests covering AWG/metric lookup, NEC ampacity/240.4(D) limits, input validation, and `awg-wire-drop 1` snapshot round-trips.
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/awg-wire-drop/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/awg-wire-drop/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/awg-wire-drop/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/awg-wire-drop/stdio/build.sh
+node pkgs/id/apps/awg-wire-drop/test-web.mjs
+```
