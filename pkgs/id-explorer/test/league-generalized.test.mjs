@@ -1599,3 +1599,25 @@ test("officialProof & d1TableExists cache isolation (#27962 item 5 / #28328): hi
   assert.equal(verifyCalls, 5, "original key remains cached without redundant verification");
 });
 
+
+test("shard oracle: keep each build, mode and cohort's high score with its original receipt", () => {
+  const make = (runId, score, trust, build, gameMode, cohort = "standard") => ({
+    playerId: actor(1).id, scope: "bricks", cohort, score, trust, runId, updatedAt: 10,
+    receipt: { runId, score, buildSha256: build.repeat(64), gameMode, mode: trust === "audited" ? "live" : "replay" },
+  });
+  const best = make("best", 90, "verified", "a", "solo");
+  const live = make("live", 80, "audited", "a", "solo");
+  const older = make("older", 70, "verified", "b", "solo");
+  const duo = make("duo", 60, "verified", "a", "duo");
+  const fast = make("fast", 50, "verified", "a", "solo", "fast");
+  const shards = [[best, older], [live, duo], [fast, best]];
+  const expected = [best, older, duo, fast].map((row, i) => ({
+    ...row, rank: i + 1, adjusted: false, nextTickAssisted: false, offline: false,
+  }));
+  for (const order of [shards, [...shards].reverse(), [mergeShardStandings(shards.slice(0, 2)), shards[2]]]) {
+    assert.deepEqual(mergeShardStandings(order), expected);
+  }
+  assert.deepEqual(mergeShardStandings(shards, {trust: "audited"}).map(r => r.runId), ["live"]);
+  const tied = make("witness", 90, "audited", "a", "solo");
+  assert.equal(mergeShardStandings([[best], [tied]])[0].receipt, tied.receipt);
+});
