@@ -46,6 +46,53 @@ function ensurePlacesSchema(sql){
   if(!cols.has('transfer_token'))sql.exec('ALTER TABLE places ADD COLUMN transfer_token TEXT')
   if(!cols.has('committed_transfer_token'))sql.exec('ALTER TABLE places ADD COLUMN committed_transfer_token TEXT')
   sql.exec('CREATE TABLE IF NOT EXISTS place_lookup_rates(actor TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)')
+  ensurePlaceCounts(sql)
+}
+
+// Rooms per status, kept by triggers so the quota check on every new
+// allocation reads one small table instead of counting the whole directory
+// (#27793). A store that cannot create triggers counts the table instead.
+const countedStores=new WeakMap()
+const COUNT_TRIGGERS=['places_count_insert','places_count_delete','places_count_status']
+function ensurePlaceCounts(sql){
+  if(countedStores.has(sql))return
+  let counted=false
+  try{
+    sql.exec('CREATE TABLE IF NOT EXISTS place_counts(status TEXT PRIMARY KEY, n INTEGER NOT NULL)')
+    const present=new Set([...sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='places'")].map(r=>r.name))
+    if(!COUNT_TRIGGERS.every(name=>present.has(name))){
+      for(const name of COUNT_TRIGGERS)sql.exec(`DROP TRIGGER IF EXISTS ${name}`)
+      sql.exec(`CREATE TRIGGER places_count_insert AFTER INSERT ON places BEGIN
+        INSERT INTO place_counts(status,n) VALUES(NEW.status,1) ON CONFLICT(status) DO UPDATE SET n=n+1;
+      END`)
+      sql.exec(`CREATE TRIGGER places_count_delete AFTER DELETE ON places BEGIN
+        UPDATE place_counts SET n=n-1 WHERE status=OLD.status;
+      END`)
+      sql.exec(`CREATE TRIGGER places_count_status AFTER UPDATE OF status ON places WHEN OLD.status IS NOT NEW.status BEGIN
+        UPDATE place_counts SET n=n-1 WHERE status=OLD.status;
+        INSERT INTO place_counts(status,n) VALUES(NEW.status,1) ON CONFLICT(status) DO UPDATE SET n=n+1;
+      END`)
+      // Rows written before the triggers existed are counted once, here.
+      sql.exec('DELETE FROM place_counts')
+      sql.exec('INSERT INTO place_counts(status,n) SELECT status,count(*) FROM places GROUP BY status')
+    }
+    counted=true
+  }catch{counted=false}
+  countedStores.set(sql,counted)
+}
+
+function placeCounts(sql){
+  let rows=null
+  // A rolled-back first transaction can take the count table with it: count
+  // the directory this once and set the triggers up again next time.
+  if(countedStores.get(sql)){
+    try{rows=[...sql.exec('SELECT status,n FROM place_counts')]}catch{countedStores.delete(sql)}
+  }
+  rows??=[...sql.exec('SELECT status,count(*) AS n FROM places GROUP BY status')]
+  const by=Object.fromEntries(rows.map(r=>[r.status,r.n]))
+  const transferred=by.transferred??0
+  const total=rows.reduce((sum,r)=>sum+r.n,0)-transferred
+  return {total,active:by.active??0,deleted:by.deleted??0,transferred}
 }
 
 function checkLookupRate(sql,actor,now,limit=DEFAULT_LOOKUP_LIMIT){
@@ -75,10 +122,7 @@ export function directory(sql,request,opts={}){
 
   if(path==='/quota'){
     if(actor!==null&&!address(actor))return DENIED_RESPONSE()
-    const total=[...sql.exec("SELECT count(*) AS n FROM places WHERE status!='transferred'")][0].n
-    const active=[...sql.exec("SELECT count(*) AS n FROM places WHERE status='active'")][0].n
-    const deleted=[...sql.exec("SELECT count(*) AS n FROM places WHERE status='deleted'")][0].n
-    const transferred=[...sql.exec("SELECT count(*) AS n FROM places WHERE status='transferred'")][0].n
+    const {total,active,deleted,transferred}=placeCounts(sql)
     return Response.json({count:total,active,deleted,transferred,quota})
   }
   if(!address(owner)||!address(actor))return DENIED_RESPONSE()
@@ -91,7 +135,7 @@ export function directory(sql,request,opts={}){
     if(actor===owner){
       if(!existing){
         if(request.headers.get('X-Super-Check-Only')==='1')return DENIED_RESPONSE()
-        const total=[...sql.exec("SELECT count(*) AS n FROM places WHERE status!='transferred'")][0].n
+        const {total}=placeCounts(sql)
         if(total>=quota)return new Response('Place quota reached',{status:507})
         sql.exec("INSERT INTO places(owner,created_at,updated_at,status,rev,deleted_at,name) VALUES(?,?,?,'active',0,NULL,'Side room')",owner,now,now)
       }
