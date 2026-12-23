@@ -76,7 +76,9 @@ const TOUCH_UP: jint = 2;
 const TOUCH_CANCEL: jint = 3;
 
 /// The raw touch sample one `nativeTouch` call describes, or `None`
-/// for an unknown action or out-of-range coordinates.
+/// for an unknown action or out-of-range coordinates. `TOUCH_CANCEL`
+/// ignores `x`/`y` so off-screen or synthetic Android cancellations
+/// (`ACTION_CANCEL`) cannot leave a stuck pressed contact.
 fn touch_sample(
     action: jint,
     pointer_id: jint,
@@ -85,6 +87,9 @@ fn touch_sample(
     at_ms: u64,
 ) -> Option<TouchInput> {
     let pointer_id = u32::try_from(pointer_id).ok()?;
+    if action == TOUCH_CANCEL {
+        return Some(TouchInput::Cancel { pointer_id });
+    }
     let (x, y) = (u16::try_from(x).ok()?, u16::try_from(y).ok()?);
     match action {
         TOUCH_DOWN => Some(TouchInput::Down {
@@ -100,7 +105,6 @@ fn touch_sample(
             y,
             at_ms,
         }),
-        TOUCH_CANCEL => Some(TouchInput::Cancel { pointer_id }),
         _ => None,
     }
 }
@@ -619,4 +623,40 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeResize<'lo
         queue_outgoing(id, resize_frame(columns, rows))
     }))
     .unwrap_or(0)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn touch_cancel_accepts_negative_and_out_of_range_coordinates() {
+        assert_eq!(
+            touch_sample(TOUCH_CANCEL, 0, -1, -1, 42),
+            Some(TouchInput::Cancel { pointer_id: 0 })
+        );
+        assert_eq!(
+            touch_sample(TOUCH_CANCEL, 7, i32::MAX, i32::MIN, 99),
+            Some(TouchInput::Cancel { pointer_id: 7 })
+        );
+        assert_eq!(touch_sample(TOUCH_CANCEL, -1, 0, 0, 99), None);
+    }
+
+    #[test]
+    fn touch_down_move_up_still_validate_coordinates_and_action() {
+        assert_eq!(
+            touch_sample(TOUCH_DOWN, 1, 10, 20, 100),
+            Some(TouchInput::Down {
+                pointer_id: 1,
+                x: 10,
+                y: 20,
+                at_ms: 100,
+            })
+        );
+        assert_eq!(touch_sample(TOUCH_DOWN, 1, -1, 20, 100), None);
+        assert_eq!(touch_sample(TOUCH_MOVE, 1, 0, 70_000, 100), None);
+        assert_eq!(touch_sample(TOUCH_UP, -2, 0, 0, 100), None);
+        assert_eq!(touch_sample(99, 0, 0, 0, 100), None);
+    }
 }
