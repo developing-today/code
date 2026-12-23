@@ -13,7 +13,15 @@ fn asset_id_and_part_name_enforce_character_and_length_bounds() {
     assert!(PartName::new("cape_01.v-2").is_ok());
 
     let too_long = "a".repeat(MAX_NAME_LEN + 1);
-    for bad in ["", "Upper", "-lead", ".lead", "a/b", "has space", too_long.as_str()] {
+    for bad in [
+        "",
+        "Upper",
+        "-lead",
+        ".lead",
+        "a/b",
+        "has space",
+        too_long.as_str(),
+    ] {
         assert_eq!(
             AssetId::new(bad),
             Err(AssetRefError::InvalidName(String::from(bad)))

@@ -18,6 +18,11 @@ Closed embed kind plus layout-aligned slot mode for semantic UI, lowering typed 
   - `Wire : { kind : Str, app_id : Str, slot : Str, mode : Str, src : Str, caps : List(Str), fallback : Str }`
 - **Functions**:
   - `to_wire : Spec -> Wire` — Lowers `Spec` to `Wire` using `kind.to_str()` and `mode.to_str()`.
+  - `is_app : Spec -> Bool` — Returns `Bool.True` when `spec.kind` is `Kind.App`.
+  - `is_wasm : Spec -> Bool` — Returns `Bool.True` when `spec.kind` is `Kind.Wasm`.
+  - `has_cap : Spec, Str -> Bool` — Returns `Bool.True` when `spec.caps` contains the requested capability string.
+  - `has_fallback : Spec -> Bool` — Returns `Bool.True` when `spec.fallback` is non-empty.
+  - `with_fallback : Spec, Str -> Spec` — Returns a copy of `spec` with its `fallback` field updated.
 
 ## Verification
 

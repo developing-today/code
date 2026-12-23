@@ -1,6 +1,7 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
 
 ## Instagram / Photo & Media Feed.
 ##
@@ -171,7 +172,7 @@ apply_line_cmd = |model, raw_line| {
         }
         "comment" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             m1 = comment_media(model, sp.first, "guest", sp.rest)
             { ..m1, stdio_reply: "COMMENT_OK ${sp.first} outcome=${m1.outcome}" }
         }
@@ -351,17 +352,17 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "IG1" {
             init(0)
         } else {
-            albums = List.map(arr_field(doc, "albums"), |i| { id: str_field(i, "id"), title: str_field(i, "title") })
-            media = List.map(arr_field(doc, "media"), |i| {
+            albums = List.map(RocJson.get_array_or(doc, "albums", []), |i| { id: str_field(i, "id"), title: str_field(i, "title") })
+            media = List.map(RocJson.get_array_or(doc, "media", []), |i| {
                 id: str_field(i, "id"),
                 album: str_field(i, "album"),
                 blake3: str_field(i, "blake3"),
                 mime: str_field(i, "mime"),
-                mime_valid: bool_field(i, "mime_valid"),
+                mime_valid: RocJson.get_bool_or(i, "mime_valid", Bool.False),
                 size: u64_field(i, "size"),
                 caption: str_field(i, "caption"),
                 likes: u64_field(i, "likes"),
-                comments: List.map(arr_field(i, "comments"), |c| { author: str_field(c, "author"), text: str_field(c, "text") }),
+                comments: List.map(RocJson.get_array_or(i, "comments", []), |c| { author: str_field(c, "author"), text: str_field(c, "text") }),
             })
             {
                 albums: if List.is_empty(albums) { init(0).albums } else { albums },
@@ -377,37 +378,19 @@ restore = |text| match RocJson.decode(text) {
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
+str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
     Ok(s) => s
     Err(_) => ""
 }
 
-bool_field : RocJson, Str -> Bool
-bool_field = |val, key| match RocJson.as_bool(field(val, key)) {
-    Ok(b) => b
-    Err(_) => Bool.False
-}
-
 u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
+u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
     Ok(s) => match U64.from_str(s) {
         Ok(n) => n
         Err(_) => 0
     }
     Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
 }
 
 tail_after_first_space : Str -> Str
@@ -417,19 +400,7 @@ tail_after_first_space = |s| {
     i0 = skip_spaces(bytes, 0, len)
     i1 = skip_non_spaces(bytes, i0, len)
     i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len { "" } else { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) }
-}
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
+    if i2 >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) }
 }
 
 skip_spaces : List(U8), U64, U64 -> U64
@@ -442,12 +413,6 @@ skip_non_spaces = |bytes, idx, len|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Expect tests ----------------------------------------------------------
 

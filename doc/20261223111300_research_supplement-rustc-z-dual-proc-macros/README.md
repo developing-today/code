@@ -9,7 +9,7 @@ In normal Rust cross-compilation (e.g., `host = x86_64-unknown-linux-gnu`, `targ
 
 However, several advanced build workflows need a proc-macro crate's artifacts to exist for **both** the host and the target:
 
-1. **Cross-Compiling `rustc` / `rustdoc` / Compiler Plugins**: When building a Rust toolchain or `rust-analyzer` / custom driver that will *run on the target* and itself expand macros.
+1. **Cross-Compiling `rustc` / `rustdoc` / Compiler Plugins**: When building a Rust toolchain or `rust-analyzer` / custom driver that will _run on the target_ and itself expand macros.
 2. **Hermetic Multi-Target Build Systems (Bazel / Buck2 / Nix)**: When a single crate graph builds target-side metadata or tests alongside host-side macro expansion and needs `rustc` to accept both host and target proc-macro dependencies simultaneously.
 3. **Unit-Testing Proc-Macro Internals on Target**: Ensuring target-compiled crates can inspect or link metadata consistently when `rustc` resolves `--extern` proc-macro crates.
 

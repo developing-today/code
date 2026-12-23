@@ -221,7 +221,8 @@ impl RemoteProof {
         let json = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .decode(raw)
             .ok()?;
-        let wire: WireProof = id_core::json_unique::from_slice_without_duplicate_keys(&json).ok()?;
+        let wire: WireProof =
+            id_core::json_unique::from_slice_without_duplicate_keys(&json).ok()?;
         if !valid_key_id(&wire.key_id) {
             return None;
         }
@@ -769,7 +770,12 @@ mod tests {
                 GateDecision::Denied(RemoteDeny::InvalidKeyId),
                 "key_id={bad_id:?} must be refused"
             );
-            assert!(proof.encode_header().and_then(|h| RemoteProof::decode_header(&h)).is_none());
+            assert!(
+                proof
+                    .encode_header()
+                    .and_then(|h| RemoteProof::decode_header(&h))
+                    .is_none()
+            );
         }
     }
 
@@ -1030,7 +1036,10 @@ mod tests {
         let (sk_a, vk_a) = key_pair(21);
         let (sk_b, vk_b) = key_pair(22);
         let cache = ReplayCache::new(8); // per-key quota = 2
-        assert_eq!(ReplayCache::default_per_key_quota(DEFAULT_REPLAY_CAPACITY), 256);
+        assert_eq!(
+            ReplayCache::default_per_key_quota(DEFAULT_REPLAY_CAPACITY),
+            256
+        );
 
         let policy = RemoteAccessPolicy {
             keys: BTreeMap::from([
@@ -1064,7 +1073,15 @@ mod tests {
                 NOW + 60,
             );
             assert_eq!(
-                gate_with_replay(false, false, Some(&policy), Some(&p), RemoteScope::Sessions, NOW, Some(&cache)),
+                gate_with_replay(
+                    false,
+                    false,
+                    Some(&policy),
+                    Some(&p),
+                    RemoteScope::Sessions,
+                    NOW,
+                    Some(&cache)
+                ),
                 GateDecision::Remote {
                     key_id: "key-a".to_owned()
                 }
@@ -1123,7 +1140,14 @@ mod tests {
             NOW + MAX_ALLOWED_PROOF_TTL_SECS + 1,
         );
         assert_eq!(
-            gate(false, false, Some(&policy), Some(&too_long), RemoteScope::Runs, NOW),
+            gate(
+                false,
+                false,
+                Some(&policy),
+                Some(&too_long),
+                RemoteScope::Runs,
+                NOW
+            ),
             GateDecision::Denied(RemoteDeny::ProofWindowTooLong)
         );
 
@@ -1140,7 +1164,14 @@ mod tests {
             NOW + 1,
         );
         assert_eq!(
-            gate(false, false, Some(&zero_ttl), Some(&short), RemoteScope::Runs, NOW),
+            gate(
+                false,
+                false,
+                Some(&zero_ttl),
+                Some(&short),
+                RemoteScope::Runs,
+                NOW
+            ),
             GateDecision::Denied(RemoteDeny::ProofWindowTooLong)
         );
     }

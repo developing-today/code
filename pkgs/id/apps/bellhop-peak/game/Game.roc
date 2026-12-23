@@ -102,7 +102,7 @@ update = |m, _pid, key|
         tick(m)
     } else if List.len(Str.to_utf8(key)) <= 512 {
         match RocJson.decode(key) {
-            Ok(doc) => if string_field(doc, "cap") == "time.tick" { tick(m) } else { m }
+            Ok(doc) => if RocJson.get_string_or(doc, "cap", "") == "time.tick" { tick(m) } else { m }
             Err(_) => m
         }
     } else {
@@ -194,7 +194,7 @@ restore = |text|
                 m = {
                     x: u64_field(doc, "x"),
                     y: u64_field(doc, "y"),
-                    aim: string_field(doc, "aim"),
+                    aim: RocJson.get_string_or(doc, "aim", ""),
                     frame: u64_field(doc, "frame"),
                     bells: u64_field(doc, "bells"),
                     lives: u64_field(doc, "lives"),
@@ -208,13 +208,6 @@ field = |value, name|
     match RocJson.get(value, name) {
         Ok(found) => found
         Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
     }
 
 ## A non-negative integer field; 255 when absent or not a U64.

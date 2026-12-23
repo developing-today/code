@@ -237,12 +237,6 @@ snapshot = |m| encode(RocJson.Object([
     { key: "moves", value: RocJson.Array(List.map(m.moves, |n| RocJson.String(n.to_str()))) },
 ]))
 
-field : RocJson, Str -> RocJson
-field = |doc, key| match RocJson.get(doc, key) {
-    Ok(value) => value
-    Err(_) => RocJson.Null
-}
-
 number : RocJson -> U64
 number = |value| match RocJson.as_string(value) {
     Ok(s) => match U64.from_str(s) {
@@ -259,12 +253,12 @@ restore = |s|
     } else {
         match RocJson.decode(s) {
             Err(_) => init(0)
-            Ok(doc) => match RocJson.as_array(field(doc, "moves")) {
+            Ok(doc) => match RocJson.as_array(RocJson.get_or_null(doc, "moves")) {
                 Err(_) => init(0)
                 Ok(items) => {
-                    a = number(field(doc, "first"))
-                    b = number(field(doc, "second"))
-                    c = number(field(doc, "cursor"))
+                    a = number(RocJson.get_or_null(doc, "first"))
+                    b = number(RocJson.get_or_null(doc, "second"))
+                    c = number(RocJson.get_or_null(doc, "cursor"))
                     seats_ok = if a == 0 { b == 0 } else { a != b and (b != 0 or List.len(items) == 0) }
                     if c >= 25 or !seats_ok or List.len(items) > 25 {
                         init(0)

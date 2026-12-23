@@ -45,7 +45,7 @@ roc test scripts/roc-fixtures/mind-map-tree/package.roc
 
 echo "=== Sketch: external checkpoint, undo and attributed redo (#23194) ==="
 roc test scripts/roc-fixtures/sketch-app/package.roc
-for module in RocJson Screen Key Term RocCap Viewer; do
+for module in RocJson RocList RocText RocGrid Ui Line Screen Key Term RocCap Viewer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
 done
@@ -83,6 +83,8 @@ echo "=== SemVer Range Calculator app (#26055) ==="
 roc test apps/semver-range/core/main.roc
 echo "=== Seeded RNG: legacy dice replay consumer (#26099) ==="
 roc test packages/id-rng/tests/package.roc
+echo "=== Midway kit: key tapes and completion records (#29525) ==="
+roc test packages/id-midway-kit/tests/package.roc
 echo "=== Playing cards: shared 52-card deck consumer (#26157) ==="
 roc test packages/id-cards/tests/package.roc
 
@@ -115,6 +117,8 @@ python3 scripts/test_roc_kit_catalog.py
 python3 scripts/test_roc_package_conformance.py
 echo "=== Roc package inventory and documented zero-dependency guard ==="
 python3 scripts/test_roc_package_import_policy.py
+python3 scripts/test_roc_shared_helper_guard.py
+python3 scripts/roc_shared_helper_guard.py
 python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --require-zero-dependency id-codec --require-zero-dependency id-color --require-zero-dependency id-text-tools --require-zero-dependency id-ratio-recipe --require-zero-dependency id-circuits --require-zero-dependency id-spatial --require-zero-dependency id-odds --require-zero-dependency id-schedule --require-zero-dependency id-audio-mml --require-zero-dependency id-archivists-conspiracy
 echo "=== 5-host app compatibility matrix guard ==="
 python3 -I scripts/roc-kit.py matrix --verify --json >/dev/null
@@ -156,6 +160,8 @@ echo "=== Rhythm Lanes (#26012) ==="
 roc test apps/rhythm-lanes/game/main.roc
 echo "=== Ant Colony (#26072) ==="
 roc test apps/ant-colony-sim/game/main.roc
+echo "=== Dice Notation & Probability Lab (#26180) ==="
+roc test apps/dice-notation-lab/core/main.roc
 echo "=== Wallpaper Roll Estimator (#26119) ==="
 roc test apps/wallpaper-rolls/core/main.roc
 echo "=== Moving Load Estimator (#26194) ==="

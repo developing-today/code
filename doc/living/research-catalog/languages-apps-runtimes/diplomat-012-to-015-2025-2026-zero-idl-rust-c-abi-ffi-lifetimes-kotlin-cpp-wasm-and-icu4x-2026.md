@@ -30,13 +30,13 @@
 
 ## 3. Diplomat vs. UniFFI: ABI & Engineering Trade-Offs
 
-| Dimension | Diplomat (`0.12`–`0.15`) | Mozilla UniFFI |
-| :--- | :--- | :--- |
-| **FFI Mechanism** | Direct `extern "C"` + `#[repr(C)]` opaque pointers & slices (zero serialization) | Lowering/lifting buffer serialization (`RustBuffer`) over C ABI |
-| **Borrowed Lifetimes** | Supported in HIR across FFI boundaries | Owned/Arc handles; no borrowed reference lifetimes |
-| **Target Matrix** | C, C++, JS/TS (Wasm), Dart, Kotlin (JNA), Python (`nanobind`) | Swift, Kotlin, Python, Ruby (+ community C#/Go) |
-| **Async & Callbacks** | Primarily synchronous FFI; callbacks limited | Built-in `async fn` & foreign trait callbacks |
-| **Wasm Support** | First-class JS/TS backend (`-Zwasm-c-abi=spec` or legacy Wasm ABI) | Not a primary target (use `wasm-bindgen` separately) |
+| Dimension              | Diplomat (`0.12`–`0.15`)                                                         | Mozilla UniFFI                                                  |
+| :--------------------- | :------------------------------------------------------------------------------- | :-------------------------------------------------------------- |
+| **FFI Mechanism**      | Direct `extern "C"` + `#[repr(C)]` opaque pointers & slices (zero serialization) | Lowering/lifting buffer serialization (`RustBuffer`) over C ABI |
+| **Borrowed Lifetimes** | Supported in HIR across FFI boundaries                                           | Owned/Arc handles; no borrowed reference lifetimes              |
+| **Target Matrix**      | C, C++, JS/TS (Wasm), Dart, Kotlin (JNA), Python (`nanobind`)                    | Swift, Kotlin, Python, Ruby (+ community C#/Go)                 |
+| **Async & Callbacks**  | Primarily synchronous FFI; callbacks limited                                     | Built-in `async fn` & foreign trait callbacks                   |
+| **Wasm Support**       | First-class JS/TS backend (`-Zwasm-c-abi=spec` or legacy Wasm ABI)               | Not a primary target (use `wasm-bindgen` separately)            |
 
 - **Failure Modes & Constraints**:
   1. **No First-Class Swift Backend Yet**: Unlike UniFFI (the proven choice for Swift + Kotlin mobile cores like Automerge), Diplomat's core matrix lacks an official Swift backend, requiring C/C++ interop if targeting iOS directly ([xNet Multi-Language Core Exploration](https://github.com/crs48/xNet/blob/main/docs/explorations/0210_%5B_%5D_NATIVE_SWIFT_SDK_AND_PORTABLE_MULTI_LANGUAGE_CORE.md)).

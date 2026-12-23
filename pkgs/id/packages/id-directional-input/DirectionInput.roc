@@ -1,19 +1,7 @@
 ## Combine independently held directions from keyboard, D-pad, and touch.
 DirectionInput := {}.{
     Source := [Keyboard, Pad, Touch].{}
-    Direction := [North, East, South, West].{
-        ## Directions compare by value, so callers and tests can use ==.
-        is_eq : Direction, Direction -> Bool
-        is_eq = |a, b| rank(a) == rank(b)
-
-        rank : Direction -> U64
-        rank = |value| match value {
-            North => 0
-            East => 1
-            South => 2
-            West => 3
-        }
-    }
+    Direction := [North, East, South, West].{}
     Held := { north : Bool, east : Bool, south : Bool, west : Bool }.{}
     State := { keyboard : Held, pad : Held, touch : Held }.{}
     Axes := { x : I64, y : I64 }.{}

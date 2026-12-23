@@ -1,0 +1,50 @@
+import kit.Tape
+import kit.Record
+
+Consumer := {}.{}
+
+Counter : { seed : U64, difficulty : U64, n : U64, path : Str }
+
+limits : Tape.Limits
+limits = { seeds: 90, levels: 3, budget: 600 }
+
+begin : U64, U64 -> Counter
+begin = |seed, difficulty| { seed, difficulty, n: 0, path: "" }
+
+## Counts X presses and ignores every other key.
+press : Counter, Str -> Counter
+press = |m, key| if key == "x" { { ..m, n: m.n + 1, path: "${m.path}x" } } else { m }
+
+save : Counter -> Str
+save = |m| Tape.write("CT1", m.seed, m.difficulty, m.path)
+
+expect Tape.write("CT1", 0, 2, "") == "CT1102" and Tape.write("CT1", 89, 3, "xx") == "CT1993xx"
+expect Tape.read("CT1993xx", "CT1", limits) == Ok({ seed: 89, difficulty: 3, keys: "xx" })
+expect Tape.read("CT1102", "CT1", limits) == Ok({ seed: 0, difficulty: 2, keys: "" })
+expect Tape.read("CT1102${Str.repeat("x", 600)}", "CT1", limits) == Ok({ seed: 0, difficulty: 2, keys: Str.repeat("x", 600) })
+expect Tape.read("CT1102${Str.repeat("x", 601)}", "CT1", limits) == Err(BadLength) and Tape.read("CT110", "CT1", limits) == Err(BadLength)
+expect Tape.read("XX1102", "CT1", limits) == Err(WrongTag) and Tape.read("CT", "CT1", limits) == Err(BadLength)
+expect Tape.read("CT1002", "CT1", limits) == Err(BadSeed) and Tape.read("CT1a02", "CT1", limits) == Err(BadSeed)
+expect Tape.read("CT1152", "CT1", { ..limits, seeds: 5 }) == Err(BadSeed) and Tape.read("CT1142", "CT1", { ..limits, seeds: 5 }) == Ok({ seed: 4, difficulty: 2, keys: "" })
+expect Tape.read("CT1100", "CT1", limits) == Err(BadLevel) and Tape.read("CT1104", "CT1", limits) == Err(BadLevel)
+expect Tape.read("LONG7102x", "LONG7", limits) == Ok({ seed: 0, difficulty: 2, keys: "x" })
+expect Tape.read("CT1999x", "CT1", { seeds: 18446744073709551615, levels: 99, budget: 18446744073709551615 }) == Ok({ seed: 89, difficulty: 9, keys: "x" })
+expect Tape.read("CT1102", "CT1", { seeds: 0, levels: 3, budget: 600 }) == Err(BadSeed)
+expect Tape.play(begin(4, 1), "xqx", press).n == 2 and Tape.play(begin(4, 1), "", press) == begin(4, 1)
+expect {
+    done = Tape.play(begin(4, 1), "xx", press)
+    Tape.replay(save(done), "CT1", limits, begin, press, save) == Ok(done)
+}
+# A key the game ignores leaves the tape unable to save back to the same text.
+expect Tape.replay("CT1141xqx", "CT1", limits, begin, press, save) == Err(Refused)
+expect Tape.replay("bad", "CT1", limits, begin, press, save) == Err(Refused) and Tape.replay("CT1194", "CT1", limits, begin, press, save) == Err(Refused)
+
+won : Record.Completion
+won = {
+    app_id: "window-tax", title: "Window Tax", phase: "won", level: "Normal", difficulty: 2, score: 700,
+    fields: [{ name: "marks", value: 8 }, { name: "shutters", value: 8 }, { name: "tenants", value: 5 }],
+}
+
+expect Record.completion(won) == "{\"seat\":1,\"humans\":1,\"difficulty\":2,\"cpu\":false,\"score\":700,\"p1\":700,\"marks\":8,\"shutters\":8,\"tenants\":5,\"app_result\":{\"app_id\":\"window-tax\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":700,\"outcome\":\"won\",\"summary\":\"Window Tax won on Normal, 700 points\"}}"
+expect Record.completion({ ..won, fields: [], score: 0, phase: "in_progress" }) == "{\"seat\":1,\"humans\":1,\"difficulty\":2,\"cpu\":false,\"score\":0,\"p1\":0,\"app_result\":{\"app_id\":\"window-tax\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":0,\"outcome\":\"in_progress\",\"summary\":\"Window Tax in_progress on Normal, 0 points\"}}"
+expect Str.contains(Record.completion({ ..won, title: "Say \"hi\"" }), "\"summary\":\"Say \\\"hi\\\" won on Normal, 700 points\"")

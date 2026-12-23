@@ -15,7 +15,7 @@ const adapted=new Set([
   emberhold euchre-table farkle faultline fleet-five gilded-draw glass-orchard glimmer-otter
   go harbor-auction hearts honey-run ice-crown lantern-boxes lantern-karts lantern-lanes
   lantern-logic lemming-rescue light-trails loomdeep lunar-lander mancala marble-roll
-  maze-race minesweeper moon-wheel morris-mill night-ferryman orbit orbit-arcade orbit-sweep
+  maze-race minesweeper mirror-market moon-wheel morris-mill night-ferryman orbit orbit-arcade orbit-sweep
   orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow
   pig-picnic pinwheel-pier pipe-puzzle poker-dice prism-quay pyramid-sun quarry-four
   rain-diver reef-rush reversi ribbon-rush river-crossing rogue-fov-dungeon rune-caverns

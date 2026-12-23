@@ -82,7 +82,7 @@ update = |model, _pid, event|
         match RocJson.decode(event) {
             Err(_) => model
             Ok(command) =>
-                if string_field(command, "kind") != "move" {
+                if RocJson.get_string_or(command, "kind", "") != "move" {
                     model
                 } else {
                     move_piece(model, number_field(command, "from"), number_field(command, "to"))
@@ -267,11 +267,11 @@ restore = |text|
     match RocJson.decode(text) {
         Err(_) => init(0)
         Ok(doc) => {
-            board = string_field(doc, "board")
+            board = RocJson.get_string_or(doc, "board", "")
             seed = number_field(doc, "seed")
-            turn = string_field(doc, "turn")
-            phase = string_field(doc, "phase")
-            winner = string_field(doc, "winner")
+            turn = RocJson.get_string_or(doc, "turn", "")
+            phase = RocJson.get_string_or(doc, "phase", "")
+            winner = RocJson.get_string_or(doc, "winner", "")
             plies = number_field(doc, "plies")
             playing = phase == "playing" and winner == ""
             defenders_won = phase == "finished" and winner == "defenders" and
@@ -286,30 +286,17 @@ restore = |text|
     }
 
 valid_board : Str -> Bool
-valid_board = |board|
+valid_board = |board| {
     cells = Str.to_utf8(board)
     List.len(cells) == board_cells and
     List.all(cells, |cell|
         cell == empty_cell or cell == attacker_cell or cell == defender_cell or cell == king_cell) and
     count_cell(board, king_cell) == 1
-
-field : RocJson, Str -> RocJson
-field = |doc, key|
-    match RocJson.get(doc, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |doc, key|
-    match RocJson.as_string(field(doc, key)) {
-        Ok(value) => value
-        Err(_) => ""
-    }
+}
 
 number_field : RocJson, Str -> U64
 number_field = |doc, key|
-    match RocJson.as_number(field(doc, key)) {
+    match RocJson.as_number(RocJson.get_or_null(doc, key)) {
         Ok(text) =>
             match U64.from_str(text) {
                 Ok(value) => value

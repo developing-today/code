@@ -982,7 +982,7 @@
     "version": "0.1.0",
     "description": "A deterministic fixed-point flocking sandbox with separation, alignment and cohesion weights, a predator, obstacles and a goal point, on web, stdio and roc-world.",
     "service": false,
-    "permissions": [],
+    "permissions": ["time.tick"],
     "platforms": [
       "Web",
       "roc-world",
@@ -7547,6 +7547,31 @@
     "screenshot": "/try/store/screenshots/mirror-lasers.png"
   },
   {
+    "id": "mirror-market",
+    "title": "Mirror Market",
+    "version": "0.1.0",
+    "description": "Trade reflections at a street market: mirror a span of stalls to swap its ends and turn its signs, until your row mirrors the north row. A fixed tutorial two trades from solved, and seeded Normal and Hard streets mixed by random trades, so each has a legal solution.",
+    "service": false,
+    "permissions": [],
+    "platforms": ["Web", "roc-world", "roc-web-wasm", "roc-stdio"],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "puzzle",
+    "genres": ["puzzle", "logic"],
+    "tags": ["cli", "game", "logic", "puzzle", "seeded", "solo", "terminal-text", "wasm", "world"],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": ["mirror-trades", "reversible-moves", "par-score"],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/mirror-market.svg",
+    "screenshot": "/try/store/screenshots/mirror-market.png"
+  },
+  {
     "id": "moon-wheel",
     "title": "Moon Wheel",
     "version": "0.1.0",
@@ -11247,7 +11272,7 @@
     "version": "0.1.0",
     "description": "Sticky notes with concurrent-head preservation and Did-It habit/expectation tracker with WriterSet trust evaluation and streaks.",
     "service": false,
-    "permissions": ["document.put"],
+    "permissions": ["document.put", "notes"],
     "platforms": [
       "Web",
       "roc-world",
@@ -11446,7 +11471,7 @@
     "version": "0.1.0",
     "description": "A deterministic side-view bike trials course with throttle, brake and lean over fixed-point terrain, checkpoints, head-contact crashes and a best-run ghost, on web, stdio and roc-world.",
     "service": false,
-    "permissions": [],
+    "permissions": ["time.tick"],
     "platforms": [
       "Web",
       "roc-world",

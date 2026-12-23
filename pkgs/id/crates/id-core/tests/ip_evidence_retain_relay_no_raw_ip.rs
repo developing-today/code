@@ -2,9 +2,7 @@
 
 use std::net::{IpAddr, Ipv6Addr};
 
-use id_core::ip_evidence::{
-    IpEvidence, IpObservation, IpUnknownReason, Retention, retain,
-};
+use id_core::ip_evidence::{IpEvidence, IpObservation, IpUnknownReason, Retention, retain};
 use id_core::residency::PrivacyClass;
 
 #[test]

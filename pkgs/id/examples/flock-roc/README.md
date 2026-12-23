@@ -124,3 +124,25 @@ It checks the native trace byte for byte against the fixture, then compares
 WebAssembly output with both the fixture and native output. The second scenario
 changes presets, sends a resize and restores the policy in a fresh guest before
 resuming. A Node run exercises the WebAssembly interface without a display.
+
+## Package API, checkpoint formats, and observation bounds
+
+Verified against `core/Flight.roc`, `main.roc`, `web/main.roc`, `build.sh`, and `verify.sh`:
+
+- **`Flight` module exports (`core/Flight.roc`)**: types `State` (`Session`) and `Controls`
+  (`Rules`), session callbacks `start`, `advance`, `render`, `snapshot`, `restore`, and
+  `as_json`, plus pure helpers `policy(tick, mode)` and `line(tick, mode)`.
+- **Web guest `records` & `wants` (`web/main.roc`)**: `records` calls `Flight.as_json` and
+  returns `{"tick":<u64>,"mode":"<preset>","feedback":1}`; `wants` returns `"{}"`.
+- **Checkpoint wire formats (`Flight.snapshot` / `Flight.restore`)**:
+  - `flight1:<tick>:<mode>` when no feedback observation is active (`0 <= tick <= 4294967295`,
+    `mode` in `migrate|scatter|regroup|glide`).
+  - `flight2|<mode>|<observe:...>` when feedback is active (`restore` validates the embedded
+    observation and sets `tick = next_tick(sample.tick)`).
+- **`observe:` validation invariants (`core/Flight.roc`)**: requires 8 colon-separated fields
+  with `tick <= 4294967295`, `n <= 1_000_000`, `occupied <= n`, `peak <= n`, `|vx| <= 40 * n`,
+  `|vy| <= 40 * n`; when `peak == 0` or `occupied == 0`, requires `n == 0` and `pairs == 0`;
+  otherwise requires `occupied + peak <= n + 1`, `occupied * peak >= n`, and
+  `peak * (peak - 1) / 2 <= pairs <= n * (peak - 1) / 2`.
+- **Script CLI guards (`build.sh` / `verify.sh`)**: both scripts accept no arguments and exit
+  with code `2` if any arguments are supplied.

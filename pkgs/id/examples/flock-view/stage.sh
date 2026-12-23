@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Copy only the browser assets to a new directory. The caller owns the HTTP server.
+# Stages ../roc-web-wasm/web/runtime.mjs with the wasm32 build of ../flock-roc/web/main.roc
+# (../roc-web-wasm/platform.roc); see ../roc-web-wasm/ABI.md for web_* ABI v1.
 set -euo pipefail
 if [[ $# != 1 || -z "$1" ]]; then
   echo "usage: bash stage.sh NEW_DIRECTORY" >&2

@@ -1,5 +1,7 @@
 import ember.Engine
 import econ.Currency
+import json.JsonText
+import lib.RocText
 
 ## Ember Engine — an unfolding pure-Roc text incremental game inspired by
 ## A Dark Room, Candy Box, and Universal Paperclips.
@@ -123,15 +125,6 @@ step_rng = |seed| {
     a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
     b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
     U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
 }
 
 parse_canonical_u64 : Str -> Try(U64, [Invalid])
@@ -359,7 +352,7 @@ sync_phase = |m| {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = ascii_lower(Str.trim(raw))
+    cmd = RocText.lowercase(Str.trim(raw))
     if cmd == "" {
         m
     } else if cmd == "reset" {
@@ -385,7 +378,7 @@ update = |m, _pid, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
@@ -1402,31 +1395,9 @@ graph_triples = |m| {
         { s: "id.ember-engine-idle/v1:milestone:beacon_lit", p: "reached", o: lit_s },
     ]
     res_t = List.map(currency_codes, |code| {
-        { s: "id.ember-engine-idle/v1:resource:${ascii_lower(code)}", p: "hearth_balance", o: hearth_bal(m.bank, code).to_str() }
+        { s: "id.ember-engine-idle/v1:resource:${RocText.lowercase(code)}", p: "hearth_balance", o: hearth_bal(m.bank, code).to_str() }
     })
     List.concat(List.concat(core_t, milestones_t), res_t)
-}
-
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
 }
 
 bool_json : Bool -> Str
@@ -1444,18 +1415,18 @@ records = |m| {
         "\"result_kind\":\"completion\"",
         "\"players\":[\"p1\"]",
         "\"score\":${pts.to_str()}",
-        "\"outcome\":${json_quote(outcome)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(outcome)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     triples_json = Str.join_with(
-        List.map(graph_triples(m), |t| "{\"subject\":${json_quote(t.s)},\"predicate\":${json_quote(t.p)},\"object\":${json_quote(t.o)}}"),
+        List.map(graph_triples(m), |t| "{\"subject\":${JsonText.quote(t.s)},\"predicate\":${JsonText.quote(t.p)},\"object\":${JsonText.quote(t.o)}}"),
         ",",
     )
     Str.join_with([
         "{\"app_id\":\"ember-engine-idle\"",
         "\"seed\":${m.seed.to_str()}",
         "\"phase\":${m.phase.to_str()}",
-        "\"phase_name\":${json_quote(phase_name(m.phase))}",
+        "\"phase_name\":${JsonText.quote(phase_name(m.phase))}",
         "\"warmth\":${m.warmth.to_str()}",
         "\"max_warmth\":${m.max_warmth.to_str()}",
         "\"embers\":${m.embers.to_str()}",
@@ -1486,7 +1457,7 @@ records = |m| {
         "\"victory_count\":${m.victory_count.to_str()}",
         "\"score\":${pts.to_str()}",
         "\"conserved\":${bool_json(conserved)}",
-        "\"engine_snapshot\":${json_quote(eng_tok)}",
+        "\"engine_snapshot\":${JsonText.quote(eng_tok)}",
         "\"graph_records\":[${triples_json}]",
         "\"app_result\":${app_result}}",
     ], ",")

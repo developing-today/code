@@ -958,7 +958,7 @@ restore = |text|
                     seats = List.fold(array_field(doc, "seats"), [], |acc, item|
                         if List.len(acc) < max_seats {
                             idx = List.len(acc)
-                            is_bot = bool_field(item, "is_bot", Bool.False)
+                            is_bot = RocJson.get_bool_or(item, "is_bot", Bool.False)
                             raw_pers = string_field(item, "personality")
                             pers =
                                 if raw_pers == "greedy" or raw_pers == "expander" or raw_pers == "fortress" {
@@ -974,7 +974,7 @@ restore = |text|
                                 name: sanitize(string_field(item, "name")),
                                 x: clamp(num_field(item, "x", 0), 0, grid_w - 1),
                                 y: clamp(num_field(item, "y", 0), 0, grid_h - 1),
-                                online: bool_field(item, "online", Bool.False),
+                                online: RocJson.get_bool_or(item, "online", Bool.False),
                                 is_bot: is_bot,
                                 personality: pers,
                             })
@@ -997,7 +997,7 @@ restore = |text|
                         map_preset: preset,
                         turn: num_field(doc, "turn", 0),
                         turn_limit: num_field(doc, "turn_limit", 0),
-                        auto_bots: bool_field(doc, "auto_bots", Bool.False),
+                        auto_bots: RocJson.get_bool_or(doc, "auto_bots", Bool.False),
                         outcome: string_field(doc, "outcome"),
                     }
                 }
@@ -1117,13 +1117,6 @@ array_field = |value, key|
     match RocJson.as_array(field(value, key)) {
         Ok(items) => items
         Err(_) => []
-    }
-
-bool_field : RocJson, Str, Bool -> Bool
-bool_field = |value, key, fallback|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(b) => b
-        Err(_) => fallback
     }
 
 num_field : RocJson, Str, U64 -> U64

@@ -32,7 +32,8 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
       try { server?.close(); } catch {}
       try { await mf?.dispose(); } catch {}
       rmSync(stage, { recursive: true, force: true });
-      rmSync(userData, { recursive: true, force: true });
+      // Chrome can still be writing its profile while it exits.
+      rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
 
     const wasmBytes = buildSyntheticRocWasmBytes();
@@ -388,7 +389,8 @@ test("Oracle: real Chrome notebook preserves DOM/draft on #replay-exit (R5-CHAL2
       await chrome?.close();
       try { server?.close(); } catch {}
       rmSync(stage, { recursive: true, force: true });
-      rmSync(userData, { recursive: true, force: true });
+      // Chrome can still be writing its profile while it exits.
+      rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
 
     const tryRoot = join(stage, "try");
@@ -495,7 +497,7 @@ export const WebWasmApp = {
 
     const pageErrors = [];
     page.events.push = (ev) => {
-      if (ev.method === "Runtime.exceptionThrown") pageErrors.push(ev.params.exceptionDetails?.text || "exception");
+      if (ev.method === "Runtime.exceptionThrown") pageErrors.push(ev.params.exceptionDetails?.exception?.description || ev.params.exceptionDetails?.text || "exception");
       return Array.prototype.push.call(page.events, ev);
     };
     const evalJs = async (expr) => {

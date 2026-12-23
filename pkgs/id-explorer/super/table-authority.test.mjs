@@ -199,3 +199,19 @@ test('ORA-POOL-PBT • 100 seeded shots and manual edits recompute outcomes, pre
     assert.equal(pool({balls:start},{balls:oobHi}),null)
   }
 })
+
+test('Pool authority • rejects null/malformed payloads, mismatched ball counts, and non-finite coordinates without throwing',()=>{
+  const start=rack().balls
+  assert.equal(pool(undefined,null),null)
+  assert.equal(pool(undefined,'bad'),null)
+  assert.equal(pool(undefined,{}),null)
+  assert.equal(pool(undefined,{balls:start.slice(0,5)}),null)
+  assert.equal(pool(undefined,{balls:[...start,[100,100]]}),null)
+  assert.equal(pool(undefined,{shot:'bad'}),null)
+  assert.equal(pool(undefined,{shot:{angle:0,power:0.5,from:null}}),null)
+  for(const badPoint of [[Number.NaN,100],[Number.POSITIVE_INFINITY,100],[100],'bad']) {
+    const balls=start.slice()
+    balls[1]=badPoint
+    assert.equal(pool({balls:start},{balls}),null)
+  }
+})

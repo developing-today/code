@@ -1,4 +1,6 @@
 import lib.RocJson
+import rng.Rng
+import lib.RocText
 
 # Two players, a ball and two paddles on a 40 by 20 court, first to five
 # points. The left paddle stands in column 1 and the right one in column
@@ -79,7 +81,7 @@ tick_cap = 9999999999
 init : U64 -> Model
 init = |seed| {
     start = if seed == 0 { 2685821657736338717 } else { seed }
-    rng = xorshift(start)
+    rng = Rng.step(start)
     { seed: seed, rng: rng, left_top: 8, right_top: 8, x: centre_x, y: centre_y, rightward: Bool.True, downward: rng % 2 == 1, left_score: 0, right_score: 0, ticks: 0 }
 }
 
@@ -88,7 +90,7 @@ over = |model| model.left_score >= winning_score or model.right_score >= winning
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
     } else if over(model) {
@@ -96,7 +98,7 @@ update = |model, _pid, ev| {
     } else {
         match RocJson.decode(trimmed) {
             Ok(doc) =>
-                if string_field(doc, "cap") == "time.tick" {
+                if RocJson.get_string_or(doc, "cap", "") == "time.tick" {
                     tick(model)
                 } else {
                     click(model, doc)
@@ -133,8 +135,8 @@ lower = |top| if top >= lowest_top { lowest_top } else { top + 1 }
 ## centres the paddle on that half of the court on the row.
 click : Model, RocJson -> Model
 click = |model, doc| {
-    is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-    is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+    is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+    is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
     cx = u64_field(doc, "x")
     cy = u64_field(doc, "y")
     if !is_click or cy < 1 or cy > height {
@@ -192,7 +194,7 @@ bounce = |model, offset|
     } else if offset == paddle_len - 1 {
         { ..model, downward: Bool.True }
     } else {
-        next = xorshift(model.rng)
+        next = Rng.step(model.rng)
         { ..model, rng: next, downward: next % 2 == 1 }
     }
 
@@ -208,7 +210,7 @@ score = |model, side| {
     if over(scored) {
         scored
     } else {
-        next = xorshift(model.rng)
+        next = Rng.step(model.rng)
         { ..scored, rng: next, x: centre_x, y: centre_y, rightward: side == "right", downward: next % 2 == 1 }
     }
 }
@@ -350,49 +352,10 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "paddle-ball attempted to encode an invalid or oversized JSON value"
 }
 
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
 field = |value, name|
     match RocJson.get(value, name) {
         Ok(found) => found
         Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, name|
-    match RocJson.as_bool(field(value, name)) {
-        Ok(b) => b
-        Err(_) => Bool.False
     }
 
 ## A non-negative integer field; 255 when absent or not a U64.
@@ -407,14 +370,6 @@ u64_field = |value, name|
 
         Err(_) => 255
     }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## A decimal digit at `index`; 99 when it is not a digit.
 digit_at : List(U8), U64 -> U64
@@ -444,7 +399,7 @@ pad : U64, U64 -> Str
 pad = |n, count| {
     text = n.to_str()
     short = count - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
+    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
     "${zeros}${text}"
 }
 

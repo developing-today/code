@@ -33,7 +33,10 @@ fn lock_error_codes_and_display_strings_are_stable() {
     let cases = [
         (LockError::Parse("bad".to_owned()), "lock.parse"),
         (LockError::TooLarge, "lock.too_large"),
-        (LockError::UnknownVerb("fly".to_owned()), "lock.unknown_verb"),
+        (
+            LockError::UnknownVerb("fly".to_owned()),
+            "lock.unknown_verb",
+        ),
         (LockError::TooDeep, "lock.too_deep"),
         (LockError::TooManyNodes, "lock.too_many_nodes"),
         (LockError::BadName, "lock.bad_name"),
@@ -42,8 +45,14 @@ fn lock_error_codes_and_display_strings_are_stable() {
             LockError::UnknownScope("root".to_owned()),
             "lock.unknown_scope",
         ),
-        (LockError::NegatedPresentedFact, "lock.negated_presented_fact"),
-        (LockError::Cycle(lock_ref("world", Verb::Enter)), "lock.cycle"),
+        (
+            LockError::NegatedPresentedFact,
+            "lock.negated_presented_fact",
+        ),
+        (
+            LockError::Cycle(lock_ref("world", Verb::Enter)),
+            "lock.cycle",
+        ),
         (LockError::TooManyHops, "lock.too_many_hops"),
     ];
 

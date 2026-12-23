@@ -1,6 +1,8 @@
 import lib.RocJson
 import cards.Cards
 import rng.Rng
+import lib.RocText
+import lib.RocList
 
 # Patience: a one-player game of Klondike-style solitaire with a seeded deal.
 #
@@ -87,7 +89,7 @@ init = |seed| {
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
     } else if is_won(model) {
@@ -208,7 +210,7 @@ to_foundation = |model, src| {
         from_waste = { ..model, waste: List.drop_last(model.waste, 1) }
         from_pile = take_from(model, ci, List.drop_last(pile_at(model, ci), 1))
         taken = if src == "w" { from_waste } else { from_pile }
-        Ok(counted({ ..taken, found: set_at(taken.found, suit_of(card), rank_of(card)) }))
+        Ok(counted({ ..taken, found: RocList.replace_at(taken.found, suit_of(card), rank_of(card)) }))
     }
 }
 
@@ -246,7 +248,7 @@ take_from : Model, U64, List(U64) -> Model
 take_from = |model, ci, left| {
     hidden = at(model.down, ci)
     flipped = if hidden > 0 and List.len(left) == hidden { hidden - 1 } else { hidden }
-    { ..model, tab: set_pile(model.tab, ci, left), down: set_at(model.down, ci, flipped) }
+    { ..model, tab: set_pile(model.tab, ci, left), down: RocList.replace_at(model.down, ci, flipped) }
 }
 
 ## Count a move and drop any pick.
@@ -348,8 +350,8 @@ part = |parts, index|
 ## click-classified primary `release` counts.
 click_target : RocJson -> Str
 click_target = |doc| {
-    is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
-    is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+    is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
+    is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
     x = u64_field(doc, "x")
     y = u64_field(doc, "y")
     column = x / 4 + 1
@@ -396,7 +398,7 @@ found_text = |model, suit| {
 row_text : Model, U64 -> Str
 row_text = |model, r| {
     line = List.fold(columns, "", |acc, c| "${acc}${cell(model, c, r)}")
-    bytes_to_str(trim_end(Str.to_utf8(line)), "")
+    RocText.text_of(trim_end(Str.to_utf8(line)))
 }
 
 cell : Model, U64, U64 -> Str
@@ -487,7 +489,7 @@ restore = |text| {
     parts = Str.split_on(text, "/")
     first = Str.to_utf8(part(parts, 0))
     head = List.take_first(first, 45)
-    seed_digits = bytes_to_str(List.take_first(head, 20), "")
+    seed_digits = RocText.text_of(List.take_first(head, 20))
     seed = match U64.from_str(seed_digits) {
         Ok(n) => n
         Err(_) => 0
@@ -550,25 +552,6 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "patience attempted to encode an invalid or oversized JSON value"
 }
 
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
 trim_end : List(U8) -> List(U8)
 trim_end = |bytes| match List.last(bytes) {
     Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
@@ -579,20 +562,6 @@ field = |value, name|
     match RocJson.get(value, name) {
         Ok(found) => found
         Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, name|
-    match RocJson.as_string(field(value, name)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, name|
-    match RocJson.as_bool(field(value, name)) {
-        Ok(b) => b
-        Err(_) => Bool.False
     }
 
 ## A non-negative integer field; 255 when absent or not a U64.
@@ -611,7 +580,7 @@ u64_field = |value, name|
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
     match List.get(bytes, index) {
-        Ok(b) => bytes_to_str([b], "")
+        Ok(b) => RocText.text_of([b])
         Err(_) => ""
     }
 
@@ -643,7 +612,7 @@ pad : U64, U64 -> Str
 pad = |n, count| {
     text = n.to_str()
     short = count - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
+    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
     "${zeros}${text}"
 }
 
@@ -653,13 +622,6 @@ at = |counts, index|
     match List.get(counts, index) {
         Ok(n) => n
         Err(_) => 0
-    }
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |counts, index, value|
-    match List.set(counts, index, value) {
-        Ok(updated) => updated
-        Err(_) => counts
     }
 
 # --- expects ---------------------------------------------------------------

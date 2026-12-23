@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Verifies parity between the native stdio guest (../flock-roc/main.roc via
+# ../roc-stdio/platform.roc) and the browser wasm32 guest (../flock-roc/web/main.roc
+# via ../roc-web-wasm/platform.roc; see ../roc-web-wasm/ABI.md for web_* ABI v1).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 work="$(mktemp -d)"

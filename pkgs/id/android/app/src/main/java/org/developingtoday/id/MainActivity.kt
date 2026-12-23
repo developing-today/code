@@ -49,6 +49,8 @@ class MainActivity : Activity() {
     private var poller: Runnable? = null
     private var statusView: TextView? = null
     private var surfaceView: TextView? = null
+    // The session and pixel size the host last heard as a grid (#29615).
+    private var sentGrid: Triple<Long, Int, Int>? = null
     private var ndefStatusView: TextView? = null
     private var ndefPreviewView: TextView? = null
     private var ndefDetailsButton: Button? = null
@@ -222,6 +224,20 @@ class MainActivity : Activity() {
             text = "Disconnect"
             setOnClickListener { disconnect(status, surface) }
         }
+        // #29615: type into the live app. Send pastes the text as one
+        // frame and then presses Enter, the way a terminal line is sent.
+        val typed = EditText(this).apply {
+            hint = "Type to the live app"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setSingleLine(true)
+            contentDescription = "Text for the live app"
+        }
+        val send = Button(this).apply {
+            text = "Send"
+            contentDescription = "Send text to the live app"
+            setOnClickListener { sendTyped(typed, status) }
+        }
+        surface.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ -> sendGrid(view as TextView) }
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -236,6 +252,8 @@ class MainActivity : Activity() {
             addView(connect, LinearLayout.LayoutParams(-1, -2))
             addView(disconnect, LinearLayout.LayoutParams(-1, -2))
             addView(surface, LinearLayout.LayoutParams(-1, 0, 3f))
+            addView(typed, LinearLayout.LayoutParams(-1, -2))
+            addView(send, LinearLayout.LayoutParams(-1, -2))
         }
         content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         // Fill the viewport: inside a ScrollView a weighted child is
@@ -449,8 +467,15 @@ class MainActivity : Activity() {
                                 surface.text = shown
                                 Log.i(LOG_TAG, "view shown uptimeMs=${SystemClock.uptimeMillis()} text=$shown")
                             }
+                            sendGrid(surface)
                         }
                         "connecting" -> status.text = "Connecting to world host…"
+                        // #26044: the native session lost its relay and is
+                        // joining again with backoff; keep the last view.
+                        "resuming" -> {
+                            val notice = if (snapshot.isNull("notice")) null else snapshot.optString("notice", "")
+                            status.text = formatResumingStatus(notice)
+                        }
                         "error" -> {
                             stopSession()
                             status.text = formatErrorStatus(snapshot.optString("error", ""))
@@ -478,6 +503,35 @@ class MainActivity : Activity() {
         stopSession()
         status.text = "Not connected"
         surface.text = "Remote app surface\n\nConnect to a live app to view its screen."
+    }
+
+    private fun sendTyped(field: EditText, status: TextView) {
+        val native = bridge
+        val sessionId = activeSession
+        if (native == null || sessionId == null) {
+            status.text = "Connect to a live app before typing."
+            return
+        }
+        val text = field.text.toString()
+        val sent = (text.isEmpty() || native.nativeText(sessionId, text)) &&
+            native.nativeKey(sessionId, NativeBridge.KEY_ENTER)
+        // A refused send keeps the text; the next poll shows why.
+        if (sent) field.text.clear()
+    }
+
+    /** Tell the host the surface's cell grid once per session and size. */
+    private fun sendGrid(surface: TextView) {
+        val native = bridge ?: return
+        val sessionId = activeSession ?: return
+        val width = surface.width - surface.paddingLeft - surface.paddingRight
+        val height = surface.height - surface.paddingTop - surface.paddingBottom
+        val grid = Triple(sessionId, width, height)
+        if (width <= 0 || height <= 0 || grid == sentGrid) return
+        val cellWidth = surface.paint.measureText("M").toDouble()
+        val cellHeight = surface.lineHeight.toDouble()
+        if (native.nativeResize(sessionId, width.toDouble(), height.toDouble(), cellWidth, cellHeight)) {
+            sentGrid = grid
+        }
     }
 
     private fun stopSession() {
@@ -514,6 +568,13 @@ class MainActivity : Activity() {
                 "Connected to live app"
             } else {
                 "Connected to live app ($notice)"
+            }
+
+        internal fun formatResumingStatus(notice: String?): String =
+            if (notice.isNullOrBlank()) {
+                "Relay dropped, reconnecting…"
+            } else {
+                "Relay dropped, $notice"
             }
 
         internal fun formatSurfaceViewText(rawText: String?): String =

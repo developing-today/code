@@ -23,11 +23,11 @@ use id_caps::platform_declaration::{
     SignedPlatformDeclaration, gemini_platform_declaration, roc_world_platform_declaration,
 };
 use id_caps::platform_performance::{
-    InsufficientPerformanceSampling, PERFORMANCE_EVIDENCE_FORMAT_VERSION,
-    PerformanceBudgetStatus, PerformanceEvidenceRefusal, PerformanceEvidenceStatus,
-    PerformanceLimitDimension, PerformanceSamplingFloor, PlatformPerformanceEvidence,
-    SignedPlatformPerformanceEvidence, assess_fixture_update_budget,
-    assess_sampled_fixture_update_budget, assess_update_budget, classify_performance_evidence,
+    InsufficientPerformanceSampling, PERFORMANCE_EVIDENCE_FORMAT_VERSION, PerformanceBudgetStatus,
+    PerformanceEvidenceRefusal, PerformanceEvidenceStatus, PerformanceLimitDimension,
+    PerformanceSamplingFloor, PlatformPerformanceEvidence, SignedPlatformPerformanceEvidence,
+    assess_fixture_update_budget, assess_sampled_fixture_update_budget, assess_update_budget,
+    classify_performance_evidence,
 };
 use id_caps::platform_performance_fixture::{
     ECS_WORKLOAD_FIXTURE_ID, ECS_WORKLOAD_FIXTURE_VERSION, EcsWorkloadFixture,
@@ -40,7 +40,12 @@ fn signing_key_from_seed(seed_byte: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed_byte.max(1); 32])
 }
 
-fn make_signed_decl(seed_byte: u8, use_roc_world: bool, epoch: u64, issued_at: u64) -> (SigningKey, SignedPlatformDeclaration) {
+fn make_signed_decl(
+    seed_byte: u8,
+    use_roc_world: bool,
+    epoch: u64,
+    issued_at: u64,
+) -> (SigningKey, SignedPlatformDeclaration) {
     let key = signing_key_from_seed(seed_byte);
     let identity = ProviderIdentity::from_verifying_key(&key.verifying_key());
     let decl = if use_roc_world {

@@ -123,8 +123,16 @@ browser approval in both the hosted store and a live discussion.
   shell contract and `WorldClient`, keeps the transport endpoint in a Rust
   runtime thread, exposes explicit connection errors, and never starts a host
   or listener.
-- The capability is used for the join only, is not logged or persisted, and
-  the UI field does not save its contents. The APK requests Android's
+- The join descriptor (host address, world, and capability) is held in
+  memory only for the life of the session—never logged or persisted, and
+  the UI field does not save its contents—so a dropped relay stream can
+  trigger bounded automatic resume (`RESUME_BACKOFF = [500 ms, 1 s, 2 s]`
+  in `pkgs/id/crates/id-android-remote/src/resume.rs`, #26044). During
+  reconnect the snapshot reports `"resuming"` while keeping the last
+  validated view, returns to `"connected"` with a resumed notice on
+  success, and surfaces `"relay dropped and 3 reconnect attempts failed"`
+  if the budget is spent; host refusals and contract violations still end
+  the session immediately. The APK requests Android's
   `INTERNET` and `NFC` permissions (`android.hardware.nfc` is optional,
   with an `NDEF_DISCOVERED` filter for `id:` URIs); it does not request
   `VpnService`.
@@ -147,7 +155,16 @@ NDK r27+; then run from this directory:
 ```sh
 gradle :app:assembleDebug
 bash check-android-shell.sh
+python3 -m unittest discover -s tests
+python3 check-16kb-alignment.py app/build/outputs/apk/debug/app-debug.apk
 ```
+
+Android Rust targets (`aarch64-linux-android` and `x86_64-linux-android`)
+link with `-Wl,-z,max-page-size=16384` in `pkgs/id/.cargo/config.toml`
+(#29451). `check-16kb-alignment.py` is a stdlib-only gate that verifies
+every native library has 16 KB-aligned `PT_LOAD` segments and a
+`PT_GNU_RELRO` segment, and that stored `.so` entries start on a 16 KB
+boundary inside the APK (exiting `1` on check failure, `2` on usage error).
 
 Fleet CI uses the `ghcr.io/cirruslabs/android-sdk:35-ndk` image and installs
 the pinned Rust toolchain plus `cargo-ndk` before building. The debug APK is

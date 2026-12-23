@@ -24,13 +24,18 @@
 
 import {
   FailClosed,
+  blobHolderStub,
   blobsBindingFor,
   parseBindingId,
   parseJurisdiction,
   type BlobsEnv,
   type Jurisdiction,
+  type ObjectNamespaceLike,
   type R2BucketLike,
 } from "./routing.ts";
+import { BLOB_HOLDER_PATH, HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
+import { HDR_METER_ROLLUP, METER_ROLLUP_PATH } from "./meter-rollup.ts";
+import { USAGE_METER_SCHEMA, readUsageMeter } from "./usage-meter.ts";
 import {
   issueNonce,
   mintVerifiedBridgeBatch,
@@ -49,7 +54,9 @@ import {
 import { BRIDGE_SCHEMA, BridgeStore, DEFAULT_WAITING_LIMITS, type WaitingLimits } from "./bridge-store.ts";
 import { BlobRefRehomeError, D1BlobRefStore, rehomeBlobRefs, type BlobRef } from "./d1-blob-refs.ts";
 import { D1BridgeStore, type D1Binding } from "./d1-bridge-store.ts";
-import { RehomeError, rehomeEventLog, verifyRehomed } from "./d1-rehome.ts";
+import { RehomeError, adoptLogOffsets, rehomeEventLog, verifyRehomed } from "./d1-rehome.ts";
+import { d1ConsumerSql, durableConsumerSql } from "./log-consumers.ts";
+import { handleLogRoute } from "./log-routes.ts";
 import {
   BridgeSessionServer,
   parseSessionSnapshot,
@@ -162,6 +169,12 @@ export const HDR_CSE = "x-hosted-client-side-encryption";
  * owning binding, so they dedupe only per user: the service
  * never stores one user's ciphertext as another user's object,
  * and identical ciphertext uploaded by two users is two objects. */
+/** Meta key prefix for a holder release that failed on delete and is
+ * retried by the next holder sync (#29536). */
+const HOLDER_RELEASE_PENDING = "holder_release_pending:";
+/** Most plaintext hashes one holder sync call admits. */
+export const HOLDER_SYNC_PAGE = 500;
+
 export function blobObjectKey(bindingId: string, hash: string, clientSideEncryption: boolean): string {
   return clientSideEncryption ? `cse/${bindingId}/${hash}` : hash;
 }
@@ -238,6 +251,11 @@ interface Env extends BlobsEnv {
    * serving index. Absent = the serving index is the only record,
    * as before. */
   TENANT_DB?: D1Binding;
+  /** #29536: the jurisdiction-restricted BlobHolderDO namespace. When
+   * bound, a plaintext upload admits this binding as a holder of the
+   * hash before the bytes are written or reused, and a plaintext delete
+   * releases it last. Absent = no holder ledger, as before. */
+  BLOB_HOLDERS?: ObjectNamespaceLike;
   /** #15538: the D1 plane's byte ceiling; unset = the per-database
    * cap. A malformed value fails writes closed. */
   TENANT_D1_CEILING_BYTES?: string;
@@ -436,6 +454,8 @@ export class UserDO {
       // this tenant database. SyncCoord stores coordination metadata
       // only; BridgeStore remains the event-content authority.
       for (const statement of SYNC_COORD_SCHEMA) sql.exec(statement);
+      // The trigger-kept storage meter, after every table it counts.
+      for (const statement of USAGE_METER_SCHEMA) sql.exec(statement);
       // #15484: the state of each open bridge WebSocket session, so
       // a session survives the object being evicted while its
       // socket hibernates. One row per socket, removed on close.
@@ -536,6 +556,24 @@ export class UserDO {
    * blob referenced by two users counts toward both — the
    * reference is what each user's storage pays for). */
   private usage() {
+    const meter = readUsageMeter(this.state.storage.sql);
+    if (meter !== null) {
+      return {
+        requests: Number(this.meta("requests") ?? "0"),
+        kv_count: meter.kvCount,
+        kv_bytes: meter.kvBytes,
+        blob_count: meter.blobCount,
+        blob_bytes: meter.blobBytes,
+        bridge_bytes: meter.bridgeBytes,
+        storage_bytes: meter.kvBytes + meter.blobBytes + meter.bridgeBytes,
+      };
+    }
+    return this.recountUsage();
+  }
+
+  /** Usage summed from every row: what the trigger-kept meter must
+   * always equal, and the fallback when the meter is missing. */
+  private recountUsage() {
     const sql = this.state.storage.sql;
     // LENGTH on TEXT counts characters; casting to BLOB counts the
     // UTF-8 bytes the ceiling is defined in (#11349).
@@ -821,6 +859,89 @@ export class UserDO {
   /** The commit point of a mutation: check the fence, then count the
    * mutation. Call it with no await between it and the write, so a
    * freeze cannot land between the check and the commit. */
+  /** Holder sync (#29536 slices 3 and 4): admit this binding for a
+   * page of the plaintext hashes it references, then retry every
+   * release that failed on delete. Idempotent, so the backfill driver
+   * and reconcile can call it as often as they like. Only the internal
+   * caller reaches it: the front door strips HDR_BLOB_HOLDER. */
+  private async syncBlobHolders(
+    req: Request,
+    url: URL,
+    bindingId: string,
+    jurisdiction: Jurisdiction,
+    clientSideEncryption: boolean,
+  ): Promise<Record<string, unknown>> {
+    if (req.headers.get(HDR_BLOB_HOLDER) !== "1") {
+      throw new FailClosed(404, "not_found", "no such route");
+    }
+    if (this.env.BLOB_HOLDERS === undefined) {
+      throw new FailClosed(503, "blob_holder_unavailable", "no blob holder namespace is bound");
+    }
+    if (clientSideEncryption) return { admitted: 0, released: 0, next: null, client_side_encryption: true };
+    const after = url.searchParams.get("after") ?? "";
+    if (after !== "" && !/^[0-9a-f]{64}$/.test(after)) {
+      throw new FailClosed(400, "invalid_cursor", "after must be a 64-character lowercase hex hash");
+    }
+    const rawLimit = url.searchParams.get("limit");
+    const limit = rawLimit === null ? HOLDER_SYNC_PAGE : Number(rawLimit);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > HOLDER_SYNC_PAGE) {
+      throw new FailClosed(400, "invalid_limit", `limit must be an integer from 1 to ${HOLDER_SYNC_PAGE}`);
+    }
+    const hashes = this.state.storage.sql
+      .exec("SELECT hash FROM blobs WHERE hash > ? ORDER BY hash LIMIT ?", after, limit)
+      .toArray()
+      .map((r) => String(r.hash));
+    for (const hash of hashes) await this.blobHolderCall(jurisdiction, hash, bindingId, "admit");
+    let released = 0;
+    const pending = this.state.storage.sql
+      .exec("SELECT key FROM meta WHERE key LIKE ? ORDER BY key", `${HOLDER_RELEASE_PENDING}%`)
+      .toArray()
+      .map((r) => String(r.key));
+    for (const key of pending) {
+      const hash = key.slice(HOLDER_RELEASE_PENDING.length);
+      // A hash referenced again since the failed delete keeps its holder row.
+      const held = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray().length > 0;
+      if (!held) await this.blobHolderCall(jurisdiction, hash, bindingId, "release");
+      this.state.storage.sql.exec("DELETE FROM meta WHERE key = ?", key);
+      released += held ? 0 : 1;
+    }
+    return {
+      admitted: hashes.length,
+      released,
+      next: hashes.length === limit ? hashes[hashes.length - 1] : null,
+      client_side_encryption: false,
+    };
+  }
+
+  /** One call to the hash's BlobHolderDO shard (#29536). Null when
+   * no holder namespace is bound. Any failure is a FailClosed 503, so
+   * an upload never references bytes without a holder row. */
+  private async blobHolderCall(
+    jurisdiction: Jurisdiction,
+    hash: string,
+    bindingId: string,
+    route: "admit" | "release",
+  ): Promise<{ action?: string } | null> {
+    const ns = this.env.BLOB_HOLDERS;
+    if (ns === undefined) return null;
+    const unavailable = () =>
+      new FailClosed(503, "blob_holder_unavailable", `the blob holder ledger could not ${route} this blob; retry later`);
+    let res: Response;
+    try {
+      res = await blobHolderStub(ns, jurisdiction, hash.slice(0, 2)).fetch(
+        new Request(`https://hosted.internal${BLOB_HOLDER_PATH}${route}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", [HDR_BLOB_HOLDER]: "1" },
+          body: JSON.stringify({ hash, binding: bindingId }),
+        }),
+      );
+    } catch {
+      throw unavailable();
+    }
+    if (!res.ok) throw unavailable();
+    return (await res.json()) as { action?: string };
+  }
+
   private commitPoint(): void {
     this.assertNotFenced();
     this.state.storage.sql.exec(
@@ -997,7 +1118,10 @@ export class UserDO {
         events = { snapshot: rehomed.snapshot, delta: rehomed.delta, authors: rehomed.authors, already_rehomed: false };
       } catch (e) {
         if (!(e instanceof RehomeError) || e.code !== "rehome_target_not_empty") throw e;
-        events = { snapshot: 0, delta: 0, authors: await verifyRehomed(source, target), already_rehomed: true };
+        const authors = await verifyRehomed(source, target);
+        // An earlier run may have stopped between verify and adoption.
+        await adoptLogOffsets(source, target);
+        events = { snapshot: 0, delta: 0, authors, already_rehomed: true };
       }
       const record = await this.tenantBlobRefs();
       if (record === null) throw tenantDbUnavailable();
@@ -1722,7 +1846,12 @@ export class UserDO {
       const sourceFenced = this.sourceFence() !== null;
       const targetStaged = this.stagedTarget() !== null;
       const targetActivated = this.env.TENANT_DB_ID === undefined || this.meta("migration_activated") !== null;
-      if (!isMigration && !sourceFenced && !targetStaged && targetActivated) {
+      // The worker's own operator calls (holder sync #29536, the meter
+      // rollup #23109) are not tenant requests: they neither count nor
+      // meet the request cap. Only the worker sets their headers; the
+      // front door strips both from client requests.
+      const internalCall = req.headers.get(HDR_BLOB_HOLDER) === "1" || req.headers.get(HDR_METER_ROLLUP) === "1";
+      if (!isMigration && !internalCall && !sourceFenced && !targetStaged && targetActivated) {
         this.state.storage.sql.exec(
           "INSERT INTO meta (key, value) VALUES ('requests', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
         );
@@ -1748,7 +1877,7 @@ export class UserDO {
       // toward the window either; the export proof checks are
       // unchanged.
       const capExempt = req.method === "GET" && CAP_EXEMPT_PATHS.has(url.pathname);
-      if (requestCap !== null && !capExempt) this.admitRequest(requestCap, !sourceFenced);
+      if (requestCap !== null && !capExempt && !internalCall) this.admitRequest(requestCap, !sourceFenced);
       // #15483: the placement fact, then the request's own contract
       // preconditions. A caller that presents a placement generation
       // must present the current one (#5867 §2.3); one that names a
@@ -1796,6 +1925,17 @@ export class UserDO {
             ceiling: budget.ceiling,
             thresholds: DEFAULT_LADDER_THRESHOLDS,
           },
+        });
+      }
+      if (url.pathname === METER_ROLLUP_PATH && req.method === "GET") {
+        if (req.headers.get(HDR_METER_ROLLUP) !== "1") throw new FailClosed(404, "not_found", "no such route");
+        // Content-free (#23109): counts and byte totals only.
+        const usage = this.usage();
+        const log = this.eventLog();
+        return json({
+          ...usage,
+          log_head: log.residency === "do" ? log.store.logHead() : await log.store.logHead(),
+          budget_step: (await this.tenantBudget()).step,
         });
       }
       if (isUsage) {
@@ -2016,20 +2156,18 @@ export class UserDO {
         // The sync set beyond the caller's per-author frontiers, in
         // key order, bounded in count and bytes. Positions are the
         // resumption mechanism: a caller that lost state pulls from
-        // zero and replays into its empty store.
-        const entries = (await store.syncEntries())
-          .filter((e) => e.seq >= (positions.get(e.author) ?? 0))
-          .sort((a, b) => (a.author < b.author ? -1 : a.author > b.author ? 1 : a.seq - b.seq));
+        // zero and replays into its empty store. Both stores read only
+        // the authors past their frontier, not the whole sync set.
+        const log = this.eventLog();
+        const page =
+          log.residency === "do"
+            ? log.store.eventsFrom(positions, maxEvents)
+            : await log.store.eventsFrom(positions, maxEvents);
         const batch: Uint8Array[] = [];
         let batchBytes = 4; // the encoded count prefix encodeBatch writes
-        let more = false;
-        for (const entry of entries) {
-          const held = await store.heldEvent(entry.id);
-          if (!held) continue;
-          if (
-            batch.length >= maxEvents ||
-            batchBytes + encodedEventBytes(held.bytes) > DEFAULT_BRIDGE_LIMITS.maxBatchBytes
-          ) {
+        let more = page.more;
+        for (const held of page.events) {
+          if (batchBytes + encodedEventBytes(held.bytes) > DEFAULT_BRIDGE_LIMITS.maxBatchBytes) {
             if (batch.length === 0) {
               // The first event alone cannot fit any batch under
               // the bound: refuse by name rather than answer with
@@ -2138,6 +2276,57 @@ export class UserDO {
         this.openBridgeSession(server, attachment);
         return new Response(null, { status: 101, webSocket: client } as unknown as ResponseInit);
       }
+      if (url.pathname === "/v1/log" || url.pathname.startsWith("/v1/log/")) {
+        // #22870: the tenant's own commit order and consumer groups.
+        const run = async () => {
+          const log = this.eventLog();
+          if (log.residency === "do") {
+            const store = log.store;
+            return await handleLogRoute(
+              req,
+              url,
+              {
+                logOffsetsReady: () => store.logOffsetsReady(),
+                logHead: () => store.logHead(),
+                logOffsetsAfter: (after, limit) => store.logOffsetsAfter(after, limit),
+                eventAt: async (author, seq) => store.storedAt(author, seq),
+              },
+              durableConsumerSql(this.state.storage.sql as never),
+            );
+          }
+          const store = log.store;
+          await store.ensureSchemaOnce();
+          return await handleLogRoute(
+            req,
+            url,
+            {
+              logOffsetsReady: () => store.logOffsetsReady(),
+              logHead: () => store.logHead(),
+              logOffsetsAfter: (after, limit) => store.logOffsetsAfter(after, limit),
+              eventAt: async (author, seq) => {
+                const event = await store.storedEvent(author, seq);
+                return event === null ? null : { id: event.id, bytes: event.bytes };
+              },
+            },
+            d1ConsumerSql(this.env.TENANT_DB as never),
+          );
+        };
+        const res = req.method === "GET" ? await run() : await this.serializedWrite(run);
+        if (res !== null) return res;
+      }
+      if (url.pathname === "/v1/blob-holders/sync" && req.method === "POST") {
+        return await this.serializedWrite(async () =>
+          json(
+            await this.syncBlobHolders(
+              req,
+              url,
+              bindingId,
+              jurisdiction as Jurisdiction,
+              clientSideEncryption,
+            ),
+          ),
+        );
+      }
       const blobHashMatch = url.pathname.match(/^\/v1\/blobs\/([0-9a-f]{64})$/);
       if (url.pathname === "/v1/blobs" && req.method === "PUT") {
         return await this.serializedWrite(async () => {
@@ -2163,7 +2352,18 @@ export class UserDO {
           const priorRef = this.state.storage.sql.exec("SELECT hash FROM blobs WHERE hash = ?", hash).toArray();
           await this.admitWrite("write", priorRef.length === 0 ? bytes.byteLength : 0);
           const key = blobObjectKey(bindingId, hash, clientSideEncryption);
-          const existing = await bucket.head(key);
+          // #29536: register this binding as a holder of shared
+          // plaintext bytes before they are reused, so the holder
+          // ledger never collects bytes a reference still needs. A
+          // `restage` answer means the bytes were fenced for delete:
+          // put them again instead of trusting a head that may race
+          // the delete.
+          let restage = false;
+          if (!clientSideEncryption && priorRef.length === 0) {
+            const admitted = await this.blobHolderCall(jurisdiction as Jurisdiction, hash, bindingId, "admit");
+            restage = admitted?.action === "restage";
+          }
+          const existing = restage ? null : await bucket.head(key);
           if (!existing) await bucket.put(key, bytes);
           const createdAt = new Date().toISOString();
           // #15538: the tenant's D1 record is authoritative, so it is
@@ -2241,13 +2441,42 @@ export class UserDO {
           this.state.storage.sql.exec("DELETE FROM blobs WHERE hash = ?", hash);
           this.commit();
           // The reference is gone, so this user can no longer reach
-          // the bytes. The R2 object itself is deliberately NOT
-          // deleted here: identical content may be referenced by
-          // other users' objects, whose references this DO cannot
-          // see, and deleting shared bytes would break their reads.
-          // Byte reclamation is the GC work (#9935 family), never a
-          // side effect of one user's delete.
-          return json({ hash, deleted: true });
+          // the bytes. Plaintext bytes live under the bare hash and are
+          // deduped across users, whose references this DO cannot see,
+          // so their R2 object is NOT deleted here: deleting shared
+          // bytes would break other users' reads, and reclaiming them
+          // is the cross-tenant GC work (#9935 family).
+          //
+          // Client-encrypted bytes are different (#22238): their key is
+          // `cse/<binding>/<hash>`, deduped only within this binding,
+          // so this object's `blobs` table is their only possible
+          // referencer. Uploads and deletes for this binding run
+          // through the same serialized gate, so no upload can race the
+          // delete below, and the reference rows are already gone, so
+          // no later read can find a reference without bytes. A failed
+          // R2 delete leaves an unreachable orphan, never a broken
+          // reference; the route reports it as `reclaimed: false`.
+          if (!clientSideEncryption) {
+            // #29536: release this binding's holder row last. A failed
+            // release leaves an extra holder, which only delays GC.
+            try {
+              await this.blobHolderCall(jurisdiction as Jurisdiction, hash, bindingId, "release");
+            } catch {
+              // The reference is already gone; the bytes wait for the
+              // next holder sync, which retries this release.
+              this.setMeta(`${HOLDER_RELEASE_PENDING}${hash}`, "1");
+            }
+            return json({ hash, deleted: true, reclaimed: false });
+          }
+          let reclaimed = true;
+          try {
+            await blobsBindingFor(this.env, jurisdiction as Jurisdiction).delete(
+              blobObjectKey(bindingId, hash, clientSideEncryption),
+            );
+          } catch {
+            reclaimed = false;
+          }
+          return json({ hash, deleted: true, reclaimed });
         });
       }
       const kvMatch = url.pathname.match(/^\/v1\/kv\/([A-Za-z0-9._-]{1,128})$/);

@@ -3,6 +3,7 @@ import sector.Sector
 import econ.Currency
 import social.Identity
 import social.Chat
+import json.JsonText
 
 # Star Sector BBS: Trade Wars 2002-inspired sector-trading door game.
 # Pure deterministic Roc wrapping id-star-sector, id-economy, and id-social.
@@ -1417,33 +1418,11 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 bool_str : Bool -> Str
 bool_str = |b| if b { "true" } else { "false" }
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 market_json : Model -> Str
 market_json = |m| {
     q = sector_quotes(m.seed, m.day, m.sector)
     def = sector_def(m.seed, m.sector)
-    "{\"sector\":${m.sector.to_str()},\"name\":${json_quote(def.name)},\"fuel_price\":${def.fuel_price.to_str()},\"ore\":{\"buy\":${q.ore_buy.to_str()},\"sell\":${q.ore_sell.to_str()}},\"organics\":{\"buy\":${q.org_buy.to_str()},\"sell\":${q.org_sell.to_str()}},\"equipment\":{\"buy\":${q.eq_buy.to_str()},\"sell\":${q.eq_sell.to_str()}}}"
+    "{\"sector\":${m.sector.to_str()},\"name\":${JsonText.quote(def.name)},\"fuel_price\":${def.fuel_price.to_str()},\"ore\":{\"buy\":${q.ore_buy.to_str()},\"sell\":${q.ore_sell.to_str()}},\"organics\":{\"buy\":${q.org_buy.to_str()},\"sell\":${q.org_sell.to_str()}},\"equipment\":{\"buy\":${q.eq_buy.to_str()},\"sell\":${q.eq_sell.to_str()}}}"
 }
 
 records : Model -> Str
@@ -1456,10 +1435,10 @@ records = |m| {
         Err(_) => Bool.False
     }
     summary = "Star Sector BBS Day ${m.day.to_str()}, ${rank}, ${worth.to_str()} CR net worth"
-    app_result = "{\"app_id\":\"star-sector-bbs\",\"result_kind\":\"score\",\"players\":[\"p1\"],\"score\":${worth.to_str()},\"outcome\":${json_quote(m.phase)},\"summary\":${json_quote(summary)}}"
-    triples_json = "[${Str.join_with(List.map(graph_triples(m), json_quote), ",")}]"
+    app_result = "{\"app_id\":\"star-sector-bbs\",\"result_kind\":\"score\",\"players\":[\"p1\"],\"score\":${worth.to_str()},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
+    triples_json = "[${Str.join_with(List.map(graph_triples(m), JsonText.quote), ",")}]"
     chat_count = List.len(Chat.channel_history(m.chat, Global))
-    "{\"app_result\":${app_result},\"conserved\":${bool_str(conserved)},\"market\":${market_json(m)},\"day\":${m.day.to_str()},\"turns_left\":${m.turns_left.to_str()},\"net_worth\":${worth.to_str()},\"credits\":${pilot_credits(m).to_str()},\"savings\":${savings_balance(m).to_str()},\"sector\":${m.sector.to_str()},\"fuel\":${m.fuel.to_str()},\"max_fuel\":${max_fuel(m.upgrades).to_str()},\"hull\":${m.hull.to_str()},\"max_hull\":${max_hull(m.upgrades).to_str()},\"cargo_used\":${cargo_used(m.cargo).to_str()},\"cargo_cap\":${cargo_cap(m.upgrades).to_str()},\"rank\":${json_quote(rank)},\"contract_met\":${bool_str(m.contract_met)},\"callsign\":${json_quote(m.callsign)},\"warps\":${m.warps.to_str()},\"trades\":${List.len(m.trades).to_str()},\"chat_count\":${chat_count.to_str()},\"core_milestone\":${bool_str(Sector.milestone(m.core_state))},\"core_replay_ok\":${bool_str(core_ok)},\"graph_records\":${triples_json}}"
+    "{\"app_result\":${app_result},\"conserved\":${bool_str(conserved)},\"market\":${market_json(m)},\"day\":${m.day.to_str()},\"turns_left\":${m.turns_left.to_str()},\"net_worth\":${worth.to_str()},\"credits\":${pilot_credits(m).to_str()},\"savings\":${savings_balance(m).to_str()},\"sector\":${m.sector.to_str()},\"fuel\":${m.fuel.to_str()},\"max_fuel\":${max_fuel(m.upgrades).to_str()},\"hull\":${m.hull.to_str()},\"max_hull\":${max_hull(m.upgrades).to_str()},\"cargo_used\":${cargo_used(m.cargo).to_str()},\"cargo_cap\":${cargo_cap(m.upgrades).to_str()},\"rank\":${JsonText.quote(rank)},\"contract_met\":${bool_str(m.contract_met)},\"callsign\":${JsonText.quote(m.callsign)},\"warps\":${m.warps.to_str()},\"trades\":${List.len(m.trades).to_str()},\"chat_count\":${chat_count.to_str()},\"core_milestone\":${bool_str(Sector.milestone(m.core_state))},\"core_replay_ok\":${bool_str(core_ok)},\"graph_records\":${triples_json}}"
 }
 
 # --- Canonical versioned snapshot / restore (SS1:<seed>:<encoded_history>) ---
