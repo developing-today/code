@@ -9,7 +9,7 @@
 
 ## 1. Specification Summary
 
-**RFC 9432** (*DNS Catalog Zones*, Standards Track, July 2023) standardizes a DNS-native mechanism for automatically provisioning and synchronizing the **list of served zones** (and per-zone configuration properties) from a primary authoritative name server to secondary name servers using ordinary DNS zone transfer mechanisms (AXFR/IXFR and NOTIFY), rather than out-of-band configuration management scripts.
+**RFC 9432** (_DNS Catalog Zones_, Standards Track, July 2023) standardizes a DNS-native mechanism for automatically provisioning and synchronizing the **list of served zones** (and per-zone configuration properties) from a primary authoritative name server to secondary name servers using ordinary DNS zone transfer mechanisms (AXFR/IXFR and NOTIFY), rather than out-of-band configuration management scripts.
 
 ## 2. Catalog Zone Structure and Schema Mechanics
 

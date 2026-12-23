@@ -44,5 +44,5 @@ receivers:
 
 ## 5. References
 
-1. *Go Package Docs -- `wavefrontreceiver`*: https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/wavefrontreceiver
-2. *opentelemetry-collector-contrib Module Index*: https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib
+1. _Go Package Docs -- `wavefrontreceiver`_: https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/wavefrontreceiver
+2. _opentelemetry-collector-contrib Module Index_: https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib

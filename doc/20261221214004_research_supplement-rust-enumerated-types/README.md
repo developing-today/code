@@ -18,19 +18,21 @@ An enum with only unit-like variants is called a **field-less** (or unit-only) e
 ## 2. Discriminants and Casting
 
 Every enum variant has an associated **discriminant** integer value:
+
 - By default, the discriminant type is `isize` for field-less enums with explicit discriminants or the smallest integer type sufficient under default `#[repr(Rust)]` layout.
 - Implicit discriminants start at `0` for the first variant and increment by `1` from the preceding variant's discriminant.
 - Explicit discriminants (`Variant = const_expr`) are permitted on field-less enums and -- since Rust 1.66 -- on enums with fields when a primitive representation (`#[repr(u8)]`, `#[repr(i32)]`, etc.) is specified.
-- **Casting (`as`)**: A field-less enum value can be cast to any integer type via `e as usize` (or another integer type), yielding its discriminant value (sign-extended or zero-extended according to the discriminant type). Casting an arbitrary integer *back* to an enum is not built into `as` because an invalid discriminant would violate Rust's validity invariant (immediate UB).
+- **Casting (`as`)**: A field-less enum value can be cast to any integer type via `e as usize` (or another integer type), yielding its discriminant value (sign-extended or zero-extended according to the discriminant type). Casting an arbitrary integer _back_ to an enum is not built into `as` because an invalid discriminant would violate Rust's validity invariant (immediate UB).
 
 ## 3. Memory Representation and Niche Optimization
 
 Under the default `#[repr(Rust)]` representation, the compiler makes no stability guarantee about tag size, tag placement, or field ordering, enabling two key optimizations:
 
-- **Niche optimization**: For a two-variant enum where one variant is unit-like (or zero-sized) and the other carries a type with invalid bit patterns (a *niche*, such as `&T`, `NonNull<T>`, `NonZeroU32`, `bool`, or `char`), the compiler can store the tag inside an invalid bit pattern of the payload, eliminating the separate discriminant byte(s). Canonical example: `size_of::<Option<&T>>() == size_of::<&T>()`.
+- **Niche optimization**: For a two-variant enum where one variant is unit-like (or zero-sized) and the other carries a type with invalid bit patterns (a _niche_, such as `&T`, `NonNull<T>`, `NonZeroU32`, `bool`, or `char`), the compiler can store the tag inside an invalid bit pattern of the payload, eliminating the separate discriminant byte(s). Canonical example: `size_of::<Option<&T>>() == size_of::<&T>()`.
 - **Zero-sized enums**: A single-variant enum with zero-sized fields (or an uninhabited zero-variant enum) has size `0`.
 
 For FFI or binary-layout stability, Rust provides explicit representation attributes:
+
 - **`#[repr(C)]`**: Matches the platform C `enum` ABI for field-less enums, or lays out a tagged union as a C struct `{ tag, union_payload }` for enums with fields.
 - **`#[repr(u8)]` / `#[repr(i32)]` / etc.**: Fixes the discriminant integer type. Combining `#[repr(C, u8)]` fixes both the tag width and the C-compatible struct-of-tag-and-union layout.
 

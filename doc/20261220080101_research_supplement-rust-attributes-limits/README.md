@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b449` / Track D (`D595-D597`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *The Rust Reference -- Attributes: Limits*, `https://doc.rust-lang.org/reference/attributes/limits.html`
+- **Primary Source**: _The Rust Reference -- Attributes: Limits_, `https://doc.rust-lang.org/reference/attributes/limits.html`
 
 ## 1. Purpose
 

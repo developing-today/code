@@ -3,7 +3,7 @@
 - **Track / Slice**: Track G (`G637-G639`)
 - **Batch**: `21513-b481` (`offset-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: OpenTelemetry Collector Contrib, *InfluxDB Receiver* (`github.com/open-telemetry/opentelemetry-collector-contrib/receiver/influxdbreceiver`), `https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/influxdbreceiver` (conversion schema: `https://github.com/influxdata/influxdb-observability`; schema detection edge case: `https://github.com/open-telemetry/opentelemetry-collector-contrib/issues/30433`)
+- **Primary Source**: OpenTelemetry Collector Contrib, _InfluxDB Receiver_ (`github.com/open-telemetry/opentelemetry-collector-contrib/receiver/influxdbreceiver`), `https://pkg.go.dev/github.com/open-telemetry/opentelemetry-collector-contrib/receiver/influxdbreceiver` (conversion schema: `https://github.com/influxdata/influxdb-observability`; schema detection edge case: `https://github.com/open-telemetry/opentelemetry-collector-contrib/issues/30433`)
 
 ## 1. Purpose and HTTP Ingestion Surface
 

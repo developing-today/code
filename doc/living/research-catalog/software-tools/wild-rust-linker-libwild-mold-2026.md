@@ -21,13 +21,14 @@ Linking is often the single largest serial bottleneck in Rust incremental edit-c
 
 ## 2. Architecture, OS Contention & Filesystem Gotchas
 
-| Linker | Language | Strengths (Verified 2026) | Notable Limitations & Gotchas |
-| :--- | :--- | :--- | :--- |
-| **`rust-lld`** | C++ (LLVM) | Default on `x86_64-unknown-linux-gnu` since Rust `1.90.0`; rock-solid ELF/Mach-O/PE/Wasm/LTO parity | Slower than `mold`/`wild` on very large binaries; no incremental ELF patching yet. |
-| **`wild`** (`wild-linker/wild`) | Rust | Ultra-fast parallel ELF + Wasm (default Oct 2026) + `libwild` in-memory API + Gold LTO plugin + Linux kernel modules | Wasm debug info not yet supported; macOS port still experimental (not default yet); LTO plugin path is slow for mixed C/C++. |
-| **`mold`** | C++ | Mature, battle-tested massively parallel ELF linker (`arXiv:2608.23228`) | Linux/ELF only (commercial `sold` for macOS); no in-process Rust library API. |
+| Linker                          | Language   | Strengths (Verified 2026)                                                                                            | Notable Limitations & Gotchas                                                                                                |
+| :------------------------------ | :--------- | :------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| **`rust-lld`**                  | C++ (LLVM) | Default on `x86_64-unknown-linux-gnu` since Rust `1.90.0`; rock-solid ELF/Mach-O/PE/Wasm/LTO parity                  | Slower than `mold`/`wild` on very large binaries; no incremental ELF patching yet.                                           |
+| **`wild`** (`wild-linker/wild`) | Rust       | Ultra-fast parallel ELF + Wasm (default Oct 2026) + `libwild` in-memory API + Gold LTO plugin + Linux kernel modules | Wasm debug info not yet supported; macOS port still experimental (not default yet); LTO plugin path is slow for mixed C/C++. |
+| **`mold`**                      | C++        | Mature, battle-tested massively parallel ELF linker (`arXiv:2608.23228`)                                             | Linux/ELF only (commercial `sold` for macOS); no in-process Rust library API.                                                |
 
 ### Verified Kernel & Filesystem Bottlenecks (Wild Oct/Aug 2026 Releases)
+
 - **Linux Per-Inode Mutex Thread Cap**: On high-core-count CPUs (e.g., 64+ thread Threadripper hosts), spawning unbounded linker threads writing to the same output file triggers severe kernel contention on Linux's per-inode mutex. `wild` (Oct 2026) explicitly **caps default threads at 32** (override via `--threads`) to avoid performance cliffs.
 - **Filesystem `mmap` & `fallocate` Pitfalls**: `wild` uses `fallocate` + hugepages on **`ext4`/`xfs`** (`#2468`) for peak throughput, while explicitly **disabling output-file `mmap` on `btrfs` and `vfat`** (Aug 2026) due to pathological CoW/page-fault overhead—recommending `ext4`/`xfs`/`tmpfs` for build directories whenever possible.
 

@@ -503,6 +503,7 @@ crates/                       # Workspace crates in pkgs/id/Cargo.toml
 ├── id-pcap/                  # ID-PCAP-v1 phase capture writer/reader (non-default)
 ├── id-android-remote/        # Android Iroh remote-drive bridge (non-default)
 ├── id-bevy-bridge/           # Bevy world projection bridge (non-default)
+├── id-wire/                  # Zero-dependency no_std + alloc WireProfile::Thin postcard-v1 codec (non-default)
 └── id-bevy-presenter/        # Bevy 2D presenter-client reference app (non-default)
 
 firmware/                     # ESP32 firmware skeleton (non-default member)
@@ -520,6 +521,7 @@ e2e/                     # Playwright E2E tests
 ├── tests/file-batch.spec.ts              # batch file operations
 ├── tests/file-create-ready.spec.ts       # file creation readiness
 ├── tests/file-operations.spec.ts         # file/tag operations
+├── tests/hosting-persistence.spec.ts     # hosting persistence
 ├── tests/navigation.spec.ts              # navigation + SPA
 ├── tests/offline-drafts.spec.ts          # offline drafts
 ├── tests/offline-service-worker.spec.ts  # offline service worker

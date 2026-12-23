@@ -1,10 +1,10 @@
-# Research Supplement: Fred B. Schneider (1990) -- *Implementing Fault-Tolerant Services Using the State Machine Approach*
+# Research Supplement: Fred B. Schneider (1990) -- _Implementing Fault-Tolerant Services Using the State Machine Approach_
 
 - **Track / Slice**: Track A (A649-A651)
 - **Batch**: `21513-b488` (`code-producer-seat`)
 - **Base Commit**: `7e2bab0bca66e0c573155eb82582f36f86a46d5c`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Fred B. Schneider, *Implementing Fault-Tolerant Services Using the State Machine Approach: A Tutorial*, ACM Computing Surveys, Vol. 22, No. 4, pp. 299-319, December 1990 ([Cornell CS PDF](https://www.cs.cornell.edu/fbs/publications/SMSurvey.pdf))
+- **Primary Source**: Fred B. Schneider, _Implementing Fault-Tolerant Services Using the State Machine Approach: A Tutorial_, ACM Computing Surveys, Vol. 22, No. 4, pp. 299-319, December 1990 ([Cornell CS PDF](https://www.cs.cornell.edu/fbs/publications/SMSurvey.pdf))
 
 ## 1. The State Machine Model (Determinism Requirement)
 
@@ -19,10 +19,10 @@ The foundational **semantic characterization** requires **determinism**: the out
 
 To construct a `t`-fault-tolerant service, the state machine is replicated across an ensemble of independent servers. Correctness reduces to **Replica Coordination**: every non-faulty replica must receive and process the **exact same sequence of requests**. Schneider decomposes Replica Coordination into two orthogonal requirements:
 
-| Requirement | Guarantee |
-| --- | --- |
+| Requirement   | Guarantee                                                                                                                                                                                                                           |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Agreement** | Every non-faulty state-machine replica receives every request (satisfied via an interactive-consistency / reliable broadcast protocol satisfying IC1 and IC2, where either the client or a designated replica acts as transmitter). |
-| **Order** | Every non-faulty state-machine replica processes the requests it receives in the **same relative order** (using logical clocks, sequence-numbered FIFO channels, or synchronized time-based stability tests). |
+| **Order**     | Every non-faulty state-machine replica processes the requests it receives in the **same relative order** (using logical clocks, sequence-numbered FIFO channels, or synchronized time-based stability tests).                       |
 
 ## 3. Failure Models and Dynamic Reconfiguration
 

@@ -65,7 +65,11 @@ def parse_surface_tables(text: str):
             current_heading = line.strip()
             i += 1
             continue
-        if line.startswith("|") and i + 1 < len(lines) and re.match(r"^\|\s*-+", lines[i + 1]):
+        if (
+            line.startswith("|")
+            and i + 1 < len(lines)
+            and re.match(r"^\|\s*-+", lines[i + 1])
+        ):
             header_cols = len([c for c in line.strip().strip("|").split("|")])
             rows = []
             j = i + 2
@@ -77,7 +81,11 @@ def parse_surface_tables(text: str):
                         cells = cells[:-1]
                     rows.append((j + 1, cells))
                     j += 1
-                elif row_line.strip() == "" and j + 1 < len(lines) and lines[j + 1].startswith("|"):
+                elif (
+                    row_line.strip() == ""
+                    and j + 1 < len(lines)
+                    and lines[j + 1].startswith("|")
+                ):
                     # Tolerate an accidental blank line mid-table in parsing;
                     # surface-level row checks still inspect every row.
                     j += 1
@@ -113,7 +121,9 @@ def audit_live_repo_drift() -> int:
     }
     missing_s4 = sorted(set(wf_crons) - s4_listed)
     orphaned_s4 = sorted(s4_listed - set(wf_crons))
-    print(f"Surface 4: {len(wf_crons)} scheduled workflows on disk, {len(s4_listed)} listed")
+    print(
+        f"Surface 4: {len(wf_crons)} scheduled workflows on disk, {len(s4_listed)} listed"
+    )
     print(f"  Missing from Surface 4 ({len(missing_s4)}): {missing_s4}")
     print(f"  Orphaned in Surface 4 ({len(orphaned_s4)}): {orphaned_s4}")
     return 0

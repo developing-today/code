@@ -2,7 +2,7 @@
 
 - **Batch / Track / Cells**: `21513-b464` / Track D (Rust Language Reference) / `D616-D618`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *The Rust Reference*, Chapter 12.3 "Preludes" (`[names.preludes]`) and Chapter 12 "Names" (`[names]`).
+- **Primary Source**: _The Rust Reference_, Chapter 12.3 "Preludes" (`[names.preludes]`) and Chapter 12 "Names" (`[names]`).
   - Preludes chapter: <https://doc.rust-lang.org/reference/names/preludes.html>
   - Names overview: <https://doc.rust-lang.org/reference/names.html>
 

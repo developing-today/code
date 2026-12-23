@@ -1,7 +1,7 @@
 # Research Supplement: RFC 3649 -- HighSpeed TCP for Large Congestion Windows
 
 - **Batch**: `21513-b500` (`code-producer-seat`, Track B `B664-B666`)
-- **Primary Source**: S. Floyd, *HighSpeed TCP for Large Congestion Windows*, IETF RFC 3649, Experimental, December 2003 ([RFC Editor TCP Subject Index](https://www.rfc-editor.org/subjects/tcp/), [RFC 3649 Text](https://ftp.kaist.ac.kr/rfc/rfc3649.txt.pdf)).
+- **Primary Source**: S. Floyd, _HighSpeed TCP for Large Congestion Windows_, IETF RFC 3649, Experimental, December 2003 ([RFC Editor TCP Subject Index](https://www.rfc-editor.org/subjects/tcp/), [RFC 3649 Text](https://ftp.kaist.ac.kr/rfc/rfc3649.txt.pdf)).
 - **Related Standards**: RFC 5681 (TCP Congestion Control), RFC 8312 / RFC 9438 (CUBIC for Fast Long-Distance Networks).
 
 ## 1. The Standard TCP Scaling Bottleneck (Sections 1-2)
@@ -40,5 +40,5 @@ HighSpeed TCP was one of the foundational experimental designs in the IETF's hig
 
 ## 5. References
 
-1. S. Floyd, *RFC 3649: HighSpeed TCP for Large Congestion Windows*, December 2003: https://www.rfc-editor.org/subjects/tcp/
-2. *RFC 3649 Full Text Mirror*: https://ftp.kaist.ac.kr/rfc/rfc3649.txt.pdf
+1. S. Floyd, _RFC 3649: HighSpeed TCP for Large Congestion Windows_, December 2003: https://www.rfc-editor.org/subjects/tcp/
+2. _RFC 3649 Full Text Mirror_: https://ftp.kaist.ac.kr/rfc/rfc3649.txt.pdf

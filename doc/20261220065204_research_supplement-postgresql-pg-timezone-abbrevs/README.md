@@ -15,11 +15,11 @@ The PostgreSQL system view `pg_timezone_abbrevs` lists the time zone abbreviatio
 
 ## 2. Column Schema
 
-| Column | Type | Description |
-| :--- | :--- | :--- |
-| `abbrev` | `text` | Time zone abbreviation recognized by datetime input routines |
-| `utc_offset` | `interval` | Offset from UTC (positive means east of Greenwich) |
-| `is_dst` | `bool` | `true` if the abbreviation represents a daylight-savings offset |
+| Column       | Type       | Description                                                     |
+| :----------- | :--------- | :-------------------------------------------------------------- |
+| `abbrev`     | `text`     | Time zone abbreviation recognized by datetime input routines    |
+| `utc_offset` | `interval` | Offset from UTC (positive means east of Greenwich)              |
+| `is_dst`     | `bool`     | `true` if the abbreviation represents a daylight-savings offset |
 
 ## 3. Configuration Constraints vs. `pg_timezone_names`
 

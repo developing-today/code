@@ -3,7 +3,7 @@
 - **Track / Slice**: Track D (`D634-D636`)
 - **Batch**: `21513-b478` (`code-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *Loop expressions -- The Rust Reference*, `https://doc.rust-lang.org/reference/expressions/loop-expr.html` (with divergence rules cross-referenced at `https://doc.rust-lang.org/reference/divergence.html`)
+- **Primary Source**: _Loop expressions -- The Rust Reference_, `https://doc.rust-lang.org/reference/expressions/loop-expr.html` (with divergence rules cross-referenced at `https://doc.rust-lang.org/reference/divergence.html`)
 
 ## 1. The Four Loop Expression Forms
 
@@ -26,12 +26,12 @@ The Rust Reference defines four loop expression categories:
 
 ## 3. Break Values and Divergence Rules
 
-| Construct | Value / Type Rule | Divergence (`!`) Behavior |
-| --- | --- | --- |
-| `loop` without associated `break` | Type is `!` | Always diverges (`expr.loop.infinite.diverging`). |
-| `loop` with associated `break` | Type must unify with all associated `break EXPR` operands (bare `break` supplies `()`). | Does not diverge if any `break` operand does not diverge; diverges if all `break` operands diverge (`expr.loop.break-value.diverging`). |
-| `break` / `continue` expression itself | Type is `!` | Transfers control immediately; never produces a value at the statement site. |
-| Labeled block `'a: { ... }` | Type unifies the tail expression and any `break 'a EXPR` operands. | Follows `loop.block-labels.type` and block divergence rules. |
+| Construct                              | Value / Type Rule                                                                       | Divergence (`!`) Behavior                                                                                                               |
+| -------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `loop` without associated `break`      | Type is `!`                                                                             | Always diverges (`expr.loop.infinite.diverging`).                                                                                       |
+| `loop` with associated `break`         | Type must unify with all associated `break EXPR` operands (bare `break` supplies `()`). | Does not diverge if any `break` operand does not diverge; diverges if all `break` operands diverge (`expr.loop.break-value.diverging`). |
+| `break` / `continue` expression itself | Type is `!`                                                                             | Transfers control immediately; never produces a value at the statement site.                                                            |
+| Labeled block `'a: { ... }`            | Type unifies the tail expression and any `break 'a EXPR` operands.                      | Follows `loop.block-labels.type` and block divergence rules.                                                                            |
 
 ## 4. Specification-Generation Relevance
 

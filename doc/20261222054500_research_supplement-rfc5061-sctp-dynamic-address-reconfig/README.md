@@ -2,7 +2,7 @@
 
 - **Issue Tracking**: Refs #21513, Refs #18437, Refs #20785
 - **Track / Slot**: Track B (`B697-B699`)
-- **Primary Standard**: IETF RFC 5061 (September 2007), *Stream Control Transmission Protocol (SCTP) Dynamic Address Reconfiguration*
+- **Primary Standard**: IETF RFC 5061 (September 2007), _Stream Control Transmission Protocol (SCTP) Dynamic Address Reconfiguration_
 - **Related Standards**: RFC 9260 (SCTP, obsoleting RFC 4960), RFC 4895 (SCTP Authenticated Chunks)
 - **Producer Mode**: Docs-only research supplement (`compiled_by_producer: false`)
 
@@ -25,7 +25,7 @@ Base SCTP (RFC 4960 / RFC 9260) binds a fixed set of IPv4 and/or IPv6 transport 
 - **Address Parameter**: Identifies an existing association address (or wildcard `0.0.0.0` / `::`) used to look up the association if needed.
 - **ASCONF Parameter List**: One or more TLV parameters, each carrying a 32-bit **ASCONF-Request Correlation ID** used to correlate per-parameter responses inside `ASCONF-ACK`:
   - `0xC001` -- **Add IP Address**: Adds the specified IPv4 (`0x0005`) or IPv6 (`0x0006`) address to the peer's association address list.
-  - `0xC002` -- **Delete IP Address**: Removes an existing IP address from the association. MUST NOT delete the last remaining address of an association (otherwise rejected with Error Cause `0x00A0`: *Request to Delete Last Remaining IP Address*).
+  - `0xC002` -- **Delete IP Address**: Removes an existing IP address from the association. MUST NOT delete the last remaining address of an association (otherwise rejected with Error Cause `0x00A0`: _Request to Delete Last Remaining IP Address_).
   - `0xC004` -- **Set Primary Address**: Advises the peer to use the specified address as its primary destination address.
   - `0xC003` -- **Error Cause Indication**: Carried in `ASCONF-ACK` to report failure for a specific Correlation ID.
   - `0xC005` -- **Success Indication**: Optional explicit per-parameter acknowledgment in `ASCONF-ACK`.
@@ -38,14 +38,14 @@ Base SCTP (RFC 4960 / RFC 9260) binds a fixed set of IPv4 and/or IPv6 transport 
 
 ## 4. State Machine, Ordering, and Retransmission Rules
 
-| Rule | Normative Requirement (RFC 5061 Section 5) |
-| :--- | :--- |
-| In-flight concurrency | At most ONE `ASCONF` chunk may be in flight at a time per endpoint (stop-and-wait on Serial Number). |
-| Retransmission timer | Sender starts `T4-RTO` (initialized to the destination's `RTO`). On expiry, retransmit the same `ASCONF` with identical Serial Number, double `RTO`, and increment error counters. |
-| Duplicate detection | Receiver caches the last sent `ASCONF-ACK` (and its Serial Number). If an `ASCONF` arrives with `Serial == Last_Processed_Serial`, receiver re-sends the cached `ASCONF-ACK` without re-executing mutations. |
-| Out-of-sequence Serial | If `Serial != Expected_Serial` and `Serial != Last_Processed_Serial`, the `ASCONF` is silently discarded. |
-| Source address deletion | Deleting the IP address currently used as the source of the `ASCONF` packet itself is disallowed (`0x00A2`: *Request to Delete Source IP Address*). |
-| Unresolved address | Deleting or setting primary on an address not part of the association triggers `0x00A1` or `0x00A3` (*Operation Refused Due to Resource Shortage* / *Request to Delete Source IP Address* / *Association Aborted* depending on cause). |
+| Rule                    | Normative Requirement (RFC 5061 Section 5)                                                                                                                                                                                             |
+| :---------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| In-flight concurrency   | At most ONE `ASCONF` chunk may be in flight at a time per endpoint (stop-and-wait on Serial Number).                                                                                                                                   |
+| Retransmission timer    | Sender starts `T4-RTO` (initialized to the destination's `RTO`). On expiry, retransmit the same `ASCONF` with identical Serial Number, double `RTO`, and increment error counters.                                                     |
+| Duplicate detection     | Receiver caches the last sent `ASCONF-ACK` (and its Serial Number). If an `ASCONF` arrives with `Serial == Last_Processed_Serial`, receiver re-sends the cached `ASCONF-ACK` without re-executing mutations.                           |
+| Out-of-sequence Serial  | If `Serial != Expected_Serial` and `Serial != Last_Processed_Serial`, the `ASCONF` is silently discarded.                                                                                                                              |
+| Source address deletion | Deleting the IP address currently used as the source of the `ASCONF` packet itself is disallowed (`0x00A2`: _Request to Delete Source IP Address_).                                                                                    |
+| Unresolved address      | Deleting or setting primary on an address not part of the association triggers `0x00A1` or `0x00A3` (_Operation Refused Due to Resource Shortage_ / _Request to Delete Source IP Address_ / _Association Aborted_ depending on cause). |
 
 ## 5. Error Causes Defined by RFC 5061
 

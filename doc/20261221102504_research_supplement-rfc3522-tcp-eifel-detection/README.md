@@ -4,7 +4,7 @@
 - **Batch**: `21513-b486` (`code-producer-seat`)
 - **Base Commit**: `f1977ef7309efbfa260c06e9e9e374df3dbc81aa`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: R. Ludwig and M. Meyer, *The Eifel Detection Algorithm for TCP*, IETF RFC 3522, Experimental, April 2003, DOI `10.17487/RFC3522` ([RFC Editor](https://www.rfc-editor.org/info/rfc3522/)); companion response specification in R. Ludwig and A. Gurtov, *The Eifel Response Algorithm for TCP*, IETF RFC 4015, Standards Track, February 2005 ([RFC Editor RFC 4015](https://www.rfc-editor.org/info/rfc4015/))
+- **Primary Source**: R. Ludwig and M. Meyer, _The Eifel Detection Algorithm for TCP_, IETF RFC 3522, Experimental, April 2003, DOI `10.17487/RFC3522` ([RFC Editor](https://www.rfc-editor.org/info/rfc3522/)); companion response specification in R. Ludwig and A. Gurtov, _The Eifel Response Algorithm for TCP_, IETF RFC 4015, Standards Track, February 2005 ([RFC Editor RFC 4015](https://www.rfc-editor.org/info/rfc4015/))
 
 ## 1. Problem: Spurious Loss Recovery and Go-Back-N Retransmissions
 
@@ -24,10 +24,10 @@ The Eifel detection algorithm requires the **TCP Timestamps option (RFC 1323)** 
 
 ## 3. Separation of Detection (RFC 3522) and Response (RFC 4015)
 
-| Layer | Specification | Responsibility |
-| --- | --- | --- |
-| **Detection** | **RFC 3522** (Experimental) | Uses RFC 1323 TCP Timestamps to detect *a posteriori* whether loss recovery was entered unnecessarily (`SpuriousRecovery`). |
-| **Response** | **RFC 4015** (Standards Track) | Consumes the detection signal to suppress unnecessary go-back-N retransmissions, reverse the congestion-control state (`cwnd`/`ssthresh`), interwork with CWV (RFC 2861), and adapt the RTO estimator. |
+| Layer         | Specification                  | Responsibility                                                                                                                                                                                         |
+| ------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Detection** | **RFC 3522** (Experimental)    | Uses RFC 1323 TCP Timestamps to detect _a posteriori_ whether loss recovery was entered unnecessarily (`SpuriousRecovery`).                                                                            |
+| **Response**  | **RFC 4015** (Standards Track) | Consumes the detection signal to suppress unnecessary go-back-N retransmissions, reverse the congestion-control state (`cwnd`/`ssthresh`), interwork with CWV (RFC 2861), and adapt the RTO estimator. |
 
 ## 4. Comparison with DSACK (RFC 3708) and F-RTO (RFC 5682)
 

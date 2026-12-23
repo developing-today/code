@@ -9,6 +9,7 @@
 ## 1. Dynamically Sized Type (DST) and Pointer Layout
 
 Per the Rust Reference (`types/str.html`):
+
 - `str` is a **dynamically sized type (DST)** (`!Sized`), so it cannot be stored directly on the stack by value and can only be instantiated behind a pointer type -- most commonly a shared reference (`&str`), mutable reference (`&mut str`), or smart pointer (`Box<str>`, `Rc<str>`, `Arc<str>`).
 - **Layout Equivalence**: The memory layout of `&str` is identical to the layout of `&[u8]` (a wide/fat pointer consisting of a data pointer and a byte length).
 

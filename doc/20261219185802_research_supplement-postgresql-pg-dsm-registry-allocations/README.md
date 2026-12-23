@@ -15,6 +15,7 @@ Introduced in **PostgreSQL 19**, the read-only system view **`pg_dsm_registry_al
 ## 2. Schema Columns and Access Control
 
 Columns documented in Table 53.8 of PostgreSQL 19:
+
 - `name` (`text`): the registered name of the allocation in the DSM registry.
 - `type` (`text`): the kind of allocation -- one of **`segment`** (dynamic shared memory segment), **`area`** (dynamic shared memory area / DSA), or **`hash`** (dynamic shared memory hash table / dshash).
 - `size` (`int8`): size of the allocation in bytes, or **`NULL`** for registry entries that failed initialization.

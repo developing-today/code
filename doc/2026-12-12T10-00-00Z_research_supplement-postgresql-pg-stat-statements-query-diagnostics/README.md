@@ -16,22 +16,24 @@ bottlenecks.
 
 ## 2. Configuration & Key Views (`H70`)
 
-| Parameter / View | Default / Behavior | Operational Role |
-| --- | --- | --- |
-| **`shared_preload_libraries`** | Must include `'pg_stat_statements'` | Required at server start because the module allocates fixed shared memory |
-| **`pg_stat_statements.max`** | `5000` normalized statements | Sets hash-table capacity; proportional to shared-memory footprint |
-| **`pg_stat_statements_info`** | Single-row view (`dealloc`, `stats_reset`) | Tracks how many times least-executed statements were evicted when capacity was exceeded |
-| **`pg_stat_statements.track`** | `top` (alternatives: `all`, `none`) | `top` tracks client-issued statements; `all` also tracks statements nested inside functions/procedures |
-| **`pg_stat_statements.track_planning`** | `off` | When enabled, populates `plans`, `total_plan_time`, `mean_plan_time`, and `stddev_plan_time` |
-| **`pg_stat_statements.track_utility` / `save`** | `on` / `on` | Tracks DDL/utility commands and persists statistics across clean server shutdowns |
+| Parameter / View                                | Default / Behavior                         | Operational Role                                                                                       |
+| ----------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| **`shared_preload_libraries`**                  | Must include `'pg_stat_statements'`        | Required at server start because the module allocates fixed shared memory                              |
+| **`pg_stat_statements.max`**                    | `5000` normalized statements               | Sets hash-table capacity; proportional to shared-memory footprint                                      |
+| **`pg_stat_statements_info`**                   | Single-row view (`dealloc`, `stats_reset`) | Tracks how many times least-executed statements were evicted when capacity was exceeded                |
+| **`pg_stat_statements.track`**                  | `top` (alternatives: `all`, `none`)        | `top` tracks client-issued statements; `all` also tracks statements nested inside functions/procedures |
+| **`pg_stat_statements.track_planning`**         | `off`                                      | When enabled, populates `plans`, `total_plan_time`, `mean_plan_time`, and `stddev_plan_time`           |
+| **`pg_stat_statements.track_utility` / `save`** | `on` / `on`                                | Tracks DDL/utility commands and persists statistics across clean server shutdowns                      |
 
 Key diagnostic metrics:
+
 - **Buffer Cache Hit Ratio**: Compare `shared_blks_hit` against
   `shared_blks_read` per query to separate CPU-bound scans from disk-bound reads.
 - **Block I/O Timing**: `shared_blk_read_time` and `shared_blk_write_time` are
   only populated when PostgreSQL's global `track_io_timing = on` is enabled.
 
 Primary references:
+
 - PostgreSQL Official Documentation -- `pg_stat_statements`: https://www.postgresql.org/docs/current/pgstatstatements.html
 
 ## 3. Production Pitfalls & Caveats (`H71`)

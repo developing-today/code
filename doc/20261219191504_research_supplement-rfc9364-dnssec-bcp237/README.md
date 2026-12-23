@@ -9,7 +9,8 @@
 
 ## 1. Specification Summary
 
-**RFC 9364 (BCP 237)** (*DNS Security Extensions (DNSSEC)*, Best Current Practice, February 2023) serves three purposes without modifying the underlying wire specifications:
+**RFC 9364 (BCP 237)** (_DNS Security Extensions (DNSSEC)_, Best Current Practice, February 2023) serves three purposes without modifying the underlying wire specifications:
+
 1. Summarizes the canonical specification set that defines modern DNSSEC (the third iteration, following undeployed RFC 2065 and RFC 2535).
 2. Establishes as an **Internet Best Current Practice** that DNSSEC should be used for **origin authentication of DNS data**.
 3. Provides a **single authoritative citation target** (`RFC 9364` / `BCP 237`) for downstream specifications that reference DNSSEC.

@@ -3,11 +3,11 @@
 - **Batch**: `21513-b497` (`offset-producer-seat`)
 - **Track / Cells**: Track A (`A661-A663`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Jim Gray, "The Transaction Concept: Virtues and Limitations," *Proceedings of the 7th International Conference on Very Large Data Bases (VLDB)*, September 1981, pp. 144-154 ([Tandem Technical Report / PDF archive](https://jimgray.azurewebsites.net/papers/thetransactionconcept.pdf))
+- **Primary Source**: Jim Gray, "The Transaction Concept: Virtues and Limitations," _Proceedings of the 7th International Conference on Very Large Data Bases (VLDB)_, September 1981, pp. 144-154 ([Tandem Technical Report / PDF archive](https://jimgray.azurewebsites.net/papers/thetransactionconcept.pdf))
 
 ## 1. Core Formulation of the Transaction Abstraction
 
-Drawing an analogy to legal contracts (which are either binding on all parties or on none, and once committed can only be adjusted via *compensating transactions*), Jim Gray defines a transaction as a state transformation satisfying three core properties (later expanded by Haerder and Reuter into the ACID acronym):
+Drawing an analogy to legal contracts (which are either binding on all parties or on none, and once committed can only be adjusted via _compensating transactions_), Jim Gray defines a transaction as a state transformation satisfying three core properties (later expanded by Haerder and Reuter into the ACID acronym):
 
 - **Consistency**: The transaction obeys system invariants and protocols.
 - **Atomicity**: All-or-nothing execution across failures and aborts.
@@ -27,11 +27,11 @@ To prevent cascading aborts when concurrent transactions read each other's uncom
 
 The paper's lasting influence stems equally from the **limitations** Gray identified in flat, short-lived transactions:
 
-- **Long-lived transactions**: Holding locks for hours or days (e.g., CAD, batch workflows, human approvals) destroys concurrency and motivates compensating workflows (later formalized as *Sagas*).
+- **Long-lived transactions**: Holding locks for hours or days (e.g., CAD, batch workflows, human approvals) destroys concurrency and motivates compensating workflows (later formalized as _Sagas_).
 - **Nested / composed transactions**: Flat transactions cannot cleanly abort a sub-step without discarding the entire parent transaction.
 - **Abstract data types**: Integrating semantic locking and recovery with user-defined ADTs rather than raw storage pages.
 
 ## 4. References
 
-- Gray, J. (1981). The Transaction Concept: Virtues and Limitations. *VLDB 1981*, pp. 144-154. https://jimgray.azurewebsites.net/papers/thetransactionconcept.pdf
+- Gray, J. (1981). The Transaction Concept: Virtues and Limitations. _VLDB 1981_, pp. 144-154. https://jimgray.azurewebsites.net/papers/thetransactionconcept.pdf
 - Semantic Scholar record: https://www.semanticscholar.org/paper/The-Transaction-Concept%3A-Virtues-and-Limitations-Gray/fff40975df8dfc429061930f91079ea87a02352b

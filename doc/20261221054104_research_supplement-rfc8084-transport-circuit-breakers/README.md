@@ -3,7 +3,7 @@
 - **Batch**: `21513-b477` (`offset-producer-seat`, Track B: `B634-B636`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - G. Fairhurst, *Network Transport Circuit Breakers*, IETF RFC 8084 / BCP 208, Best Current Practice, March 2017: https://www.rfc-editor.org/info/rfc8084/
+  - G. Fairhurst, _Network Transport Circuit Breakers_, IETF RFC 8084 / BCP 208, Best Current Practice, March 2017: https://www.rfc-editor.org/info/rfc8084/
   - BCP 208 subseries: https://www.rfc-editor.org/info/bcp208
 
 ## Overview

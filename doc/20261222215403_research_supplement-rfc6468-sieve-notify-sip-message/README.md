@@ -19,6 +19,7 @@ No new Sieve tags are added to the `notify` action; the mechanism maps existing 
 ## 2. Normative Requirements & RFC 5435 Conformance
 
 Per RFC 6468 Sections 2 and 4:
+
 - **Source & Timestamp Headers**: The notification source is carried in the SIP `From:` header field mapped from the Sieve `:from` tag. Notifications MAY include a SIP `Date` header containing the generation timestamp.
 - **Body Encoding and Size Limits**: The SIP `MESSAGE` body is encoded in UTF-8 (RFC 3629). Implementations SHOULD NOT modify notification text except to enforce SIP `MESSAGE` length limits (RFC 3428 Section 8) or site privacy/confidentiality policies.
 - **No Triggering Email Body Leakage**: In no case is the actual triggering email message body included in the default SIP notification, and implementations MUST NOT include extraneous information not specified in the `notify` parameters.

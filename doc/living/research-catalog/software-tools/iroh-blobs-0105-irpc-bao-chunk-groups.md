@@ -21,18 +21,23 @@ The rewrite eliminated the awkward two-tier API split of `0.35.x` (where low-ove
 ## 2. Architecture & Design Trade-offs
 
 ### Unified `irpc` Sub-API Design
+
 Because verified blob transfer requires expressing partial byte ranges, multi-peer downloads, and garbage-collection retention pins ("tags"), a flat client quickly becomes unwieldy. `iroh-blobs` v0.90+ exposes lightweight newtype wrappers around an `irpc` client ([see starter draft](../protocols-standards/irpc-iroh-local-remote-rpc-framing.md)):
+
 - **`tags`**: Permanent retention pins vs. ephemeral GC-eligible blobs.
 - **`remote`**: Direct peer-to-peer fetch and query operations.
 - **Multi-peer downloader**: Coordinated range downloads across multiple Iroh QUIC peers.
 - **Per-blob & Store-wide sub-APIs**: Range reads, verified streaming export, and local store maintenance.
 
 ### Hybrid Storage & 16 KiB Bao Chunk Groups
+
 Standard BLAKE3 uses 1 KiB leaf chunks, meaning a full Bao hash tree stored down to 1 KiB adds ~6.25% metadata overhead (`64 bytes / 1024 bytes`). `iroh-blobs` instead stores **Bao outboards down to 16 KiB chunk groups** (4 levels above the 1 KiB leaf):
+
 - **Metadata Reduction**: Drops outboard hash-tree overhead by **16x** (to ~0.39% of blob size) while still allowing any 16 KiB range to be cryptographically verified on the fly during streaming.
 - **Hybrid Small/Large Blob Layout**: Small blobs and their outboards are stored inline/compactly in an embedded database to avoid filesystem inode exhaustion, while large blobs stream directly from host files with separate outboard files.
 
 ### Trade-offs
+
 - **16 KiB Verification Granularity**: A receiver must buffer up to 16 KiB (rather than 1 KiB) before verifying a single corrupted chunk—negligible for modern memory/NVMe, slightly coarser for ultra-constrained 64 KB IoT buffers.
 - **Pre-1.0 Rapid Versioning**: Moving from `0.90` to `0.105.0` signals active pre-1.0 wire and API refinement; pin exact workspace versions in Cargo/Nix locks until `1.0` freezes.
 

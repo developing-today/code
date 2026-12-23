@@ -37,4 +37,4 @@ Key configuration areas when deploying `splunkenterprisereceiver` in production:
 
 - OpenTelemetry Collector Contrib, `receiver/splunkenterprisereceiver/README.md`: <https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/splunkenterprisereceiver/README.md>
 - OpenTelemetry Collector Contrib, `receiver/splunkenterprisereceiver/metadata.yaml`: <https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/splunkenterprisereceiver/metadata.yaml>
-- OpenTelemetry Explorer, *Splunk Enterprise Receiver*: <https://explorer.opentelemetry.io/collector/components/contrib/splunkenterprisereceiver?type=receiver&version=0.160.0>
+- OpenTelemetry Explorer, _Splunk Enterprise Receiver_: <https://explorer.opentelemetry.io/collector/components/contrib/splunkenterprisereceiver?type=receiver&version=0.160.0>

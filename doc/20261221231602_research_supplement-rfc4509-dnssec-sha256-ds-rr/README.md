@@ -7,7 +7,7 @@
 
 ## 1. Purpose: Strengthening the DNSSEC Parent-to-Child Chain of Trust
 
-RFC 4034 originally defined only **Digest Type 1 (SHA-1)** for DNSSEC Delegation Signer (`DS`) resource records, which anchor a child zone's `DNSKEY` RRset in its parent zone. As collision attacks against SHA-1 advanced, RFC 4509 standardized **Digest Type 2 (SHA-256)** in the IANA *Delegation Signer (DS) Resource Record (RR) Type Digest Algorithms* registry, providing a 32-byte (256-bit) cryptographic binding between parent and child zones.
+RFC 4034 originally defined only **Digest Type 1 (SHA-1)** for DNSSEC Delegation Signer (`DS`) resource records, which anchor a child zone's `DNSKEY` RRset in its parent zone. As collision attacks against SHA-1 advanced, RFC 4509 standardized **Digest Type 2 (SHA-256)** in the IANA _Delegation Signer (DS) Resource Record (RR) Type Digest Algorithms_ registry, providing a 32-byte (256-bit) cryptographic binding between parent and child zones.
 
 ## 2. Digest Calculation and Wire Format
 

@@ -2,7 +2,7 @@
 
 - **Issue Tracking**: Refs #21513, Refs #18437, Refs #20785
 - **Track / Slot**: Track H (`H700-H702`)
-- **Primary Standard**: PostgreSQL Documentation -- *The Cumulative Statistics System* (`pg_statio_sys_tables`)
+- **Primary Standard**: PostgreSQL Documentation -- _The Cumulative Statistics System_ (`pg_statio_sys_tables`)
 - **Related Views**: `pg_statio_all_tables`, `pg_statio_user_tables`, `pg_statio_sys_indexes`, `pg_stat_sys_tables`, `pg_stat_io`
 - **Producer Mode**: Docs-only research supplement (`compiled_by_producer: false`)
 
@@ -12,19 +12,19 @@
 
 ## 2. Column Reference
 
-| Column | Type | Meaning |
-| :--- | :--- | :--- |
-| `relid` | `oid` | OID of the system table (`pg_class.oid`). |
-| `schemaname` | `name` | Schema name (`pg_catalog`, `information_schema`, or `pg_toast*`). |
-| `relname` | `name` | Table name (e.g., `pg_attribute`, `pg_class`, `pg_statistic`). |
-| `heap_blks_read` | `bigint` | Number of disk/OS blocks read from this table's main heap fork. |
-| `heap_blks_hit` | `bigint` | Number of shared buffer cache hits on this table's main heap fork. |
-| `idx_blks_read` | `bigint` | Total disk/OS blocks read across all indexes on this table. |
-| `idx_blks_hit` | `bigint` | Total shared buffer cache hits across all indexes on this table. |
-| `toast_blks_read` | `bigint` | Disk/OS blocks read from this table's TOAST table (if any; `NULL` if no TOAST table). |
-| `toast_blks_hit` | `bigint` | Shared buffer cache hits on this table's TOAST table (`NULL` if no TOAST table). |
-| `tidx_blks_read` | `bigint` | Disk/OS blocks read from this table's TOAST table index (`NULL` if no TOAST table). |
-| `tidx_blks_hit` | `bigint` | Shared buffer cache hits on this table's TOAST table index (`NULL` if no TOAST table). |
+| Column            | Type     | Meaning                                                                                |
+| :---------------- | :------- | :------------------------------------------------------------------------------------- |
+| `relid`           | `oid`    | OID of the system table (`pg_class.oid`).                                              |
+| `schemaname`      | `name`   | Schema name (`pg_catalog`, `information_schema`, or `pg_toast*`).                      |
+| `relname`         | `name`   | Table name (e.g., `pg_attribute`, `pg_class`, `pg_statistic`).                         |
+| `heap_blks_read`  | `bigint` | Number of disk/OS blocks read from this table's main heap fork.                        |
+| `heap_blks_hit`   | `bigint` | Number of shared buffer cache hits on this table's main heap fork.                     |
+| `idx_blks_read`   | `bigint` | Total disk/OS blocks read across all indexes on this table.                            |
+| `idx_blks_hit`    | `bigint` | Total shared buffer cache hits across all indexes on this table.                       |
+| `toast_blks_read` | `bigint` | Disk/OS blocks read from this table's TOAST table (if any; `NULL` if no TOAST table).  |
+| `toast_blks_hit`  | `bigint` | Shared buffer cache hits on this table's TOAST table (`NULL` if no TOAST table).       |
+| `tidx_blks_read`  | `bigint` | Disk/OS blocks read from this table's TOAST table index (`NULL` if no TOAST table).    |
+| `tidx_blks_hit`   | `bigint` | Shared buffer cache hits on this table's TOAST table index (`NULL` if no TOAST table). |
 
 ## 3. Diagnostic Semantics and Edge Cases
 

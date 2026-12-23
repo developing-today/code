@@ -13,7 +13,7 @@
 
 ## Overview
 
-**Willow's Drop Format** (`willowprotocol.org`, showcased at DWeb Camp 2026 as the foundation for *"sneakerweb"* offline data exchange) specifies an immutable, self-verifying file/archive container for transporting Willow 3D namespace entries, payloads, and **Meadowcap** capability authorizations over non-interactive media (USB drives, QR/optical transfers, SD cards, or cloud-folder dropboxes).
+**Willow's Drop Format** (`willowprotocol.org`, showcased at DWeb Camp 2026 as the foundation for _"sneakerweb"_ offline data exchange) specifies an immutable, self-verifying file/archive container for transporting Willow 3D namespace entries, payloads, and **Meadowcap** capability authorizations over non-interactive media (USB drives, QR/optical transfers, SD cards, or cloud-folder dropboxes).
 
 ## Open Questions for Deep Research (`r2`)
 

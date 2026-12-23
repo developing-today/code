@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track A (`A604-A606`)
 - **Batch**: `21513-b455` (`offset-producer-seat`)
-- **Primary Source**: Edsger W. Dijkstra, "Guarded Commands, Nondeterminacy and Formal Derivation of Programs", *Communications of the ACM*, Vol. 18, No. 8, August 1975, pp. 453-457 ([ACM DL](https://dl.acm.org/doi/10.1145/360933.360975))
+- **Primary Source**: Edsger W. Dijkstra, "Guarded Commands, Nondeterminacy and Formal Derivation of Programs", _Communications of the ACM_, Vol. 18, No. 8, August 1975, pp. 453-457 ([ACM DL](https://dl.acm.org/doi/10.1145/360933.360975))
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
 ## 1. Core Thesis and Language Constructs
@@ -29,7 +29,7 @@ To support top-down "correct by construction" derivation, Dijkstra defines progr
   - Conjunctivity: `wp(S, Q and R) = wp(S, Q) and wp(S, R)`.
 - **Alternative construct (`IF`)**:
   - `wp(IF, R) = BB and (forall i: B_i => wp(SL_i, R))`.
-  - Because selection among true guards is nondeterministic, *every* enabled branch must establish `R`, and at least one guard (`BB`) must hold to prevent abort.
+  - Because selection among true guards is nondeterministic, _every_ enabled branch must establish `R`, and at least one guard (`BB`) must hold to prevent abort.
 - **Repetitive construct (`DO`)**:
   - Defined inductively via `H_0(R) = R and not BB` and `H_k(R) = wp(IF, H_{k-1}(R)) or H_0(R)`, with `wp(DO, R) = (exists k >= 0: H_k(R))`.
   - In practice, derivation uses a loop invariant `P` preserved by every guarded command (`P and B_i => wp(SL_i, P)`) and a bounded integer variant function `t` that strictly decreases on each iteration while `BB` holds (`P and BB => t >= 0`), proving total correctness (both partial correctness and termination).

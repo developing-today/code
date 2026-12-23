@@ -2,7 +2,7 @@
 
 - **Issue Tracking**: Refs #21513, Refs #18437, Refs #20785
 - **Track / Slot**: Track F (`F700-F702`)
-- **Primary Standard**: Kubernetes Enhancement Proposal KEP-3257 (*ClusterTrustBundles*), API Group `certificates.k8s.io` (`ClusterTrustBundle`), Feature Gate `ClusterTrustBundle` / `ClusterTrustBundleProjection`
+- **Primary Standard**: Kubernetes Enhancement Proposal KEP-3257 (_ClusterTrustBundles_), API Group `certificates.k8s.io` (`ClusterTrustBundle`), Feature Gate `ClusterTrustBundle` / `ClusterTrustBundleProjection`
 - **Related Standards**: Kubernetes `CertificateSigningRequest` (`certificates.k8s.io/v1`), Projected Volumes (`projected.sources[].clusterTrustBundle`)
 - **Producer Mode**: Docs-only research supplement (`compiled_by_producer: false`)
 
@@ -27,15 +27,16 @@ spec:
 
 ### 2.1 Normative Naming and Spec Rules
 
-| Field | Constraints |
-| :--- | :--- |
-| `spec.signerName` | Optional. If set, must follow `<domain>/<name>` format (same as `CSR.spec.signerName`), and `metadata.name` MUST be prefixed with `<signerName with '/' replaced by ':'>:` (e.g., `example.com:mesh-signer:...`). |
-| `spec.trustBundle` | Required PEM-encoded X.509 certificate block(s); validated by API server to contain valid `CERTIFICATE` blocks only (no private keys, no arbitrary data), deduplicated and non-empty. |
-| Immutability of `signerName` | `spec.signerName` is immutable after creation; `spec.trustBundle` is mutable to support seamless CA rotation. |
+| Field                        | Constraints                                                                                                                                                                                                       |
+| :--------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `spec.signerName`            | Optional. If set, must follow `<domain>/<name>` format (same as `CSR.spec.signerName`), and `metadata.name` MUST be prefixed with `<signerName with '/' replaced by ':'>:` (e.g., `example.com:mesh-signer:...`). |
+| `spec.trustBundle`           | Required PEM-encoded X.509 certificate block(s); validated by API server to contain valid `CERTIFICATE` blocks only (no private keys, no arbitrary data), deduplicated and non-empty.                             |
+| Immutability of `signerName` | `spec.signerName` is immutable after creation; `spec.trustBundle` is mutable to support seamless CA rotation.                                                                                                     |
 
 ## 3. Pod Projection (`projected.sources[].clusterTrustBundle`)
 
 Pods consume trust bundles via projected volumes in two mutually exclusive modes:
+
 1. **By Exact Name**: `name: <bundle-name>` projects a single `ClusterTrustBundle`.
 2. **By Signer + Label Selector**: `signerName: <signer>` with `labelSelector` merges all matching `ClusterTrustBundle` objects for that signer into a single deduplicated PEM file at `path` (e.g., `ca-bundle.pem`), enabling zero-downtime multi-root CA rollovers.
 3. **`optional: true`**: Prevents pod startup failure if no matching bundle exists yet (writes an empty file instead).

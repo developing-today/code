@@ -43,13 +43,13 @@ receivers:
 
 ### 2.1 Key Configuration Parameters
 
-| Field | Default | Semantics |
-| :--- | :--- | :--- |
-| `public_key` / `private_key` | Required | MongoDB Atlas API Key pair used for HTTP Digest Authentication against `cloud.mongodb.com`. |
-| `granularity` | `PT1M` | ISO-8601 duration controlling Atlas measurement aggregation window (`PT10S`, `PT1M`, `PT5M`, `PT1H`, `P1D`). |
-| `collection_interval` | `3m` | Scraper polling cadence; should be `>= granularity` to avoid redundant API calls and 429 throttling. |
-| `alerts.mode` | `listen` | `listen` opens an HTTP webhook endpoint verifying `X-MMS-Signature` HMAC-SHA1 with `alerts.secret`; `retrieve` polls Atlas alerts API. |
-| `logs.projects[].include_clusters` / `exclude_clusters` | All clusters | Filter lists selecting which Atlas clusters have gzipped host/audit logs downloaded and parsed into OTel LogRecords. |
+| Field                                                   | Default      | Semantics                                                                                                                              |
+| :------------------------------------------------------ | :----------- | :------------------------------------------------------------------------------------------------------------------------------------- |
+| `public_key` / `private_key`                            | Required     | MongoDB Atlas API Key pair used for HTTP Digest Authentication against `cloud.mongodb.com`.                                            |
+| `granularity`                                           | `PT1M`       | ISO-8601 duration controlling Atlas measurement aggregation window (`PT10S`, `PT1M`, `PT5M`, `PT1H`, `P1D`).                           |
+| `collection_interval`                                   | `3m`         | Scraper polling cadence; should be `>= granularity` to avoid redundant API calls and 429 throttling.                                   |
+| `alerts.mode`                                           | `listen`     | `listen` opens an HTTP webhook endpoint verifying `X-MMS-Signature` HMAC-SHA1 with `alerts.secret`; `retrieve` polls Atlas alerts API. |
+| `logs.projects[].include_clusters` / `exclude_clusters` | All clusters | Filter lists selecting which Atlas clusters have gzipped host/audit logs downloaded and parsed into OTel LogRecords.                   |
 
 ## 3. Telemetry Emitted
 

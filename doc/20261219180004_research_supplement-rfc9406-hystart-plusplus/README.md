@@ -9,7 +9,7 @@
 
 ## 1. Specification Summary
 
-**RFC 9406** (*HyStart++: Modified Slow Start for TCP*, Standards Track, May 2023) defines **HyStart++**, a refinement of standard TCP slow start designed to avoid the heavy packet loss caused when exponential `cwnd` growth overshoots a path's bottleneck capacity. Although specified for TCP, RFC 9406 explicitly notes that HyStart++ applies equally to other slow-start transports such as **QUIC (RFC 9002)** and **SCTP (RFC 9260)**.
+**RFC 9406** (_HyStart++: Modified Slow Start for TCP_, Standards Track, May 2023) defines **HyStart++**, a refinement of standard TCP slow start designed to avoid the heavy packet loss caused when exponential `cwnd` growth overshoots a path's bottleneck capacity. Although specified for TCP, RFC 9406 explicitly notes that HyStart++ applies equally to other slow-start transports such as **QUIC (RFC 9002)** and **SCTP (RFC 9260)**.
 
 ## 2. Algorithm Mechanics and Conservative Slow Start (CSS)
 

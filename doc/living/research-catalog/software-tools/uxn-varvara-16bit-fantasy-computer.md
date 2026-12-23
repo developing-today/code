@@ -15,12 +15,15 @@
 ## 2. Architecture, Mechanics & Specification
 
 ### 2.1 Uxn CPU & Memory Model
+
 - **Addressable RAM**: `64 KiB` (`0x0000`–`0xffff`) main working memory, plus up to 16 optional `64 KiB` expansion banks accessible via the `System/expansion` port (operations do not cross bank boundaries) ([Varvara Specification](https://wiki.xxiivv.com/site/varvara.html)).
 - **Dual Circular Stacks**: Two `256`-byte stacks — a working/data stack and a return stack — wrapping cleanly on 8-bit overflow with zero heap allocation or garbage collector ([Uxntal — Rosetta Code](https://rosettacode.org/wiki/Category:Uxntal)).
 - **32-Opcode ISA + 3 Mode Flags**: Each regular instruction accepts orthogonal bit-flags: `2` (16-bit short mode), `r` (operate on return stack), and `k` (keep operands on stack without popping). I/O uses just two instructions (`DEI` device-in, `DEO` device-out) addressing a 256-byte device page (16 devices × 16 ports).
 
 ### 2.2 Varvara Event-Driven Device Model
+
 Varvara replaces busy-wait polling loops with **event vectors** — 16-bit memory addresses invoked by the host when an external event arrives ([Varvara Specification](https://wiki.xxiivv.com/site/varvara.html)):
+
 - **System (`0x00`)**: Holds 3 RGB shorts (`System/red*`, `green*`, `blue*`) defining the 4-color global palette, plus expansion bank copies and debug/halt ports.
 - **Console (`0x10`)**: Byte-stream stdin/stdout/stderr for CLI tools and piping (`uxncli`).
 - **Screen (`0x20`)**: Fires `Screen/vector*` at `60 Hz`; renders to two independent layers (background + foreground where color `0` is transparent) via `Screen/pixel` and `Screen/sprite` with auto-increment cursor flags (`Screen/auto`).
@@ -30,13 +33,13 @@ Varvara replaces busy-wait polling loops with **event vectors** — 16-bit memor
 
 ## 3. History, Evolution & Trade-Offs
 
-| Dimension | Uxn / Varvara | PICO-8 | WASM-4 |
-| :--- | :--- | :--- | :--- |
-| **Core VM** | Custom 32-op stack VM (`64 KiB` RAM) | Lua 5.2 subset (proprietary) | WebAssembly MVP (`64 KiB` linear RAM) |
-| **Execution model** | Event-driven device vectors (`Screen/vector` 60 Hz) | `_update()` / `_draw()` | `update()` at 60 Hz |
-| **Palette / Layers** | 4 colors (12-bit RGB), 2 layers (BG + FG) | 16 fixed colors, 1 layer | 4 customizable colors, 1 framebuffer |
-| **Self-hosting** | Full Uxntal assembler & editors run inside Uxn | Built-in code/sprite/map editors | External host compilers (Rust/Zig/C/Roc) |
-| **Determinism** | Fully deterministic excluding `Datetime` & `File` | Fixed-point 16.16 Lua numbers | Deterministic Wasm (float ops still need care) |
+| Dimension            | Uxn / Varvara                                       | PICO-8                           | WASM-4                                         |
+| :------------------- | :-------------------------------------------------- | :------------------------------- | :--------------------------------------------- |
+| **Core VM**          | Custom 32-op stack VM (`64 KiB` RAM)                | Lua 5.2 subset (proprietary)     | WebAssembly MVP (`64 KiB` linear RAM)          |
+| **Execution model**  | Event-driven device vectors (`Screen/vector` 60 Hz) | `_update()` / `_draw()`          | `update()` at 60 Hz                            |
+| **Palette / Layers** | 4 colors (12-bit RGB), 2 layers (BG + FG)           | 16 fixed colors, 1 layer         | 4 customizable colors, 1 framebuffer           |
+| **Self-hosting**     | Full Uxntal assembler & editors run inside Uxn      | Built-in code/sprite/map editors | External host compilers (Rust/Zig/C/Roc)       |
+| **Determinism**      | Fully deterministic excluding `Datetime` & `File`   | Fixed-point 16.16 Lua numbers    | Deterministic Wasm (float ops still need care) |
 
 - **Strengths**: Trivial to port and audit; `.rom` binaries are typically `2–32 KiB`; event-driven vectors idle at near-zero CPU when nothing changes (great for battery-powered handhelds and permacomputing).
 - **Trade-offs**: Programming directly in Uxntal (Forth-like assembly) has a steep ergonomics curve for large games; 4 colors and 64 KiB RAM constrain art direction; no hardware floating-point or SIMD.

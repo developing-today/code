@@ -17,9 +17,9 @@ On Android (API 28+), cold-start latency and Application Not Responding (ANR) sp
 
 - **Google Android Developers Baseline Benchmarks**: R8 rule rewriting increases Baseline Profile method coverage by **~30%** (+**~15%** app performance), and **Startup Profiles** (reordering startup code into primary `classes.dex`) add **another ~15–30%** faster startup on top of Baseline Profiles alone.
 - **Grab Production Case Study (Oct 19, 2026, 10M+ LoC app)**:
-  - *Phase 1 (R8 compat optimizations + Baseline & Startup Profiles)*: **~25% fewer ANRs**, **16% smaller download size**, **~27% faster cold start** (12 pts from R8, 15 pts from Baseline Profiles).
-  - *Phase 2 (R8 Full Mode)*: **Additional 10% ANR drop** (~32% cumulative), **14% further download size reduction**, **10% faster cold start**.
-  - *Phase 3 (R8 Configuration Analyzer CI keep-rule cleanup)*: **Extra ~3.6% size reduction**.
+  - _Phase 1 (R8 compat optimizations + Baseline & Startup Profiles)_: **~25% fewer ANRs**, **16% smaller download size**, **~27% faster cold start** (12 pts from R8, 15 pts from Baseline Profiles).
+  - _Phase 2 (R8 Full Mode)_: **Additional 10% ANR drop** (~32% cumulative), **14% further download size reduction**, **10% faster cold start**.
+  - _Phase 3 (R8 Configuration Analyzer CI keep-rule cleanup)_: **Extra ~3.6% size reduction**.
 - **Meta Production Case Study (Oct 2025)**: Custom user-data-driven Baseline Profiles improved critical Android app metrics by **up to 40%** across Meta's family of apps.
 
 ## 2. Architecture: Baseline Profiles vs. Startup Profiles vs. R8
@@ -31,6 +31,7 @@ On Android (API 28+), cold-start latency and Application Not Responding (ANR) sp
 ## 3. Failure Modes & R8 Full Mode Breakage Checklist
 
 Enabling R8 Full Mode aggressively strips metadata and inlines members, causing **runtime crashes** unless audited:
+
 - **Default Constructors Stripped**: Classes instantiated reflectively via `getDeclaredConstructor().newInstance()` fail unless `<init>()` is explicitly kept.
 - **Generic `Signature` Attributes Stripped**: Libraries like **Gson `TypeToken`** throw `IllegalStateException` unless generic signatures are kept (prefer compile-time `kotlinx.serialization` over reflection-heavy Gson).
 - **Visibility Widening / Inlining**: R8 may change member visibility to inline aggressively, breaking reflection expecting `private` fields/methods.

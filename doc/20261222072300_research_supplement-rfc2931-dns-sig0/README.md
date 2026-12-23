@@ -2,7 +2,7 @@
 
 - **Issue Tracking**: Refs #21513, Refs #18437, Refs #20785
 - **Track / Slot**: Track E (`E700-E702`)
-- **Primary Standard**: IETF RFC 2931 (September 2000), *DNS Request and Transaction Signatures (SIG(0)s)*
+- **Primary Standard**: IETF RFC 2931 (September 2000), _DNS Request and Transaction Signatures (SIG(0)s)_
 - **Related Standards**: RFC 8945 (TSIG), RFC 2535 / RFC 4034 (DNSSEC `KEY` / `SIG`), RFC 2136 (DNS `UPDATE`)
 - **Producer Mode**: Docs-only research supplement (`compiled_by_producer: false`)
 
@@ -14,21 +14,21 @@ While `TSIG` (RFC 8945) authenticates DNS messages using shared symmetric HMAC s
 
 A `SIG(0)` record MUST appear as the **last** RR in the Additional Section of the DNS message (with `ARCOUNT` incremented by 1 when transmitted, but decremented by 1 when computing the signature digest):
 
-| Field | Normative Value for `SIG(0)` (RFC 2931 Section 3) |
-| :--- | :--- |
-| `OWNER` | Root domain `.` (`0x00`) |
-| `TYPE` | `SIG` (`24`) |
-| `CLASS` | `ANY` (`255`) |
-| `TTL` | `0` |
-| `Type Covered` | `0` (distinguishes transaction `SIG(0)` from RRset signatures) |
-| `Algorithm` | Public-key algorithm number matching the signer's `KEY` RR |
-| `Labels` | `0` |
-| `Original TTL` | `0` |
+| Field                  | Normative Value for `SIG(0)` (RFC 2931 Section 3)              |
+| :--------------------- | :------------------------------------------------------------- |
+| `OWNER`                | Root domain `.` (`0x00`)                                       |
+| `TYPE`                 | `SIG` (`24`)                                                   |
+| `CLASS`                | `ANY` (`255`)                                                  |
+| `TTL`                  | `0`                                                            |
+| `Type Covered`         | `0` (distinguishes transaction `SIG(0)` from RRset signatures) |
+| `Algorithm`            | Public-key algorithm number matching the signer's `KEY` RR     |
+| `Labels`               | `0`                                                            |
+| `Original TTL`         | `0`                                                            |
 | `Signature Expiration` | 32-bit unsigned epoch seconds (upper bound of validity window) |
-| `Signature Inception` | 32-bit unsigned epoch seconds (lower bound of validity window) |
-| `Key Tag` | 16-bit key tag of the signer's `KEY` RR |
-| `Signer's Name` | Owner name of the `KEY` RR used to verify the signature |
-| `Signature` | Asymmetric signature bytes |
+| `Signature Inception`  | 32-bit unsigned epoch seconds (lower bound of validity window) |
+| `Key Tag`              | 16-bit key tag of the signer's `KEY` RR                        |
+| `Signer's Name`        | Owner name of the `KEY` RR used to verify the signature        |
+| `Signature`            | Asymmetric signature bytes                                     |
 
 ## 3. Signature Calculation and Verification
 
@@ -44,12 +44,12 @@ A `SIG(0)` record MUST appear as the **last** RR in the Additional Section of th
 
 ## 4. `SIG(0)` vs. `TSIG` Trade-Offs
 
-| Dimension | `SIG(0)` (RFC 2931) | `TSIG` (RFC 8945) |
-| :--- | :--- | :--- |
-| Cryptography | Asymmetric public key (`KEY` RR published in DNS or pre-configured) | Symmetric HMAC shared secret |
-| Key Management | Scales to many independent dynamic-update clients | Best for pairwise server-to-server trust |
-| CPU Cost | Higher per-message verify/sign cost | Very low HMAC cost |
-| Multi-message TCP AXFR | Less common; TSIG preferred | Standard multi-message chaining |
+| Dimension              | `SIG(0)` (RFC 2931)                                                 | `TSIG` (RFC 8945)                        |
+| :--------------------- | :------------------------------------------------------------------ | :--------------------------------------- |
+| Cryptography           | Asymmetric public key (`KEY` RR published in DNS or pre-configured) | Symmetric HMAC shared secret             |
+| Key Management         | Scales to many independent dynamic-update clients                   | Best for pairwise server-to-server trust |
+| CPU Cost               | Higher per-message verify/sign cost                                 | Very low HMAC cost                       |
+| Multi-message TCP AXFR | Less common; TSIG preferred                                         | Standard multi-message chaining          |
 
 ## 5. Implementation & Audit Checklist for Spec-Gen
 

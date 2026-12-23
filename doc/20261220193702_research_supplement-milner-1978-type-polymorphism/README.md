@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track A (`A607-A609`)
 - **Batch**: `21513-b457` (`offset-producer-seat`)
-- **Primary Source**: Robin Milner, "A Theory of Type Polymorphism in Programming", *Journal of Computer and System Sciences*, Vol. 17, No. 3, December 1978, pp. 348-375 ([DOI 10.1016/0022-0000(78)90014-4](https://doi.org/10.1016/0022-0000(78)90014-4), [Edinburgh Research Explorer](https://www.research.ed.ac.uk/en/publications/a-theory-of-type-polymorphism-in-programming/))
+- **Primary Source**: Robin Milner, "A Theory of Type Polymorphism in Programming", _Journal of Computer and System Sciences_, Vol. 17, No. 3, December 1978, pp. 348-375 ([DOI 10.1016/0022-0000(78)90014-4](<https://doi.org/10.1016/0022-0000(78)90014-4>), [Edinburgh Research Explorer](https://www.research.ed.ac.uk/en/publications/a-theory-of-type-polymorphism-in-programming/))
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
 ## 1. Core Contribution and Semantic Soundness

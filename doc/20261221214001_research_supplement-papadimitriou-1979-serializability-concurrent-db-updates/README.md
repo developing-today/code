@@ -1,6 +1,6 @@
 # Research Supplement: Papadimitriou (1979) -- The Serializability of Concurrent Database Updates
 
-- **Primary source**: Christos H. Papadimitriou, "The Serializability of Concurrent Database Updates", *Journal of the ACM (JACM)*, Vol. 26, No. 4, pp. 631-653, October 1979.
+- **Primary source**: Christos H. Papadimitriou, "The Serializability of Concurrent Database Updates", _Journal of the ACM (JACM)_, Vol. 26, No. 4, pp. 631-653, October 1979.
 - **DOI**: `https://doi.org/10.1145/322154.322158`
 - **Track / Batch**: Track A (`A676-A678`) / `21513-b509`
 - **Refs**: `Refs #21513`, `Refs #18437`, `Refs #20785`

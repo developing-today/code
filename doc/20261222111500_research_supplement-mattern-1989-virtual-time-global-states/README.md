@@ -3,7 +3,7 @@
 - **Track / Cells**: Track A (`A712-A714`)
 - **Batch**: `21513-b536` (`code-producer-seat`)
 - **References**: Refs #21513, Refs #18437, Refs #20785
-- **Primary Source**: Friedemann Mattern, "Virtual Time and Global States of Distributed Systems", *Parallel and Distributed Algorithms* (Proc. International Workshop on Parallel and Distributed Algorithms, Chateau de Bonas, Oct 1988), North-Holland, 1989, pp. 215-226 (`https://people.inf.ethz.ch/mattern/papers/VirtualTime.pdf`, `https://dl.acm.org/doi/10.5555/79263.79282`)
+- **Primary Source**: Friedemann Mattern, "Virtual Time and Global States of Distributed Systems", _Parallel and Distributed Algorithms_ (Proc. International Workshop on Parallel and Distributed Algorithms, Chateau de Bonas, Oct 1988), North-Holland, 1989, pp. 215-226 (`https://people.inf.ethz.ch/mattern/papers/VirtualTime.pdf`, `https://dl.acm.org/doi/10.5555/79263.79282`)
 
 ## 1. Executive Summary
 

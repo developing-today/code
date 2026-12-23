@@ -1,7 +1,7 @@
 # Research Supplement: Reed (1978) -- Naming and Synchronization in a Decentralized Computer System
 
 - **Batch / Cell**: `21513-b504` / Track A (`A670-A672`)
-- **Primary Reference**: David P. Reed, *Naming and Synchronization in a Decentralized Computer System*, MIT Laboratory for Computer Science Technical Report MIT/LCS/TR-205, September 1978 (`https://dspace.mit.edu/handle/1721.1/16279`)
+- **Primary Reference**: David P. Reed, _Naming and Synchronization in a Decentralized Computer System_, MIT Laboratory for Computer Science Technical Report MIT/LCS/TR-205, September 1978 (`https://dspace.mit.edu/handle/1721.1/16279`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
 ## 1. Historical Significance
@@ -10,7 +10,7 @@ David Reed's 1978 MIT PhD dissertation is the foundational work that introduced 
 
 ## 2. Pseudo-Time and Immutable Object Versions
 
-- **Pseudo-time (`T`)**: Every transaction (called a *pseudo-temporal environment* or action) is assigned a unique, totally ordered timestamp `T` before it executes. Pseudo-time does not require synchronized physical wall clocks; it only requires causal consistency and uniqueness across decentralized nodes.
+- **Pseudo-time (`T`)**: Every transaction (called a _pseudo-temporal environment_ or action) is assigned a unique, totally ordered timestamp `T` before it executes. Pseudo-time does not require synchronized physical wall clocks; it only requires causal consistency and uniqueness across decentralized nodes.
 - **Versions (Tokens)**: Each version `V` of an object stores:
   - Its creation timestamp `W(V)` (the timestamp of the writing transaction).
   - Its maximum read timestamp `R(V)` (the largest timestamp of any transaction that has read `V`), forming a validity interval `[W(V), R(V)]`.

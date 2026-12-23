@@ -13,7 +13,7 @@ Lampson and Sturgis (1979) introduced the foundational fault model and layered a
 
 ## Layered Storage and Failure Model
 
-1. **Failure Taxonomy**: Distinguishes *desired* events (normal reads/writes), *expected* errors (bad sectors, lost messages, processor crashes that lose volatile memory), and *undesired* disasters (uncorrelated simultaneous decay of mirrored media).
+1. **Failure Taxonomy**: Distinguishes _desired_ events (normal reads/writes), _expected_ errors (bad sectors, lost messages, processor crashes that lose volatile memory), and _undesired_ disasters (uncorrelated simultaneous decay of mirrored media).
 2. **Careful Storage**: Wraps raw disk pages with read-after-write verification and retry loops to detect transient write faults.
 3. **Stable Storage**: Pairs two careful pages (`P1`, `P2`) on independent failure domains. A `StablePut` writes `P1`, verifies it, then writes `P2`. A crash during `StablePut` leaves at least one intact copy (either old or new), enabling a `Cleanup` procedure to restore consistency and providing atomic single-page updates.
 

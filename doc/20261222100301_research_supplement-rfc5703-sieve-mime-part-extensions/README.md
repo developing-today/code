@@ -8,13 +8,13 @@
 
 Base Sieve (RFC 5228) inspects only top-level RFC 5322 message headers. **RFC 5703** extends Sieve to traverse, test, extract from, and rewrite nested **MIME** body-part trees (`multipart/*`, `message/rfc822`, attachments). It defines five independently `require`-able capability strings so mail servers can expose read-only inspection without necessarily permitting message mutation:
 
-| Capability String | Functionality |
-| --- | --- |
-| `"mime"` | Extends `header`, `address`, and `exists` tests with `:mime` and MIME-parameter modifiers (`:anychild`, `:type`, `:subtype`, `:contenttype`, `:param`). |
-| `"foreverypart"` | Adds the `foreverypart` depth-first MIME tree loop and `break` control statement (with optional `:name` loop labels). |
-| `"extracttext"` | Adds the `extracttext` action (requires `"variables"` + `"foreverypart"`) to capture decoded text from the current MIME part into a Sieve variable. |
-| `"replace"` | Adds the `replace` action to substitute the current MIME part (or entire message) with a replacement text/MIME part (for example, stripping dangerous attachments). |
-| `"enclose"` | Adds the `enclose` action to wrap the original message as a `message/rfc822` attachment inside a new `multipart/mixed` wrapper with a warning notice. |
+| Capability String | Functionality                                                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"mime"`          | Extends `header`, `address`, and `exists` tests with `:mime` and MIME-parameter modifiers (`:anychild`, `:type`, `:subtype`, `:contenttype`, `:param`).             |
+| `"foreverypart"`  | Adds the `foreverypart` depth-first MIME tree loop and `break` control statement (with optional `:name` loop labels).                                               |
+| `"extracttext"`   | Adds the `extracttext` action (requires `"variables"` + `"foreverypart"`) to capture decoded text from the current MIME part into a Sieve variable.                 |
+| `"replace"`       | Adds the `replace` action to substitute the current MIME part (or entire message) with a replacement text/MIME part (for example, stripping dangerous attachments). |
+| `"enclose"`       | Adds the `enclose` action to wrap the original message as a `message/rfc822` attachment inside a new `multipart/mixed` wrapper with a warning notice.               |
 
 ## 2. MIME Header Test Modifiers (`"mime"`)
 

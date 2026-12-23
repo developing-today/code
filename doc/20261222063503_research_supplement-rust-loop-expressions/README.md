@@ -2,7 +2,7 @@
 
 - **Issue Tracking**: Refs #21513, Refs #18437, Refs #20785
 - **Track / Slot**: Track D (`D700-D702`)
-- **Primary Standard**: The Rust Reference -- *Loop Expressions* & *Block Expressions* (Labeled Blocks, stabilized in Rust 1.65)
+- **Primary Standard**: The Rust Reference -- _Loop Expressions_ & _Block Expressions_ (Labeled Blocks, stabilized in Rust 1.65)
 - **Related Sections**: Diverging Expressions (`!`), Temporary Lifetimes, `IntoIterator` Desugaring
 - **Producer Mode**: Docs-only research supplement (`compiled_by_producer: false`)
 
@@ -10,13 +10,13 @@
 
 Rust defines four loop expression forms plus labeled block expressions that participate in `break` targeting:
 
-| Form | Condition / Driver | Supports `break value`? | Result Type |
-| :--- | :--- | :--- | :--- |
-| `loop { ... }` | Unconditional infinite loop | **Yes** (`break expr`) | Unified type of all `break expr` targeting this `loop`; `!` (never) if no reachable `break` exists |
-| `while cond { ... }` | Boolean expression | **No** (only `break` with no value) | Always `()` |
-| `while let pat = expr { ... }` | Refutable pattern match | **No** (only `break` with no value) | Always `()` |
-| `for pat in iter { ... }` | `IntoIterator::into_iter` + `Iterator::next` | **No** (only `break` with no value) | Always `()` |
-| `'label: { ... }` | Labeled block (non-looping) | **Yes** (`break 'label expr`) | Unified type of tail expression and all `break 'label expr` targeting this block |
+| Form                           | Condition / Driver                           | Supports `break value`?             | Result Type                                                                                        |
+| :----------------------------- | :------------------------------------------- | :---------------------------------- | :------------------------------------------------------------------------------------------------- |
+| `loop { ... }`                 | Unconditional infinite loop                  | **Yes** (`break expr`)              | Unified type of all `break expr` targeting this `loop`; `!` (never) if no reachable `break` exists |
+| `while cond { ... }`           | Boolean expression                           | **No** (only `break` with no value) | Always `()`                                                                                        |
+| `while let pat = expr { ... }` | Refutable pattern match                      | **No** (only `break` with no value) | Always `()`                                                                                        |
+| `for pat in iter { ... }`      | `IntoIterator::into_iter` + `Iterator::next` | **No** (only `break` with no value) | Always `()`                                                                                        |
+| `'label: { ... }`              | Labeled block (non-looping)                  | **Yes** (`break 'label expr`)       | Unified type of tail expression and all `break 'label expr` targeting this block                   |
 
 ## 2. Normative Rules for `break`, `continue`, and Labels
 

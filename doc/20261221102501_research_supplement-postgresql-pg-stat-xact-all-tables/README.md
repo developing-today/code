@@ -4,7 +4,7 @@
 - **Batch**: `21513-b486` (`code-producer-seat`)
 - **Base Commit**: `f1977ef7309efbfa260c06e9e9e374df3dbc81aa`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *Chapter 27.2: The Cumulative Statistics System (`pg_stat_xact_all_tables`, `pg_stat_xact_sys_tables`, `pg_stat_xact_user_tables`)* ([postgresql.org/docs/current/monitoring-stats.html](https://www.postgresql.org/docs/current/monitoring-stats.html))
+- **Primary Source**: PostgreSQL Documentation, _Chapter 27.2: The Cumulative Statistics System (`pg_stat_xact_all_tables`, `pg_stat_xact_sys_tables`, `pg_stat_xact_user_tables`)_ ([postgresql.org/docs/current/monitoring-stats.html](https://www.postgresql.org/docs/current/monitoring-stats.html))
 
 ## 1. Purpose and Visibility Semantics
 
@@ -18,12 +18,12 @@ In PostgreSQL's cumulative statistics system, counters in `pg_stat_all_tables` (
 
 ## 2. Structural Differences from `pg_stat_all_tables`
 
-| Aspect | `pg_stat_all_tables` | `pg_stat_xact_all_tables` |
-| --- | --- | --- |
-| **Scope** | Database-wide cumulative counters across committed/reported transactions. | Current backend's active transaction only (not yet merged into `pg_stat_all_tables`). |
-| **Live / dead row estimates** | Included (`n_live_tup`, `n_dead_tup`, `n_mod_since_analyze`, `n_ins_since_vacuum`). | **Omitted** -- not meaningful for uncommitted local deltas. |
-| **Vacuum / analyze columns** | Included (`last_vacuum`, `last_autovacuum`, `last_analyze`, `last_autoanalyze`, and counts). | **Omitted** -- vacuum and analyze actions are not tracked per-transaction here. |
-| **Companion function view** | `pg_stat_user_functions` | `pg_stat_xact_user_functions` (counts only calls during the current transaction). |
+| Aspect                        | `pg_stat_all_tables`                                                                         | `pg_stat_xact_all_tables`                                                             |
+| ----------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| **Scope**                     | Database-wide cumulative counters across committed/reported transactions.                    | Current backend's active transaction only (not yet merged into `pg_stat_all_tables`). |
+| **Live / dead row estimates** | Included (`n_live_tup`, `n_dead_tup`, `n_mod_since_analyze`, `n_ins_since_vacuum`).          | **Omitted** -- not meaningful for uncommitted local deltas.                           |
+| **Vacuum / analyze columns**  | Included (`last_vacuum`, `last_autovacuum`, `last_analyze`, `last_autoanalyze`, and counts). | **Omitted** -- vacuum and analyze actions are not tracked per-transaction here.       |
+| **Companion function view**   | `pg_stat_user_functions`                                                                     | `pg_stat_xact_user_functions` (counts only calls during the current transaction).     |
 
 ## 3. Diagnostic and Testing Patterns
 

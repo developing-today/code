@@ -3,7 +3,7 @@
 - **Batch**: `21513-b477` (`offset-producer-seat`, Track A: `A634-A636`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - P. A. Bernstein and N. Goodman, "Concurrency Control in Distributed Database Systems," *ACM Computing Surveys*, Vol. 13, No. 2, pp. 185-221, June 1981: https://doi.org/10.1145/356842.356846
+  - P. A. Bernstein and N. Goodman, "Concurrency Control in Distributed Database Systems," _ACM Computing Surveys_, Vol. 13, No. 2, pp. 185-221, June 1981: https://doi.org/10.1145/356842.356846
 
 ## Overview
 

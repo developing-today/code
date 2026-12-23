@@ -4,7 +4,7 @@
 - **Batch**: `21513-b483` (`offset-producer-seat`)
 - **Base Commit**: `402ea62c4c2bc38c68dc1f11df9ec82a1bdf89ec`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: R. Austein, *DNS Name Server Identifier (NSID) Option*, IETF RFC 5001, Standards Track, August 2007, DOI `10.17487/RFC5001` ([RFC Editor](https://www.rfc-editor.org/info/rfc5001/)); empirical deployment analysis ([TUM Chair of Network Architectures and Services](https://www.net.in.tum.de/fileadmin/TUM/NET/NET-2021-05-1/NET-2021-05-1_08.pdf))
+- **Primary Source**: R. Austein, _DNS Name Server Identifier (NSID) Option_, IETF RFC 5001, Standards Track, August 2007, DOI `10.17487/RFC5001` ([RFC Editor](https://www.rfc-editor.org/info/rfc5001/)); empirical deployment analysis ([TUM Chair of Network Architectures and Services](https://www.net.in.tum.de/fileadmin/TUM/NET/NET-2021-05-1/NET-2021-05-1_08.pdf))
 
 ## 1. Operational Motivation
 
@@ -12,12 +12,12 @@ When authoritative or recursive DNS clusters serve traffic behind shared anycast
 
 ## 2. Wire Format and Protocol Behavior
 
-| Element | RFC 5001 Specification |
-| --- | --- |
-| **EDNS `OPTION-CODE`** | `3` (allocated by IANA inside the EDNS(0) `OPT` pseudo-RR, RFC 6891 / RFC 2671). |
-| **Query format (Resolver)** | Resolver sends an **empty** NSID option (`OPTION-LENGTH = 0`) in the query's `OPT` pseudo-RR. The resolver **MUST NOT** include any NSID payload data in the query message. |
-| **Response format (Name Server)** | A name server that supports and chooses to answer NSID includes option code `3` in its response `OPT` pseudo-RR with `OPTION-DATA` carrying an opaque byte string identifying that server instance. |
-| **Non-transitivity** | NSID is strictly **hop-by-hop** (Section 2.1 / 3.2): an NSID request is **not** transitive. A recursive resolver receiving an NSID request from a stub client responds with its own identifier (if configured) rather than forwarding the client's NSID request to upstream authoritative servers. |
+| Element                           | RFC 5001 Specification                                                                                                                                                                                                                                                                             |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **EDNS `OPTION-CODE`**            | `3` (allocated by IANA inside the EDNS(0) `OPT` pseudo-RR, RFC 6891 / RFC 2671).                                                                                                                                                                                                                   |
+| **Query format (Resolver)**       | Resolver sends an **empty** NSID option (`OPTION-LENGTH = 0`) in the query's `OPT` pseudo-RR. The resolver **MUST NOT** include any NSID payload data in the query message.                                                                                                                        |
+| **Response format (Name Server)** | A name server that supports and chooses to answer NSID includes option code `3` in its response `OPT` pseudo-RR with `OPTION-DATA` carrying an opaque byte string identifying that server instance.                                                                                                |
+| **Non-transitivity**              | NSID is strictly **hop-by-hop** (Section 2.1 / 3.2): an NSID request is **not** transitive. A recursive resolver receiving an NSID request from a stub client responds with its own identifier (if configured) rather than forwarding the client's NSID request to upstream authoritative servers. |
 
 ## 3. Payload Semantics, Presentation Format, and Truncation
 

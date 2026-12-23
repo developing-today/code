@@ -15,27 +15,30 @@ The LINBIT software-defined storage (SDS) stack combines three distinct, composa
 ## 2. Architecture, Mechanics & Specification
 
 ### 2.1 Control Plane vs. Data Plane Separation
+
 - **LINSTOR Controller (`linstor-controller`)**: Stateful control plane storing cluster topology, storage pool definitions, and resource metadata. Crucially, **data-plane I/O never passes through the controller** — if the controller goes offline, existing DRBD volumes continue serving reads and writes uninterrupted; only provisioning/mutation APIs pause until the controller recovers ([LINSTOR User Guide](https://linbit.com/drbd-user-guide/linstor-guide-1_0-en/), [LINSTOR Gateway Guide](https://linbit.com/drbd-user-guide/linstorgateway-guide-1_0-en/)).
 - **LINSTOR Satellite (`linstor-satellite`)**: Stateless per-node agent managing local LVM, thin-LVM, ZFS ZVOL, or loop-backed storage pools and configuring local DRBD 9 kernel resources.
 - **Controller HA via `drbd-reactor`**: Rather than relying on an external cluster manager, the LINSTOR controller's own database can sit on a 3-way DRBD volume promoted by `drbd-reactor`, with `linstor-gateway` servers deployed on every candidate controller node and configured with the full controller node list ([LINSTOR Gateway Guide](https://linbit.com/drbd-user-guide/linstorgateway-guide-1_0-en/)).
 
 ### 2.2 `drbd-reactor` Promoter & OCF Compatibility
+
 - **`drbd-reactor` `promoter` plugin**: Listens directly to `drbdsetup events2` kernel netlink streams. When a DRBD resource transitions to `may_promote:yes` (requiring DRBD 9 quorum), `drbd-reactor` starts an ordered list of systemd units or Pacemaker-compatible **OCF Resource Agents** (such as virtual IP, NVMe-oF target, iSCSI target, or NFS export) on the winning node ([LINSTOR Gateway Guide](https://linbit.com/drbd-user-guide/linstorgateway-guide-1_0-en/)).
 - **Why this replaces Pacemaker for storage gateways**: Pacemaker + Corosync introduces a separate membership layer that can disagree with DRBD's own quorum state, requiring STONITH fencing integration to prevent split-brain. `drbd-reactor` binds failover strictly to DRBD's kernel-enforced quorum and `on-no-quorum io-error` policy, cutting operational surface area dramatically.
 
 ### 2.3 LINSTOR Gateway NVMe-oF/TCP Exports
+
 - Running `linstor-gateway nvme create` provisions a replicated LINSTOR DRBD resource and emits the matching `drbd-reactor` promoter TOML config to export that block device over **NVMe-oF/TCP** with a floating service IP ([LINSTOR User Guide](https://linbit.com/drbd-user-guide/linstor-guide-1_0-en/)).
 - External compute nodes (including immutable OS nodes, hypervisors, or bare-metal workers without local NVMe capacity) connect via standard Linux `nvme-tcp` multipathing and reconnect cleanly upon promoter failover.
 
 ## 3. History, Evolution & Trade-Offs
 
-| Dimension | `drbd-reactor` + LINSTOR Gateway | Pacemaker + Corosync + DRBD | Ceph RBD (RADOS) |
-| :--- | :--- | :--- | :--- |
-| **Failover authority** | DRBD 9 kernel quorum (`events2`) | Corosync ring + STONITH | Monitor Paxos + OSD peering |
-| **Write path** | Kernel block replication (1 network hop) | Kernel block replication | Userspace RADOS + BlueStore |
-| **Backing storage** | Standard LVM / thin-LVM / ZFS ZVOL | Standard LVM / ZFS | Proprietary BlueStore |
-| **Recovery without SDS** | Raw block device readable by standard Linux tools | Raw block device readable | Requires Ceph cluster/tools |
-| **Scale sweet spot** | 3–30 bare-metal nodes, ultra-low latency | 2–16 nodes | 6–1000+ nodes, multi-PB |
+| Dimension                | `drbd-reactor` + LINSTOR Gateway                  | Pacemaker + Corosync + DRBD | Ceph RBD (RADOS)            |
+| :----------------------- | :------------------------------------------------ | :-------------------------- | :-------------------------- |
+| **Failover authority**   | DRBD 9 kernel quorum (`events2`)                  | Corosync ring + STONITH     | Monitor Paxos + OSD peering |
+| **Write path**           | Kernel block replication (1 network hop)          | Kernel block replication    | Userspace RADOS + BlueStore |
+| **Backing storage**      | Standard LVM / thin-LVM / ZFS ZVOL                | Standard LVM / ZFS          | Proprietary BlueStore       |
+| **Recovery without SDS** | Raw block device readable by standard Linux tools | Raw block device readable   | Requires Ceph cluster/tools |
+| **Scale sweet spot**     | 3–30 bare-metal nodes, ultra-low latency          | 2–16 nodes                  | 6–1000+ nodes, multi-PB     |
 
 - **Verified recovery advantage**: Because DRBD replicates raw block devices on top of standard LVM/ZFS volumes, data remains directly inspectable and recoverable with standard Linux tools even if DRBD and LINSTOR are completely stopped ([LINBIT Shared-Nothing HA](https://linbit.com/blog/shared-nothing-high-availability/)).
 - **Trade-off (thin-LVM vs. ZFS)**: Thin-LVM paired with LINBIT's `thin-send-recv` yields lower RAM overhead and predictable NVMe IOPS, whereas ZFS ZVOLs add end-to-end block checksums and native `zfs send`/`recv` at the cost of ARC memory tuning and higher write amplification on small random writes.

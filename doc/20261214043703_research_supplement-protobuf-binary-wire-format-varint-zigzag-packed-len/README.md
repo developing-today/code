@@ -12,6 +12,7 @@ This supplement synthesizes the Protocol Buffers binary wire grammar -- tag bit 
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Message Grammar & Core Wire Types
+
 - **Tag-Value Stream (`(tag value)*`)**: A serialized protobuf message is a sequence of zero or more `(tag, value)` pairs where `tag = (field_number << 3) | wire_type`. The least significant 3 bits carry the `wire_type`, allowing parsers to skip unknown fields cleanly without knowing their `.proto` schema.
 - **Core Wire Types**:
   - `VARINT`: Encodes `int32`, `int64`, `uint32`, `uint64`, `bool`, `enum`, `sint32`, and `sint64`.
@@ -20,16 +21,17 @@ This supplement synthesizes the Protocol Buffers binary wire grammar -- tag bit 
   - `I32`: Encodes `sfixed32`, `fixed32`, and `float` as 4-byte little-endian values.
 
 ### 2.2 ZigZag Encoding & Packed Repeated Scalars
+
 - **ZigZag (`sint32` / `sint64`)**: Standard `int32`/`int64` negative values encode as 10-byte two's-complement varints. ZigZag remaps signed integers to unsigned integers (`0 -> 0`, `-1 -> 1`, `+1 -> 2`, `-2 -> 3`, ...) via `(n << 1) ^ (n >> (bits - 1))` so small negative values encode in 1 byte.
 - **Packed Repeated Scalars**: Under `LEN`, packed repeated numeric/varint/fixed fields (`varint* | i32* | i64*`) omit per-element tags after the single outer field tag + byte length, cutting per-element framing overhead from 1+ bytes per item to 1 tag per field.
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Bloated wire payloads for frequently negative integers | Using `int32`/`int64` instead of `sint32`/`sint64` for signed deltas or coordinates | Use `sint32`/`sint64` (ZigZag) for signed fields that frequently hold negative values, and `fixed32`/`fixed64` when values are uniformly random (e.g., hashes) |
-| Deserialization failures on binary blobs or huge payloads | Storing arbitrary non-UTF-8 bytes in `string` fields or exceeding the 2 GiB single-message limit | Use `bytes` for non-UTF-8 binary data and stream or chunk payloads well below the 2 GiB protobuf ceiling |
-| Wire-incompatible schema evolution | Changing a field's number or switching between incompatible wire types (e.g., `int32` `VARINT` to `fixed32` `I32`) | Never reuse retired field numbers (mark them `reserved`) and verify wire-type compatibility before altering existing field types |
+| Hazard                                                    | Root Cause                                                                                                         | Guardrail                                                                                                                                                      |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bloated wire payloads for frequently negative integers    | Using `int32`/`int64` instead of `sint32`/`sint64` for signed deltas or coordinates                                | Use `sint32`/`sint64` (ZigZag) for signed fields that frequently hold negative values, and `fixed32`/`fixed64` when values are uniformly random (e.g., hashes) |
+| Deserialization failures on binary blobs or huge payloads | Storing arbitrary non-UTF-8 bytes in `string` fields or exceeding the 2 GiB single-message limit                   | Use `bytes` for non-UTF-8 binary data and stream or chunk payloads well below the 2 GiB protobuf ceiling                                                       |
+| Wire-incompatible schema evolution                        | Changing a field's number or switching between incompatible wire types (e.g., `int32` `VARINT` to `fixed32` `I32`) | Never reuse retired field numbers (mark them `reserved`) and verify wire-type compatibility before altering existing field types                               |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 
