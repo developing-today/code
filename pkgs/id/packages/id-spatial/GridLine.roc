@@ -241,7 +241,10 @@ expect {
     finish = { x: 4, y: 2 }
     GridLine.cell_count(start, finish) == 4
     and match (GridLine.trace(bounds, start, finish, 4), GridLine.trace(bounds, finish, start, 4)) {
-        (Ok(fwd), Ok(rev)) => fwd == List.reverse(rev)
+        (
+            Ok([{ x: 1, y: 1 }, { x: 2, y: 1 }, { x: 3, y: 2 }, { x: 4, y: 2 }]),
+            Ok([{ x: 4, y: 2 }, { x: 3, y: 2 }, { x: 2, y: 1 }, { x: 1, y: 1 }]),
+        ) => Bool.True
         _ => Bool.False
     }
 }
