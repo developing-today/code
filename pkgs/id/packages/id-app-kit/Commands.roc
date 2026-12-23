@@ -157,9 +157,12 @@ parse_json_control = |raw| match RocJson.decode(raw) {
             }
         } else if cmd == "settings" {
             match RocJson.get(doc, "settings") {
-                Ok(sub) => match RocJson.encode(sub) {
-                    Ok(encoded) => SettingsDelta(encoded)
-                    Err(_) => Unknown
+                Ok(sub) => match RocJson.as_object(sub) {
+                    Ok(pairs) if !List.is_empty(pairs) => match RocJson.encode(sub) {
+                        Ok(encoded) => SettingsDelta(encoded)
+                        Err(_) => Unknown
+                    }
+                    _ => Unknown
                 }
                 Err(_) => match RocJson.as_object(doc) {
                     Ok(pairs) => {
@@ -288,3 +291,10 @@ expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":-1}") == Unknown
 expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":\"bad\"}") == Unknown
 expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":\"01\"}") == Unknown
 expect Commands.parse_host_control("{\"cap\":\"time.tick\",\"interval\":\"bad\"}") == Unknown
+
+# Parity: JSON settings control requires a non-empty nested object when `settings` is present.
+expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":{\"mode\":\"timed\"}}") == SettingsDelta("{\"mode\":\"timed\"}")
+expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":{}}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":123}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":null}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"settings\",\"settings\":[]}") == Unknown
