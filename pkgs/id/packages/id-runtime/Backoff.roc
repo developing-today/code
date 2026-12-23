@@ -34,6 +34,40 @@ Backoff := {}.{
     ## Sum the remaining retry waits starting at `used`, saturating at U64 max.
     remaining_wait : Policy, U64 -> U64
     remaining_wait = |policy, used| sum_waits(policy.initial, policy.ceiling, policy.retries, used, 0)
+
+    ## Policy with zero retries and zero delay.
+    none : Policy
+    none = { initial: 0, ceiling: 0, retries: 0 }
+
+    ## Policy with a constant `delay` for `retries` attempts.
+    fixed : U64, U64 -> Policy
+    fixed = |delay, retries| { initial: delay, ceiling: delay, retries }
+
+    ## Return the delay for attempt `used`, or `Err(Exhausted)` when budget is spent.
+    delay_for : Policy, U64 -> Try(U64, [Exhausted])
+    delay_for = |policy, used| match next(policy, used) {
+        Decision.Wait(delay) => Ok(delay)
+        Decision.Stop => Err(Exhausted)
+    }
+
+    ## Apply deterministic downward jitter within `[delay - spread, delay]` where
+    ## `max_jitter_pct` is clamped to `0..=100` and `seed` selects the offset.
+    with_jitter : U64, U64, U64 -> U64
+    with_jitter = |delay, seed, max_jitter_pct| {
+        pct = if max_jitter_pct > 100 { 100 } else { max_jitter_pct }
+        spread = (delay / 100) * pct + ((delay % 100) * pct) / 100
+        if spread == 0 {
+            delay
+        } else if spread == 18446744073709551615 {
+            seed
+        } else {
+            delay - spread + (seed % (spread + 1))
+        }
+    }
+
+    ## Count how many retries from `policy` fit within a total wait `budget`.
+    attempts_within : Policy, U64 -> U64
+    attempts_within = |policy, budget| count_within(policy.initial, policy.ceiling, policy.retries, 0, budget)
 }
 
 ## Clamp before doubling, so even the largest policy takes at most 64 doublings.
@@ -67,6 +101,20 @@ build_schedule = |initial, ceiling, retries, used, acc| {
     }
 }
 
+count_within : U64, U64, U64, U64, U64 -> U64
+count_within = |initial, ceiling, retries, used, budget| {
+    if used >= retries {
+        used
+    } else {
+        delay = grow(initial, ceiling, used)
+        if delay > budget {
+            used
+        } else {
+            count_within(initial, ceiling, retries, used + 1, budget - delay)
+        }
+    }
+}
+
 expect !Backoff.is_exhausted({ initial: 5, ceiling: 19, retries: 4 }, 0)
 expect !Backoff.is_exhausted({ initial: 5, ceiling: 19, retries: 4 }, 3)
 expect Backoff.is_exhausted({ initial: 5, ceiling: 19, retries: 4 }, 4)
@@ -80,3 +128,16 @@ expect Backoff.remaining_wait({ initial: 5, ceiling: 19, retries: 4 }, 3) == 19
 expect Backoff.remaining_wait({ initial: 5, ceiling: 19, retries: 4 }, 4) == 0
 expect Backoff.remaining_wait({ initial: 5, ceiling: 19, retries: 4 }, 99) == 0
 expect Backoff.remaining_wait({ initial: 18446744073709551615, ceiling: 18446744073709551615, retries: 4 }, 1) == 18446744073709551615
+expect Backoff.delay_for(Backoff.none, 0) == Err(Exhausted)
+expect Backoff.schedule(Backoff.fixed(25, 3)) == Ok([25, 25, 25])
+expect Backoff.delay_for({ initial: 5, ceiling: 19, retries: 4 }, 1) == Ok(10)
+expect Backoff.delay_for({ initial: 5, ceiling: 19, retries: 4 }, 4) == Err(Exhausted)
+expect Backoff.with_jitter(100, 7, 0) == 100
+expect Backoff.with_jitter(100, 0, 20) == 80
+expect Backoff.with_jitter(100, 20, 20) == 100
+expect Backoff.with_jitter(100, 10, 150) == 10
+expect Backoff.with_jitter(18446744073709551615, 42, 100) == 42
+expect Backoff.attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 0) == 0
+expect Backoff.attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 15) == 2
+expect Backoff.attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 53) == 4
+expect Backoff.attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 1000) == 4

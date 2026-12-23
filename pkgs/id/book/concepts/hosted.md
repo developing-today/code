@@ -2,7 +2,7 @@
 
 ID is local-first: a native node holds its own stores and keys. The hosted edition is the same system offered as a service — a user's store and sync peer run in a Cloudflare Durable Object, bound to that user by a native binding ceremony, so a user without a running node still has a home for their signed objects. This chapter describes the hosted edition exactly as it stands, and the standing is the first fact:
 
-**Deployment split (#27686):** `pkgs/id/hosted-worker/wrangler.toml` remains the local dev and test scaffold (retaining all three `us`/`eu`/`fedramp` R2 declarations required by `test/routing.test.ts`). Production deployment uses the sibling `wrangler.deploy.toml` via `.github/workflows/id-hosted-worker-deploy.yml`, which binds the provisioned `TENANCY_DB` D1 database (`id-hosted-tenancy`, migrations `0001..0005` applied, `schema_version = '5'`) and US/EU R2 buckets (`BLOBS_US`, `BLOBS_EU`) while intentionally omitting unentitled Workers for Platforms (`TENANT_WORKERS`) and FedRAMP (`BLOBS_FEDRAMP`, `WORLD_BLOBS_*`) bindings (`src/routing.ts` fails closed when absent). (The pre-release Launchpad sandbox Worker in `pkgs/id-explorer/` is a separate package; see [Launchpad web, Android and audio architecture](../plans/launchpad-platform.md).)
+**Deployment split (#27686):** `pkgs/id/hosted-worker/wrangler.toml` remains the local dev and test scaffold (retaining all three `us`/`eu`/`fedramp` R2 declarations required by `test/routing.test.ts`). Production deployment uses the sibling `wrangler.deploy.toml` via `.github/workflows/id-hosted-worker-deploy.yml`, which binds the provisioned `TENANCY_DB` D1 database (`id-hosted-tenancy`, migrations `0001..0005` applied, `schema_version = '5'`) and US/EU R2 buckets (`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`) while intentionally omitting unentitled Workers for Platforms (`TENANT_WORKERS`) and FedRAMP (`BLOBS_FEDRAMP`, `WORLD_BLOBS_FEDRAMP`) bindings (`src/routing.ts` fails closed when absent). (The pre-release Launchpad sandbox Worker in `pkgs/id-explorer/` is a separate package; see [Launchpad web, Android and audio architecture](../plans/launchpad-platform.md).)
 
 ## The binding ceremony is native; caller authentication is the worker's
 
@@ -79,10 +79,10 @@ Continuity is by construction: tenant access keys off `account_id` and `binding_
 
 The list of absences is part of the specification of the current state:
 
-- Unentitled Cloudflare account features remain intentionally omitted from `wrangler.deploy.toml`: `TENANT_WORKERS` (Workers for Platforms) and `BLOBS_FEDRAMP` / `WORLD_BLOBS_*` fail closed in `src/routing.ts` when absent (#27686).
+- Unentitled Cloudflare account features remain intentionally omitted from `wrangler.deploy.toml`: `TENANT_WORKERS` (Workers for Platforms) and `BLOBS_FEDRAMP` / `WORLD_BLOBS_FEDRAMP` fail closed in `src/routing.ts` when absent (#27686).
 - Local `wrangler dev` does not implement jurisdiction restrictions, so local jurisdiction-restricted namespace calls stay fail-closed (`503 jurisdiction_unavailable`).
 - `DELETE /v1/blobs/{64-hex}` drops only the user's reference row and never deletes R2 bytes inline; deferred mark-and-sweep GC lives in `src/gc-sweep.ts` (#12806) and is driven on the 6-hourly public-plane cron schedule (`PublicPlaneDO`).
-- The hosted-worker README's own route list is stale: it describes the first slice (`GET /v1/state` and KV PUT/GET, with blobs, metering and caps as later steps) and was never revised. The code implements blobs, usage and metering, export, KV DELETE and the full bridge. This is survey disagreement WEB-9; the code, not the README, is the source for the table above.
+- Survey disagreement WEB-9 is resolved: `pkgs/id/hosted-worker/README.md` has been updated and now documents the full 26 paths / 29 method routes (15 client/bridge paths with 18 method routes plus 11 internal `/v1/migration/*` paths with 11 method routes), including blobs, custody, usage and metering, storage contract, export, KV DELETE, and the signed-object bridge.
 
 ## worker-poc: a completed proof, not a service
 

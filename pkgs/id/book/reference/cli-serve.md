@@ -220,7 +220,7 @@ These flags serve unpacked multi-platform Roc apps (`app.toml` folders) over sta
 
 ### Serve runtime environment
 
-Two environment variables are read by the serve handler outside clap: `ID_WORLD_COMPILE_CACHE_DIR` and `ID_WORLD_COMPILE_CACHE_LRU_BYTES` (the world compile cache). `ID_APPS_DIR` is bound directly to `--apps-dir` in clap (with a fail-closed fallback check in `commands/serve/protocols.rs`). The mail variables `ID_MAIL_TO`, `ID_MAIL_SUBJECT` and `ID_MAIL_BODY` are set by `serve` for `--world-mail-command`, not read from the operator's environment. The full environment list is covered in [Configuration and environment](configuration.md).
+Several environment variables are read by the serve path outside clap: `ID_WORLD_COMPILE_CACHE_DIR` and `ID_WORLD_COMPILE_CACHE_LRU_BYTES` (the world compile cache), `ID_PUBLIC_RELAY` and `ID_DHT_BOOTSTRAP` (custom relay and Mainline DHT bootstrap wiring in `commands/serve.rs`), `ID_PUBLIC_SERVICES` (DHT public service directory opt-in in `id-sync::dht::directory`), and `ID_WORLD_SSH_KITTY_KEYBOARD` (kitty keyboard negotiation for the world SSH serve path). `ID_APPS_DIR` is bound directly to `--apps-dir` in clap (with a fail-closed fallback check in `commands/serve/protocols.rs`). The mail variables `ID_MAIL_TO`, `ID_MAIL_SUBJECT` and `ID_MAIL_BODY` are set by `serve` for `--world-mail-command`, not read from the operator's environment. The full environment list is covered in [Configuration and environment](configuration.md).
 
 ### Feature gates
 
@@ -256,7 +256,7 @@ id publish <WORLD> --path <PATH> [--acknowledge-shadow]
 
 Behaviour notes:
 
-- Exactly one of `--listen` and `--path` is required. The requirement is enforced at runtime, not by clap: giving neither, or both, fails with `exactly one placement is required: --listen ADDR or --path PATH` (exit 1). Giving both is not a clap conflict, because `--path` carries no parser-level conflict in `publish`; the runtime check fires instead.
+- Exactly one of `--listen` and `--path` is required. Giving both is a parser-level clap conflict (`#[arg(long, conflicts_with = "path")]` on `--listen`, exit 2). Giving neither passes parsing and fails at runtime with `exactly one placement is required: --listen ADDR or --path PATH` (exit 1).
 
 Worked example (toy data):
 
@@ -287,7 +287,7 @@ id unpublish --path <PATH>
 Behaviour notes:
 
 - Removes a dynamic publication from the running serve without restarting the node: the listener closes, or the Explorer route is restored.
-- Unlike `publish`, `unpublish` declares the `--listen`/`--path` conflict in the parser, so giving both is a clap error (exit 2).
+- Like `publish`, `unpublish` declares `conflicts_with = "path"` on `--listen` in the parser, so giving both is a clap error (exit 2).
 
 Worked example (toy data):
 

@@ -79,6 +79,13 @@ A red `host-eval` therefore means "fix work is filed and routed", never
   docs and roster freshness checks before merge; it does not deploy. The
   agreement checker and workflow tests enforce this exception's file and path
   boundary. All other PR-derived triggers remain forbidden.
+- **App-manifest validation decision (#27652, 2026-12-23):**
+  `app_manifest::tests` remains in the manual ID smoke check, not the id-docs
+  PR exception. It tests the `id-cli` parser rather than generated roster
+  freshness, so keep it in `.github/scripts/id-smoke-check.sh cli` and the
+  nightly/manual `id-check.yml`; do not add it to the `id-docs.yml`
+  `pull_request` paths or job. The #22627 exception remains limited to the
+  generator, roster and freshness checks.
 - Tag-push triggers are disabled, including `goreleaser` and `mcpx-release`.
   Their manual snapshot runs remain; automatic tag publication no longer runs.
 - Existing schedules, workflow_dispatch inputs, release-published collectors,
