@@ -1732,7 +1732,7 @@ function paint(preserve = false, steering = false) {
       if (rhythmCanvas) surface.prepend(rhythmCanvas);
       $("graphics").hidden = false;
     } else if (gridCanvas) {
-      const preEl = surface.querySelector("pre.plain-pre, pre.screen-grid");
+      const preEl = id==="fifteen-puzzle" ? surface : surface.querySelector("pre.plain-pre, pre.screen-grid");
       if (id==="abyss-ledger") {
         const stairs=$("keys").querySelector('[data-key="stairs"]');
         if (stairs) stairs.textContent="To stairs";
