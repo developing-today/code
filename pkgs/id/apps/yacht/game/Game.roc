@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # A one-player game of Yacht, the dice game Yahtzee grew out of.
 #
@@ -123,7 +124,7 @@ roll = |model|
             { rng: model.rng, dice: [] },
             |acc, i| {
                 if fresh or !held_at(model.held, i) {
-                    next = xorshift(acc.rng)
+                    next = Rng.step(acc.rng)
                     { rng: next, dice: List.append(acc.dice, 1 + next % 6) }
                 } else {
                     { rng: acc.rng, dice: List.append(acc.dice, die_at(model.dice, i)) }
@@ -362,14 +363,6 @@ u64_field = |value, key|
 
         Err(_) => 255
     }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 die_at : List(U64), U64 -> U64
 die_at = |dice, i|

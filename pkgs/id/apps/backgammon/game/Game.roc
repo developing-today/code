@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # A two-player game of Backgammon with seeded dice.
 #
@@ -121,8 +122,8 @@ update = |model, _pid, ev| {
 ## the turn at once and is noted.
 roll : Model -> Model
 roll = |model| {
-    first = xorshift(model.rng)
-    second = xorshift(first)
+    first = Rng.step(model.rng)
+    second = Rng.step(first)
     a = 1 + first % 6
     b = 1 + second % 6
     dice = if a == b { [a, a, a, a] } else { [a, b] }
@@ -632,14 +633,6 @@ u64_field = |value, name|
 
         Err(_) => 255
     }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
