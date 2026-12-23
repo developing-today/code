@@ -183,6 +183,8 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       const local = await page.context().browser().newPage({offline:true});
       local.on("console", msg => console.log("Verifier console",msg.text().slice(0,260)));
       local.on("pageerror", err => console.log("Verifier error",err.message));
+      local.on("worker", w => console.log("Verifier worker",w.url().slice(0,90)));
+      local.on("requestfailed", r => console.log("Verifier blocked",r.url().slice(0,110),r.failure()));
       const requests = [];
       local.on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
       await local.goto(pathToFileURL(saved).href);

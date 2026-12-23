@@ -905,7 +905,7 @@ async function offlineReplay(pins) {
     worker = new Worker(url, {type:"module"});
     const result = await new Promise((resolve, reject) => {
       timer = setTimeout(() => reject(Error("Simulation timed out")), 15000);
-      worker.onerror = worker.onmessageerror = () => reject(Error("Archived worker unavailable"));
+      worker.onerror = worker.onmessageerror = event => reject(Error("Archived worker unavailable. " + (event.message || event.type)));
       worker.onmessage = ({data}) => resolve(data);
       worker.postMessage({bundle, bytes, digest:pins.guest, validatorRevision:receipt.revision,
         validatorObjectId:pins.guest}, [bytes.buffer]);
