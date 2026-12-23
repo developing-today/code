@@ -3,6 +3,7 @@ import replay.Overlay
 import graph.Graph
 import kit.Tape
 import rng.Rng
+import lib.RocList
 
 # Cave Copter: keep a one-button copter clear of a narrowing seeded cave.
 #
@@ -70,9 +71,6 @@ max_path = 600
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 total : List(U64) -> U64
 total = |xs| List.fold(xs, 0, |acc, x| acc + x)
 
@@ -99,7 +97,7 @@ gap = |difficulty, col| {
 
 cave : U64, U64 -> List(U64)
 cave = |seed, difficulty| {
-    built = List.fold(indices(cave_length + screen), { rng: seed + 1, top: 1, tops: [] }, |acc, col| {
+    built = List.fold(RocList.indices(cave_length + screen), { rng: seed + 1, top: 1, tops: [] }, |acc, col| {
         drift = if col % 2 == 0 and col >= 8 {
             pick = sample(acc.rng, 3)
             raised = if acc.top + pick.index == 0 { 0 } else { acc.top + pick.index - 1 }
@@ -305,7 +303,7 @@ square = |m, row, col| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(cave_rows), |row| Str.join_with(List.map(indices(screen), |col| square(m, row, col)), "")), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(cave_rows), |row| Str.join_with(List.map(RocList.indices(screen), |col| square(m, row, col)), "")), "\n")
 
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str

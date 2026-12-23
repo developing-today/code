@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocList
 
 ## Doubling Cube Drills: money-play cube decisions in short bear-offs.
 ##
@@ -109,7 +110,7 @@ pass_mark = 8
 init : U64 -> Model
 init = |seed| {
     seed,
-    order: List.take_first(shuffle(range(0, List.len(bank)), seed), drill_length),
+    order: List.take_first(shuffle(RocList.range(0, List.len(bank)), seed), drill_length),
     answers: [],
     score: 0,
     streak: 0,
@@ -148,7 +149,7 @@ best_action = |spot| {
 }
 
 pips : List(U64) -> U64
-pips = |counts| List.fold(range(0, List.len(counts)), 0, |acc, i| acc + (List.get(counts, i) ?? 0) * (i + 1))
+pips = |counts| List.fold(RocList.range(0, List.len(counts)), 0, |acc, i| acc + (List.get(counts, i) ?? 0) * (i + 1))
 
 finished : Model -> Bool
 finished = |model| List.len(model.answers) >= List.len(model.order)
@@ -415,9 +416,6 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 put : List(U64), U64, U64 -> List(U64)
 put = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
@@ -487,7 +485,7 @@ expect List.all(bank, |s| {
 ## usually differ.
 expect init(5) == init(5)
 expect List.len(init(5).order) == 10
-expect List.all(range(0, 20), |seed| {
+expect List.all(RocList.range(0, 20), |seed| {
     order = init(seed).order
     List.all(order, |i| i < 30 and List.len(List.keep_if(order, |j| j == i)) == 1)
 })
@@ -542,7 +540,7 @@ expect {
 ## The records never show the current position's equities or answer.
 expect {
     m0 = init(4)
-    List.all(range(0, 10), |k| {
+    List.all(RocList.range(0, 10), |k| {
         m = play(m0, List.take_first(right_answers(m0), k))
         text = records(m)
         current_part = Str.split_on(text, "\"answered\"")

@@ -1,5 +1,6 @@
 import lib.RocJson
 import graph.Graph
+import lib.RocList
 
 ## Falling Sand Lab: an element sandbox on a 40x20 grid.
 ##
@@ -188,7 +189,7 @@ fresh_life : U64 -> U64
 fresh_life = |e| if e == fire { 10 } else if e == smoke { 6 } else { 0 }
 
 fill_rect : List(U64), Rect -> List(U64)
-fill_rect = |grid, r| List.fold(range(r.y0, r.y1 + 1), grid, |g, y| List.fold(range(r.x0, r.x1 + 1), g, |h, x| {
+fill_rect = |grid, r| List.fold(RocList.range(r.y0, r.y1 + 1), grid, |g, y| List.fold(RocList.range(r.x0, r.x1 + 1), g, |h, x| {
     if x < width and y < height { set_at(h, y * width + x, with_life(r.e, fresh_life(r.e))) } else { h }
 }))
 
@@ -206,8 +207,8 @@ init = |seed| { seed: seed, tick: 0, grid: scene_grid(seed % List.len(scenes)), 
 ## The scan order: rows from the bottom up, alternating direction by tick.
 scan_order : U64 -> List(U64)
 scan_order = |t| {
-    xs = if t % 2 == 0 { range(0, width) } else { List.map(range(0, width), |k| width - 1 - k) }
-    List.fold(List.map(range(0, height), |k| height - 1 - k), [], |acc, y| List.concat(acc, List.map(xs, |x| y * width + x)))
+    xs = if t % 2 == 0 { RocList.range(0, width) } else { List.map(RocList.range(0, width), |k| width - 1 - k) }
+    List.fold(List.map(RocList.range(0, height), |k| height - 1 - k), [], |acc, y| List.concat(acc, List.map(xs, |x| y * width + x)))
 }
 
 step_grid : List(U64), U64, U64 -> List(U64)
@@ -355,7 +356,7 @@ drift = |st, i, l, r| {
 }
 
 advance : Model, U64 -> Model
-advance = |model, n| List.fold(range(0, n), model, |m, _k| { ..m, tick: m.tick + 1, grid: step_grid(m.grid, m.seed, m.tick) })
+advance = |model, n| List.fold(RocList.range(0, n), model, |m, _k| { ..m, tick: m.tick + 1, grid: step_grid(m.grid, m.seed, m.tick) })
 
 ## ---- input ---------------------------------------------------------------------
 
@@ -443,7 +444,7 @@ handle_blueprint = |model, args| {
 
 ## The element for a name, or 8 when unknown (smoke cannot be picked).
 element_index : Str -> U64
-element_index = |name| List.fold(range(0, 8), 8, |found, k| if found == 8 and (List.get(names, k) ?? "") == name { k } else { found })
+element_index = |name| List.fold(RocList.range(0, 8), 8, |found, k| if found == 8 and (List.get(names, k) ?? "") == name { k } else { found })
 
 ## Host ticks advance one step. A primary click, press or drag paints with
 ## the current element and brush; a secondary one erases. x and y are the
@@ -484,14 +485,14 @@ count_of : List(U64), U64 -> U64
 count_of = |grid, e| List.len(List.keep_if(grid, |c| element_of(c) == e))
 
 rows_text : List(U64) -> List(Str)
-rows_text = |grid| List.map(range(0, height), |y| Str.join_with(List.map(range(0, width), |x| List.get(glyphs, element_of(List.get(grid, y * width + x) ?? 0)) ?? "?"), ""))
+rows_text = |grid| List.map(RocList.range(0, height), |y| Str.join_with(List.map(RocList.range(0, width), |x| List.get(glyphs, element_of(List.get(grid, y * width + x) ?? 0)) ?? "?"), ""))
 
 ## A 32-bit FNV-1a hash of the cells, for replay checks.
 grid_hash : List(U64) -> U64
 grid_hash = |grid| List.fold(grid, 2166136261, |h, c| U64.bitwise_xor(h, c) * 16777619 % 4294967296)
 
 counts_json : List(U64) -> RocJson
-counts_json = |grid| RocJson.Object(List.map(range(1, 9), |e| { key: List.get(names, e) ?? "?", value: RocJson.Number(count_of(grid, e).to_str()) }))
+counts_json = |grid| RocJson.Object(List.map(RocList.range(1, 9), |e| { key: List.get(names, e) ?? "?", value: RocJson.Number(count_of(grid, e).to_str()) }))
 
 blueprint_json : Blueprint -> RocJson
 blueprint_json = |bp| RocJson.Object([
@@ -521,7 +522,7 @@ blueprint_ops = |bp, base_idx| {
         IntProperty(ref, "hash", U64.to_i64_wrap(bp.hash)),
         Link(ref, "created_by", "falling-sand-lab", "sand-blueprint", Bool.False),
     ]
-    List.fold(range(1, 9), base, |acc, e| {
+    List.fold(RocList.range(1, 9), base, |acc, e| {
         n = count_of(bp.grid, e)
         if n > 0 {
             ename = List.get(names, e) ?? "unknown"
@@ -561,7 +562,7 @@ blueprints_view = |model| {
             ["  (none saved yet)"]
         } else {
             List.map(model.blueprints, |bp| {
-                cells = List.fold(range(1, 9), 0.U64, |acc, e| acc + count_of(bp.grid, e))
+                cells = List.fold(RocList.range(1, 9), 0.U64, |acc, e| acc + count_of(bp.grid, e))
                 "  ${bp.name}  seed=${bp.seed.to_str()} tick=${bp.tick.to_str()} hash=${bp.hash.to_str()} cells=${cells.to_str()}"
             })
         }
@@ -585,7 +586,7 @@ view = |model| {
         head = "FALLING SAND LAB seed=${model.seed.to_str()} tick=${model.tick.to_str()} - painting ${List.get(names, model.element) ?? "?"}, brush ${model.brush.to_str()}"
         edge = "+${Str.join_with(List.repeat("-", width), "")}+"
         body = List.map(rows_text(model.grid), |row| "|${row}|")
-        tally = Str.join_with(List.map(range(1, 9), |e| "${List.get(glyphs, e) ?? "?"} ${List.get(names, e) ?? "?"} ${count_of(model.grid, e).to_str()}"), "  ")
+        tally = Str.join_with(List.map(RocList.range(1, 9), |e| "${List.get(glyphs, e) ?? "?"} ${List.get(names, e) ?? "?"} ${count_of(model.grid, e).to_str()}"), "  ")
         help = "tick [n], pick <sand|water|oil|fire|wood|acid|wall|erase>, brush 1-3, paint x y, rect x0 y0 x1 y1, blueprint <save|load|list|export|delete>, graph, clear, reset, new <seed>"
         Str.join_with(List.concat(List.concat([head, edge], body), [edge, tally, help]), "\n")
     }
@@ -641,7 +642,7 @@ hex_cell : U64 -> List(U8)
 hex_cell = |c| [List.get(hex_digits, c / 16 % 16) ?? 48, List.get(hex_digits, c % 16) ?? 48]
 
 hex_rows : List(U64) -> List(Str)
-hex_rows = |grid| List.map(range(0, height), |y| { match Str.from_utf8(List.fold(range(0, width), [], |acc, x| List.concat(acc, hex_cell(List.get(grid, y * width + x) ?? 0)))) {
+hex_rows = |grid| List.map(RocList.range(0, height), |y| { match Str.from_utf8(List.fold(RocList.range(0, width), [], |acc, x| List.concat(acc, hex_cell(List.get(grid, y * width + x) ?? 0)))) {
     Ok(t) => t
     Err(_) => ""
 } })
@@ -656,7 +657,7 @@ grid_from_hex = |rows| {
     if List.len(rows) != height or List.len(bytes) != width * height * 2 {
         Err(Bad)
     } else {
-        cells = List.map(range(0, width * height), |i| hex_value(List.get(bytes, 2 * i) ?? 0) * 16 + hex_value(List.get(bytes, 2 * i + 1) ?? 0))
+        cells = List.map(RocList.range(0, width * height), |i| hex_value(List.get(bytes, 2 * i) ?? 0) * 16 + hex_value(List.get(bytes, 2 * i + 1) ?? 0))
         if List.all(cells, |c| c < 256 and element_of(c) <= smoke and (life_of(c) == 0 or element_of(c) == fire or element_of(c) == smoke)) { Ok(cells) } else { Err(Bad) }
     }
 }
@@ -720,9 +721,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
 
 set_at : List(U64), U64, U64 -> List(U64)
 set_at = |list, i, v| match List.set(list, i, v) {

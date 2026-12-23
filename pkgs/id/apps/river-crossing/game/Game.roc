@@ -3,6 +3,7 @@ import kit.Tape
 import rng.Rng
 import lib.RocText
 import kit.Record
+import lib.RocList
 
 # River Crossing: hop over a road and a river to fill three home bays.
 #
@@ -62,9 +63,6 @@ seed_count = 90
 
 missing : U64
 missing = 99
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
 ## ---- lanes ---------------------------------------------------------------------
 
@@ -132,7 +130,7 @@ sample = |rng, span| {
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
-    lanes = List.fold(indices(6), { rng: s + 1, picks: [] }, |acc, _i| {
+    lanes = List.fold(RocList.indices(6), { rng: s + 1, picks: [] }, |acc, _i| {
         pick = sample(acc.rng, columns)
         { rng: pick.rng, picks: List.append(acc.picks, pick.index) }
     })
@@ -256,7 +254,7 @@ square = |m, row, col|
     }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(start_y + 1), |row| Str.join_with(List.map(indices(columns), |col| square(m, row, col)), "")), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(start_y + 1), |row| Str.join_with(List.map(RocList.indices(columns), |col| square(m, row, col)), "")), "\n")
 
 view : Model -> Str
 view = |m| {

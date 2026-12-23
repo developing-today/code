@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocList
 
 ## Mahjong Solitaire on the 144-tile Turtle layout.
 ##
@@ -83,7 +84,7 @@ rng_next = |state| {
 shuffle : List(U64), U64 -> { items : List(U64), state : U64 }
 shuffle = |items, state| {
     n = List.len(items)
-    List.fold(range(0, n), { items, state }, |acc, k| {
+    List.fold(RocList.range(0, n), { items, state }, |acc, k| {
         i = n - 1 - k
         if i == 0 {
             acc
@@ -204,7 +205,7 @@ is_uncovered : List(U64), U64 -> Bool
 is_uncovered = |faces, i| (List.get(faces, i) ?? gone) != gone and List.all(List.get(above, i) ?? [], |j| (List.get(faces, j) ?? gone) == gone)
 
 free_tiles : List(U64) -> List(U64)
-free_tiles = |faces| List.keep_if(range(0, tile_count), |i| is_free(faces, i))
+free_tiles = |faces| List.keep_if(RocList.range(0, tile_count), |i| is_free(faces, i))
 
 ## Faces: 0 to 8 dots, 9 to 17 bamboo, 18 to 26 characters, 27 to 30 winds,
 ## 31 to 33 dragons, 34 to 37 flowers and 38 to 41 seasons.
@@ -249,7 +250,7 @@ Pair : { a : U64, b : U64 }
 ## wind and dragon faces, two flower pairs and two season pairs.
 full_pairs : List(Pair)
 full_pairs = List.concat(
-    List.map(range(0, 68), |k| { a: k / 2, b: k / 2 }),
+    List.map(RocList.range(0, 68), |k| { a: k / 2, b: k / 2 }),
     [{ a: 34, b: 35 }, { a: 36, b: 37 }, { a: 38, b: 39 }, { a: 40, b: 41 }],
 )
 
@@ -259,7 +260,7 @@ full_pairs = List.concat(
 removal_order : List(U64), U64 -> { faces : List(U64), pairs : List(Pair), ok : Bool, state : U64 }
 removal_order = |faces, state| {
     count = List.len(List.keep_if(faces, |f| f != gone))
-    List.fold(range(0, count / 2), { faces, pairs: [], ok: Bool.True, state }, |acc, _k| {
+    List.fold(RocList.range(0, count / 2), { faces, pairs: [], ok: Bool.True, state }, |acc, _k| {
         if !acc.ok {
             acc
         } else {
@@ -284,14 +285,14 @@ removal_order = |faces, state| {
 ## The order is returned too: playing it clears the layout.
 arrange : List(U64), List(Pair), U64 -> Try({ faces : List(U64), plan : List(Pair) }, [Stuck])
 arrange = |faces, face_pairs, state| {
-    found = List.fold(range(0, 40), { done: Bool.False, faces: faces, plan: [], state }, |acc, _try| {
+    found = List.fold(RocList.range(0, 40), { done: Bool.False, faces: faces, plan: [], state }, |acc, _try| {
         if acc.done {
             acc
         } else {
             order = removal_order(faces, acc.state)
             if order.ok {
-                idx = shuffle(range(0, List.len(face_pairs)), order.state)
-                dealt = List.fold(range(0, List.len(order.pairs)), faces, |fs, k| {
+                idx = shuffle(RocList.range(0, List.len(face_pairs)), order.state)
+                dealt = List.fold(RocList.range(0, List.len(order.pairs)), faces, |fs, k| {
                     spot = List.get(order.pairs, k) ?? { a: 0, b: 0 }
                     pair = List.get(face_pairs, List.get(idx.items, k) ?? 0) ?? { a: gone, b: gone }
                     set_at(set_at(fs, spot.a, pair.a), spot.b, pair.b)
@@ -324,8 +325,8 @@ deal_state = |seed| rng_next(U64.bitwise_xor(seed, 11400714819323198485))
 ## identical faces sit together and flowers and seasons stay in their class.
 remaining_pairs : List(U64) -> List(Pair)
 remaining_pairs = |faces| {
-    sorted = List.fold(range(0, 42), [], |acc, f| List.concat(acc, List.keep_if(faces, |g| g == f)))
-    List.map(range(0, List.len(sorted) / 2), |k| { a: List.get(sorted, 2 * k) ?? gone, b: List.get(sorted, 2 * k + 1) ?? gone })
+    sorted = List.fold(RocList.range(0, 42), [], |acc, f| List.concat(acc, List.keep_if(faces, |g| g == f)))
+    List.map(RocList.range(0, List.len(sorted) / 2), |k| { a: List.get(sorted, 2 * k) ?? gone, b: List.get(sorted, 2 * k + 1) ?? gone })
 }
 
 ## The generator for the n-th shuffle of a deal (counting from 0).
@@ -455,7 +456,7 @@ next_state = |model, move| {
 
 ## The topmost tile on the layout covering a half-tile cell, or 144.
 tile_at : List(U64), U64, U64 -> U64
-tile_at = |faces, x, y| List.fold(range(0, tile_count), no_tile, |best, i| {
+tile_at = |faces, x, y| List.fold(RocList.range(0, tile_count), no_tile, |best, i| {
     px = List.get(pos_x, i) ?? 0
     py = List.get(pos_y, i) ?? 0
     covers = (List.get(faces, i) ?? gone) != gone and x >= px and x <= px + 1 and y >= py and y <= py + 1
@@ -515,7 +516,7 @@ map_cell = |model, x, y| {
 
 view : Model -> Str
 view = |model| {
-    rows = List.map(range(0, 16), |y| Str.join_with(List.map(range(0, 30), |x| map_cell(model, x, y)), ""))
+    rows = List.map(RocList.range(0, 16), |y| Str.join_with(List.map(RocList.range(0, 30), |x| map_cell(model, x, y)), ""))
     left = List.len(List.keep_if(model.faces, |f| f != gone))
     free = free_tiles(model.faces)
     free_text = Str.join_with(List.map(free, |i| "${(i + 1).to_str()}:${face_code(List.get(model.faces, i) ?? gone)}"), " ")
@@ -549,7 +550,7 @@ wants = |_model| "{}"
 ## whether it is free, and its face only when nothing covers it.
 records : Model -> Str
 records = |model| {
-    tiles = List.keep_if(range(0, tile_count), |i| (List.get(model.faces, i) ?? gone) != gone)
+    tiles = List.keep_if(RocList.range(0, tile_count), |i| (List.get(model.faces, i) ?? gone) != gone)
     tile_json = |i| RocJson.Object([
         { key: "id", value: RocJson.Number((i + 1).to_str()) },
         { key: "x", value: RocJson.Number((List.get(pos_x, i) ?? 0).to_str()) },
@@ -629,9 +630,6 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 lower : Str -> Str
 lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
     Ok(t) => t
@@ -692,14 +690,14 @@ crafted = |spots| {
 ## five layers of 87, 36, 16, 4 and 1, with the overlap and side tables
 ## recomputed from scratch.
 expect {
-    ids = range(0, tile_count)
+    ids = RocList.range(0, tile_count)
     at = |list, i| List.get(list, i) ?? 0
     near = |a, b| (if a >= b { a - b } else { b - a }) < 2
     recompute_above = List.map(ids, |i| List.keep_if(ids, |j| at(pos_z, j) == at(pos_z, i) + 1 and near(at(pos_x, j), at(pos_x, i)) and near(at(pos_y, j), at(pos_y, i))))
     recompute_left = List.map(ids, |i| List.keep_if(ids, |j| at(pos_z, j) == at(pos_z, i) and at(pos_x, j) + 2 == at(pos_x, i) and near(at(pos_y, j), at(pos_y, i))))
     recompute_right = List.map(ids, |i| List.keep_if(ids, |j| at(pos_z, j) == at(pos_z, i) and at(pos_x, j) == at(pos_x, i) + 2 and near(at(pos_y, j), at(pos_y, i))))
     distinct = List.all(ids, |i| List.all(ids, |j| j == i or at(pos_x, i) != at(pos_x, j) or at(pos_y, i) != at(pos_y, j) or at(pos_z, i) != at(pos_z, j)))
-    layers = List.map(range(0, 5), |z| count_of(pos_z, z))
+    layers = List.map(RocList.range(0, 5), |z| count_of(pos_z, z))
     List.len(pos_x) == 144 and List.len(pos_y) == 144 and List.len(pos_z) == 144 and distinct and layers == [87, 36, 16, 4, 1] and recompute_above == above and recompute_left == left_of and recompute_right == right_of
 }
 
@@ -707,7 +705,7 @@ expect {
 ## face and one of each flower and season. Deals are seeded.
 expect {
     g = deal(5)
-    List.all(range(0, 34), |f| count_of(g.faces, f) == 4) and List.all(range(34, 42), |f| count_of(g.faces, f) == 1) and deal(5) == g and deal(6) != g
+    List.all(RocList.range(0, 34), |f| count_of(g.faces, f) == 4) and List.all(RocList.range(34, 42), |f| count_of(g.faces, f) == 1) and deal(5) == g and deal(6) != g
 }
 
 ## Freedom: the top tile is free, the four tiles under it are not, and an
@@ -730,7 +728,7 @@ expect List.all([0, 1, 2], |seed| {
 ## Illegal moves leave the state unchanged.
 expect {
     g = deal(2)
-    blocked = first_where(range(0, tile_count), 0, |i| !(is_free(g.faces, i)))
+    blocked = first_where(RocList.range(0, tile_count), 0, |i| !(is_free(g.faces, i)))
     free = free_tiles(g.faces)
     a = List.first(free) ?? 0
     b = first_where(free, a, |j| j != a and !(matches(List.get(g.faces, a) ?? gone, List.get(g.faces, j) ?? gone)))
@@ -842,7 +840,7 @@ expect {
 ## uncovered and 60 covered, and the records hide exactly those 60.
 expect {
     g = deal(6)
-    uncovered = List.len(List.keep_if(range(0, tile_count), |i| is_uncovered(g.faces, i)))
+    uncovered = List.len(List.keep_if(RocList.range(0, tile_count), |i| is_uncovered(g.faces, i)))
     hidden = List.len(Str.split_on(records(g), "\"face\":\"??\"")) - 1
     uncovered == 84 and hidden == 60 and !(Str.contains(snapshot(g), "\"p1\"")) and Str.contains(view(g), "MAHJONG SOLITAIRE turtle seed=6")
 }
