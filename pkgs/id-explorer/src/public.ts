@@ -38,7 +38,7 @@ import {
   notifyPrivateActors,
 } from "./private-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
-import { validClientId } from "./google.mjs";
+import { androidPresenters, validClientId } from "./google.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { starterResponse } from "./starter";
 import { authenticateStoreToken, storeResponse } from "./store.mjs";
@@ -1159,6 +1159,7 @@ export default {
           headers.set("x-save-admission", Array.from(new Uint8Array(hash, 0, 12)).join("."));
         }
         if (url.pathname === "/try/store/auth") {
+          if (/^Dalvik[/]/.test(request.headers.get("user-agent") || "")) headers.set("user-agent", "Dalvik/legacy");
           const client =
             Math.floor(Date.now() / 60000) + ":auth:" + (request.headers.get("cf-connecting-ip") || "local");
           const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(client));
@@ -1539,6 +1540,13 @@ export default {
           ["/try/store/", "/try/realms/", "/try/haven/", "/try/sprites/"].includes(url.pathname) &&
           validClientId(env.GOOGLE_CLIENT_ID)
         ) {
+          if (url.pathname === "/try/store/" && androidPresenters(env.GOOGLE_ANDROID_CLIENT_ID).length) {
+            rewrite.on("html", {
+              element(el) {
+                el.setAttribute("data-android-google", "ready");
+              },
+            });
+          }
           // Only public sign-in pages may load Google, after the user opts in.
           const policy = result.headers.get("content-security-policy")!;
           result.headers.set(
