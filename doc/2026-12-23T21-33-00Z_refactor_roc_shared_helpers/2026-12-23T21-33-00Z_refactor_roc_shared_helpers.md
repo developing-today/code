@@ -85,3 +85,29 @@ adding a list module to roc-world would give them one. Open follow-ups are on
 - The two packages left on the guard's allowlist (Lora Link Budget and
   Metronome Tap Tempo) now have the `lib` alias and use `RocList.range`, so
   the allowlist is empty.
+
+---
+
+## 2026-12-24T01-30-00Z Update: number readers, quoting, hashing and line escapes
+
+- #29617 moved 29 `seq_into` copies onto `RocList.indices`, 19 byte-level
+  `trim_ascii` groups onto `RocText.trim` and 13 more Park–Miller sampler
+  variants onto `Rng.park_miller_draw`.
+- #29623 moved 18 games' `json_quote` onto `JsonText.quote` (from `id-json`)
+  and fixed an id-economy expect that matched the wrong error tag.
+- #29626 added `RocText.canonical_u64` (digits only, no leading zero, within
+  U64) for 16 games' save and argument numbers, and `roc-test.sh` now runs
+  the RocText, RocGrid, Ui and Line expects.
+- #29628 added `RocText.digits_u64_or(text, max_digits, fallback)` and moved
+  41 apps' `parse_u64_or` readers onto it, keeping each app's 12- or 19-digit
+  limit. Loops that had no limit now return the fallback past 19 digits
+  instead of overflowing.
+- #29631 moved 11 card and commit-reveal apps onto `id-hash`'s `Sha256`,
+  removing about 1,100 lines of copied SHA-256.
+- #29633 added `RocText.escape_line` and `unescape_line` for the `%XX`
+  field escaping 11 calculator apps used in their saved state.
+
+The guard now refuses 22 known helper texts. Variants that differ in
+behaviour (space-trimming number readers, other escape rules, apps with
+non-standard record shapes) stay in their apps until someone decides which
+behaviour is right.
