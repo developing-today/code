@@ -49,6 +49,31 @@ Debounce := {}.{
             if elapsed >= delay { In(0) } else { In(delay - elapsed) }
         }
     }
+
+    ## Saturating monotonic timestamp at which an armed debounce becomes due.
+    deadline : State -> Try(U64, [Idle])
+    deadline = |state| match state {
+        State.Idle => Err(Idle)
+        State.Armed(started, delay) => {
+            if started > 18446744073709551615 - delay { Ok(18446744073709551615) }
+            else { Ok(started + delay) }
+        }
+    }
+
+    ## Immediately fire and disarm if armed, or stay idle without firing.
+    flush : State -> Poll
+    flush = |state| match state {
+        State.Idle => { state: State.Idle, fire: Bool.False }
+        State.Armed(_, _) => { state: State.Idle, fire: Bool.True }
+    }
+
+    ## Arm with `(now, delay)` only when currently idle, preserving an existing
+    ## schedule so continuous input bursts still fire at a bounded cadence.
+    arm_unless_armed : State, U64, U64 -> State
+    arm_unless_armed = |state, now, delay| match state {
+        State.Idle => State.Armed(now, delay)
+        State.Armed(_, _) => state
+    }
 }
 
 expect !Debounce.is_armed(Debounce.idle) and !Debounce.is_due(Debounce.idle, 100)
@@ -70,4 +95,21 @@ expect {
     at = Debounce.poll(before.state, 75)
     after = Debounce.poll(at.state, 90)
     !before.fire and at.fire and !after.fire and !Debounce.is_armed(at.state)
+}
+
+expect Debounce.deadline(Debounce.idle) == Err(Idle)
+expect Debounce.deadline(Debounce.arm(50, 25)) == Ok(75)
+expect Debounce.deadline(Debounce.arm(18446744073709551610, 25)) == Ok(18446744073709551615)
+
+expect {
+    idle_flush = Debounce.flush(Debounce.idle)
+    armed_flush = Debounce.flush(Debounce.arm(50, 25))
+    !idle_flush.fire and !Debounce.is_armed(idle_flush.state)
+        and armed_flush.fire and !Debounce.is_armed(armed_flush.state)
+}
+
+expect {
+    first = Debounce.arm_unless_armed(Debounce.idle, 10, 30)
+    second = Debounce.arm_unless_armed(first, 25, 30)
+    Debounce.deadline(second) == Ok(40)
 }

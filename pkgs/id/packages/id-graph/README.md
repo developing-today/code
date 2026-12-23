@@ -101,6 +101,9 @@ of public parent relationships.
 - `Graph`
   - Types: `GraphQuery(row)`, `GraphFrame := [RowAdded(List(U8)), RowRemoved(Str), Reset]`, `GraphDelta(row) := [Added(row), Removed(Str), ResetRequired]`, `GraphBatch(row) := [BatchDeltas(List(GraphDelta(row))), BatchResetRequired]`, `GraphPage := { prior : U64, through : U64, frames : List(GraphFrame) }`, `Operation`.
   - Query and feed decoding: `query`, `decode_delta`, `decode_batch`, `decode_batch_with_limits`, `decode_page`, `decode_pages`, `decode_pages_with_budget`, `decode_pages_with_limits`, `decode_pages_with_page_limit`, `decode_to_expected_cursor`, `remaining_payload_budget`, `remaining_frame_budget`.
+  - Feed inspection helpers: `batch_has_reset` (whether any frame is `Reset`), `frame_payload_bytes` (raw added bytes or UTF-8 removal ID; `Reset` costs `0`), `batch_payload_bytes` (total payload bytes across frames without decoding rows), `pages_frame_count` (total frame count across pages without decoding rows).
   - Proposal planning and encoding: `is_descriptor_id`, `plan`, `plan_with_budget`, `plan_with_limits`, `raw_fields_fit`, `encode_operation`.
 - `RunGraph`
-  - Functions: `is_leaderboard_excluded`, `plan_run_header`, `plan_run_frames`, `plan_leaderboard_entry`.
+  - Types & constants: `RunHeader`, `RunFrame`, `LeaderboardClaim`, `max_run_frames`.
+  - Eligibility & label helpers: `is_leaderboard_excluded`, `is_valid_provenance`, `check_leaderboard_eligibility` (`[Eligible, LeaderboardExcluded, AssistedRun, InvalidProvenance]`), `can_claim_leaderboard`, `run_doc_label`, `frame_doc_label`, `leaderboard_doc_label`.
+  - Planning: `plan_run_header`, `plan_run_frames`, `plan_leaderboard_entry`.
