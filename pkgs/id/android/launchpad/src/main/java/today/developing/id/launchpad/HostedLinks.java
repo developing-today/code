@@ -26,7 +26,7 @@ final class HostedLinks {
             "/try/(?:[a-z0-9][a-z0-9_-]*+/)*+(?:[a-z0-9][a-z0-9_-]*+\\.html)?");
     private static final Pattern GRAPH_ID = Pattern.compile("content/raw-blake3-256\\.[0-9a-f]{64}");
     private static final Pattern DIR_ALIAS = Pattern.compile(
-            "/try(?:/(?:live|sprites|reach|haven|crew|signal|flight|peers|store|pages|"
+            "/try(?:/(?:live|live/races|super|sprites|reach|haven|crew|signal|flight|peers|store|pages|"
             + "community|graph|player|tables|realms|platforms))?");
     private static final Pattern HEX_64 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern HEX_32 = Pattern.compile("[0-9a-f]{32}");
@@ -87,7 +87,9 @@ final class HostedLinks {
         if (uri == null || !Catalog.ORIGIN.equals("https://" + uri.getRawAuthority())) return false;
         String path = uri.getRawPath();
         if (path == null) return false;
+        // The leaderboard and replay player verify receipts from this exact origin.
         return path.equals("/version") || path.equals("/.well-known/id-graph")
+                || path.equals("/.well-known/id-run-keys.json")
                 || (path.startsWith("/try/") && !path.contains("%")
                 && !path.contains("//") && !path.contains("/.") && !path.equals("/try/store/google.mjs"));
     }
@@ -734,6 +736,8 @@ final class HostedLinks {
                 if (!player && out.length() == base.length() && "1".equals(query.get("appearance"))) {
                     return APPEARANCE;
                 }
+            } else if (path.equals("/try/live/races/") && CatalogRouting.isCourse(query.get("game"))) {
+                out.append("?game=").append(query.get("game"));
             } else if (base.equals(PAGES) || base.equals(PROFILE)) {
                 String id = query.get("id");
                 if (id != null && (base.equals(PAGES) ? HEX_32 : USER_ID).matcher(id).matches()) {

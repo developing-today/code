@@ -63,8 +63,9 @@ public class CatalogTest {
         // text, the tab filter and the scroll position for empty, filtered
         // and unfiltered catalogs.
         JSONObject chess = listing("chess").put("featured", true);
-        JSONObject chat = listing("irc");
-        List<JSONObject> all = List.of(chess, chat);
+        // Chat is now a Featured pick. Keep one ordinary listing in this fixture.
+        JSONObject ordinary = listing("notes-example");
+        List<JSONObject> all = List.of(chess, ordinary);
         // Empty catalog: nothing to scroll to, whatever was saved.
         assertEquals(-1, new Catalog.ViewState("chess", "Apps", 3, -12).restorePosition(0));
         // Unfiltered: the exact position and pixel offset survive.
@@ -285,5 +286,33 @@ public class CatalogTest {
         assertEquals(new Catalog.Target("irc", "books"), withRoom);
         assertEquals(new Catalog.Target("irc", "books").hashCode(), withRoom.hashCode());
         assertNotEquals(plain, withRoom);
+    }
+    @Test public void racingRoutesRoundTripThroughAndroidWithoutPrivateState() throws JSONException {
+        String path = "/try/live/races/?game=";
+        for (String id : new String[]{"summit-circuit","powder-gates","windward","skyline-roll"}) {
+            JSONObject item = listing(id).put("launch", path + id);
+            for (String filter : new String[]{"Racing", "Featured", "Games"}) {
+                assertTrue(Catalog.matches(item, "", filter));
+            }
+            String url = Catalog.ORIGIN + path + id;
+            assertEquals(url, Catalog.destination(item, null));
+            assertEquals(url, HostedLinks.incoming(url + "&token=redacted#private"));
+            assertEquals(url, HostedLinks.share(url + "&cabinet=1"));
+            assertEquals(Catalog.listingUrl(id), Catalog.destination(item.put("launch", path + "unknown"), null));
+            item.put("namespace", "publisher").put("launch", path + id);
+            assertEquals(Catalog.listingUrl(id), Catalog.destination(item, null));
+            assertFalse(Catalog.matches(item, "", "Featured"));
+            assertFalse(Catalog.matches(item, "", "Racing"));
+        }
+    }
+
+    @Test public void editorialPicksRankAboveUnknownsAndGenreQueriesUseTags() throws JSONException {
+        JSONObject unknown = listing("other");
+        JSONObject sailing = listing("windward").put("tags", new JSONArray().put("sailing"));
+        assertTrue(Catalog.priority(sailing) < Catalog.priority(unknown));
+        assertTrue(Catalog.featured(listing("irc")));
+        assertTrue(Catalog.featured(listing("phpbb")));
+        assertTrue(Catalog.matches(sailing, "sailing", "Games"));
+        assertFalse(Catalog.matches(sailing.put("playable", false), "", "Featured"));
     }
 }

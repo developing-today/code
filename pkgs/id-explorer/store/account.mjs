@@ -185,7 +185,7 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
     choices.replaceChildren();
     if (!step) {
       $("h2").textContent = "Sign in to Launchpad";
-      $("p").textContent = "Sign in to chat and sync your account. Your device ID and its saves stay here.";
+      $("p").textContent = "Choose an account. Your device ID keeps its saves.";
       choices.classList.add("account-choices");
       if (picker) choices.append(googleButton());
       begin.textContent = picker ? "Use Google or a passkey in your browser" : "Sign in with Google or a passkey";
@@ -344,7 +344,7 @@ function review(owner,{peer,approval}) {
 }
 
 export async function manageIDs(owner,connected=false) {
-  const {add,button,error} = panel(connected ? "Signed in to Launchpad" : "Linked IDs");
+  const {add,button,error} = panel(connected ? "Signed in to Launchpad" : "Your account");
   add("p",connected ? "Use Close to return to your app. Your active ID is" : android ? "Signed in to this app" : "Active ID");
   const ownerCode=add("code",shownId(owner));
   const maskedCodes=[[ownerCode,owner]];
@@ -363,7 +363,23 @@ export async function manageIDs(owner,connected=false) {
     }
   };
   streamerLabel.append(streamerToggle," Streamer mode (hide true names and IDs)");
-  error.before(streamerLabel);
+  const identity=add("details","");
+  identity.className="account-details";
+  const identityTitle=document.createElement("summary");
+  identityTitle.textContent="ID and privacy";
+  identity.append(identityTitle,ownerCode,streamerLabel);
+  const methods=add("div","");
+  methods.className="account-choices";
+  identity.before(methods);
+  // A plain sign-in changes the active ID. Sharing access is always
+  // a separate operation requiring both proofs and an explicit review.
+  if (picker) methods.append(googleButton());
+  const other=button("other-signin",picker ? "Other sign-in options" : "Sign in with Google or a passkey",
+    ()=>accountDialog({switchFrom:owner,browser:android && !picker}));
+  if (!picker) other.className="primary";
+  methods.append(other);
+  const help=add("p","Signing in switches accounts. Choose Link to keep access to both IDs.");
+  methods.after(help);
   let deviceNoteEl=null,deviceIdRaw="";
   if (document.body.hasAttribute("data-people"))
     button("edit-profile","Edit profile and colors",async()=>{
@@ -373,11 +389,6 @@ export async function manageIDs(owner,connected=false) {
   try {
     const {root,peers} = await auth({op:"ids",owner});
     if (!error.isConnected) return;
-    if (android) {
-      if (picker) add("div","").append(googleButton());
-      button("other-signin",picker ? "More sign-in options" : "Sign in with Google or another ID",()=>accountDialog({switchFrom:owner}));
-      add("p","Signing in changes the active account. Link IDs to access both sets of saves from either account.");
-    } else add("p","Switch IDs to open each ID’s private saves and library. Switching changes who you post as across tabs. Signing out keeps your device ID.");
     if (owner===root) {
       if (android) {
         const link=button("link-device","Link device ID with Google or a passkey",async()=>{
@@ -390,7 +401,7 @@ export async function manageIDs(owner,connected=false) {
           const request=await auth({op:"android-link-start",owner,peer:"u-"+device});
           if (link.isConnected && link.closest("dialog")?.open) pair(request,{owner,device,provider});
         });
-        link.className="primary";
+        link.className="link-action";
       }
       button("link-id",android ? "Link an external Ed25519 ID" : "Link another ID",()=>proof("verify",owner))
         .className=android ? "" : "primary";
@@ -404,12 +415,13 @@ export async function manageIDs(owner,connected=false) {
       device="u-"+await provider.ensureDeviceID();
     } catch { /* Existing links also work without local key storage. */ }
     if (!error.isConnected) return;
-    if (device===owner) add("p","This is your device ID. Link another ID to recover these saves on other devices.");
+    if (device===owner) identity.append(add("p","Link another ID to recover these saves on other devices."));
     else if (device && !peers.includes(device) && device!==root && owner===root) {
       deviceIdRaw=device;
       deviceNoteEl=add("p","Device ID · "+(isStreamerMode()?maskId(device):device.slice(-8))+" keeps its own saves. "+
         (android ? "Use the browser link above to connect it." : "Choose Link another ID, then confirm with your device ID as the second method."));
     }
+    if (deviceNoteEl) identity.append(deviceNoteEl);
     for (const [i,peer] of [root,...peers].entries()) {
       if (peer===owner) continue;
       add("h3",peer===device ? "Device ID" : peer===root ? "Signed in with" : "Linked ID");

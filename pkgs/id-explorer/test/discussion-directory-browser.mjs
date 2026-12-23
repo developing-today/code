@@ -38,6 +38,7 @@ try {
   await games.waitFor();
   assert.ok(await games.evaluate(el=>el.getBoundingClientRect().bottom<innerHeight));
   await games.click();
+  await panel.getByRole("button",{name:"+ New topic"}).tap();
   await panel.locator(".public-composer textarea:enabled").fill("Does anyone play on mobile?");
   assert.equal(reads.at(-1).category,"games");
   await panel.locator(".public-composer button[type=submit]").click();
@@ -45,10 +46,11 @@ try {
   assert.equal(posts[0].category,"games");
   await panel.getByText("‹ Sections").click();
   await panel.getByRole("link",{name:/General discussion/}).click();
-  await panel.locator(".public-composer textarea:enabled").waitFor();
+  await panel.locator(".write-topic").waitFor();
   assert.equal(reads.at(-1).unfiled,"1");
   await panel.getByRole("button",{name:"Change room"}).click();
   await panel.getByRole("link",{name:/#sailing.*9 posts/}).click();
+  await panel.locator(".write-topic").tap();
   await panel.getByLabel("Message to everyone in #sailing").waitFor();
   assert.equal(reads.at(-1).room,"sailing");
   assert.equal(reads.at(-1).unfiled,undefined);

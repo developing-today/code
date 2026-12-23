@@ -84,7 +84,7 @@ final class GoogleSignIn {
         if (returning && !before.isEmpty()) return;
         CancellationSignal attempt = new CancellationSignal();
         pending = attempt;
-        progress = new AlertDialog.Builder(activity).setTitle("Sign in with Google")
+        if (!returning) progress = new AlertDialog.Builder(activity).setTitle("Sign in with Google")
                 .setMessage("Opening the Android account picker…")
                 .setNegativeButton("Cancel", (d, w) -> cancel())
                 .setOnCancelListener(d -> cancel()).show();
@@ -142,7 +142,7 @@ final class GoogleSignIn {
                 requestBuilder.addCredentialOption(new GetGoogleIdOption.Builder()
                         .setServerClientId(GoogleExchange.WEB_CLIENT_ID)
                         .setFilterByAuthorizedAccounts(true)
-                        .setAutoSelectEnabled(false)
+                        .setAutoSelectEnabled(true)
                         .setNonce(challenge.nonce).build());
             } else {
                 requestBuilder.addCredentialOption(new GetSignInWithGoogleOption.Builder(GoogleExchange.WEB_CLIENT_ID)
@@ -185,11 +185,11 @@ final class GoogleSignIn {
                                 cancel();
                                 Toast.makeText(activity, "Google sign-in closed. You can still use a browser or device ID.", Toast.LENGTH_LONG).show();
                             }
-                            else failed(signal, "The Android account picker is unavailable. Use Google in your browser to sign in to this app.");
+                            else pairInstead(signal, false);
                         }
                     });
         } catch (RuntimeException unavailable) {
-            unavailable(signal, returning, "Google sign-in needs Google Play services. You can also approve this app in your browser.");
+            pairInstead(signal, returning);
         }
     }
 

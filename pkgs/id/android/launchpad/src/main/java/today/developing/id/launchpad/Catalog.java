@@ -238,7 +238,7 @@ final class Catalog {
         String id = x.optString("id");
         if (FIXTURES.contains(id) || !"id".equals(x.optString("namespace"))) return false;
         String path = x.optString("launch");
-        return GAMES.contains(id) || path.startsWith("/try/reach/") || path.startsWith("/try/realms/");
+        return "game".equals(x.optString("category")) || CatalogRouting.isCourse(id) || GAMES.contains(id) || path.startsWith("/try/reach/") || path.startsWith("/try/realms/");
     }
 
     /** Publisher uploads and multi-shard releases must be reviewed in the store. */
@@ -263,10 +263,33 @@ final class Catalog {
         return b.toString();
     }
 
+    private static final java.util.List<String> PICKS = java.util.Arrays.asList(
+            "super", "windward", "summit-circuit", "driftline", "asteroids", "cloud-cobbler",
+            "sky-courier", "pacifism", "flight", "powder-gates", "skyline-roll", "dockyard-dash",
+            "chess", "checkers", "comet-rally", "space-invaders", "aurora-reach", "sprite-studio",
+            "irc", "phpbb", "obsidian");
+
+    static int priority(JSONObject item) {
+        if (!item.optBoolean("hidden") && "id".equals(item.optString("namespace"))
+                && item.optBoolean("playable", true) && !item.optBoolean("degraded")
+                && item.optString("launch").startsWith("/try/")) {
+            int index = PICKS.indexOf(item.optString("id"));
+            if (index >= 0) return index;
+            if ("featured".equals(item.optString("qualityTier"))) return PICKS.size();
+        }
+        return item.optBoolean("featured") ? PICKS.size() : PICKS.size() + 1;
+    }
+
+    static boolean featured(JSONObject item) {
+        return priority(item) <= PICKS.size();
+    }
+
     static boolean matches(JSONObject x, String query, String filter) {
         if (x == null) return false;
         String activeFilter = filter == null ? "All" : filter;
-        if ("Featured".equals(activeFilter) && !x.optBoolean("featured")) return false;
+        if ("Featured".equals(activeFilter) && !featured(x)) return false;
+        if ("Racing".equals(activeFilter) && (!isGame(x) || !(CatalogRouting.isCourse(x.optString("id"))
+                || values(x, "tags").contains("racing") || values(x, "tags").contains("sailing")))) return false;
         if ("Games".equals(activeFilter) && !isGame(x)) return false;
         if ("Platforms".equals(activeFilter) && !"platform".equals(x.optString("kind"))) return false;
         if ("Apps".equals(activeFilter) && !"app".equals(x.optString("kind"))) return false;
@@ -275,7 +298,8 @@ final class Catalog {
         if (trimmed.isEmpty()) return true;
         String index = (x.optString("title") + " " + x.optString("name") + " " + x.optString("namespace")
                 + " " + x.optString("description") + " " + x.optString("id") + " " + x.optString("audience")
-                + " " + values(x, "platforms") + " " + values(x, "required") + " " + values(x, "optional"))
+                + " " + values(x, "platforms") + " " + values(x, "required") + " " + values(x, "optional")
+                + " " + values(x, "tags") + " " + values(x, "genres"))
                 .toLowerCase(Locale.ROOT);
         for (String word : trimmed.toLowerCase(Locale.ROOT).split("\\s+")) {
             if (!index.contains(word)) return false;

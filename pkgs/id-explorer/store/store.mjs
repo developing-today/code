@@ -1279,6 +1279,72 @@ function effectiveRecentIds() {
   }
   return out;
 }
+// Public conversations belong in their own document. A nested store
+// iframe cannot establish a device session or own Android navigation.
+function openConversation(item) {
+  if (!accounts || hasOverride(new URLSearchParams(location.search)) ||
+      item?.namespace!=="id" || !["irc","phpbb"].includes(item.id) || item.hidden || !item.launch) return false;
+  const room=rooms.get(item.id);
+  if (room!=null && !validRoom.test(room)) return false;
+  const url=new URL("/try/player/",location.origin);
+  url.searchParams.set("app",item.id);
+  if (room!=null) url.searchParams.set("room",room);
+  recordRecentPlay(item.id);
+  location.assign(url);
+  return true;
+}
+
+function setupHome() {
+  const bar=$("header .bar"), tools=$(".tools"), main=$("main");
+  if (!bar || !tools || !main || !accounts || hasOverride(new URLSearchParams(location.search))) return;
+  document.body.classList.add("public-store");
+  const dock=el("nav",null,"quick-links");
+  dock.setAttribute("aria-label","Destinations");
+  const social=$(".graph-links");
+  for (const dest of [bar.querySelector('a[href="/try/super/"]'),...Array.from(social?.querySelectorAll("a")||[]).filter(a=>["/try/player/?app=irc","/try/player/?app=phpbb"].includes(a.getAttribute("href")))]) {
+    if (!dest) continue;
+    const appId=new URL(dest.href).searchParams.get("app");
+    if (appId) dest.addEventListener("click",()=>recordRecentPlay(appId));
+    dock.append(dest);
+  }
+  const theme=$("#theme-prefs");
+  if (theme) theme.textContent="Themes";
+  if (theme) dock.append(theme);
+  bar.after(dock);
+  const tray=el("section",null,"store-settings");
+  tray.setAttribute("aria-label","Launchpad settings and tools");
+  const title=el("h2","Settings & tools");
+  tray.append(title);
+  for(const item of [$("#active-profile"),$("#id-save-status"),$("[data-activity-open]"),$("#audio-prefs"),
+                    $("#open-id"),$("#manage"),$("#publish"),social,...(data.actor.guest?[]:[$("#account")])]) {
+    if(item) tray.append(item);
+  }
+  const footer=$("main footer");
+  footer.before(tray);
+  const dialog=el("dialog",null,"store-sheet");
+  dialog.setAttribute("aria-label","Launchpad settings and tools");
+  const close=button("Done",()=>dialog.close());
+  dialog.append(close);
+  dialog.addEventListener("close",()=>footer.before(tray));
+  document.body.append(dialog);
+  const menu=button("☰",()=>{dialog.append(tray);dialog.showModal()},"store-menu");
+  menu.setAttribute("aria-label","Settings and tools");
+  menu.setAttribute("aria-haspopup","dialog");
+  bar.append(menu);
+  if (!data.actor.guest) $("#manage-ids").textContent="Account";
+  main.prepend(tools);
+  const sort=$("#catalog-sort");
+  $(".discover-controls").remove();
+  const filters=el("details",null,"store-filters");
+  const summary=el("summary","Filters");
+  filters.append(summary,sort,$("#platform"));
+  tools.append(filters);
+  filters.addEventListener("toggle",()=>summary.textContent=filters.open?"Done":"Filters"+($("#platform").value || activeMood || sort.value!=="recommended"?" •":""));
+  filters.addEventListener("keydown",e=>{
+    if(e.key==="Escape"){filters.open=false;summary.focus()}
+  });
+}
+
 function jumpToListing(id) {
   if (!id) return;
   publisher = "";
@@ -1311,7 +1377,8 @@ function ensureDiscoveryChrome() {
       strip.append(b);
     }
     installFilterArrowNav(strip, "button[data-mood]");
-    tools.after(strip);
+    const filters=$(".store-filters");
+    if(filters)filters.append(strip);else tools.after(strip);
   }
   const layout = $(".layout");
   if (layout && !$("#daily-challenge")) {
@@ -1331,7 +1398,7 @@ function fillShelf(section, heading, items, browseAll) {
   if (browseAll) head.append(button("See all",browseAll,"all-races"));
   const row = el("div",null,"because-row");
   for (const item of items) {
-    const card = button("",()=>jumpToListing(item.id),"","because-card");
+    const card = button("",()=>openConversation(item)||jumpToListing(item.id),"","because-card");
     card.dataset.pick=item.id;
     const label = el("span");
     const hint = item.id==="windward" ? "Sailing" : item.primaryGenre || category(item);
@@ -1679,7 +1746,7 @@ function browse(prefer = app.snapshot()) {
   $("#count").hidden = visible.length === entries().length;
   $("#count").textContent = visible.length + (visible.length === 1 ? " release" : " releases");
   $("#cards").replaceChildren(...visible.map(x=>{
-    const b = button("",()=>choose("select\t"+x.id));
+    const b = button("",()=>openConversation(x)||choose("select\t"+x.id));
     b.dataset.id = x.id;
     const isFeatured = featuredListing(x);
     if (isFeatured) b.classList.add("featured-card");
@@ -2205,13 +2272,34 @@ async function download(x) {
 }
 const beginVisit = presenceClient(api);
 let playerActive = false;
+let gameFullscreen=null;
+function enterGameFullscreen() {
+  // Only a real Play gesture can request the browser surface. The modal
+  // fills the viewport independently when a host declines the request.
+  if (!document.fullscreenEnabled || document.fullscreenElement ||
+      !navigator.userActivation?.isActive || window!==window.top) return;
+  const root=document.documentElement;
+  const request=root.requestFullscreen({navigationUI:"hide"}).then(()=>true,()=>false);
+  gameFullscreen=request;
+}
+function releaseGameFullscreen() {
+  const request=gameFullscreen;
+  gameFullscreen=null;
+  request?.then(granted=>{
+    if (granted && !playerActive && document.fullscreenElement===document.documentElement)
+      document.exitFullscreen().catch(()=>{});
+  });
+}
 async function launch(x,shard) {
   if (!Number.isSafeInteger(shard) || shard < 1 || shard > x.shards) throw new Error("Choose a valid shard.");
   send("launch");
   if (app.records()?.launch !== x.id) throw new Error("Select a release first.");
+  if (!rooms.has(x.id) && openConversation(x)) return;
   const local = x.namespace === "id";
+  $("#player").classList.toggle("immersive", local && (isGame(x) || racing(x) || x.id==="super"));
   const external = $("#external"), frame = $("#session");
   $("#stop").textContent = local ? "Close" : "End session";
+  $("#stop").setAttribute("aria-label",local?"Close "+x.title:"End session");
   $("#playing").textContent = x.title + (x.shards > 1 ? " · Shard "+shard : "");
   frame.hidden = !local;
   external.hidden = local;
@@ -2230,11 +2318,13 @@ async function launch(x,shard) {
   session = data.actor.guest ? null : beginVisit({id:x.id,shard,owner:data.actor.id});
   playerActive = true;
   $("#player").showModal();
+  if ($("#player").classList.contains("immersive")) enterGameFullscreen();
   if (session) await ping(session);
 }
 function leave(hidden = false) {
   if (!playerActive) return;
   playerActive = false;
+  releaseGameFullscreen();
   $("#session").removeAttribute("src");
   $("#session").hidden = true;
   const previous = directoryState;
@@ -2387,6 +2477,7 @@ async function start() {
     swap.href = community ? "./" : "?community=1";
     scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
   }
+  setupHome();
   const showID = installIDLinks({
     listings:entries, actor:()=>data.actor,
     people:document.body.hasAttribute("data-people") && !hasOverride(params),
@@ -2455,7 +2546,7 @@ async function start() {
     if (e.key === "Enter") $("#launch")?.click();
   });
   platformOptions();
-  browse(id ?? (publisher || data.actor.guest ? undefined : "irc"));
+  browse(id ?? (accounts || publisher || data.actor.guest ? undefined : "irc"));
   if (accounts && /^[a-f0-9]{64}$/.test(params.get("android") || "")) {
     if (data.actor.guest) {
       // browse() canonicalizes the URL to a listing. Preserve only this
