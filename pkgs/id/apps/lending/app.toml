@@ -3,6 +3,8 @@ id = "lending"
 name = "Lending Desk"
 version = "0.1.0"
 description = "Local synthetic equipment checkout and return using typed codes."
+primary_genre = "utility"
+genres = ["utility", "everyday-tool"]
 
 [program]
 kind = "roc-world"

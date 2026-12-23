@@ -3,6 +3,8 @@ id = "street-brawler"
 name = "Street Brawler"
 version = "0.1.0"
 description = "Classic arcade 2.5D beat-'em-up with combos, parries, pickups, 3 fighters, boss duels, and replay overlays."
+primary_genre = "beat-em-up"
+genres = ["beat-em-up", "arcade", "fighting"]
 
 [program]
 kind = "roc-world"

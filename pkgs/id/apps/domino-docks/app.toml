@@ -3,6 +3,8 @@ id = "domino-docks"
 name = "Domino Docks"
 version = "0.1.0"
 description = "Cover two neighboring squares to load cargo. Match colors for bonuses. When no domino fits, most points wins."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "rune-caverns"
 name = "Rune Caverns"
 version = "0.1.0"
 description = "Explore two changing cave floors, recover keys and escape with gold."
+primary_genre = "roguelike"
+genres = ["roguelike", "adventure"]
 
 [program]
 kind = "roc-world"

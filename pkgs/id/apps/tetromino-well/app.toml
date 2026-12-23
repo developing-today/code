@@ -3,6 +3,8 @@ id = "tetromino-well"
 name = "Tetromino Well"
 version = "0.1.0"
 description = "Deterministic 7-bag Tetromino stacker with live drop preview, score audit, and multi-attempt ghost replay overlay."
+primary_genre = "arcade"
+genres = ["arcade", "puzzle", "replay-overlay"]
 
 [program]
 kind = "roc-world"

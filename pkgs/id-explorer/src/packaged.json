@@ -263,6 +263,63 @@
     "screenshot": "/try/store/screenshots/aquarium-stocking.png"
   },
   {
+    "id": "arc-sling",
+    "title": "Arc Sling",
+    "version": "0.1.0",
+    "description": "Seeded integer slingshot ballistics puzzle across 6 destructible fortress stages with falling collapses, shot types, and multi-replay ghost overlays.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "physics",
+      "puzzle",
+      "replay-overlay"
+    ],
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "physics",
+      "progression",
+      "puzzle",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-mobile",
+    "players": "1",
+    "mechanics": [
+      "slingshot-ballistics",
+      "wind",
+      "destructible-blocks",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/arc-sling.svg",
+    "screenshot": "/try/store/screenshots/arc-sling.png"
+  },
+  {
     "id": "archivists-conspiracy",
     "title": "Archivist's Conspiracy",
     "version": "0.1.0",
@@ -1870,6 +1927,60 @@
     "screenshot": "/try/store/screenshots/burrow-bell.png"
   },
   {
+    "id": "cage-sudoku",
+    "title": "Cage Sudoku",
+    "version": "0.1.0",
+    "description": "Pure-Roc KenKen / Calcudoku, Killer, and 9x9 Cage Sudoku logic puzzle suite wrapping id-cage-sudoku.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "puzzle",
+    "genres": [
+      "puzzle",
+      "logic"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "logic",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "classic-tabletop",
+    "players": "1",
+    "mechanics": [
+      "arithmetic-cages",
+      "pencil-notes",
+      "hints",
+      "undo",
+      "multiple-sizes"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/cage-sudoku.svg",
+    "screenshot": "/try/store/screenshots/cage-sudoku.png"
+  },
+  {
     "id": "cairn",
     "title": "Cairn",
     "version": "0.1.0",
@@ -2582,6 +2693,61 @@
     "qualityScore": 70,
     "cabinetIcon": "/try/store/cabinet-icons/centipede-trail.svg",
     "screenshot": "/try/store/screenshots/centipede-trail.png"
+  },
+  {
+    "id": "chain-blobs",
+    "title": "Chain Blobs",
+    "version": "0.1.0",
+    "description": "Classic 6x12 gravity-chain falling-pair blob puzzler with BFS 4+ flood-fill pops, nuisance stones, escalating chain multipliers, and multi-attempt replay overlay.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "puzzle",
+      "replay-overlay"
+    ],
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "progression",
+      "puzzle",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1990s-arcade",
+    "players": "1",
+    "mechanics": [
+      "gravity-chains",
+      "flood-fill-pops",
+      "nuisance-clearing",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/chain-blobs.svg",
+    "screenshot": "/try/store/screenshots/chain-blobs.png"
   },
   {
     "id": "checkers",
@@ -4300,6 +4466,62 @@
     "qualityScore": 82,
     "cabinetIcon": "/try/store/cabinet-icons/cube-drills.svg",
     "screenshot": "/try/store/screenshots/cube-drills.png"
+  },
+  {
+    "id": "daily-lexicon",
+    "title": "Daily Lexicon",
+    "version": "0.1.0",
+    "description": "Daily seeded five-letter word and trivia sprint wrapping id-daily-lexicon duplicate-aware feedback and id-replay-overlay multi-attempt comparison.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "word",
+    "genres": [
+      "word",
+      "daily",
+      "replay-overlay"
+    ],
+    "tags": [
+      "cli",
+      "daily",
+      "game",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "word",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-mobile",
+    "players": "1",
+    "mechanics": [
+      "daily-seed",
+      "duplicate-aware-feedback",
+      "streaks",
+      "clues",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/daily-lexicon.svg",
+    "screenshot": "/try/store/screenshots/daily-lexicon.png"
   },
   {
     "id": "data-schema-format",
@@ -11197,6 +11419,64 @@
     "screenshot": "/try/store/screenshots/ohms-led-divider.png"
   },
   {
+    "id": "orb-merge",
+    "title": "Orb Merge",
+    "version": "0.1.0",
+    "description": "Deterministic Suika-style integer-board physics drop and merge puzzle with chain combos, overflow danger line, target tier progression, and multi-attempt replay overlay.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "casual",
+    "genres": [
+      "casual",
+      "physics",
+      "merge",
+      "replay-overlay"
+    ],
+    "tags": [
+      "casual",
+      "cli",
+      "game",
+      "merge",
+      "physics",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-mobile",
+    "players": "1",
+    "mechanics": [
+      "drop-physics",
+      "tier-merge",
+      "combos",
+      "multi-replay-overlay",
+      "high-score"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/orb-merge.svg",
+    "screenshot": "/try/store/screenshots/orb-merge.png"
+  },
+  {
     "id": "orbit",
     "title": "Orbit Arcade",
     "version": "0.1.0",
@@ -12841,6 +13121,62 @@
     "screenshot": "/try/store/screenshots/print-fit.png"
   },
   {
+    "id": "prism-match",
+    "title": "Prism Match",
+    "version": "0.1.0",
+    "description": "Deterministic 6x6 match-3 cascade puzzle with combo multipliers, hints, deadlock auto-shuffle, escalating stages, and replayable checkpoints.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "puzzle",
+    "genres": [
+      "puzzle",
+      "match-3",
+      "casual"
+    ],
+    "tags": [
+      "casual",
+      "cli",
+      "game",
+      "match-3",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-mobile",
+    "players": "1",
+    "mechanics": [
+      "cascade-combos",
+      "auto-shuffle",
+      "hints",
+      "stage-targets",
+      "high-score"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/prism-match.svg",
+    "screenshot": "/try/store/screenshots/prism-match.png"
+  },
+  {
     "id": "prism-quay",
     "title": "Prism Quay",
     "version": "0.1.0",
@@ -13828,6 +14164,61 @@
     "qualityScore": 74,
     "cabinetIcon": "/try/store/cabinet-icons/ribbon-rush.svg",
     "screenshot": "/try/store/screenshots/ribbon-rush.png"
+  },
+  {
+    "id": "riichi-mahjong",
+    "title": "Riichi Mahjong",
+    "version": "0.1.0",
+    "description": "Pure-Roc 4-player Riichi Mahjong with SHA-256 wall commitment and Shanghai solitaire mode.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "board",
+    "genres": [
+      "board",
+      "tabletop",
+      "multiplayer"
+    ],
+    "tags": [
+      "board",
+      "cli",
+      "game",
+      "multiplayer",
+      "progression",
+      "pvp",
+      "tabletop",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "pvp",
+    "era": "classic-tabletop",
+    "players": "1-4",
+    "mechanics": [
+      "sha256-wall-commit",
+      "yaku-scoring",
+      "shanghai-solitaire",
+      "points-conservation"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/riichi-mahjong.svg",
+    "screenshot": "/try/store/screenshots/riichi-mahjong.png"
   },
   {
     "id": "river-crossing",
@@ -15868,6 +16259,61 @@
     "qualityScore": 70,
     "cabinetIcon": "/try/store/cabinet-icons/stitch-row-counter.svg",
     "screenshot": "/try/store/screenshots/stitch-row-counter.png"
+  },
+  {
+    "id": "stix-slice",
+    "title": "Stix Slice",
+    "version": "0.1.0",
+    "description": "Deterministic Qix-style area-slicing arcade game across 5 escalating stages with fast/slow draw scoring, Sparx patrol hazards, and multi-attempt replay overlays.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "action",
+      "replay-overlay"
+    ],
+    "tags": [
+      "action",
+      "arcade",
+      "cli",
+      "game",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1980s-arcade",
+    "players": "1",
+    "mechanics": [
+      "area-capture",
+      "fast-slow-draw",
+      "qix-hazards",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/stix-slice.svg",
+    "screenshot": "/try/store/screenshots/stix-slice.png"
   },
   {
     "id": "street-brawler",

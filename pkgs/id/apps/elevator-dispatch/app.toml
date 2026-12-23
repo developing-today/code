@@ -3,6 +3,8 @@ id = "elevator-dispatch"
 name = "Elevator Dispatch"
 version = "0.1.0"
 description = "Tune the dispatch policy for a seeded office tower and beat the nearest-car baseline on the same day of hall calls."
+primary_genre = "simulation"
+genres = ["simulation", "sandbox"]
 
 [program]
 kind = "roc-world"

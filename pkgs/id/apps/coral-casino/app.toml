@@ -3,6 +3,8 @@ id = "coral-casino"
 name = "Coral Casino"
 version = "0.1.0"
 description = "Compete for fictional chips in a four-seat Twenty-One tournament."
+primary_genre = "dice"
+genres = ["dice", "push-your-luck"]
 
 [program]
 kind = "roc-world"
