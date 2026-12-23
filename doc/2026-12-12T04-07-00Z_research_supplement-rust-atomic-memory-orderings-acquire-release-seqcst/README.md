@@ -15,15 +15,16 @@ defaulting blindly to `SeqCst` on hot counters adds unnecessary hardware fence o
 
 ## 2. `std::sync::atomic::Ordering` Reference (`D58`)
 
-| Ordering | C++20 Equivalent | Synchronization Guarantee | Typical Use Case |
-| --- | --- | --- | --- |
-| **`Relaxed`** | `memory_order_relaxed` | Atomicity on the touched variable only; no cross-thread ordering of other memory | Monotonic telemetry counters, statistics, approximate metrics |
-| **`Release`** | `memory_order_release` | On a store, orders all preceding memory writes before any `Acquire` (or stronger) load that observes this value | Publishing initialized data or unlocking a spin/mutex guard |
-| **`Acquire`** | `memory_order_acquire` | On a load observing a `Release` store, orders all subsequent memory reads/writes after that store | Consuming published data or acquiring a lock/flag |
-| **`AcqRel`** | `memory_order_acq_rel` | Combines `Acquire` on the load and `Release` on the store of an RMW op | Reference-count decrements, compare-exchange state transitions |
-| **`SeqCst`** | `memory_order_seq_cst` | Like `Acquire`/`Release`/`AcqRel` plus a single total order of all `SeqCst` ops visible to all threads | Dekker-style cross-variable visibility invariants, default when unsure |
+| Ordering      | C++20 Equivalent       | Synchronization Guarantee                                                                                       | Typical Use Case                                                       |
+| ------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| **`Relaxed`** | `memory_order_relaxed` | Atomicity on the touched variable only; no cross-thread ordering of other memory                                | Monotonic telemetry counters, statistics, approximate metrics          |
+| **`Release`** | `memory_order_release` | On a store, orders all preceding memory writes before any `Acquire` (or stronger) load that observes this value | Publishing initialized data or unlocking a spin/mutex guard            |
+| **`Acquire`** | `memory_order_acquire` | On a load observing a `Release` store, orders all subsequent memory reads/writes after that store               | Consuming published data or acquiring a lock/flag                      |
+| **`AcqRel`**  | `memory_order_acq_rel` | Combines `Acquire` on the load and `Release` on the store of an RMW op                                          | Reference-count decrements, compare-exchange state transitions         |
+| **`SeqCst`**  | `memory_order_seq_cst` | Like `Acquire`/`Release`/`AcqRel` plus a single total order of all `SeqCst` ops visible to all threads          | Dekker-style cross-variable visibility invariants, default when unsure |
 
 Primary reference:
+
 - Rust Standard Library `std::sync::atomic::Ordering`: https://doc.rust-lang.org/std/sync/atomic/enum.Ordering.html
 
 ## 3. Subtle Pitfalls in Lock-Free Code (`D59`)

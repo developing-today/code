@@ -16,6 +16,7 @@ The **NTP Receiver (`ntpreceiver`)** in `opentelemetry-collector-contrib` period
 ## 2. Configuration Surface
 
 Key YAML settings documented in `receiver/ntpreceiver/README.md`:
+
 - `endpoint` (default `pool.ntp.org:123`): target NTP server address formatted as `{host}:{port}`.
 - `collection_interval` (default `30m`): scrape cadence parsed via Go's `time.ParseDuration` (supporting `ns`, `us`, `ms`, `s`, `m`, `h`). The 30-minute default avoids unnecessary polling load on public NTP pools while still detecting host clock drift.
 - `initial_delay` (default `1s`): startup delay before the first NTP scrape runs.

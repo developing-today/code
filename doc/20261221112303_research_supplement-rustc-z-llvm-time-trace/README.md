@@ -4,7 +4,7 @@
 - **Batch**: `21513-b488` (`code-producer-seat`)
 - **Base Commit**: `7e2bab0bca66e0c573155eb82582f36f86a46d5c`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Unstable Book, *`llvm_time_trace`* ([doc.rust-lang.org/beta/unstable-book/compiler-flags/llvm-time-trace.html](https://doc.rust-lang.org/beta/unstable-book/compiler-flags/llvm-time-trace.html)); Rust Compiler Development Guide, *Debugging LLVM* ([rustc-dev-guide.rust-lang.org/backend/debugging.html](https://rustc-dev-guide.rust-lang.org/backend/debugging.html))
+- **Primary Source**: The Rust Unstable Book, _`llvm_time_trace`_ ([doc.rust-lang.org/beta/unstable-book/compiler-flags/llvm-time-trace.html](https://doc.rust-lang.org/beta/unstable-book/compiler-flags/llvm-time-trace.html)); Rust Compiler Development Guide, _Debugging LLVM_ ([rustc-dev-guide.rust-lang.org/backend/debugging.html](https://rustc-dev-guide.rust-lang.org/backend/debugging.html))
 
 ## 1. Purpose and Output Format
 
@@ -18,11 +18,11 @@ Each trace entry uses the standard Chrome Trace Event format:
 
 ## 2. Choosing Between `-Z llvm-time-trace` and `-Z time-llvm-passes`
 
-| Dimension | `-Z llvm-time-trace` | `-Z time-llvm-passes` |
-| --- | --- | --- |
-| **Output** | Structured Chrome Trace JSON file (`llvm_timings.json`). | Plaintext pass summary table written to stderr. |
-| **Concurrency visibility** | Shows per-thread timelines (`tid`), critical-path straggler codegen units, and nested pass call stacks. | Aggregates per-pass totals without interactive timeline visualization. |
-| **Log-buffer safety** | Writes to file rather than flooding stdout/stderr build logs. | Can overflow CI/Docker stderr log buffers when enabled across many crates. |
+| Dimension                  | `-Z llvm-time-trace`                                                                                    | `-Z time-llvm-passes`                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| **Output**                 | Structured Chrome Trace JSON file (`llvm_timings.json`).                                                | Plaintext pass summary table written to stderr.                            |
+| **Concurrency visibility** | Shows per-thread timelines (`tid`), critical-path straggler codegen units, and nested pass call stacks. | Aggregates per-pass totals without interactive timeline visualization.     |
+| **Log-buffer safety**      | Writes to file rather than flooding stdout/stderr build logs.                                           | Can overflow CI/Docker stderr log buffers when enabled across many crates. |
 
 ## 3. Practical Workflow in Multi-Crate Rust Workspaces
 

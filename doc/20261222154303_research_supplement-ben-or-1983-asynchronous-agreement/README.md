@@ -4,7 +4,7 @@
 - **Track / Cells**: Track A (`A721-A723`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Michael Ben-Or (1983), *Another Advantage of Free Choice: Completely Asynchronous Agreement Protocols (Extended Abstract)*, Proceedings of the Second Annual ACM Symposium on Principles of Distributed Computing (PODC '83), pp. 27--30: <https://cs.nyu.edu/~apanda/classes/sp25/papers/benor83.pdf>
+  - Michael Ben-Or (1983), _Another Advantage of Free Choice: Completely Asynchronous Agreement Protocols (Extended Abstract)_, Proceedings of the Second Annual ACM Symposium on Principles of Distributed Computing (PODC '83), pp. 27--30: <https://cs.nyu.edu/~apanda/classes/sp25/papers/benor83.pdf>
   - On Consensus annotated summary of Ben-Or (1983): <https://onconsensus.com/papers/another-advantage-of-free-choice/>
 
 ## 1. Context: Circumventing FLP with Randomization

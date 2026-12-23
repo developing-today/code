@@ -1,7 +1,7 @@
 # Research Supplement: Gray & Lamport (2006) -- Consensus on Transaction Commit
 
 - **Batch / Cell**: `21513-b506` / Track A (`A673-A675`)
-- **Primary Reference**: Jim Gray and Leslie Lamport, *Consensus on Transaction Commit*, ACM Transactions on Database Systems (TODS), Vol. 31, No. 1, March 2006, pp. 133--160 (`https://doi.org/10.1145/1132863.1132867`)
+- **Primary Reference**: Jim Gray and Leslie Lamport, _Consensus on Transaction Commit_, ACM Transactions on Database Systems (TODS), Vol. 31, No. 1, March 2006, pp. 133--160 (`https://doi.org/10.1145/1132863.1132867`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
 ## 1. Core Thesis: 2PC as a Special Case of Paxos Commit

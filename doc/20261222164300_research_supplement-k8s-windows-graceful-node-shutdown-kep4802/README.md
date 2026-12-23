@@ -4,7 +4,7 @@
 - **Track / Cells**: Track F (`F721-F723`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Kubernetes KEP-4802 Design Doc, *Graceful Node Shutdown for Windows Node* (SIG Windows / SIG Node): <https://github.com/kubernetes/enhancements/blob/master/keps/sig-windows/4802-windows-node-shutdown/README.md>
+  - Kubernetes KEP-4802 Design Doc, _Graceful Node Shutdown for Windows Node_ (SIG Windows / SIG Node): <https://github.com/kubernetes/enhancements/blob/master/keps/sig-windows/4802-windows-node-shutdown/README.md>
   - Kubernetes Enhancements Issue #4802: <https://github.com/kubernetes/enhancements/issues/4802>
   - Kubernetes v1.34 Release Blog (Beta enabled by default): <https://kubernetes.io/blog/2025/08/27/kubernetes-v1-34-release/>
 

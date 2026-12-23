@@ -10,14 +10,14 @@ DNSSEC key rollovers fail operationally when a zone removes an old `DNSKEY`, `DS
 
 ### Core Timing Variables
 
-| Symbol | Meaning |
-| --- | --- |
-| `D_prp` | Propagation delay from primary signer to all authoritative secondary nameservers (`D_prpP` for parent zone). |
-| `TTL_key` | TTL of the child zone's `DNSKEY` RRset. |
-| `TTL_sig` | Maximum TTL of any RRset signed by the ZSK (governing how long an `RRSIG` can live in caches). |
-| `TTL_ds` | TTL of the `DS` RRset in the parent zone. |
-| `D_sgn` | Re-signing / signature validity overlap delay (time needed to replace all signatures in the zone). |
-| `D_reg` | Parent registry propagation delay for `DS` updates. |
+| Symbol    | Meaning                                                                                                      |
+| --------- | ------------------------------------------------------------------------------------------------------------ |
+| `D_prp`   | Propagation delay from primary signer to all authoritative secondary nameservers (`D_prpP` for parent zone). |
+| `TTL_key` | TTL of the child zone's `DNSKEY` RRset.                                                                      |
+| `TTL_sig` | Maximum TTL of any RRset signed by the ZSK (governing how long an `RRSIG` can live in caches).               |
+| `TTL_ds`  | TTL of the `DS` RRset in the parent zone.                                                                    |
+| `D_sgn`   | Re-signing / signature validity overlap delay (time needed to replace all signatures in the zone).           |
+| `D_reg`   | Parent registry propagation delay for `DS` updates.                                                          |
 
 ## 2. ZSK Rollover Methods and Waiting Intervals
 
@@ -35,9 +35,9 @@ Publishes the new ZSK **and** signs the entire zone with both old and new ZSKs s
 
 ## 3. KSK Rollover Methods
 
-| Method | Mechanism | Key Wait Bound |
-| --- | --- | --- |
-| **Double-DS** | Publish new `DS` in parent -> wait `D_reg + D_prpP + TTL_ds` -> swap `DNSKEY` in child -> wait `D_prp + TTL_key` -> remove old `DS`. | Minimizes child `DNSKEY` response size; requires two parent `DS` interactions. |
+| Method           | Mechanism                                                                                                                                    | Key Wait Bound                                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| **Double-DS**    | Publish new `DS` in parent -> wait `D_reg + D_prpP + TTL_ds` -> swap `DNSKEY` in child -> wait `D_prp + TTL_key` -> remove old `DS`.         | Minimizes child `DNSKEY` response size; requires two parent `DS` interactions.                                |
 | **Double-RRset** | Publish both KSKs in child `DNSKEY` -> wait `D_prp + TTL_key` -> replace `DS` in parent -> wait `D_reg + D_prpP + TTL_ds` -> remove old KSK. | Single parent `DS` swap (popular with CDS/CDNSKEY RFC 7344 automation); temporarily larger `DNSKEY` response. |
 
 ## 4. Operational Failure Modes

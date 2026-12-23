@@ -13,11 +13,14 @@ related_items:
 # Auditing `Iroh 1.0` Upgrade & `0.35x` Public Relay Sunset (Dec 31, 2026) for `id`
 
 ## Starter Summary
+
 Tracks migrating `id` to [`Iroh 1.0` and `iroh-gossip 0.102+`](iroh-1-0-and-iroh-gossip-0102-direct-quics-hyparview-plumtree-2026.md) ahead of the **December 31, 2026** public relay shutdown for `0.35x` clients, and evaluates self-hosting open-source `iroh-relay` nodes on `Fleet`.
 
 ## Key Questions for `r2` Promotion
+
 1. **Version Pin Audit**: Confirm current `iroh` and `iroh-gossip` versions in `developing-today/code/Cargo.lock`.
 2. **Self-Hosted Relay**: Evaluate running a tiny NixOS `iroh-relay` fallback alongside n0 public relays.
 
 ## Primary Citations
+
 - [Iroh Blog — `Iroh 1.0` Support Schedule (Jun 15, 2026)](https://www.iroh.computer/blog/v1)

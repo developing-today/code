@@ -4,8 +4,8 @@
 - **Track / Cells**: Track E (`E718-E720`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - IETF RFC 8552 (BCP 222), *Scoped Interpretation of DNS Resource Records through "Underscored" Naming of Attribute Leaves* (D. Crocker, March 2019): <https://www.rfc-editor.org/info/rfc8552/>
-  - Companion specification RFC 8553, *DNS Attrleaf Changes*: <https://www.rfc-editor.org/info/rfc8553/>
+  - IETF RFC 8552 (BCP 222), _Scoped Interpretation of DNS Resource Records through "Underscored" Naming of Attribute Leaves_ (D. Crocker, March 2019): <https://www.rfc-editor.org/info/rfc8552/>
+  - Companion specification RFC 8553, _DNS Attrleaf Changes_: <https://www.rfc-editor.org/info/rfc8553/>
 
 ## 1. Architectural Purpose: Underscore-Based Scoping
 
@@ -28,9 +28,9 @@ RFC 8552 (BCP 222) formalizes this **AttrLeaf** pattern and establishes the IANA
 ## 4. Operational Guidance for DNS Operators and Spec Authors
 
 1. Never place new application verification or policy `TXT` records at the zone apex when an underscored attribute leaf (`_<protocol>.example.com`) can isolate the RRSet.
-2. Check the IANA *Underscored and Globally Scoped DNS Node Names* registry before inventing a new `_<name>` prefix to avoid cross-protocol collisions.
+2. Check the IANA _Underscored and Globally Scoped DNS Node Names_ registry before inventing a new `_<name>` prefix to avoid cross-protocol collisions.
 3. Audit wildcard records (`*`) in zones hosting `_dmarc`, `_dkim`, `_acme-challenge`, or `_openpgpkey` leaves to verify negative responses (`NXDOMAIN` / `NODATA`) behave as expected.
 
 ## 5. Primary References
 
-- D. Crocker, *Scoped Interpretation of DNS Resource Records through "Underscored" Naming of Attribute Leaves*, BCP 222, RFC 8552, March 2019: <https://www.rfc-editor.org/info/rfc8552/>
+- D. Crocker, _Scoped Interpretation of DNS Resource Records through "Underscored" Naming of Attribute Leaves_, BCP 222, RFC 8552, March 2019: <https://www.rfc-editor.org/info/rfc8552/>

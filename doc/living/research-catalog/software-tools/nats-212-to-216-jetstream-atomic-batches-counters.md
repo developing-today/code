@@ -18,15 +18,15 @@ Between March 2025 and December 2026, **NATS Server** (`nats-io/nats-server`, Ap
 
 ## 2. Key Architectural Additions (Verified Upstream ADRs)
 
-| Version / ADR | Capability | Mechanism & Wire Primitives |
-| :--- | :--- | :--- |
+| Version / ADR                 | Capability                                                           | Mechanism & Wire Primitives                                                                                                                                                                         |
+| :---------------------------- | :------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **2.11 (`ADR-41`, `ADR-31`)** | Per-message TTL, consumer pausing, OTel tracing, batched direct-gets | `allow_msg_ttl` (`ttl` seconds or `:never` to override `max_age`), `pause_consumer`/`resume_consumer` without dropping messages, pull consumer priority groups, OpenTelemetry message path tracing. |
-| **2.12 (`ADR-50`)** | **Atomic Batch Publishing** | All-or-nothing multi-message writes using `Nats-Batch-Id`, `Nats-Batch-Sequence`, and `Nats-Batch-Commit` headers. |
-| **2.12 (`ADR-51`)** | **Delayed Message Scheduling** | Cron/interval/one-shot delayed delivery via `Nats-Schedule` (`@at`, `@hourly`, `@every 1m`), `Nats-Schedule-Target`, `Nats-Schedule-Source`, `Nats-Schedule-TTL`, and `Nats-Schedule-Next`. |
-| **2.12 (`ADR-49`)** | **CRDT Distributed Counters** | Conflict-free global counting across streams/mirrors using `Nats-Incr` headers (convergent across multi-region leaf/supercluster topologies). |
-| **2.12 (`ADR-42`, `ADR-55`)** | Prioritized Priority Groups, Mirror Promotion & Trusted Proxies | Overflow/pinned/prioritized pull routing; promote a mirror into a standalone stream by removing mirror config; opt-in async stream writes; default `max_buffered_msgs` raised 10x to `100,000`. |
-| **2.15 (Nov 2026)** | **Safe Stream Scaling & Movement** | Zero-downtime stream placement changes and replica scaling across JetStream clusters without manual drain gymnastics. |
-| **2.16 (`ADR-15` v2)** | **11-Token JetStream ACK Subjects** | Expanded default JetStream acknowledgement subject format (11 tokens); requires updated client SDKs to parse metadata cleanly. |
+| **2.12 (`ADR-50`)**           | **Atomic Batch Publishing**                                          | All-or-nothing multi-message writes using `Nats-Batch-Id`, `Nats-Batch-Sequence`, and `Nats-Batch-Commit` headers.                                                                                  |
+| **2.12 (`ADR-51`)**           | **Delayed Message Scheduling**                                       | Cron/interval/one-shot delayed delivery via `Nats-Schedule` (`@at`, `@hourly`, `@every 1m`), `Nats-Schedule-Target`, `Nats-Schedule-Source`, `Nats-Schedule-TTL`, and `Nats-Schedule-Next`.         |
+| **2.12 (`ADR-49`)**           | **CRDT Distributed Counters**                                        | Conflict-free global counting across streams/mirrors using `Nats-Incr` headers (convergent across multi-region leaf/supercluster topologies).                                                       |
+| **2.12 (`ADR-42`, `ADR-55`)** | Prioritized Priority Groups, Mirror Promotion & Trusted Proxies      | Overflow/pinned/prioritized pull routing; promote a mirror into a standalone stream by removing mirror config; opt-in async stream writes; default `max_buffered_msgs` raised 10x to `100,000`.     |
+| **2.15 (Nov 2026)**           | **Safe Stream Scaling & Movement**                                   | Zero-downtime stream placement changes and replica scaling across JetStream clusters without manual drain gymnastics.                                                                               |
+| **2.16 (`ADR-15` v2)**        | **11-Token JetStream ACK Subjects**                                  | Expanded default JetStream acknowledgement subject format (11 tokens); requires updated client SDKs to parse metadata cleanly.                                                                      |
 
 ## 3. Design Trade-offs & Failure Modes
 

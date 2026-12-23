@@ -2,7 +2,7 @@
 
 - **Batch / Track / Cells**: `21513-b466` / Track A (Foundational Computer Science) / `A619-A621`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Ronald L. Rivest, Adi Shamir, and Leonard M. Adleman, "A Method for Obtaining Digital Signatures and Public-Key Cryptosystems", *Communications of the ACM*, Vol. 21, No. 2, pp. 120-126, February 1978 (DOI: `10.1145/359340.359342`).
+- **Primary Source**: Ronald L. Rivest, Adi Shamir, and Leonard M. Adleman, "A Method for Obtaining Digital Signatures and Public-Key Cryptosystems", _Communications of the ACM_, Vol. 21, No. 2, pp. 120-126, February 1978 (DOI: `10.1145/359340.359342`).
   - MIT CSAIL PDF: <https://people.csail.mit.edu/rivest/Rsapaper.pdf>
   - Archival mirror: <https://web.williams.edu/Mathematics/lg5/302/RSA.pdf>
   - Bibliographic record: <https://www.semanticscholar.org/paper/A-method-for-obtaining-digital-signatures-and-Rivest-Shamir/b4d4a78ecc68fd8fe9235864e0b1878cb9e9f84b>
@@ -12,6 +12,7 @@
 Building directly on the public-key cryptosystem framework proposed by Diffie and Hellman (1976), Rivest, Shamir, and Adleman presented the first practical **trapdoor one-way permutation** supporting both public-key encryption and unforgeable digital signatures.
 
 The paper defines four required properties for a public encryption procedure $E$ and private decryption procedure $D$:
+
 - **(a)** $D(E(M)) = M$ for every message $M$.
 - **(b)** Both $E$ and $D$ are easy to compute.
 - **(c)** Publicly revealing $E$ does not reveal an easy way to compute $D$.

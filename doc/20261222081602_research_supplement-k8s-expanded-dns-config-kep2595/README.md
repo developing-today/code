@@ -2,7 +2,7 @@
 
 - **Issue Tracking**: Refs #21513, Refs #18437, Refs #20785
 - **Track / Slot**: Track F (`F703-F705`)
-- **Primary Standard**: Kubernetes Enhancement Proposal KEP-2595 (*Expanded DNS Configuration*), Feature Gate `ExpandedDNSConfig` (Alpha v1.22, Beta v1.26, GA v1.28)
+- **Primary Standard**: Kubernetes Enhancement Proposal KEP-2595 (_Expanded DNS Configuration_), Feature Gate `ExpandedDNSConfig` (Alpha v1.22, Beta v1.26, GA v1.28)
 - **Related Standards**: `PodSpec.dnsConfig`, POSIX/glibc `resolv.conf` (`MAXDNSRCH`, `MAXRESOLVSORT`)
 - **Producer Mode**: Docs-only research supplement (`compiled_by_producer: false`)
 
@@ -12,12 +12,12 @@ Historically, Kubernetes enforced legacy `glibc < 2.26` limits on `PodSpec.dnsCo
 
 ## 2. Before vs. After Validation Limits
 
-| Constraint (`PodSpec.dnsConfig`) | Legacy Limit (Pre-KEP-2595) | Expanded Limit (KEP-2595 GA v1.28+) |
-| :--- | :--- | :--- |
-| Max DNS search paths (`searches`) | `6` | **`32`** |
-| Max DNS search list total characters | `256` | **`2048`** |
-| Max DNS nameservers (`nameservers`) | `3` | `3` (unchanged) |
-| Max length of a single search domain | `63` per label / `253` per FQDN | `253` per FQDN (unchanged) |
+| Constraint (`PodSpec.dnsConfig`)     | Legacy Limit (Pre-KEP-2595)     | Expanded Limit (KEP-2595 GA v1.28+) |
+| :----------------------------------- | :------------------------------ | :---------------------------------- |
+| Max DNS search paths (`searches`)    | `6`                             | **`32`**                            |
+| Max DNS search list total characters | `256`                           | **`2048`**                          |
+| Max DNS nameservers (`nameservers`)  | `3`                             | `3` (unchanged)                     |
+| Max length of a single search domain | `63` per label / `253` per FQDN | `253` per FQDN (unchanged)          |
 
 ## 3. Kubelet Merge and Runtime Compatibility Behavior
 

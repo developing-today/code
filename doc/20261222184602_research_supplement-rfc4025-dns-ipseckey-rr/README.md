@@ -8,7 +8,7 @@
 
 This supplement summarizes the wire format, presentation rules, and security considerations of the `IPSECKEY` DNS resource record specified in:
 
-- IETF RFC 4025, *A Method for Storing IPsec Keying Material in DNS* (M. Richardson, March 2005, Standards Track): `https://www.rfc-editor.org/info/rfc4025/`.
+- IETF RFC 4025, _A Method for Storing IPsec Keying Material in DNS_ (M. Richardson, March 2005, Standards Track): `https://www.rfc-editor.org/info/rfc4025/`.
 
 ## Purpose and RR Type Registration
 
@@ -20,13 +20,13 @@ This supplement summarizes the wire format, presentation rules, and security con
 
 An `IPSECKEY` RDATA payload consists of five ordered fields:
 
-| Field | Wire Representation | Semantics and Constraints |
-| --- | --- | --- |
-| `precedence` | 1-octet unsigned integer | Interpreted like MX `PREFERENCE` (RFC 1035 Section 3.3.9): lower values are attempted first; ties are ordered non-deterministically. |
-| `gateway type` | 1-octet unsigned integer | `0` = no gateway present; `1` = 4-byte (32-bit) IPv4 address in network byte order; `2` = 16-byte (128-bit) IPv6 address; `3` = wire-encoded domain name. |
-| `algorithm` | 1-octet unsigned integer | Public key algorithm identifier; RFC 4025 defines numeric values with no presentation mnemonics. |
-| `gateway` | Variable (per `gateway type`) | REQUIRED field in presentation format; MUST be `.` when `gateway type` is `0`. |
-| `public key` | Optional Base64 block (presentation) / raw octets (wire) | OPTIONAL; presentation allows whitespace inside the Base64 block. If absent, construed as 0 octets. No RSA key length limit beyond the 2-octet (65,535-octet) DNS RDATA length ceiling. |
+| Field          | Wire Representation                                      | Semantics and Constraints                                                                                                                                                               |
+| -------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `precedence`   | 1-octet unsigned integer                                 | Interpreted like MX `PREFERENCE` (RFC 1035 Section 3.3.9): lower values are attempted first; ties are ordered non-deterministically.                                                    |
+| `gateway type` | 1-octet unsigned integer                                 | `0` = no gateway present; `1` = 4-byte (32-bit) IPv4 address in network byte order; `2` = 16-byte (128-bit) IPv6 address; `3` = wire-encoded domain name.                               |
+| `algorithm`    | 1-octet unsigned integer                                 | Public key algorithm identifier; RFC 4025 defines numeric values with no presentation mnemonics.                                                                                        |
+| `gateway`      | Variable (per `gateway type`)                            | REQUIRED field in presentation format; MUST be `.` when `gateway type` is `0`.                                                                                                          |
+| `public key`   | Optional Base64 block (presentation) / raw octets (wire) | OPTIONAL; presentation allows whitespace inside the Base64 block. If absent, construed as 0 octets. No RSA key length limit beyond the 2-octet (65,535-octet) DNS RDATA length ceiling. |
 
 ## Security Considerations (RFC 4025 Section 4.1)
 

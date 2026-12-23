@@ -4,7 +4,7 @@
 - **Track / Cells**: Track B (`B721-B723`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - IETF RFC 8261, *Datagram Transport Layer Security (DTLS) Encapsulation of SCTP Packets* (M. Tuexen, R. Stewart, R. Jesup, S. Loreto, November 2017; updated by RFC 8899 and RFC 8996): <https://www.rfc-editor.org/info/rfc8261/>
+  - IETF RFC 8261, _Datagram Transport Layer Security (DTLS) Encapsulation of SCTP Packets_ (M. Tuexen, R. Stewart, R. Jesup, S. Loreto, November 2017; updated by RFC 8899 and RFC 8996): <https://www.rfc-editor.org/info/rfc8261/>
   - IETF Datatracker History for RFC 8261: <https://datatracker.ietf.org/doc/rfc8261/history/>
 
 ## 1. Encapsulation Architecture and Single-Homing Constraint

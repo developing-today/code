@@ -21,13 +21,16 @@ Daily-seed arcade challenges, competitive roguelikes, and verifiable lockstep re
 ## 2. Architecture: WFC Constraint Solving & Seeded PRNGs
 
 ### Wave Function Collapse (Overlapping vs. Simple Tiled)
+
 WFC formulates level synthesis as a Constraint Satisfaction Problem (CSP) using **AC-4 arc-consistency propagation** (Mohr & Henderson 1986, extending Paul Merrell's AC-3 Model Synthesis, 2009):
+
 1. **Initialization**: Every grid cell holds a bitset of all allowed tile/pattern states (derived either from explicit tile-edge socket rules in the **Simple Tiled Model**, or automatically extracted `N×N` pixel/tile neighborhoods in the **Overlapping Model**).
 2. **Observation**: Select the unobserved cell with the **minimal nonzero Shannon entropy** ($H = -\sum p_i \log p_i$, or simple remaining-domain count for uniform weights), then collapse it to a single pattern sampled from its weighted distribution.
 3. **Propagation**: Propagate adjacency removals iteratively via AC-4 support counters until fixpoint.
 4. **Contradiction Handling**: If any cell's domain becomes empty, either restart with a derived sub-seed (`seed + attempt`) or backtrack to the last decision point (as in Boris the Brave's DeBroglie library).
 
 ### Cross-Platform Deterministic PRNGs & Coordinate Hashing
+
 - **Stream PRNGs**: Pin an explicit, versioned algorithm (`PCG32`, `Xoshiro256++`, `SplitMix64`, or `ChaCha8`) inside pure game/simulation code — **never** depend on `rand::thread_rng()`, `Math.random()`, or `StdRng` (whose underlying algorithm can change across crate major versions).
 - **Stateless Coordinate Hashing**: For infinite or chunked worlds (caves, dungeons, starfields), hash `(seed, chunk_x, chunk_y, layer)` with `BLAKE3` or `xxHash64` rather than consuming a single global RNG stream, so out-of-order chunk loading never alters distant terrain.
 
@@ -51,4 +54,4 @@ WFC formulates level synthesis as a Constraint Satisfaction Problem (CSP) using 
 ## 6. Primary Sources & Citations
 
 - Maxim Gumin, `mxgmn/WaveFunctionCollapse` Repository: https://github.com/mxgmn/WaveFunctionCollapse
-- Boris the Brave, *Wave Function Collapse Explained* (April 2020): https://www.boristhebrave.com/2020/04/13/wave-function-collapse-explained/
+- Boris the Brave, _Wave Function Collapse Explained_ (April 2020): https://www.boristhebrave.com/2020/04/13/wave-function-collapse-explained/

@@ -13,11 +13,14 @@ related_items:
 # `yrs` (`y-crdt`) vs. `y-octo`: Rust Native Yjs Wire-Format Interop for `id` & Android (`ykt`)
 
 ## Starter Summary
+
 Compares the two Rust Yjs wire-compatible implementations linked from [Yjs `v14`](yjs-v14-yrs-y-crdt-vs-loro-automerge-2026.md)—**`y-crdt` (`yrs`)** and AFFiNE's **`y-octo`**—for Rust server persistence and native Android (`ykt`) sync.
 
 ## Key Questions for `r2` Promotion
+
 1. **Wire Compatibility with Yjs `v14`**: Verify `yrs` and `y-octo` binary update/state-vector compatibility against Yjs `v14` RCs.
 2. **Android 16 KB Page-Size & UniFFI**: Audit `ykt` / `yffi` native `.so` build ergonomics inside Nix flakes.
 
 ## Primary Citations
+
 - [GitHub — `yjs/yjs` Language Ports](https://github.com/yjs/yjs)

@@ -9,7 +9,7 @@
 
 ## 1. Specification Summary
 
-**RFC 9438** (*CUBIC for Fast and Long-Distance Networks*, Standards Track, August 2023) elevates **CUBIC** -- the default TCP congestion control algorithm across Linux, Windows, and Apple stacks -- from Informational (RFC 8312) to the Internet Standards Track and updates RFC 5681. It replaces linear congestion-window (`cwnd`) growth with a **cubic function** of elapsed time since the last congestion event to achieve high utilization over high bandwidth-delay product (BDP) paths, and explicitly applies to **QUIC (RFC 9000)** and **SCTP (RFC 9260)** as well as TCP.
+**RFC 9438** (_CUBIC for Fast and Long-Distance Networks_, Standards Track, August 2023) elevates **CUBIC** -- the default TCP congestion control algorithm across Linux, Windows, and Apple stacks -- from Informational (RFC 8312) to the Internet Standards Track and updates RFC 5681. It replaces linear congestion-window (`cwnd`) growth with a **cubic function** of elapsed time since the last congestion event to achieve high utilization over high bandwidth-delay product (BDP) paths, and explicitly applies to **QUIC (RFC 9000)** and **SCTP (RFC 9260)** as well as TCP.
 
 ## 2. Core Design Principles and Operating Regions
 

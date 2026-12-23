@@ -1,8 +1,8 @@
 # Research Supplement: Gray et al. (1975) -- Granularity of Locks in a Shared Data Base
 
 - **Batch**: `21513-b502` (`code-producer-seat`, Track A `A667-A669`)
-- **Primary Source**: J. N. Gray, R. A. Lorie, G. R. Putzolu, *Granularity of Locks in a Shared Data Base*, Proceedings of the 1st International Conference on Very Large Data Bases (VLDB '75), September 1975 ([Semantic Scholar citation](https://www.semanticscholar.org/paper/A-dynamic-granularity-locking-protocol-for-Haldar-Subramanian/11b21952237b44473e7c35bb5142246c6f3ceee0), [ResearchGate Jim Gray Bibliography](https://www.researchgate.net/publication/220415497_Jim_Gray_at_IBM_the_transaction_processing_revolution)).
-- **Related Literature**: K. P. Eswaran et al. (1976), *The Notions of Consistency and Predicate Locks in a Database System*; J. Gray (1978), *Notes on Data Base Operating Systems*.
+- **Primary Source**: J. N. Gray, R. A. Lorie, G. R. Putzolu, _Granularity of Locks in a Shared Data Base_, Proceedings of the 1st International Conference on Very Large Data Bases (VLDB '75), September 1975 ([Semantic Scholar citation](https://www.semanticscholar.org/paper/A-dynamic-granularity-locking-protocol-for-Haldar-Subramanian/11b21952237b44473e7c35bb5142246c6f3ceee0), [ResearchGate Jim Gray Bibliography](https://www.researchgate.net/publication/220415497_Jim_Gray_at_IBM_the_transaction_processing_revolution)).
+- **Related Literature**: K. P. Eswaran et al. (1976), _The Notions of Consistency and Predicate Locks in a Database System_; J. Gray (1978), _Notes on Data Base Operating Systems_.
 
 ## 1. The Concurrency vs. Overhead Trade-Off
 
@@ -24,12 +24,12 @@ Gray, Lorie, and Putzolu introduced **Multiple-Granularity Locking (MGL)** using
 - **`SIX` (Shared and Intention Exclusive)**: Equivalent to holding `S` on the entire subtree plus `IX` to acquire `X` locks on specific descendants (ideal for scanning a whole table and updating selected rows).
 
 | Requested \ Held | `IS` | `IX` | `S` | `SIX` | `X` |
-| --- | --- | --- | --- | --- | --- |
-| **`IS`** | Yes | Yes | Yes | Yes | No |
-| **`IX`** | Yes | Yes | No | No | No |
-| **`S`** | Yes | No | Yes | No | No |
-| **`SIX`** | Yes | No | No | No | No |
-| **`X`** | No | No | No | No | No |
+| ---------------- | ---- | ---- | --- | ----- | --- |
+| **`IS`**         | Yes  | Yes  | Yes | Yes   | No  |
+| **`IX`**         | Yes  | Yes  | No  | No    | No  |
+| **`S`**          | Yes  | No   | Yes | No    | No  |
+| **`SIX`**        | Yes  | No   | No  | No    | No  |
+| **`X`**          | No   | No   | No  | No    | No  |
 
 ## 3. Hierarchical Locking Protocol
 
@@ -45,5 +45,5 @@ Nearly every modern RDBMS lock manager -- including IBM DB2, Microsoft SQL Serve
 
 ## 5. References
 
-1. J. N. Gray, R. A. Lorie, G. R. Putzolu, *Granularity of Locks in a Shared Data Base*, VLDB '75, September 1975: https://www.researchgate.net/publication/220415497_Jim_Gray_at_IBM_the_transaction_processing_revolution
-2. *Dynamic Granularity Locking Citation Record*: https://www.semanticscholar.org/paper/A-dynamic-granularity-locking-protocol-for-Haldar-Subramanian/11b21952237b44473e7c35bb5142246c6f3ceee0
+1. J. N. Gray, R. A. Lorie, G. R. Putzolu, _Granularity of Locks in a Shared Data Base_, VLDB '75, September 1975: https://www.researchgate.net/publication/220415497_Jim_Gray_at_IBM_the_transaction_processing_revolution
+2. _Dynamic Granularity Locking Citation Record_: https://www.semanticscholar.org/paper/A-dynamic-granularity-locking-protocol-for-Haldar-Subramanian/11b21952237b44473e7c35bb5142246c6f3ceee0

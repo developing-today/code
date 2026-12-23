@@ -4,7 +4,7 @@
 - **Track / Cells**: Track F (`F715-F717`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Kubernetes KEP-4033, *Discover cgroup driver from CRI*: <https://www.kubernetes.dev/resources/keps/4033/>
+  - Kubernetes KEP-4033, _Discover cgroup driver from CRI_: <https://www.kubernetes.dev/resources/keps/4033/>
   - Tracking Enhancement Issue (`kubernetes/enhancements#4033`): <https://github.com/kubernetes/enhancements/issues/4033>
   - Kubernetes v1.34 Release Blog: <https://kubernetes.io/blog/2025/08/27/kubernetes-v1-34-release/>
 
@@ -20,10 +20,10 @@ Historically, Kubernetes node administrators had to manually keep the `cgroupDri
 
 ## 3. Graduation Timeline and Runtime Prerequisites
 
-| Stage | Milestone / Highlights |
-| --- | --- |
-| Alpha | Introduced in Kubernetes v1.28 (`kubernetes#118770`) behind a feature gate. |
-| Beta | Promoted to Beta (`kubernetes#125828`) with expanded documentation and CRI runtime adoption. |
+| Stage       | Milestone / Highlights                                                                                               |
+| ----------- | -------------------------------------------------------------------------------------------------------------------- |
+| Alpha       | Introduced in Kubernetes v1.28 (`kubernetes#118770`) behind a feature gate.                                          |
+| Beta        | Promoted to Beta (`kubernetes#125828`) with expanded documentation and CRI runtime adoption.                         |
 | GA (Stable) | Graduated to Stable in Kubernetes v1.34 (`kubernetes#133157`), adding observability for out-of-support CRI versions. |
 
 - **Minimum CRI Runtime Versions**: Full support requires **containerd v2.0+** or **CRI-O v1.28+**.
@@ -37,6 +37,6 @@ Historically, Kubernetes node administrators had to manually keep the `cgroupDri
 
 ## 5. Primary References
 
-- Kubernetes Contributors, *KEP-4033: Discover cgroup driver from CRI*: <https://www.kubernetes.dev/resources/keps/4033/>
-- GitHub, *kubernetes/enhancements #4033*: <https://github.com/kubernetes/enhancements/issues/4033>
-- Kubernetes Blog, *Kubernetes v1.34: Of Wind & Will* (August 2025): <https://kubernetes.io/blog/2025/08/27/kubernetes-v1-34-release/>
+- Kubernetes Contributors, _KEP-4033: Discover cgroup driver from CRI_: <https://www.kubernetes.dev/resources/keps/4033/>
+- GitHub, _kubernetes/enhancements #4033_: <https://github.com/kubernetes/enhancements/issues/4033>
+- Kubernetes Blog, _Kubernetes v1.34: Of Wind & Will_ (August 2025): <https://kubernetes.io/blog/2025/08/27/kubernetes-v1-34-release/>

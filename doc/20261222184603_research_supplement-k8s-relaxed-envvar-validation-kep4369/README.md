@@ -8,7 +8,7 @@
 
 This supplement documents the API validation changes, feature-gate lifecycle, downgrade semantics, and risk mitigations introduced by Kubernetes SIG-Node KEP-4369:
 
-1. Kubernetes SIG-Node KEP-4369 README (*Allow special characters in environment variables*): `https://github.com/kubernetes/enhancements/blob/master/keps/sig-node/4369-allow-special-characters-environment-variable/README.md`.
+1. Kubernetes SIG-Node KEP-4369 README (_Allow special characters in environment variables_): `https://github.com/kubernetes/enhancements/blob/master/keps/sig-node/4369-allow-special-characters-environment-variable/README.md`.
 2. Kubernetes Enhancements Issue #4369: `https://github.com/kubernetes/enhancements/issues/4369`.
 
 ## Feature Gate and Validation Rule

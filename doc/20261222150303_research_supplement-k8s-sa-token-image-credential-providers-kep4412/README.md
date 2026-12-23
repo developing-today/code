@@ -4,9 +4,9 @@
 - **Track / Cells**: Track F (`F718-F720`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Kubernetes KEP-4412, *Projected Service Account Tokens for Kubelet Image Credential Providers*: <https://www.kubernetes.dev/resources/keps/4412/>
+  - Kubernetes KEP-4412, _Projected Service Account Tokens for Kubelet Image Credential Providers_: <https://www.kubernetes.dev/resources/keps/4412/>
   - Tracking Enhancement Issue (`kubernetes/enhancements#4412`): <https://github.com/kubernetes/enhancements/issues/4412>
-  - Kubernetes Blog, *Service Account Token Integration for Image Pulls Graduates to Beta* (September 2025): <https://kubernetes.io/blog/2025/09/03/kubernetes-v1-34-sa-tokens-image-pulls-beta/>
+  - Kubernetes Blog, _Service Account Token Integration for Image Pulls Graduates to Beta_ (September 2025): <https://kubernetes.io/blog/2025/09/03/kubernetes-v1-34-sa-tokens-image-pulls-beta/>
 
 ## 1. Motivation and Security Model
 
@@ -35,6 +35,6 @@ KEP-4412 coordinates two feature gates across the control plane and node:
 
 ## 5. Primary References
 
-- Kubernetes Contributors, *KEP-4412: Projected Service Account Tokens for Kubelet Image Credential Providers*: <https://www.kubernetes.dev/resources/keps/4412/>
-- GitHub, *kubernetes/enhancements #4412*: <https://github.com/kubernetes/enhancements/issues/4412>
-- Kubernetes Blog, *Service Account Token Integration for Image Pulls Graduates to Beta*: <https://kubernetes.io/blog/2025/09/03/kubernetes-v1-34-sa-tokens-image-pulls-beta/>
+- Kubernetes Contributors, _KEP-4412: Projected Service Account Tokens for Kubelet Image Credential Providers_: <https://www.kubernetes.dev/resources/keps/4412/>
+- GitHub, _kubernetes/enhancements #4412_: <https://github.com/kubernetes/enhancements/issues/4412>
+- Kubernetes Blog, _Service Account Token Integration for Image Pulls Graduates to Beta_: <https://kubernetes.io/blog/2025/09/03/kubernetes-v1-34-sa-tokens-image-pulls-beta/>

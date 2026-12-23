@@ -15,15 +15,18 @@ NATS Operator Mode eliminates centralized user databases and server-side secret 
 ## 2. Architecture, Mechanics & Trust Chain
 
 ### 2.1 Three-Tier Verification Flow
+
 1. **Operator (`O...`)**: Root of trust embedded directly in `nats-server` config (`operator` JWT + `system_account` + `resolver_preload`). Signs Account JWTs and enforces cluster-wide topology/limits ([NATS Operator Mode Docs](https://docs.nats.io/learn/security/operator-mode)).
 2. **Account (`A...`)**: Multi-tenant isolation boundary (isolated subject namespace, JetStream quotas, cross-account exports/imports, and revocation list). Account JWTs are pushed to the server's resolver directory (`nats auth account push`) — **never** individual user JWTs ([NATS Operator Mode Docs](https://docs.nats.io/learn/security/operator-mode)).
 3. **User (`U...`)**: Packaged as a `.creds` file containing both the signed User JWT and the user's private NKey seed (`SU...`). On connect, `nats-server` sends a fresh random nonce; the client signs it with the user seed and presents the User JWT. The server verifies: (a) nonce signature matches user public key, (b) User JWT was signed by the Account (or a delegated **scoped signing key**), and (c) Account JWT from the resolver was signed by the Operator ([NATS Decentralized Auth Docs](https://docs.nats.io/learn/security/decentralized-auth)).
 
 ### 2.2 Scoped Signing Keys & Revocation
+
 - **Scoped signing keys (ADR-14)**: Instead of signing users directly with the Account's root identity key (where permissions live per-user and a leaked key can mint unrestricted users), NATS supports **scoped account signing keys** bound to a fixed role name and subject permission set. Every user signed by that key automatically inherits that exact scope ([NATS Decentralized Auth Docs](https://docs.nats.io/learn/security/decentralized-auth)).
-- **Live revocation**: Adding a user's public key (with timestamp) to the Account JWT revocation list and pushing the Account JWT immediately rejects future connections *and* disconnects currently connected sessions using that revoked identity ([NATS Decentralized Auth Docs](https://docs.nats.io/learn/security/decentralized-auth)).
+- **Live revocation**: Adding a user's public key (with timestamp) to the Account JWT revocation list and pushing the Account JWT immediately rejects future connections _and_ disconnects currently connected sessions using that revoked identity ([NATS Decentralized Auth Docs](https://docs.nats.io/learn/security/decentralized-auth)).
 
 ### 2.3 Delegated Multi-Team & Edge Leaf-Node Operations
+
 - Because Operator keys and Account signing keys can be held by separate teams, platform administrators can govern tenant quotas via Operator-signed Account JWTs while application teams or automated signup services mint short-lived User JWTs programmatically without touching `nats-server` configs ([NATS JWT Docs](https://github.com/nats-io/nats.docs/blob/master/running-a-nats-service/nats_admin/jwt.md)).
 - Leaf nodes running on edge devices or remote `Fleet` sites connect into a hub cluster using a single Account `.creds` file, isolating local traffic while selectively bridging subjects across WAN links.
 

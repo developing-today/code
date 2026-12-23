@@ -2,8 +2,8 @@
 
 - **Track / Cells**: Track D (`D649-D651`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *Closure types -- The Rust Reference*, <https://doc.rust-lang.org/reference/types/closure.html>
-- **Related Reference Chapters**: *Closure expressions* (<https://doc.rust-lang.org/reference/expressions/closure-expr.html>), *Types* (<https://doc.rust-lang.org/reference/types.html>)
+- **Primary Source**: _Closure types -- The Rust Reference_, <https://doc.rust-lang.org/reference/types/closure.html>
+- **Related Reference Chapters**: _Closure expressions_ (<https://doc.rust-lang.org/reference/expressions/closure-expr.html>), _Types_ (<https://doc.rust-lang.org/reference/types.html>)
 
 ## 1. Unique Anonymous Types (`[type.closure.intro]`)
 
@@ -44,4 +44,4 @@ Starting with Rust 2021 (and specified normatively in `[type.closure.capture.pre
 ## 5. Engineering Takeaways for `developing-today/code`
 
 - **Avoiding Accidental Full-Struct Captures**: In async or multi-closure Rust code, relying on disjoint field capture avoids unnecessary `.clone()` boilerplate, but remember that dereferencing a smart pointer (`Deref`/`DerefMut`) or indexing a `Vec`/slice truncates the capture path at the container.
-- **Explicit `let _ = &x;` vs. `let _ = x;`**: Under Rust 2021 capture precision, `let _ = x;` inside a closure does *not* force `x` to be captured; to intentionally move a guard or token into a closure to extend its lifetime, write `drop(x)` or bind it to a named variable (`let _guard = x;`).
+- **Explicit `let _ = &x;` vs. `let _ = x;`**: Under Rust 2021 capture precision, `let _ = x;` inside a closure does _not_ force `x` to be captured; to intentionally move a guard or token into a closure to extend its lifetime, write `drop(x)` or bind it to a named variable (`let _guard = x;`).

@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b470` / Track A (`A625-A627`)
 - **Primary Sources**:
-  - Leslie Lamport, *Time, Clocks, and the Ordering of Events in a Distributed System*, Communications of the ACM, Vol. 21, No. 7, July 1978, pp. 558-565 (`https://lamport.azurewebsites.net/pubs/time-clocks.pdf`, ACM Turing archive `https://amturing.acm.org/p558-lamport.pdf`)
+  - Leslie Lamport, _Time, Clocks, and the Ordering of Events in a Distributed System_, Communications of the ACM, Vol. 21, No. 7, July 1978, pp. 558-565 (`https://lamport.azurewebsites.net/pubs/time-clocks.pdf`, ACM Turing archive `https://amturing.acm.org/p558-lamport.pdf`)
   - Microsoft Research Publication Record (`https://www.microsoft.com/en-us/research/publication/time-clocks-ordering-events-distributed-system/`)
 - **Related Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -31,7 +31,7 @@ if a -> b, then C<a> < C<b>
 
 ## 3. Anomalous Behavior and Physical Clocks
 
-Because `->` only captures messages sent *inside* the system, an out-of-band external interaction (e.g., a phone call between users on two machines) can violate user expectations if logical clocks alone are used. Satisfying the **Strong Clock Condition** over both internal and external events requires synchronized **physical clocks** with bounded drift rate `|dC_i(t)/dt - 1| < kappa` (`kappa << 1`) and periodic timestamped resynchronization messages yielding an explicit upper bound on maximum inter-clock skew.
+Because `->` only captures messages sent _inside_ the system, an out-of-band external interaction (e.g., a phone call between users on two machines) can violate user expectations if logical clocks alone are used. Satisfying the **Strong Clock Condition** over both internal and external events requires synchronized **physical clocks** with bounded drift rate `|dC_i(t)/dt - 1| < kappa` (`kappa << 1`) and periodic timestamped resynchronization messages yielding an explicit upper bound on maximum inter-clock skew.
 
 ## 4. Specification and Design Implications for `developing-today/code`
 

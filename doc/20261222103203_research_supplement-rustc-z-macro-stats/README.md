@@ -28,13 +28,13 @@ RUSTFLAGS="-Z macro-stats" cargo +nightly check --workspace
 
 `-Z macro-stats` categorizes expansions by macro kind (for example, `bang!` declarative/proc macros, `#[derive(...)]`, and `#[attr]` attribute macros) and reports per-macro metrics:
 
-| Metric | Meaning |
-| --- | --- |
-| **Macro Name / Kind** | Distinguishes `macro_rules!`, `proc-macro` bang macros, `derive` macros, and attribute macros. |
-| **Uses (Invocations)** | Total number of expansion sites for that macro in the crate. |
-| **Lines** | Total lines of pretty-printed expanded token output generated across all invocations. |
-| **Avg Lines / Use** | Average expansion size per invocation -- highlights macros with unexpectedly large per-item boilerplate. |
-| **Bytes** | Total UTF-8 byte volume of expanded tokens, closely correlating with downstream parser and type-checker work. |
+| Metric                 | Meaning                                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------- |
+| **Macro Name / Kind**  | Distinguishes `macro_rules!`, `proc-macro` bang macros, `derive` macros, and attribute macros.                |
+| **Uses (Invocations)** | Total number of expansion sites for that macro in the crate.                                                  |
+| **Lines**              | Total lines of pretty-printed expanded token output generated across all invocations.                         |
+| **Avg Lines / Use**    | Average expansion size per invocation -- highlights macros with unexpectedly large per-item boilerplate.      |
+| **Bytes**              | Total UTF-8 byte volume of expanded tokens, closely correlating with downstream parser and type-checker work. |
 
 ## 4. Triage Workflow for Slow Rust Builds
 

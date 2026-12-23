@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track A (`A652-A654`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Hal Berenson, Phil Bernstein, Jim Gray, Jim Melton, Elizabeth O'Neil, and Patrick O'Neil, *A Critique of ANSI SQL Isolation Levels*, Proc. ACM SIGMOD '95, pp. 1-10, June 1995 (DOI: `10.1145/223784.223785`), arXiv preprint <https://arxiv.org/abs/cs/0701157>
+- **Primary Source**: Hal Berenson, Phil Bernstein, Jim Gray, Jim Melton, Elizabeth O'Neil, and Patrick O'Neil, _A Critique of ANSI SQL Isolation Levels_, Proc. ACM SIGMOD '95, pp. 1-10, June 1995 (DOI: `10.1145/223784.223785`), arXiv preprint <https://arxiv.org/abs/cs/0701157>
 
 ## 1. Executive Summary
 
@@ -20,6 +20,7 @@ Berenson et al. (1995) analyze the ANSI SQL-92 isolation level specification (`R
 ## 3. Snapshot Isolation (SI)
 
 Berenson et al. formally define **Snapshot Isolation**:
+
 - Each transaction `T` reads from a consistent committed snapshot taken at `Start(T)` (or first read), never blocking on writers and never blocking writers.
 - **First-Committer-Wins**: At commit time, `T` commits only if no concurrent transaction with an overlapping lifespan committed a write to any item in `T`'s write set; otherwise `T` aborts.
 - **Trade-off**: Snapshot Isolation eliminates `P0`, `P1`, `P2`, `P4`, and Read Skew (`A5A`), and prevents most phantom anomalies, yet is **not serializable** because it permits **Write Skew (`A5B`)** across disjoint write sets.

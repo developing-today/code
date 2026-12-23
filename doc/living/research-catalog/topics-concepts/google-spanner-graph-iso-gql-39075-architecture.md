@@ -23,27 +23,30 @@ For `developing-today/code`, Spanner Graph validates a core architectural thesis
 ## 2. Architecture & Storage Layout
 
 ### Declarative Graph Projection (`CREATE PROPERTY GRAPH`)
+
 Instead of duplicating vertices and edges into a separate engine, Spanner Graph maps relational input tables (or views) via DDL ([Spanner Graph schema overview](https://docs.cloud.google.com/spanner/docs/graph/schema-overview)):
+
 - **Node & Edge Input Tables**: Each row in a `NODE TABLES` entry maps to a graph node identified by its `KEY(...)`; each row in an `EDGE TABLES` entry declares `SOURCE KEY (...) REFERENCES ...` and `DESTINATION KEY (...) REFERENCES ...` plus labels and computed or column-mapped properties.
 - **Schemaless + Typed Hybrid**: Spanner Studio supports a two-table schemaless graph model (a `label STRING(MAX)` column plus a `JSON` properties column) that can later be projected into strongly typed graph views via `CREATE VIEW` + `CREATE PROPERTY GRAPH` ([Create a graph from a SQL view](https://docs.cloud.google.com/spanner/docs/graph/graph-with-views-how-to)).
 - **Schema Evolution**: Graph schemas update atomically via `CREATE OR REPLACE PROPERTY GRAPH` after underlying `ALTER TABLE` changes ([Create and manage a Spanner Graph schema](https://docs.cloud.google.com/spanner/docs/graph/create-update-drop-schema)).
 
 ### Physical Colocation via `INTERLEAVE IN PARENT`
+
 Distributed graph databases typically suffer from network amplification on multi-hop traversals. Spanner Graph mitigates outgoing-edge fanout by interleaving edge tables inside their source node table (`INTERLEAVE IN PARENT Person ON DELETE CASCADE`), physically colocating a node's outgoing adjacency list in the same Paxos split ([Spanner Graph schema overview](https://docs.cloud.google.com/spanner/docs/graph/schema-overview)).
 
 ## 3. Spanner Graph vs. Dedicated Graph Engines vs. `id-graph-v1` (SQLite/Turso)
 
-| Dimension | Google Cloud Spanner Graph | Dedicated Graph DB (Neo4j / Kùzu) | `developing-today/code` (`id-graph-v1` on SQLite/Turso) |
-|---|---|---|---|
-| **Query Language** | ISO GQL (39075:2024) + SQL/PGQ (9075-16:2023) + GoogleSQL | Cypher / OpenCypher | SQL + recursive CTEs / typed graph API |
-| **Storage Model** | Interleaved relational tables in distributed Paxos splits | Index-free adjacency or columnar CSR | Co-located B-tree / `WITHOUT ROWID` composite PK `(src, rel, dst)` |
-| **Consistency** | External consistency (TrueTime) across relational + graph | Single-cluster causal / Raft | Single-writer WAL / Turso MVCC per tenant shard |
-| **Multi-Edge Keys** | Requires explicit extra key column for parallel edges | Native edge IDs | Composite PK `(src, rel, dst, edge_id)` |
-| **Operational Cost** | Managed cloud spend; zero ETL drift | Separate cluster + CDC sync pipeline | Ultra-low edge cost; embedded/Wasm friendly |
+| Dimension            | Google Cloud Spanner Graph                                | Dedicated Graph DB (Neo4j / Kùzu)    | `developing-today/code` (`id-graph-v1` on SQLite/Turso)            |
+| -------------------- | --------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------ |
+| **Query Language**   | ISO GQL (39075:2024) + SQL/PGQ (9075-16:2023) + GoogleSQL | Cypher / OpenCypher                  | SQL + recursive CTEs / typed graph API                             |
+| **Storage Model**    | Interleaved relational tables in distributed Paxos splits | Index-free adjacency or columnar CSR | Co-located B-tree / `WITHOUT ROWID` composite PK `(src, rel, dst)` |
+| **Consistency**      | External consistency (TrueTime) across relational + graph | Single-cluster causal / Raft         | Single-writer WAL / Turso MVCC per tenant shard                    |
+| **Multi-Edge Keys**  | Requires explicit extra key column for parallel edges     | Native edge IDs                      | Composite PK `(src, rel, dst, edge_id)`                            |
+| **Operational Cost** | Managed cloud spend; zero ETL drift                       | Separate cluster + CDC sync pipeline | Ultra-low edge cost; embedded/Wasm friendly                        |
 
 ## 4. Failure Modes & Design Trade-Offs
 
-1. **Supernode & Cross-Split Fanout**: Interleaving colocates *outgoing* edges with the source node, so forward 1-hop reads stay local—but *incoming* edge traversals (without a reverse secondary index) or unbounded variable-length paths across millions of splits still trigger distributed scatter-gather joins.
+1. **Supernode & Cross-Split Fanout**: Interleaving colocates _outgoing_ edges with the source node, so forward 1-hop reads stay local—but _incoming_ edge traversals (without a reverse secondary index) or unbounded variable-length paths across millions of splits still trigger distributed scatter-gather joins.
 2. **Parallel Edge Key Trap**: By default, Spanner Graph identifies an edge by `(source_key, destination_key)`, which permits only one edge per `(src, dst)` pair unless an explicit distinguishing property is added to the edge's `KEY` clause ([Create and manage a Spanner Graph schema visually](https://docs.cloud.google.com/spanner/docs/graph/create-update-drop-schema-visually)).
 3. **View Uniqueness Validation**: Building graphs over arbitrary SQL views requires either conforming to Spanner's provably unique view patterns or opting into `OPTIONS (validate_element_key_uniqueness = false)`, shifting duplicate-element responsibility onto the schema author.
 

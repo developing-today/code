@@ -29,6 +29,7 @@ datagram semantics without TCP head-of-line blocking.
 
 RFC 8094 references Strict and Opportunistic privacy profiles (expanded in
 RFC 8310), establishing the preference order:
+
 1. Encrypted DNS messages with an authenticated server.
 2. Encrypted DNS messages with an unauthenticated server.
 3. Plaintext DNS messages (permitted only under Opportunistic mode).

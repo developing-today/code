@@ -4,7 +4,7 @@
 - **Batch**: `21513-b486` (`code-producer-seat`)
 - **Base Commit**: `f1977ef7309efbfa260c06e9e9e374df3dbc81aa`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Unstable Book, *`time_llvm_passes`* ([doc.rust-lang.org/beta/unstable-book/compiler-flags/time-llvm-passes.html](https://doc.rust-lang.org/beta/unstable-book/compiler-flags/time-llvm-passes.html)); Rust Compiler Development Guide, *Debugging LLVM* ([rustc-dev-guide.rust-lang.org/backend/debugging.html](https://rustc-dev-guide.rust-lang.org/backend/debugging.html))
+- **Primary Source**: The Rust Unstable Book, _`time_llvm_passes`_ ([doc.rust-lang.org/beta/unstable-book/compiler-flags/time-llvm-passes.html](https://doc.rust-lang.org/beta/unstable-book/compiler-flags/time-llvm-passes.html)); Rust Compiler Development Guide, _Debugging LLVM_ ([rustc-dev-guide.rust-lang.org/backend/debugging.html](https://rustc-dev-guide.rust-lang.org/backend/debugging.html))
 
 ## 1. Purpose and Stability Status
 
@@ -14,11 +14,11 @@ When a Rust crate exhibits slow release builds or LTO regressions where `cargo b
 
 ## 2. Comparison with Companion `rustc` Profiling Flags
 
-| Flag | Output Format | Best Use Case |
-| --- | --- | --- |
-| **`-Z time-llvm-passes`** | Plaintext summary table of per-pass LLVM timings printed to stderr. | Quick terminal/log inspection to spot dominant LLVM optimization or machine-codegen passes on a single crate. |
-| **`-Z llvm-time-trace`** | Chrome tracing JSON (`llvm_timings.json`) recording `"ph": "X"` complete events with `tid` and microsecond `dur`. | Flamegraph / timeline visualization across threads and codegen units when plaintext tables are too noisy or large. |
-| **`-Z verify-llvm-ir`** | Diagnostic errors if LLVM IR verification fails. | Complementary correctness check (not timing) when debugging miscompilations or custom LLVM pass configurations. |
+| Flag                      | Output Format                                                                                                     | Best Use Case                                                                                                      |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| **`-Z time-llvm-passes`** | Plaintext summary table of per-pass LLVM timings printed to stderr.                                               | Quick terminal/log inspection to spot dominant LLVM optimization or machine-codegen passes on a single crate.      |
+| **`-Z llvm-time-trace`**  | Chrome tracing JSON (`llvm_timings.json`) recording `"ph": "X"` complete events with `tid` and microsecond `dur`. | Flamegraph / timeline visualization across threads and codegen units when plaintext tables are too noisy or large. |
+| **`-Z verify-llvm-ir`**   | Diagnostic errors if LLVM IR verification fails.                                                                  | Complementary correctness check (not timing) when debugging miscompilations or custom LLVM pass configurations.    |
 
 ## 3. Practical Profiling Caveats
 

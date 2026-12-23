@@ -2,7 +2,7 @@
 
 - **Issue Tracking**: Refs #21513, Refs #18437, Refs #20785
 - **Track / Slot**: Track H (`H697-H699`)
-- **Primary Standard**: PostgreSQL Documentation -- *The Cumulative Statistics System* (`pg_stat_xact_sys_indexes` / `pg_stat_xact_all_indexes`)
+- **Primary Standard**: PostgreSQL Documentation -- _The Cumulative Statistics System_ (`pg_stat_xact_sys_indexes` / `pg_stat_xact_all_indexes`)
 - **Related Views**: `pg_stat_sys_indexes`, `pg_stat_xact_all_indexes`, `pg_stat_xact_user_indexes`, `pg_stat_xact_sys_tables`
 - **Producer Mode**: Docs-only research supplement (`compiled_by_producer: false`)
 
@@ -12,6 +12,7 @@ PostgreSQL provides the `pg_stat_xact_*` family of statistics views to inspect *
 
 Crucially, PostgreSQL's catalog surface is asymmetric between tables and indexes:
 In PostgreSQL's `system_views.sql`:
+
 - `pg_stat_all_indexes`, `pg_stat_sys_indexes`, and `pg_stat_user_indexes` expose cumulative index scan counters (`idx_scan`, `idx_tup_read`, `idx_tup_fetch`) across all backends.
 - For **tables**, PostgreSQL defines `pg_stat_xact_all_tables`, `pg_stat_xact_sys_tables`, and `pg_stat_xact_user_tables` (exposing transaction-local `seq_scan`, `idx_scan`, `n_tup_ins`, `n_tup_upd`, `n_tup_del`, `n_tup_hot_upd`, `n_tup_newpage_upd`).
 - For **functions**, PostgreSQL defines `pg_stat_xact_user_functions`.
@@ -19,13 +20,13 @@ In PostgreSQL's `system_views.sql`:
 
 ## 2. Exact Underlying Functions and Scope Boundaries
 
-| View / Function | Scope | Granularity | Exists in `pg_catalog`? |
-| :--- | :--- | :--- | :--- |
-| `pg_stat_sys_indexes` | Cumulative (committed + flushed) | Per system catalog index | Yes |
-| `pg_stat_xact_sys_tables` | Current transaction, current backend | Per system catalog table (`idx_scan`, `idx_tup_fetch`) | Yes |
-| `pg_stat_get_xact_numscans(oid)` | Current transaction, current backend | Per relation OID (works on table or index OID!) | Yes (C function) |
-| `pg_stat_get_xact_tuples_fetched(oid)` | Current transaction, current backend | Per relation OID (works on table or index OID!) | Yes (C function) |
-| `pg_stat_xact_sys_indexes` | N/A | N/A | **No** (common schema-hallucination trap) |
+| View / Function                        | Scope                                | Granularity                                            | Exists in `pg_catalog`?                   |
+| :------------------------------------- | :----------------------------------- | :----------------------------------------------------- | :---------------------------------------- |
+| `pg_stat_sys_indexes`                  | Cumulative (committed + flushed)     | Per system catalog index                               | Yes                                       |
+| `pg_stat_xact_sys_tables`              | Current transaction, current backend | Per system catalog table (`idx_scan`, `idx_tup_fetch`) | Yes                                       |
+| `pg_stat_get_xact_numscans(oid)`       | Current transaction, current backend | Per relation OID (works on table or index OID!)        | Yes (C function)                          |
+| `pg_stat_get_xact_tuples_fetched(oid)` | Current transaction, current backend | Per relation OID (works on table or index OID!)        | Yes (C function)                          |
+| `pg_stat_xact_sys_indexes`             | N/A                                  | N/A                                                    | **No** (common schema-hallucination trap) |
 
 ## 3. Why This Distinction Matters for Diagnostics & Spec-Gen
 
