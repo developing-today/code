@@ -166,31 +166,40 @@ export async function evidenceResponse(request, env, actor, admit) {
     const key = await env.runKey();
     const seen = new Set();
     const objects = [];
-    const page = await env.PACKAGES.list({ prefix, cursor, limit: 100, include: ["customMetadata"] });
+    // Quarantine is already under this prefix. A second list would mix
+    // incompatible cursors and repeat the first quarantined page forever.
+    // Keep inspection within 40 HEAD requests even on all-quarantine pages.
+    const page = await env.PACKAGES.list({ prefix, cursor, limit: include ? 40 : 100,
+      ...(!include && { delimiter: "/" }), include: ["customMetadata"] });
+    const candidates = [];
     for (const object of page.objects) {
-      if (object.key.startsWith(quarantinePrefix)) continue;
-      const candidate = object.key.startsWith(prefix) ? object.key.slice(prefix.length) : "";
+      const quarantined = object.key.startsWith(quarantinePrefix);
+      if (quarantined && !include) continue;
+      const root = quarantined ? quarantinePrefix : prefix;
+      const candidate = object.key.startsWith(root) ? object.key.slice(root.length) : "";
       if (!idPattern.test(candidate) || seen.has(candidate)) continue;
       seen.add(candidate);
-      const trust = object.customMetadata?.keyId === key.keyId ? object.customMetadata.trust : "untrusted";
-      if (trust === "official") {
-        const { kind, appId, score, receivedAt } = object.customMetadata;
-        objects.push({ id: candidate, trust, warning: false, kind, appId,
+      const metadata = object.customMetadata;
+      const trust = metadata?.keyId === key.keyId ? metadata.trust : "untrusted";
+      if (!quarantined && trust === "official") {
+        const { kind, appId, score, receivedAt } = metadata;
+        candidates.push({ id: candidate, trust, warning: false, kind, appId,
           ...(score && receivedAt ? { score: Number(score), receivedAt: Number(receivedAt) } : {}) });
-      } else if (include) objects.push({ id: candidate, trust, warning: true });
-    }
-    let nextCursor = page.truncated ? page.cursor : null;
-    if (include) {
-      const qPage = await env.PACKAGES.list({ prefix: quarantinePrefix, limit: 100, include: ["customMetadata"] });
-      for (const object of qPage.objects) {
-        const candidate = object.key.startsWith(quarantinePrefix) ? object.key.slice(quarantinePrefix.length) : "";
-        if (!idPattern.test(candidate) || seen.has(candidate)) continue;
-        seen.add(candidate);
-        const trust = object.customMetadata?.keyId === key.keyId ? object.customMetadata.trust : "untrusted";
-        objects.push({ id: candidate, trust, warning: true });
+      } else if (include) {
+        candidates.push({ id: candidate, trust: trust === "official" ? "untrusted" : trust,
+          warning: true, quarantined });
       }
-      if (!nextCursor && qPage.truncated) nextCursor = qPage.cursor;
     }
+    // A promoted object may still have an immutable quarantine copy on
+    // a later page. Match GET precedence without reading any object bytes.
+    for (let i = 0; i < candidates.length; i += 5) {
+      const rows = await Promise.all(candidates.slice(i, i + 5).map(async ({ quarantined, ...row }) =>
+        quarantined && await env.PACKAGES.head(prefix + row.id) ? null : row));
+      objects.push(...rows.filter(Boolean));
+    }
+    const nextCursor = page.truncated ? page.cursor : null;
+    if (page.truncated && (typeof nextCursor !== "string" || !nextCursor ||
+        nextCursor.length > 2048 || nextCursor === cursor)) return fail(502);
     return Response.json({ objects, cursor: nextCursor }, { headers: noStore });
   }
   if (!idPattern.test(id)) return fail(404);
