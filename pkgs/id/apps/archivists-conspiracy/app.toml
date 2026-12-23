@@ -3,6 +3,8 @@ id = "archivists-conspiracy"
 name = "Archivist's Conspiracy"
 version = "0.1.0"
 description = "Three-case forensic deduction mystery over rooms, watches, witnesses, and ID Graph evidence triples."
+primary_genre = "deduction"
+genres = ["deduction", "mystery", "puzzle"]
 
 [program]
 kind = "roc-world"
