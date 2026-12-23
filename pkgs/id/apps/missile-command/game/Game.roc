@@ -1,5 +1,7 @@
 import lib.RocCap
 import rng.Rng
+import lib.RocList
+import lib.RocText
 
 # Missile Command: defend six cities with three silos.
 #
@@ -99,14 +101,7 @@ radius = |b| {
 lifetime : U64 -> U64
 lifetime = |kind| if kind == 0 { 4 } else { 2 }
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 put_at : List(a), U64, a -> List(a)
 put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
@@ -183,7 +178,7 @@ fire = |m, i| {
 ## The armed silo closest to the crosshair, leftmost on a tie, or 3 when none is.
 nearest : Model -> U64
 nearest = |m| {
-    best = List.fold(indices(3), { at: 3, d: 1000 }, |acc, i| {
+    best = List.fold(RocList.indices(3), { at: 3, d: 1000 }, |acc, i| {
         armed = (List.get(m.silos, i) ?? Bool.False) and (List.get(m.ammo, i) ?? 0) > 0
         d = I64.abs((List.get(silo_xs, i) ?? 0) - m.cx)
         if armed and d < acc.d { { at: i, d } } else { acc }
@@ -358,7 +353,7 @@ square = |m, x, y| {
 }
 
 board_rows : Model -> List(Str)
-board_rows = |m| List.map(indices(14), |r| Str.join_with(List.map(indices(25), |c| square(m, U64.to_i64_wrap(c), U64.to_i64_wrap(r))), ""))
+board_rows = |m| List.map(RocList.indices(14), |r| Str.join_with(List.map(RocList.indices(25), |c| square(m, U64.to_i64_wrap(c), U64.to_i64_wrap(r))), ""))
 
 notice : Model -> Str
 notice = |m|
@@ -395,7 +390,7 @@ records = |m| {
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, RocText.text_of([b])) })
 
 # The header holds the seed; the tape holds every accepted input, so restore
 # rebuilds the whole run.
@@ -408,11 +403,11 @@ restore = |text| {
     if List.len(bytes) < 5 or List.len(bytes) > 5 + max_path or List.take_first(bytes, 3) != Str.to_utf8("MC1") {
         init(0)
     } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
+        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
         if seed < 10 or seed >= 10 + seed_count {
             init(0)
         } else {
-            replay = play(start(seed - 10), as_text(List.drop_first(bytes, 5)))
+            replay = play(start(seed - 10), RocText.text_of(List.drop_first(bytes, 5)))
             if snapshot(replay) == text { replay } else { init(0) }
         }
     }

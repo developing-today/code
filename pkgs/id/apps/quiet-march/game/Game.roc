@@ -1,3 +1,5 @@
+import lib.RocText
+
 # Quiet March: two caravans race for one bridge with sealed plans.
 #
 # A road of seven cells runs between the caravans; cell 3 is the bridge. Each
@@ -102,22 +104,17 @@ init = |seed| {
 
 ## ---- typed plans --------------------------------------------------------------
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 ## Whitespace-separated words of the line.
 words : Str -> List(Str)
 words = |line| {
     out = List.fold(Str.to_utf8(line), { done: [], word: [] }, |acc, b|
         if b == 32 or b == 9 or b == 10 or b == 13 {
-            if List.len(acc.word) == 0 { acc } else { { done: List.append(acc.done, as_text(acc.word)), word: [] } }
+            if List.len(acc.word) == 0 { acc } else { { done: List.append(acc.done, RocText.text_of(acc.word)), word: [] } }
         } else {
             { ..acc, word: List.append(acc.word, b) }
         })
-    if List.len(out.word) == 0 { out.done } else { List.append(out.done, as_text(out.word)) }
+    if List.len(out.word) == 0 { out.done } else { List.append(out.done, RocText.text_of(out.word)) }
 }
 
 ## Two cells and a bid, or an empty list when the line is not a plan.
@@ -249,8 +246,8 @@ snapshot = |m| "QM1:${m.seed.to_str()}:${m.path}"
 split_on : Str, U8 -> List(Str)
 split_on = |text, sep| {
     out = List.fold(Str.to_utf8(text), { done: [], part: [] }, |acc, b|
-        if b == sep { { done: List.append(acc.done, as_text(acc.part)), part: [] } } else { { ..acc, part: List.append(acc.part, b) } })
-    List.append(out.done, as_text(out.part))
+        if b == sep { { done: List.append(acc.done, RocText.text_of(acc.part)), part: [] } } else { { ..acc, part: List.append(acc.part, b) } })
+    List.append(out.done, RocText.text_of(out.part))
 }
 
 restore : Str -> Model
