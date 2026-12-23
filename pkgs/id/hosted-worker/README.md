@@ -374,6 +374,12 @@ serves no authoritative snapshot.
   `test/fixtures/hosted-export-sets.json`, which the Rust suite
   verifies through `build_export` + `verify_import`.
 
+## Deployment, schedules & CI workflows (#17373, #27686)
+
+- **Production deployment**: `.github/workflows/id-hosted-worker-deploy.yml` runs on pushes to `main` touching `pkgs/id/hosted-worker/**` or the workflow file (plus `workflow_dispatch`), running `npm test`, deploying via `wrangler.deploy.toml`, and smoke-checking fail-closed endpoints. `wrangler.toml` remains the local dev/test scaffold (keeping full `us`/`eu`/`fedramp` R2 and `TENANT_WORKERS` declarations for `test/routing.test.ts`), while `wrangler.deploy.toml` binds the provisioned D1 `id-hosted-tenancy` database and US/EU R2 buckets and omits unentitled WFP/FedRAMP bindings so `src/routing.ts` fails closed.
+- **Worker cron (`wrangler.deploy.toml`, `[triggers]`)**: `23 */6 * * *` (every 6 hours at :23 UTC) invokes `scheduled` in `src/worker.ts`, driving the public-plane Durable Object's GC sweep (`src/public-plane-do.ts`, #12807). Tracked in `doc/fleet-schedule-registry.md` (Surface 7).
+- **Nightly CI tests**: `.github/workflows/id-hosted-worker-tests.yml` runs daily at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch`, executing `npm test`, `npm run typecheck`, and `npm run smoke`. Tracked in `doc/fleet-schedule-registry.md` (Surface 4).
+
 ## Tests
 
 - `npm test` — routing unit tests (validation, restricted-namespace
