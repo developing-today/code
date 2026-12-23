@@ -171,13 +171,13 @@ export async function handlePmServiceFetch(
   } catch {
     return json({ error: "browser login is not configured" }, 503);
   }
-  if (path === "/login" && req.method === "GET") {
+  if ((path === "/login" || path === "/oauth/callback") && req.method === "GET") {
     if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
-    return startBrowserLogin(browserOAuth);
-  }
-  if (path === "/oauth/callback" && req.method === "GET") {
-    if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);
-    return completeBrowserLogin(req, browserOAuth);
+    try {
+      return path === "/login" ? await startBrowserLogin(browserOAuth) : await completeBrowserLogin(req, browserOAuth);
+    } catch {
+      return json({ error: "browser authentication is unavailable" }, 503);
+    }
   }
   if (path === "/logout" && req.method === "POST") {
     if (!browserOAuth) return json({ error: "browser login is not configured" }, 503);

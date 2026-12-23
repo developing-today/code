@@ -391,3 +391,30 @@ test("issuer, tenancy, grant and replay oracle for signed browser callbacks", as
     }
   }
 });
+
+test("deployment oracle matches the selected D1 binding to the browser database pin", () => {
+  const { vars, d1_databases } = Bun.TOML.parse(readFileSync(join(import.meta.dir, "../wrangler.toml"), "utf8"));
+  expect(["us", "eu", "fedramp"]).toContain(vars.PM_BROWSER_JURISDICTION);
+  expect(vars.PM_BROWSER_BINDING_ID).toMatch(/\S/);
+  const name = "PM_TENANT_" + vars.PM_BROWSER_JURISDICTION.toUpperCase() + "_D1";
+  const selected = d1_databases.filter((entry) => entry.binding === name);
+  expect(selected).toHaveLength(1);
+  expect(selected[0].database_id).toBe(vars.PM_BROWSER_DATABASE_ID);
+});
+
+test("D1 outage oracle refuses login and callback without issuing a session or redirecting", async () => {
+  const broken = {
+    prepare() {
+      throw new Error("unavailable");
+    },
+  };
+  const env = { ...OAUTH_ENV, PM_AUTH_DB: broken, TENANCY_DB: broken };
+  const fetchImpl = async () => Response.json({ keys: [{ kty: "RSA", kid: "test" }] });
+  for (const path of ["/login", "/oauth/callback?code=test&state=test"]) {
+    const req = new Request("https://pm.example.test" + path, { headers: { cookie: "__Host-pm_oauth_state=test" } });
+    const result = await handlePmServiceFetch(req, env, { fetchImpl });
+    expect(result.status).toBe(503);
+    expect(result.headers.has("set-cookie")).toBe(false);
+    expect(result.headers.has("location")).toBe(false);
+  }
+});
