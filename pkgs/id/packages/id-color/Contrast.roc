@@ -96,6 +96,64 @@ Contrast := {}.{
         }
     }
 
+    ## Pick the candidate with the highest WCAG contrast against `background`.
+    ## Ties keep the earliest candidate; empty palettes return NoMatch.
+    ## At most 64 opaque colors are accepted.
+    highest_contrast : Color, List(Color) -> Try(Selection, PaletteFailure)
+    highest_contrast = |background, candidates| {
+        if List.len(candidates) > 64 {
+            Err(PaletteFailure.TooManyCandidates)
+        } else {
+            best = List.fold(candidates, { chosen: Selection.NoMatch, score: 0.U64 }, |acc, front| {
+                score = contrast_score(front, background)
+                match acc.chosen {
+                    Selection.NoMatch => { chosen: Selection.Chosen(front), score }
+                    Selection.Chosen(_) => if score > acc.score {
+                        { chosen: Selection.Chosen(front), score }
+                    } else {
+                        acc
+                    }
+                }
+            })
+            Ok(best.chosen)
+        }
+    }
+
+    ## Pick the highest-contrast candidate that also meets `target` on `background`.
+    ## Uses exact unrounded threshold checks; ties keep the earliest candidate.
+    ## Empty or non-qualifying palettes return NoMatch; at most 64 candidates accepted.
+    best_meeting : Color, List(Color), Target -> Try(Selection, PaletteFailure)
+    best_meeting = |background, candidates, target| {
+        if List.len(candidates) > 64 {
+            Err(PaletteFailure.TooManyCandidates)
+        } else {
+            best = List.fold(candidates, { chosen: Selection.NoMatch, score: 0.U64 }, |acc, front| {
+                if !meets_target(front, background, target) {
+                    acc
+                } else {
+                    score = contrast_score(front, background)
+                    match acc.chosen {
+                        Selection.NoMatch => { chosen: Selection.Chosen(front), score }
+                        Selection.Chosen(_) => if score > acc.score {
+                            { chosen: Selection.Chosen(front), score }
+                        } else {
+                            acc
+                        }
+                    }
+                }
+            })
+            Ok(best.chosen)
+        }
+    }
+
+    contrast_score : Color, Color -> U64
+    contrast_score = |foreground, background| {
+        front = luminance_scaled(foreground) + 5000000000000
+        back = luminance_scaled(background) + 5000000000000
+        (hi, lo) = if front >= back { (front, back) } else { (back, front) }
+        (hi * 100000) / lo
+    }
+
     meets_target : Color, Color, Target -> Bool
     meets_target = |foreground, background, target| {
         report = evaluate(foreground, background)
