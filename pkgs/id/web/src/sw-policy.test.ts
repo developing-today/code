@@ -532,6 +532,16 @@ describe("createShellWorker", () => {
     expect(worker.respond(new Request(`${ORIGIN}/blob/abc123`))).toBeNull();
   });
 
+  it("returns the live no-store page even when CacheStorage eviction throws", async () => {
+    const { caches, worker } = setup(async () =>
+      html("private live page", { headers: { "cache-control": "no-store" } }),
+    );
+    vi.spyOn(caches, "open").mockRejectedValueOnce(new DOMException("cache denied", "SecurityError"));
+    const live = await worker.respond(navigate("/settings"));
+    expect(live?.status).toBe(200);
+    expect(await live?.text()).toBe("private live page");
+  });
+
   it("leaves passthrough requests to the browser", () => {
     const { worker } = setup(async () => html("x"));
     expect(worker.respond(new Request(`${ORIGIN}/api/files`))).toBeNull();

@@ -434,3 +434,53 @@ expect {
         Err(_) => Bool.False
     }
 }
+
+# Oracle: inspection helpers, seq lookup, slot swapping, and undo/redo depths.
+expect {
+    ws0 = Workspace.initial(2)
+    empty_ok =
+        !Workspace.has_preset(ws0, "alpha")
+            and Workspace.preset_count(ws0) == 0
+            and Workspace.history_count(ws0) == 0
+            and Workspace.latest_entry(ws0) == Err(EmptyHistory)
+            and Workspace.find_entry(ws0, 1) == Err(HistoryEntryNotFound)
+            and Workspace.undo_depth(ws0) == 0
+            and Workspace.redo_depth(ws0) == 0
+    ws1 = Workspace.finish_calculation(ws0, "first", { input: "1+1", summary: "2" })
+    ws2 = Workspace.finish_calculation(ws1, "second", { input: "2+2", summary: "4" })
+    ws3 = Workspace.finish_calculation(ws2, "third", { input: "3+3", summary: "6" })
+    history_ok =
+        Workspace.history_count(ws3) == 2
+            and Workspace.latest_entry(ws3) == Ok({ seq: 3, label: "third", input: "3+3", summary: "6" })
+            and Workspace.find_entry(ws3, 2) == Ok({ seq: 2, label: "second", input: "2+2", summary: "4" })
+            and Workspace.find_entry(ws3, 1) == Err(HistoryEntryNotFound)
+            and Workspace.undo_depth(ws3) == 3
+            and Workspace.redo_depth(ws3) == 0
+    depth_ok = match Workspace.undo(ws3) {
+        Ok(undone) => Workspace.undo_depth(undone) == 2 and Workspace.redo_depth(undone) == 1
+        Err(_) => Bool.False
+    }
+    slots_ok = match Workspace.pin_recent(ws3, SlotA, 2) {
+        Ok(a_pinned) => match Workspace.pin_recent(a_pinned, SlotB, 3) {
+            Ok(both) => {
+                swapped = Workspace.swap_slots(both)
+                restored = Workspace.swap_slots(swapped)
+                swapped.slot_a == both.slot_b
+                    and swapped.slot_b == both.slot_a
+                    and restored.slot_a == both.slot_a
+                    and restored.slot_b == both.slot_b
+            }
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+    preset_ok = match Workspace.save_preset(ws3, "  calc  ", "9*9", "81") {
+        Ok(saved) =>
+            Workspace.has_preset(saved, "calc")
+                and Workspace.has_preset(saved, "  calc	")
+                and !Workspace.has_preset(saved, "other")
+                and Workspace.preset_count(saved) == 1
+        Err(_) => Bool.False
+    }
+    empty_ok and history_ok and depth_ok and slots_ok and preset_ok
+}

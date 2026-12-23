@@ -6,6 +6,11 @@
 ## fetch them. A platform without that capability cannot host this
 ## library at all — see the negative tests in ../roc-cap-demo-test.sh, which are
 ## wired into scripts/roc-test.sh (#5957).
+##
+## ABI reference: `../../roc-world/ABI.md` (`## Capability protocol`) and
+## `../../roc-world/platform.roc` — emits `{ "v": 1, "requests": [...] }` for
+## `records.read`, absorbs participant-0 `{"cap":"result",...}` envelopes, and
+## resumes replay-safe ids via `RocCap.from_pending` (contrast `../lib-no-caps/Greeter.roc`).
 import pf.RocCap
 import pf.RocJson
 

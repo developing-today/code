@@ -44,9 +44,11 @@ negotiated — alternate, primary (cursor moves, erase/rewrite), or
 the low-write text mode from the #14861 harness slices. The game
 never changes when the mode does.
 
-Records are published as JSON: `{"red": 11, "black": 12,
-"phase": "playing", "plies": 7, "turn": "black", "red_player": "ann",
-"black_player": "AI"}`, so `id world records` and
+Records are published as JSON with keys `choices` (legal tap-choice
+square indices), `red`, `black`, `phase`, `plies`, `turn`, `board`
+(64-character board string), `red_player`, `black_player`, and
+`app_result` (`{app_id: "checkers", result_kind: "match", players,
+outcome, summary}`), so `id world records` and
 `id world mirror` show the game state and can replicate it
 peer-to-peer. Snapshots are the whole model as one JSON object;
 `restore` reads it back with per-field defaults and clamps, and a
@@ -85,11 +87,17 @@ cd pkgs/id && python3 scripts/board-games-two-player.py --id-bin target/debug/id
 
 A later slice of #14862 adds the three-machine demonstration.
 
-## Build
+## Build and test
+
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
+"roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+(`default_surface = "screen"`, `line_mode = true`, `purity = "impure"`,
+`permissions = ["players"]`). Unit tests live in `game/Game.roc`:
 
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
+roc test game/main.roc
+(cd program && ROC=/path/to/roc ZIG=zig ./build.sh)
+(cd stdio && ROC=/path/to/roc ZIG=zig ./build.sh)
 ```
 
 ## Run
@@ -113,6 +121,6 @@ and `roc-ssh`:
 ```sh
 cd web
 ROC=/path/to/roc ZIG=zig ./build.sh
-# Or build and stage all four browser games together:
-bash ../../examples/roc-web-wasm/build-apps.sh
+# Or stage just checkers (or omit args to build all packaged web apps):
+bash ../../examples/roc-web-wasm/build-apps.sh checkers
 ```
