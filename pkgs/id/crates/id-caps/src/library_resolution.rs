@@ -74,6 +74,7 @@ pub struct CheckedSurface {
 /// One registry record as the resolver needs it: the manifest, plus
 /// the manifest hashes of the library's dependencies as the registry
 /// recorded them at upload/registration time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RegistryEntry<'a> {
     /// The library's parsed, validated manifest.
     pub manifest: &'a LibraryManifest,
