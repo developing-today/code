@@ -137,8 +137,9 @@ func TestUnresolvedInternalAnchor(t *testing.T) {
 	if !errors.As(err, &ure) {
 		t.Fatalf("err = %T %v, want UnresolvedRefError", err, err)
 	}
-	if ure.Ref != "#missing" {
-		t.Fatalf("UnresolvedRefError.Ref = %q, want %q", ure.Ref, "#missing")
+	const want = "schemaval:///schema.json#missing"
+	if ure.Ref != want {
+		t.Fatalf("UnresolvedRefError.Ref = %q, want %q", ure.Ref, want)
 	}
 }
 

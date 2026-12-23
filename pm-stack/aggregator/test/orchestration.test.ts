@@ -464,7 +464,7 @@ describe("live source orchestration states (#1140)", () => {
   });
 
   test("invalid: a far-future section is rejected by the live serving path (#29258)", async () => {
-    const future = { ...liveSection(), generatedAt: new Date(Date.now() + 120_000).toISOString() };
+    const future = { ...LIVE_SHAPE, generatedAt: new Date(Date.now() + 120_000).toISOString() };
     const src = await sourceWithFeed({ orchestration: future });
 
     expect(await src.orchestration()).toBeNull();
