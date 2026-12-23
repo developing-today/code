@@ -1,15 +1,26 @@
 import {race,step,result,events,bend,clip} from './course.mjs'
-const $=q=>document.querySelector(q),canvas=$('canvas'),c=canvas.getContext('2d'),dialog=$('dialog')
+const $=q=>document.querySelector(q),canvas=$('canvas'),c=canvas.getContext('2d'),dialog=$('main dialog')
 const params=new URL(location.href).searchParams,chosen=params.get('game')
 const id=Object.hasOwn(events,chosen)?chosen:'summit-circuit'
 const [title,brief,action]=events[id],key='id.summit.v1.'+id
 let tap=false,w,h,s,paused=true,last=0,acc=0,rounds=[],stage=1
 const keys=new Set(),pointers=new Map()
 const store=()=>globalThis.idSaveStorage||localStorage
+function readRecords(){
 try{
   const saved=JSON.parse(store().getItem(key)||'[]')
   if(Array.isArray(saved))rounds=saved.filter(x=>Number.isFinite(x?.time)&&[1,2,3].includes(x.stage))
-}catch{}
+ }catch{}
+}
+readRecords()
+const statusButton=$('#id-save-status')
+if(statusButton)dialog.append(statusButton)
+addEventListener('id-saves-restored',e=>{
+  if(e.detail.names.includes(key)){readRecords();best()}
+})
+addEventListener('storage',e=>{
+  if(e.key===key+(globalThis.idSaveSuffix||'')){readRecords();best()}
+})
 function best(){
   const times=rounds.filter(x=>x.stage===stage).map(x=>x.time)
   $('#best').textContent='Course '+stage+' / 3 · '+(times.length?'Best '+Math.min(...times).toFixed(2)+' s':'No finish yet')
@@ -25,6 +36,7 @@ function run(reset){
 }
 function finish(){
   const r=result(s)
+  readRecords()
   rounds.push({...r,at:Date.now()})
   let saved=true
   try{store().setItem(key,JSON.stringify(rounds))}catch{saved=false}

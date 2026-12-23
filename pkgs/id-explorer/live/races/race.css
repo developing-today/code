@@ -19,7 +19,7 @@ canvas {
 }
 header,
 nav,
-section {
+#telemetry {
   position: absolute;
   display: flex;
   align-items: center;
@@ -54,7 +54,7 @@ a {
   min-height: 46px;
   cursor: pointer;
 }
-section {
+#telemetry {
   top: 78px;
   font:
     700 15px ui-monospace,
@@ -113,7 +113,7 @@ output {
   text-shadow: 0 2px 6px #101327;
   pointer-events: none;
 }
-dialog {
+main dialog {
   color: white;
   background: #101b30ef;
   max-width: min(420px, 92vw);
@@ -124,7 +124,7 @@ dialog {
   padding: 22px;
   touch-action: pan-y;
 }
-dialog * {
+main dialog * {
   touch-action: pan-y;
 }
 dialog::backdrop {
@@ -156,19 +156,19 @@ a {
   text-decoration: none;
   font-size: 13px;
 }
-#id-save-status {
-  position: fixed;
-  z-index: 2;
-  top: 0;
-  right: 0;
-  max-width: 40%;
-  display: none;
-}
-body:has(dialog[open]) #id-save-status {
+main dialog #id-save-status {
+  position: static;
   display: block;
+  max-width: 100%;
+  margin: 6px auto 0;
+  font-size: 13px;
+}
+#id-private-panel,
+#id-private-panel * {
+  touch-action: pan-y;
 }
 @media (max-height: 480px) {
-  section {
+  #telemetry {
     top: 15px;
     left: 34%;
     right: 18%;
@@ -182,7 +182,7 @@ body:has(dialog[open]) #id-save-status {
   nav {
     bottom: 8px;
   }
-  dialog {
+  main dialog {
     padding: 12px 18px;
   }
   h1 {

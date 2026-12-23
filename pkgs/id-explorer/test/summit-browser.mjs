@@ -12,6 +12,12 @@ try {
       return r.fulfill({path:'live/races/'+f,contentType:f.endsWith('mjs')?'text/javascript':f.endsWith('css')?'text/css':'text/html'})
     })
     await page.goto('https://id.test/try/live/races/?game='+id)
+    await page.evaluate(id=>{
+      const key='id.summit.v1.'+id
+      localStorage.setItem(key,JSON.stringify([{stage:1,time:94}]))
+      dispatchEvent(new CustomEvent('id-saves-restored',{detail:{names:[key]}}))
+    },id)
+    assert.match(await page.locator('#best').innerText(),/94.00/)
     await page.locator('#go').tap()
     await page.locator('#action').tap()
     await page.keyboard.down('ArrowLeft')
