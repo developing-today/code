@@ -45,7 +45,7 @@ export function floor(api) {
   }
   function shutter(key,x,y,w,h) {
     const door=place('shutter',x,y,w,h,'',{key})
-    dynamic(door,()=>api.read(key,false))
+    dynamic(door,()=>api.read?.(key,false)??false)
     // A closed service door is its own control. Once open, let taps walk
     // through it and leave closing to the existing occupancy timer.
     if(key==='breakroom'){
