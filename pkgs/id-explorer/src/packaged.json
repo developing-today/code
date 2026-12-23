@@ -1263,6 +1263,66 @@
     "screenshot": "/try/store/screenshots/binairo.png"
   },
   {
+    "id": "bloodline-ascent",
+    "title": "Bloodline Ascent",
+    "version": "0.1.0",
+    "description": "Networked lineage roguelike where successive heirs climb a 6-floor spire, inheriting traits and heirloom relics while blessing or dueling ancestor death-ghost echoes.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "roguelike",
+    "genres": [
+      "roguelike",
+      "rpg",
+      "lineage"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "game",
+      "id-graph",
+      "lineage",
+      "progression",
+      "replay-overlay",
+      "roguelike",
+      "rpg",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "lineage-inheritance",
+      "death-ghosts",
+      "boss-fights",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/bloodline-ascent.svg",
+    "screenshot": "/try/store/screenshots/bloodline-ascent.png"
+  },
+  {
     "id": "body-metrics-calc",
     "title": "Body Metrics Calculator",
     "version": "0.1.0",
@@ -4934,6 +4994,65 @@
     "screenshot": "/try/store/screenshots/diff-patch-view.png"
   },
   {
+    "id": "diplomacy-at-dawn",
+    "title": "Diplomacy at Dawn",
+    "version": "0.1.0",
+    "description": "Featured async grand strategy & espionage ledger across a 12-province realm with 5 rival Houses, simultaneous order adjudication, betrayal detection, conserved CRW treasury economy, and diplomatic dispatches.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "strategy",
+    "genres": [
+      "strategy",
+      "diplomacy",
+      "espionage"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "diplomacy",
+      "espionage",
+      "game",
+      "id-graph",
+      "progression",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "simultaneous-orders",
+      "treaties-betrayal",
+      "espionage",
+      "currency-conservation"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/diplomacy-at-dawn.svg",
+    "screenshot": "/try/store/screenshots/diplomacy-at-dawn.png"
+  },
+  {
     "id": "dipole-antenna",
     "title": "Dipole and Antenna Lengths",
     "version": "0.1.0",
@@ -6911,6 +7030,66 @@
     "screenshot": "/try/store/screenshots/gemini-viewer.png"
   },
   {
+    "id": "ghost-armada",
+    "title": "Ghost Armada",
+    "version": "0.1.0",
+    "description": "Shared-seed tactical space fleet skirmish arena with 100-point anti-cheat budget, spatial LOS/nebula terrain, rival and self ghosts, and simultaneous multi-replay overlay.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "tactics",
+    "genres": [
+      "tactics",
+      "strategy",
+      "id-graph",
+      "replay-overlay"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "game",
+      "id-graph",
+      "progression",
+      "replay-overlay",
+      "strategy",
+      "tactics",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "fleet-formations",
+      "budget-cap",
+      "rival-ghosts",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/ghost-armada.svg",
+    "screenshot": "/try/store/screenshots/ghost-armada.png"
+  },
+  {
     "id": "gilded-draw",
     "title": "Gilded Draw",
     "version": "0.1.0",
@@ -7736,6 +7915,67 @@
     "qualityScore": 90,
     "cabinetIcon": "/try/store/cabinet-icons/hearts.svg",
     "screenshot": "/try/store/screenshots/hearts.png"
+  },
+  {
+    "id": "heirloom-bazaar",
+    "title": "Heirloom Bazaar",
+    "version": "0.1.0",
+    "description": "Cross-game shared auction house and heirloom gear provenance graph with conserved GLD ledger, two-phase atomic trades, appraisal multipliers, and NPC market dynamics.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "economy",
+    "genres": [
+      "economy",
+      "auction",
+      "rpg",
+      "social"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "auction",
+      "cli",
+      "economy",
+      "game",
+      "id-graph",
+      "progression",
+      "rpg",
+      "social",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "auction-house",
+      "escrow-trades",
+      "provenance-graph",
+      "currency-conservation"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/heirloom-bazaar.svg",
+    "screenshot": "/try/store/screenshots/heirloom-bazaar.png"
   },
   {
     "id": "hex-minesweeper",
@@ -18234,6 +18474,66 @@
     "qualityScore": 74,
     "cabinetIcon": "/try/store/cabinet-icons/vault-dice.svg",
     "screenshot": "/try/store/screenshots/vault-dice.png"
+  },
+  {
+    "id": "vaultbreak",
+    "title": "Vaultbreak",
+    "version": "0.1.0",
+    "description": "Dual-phase cyber-heist and vault architect game over deterministic security graphs with pathfinding solvability checks, radial FOV pulsing, and multi-replay ghost overlays.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "stealth-puzzle",
+    "genres": [
+      "stealth-puzzle",
+      "strategy",
+      "cyberpunk"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "cyberpunk",
+      "game",
+      "id-graph",
+      "progression",
+      "replay-overlay",
+      "stealth-puzzle",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "vault-builder",
+      "shadowcast-fov",
+      "pathfinding-check",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/vaultbreak.svg",
+    "screenshot": "/try/store/screenshots/vaultbreak.png"
   },
   {
     "id": "vector-tank",

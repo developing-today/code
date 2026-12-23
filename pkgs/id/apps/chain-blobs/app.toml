@@ -3,6 +3,8 @@ id = "chain-blobs"
 name = "Chain Blobs"
 version = "0.1.0"
 description = "Classic 6x12 gravity-chain falling-pair blob puzzler with BFS 4+ flood-fill pops, nuisance stones, escalating chain multipliers, and multi-attempt replay overlay."
+primary_genre = "arcade"
+genres = ["arcade", "puzzle", "replay-overlay"]
 
 [program]
 kind = "roc-world"
