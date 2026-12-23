@@ -4,6 +4,7 @@ import replay.Overlay
 import rpg.Health
 import rpg.Inventory
 import rpg.Combat
+import json.JsonText
 
 ## Bloodline Ascent: a networked lineage roguelike across a 6-floor spire.
 ## Successive heirs inherit 1 trait + 1 heirloom relic from fallen ancestors,
@@ -1935,28 +1936,6 @@ graph_triples = |m| {
     List.concat(List.concat(base, anc_t), ev_t)
 }
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 records : Model -> Str
 records = |m| {
     anc_count = List.len(m.ancestors)
@@ -1966,11 +1945,11 @@ records = |m| {
         "\"result_kind\":\"completion\"",
         "\"players\":[\"p1\"]",
         "\"score\":${m.score.to_str()}",
-        "\"outcome\":${json_quote(m.phase)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(m.phase)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     triples_json = Str.join_with(
-        List.map(graph_triples(m), |t| "{\"subject\":${json_quote(t.s)},\"predicate\":${json_quote(t.p)},\"object\":${json_quote(t.o)}}"),
+        List.map(graph_triples(m), |t| "{\"subject\":${JsonText.quote(t.s)},\"predicate\":${JsonText.quote(t.p)},\"object\":${JsonText.quote(t.o)}}"),
         ",",
     )
     Str.join_with([
@@ -1981,9 +1960,9 @@ records = |m| {
         "\"max_floor\":${m.max_floor.to_str()}",
         "\"ancestors\":${anc_count.to_str()}",
         "\"won\":${if m.won { "true" } else { "false" }}",
-        "\"phase\":${json_quote(m.phase)}",
-        "\"trait\":${json_quote(m.trait_id)}",
-        "\"relic\":${json_quote(m.relic_id)}",
+        "\"phase\":${JsonText.quote(m.phase)}",
+        "\"trait\":${JsonText.quote(m.trait_id)}",
+        "\"relic\":${JsonText.quote(m.relic_id)}",
         "\"hp\":${m.hero_hp.hp.to_str()}",
         "\"max_hp\":${m.hero_hp.max_hp.to_str()}",
         "\"kills\":${m.kills.to_str()}",

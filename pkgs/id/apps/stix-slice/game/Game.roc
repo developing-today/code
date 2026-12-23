@@ -1,5 +1,6 @@
 import overlay.Overlay
 import rng.Rng
+import json.JsonText
 
 ## Stix Slice — deterministic Qix-style area-slicing arcade game across 5
 ## escalating stages. Integrates id-replay-overlay for simultaneous multi-attempt
@@ -1272,28 +1273,6 @@ view_legend = |m| {
 # JSON Records Export
 # ---------------------------------------------------------------------------
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 records : Model -> Str
 records = |m| {
     cfg = stage_config(m.stage)
@@ -1304,8 +1283,8 @@ records = |m| {
         "\"result_kind\":\"completion\"",
         "\"players\":[\"p1\"]",
         "\"score\":${m.score.to_str()}",
-        "\"outcome\":${json_quote(m.phase)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(m.phase)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     Str.join_with([
         "{\"app_id\":\"stix-slice\"",
@@ -1319,10 +1298,10 @@ records = |m| {
         "\"lives\":${m.lives.to_str()}",
         "\"deaths\":${m.deaths.to_str()}",
         "\"tick\":${m.tick.to_str()}",
-        "\"draw_mode\":${json_quote(draw_mode_label(m.draw_mode))}",
+        "\"draw_mode\":${JsonText.quote(draw_mode_label(m.draw_mode))}",
         "\"qix_speed\":${cfg.qix_speed.to_str()}",
         "\"sparx_count\":${List.len(m.sparx).to_str()}",
-        "\"phase\":${json_quote(m.phase)}",
+        "\"phase\":${JsonText.quote(m.phase)}",
         "\"replay_overlay\":${overlay_json}",
         "\"app_result\":${app_result}}",
     ], ",")

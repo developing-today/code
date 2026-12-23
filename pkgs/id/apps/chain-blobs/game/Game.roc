@@ -1,5 +1,6 @@
 import replay.Overlay
 import rng.Rng
+import json.JsonText
 
 ## Classic 6x12 gravity-chain falling-pair blob puzzler ("Puyo Puyo" / "Dr. Mario" inspired).
 ## Pure, zero-I/O, escape-free ASCII across all 8 platforms with:
@@ -1409,28 +1410,6 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 # JSON Records Export
 # ---------------------------------------------------------------------------
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 records : Model -> Str
 records = |m| {
     mode_s = mode_slug(m.mode)
@@ -1442,16 +1421,16 @@ records = |m| {
         "\"result_kind\":\"score\"",
         "\"players\":[\"p1\"]",
         "\"score\":${m.score.to_str()}",
-        "\"outcome\":${json_quote(phase_s)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(phase_s)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     overlay_json = Overlay.encode_json(m.overlay)
     Str.join_with([
         "{\"app_id\":\"chain-blobs\"",
         "\"seed\":${m.seed.to_str()}",
-        "\"mode\":${json_quote(mode_s)}",
+        "\"mode\":${JsonText.quote(mode_s)}",
         "\"stage\":${m.stage.to_str()}",
-        "\"phase\":${json_quote(phase_s)}",
+        "\"phase\":${JsonText.quote(phase_s)}",
         "\"score\":${m.score.to_str()}",
         "\"max_chain\":${m.max_chain.to_str()}",
         "\"pops\":${m.pops.to_str()}",
