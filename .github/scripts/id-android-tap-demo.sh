@@ -247,6 +247,33 @@ hide_keyboard() {
   fi
 }
 
+# screen_summary: what the last dump held, for the job log. The artifact
+# upload is not always reachable, so a missing field must explain itself
+# here: an empty dump (uiautomator never saw the screen go idle), another
+# app's window (a crash or system dialog) or the form under other labels.
+# Typed text is left out; only labels, hints, classes and bounds print.
+screen_summary() {
+  echo "--- last UI dump ($(wc -c <"$out/ui-dump.raw" 2>/dev/null || echo 0) bytes raw)"
+  python3 -I -c '
+import sys, xml.etree.ElementTree as ET
+raw = open(sys.argv[1], "rb").read()
+start, end = raw.find(b"<hierarchy"), raw.find(b"</hierarchy>")
+if start < 0 or end < 0:
+    tail = raw[-300:].decode("utf-8", "replace").strip()
+    print("no hierarchy in the dump; uiautomator said:", tail or "(nothing)")
+    sys.exit(0)
+root = ET.fromstring(raw[start:end + len(b"</hierarchy>")].decode("utf-8", "replace"))
+nodes = list(root.iter("node"))
+print(len(nodes), "nodes; packages:", ", ".join(sorted({n.get("package") or "?" for n in nodes})))
+for node in nodes[:60]:
+    label = node.get("content-desc") or node.get("hint") or ""
+    cls = (node.get("class") or "").rsplit(".", 1)[-1]
+    shown = "" if cls == "EditText" else (node.get("text") or "")[:60].replace("\n", " ")
+    if label or shown:
+        print(" ", cls, repr(label), repr(shown), node.get("bounds"))
+' "$out/ui-dump.raw" || true
+}
+
 # fill <content-desc> <hint text> <value>
 fill() {
   # The value is single-quoted for the device shell below; refuse
@@ -259,6 +286,7 @@ fill() {
   node=$(wait_ui desc "$1" 30) || node=$(ui text "$2") || {
     echo "id-android-tap-demo: no field labelled '$1' (screen kept in ui-dump.xml)" >&2
     adb exec-out screencap -p >"$out/field-missing.png" || true
+    screen_summary >&2
     return 1
   }
   tap_center "$node"
