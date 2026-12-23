@@ -210,3 +210,34 @@ test("the bare-hash adapter deletes only the bare-hash key and reports whether i
   assert.ok(bucket.objects.has(`cse/${A}/${H1}`), "binding-scoped ciphertext is never this adapter's to delete");
   await assert.rejects(adapter.deleteReplica(`cse/${A}/${H1}`, fence), FailClosed);
 });
+
+test("recording a new backfill on a live ledger resets mode to dry until two new dry sweeps run", async () => {
+  const { ledger, bucket } = makeLedger();
+  await bucket.put(H1, new Uint8Array([1]));
+  ledger.admit(H1, A, { now: T0 });
+  await goLive(ledger, T0);
+  assert.equal(ledger.mode(), "live");
+
+  ledger.release(H1, A, { now: at(DAY) });
+  await ledger.sweep({ now: at(2 * DAY) });
+
+  // Re-backfilling a live shard must re-arm the dry-run gate before any deletes run.
+  ledger.recordBackfill("backfill-2");
+  assert.equal(ledger.mode(), "dry");
+  const dry1 = await ledger.sweep({ now: at(20 * DAY) });
+  assert.equal(dry1.mode, "dry");
+  assert.deepEqual(dry1.deleted, []);
+  assert.ok(bucket.objects.has(H1));
+  assert.throws(
+    () => ledger.promote(),
+    (e: unknown) => e instanceof FailClosed && e.code === "holder_dry_sweeps_missing",
+  );
+
+  const dry2 = await ledger.sweep({ now: at(21 * DAY) });
+  assert.equal(dry2.mode, "dry");
+  assert.deepEqual(dry2.deleted, []);
+  ledger.promote();
+  assert.equal(ledger.mode(), "live");
+  assert.deepEqual((await ledger.sweep({ now: at(22 * DAY) })).deleted, [H1]);
+  assert.ok(!bucket.objects.has(H1));
+});

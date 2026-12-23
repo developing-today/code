@@ -232,14 +232,16 @@ export class BlobHolderLedger {
   }
 
   /** Record that a backfill registered every reference that existed
-   *  before the ledger. Resets the dry-sweep count, so the two dry
-   *  sweeps that allow `live` both come after the backfill. */
+   *  before the ledger. Resets `mode` to `dry` and the dry-sweep count
+   *  to zero, so the two dry sweeps that allow `live` both come after
+   *  the backfill even when re-backfilling a previously live shard. */
   recordBackfill(epoch: string): void {
     if (typeof epoch !== "string" || epoch.trim().length === 0) {
       throw new FailClosed(400, "holder_invalid_backfill_epoch", "backfill epoch must be a non-empty string");
     }
     this.setMeta("backfill_epoch", epoch);
     this.setMeta("dry_sweeps", "0");
+    this.setMeta("mode", "dry");
   }
 
   /** Switch to `live`. Refused until a backfill is recorded and
