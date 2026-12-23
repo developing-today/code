@@ -15,9 +15,9 @@
 //!   types as fields, so their definitions live with the chain, and the
 //!   facade modules that fold them re-export them from here.
 //!
-//! This crate depends on `id-core` only. The facade re-exports each module
-//! at its historical `id::` path, so no call site outside the moved
-//! modules changed.
+//! Among workspace crates, this crate depends on `id-core` and `id-grants`
+//! only. The facade re-exports each module at its historical `id::` path,
+//! so no call site outside the moved modules changed.
 
 /// The port contract (`record-store` port kind) this crate's adapters
 /// advertise against, owned by `id-core` (slice 9110-02, #10160).
