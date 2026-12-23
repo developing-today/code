@@ -2,12 +2,17 @@
 // generated worker and Midway bundle, with two synthetic account scopes.
 import assert from "node:assert/strict";
 import {once} from "node:events";
+import {createHash} from "node:crypto";
 import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
 import {extname,resolve} from "node:path";
 import {chromium} from "playwright-core";
 
 const dir=resolve(process.env.MIDWAY_STAGE||"built","try");
+// Optional migration run. Use the prior release's real worker and complete
+// collection, then install this checkout's worker without clearing storage.
+const prior=process.env.MIDWAY_PREVIOUS_STAGE && resolve(process.env.MIDWAY_PREVIOUS_STAGE,"try");
+let releaseDir=prior||dir;
 const path="/try/midway.download";
 const cacheName="id-player-midway-v1";
 const types={".js":"text/javascript",".mjs":"text/javascript",".wasm":"application/wasm",
@@ -48,7 +53,8 @@ const server=createServer(async(req,res)=>{
     res.writeHead(404);res.end();return;
   }
   try {
-    const bytes=await readFile(resolve(dir,relative));
+    const asset=key===path||relative==="player/cabinet-sw.js";
+    const bytes=await readFile(resolve(asset?releaseDir:dir,relative));
     res.setHeader("Content-Type",types[extname(relative)]);
     res.setHeader("Content-Security-Policy","default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; frame-ancestors 'self'");
     if(key==="/try/player/"&&owner){
@@ -151,9 +157,32 @@ try {
   assert.equal(downloads,1);
   assert.equal(leaked,false);
   assert.deepEqual(await page.evaluate(()=>caches.keys()),[cacheName]);
-  // Model an older cache entry with just Bricks in its game manifest.
+  const edition=async root=>createHash("sha256").update(await readFile(resolve(root,"midway.download"))).digest("hex");
+  const savedEdition=()=>page.evaluate(async([cacheName,path])=>{
+    const response=await caches.match(path,{cacheName});
+    const digest=await crypto.subtle.digest("SHA-256",await response.arrayBuffer());
+    return Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("");
+  },[cacheName,path]);
+  const previous=await savedEdition();
+  assert.equal(previous,await edition(releaseDir));
+  if(prior){
+    assert.notEqual(previous,await edition(dir),"Provide a distinct earlier release");
+    releaseDir=dir;
+    await frame.locator("body").evaluate(async()=>{
+      const sw=navigator.serviceWorker, registration=await sw.ready;
+      const changed=new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(new Error("New cabinet worker did not take control")),15000);
+        sw.addEventListener("controllerchange",()=>{clearTimeout(timer);resolve()},{once:true});
+      });
+      await Promise.all([changed,registration.update()]);
+    });
+    assert.equal(await savedEdition(),previous);
+    assert.equal(downloads,1);
+    console.log("PASS: worker upgrade retained the previous collection byte for byte",previous);
+  }
+  // In single-stage runs, model an older cache with just Bricks in its manifest.
   // A bad release must leave that entry usable without network access.
-  await page.evaluate(async([name,key])=>{
+  if(!prior)await page.evaluate(async([name,key])=>{
     const cache=await caches.open(name), saved=await cache.match(key);
     const headers=new Headers(saved.headers);
     headers.set("X-Games","bricks");
@@ -165,10 +194,13 @@ try {
     await button("Update offline games").click();
     await frame.locator("#refresh-games:enabled").waitFor();
   };
+  const beforeUpdate=await cachedGames();
+  assert.ok(beforeUpdate.includes("bricks"));
   broken=true;
   await update();
   assert.equal(downloads,2);
-  assert.deepEqual(await cachedGames(),["bricks"]);
+  assert.deepEqual(await cachedGames(),beforeUpdate);
+  assert.equal(await savedEdition(),previous);
   broken=false;
   await signIn("b");
   await open("switchback");
@@ -181,10 +213,13 @@ try {
   assert.deepEqual(await savedPaths(),[path]);
   offline=true;
   await context.setOffline(true);
-  await open("bricks","&cabinet=1");
+  // The original viewer predates the cabinet layout and replay controls.
+  await open("bricks",prior?"":"&cabinet=1");
   await ready("bricks");
-  await frame.locator(".cabinet-offline").waitFor();
-  await fit(320,490);
+  if(!prior){
+    await frame.locator(".cabinet-offline").waitFor();
+    await fit(320,490);
+  }
   assert.match(await frame.locator("#status").textContent(),/^\* Offline/);
   await checkScope(null);
   assert.equal(await frame.locator("body").evaluate(()=>{
@@ -209,6 +244,7 @@ try {
   await frame.locator("#cabinet-tools").click();
   await update();
   assert.equal(downloads,3);
+  assert.equal(await savedEdition(),await edition(dir));
   assert.equal(leaked,false);
   assert.ok((await cachedGames()).includes("switchback"));
   console.log("PASS: corrupt refresh retains playable Bricks, retry updates the collection in place");
