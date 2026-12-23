@@ -9,6 +9,12 @@ const maxRows=512, horizon=2048, shortlist=48, perVisitor=4
 const valid=id=>typeof id==='string' && /^[a-z0-9][a-z0-9_-]{0,99}$/.test(id) &&
   !['super','constructor','prototype'].includes(id)
 const core=['rally','driftline','aurora-reach','sky-courier','asteroids','comet-rally','lanterns']
+// Older offline listings have no category. Only named games qualify in
+// that case. Keep the Warehouse directory and its stable addresses separate.
+const favorites=['pacifism','space-invaders','orbit','cloud-cobbler','copper-current',
+  'bricks','cave-copter','dockyard-dash','territory','chess','checkers','battleship',
+  'artillery-wind','brass-darts','crank-castle','burrow-bell','connect-four']
+const knownGames=new Set([...core,...favorites,'backgammon','bridge','domino-topple','freecell'])
 const pinned=new Set(core)
 const byId=(a,b)=>a<b?-1:a>b?1:0
 
@@ -105,6 +111,8 @@ export function rotateArcade(sql,key,before,next) {
 
 function cabinetGame(item) {
   if(!valid(item?.id)||item.hidden||item.namespace && item.namespace!=='id') return null
+  if(item.degraded===true||item.playable===false||item.qualityTier==='utility') return null
+  if(item.category==null ? !knownGames.has(item.id) : item.category!=='game') return null
   if(item.id==='lanterns') return {id:'lanterns',title:'Lanterns'}
   if(item.id==='rally') return {id:'rally',title:'Rally'}
   if(typeof item.launch!=='string'||item.launch.length>2048||
@@ -112,6 +120,10 @@ function cabinetGame(item) {
      /[\\\x00-\x1f\x7f]/.test(item.launch)) return null
   const route=new URL(item.launch,'https://hotel.invalid')
   if(!/^\/try\/(?:player|reach|live|haven|realms|tables|flight|crew|signal)\//.test(route.pathname)) return null
+  if(route.pathname.startsWith('/try/player/')) {
+    const apps=route.searchParams.getAll('app')
+    if(apps.length!==1||apps[0]!==item.id) return null
+  }
   const name=typeof item.title==='string' ? item.title.replace(/[<>\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,80) : ''
   return {id:item.id,title:name||item.id,launch:item.launch}
 }
@@ -137,10 +149,12 @@ export function selectGames(catalog,order,featured=[]) {
   }
   for(const id of core) use(id)
   if(Array.isArray(order)&&order.length) {
-    const picks=[...new Set(featured)].filter(id=>available.has(id)).sort(byId)
+    const picks=[...new Set(featured)].filter(id=>available.has(id)).sort((a,b)=>
+      richnessScore(rawById.get(b)).total-richnessScore(rawById.get(a)).total||byId(a,b))
     for(const id of picks.slice(0,3)) use(id)
     for(const id of order.slice(0,shortlist)) if(valid(id)) use(id)
   }
+  for(const id of favorites) use(id)
   const hasEnriched=[...rawById.values()].some(g=>g?.qualityScore!==undefined||g?.qualityTier==='featured'||g?.hasReplayOverlay||g?.hasProgression||g?.graphIntegrated)
   if((Array.isArray(order)&&order.length)||hasEnriched) {
     const remaining=[...available.entries()].map(([id,game],idx)=>({
