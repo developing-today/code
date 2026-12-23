@@ -75,6 +75,30 @@ try {
       console.log(id,"landscape",landscape);
       assert.ok(landscape[0]>340 && landscape[1]>195 && landscape[2]<3);
       assert.deepEqual(await records(),paused,"rotating a paused game preserves the run");
+      // Use a real network transition mid-run. The same keyboard direction
+      // follows the screen for Pacifism, but turns the ship for Asteroids.
+      await page.context().setOffline(true);
+      await frame.locator("#pause").click();
+      await page.keyboard.press("ArrowRight");
+      const right=await records();
+      if(id==="pacifism") {
+        assert.ok(right.px>paused.px && right.py===paused.py,"landscape right");
+      } else {
+        assert.equal(right.angle,(paused.angle+1)%16,"clockwise in landscape");
+      }
+      await page.setViewportSize({width:360,height:680});
+      await page.context().setOffline(false);
+      await frame.locator("#surface canvas").evaluate(c=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const restored=await layout();
+      assert.ok(restored[1]>370 && restored[0]>208);
+      const before=await records();
+      await page.keyboard.press("ArrowLeft");
+      const left=await records();
+      if(id==="pacifism") {
+        assert.ok(left.py<before.py && left.px===before.px,"portrait left after reconnect");
+      } else {
+        assert.equal(left.angle,(before.angle+15)%16,"counterclockwise after reconnect");
+      }
       assert.deepEqual(errors,[]);
       console.log("PASS",id);
     } catch (e) {
@@ -85,4 +109,3 @@ try {
     await page.close();
   }
 } finally { await browser.close(); }
-
