@@ -19,3 +19,19 @@ A room block lasts 30 days. The server prevents room chat between the two identi
 ## Verification
 
 From pkgs/id-explorer run `node --test super/safety.test.mjs super/world.test.mjs super/postcards.test.mjs`, then `node super/websocket.mjs` and `node super/online-smoke.mjs`. The safety tests exercise cross-restart chat throttling, reciprocal server filtering, private restoration, signed-in evidence checks, departure, duplicate/cooldown/quota rejection, expiration, cleanup and request correlation. Existing smoke scenarios check the unaffected live chat path. Also verify visible controls in two browsers, including block during movement, mute coexistence, report confirmation and the independent postcard controls. These are acceptance checks pending execution.
+
+## Restricted review proposal for #27767
+
+This is a design for future review. There is no staff reader in the released service. Keep the staff route disabled until the following controls pass negative tests with synthetic reports.
+
+1. A separate review service must verify a short-lived, signed-in reviewer session and a server-assigned case grant. Bind the grant to one room, report, purpose, action and reviewer. Reject expired, reassigned, self-involved and cross-room requests before looking up any content. Neither possession of a receipt nor ownership of a room grants staff access.
+2. Open a case with pseudonymous parties, reason, creation time and expiry. Require a separate recorded justification to reveal the reported message. Never attach unrelated chat, movement, contact lists or device data. Omit message bodies and room IDs from logs, exports, browser storage and analytics. Disable shared and browser caching.
+3. Record access, denials, decisions, reassignment and deletion in a restricted audit store keyed by opaque case and reviewer IDs. Deny disclosure if the audit write fails. Keep audit events free of report text, raw receipts and identities. Separate reviewer and auditor privileges.
+4. Refuse reads at the seven-day boundary even before physical cleanup. A deletion request or expiry revokes grants and removes derived copies, indexes and pending review work. Never extend evidence retention for an appeal. Test the boundary during a review and after a restart.
+5. Require a human decision before any sanction. Give the affected person a private reason and appeal reference without identifying the reporter. Assign an independent reviewer and record reversal or confirmation. If the evidence is gone, reverse any decision that cannot be independently supported.
+
+### Capacity check
+
+Run `node super/safety-capacity.mjs` in `pkgs/id-explorer` with Node 24 and the package dependencies. The same synthetic fixture exercises local SQLite and ten independent SQLite Durable Objects under workerd. It checks viewer isolation, both directions of chat suppression, owner and room saturation, spam recovery, and 256-row deletion passes. The combined lookup samples include the block list, reciprocal exclusion and spam gate. Workerd timings also include local HTTP and actor routing. These measurements do not establish production capacity or one room with ten times the load.
+
+For a larger shared room, place owner records on stable identity partitions. Keep a reverse peer index and multicast versioned changes to every room handling either party. During a version gap, withhold delivery between the affected pair until both directions are current. Partition reports by expiry, enforce actor and room quotas at admission before enqueueing, and deduplicate retries by reporter and event. Before rollout, compare a ten-partition run with the single-room oracle under duplicated invalidations, partition loss, account changes, concurrent quota claims and expiry. Check for zero post-block deliveries, exact quotas and bounded recovery time.
