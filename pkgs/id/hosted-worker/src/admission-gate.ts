@@ -342,6 +342,16 @@ export interface AdmissionGateOptions {
   maxKeyCacheSize?: number;
 }
 
+/** Snapshot of the admission gate's Ed25519 CryptoKey LRU cache telemetry. */
+export interface KeyCacheStats {
+  readonly size: number;
+  readonly maxSize: number;
+  readonly hits: number;
+  readonly misses: number;
+  readonly evictions: number;
+  readonly coalescedImports: number;
+}
+
 /** The admission gate. One gate, every path. */
 export class AdmissionGate {
   readonly #policy: GatePolicy;
@@ -350,6 +360,10 @@ export class AdmissionGate {
   readonly #maxKeyCacheSize: number;
   readonly #keyCache = new Map<string, CryptoKey>();
   readonly #pendingKeyImports = new Map<string, Promise<CryptoKey>>();
+  #keyCacheHits = 0;
+  #keyCacheMisses = 0;
+  #keyCacheEvictions = 0;
+  #keyCacheCoalesced = 0;
 
   constructor(
     policy: GatePolicy,
@@ -365,6 +379,26 @@ export class AdmissionGate {
       throw new RangeError(`invalid maxKeyCacheSize: ${String(maxKeyCacheSize)}`);
     }
     this.#maxKeyCacheSize = maxKeyCacheSize;
+  }
+
+  /** Returns a point-in-time snapshot of Ed25519 key-cache telemetry. */
+  keyCacheStats(): KeyCacheStats {
+    return {
+      size: this.#keyCache.size,
+      maxSize: this.#maxKeyCacheSize,
+      hits: this.#keyCacheHits,
+      misses: this.#keyCacheMisses,
+      evictions: this.#keyCacheEvictions,
+      coalescedImports: this.#keyCacheCoalesced,
+    };
+  }
+
+  /**
+   * Clears cached CryptoKey entries (for example after signer key rotation or
+   * memory pressure) while retaining monotonic lifetime telemetry counters.
+   */
+  clearKeyCache(): void {
+    this.#keyCache.clear();
   }
 
   /**
@@ -487,10 +521,12 @@ export class AdmissionGate {
     const cacheKey = toHex(parsed.key);
     let key = this.#keyCache.get(cacheKey);
     if (key !== undefined) {
+      this.#keyCacheHits += 1;
       // Refresh LRU order on cache hit.
       this.#keyCache.delete(cacheKey);
       this.#keyCache.set(cacheKey, key);
     } else {
+      this.#keyCacheMisses += 1;
       // Coalesce concurrent cold-cache imports for the same raw public key.
       let pending = this.#pendingKeyImports.get(cacheKey);
       if (pending === undefined) {
@@ -500,6 +536,8 @@ export class AdmissionGate {
             this.#pendingKeyImports.delete(cacheKey);
           });
         this.#pendingKeyImports.set(cacheKey, pending);
+      } else {
+        this.#keyCacheCoalesced += 1;
       }
       try {
         key = await pending;
@@ -514,7 +552,10 @@ export class AdmissionGate {
           this.#keyCache.delete(cacheKey);
         } else if (this.#keyCache.size >= this.#maxKeyCacheSize) {
           const oldest = this.#keyCache.keys().next().value;
-          if (oldest !== undefined) this.#keyCache.delete(oldest);
+          if (oldest !== undefined) {
+            this.#keyCache.delete(oldest);
+            this.#keyCacheEvictions += 1;
+          }
         }
         this.#keyCache.set(cacheKey, key);
       }
