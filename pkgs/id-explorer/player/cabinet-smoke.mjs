@@ -12,16 +12,24 @@ const path="/try/midway.download";
 const cacheName="id-player-midway-v1";
 const types={".js":"text/javascript",".mjs":"text/javascript",".wasm":"application/wasm",
   ".json":"application/json",".css":"text/css",".html":"text/html",".download":"application/octet-stream"};
-const owners={a:"a".repeat(64),b:"b".repeat(64)};
+const owners={a:"u-"+"a".repeat(64),b:"u-"+"b".repeat(64)};
 let broken=false,offline=false,downloads=0,leaked=false;
 const server=createServer(async(req,res)=>{
   if(offline)return req.socket.destroy();
   const url=new URL(req.url,"http://localhost"),key=url.pathname;
   res.setHeader("Cache-Control","no-store");
-  if(req.method!=="GET"||!key.startsWith("/try/")){res.writeHead(404);res.end();return}
   // Match the account-specific HTML annotation in public.ts without using a
   // real session. The cookie is HttpOnly and the offline GET must omit it.
   const owner=owners[req.headers.cookie?.match(/(?:^|; *)fixture=([ab])(?:;|$)/)?.[1]]??null;
+  if(req.method==="POST"&&key==="/try/store/save-session"&&owner){
+    let data="";
+    for await(const chunk of req)data+=chunk;
+    if(data==='{"op":"status"}'){
+      res.setHeader("Content-Type","application/json");
+      res.end(JSON.stringify({account:owner}));return;
+    }
+  }
+  if(req.method!=="GET"||!key.startsWith("/try/")){res.writeHead(404);res.end();return}
   if(key==="/try/super/"){
     res.setHeader("Content-Type","text/html");
     res.end('<iframe width="1024" height="700" src="/try/player/?app=switchback"></iframe>');
@@ -93,7 +101,13 @@ try {
   const checkScope=async owner=>{
     const body=frame.locator("body");
     assert.equal(await body.getAttribute("data-private-saves"),owner);
-    if(!owner)assert.equal(await body.getAttribute("data-launchpad"),null);
+    if(owner){
+      const card=frame.locator('#player-card .player-card[data-account="launchpad"]');
+      await card.locator('a[href="/try/community/?id='+owner+'"]').waitFor({state:"attached"});
+    }else{
+      assert.equal(await body.getAttribute("data-launchpad"),null);
+      assert.equal(await frame.locator('[data-account="launchpad"]').count(),0);
+    }
   };
   await page.goto(url+"/try/super/");
   await ready("switchback");
