@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { BRIDGE_SCHEMA, BridgeStore } from "../src/bridge-store.ts";
-import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
+import { D1_BRIDGE_SCHEMA, D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
 import { adoptLogOffsets, rehomeEventLog } from "../src/d1-rehome.ts";
 import { importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
@@ -317,4 +317,22 @@ test("a D1 pull queries only the authors with something past the caller's fronti
   const full = await store.eventsFrom(positions, 1);
   assert.equal(full.events[0].author, sorted[0]);
   assert.equal(full.more, true);
+});
+
+test("a D1 log set up before the offset tables gains them on first use", async () => {
+  const { binding, db } = fakeD1();
+  // The schema a tenant rehomed before #22870 was created with.
+  for (const statement of D1_BRIDGE_SCHEMA) {
+    if (!statement.includes("bridge_log_offsets") && !statement.includes("bridge_consumer_groups")) db.exec(statement);
+  }
+  const a = await importIdKey(new Uint8Array(32).fill(87));
+  // The UserDO opens the store per request without ensureSchema.
+  const store = new D1BridgeStore(binding);
+  const outcomes = await store.ingestBatch(await chainOf(a, 2), NOW);
+  assert.deepEqual(
+    outcomes.map((o) => o.kind),
+    ["accepted", "accepted"],
+  );
+  assert.equal(await store.logHead(), 2);
+  assert.equal(await new D1BridgeStore(binding).logOffsetsReady(), true);
 });

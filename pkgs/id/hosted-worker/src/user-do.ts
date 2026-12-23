@@ -2276,6 +2276,7 @@ export class UserDO {
             );
           }
           const store = log.store;
+          await store.ensureSchemaOnce();
           return await handleLogRoute(
             req,
             url,
