@@ -278,7 +278,7 @@ handle_discard = |model, a_text, b_text| {
     } else {
         rest = List.keep_if(hand, |c| c != a and c != b)
         laid = log(
-            { ..model, kept: put_at(model.kept, seat, rest), hands: put_at(model.hands, seat, rest), crib: sort_cards(List.concat(model.crib, [a, b])) },
+            { ..model, kept: RocList.replace_at(model.kept, seat, rest), hands: RocList.replace_at(model.hands, seat, rest), crib: sort_cards(List.concat(model.crib, [a, b])) },
             "${seat_name(seat)} lays away two cards",
         )
         if List.len(laid.crib) == 4 {
@@ -314,7 +314,7 @@ award = |model, seat, points, why| {
         model
     } else {
         total = at(model.scores, seat) + points
-        scored = log({ ..model, scores: put_at(model.scores, seat, total) }, "${seat_name(seat)} +${U64.to_str(points)} ${why} (${U64.to_str(total)})")
+        scored = log({ ..model, scores: RocList.replace_at(model.scores, seat, total) }, "${seat_name(seat)} +${U64.to_str(points)} ${why} (${U64.to_str(total)})")
         if total >= game_target { finish(scored, seat) } else { scored }
     }
 }
@@ -421,7 +421,7 @@ handle_play = |model, text| {
         played = log(
             {
                 ..model,
-                hands: put_at(model.hands, seat, List.keep_if(hand_of(model, seat), |c| c != card)),
+                hands: RocList.replace_at(model.hands, seat, List.keep_if(hand_of(model, seat), |c| c != card)),
                 count: count,
                 sequence: sequence,
                 pegged: List.append(model.pegged, { seat: seat, card: card }),
@@ -802,8 +802,6 @@ list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -1025,7 +1023,7 @@ expect {
     states = List.fold(seq(6), [init(42), m], |acc, _| List.append(acc, autopeg(List.last(acc) ?? m, 1)))
     mid = autopeg(m, 3)
     back = restore(snapshot(mid))
-    stolen = snapshot({ ..mid, hands: put_at(mid.hands, 0, List.append(hand_of(mid, 0), at(hand_of(mid, 1), 0))) })
+    stolen = snapshot({ ..mid, hands: RocList.replace_at(mid.hands, 0, List.append(hand_of(mid, 0), at(hand_of(mid, 1), 0))) })
     List.all(states, |s| snapshot(restore(snapshot(s))) == snapshot(s))
     and back.commit == mid.commit
     and snapshot(autopeg(back, 8)) == snapshot(autopeg(mid, 8))

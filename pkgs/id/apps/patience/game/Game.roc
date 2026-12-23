@@ -2,6 +2,7 @@ import lib.RocJson
 import cards.Cards
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 # Patience: a one-player game of Klondike-style solitaire with a seeded deal.
 #
@@ -209,7 +210,7 @@ to_foundation = |model, src| {
         from_waste = { ..model, waste: List.drop_last(model.waste, 1) }
         from_pile = take_from(model, ci, List.drop_last(pile_at(model, ci), 1))
         taken = if src == "w" { from_waste } else { from_pile }
-        Ok(counted({ ..taken, found: set_at(taken.found, suit_of(card), rank_of(card)) }))
+        Ok(counted({ ..taken, found: RocList.replace_at(taken.found, suit_of(card), rank_of(card)) }))
     }
 }
 
@@ -247,7 +248,7 @@ take_from : Model, U64, List(U64) -> Model
 take_from = |model, ci, left| {
     hidden = at(model.down, ci)
     flipped = if hidden > 0 and List.len(left) == hidden { hidden - 1 } else { hidden }
-    { ..model, tab: set_pile(model.tab, ci, left), down: set_at(model.down, ci, flipped) }
+    { ..model, tab: set_pile(model.tab, ci, left), down: RocList.replace_at(model.down, ci, flipped) }
 }
 
 ## Count a move and drop any pick.
@@ -635,13 +636,6 @@ at = |counts, index|
     match List.get(counts, index) {
         Ok(n) => n
         Err(_) => 0
-    }
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |counts, index, value|
-    match List.set(counts, index, value) {
-        Ok(updated) => updated
-        Err(_) => counts
     }
 
 # --- expects ---------------------------------------------------------------

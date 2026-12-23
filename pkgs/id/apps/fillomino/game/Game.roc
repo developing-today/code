@@ -261,7 +261,7 @@ next_cells = |model, move| {
         if r >= n or c >= n or v > 9 or value_at(model.clues, r * n + c) > 0 {
             Err(Illegal)
         } else {
-            Ok(set_at(model.cells, r * n + c, v))
+            Ok(RocList.replace_at(model.cells, r * n + c, v))
         }
     } else if List.len(args) == 3 and command == "row" {
         r = coord(List.get(args, 1) ?? "", n)
@@ -447,12 +447,6 @@ pad_left = |text, width| {
     if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
 }
 
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
 json_strings : List(Str) -> RocJson
 json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
@@ -524,7 +518,7 @@ expect {
 }
 
 ## Moves, the row command and pointer counting.
-expect update(deal(0, 5), 0, "set 1 2 4").cells == set_at(List.repeat(0, 25), 1, 4)
+expect update(deal(0, 5), 0, "set 1 2 4").cells == RocList.replace_at(List.repeat(0, 25), 1, 4)
 expect update(deal(0, 5), 0, "row 1 14455").cells == List.concat([0, 4, 4, 5, 5], List.repeat(0, 20))
 expect update(deal(0, 5), 0, "row 1 .4.5.").cells == List.concat([0, 4, 0, 5, 0], List.repeat(0, 20))
 expect {

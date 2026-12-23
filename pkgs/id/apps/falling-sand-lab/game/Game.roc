@@ -191,7 +191,7 @@ fresh_life = |e| if e == fire { 10 } else if e == smoke { 6 } else { 0 }
 
 fill_rect : List(U64), Rect -> List(U64)
 fill_rect = |grid, r| List.fold(RocList.range(r.y0, r.y1 + 1), grid, |g, y| List.fold(RocList.range(r.x0, r.x1 + 1), g, |h, x| {
-    if x < width and y < height { set_at(h, y * width + x, with_life(r.e, fresh_life(r.e))) } else { h }
+    if x < width and y < height { RocList.replace_at(h, y * width + x, with_life(r.e, fresh_life(r.e))) } else { h }
 }))
 
 scene_grid : U64 -> List(U64)
@@ -232,7 +232,7 @@ cell_at : Scan, U64 -> U64
 cell_at = |st, i| List.get(st.g, i) ?? wall
 
 put : Scan, U64, U64 -> Scan
-put = |st, i, c| { g: set_at(st.g, i, c), moved: set_flag(st.moved, i) }
+put = |st, i, c| { g: RocList.replace_at(st.g, i, c), moved: set_flag(st.moved, i) }
 
 swap : Scan, U64, U64 -> Scan
 swap = |st, a, b| {
@@ -722,12 +722,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
 
 set_flag : List(Bool), U64 -> List(Bool)
 set_flag = |list, i| match List.set(list, i, Bool.True) {

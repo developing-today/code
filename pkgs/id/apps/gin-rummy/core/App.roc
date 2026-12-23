@@ -169,7 +169,7 @@ deal = |model| {
     mine = sort_cards(List.take_first(deck, 10))
     theirs = sort_cards(List.sublist(deck, { start: 10, len: 10 }))
     upcard = at(deck, 20)
-    hands = put_at(put_at([[], []], first, mine), model.dealer, theirs)
+    hands = RocList.replace_at(RocList.replace_at([[], []], first, mine), model.dealer, theirs)
     dealt = {
         ..model,
         hand_no: hand_no,
@@ -310,7 +310,7 @@ apply = |model, seat, action, card| {
         top = top_discard(model)
         took = {
             ..model,
-            hands: put_at(model.hands, seat, sort_cards(List.append(hand, top))),
+            hands: RocList.replace_at(model.hands, seat, sort_cards(List.append(hand, top))),
             discard: List.take_first(model.discard, List.len(model.discard) - 1),
             phase: "discard",
             taken: top,
@@ -332,7 +332,7 @@ apply = |model, seat, action, card| {
         drew = {
             ..model,
             used: model.used + 1,
-            hands: put_at(model.hands, seat, sort_cards(List.append(hand, card_drawn))),
+            hands: RocList.replace_at(model.hands, seat, sort_cards(List.append(hand, card_drawn))),
             phase: "discard",
             passes: 3,
             taken: no_card,
@@ -342,7 +342,7 @@ apply = |model, seat, action, card| {
     } else {
         thrown = {
             ..model,
-            hands: put_at(model.hands, seat, without(hand, card)),
+            hands: RocList.replace_at(model.hands, seat, without(hand, card)),
             discard: List.append(model.discard, card),
             passes: 3,
             taken: no_card,
@@ -395,8 +395,8 @@ end_hand = |model, knocker| {
 
 score_hand : Model, U64, U64, Str -> Model
 score_hand = |model, winner, points, note| {
-    scores = put_at(model.scores, winner, at(model.scores, winner) + points)
-    boxes = put_at(model.boxes, winner, at(model.boxes, winner) + 1)
+    scores = RocList.replace_at(model.scores, winner, at(model.scores, winner) + points)
+    boxes = RocList.replace_at(model.boxes, winner, at(model.boxes, winner) + 1)
     scored = log({ ..model, scores: scores, boxes: boxes }, "${note}; scores p1 ${U64.to_str(at(scores, 0))}, p2 ${U64.to_str(at(scores, 1))}")
     if at(scores, winner) >= model.target {
         totals = List.map(seq(2), |s| at(scores, s) + 25 * at(boxes, s) + (if s == winner { 100 } else { 0 }))
@@ -528,7 +528,7 @@ lay = |melds, loose, laid| {
         if idx == 99 {
             { ..acc, left: List.append(acc.left, c) }
         } else {
-            { ..acc, melds: put_at(acc.melds, idx, sort_cards(List.append(list_at(acc.melds, idx), c))), laid: List.append(acc.laid, c) }
+            { ..acc, melds: RocList.replace_at(acc.melds, idx, sort_cards(List.append(list_at(acc.melds, idx), c))), laid: List.append(acc.laid, c) }
         }
     })
     if List.len(step.left) == List.len(loose) { step } else { lay(step.melds, step.left, step.laid) }
@@ -817,8 +817,6 @@ list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, item| List.map_with_index(list, |x, i| if i == idx { item } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -1009,7 +1007,7 @@ expect {
     took = run(m, ["take"])
     drew = run(m, ["pass", "as p2", "pass", "as p1", "draw"])
     knocked = run(table("AC 2C 3C 7H 7S 7D 9S TS JS 2D KH", "4C 5C 9D 9H QD QH 3S 4S 6D 8H"), ["knock KH"])
-    stolen = { ..took, hands: put_at(took.hands, 1, put_at(list_at(took.hands, 1), 0, at(took.deck, 40))) }
+    stolen = { ..took, hands: RocList.replace_at(took.hands, 1, RocList.replace_at(list_at(took.hands, 1), 0, at(took.deck, 40))) }
     List.all([m, took, drew, knocked, run(m, ["as spectator"])], |s| restore(snapshot(s)) == s)
     and restore(snapshot(stolen)) == init(0)
     and restore("junk") == init(0)

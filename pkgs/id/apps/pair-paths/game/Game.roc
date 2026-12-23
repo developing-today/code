@@ -78,8 +78,8 @@ deal = |seed, pref| {
     })
     routes = cut(n, shuffled.path, Rng.step(shuffled.rng))
     ends = List.fold(List.map_with_index(routes, |r, i| { r, color: i + 1 }), List.repeat(0, n * n), |grid, e| {
-        a = set_at(grid, List.first(e.r) ?? 0, e.color)
-        set_at(a, List.last(e.r) ?? 0, e.color)
+        a = RocList.replace_at(grid, List.first(e.r) ?? 0, e.color)
+        RocList.replace_at(a, List.last(e.r) ?? 0, e.color)
     })
     {
         seed,
@@ -163,7 +163,7 @@ ends_of = |model, color| List.keep_if(RocList.range(0, model.size * model.size),
 
 ## The colour whose path covers each cell, 0 for none.
 owners : Model -> List(U64)
-owners = |model| List.fold(RocList.range(1, model.pairs + 1), List.repeat(0, model.size * model.size), |grid, color| List.fold(path_of(model, color), grid, |g, i| set_at(g, i, color)))
+owners = |model| List.fold(RocList.range(1, model.pairs + 1), List.repeat(0, model.size * model.size), |grid, color| List.fold(path_of(model, color), grid, |g, i| RocList.replace_at(g, i, color)))
 
 ## A path joins its pair when it runs from one endpoint to the other.
 connected : Model, U64 -> Bool
@@ -489,12 +489,6 @@ upper : Str -> Str
 upper = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 97 and b <= 122 { b - 32 } else { b })) {
     Ok(t) => t
     Err(_) => ""
-}
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
 }
 
 json_strings : List(Str) -> RocJson

@@ -228,7 +228,7 @@ Dist : { values : List(U64), queue : List(Point) }
 distances : Model -> List(U64)
 distances = |m| {
     start = point(m.px, m.py)
-    values = set_at(List.repeat(999, width * height), cell(start.x, start.y), 0)
+    values = RocList.replace_at(List.repeat(999, width * height), cell(start.x, start.y), 0)
     walk(m, { values, queue: [start] }, 0)
 }
 
@@ -242,7 +242,7 @@ walk = |m, search, cursor| match List.get(search.queue, cursor) {
             Ok(n) => {
                 idx = cell(n.x, n.y)
                 if (List.get(acc.values, idx) ?? 999) == 999 and !soil_solid(m.soil, n.x, n.y) and !apple_at(m, n.x, n.y) {
-                    { values: set_at(acc.values, idx, base + 1), queue: List.append(acc.queue, n) }
+                    { values: RocList.replace_at(acc.values, idx, base + 1), queue: List.append(acc.queue, n) }
                 } else { acc }
             }
         })
@@ -430,12 +430,6 @@ replay = |seed, digits| List.fold(Str.to_utf8(digits), Ok(init(seed)), |acc, b| 
 
 set_bool : List(Bool), U64, Bool -> List(Bool)
 set_bool = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }

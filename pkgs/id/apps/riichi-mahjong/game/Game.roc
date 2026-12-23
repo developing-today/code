@@ -182,11 +182,11 @@ tile_code = |t| {
 }
 
 tile_code_lower : U64 -> Str
-tile_code_lower = |t| ascii_lower(tile_code(t))
+tile_code_lower = |t| RocText.lowercase(tile_code(t))
 
 parse_tile_code : Str -> Try(U64, [Invalid])
 parse_tile_code = |raw| {
-    s = ascii_lower(Str.trim(raw))
+    s = RocText.lowercase(Str.trim(raw))
     bytes = Str.to_utf8(s)
     if List.len(bytes) == 2 {
         a = List.get(bytes, 0) ?? 0
@@ -1164,18 +1164,9 @@ shanghai_tile_by_id = |tiles, target_id| {
 # Command Dispatch
 # ---------------------------------------------------------------------------
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
@@ -1491,7 +1482,7 @@ handle_shanghai_undo = |m| {
 
 dispatch : Model, Str -> Model
 dispatch = |m, raw_cmd| {
-    words = split_words(ascii_lower(Str.trim(raw_cmd)))
+    words = split_words(RocText.lowercase(Str.trim(raw_cmd)))
     verb = List.get(words, 0) ?? ""
     arg1 = List.get(words, 1) ?? ""
     arg2 = List.get(words, 2) ?? ""
@@ -1567,7 +1558,7 @@ dispatch = |m, raw_cmd| {
 update : Model, U64, Str -> Model
 update = |m, _dt, raw| {
     trimmed = Str.trim(raw)
-    lower = ascii_lower(trimmed)
+    lower = RocText.lowercase(trimmed)
     words = split_words(lower)
     verb = List.get(words, 0) ?? ""
     arg1 = List.get(words, 1) ?? ""
@@ -1589,7 +1580,7 @@ update = |m, _dt, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: "records" }
     } else {
