@@ -1,6 +1,6 @@
 // Public-only graph. A descriptor ID never encodes where its bytes live.
 // Catalog references resolve only through the host's trusted inventory.
-import { blake3 } from "@noble/hashes/blake3.js";
+import { createBlake3 } from "../graph/blake3.mjs";
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 import { activity, appVerb, targets, relations, subjectOf } from "../community/action-record.mjs";
 import { normalizeTarget, normalizeCategory } from "../community/discussion.mjs";
@@ -545,7 +545,7 @@ export async function putLargeGraphBlob(db, bucket, source, options = {}) {
   if (targetRoom != null) room(targetRoom);
 
   const concurrency = Math.max(1, Math.min(MAX_R2_CONCURRENCY, Number(maxConcurrency) || MAX_R2_CONCURRENCY));
-  const hasher = merkle ? null : blake3.create();
+  const hasher = merkle ? null : createBlake3();
   const chunksMeta = [];
   const seenHashes = new Set();
   const verifyByHash = new Map();
@@ -711,7 +711,7 @@ export async function putLargeGraphBlob(db, bucket, source, options = {}) {
   }
 
   const contentId = hasher
-    ? "content/raw-blake3-256." + toHex(hasher.digest())
+    ? "content/raw-blake3-256." + hasher.digestHex()
     : digest(utf8.encode(JSON.stringify(chunksMeta.map(c => [c.chunkHash, c.size]))));
   const mode = useMultipart ? "multipart" : "chunked";
   const manifestJson = {
@@ -2999,7 +2999,7 @@ async function handleUploadRoute(request, env, viewer, url) {
 
   let contentId = row.expected_hash;
   if (parts.length <= MAX_VERIFIED_UPLOAD_PARTS) {
-    const h = blake3.create();
+    const h = createBlake3();
     for (const p of parts) {
       const obj = await env.GRAPH_BLOBS.get(p.r2_key);
       const buf = obj ? await obj.arrayBuffer() : null;
@@ -3008,7 +3008,7 @@ async function handleUploadRoute(request, env, viewer, url) {
       check(chunkBytes.length === p.size && digest(chunkBytes) === p.chunk_hash, "Uploaded chunk failed verification", 503);
       h.update(chunkBytes);
     }
-    const actualHash = "content/raw-blake3-256." + toHex(h.digest());
+    const actualHash = "content/raw-blake3-256." + h.digestHex();
     if (contentId) {
       check(actualHash === contentId, "Completed payload digest mismatch", 400);
     } else {
