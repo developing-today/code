@@ -93,3 +93,29 @@ expect List.all(List.map_with_index(List.repeat(Bool.True, 10), |_, index| index
         }
     )
 )
+
+expect {
+    source = [{ value: 1, count: 3 }, { value: 1, count: 2 }, { value: 2, count: 3 }]
+    match (
+        Rle.slice_runs(source, 2, 5, 8),
+        Rle.slice_runs(source, 8, 0, 8),
+        Rle.slice_runs(source, 8, 1, 8),
+        Rle.slice_runs(List.append(source, { value: 4, count: 0 }), 0, 1, 9),
+    ) {
+        (Ok([{ value: 1, count: 3 }, { value: 2, count: 2 }]), Ok([]), Err(Rle.WindowFailure.Outside),
+            Err(Rle.WindowFailure.Malformed(Rle.Failure.EmptyRun))) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect List.all(List.map_with_index(List.repeat(Bool.True, 10), |_, index| index), |offset|
+    List.all(List.map_with_index(List.repeat(Bool.True, 10 - offset), |_, index| index), |length|
+        match (Rle.slice_runs(window_fixture, offset, length, 9), Rle.decode_window(window_fixture, offset, length, 9)) {
+            (Ok(clipped), Ok(bytes)) => match Rle.decode(clipped, length) {
+                Ok(decoded) => decoded == bytes
+                Err(_) => Bool.False
+            }
+            _ => Bool.False
+        }
+    )
+)

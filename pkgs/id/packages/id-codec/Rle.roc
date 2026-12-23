@@ -113,6 +113,33 @@ Rle := {}.{
             }
     }
 
+    ## Return a canonical run window without expanding bytes. Validate
+    ## the entire source, including any suffix outside the window.
+    slice_runs : List(Run), U64, U64, U64 -> Try(List(Run), WindowFailure)
+    slice_runs = |runs, offset, length, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(WindowFailure.Malformed(reason))
+        Ok(total) => if offset > total { Err(WindowFailure.Outside) }
+            else if length > total - offset { Err(WindowFailure.Outside) }
+            else if length == 0 { Ok([]) }
+            else {
+                stop = offset + length
+                result = List.fold_until(runs, { at: 0.U64, clipped: [] }, |prior, run| {
+                    end = prior.at + run.count
+                    take_start = if prior.at > offset { prior.at } else { offset }
+                    take_end = if end < stop { end } else { stop }
+                    clipped = if take_end > take_start {
+                        List.append(prior.clipped, { value: run.value, count: take_end - take_start })
+                    } else { prior.clipped }
+                    next = { at: end, clipped }
+                    if end >= stop { Break(next) } else { Continue(next) }
+                })
+                match normalize(result.clipped, length) {
+                    Ok(canonical) => Ok(canonical)
+                    Err(reason) => Err(WindowFailure.Malformed(reason))
+                }
+            }
+    }
+
     budget : U64 -> U64
     budget = |requested| if requested < 65536 { requested } else { 65536 }
 }
