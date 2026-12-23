@@ -2704,3 +2704,87 @@ body[data-cabinet="play"][data-midway="asteroids"] #surface > .atlas-art {
     max-height: none;
   }
 }
+
+/* Direct games share the cabinet's stage without the surrounding hotel.
+   Keep session tools one tap away without competing with the play field. */
+body[data-direct-game][data-cabinet="play"][data-state="ready"] {
+  margin: 0;
+  overflow: hidden;
+}
+body[data-direct-game][data-cabinet="play"][data-state="ready"] main:not(.bc) {
+  padding: max(4px, env(safe-area-inset-top)) max(5px, env(safe-area-inset-right)) max(5px, env(safe-area-inset-bottom))
+    max(5px, env(safe-area-inset-left));
+}
+body[data-direct-game][data-cabinet="play"] main > header #leave-game,
+body[data-direct-game][data-cabinet="play"] main > header #title {
+  display: block;
+}
+#leave-game {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  color: var(--accent);
+  font-size: 24px;
+  line-height: 44px;
+  text-align: center;
+  text-decoration: none;
+}
+body[data-direct-game][data-cabinet="play"] header #title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 1rem;
+}
+body[data-direct-game][data-cabinet="play"] #step {
+  display: none;
+}
+body[data-direct-game][data-cabinet="tools"] #step:not([hidden]),
+body[data-direct-game][data-cabinet="tools"] :is(#browse, #games, #offline, #midway a) {
+  display: inline-block;
+}
+body[data-direct-game][data-cabinet="tools"] header {
+  flex-wrap: wrap;
+}
+body[data-cabinet="play"] #surface .tabletop.midway-scene {
+  display: grid;
+  max-height: none;
+  margin: 9px auto;
+}
+body[data-cabinet="play"][data-table] #surface:has(.board-session) {
+  display: flex;
+}
+body[data-cabinet="play"][data-table] #surface .board-session {
+  flex-shrink: 0;
+  width: min(100%, max(210px, calc(100cqh - 125px)), 48rem);
+}
+body[data-cabinet="play"][data-table]:has(.board-session) #controls #line,
+body[data-cabinet="play"]:is([data-table="chess"], [data-table="checkers"]):has(.board-session) #controls {
+  display: none;
+}
+body[data-cabinet="play"][data-state="ready"]:is([data-table="chess"], [data-table="checkers"]):has(.board-session)
+  main:not(.bc) {
+  grid-template-areas: "bar" "field";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+@media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
+  body[data-cabinet="play"]:is([data-table="chess"], [data-table="checkers"]) #surface .board-session {
+    display: grid;
+    grid-template-columns: min(100cqh - 12px, 62%) minmax(0, 1fr);
+    grid-template-rows: 1fr auto 1fr;
+    align-items: center;
+    column-gap: 14px;
+    width: min(100%, 100cqh + 18rem);
+  }
+  body[data-cabinet="play"] #surface :is(.chess, .checkers).tabletop {
+    grid-area: 1 / 1 / -1 / 2;
+    margin: 4px auto;
+  }
+  body[data-cabinet="play"] #surface .board-heading {
+    flex-wrap: wrap;
+    justify-content: center;
+    text-align: center;
+  }
+}

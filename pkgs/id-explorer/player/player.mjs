@@ -339,7 +339,7 @@ function syncRetryEmphasis() {
 // A cabinet is a presentation choice, separate from the offline edition.
 // Keep normal links, invitations and explicit peer destinations untouched.
 const presentation = new URL(location.href).searchParams;
-const immersive = window.parent !== window && presentation.get("cabinet")==="1" &&
+let immersive = window.parent !== window && presentation.get("cabinet")==="1" &&
   presentation.getAll("cabinet").length===1 && !hasOverride(presentation) &&
   id===queryId && !["irc","phpbb","midway","launchpad"].includes(id);
 if (immersive) document.body.dataset.cabinet="play";
@@ -1138,7 +1138,7 @@ async function newPacifismRun(event) {
   void persistLocalRun(false);
   surface.focus({preventScroll:true});
 }
-function input(text,repeating=false) {
+function input(text,repeating=false,computerSeat) {
   if (replayActive || typeof text !== "string" || pair?.input(text) || table?.busy()) return;
   if (id==="tunnel-digger" && awaitingStart && !["restart","reset"].includes(text)) $("pause").click();
   playerAudio?.onInput(text, {
@@ -1152,6 +1152,10 @@ function input(text,repeating=false) {
         cancelHold();
         paused=awaitingStart=true;
       }
+    }
+    if (computerSeat===2 && table && table.mode()!=="shared") {
+      player=computerSeat;
+      $("seat").value=String(player);
     }
     join();
     if (game) {
@@ -2412,6 +2416,28 @@ function cabinetTools() {
   tools.setAttribute("aria-controls","controls midway status autosave");
   const header=$("title").parentElement;
   header.prepend(tools);
+  if (document.body.hasAttribute("data-direct-game")) {
+    if (!edition) {
+      const back=document.createElement("a");
+      back.id="leave-game";
+      back.href="/try/store/";
+      back.setAttribute("aria-label","Back to Launchpad");
+      back.textContent="←";
+      header.prepend(back);
+    }
+    // Browsers require user activation. The viewport already fills the
+    // window and remains usable when a browser rejects immersive mode.
+    if (document.fullscreenEnabled && !/IDLaunchpadAndroid\//.test(navigator.userAgent)) {
+      function enter(event) {
+        if (!event.isTrusted || document.body.dataset.cabinet!=="play" ||
+            !event.target.closest("#surface,#keys,#pause")) return;
+        document.removeEventListener("click",enter,true);
+        if (!document.fullscreenElement)
+          document.documentElement.requestFullscreen({navigationUI:"hide"}).catch(()=>{});
+      }
+      document.addEventListener("click",enter,true);
+    }
+  }
   $("midway").before(header);
   if (cabinet) {
     const mark=document.createElement("span");
@@ -2476,6 +2502,16 @@ async function start() {
   }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
+  const directGame=window===window.top && !hasOverride(presentation) &&
+    !presentation.has("cabinet") && !presentation.has("replay") && !location.hash.startsWith("#peer=") &&
+    (document.body.hasAttribute("data-launchpad") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) &&
+    (playable || boardGames.has(id) || meta.category==="game") &&
+    !["irc","phpbb","launchpad"].includes(id) && !isNonGameUtility;
+  if (directGame) {
+    immersive=true;
+    document.body.dataset.directGame="";
+    document.body.dataset.cabinet="play";
+  }
   if ($("command")) {
     $("command").setAttribute("autocapitalize", "off");
     $("command").setAttribute("autocorrect", "off");

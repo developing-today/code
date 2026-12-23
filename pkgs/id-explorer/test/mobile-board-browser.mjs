@@ -1,0 +1,61 @@
+// Browser oracle: each legal white opening advances exactly two plies,
+// using the real chess guest. No production writes or local test accounts.
+import {chromium} from "playwright-core";
+import assert from "node:assert/strict";
+const origin="https://id-launchpad.developing-today.workers.dev";
+const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
+try {
+  for (const app of ["chess","checkers","pacifism","asteroids"]) {
+    const page=await browser.newPage({viewport:{width:360,height:680},hasTouch:true,serviceWorkers:"block"});
+    const errors=[];
+    page.on("pageerror",e=>errors.push(e.message));
+    await page.route("**/*",route=>route.request().method()==="GET" ? route.continue() : route.abort());
+    for(const path of ["player.mjs","player.css","boards.mjs","board-bot.mjs","club/board-engine.mjs","graph-sync.mjs","club/flight.mjs","commands.mjs","replay-viewer.mjs"]){
+      await page.route(origin+"/try/player/"+path,route=>route.fulfill({
+        path:"player/"+path,contentType:path.endsWith(".css")?"text/css":"text/javascript"}));
+    }
+    await page.goto(origin+"/try/player/?app="+app,{waitUntil:"domcontentloaded"});
+    try {
+      await page.locator('body[data-state="ready"][data-cabinet="play"]').waitFor({timeout:20000});
+      for (const selector of ["#session-tabs","#step","#line","#seats","#autosave","#player-card"])
+        assert.equal(await page.locator(selector).isVisible(),false,app+" hides "+selector);
+      assert.ok(await page.locator("#leave-game").isVisible());
+      assert.ok(await page.evaluate(()=>Math.abs(document.querySelector("main").getBoundingClientRect().height-innerHeight)<2));
+      await page.locator("#cabinet-tools").tap();
+      assert.ok(await page.locator("#restart").isVisible());
+      await page.locator("#cabinet-tools").tap();
+      if(app==="chess" || app==="checkers"){
+        for(const [width,height] of [[730,350],[360,680]]){
+          await page.setViewportSize({width,height});
+          const b=await page.locator(".tabletop").boundingBox();
+          console.log(app,width,b);
+          assert.ok(b.width>245 && Math.abs(b.width-b.height)<2 && b.y>=0 && b.y+b.height<=height);
+          assert.equal(await page.locator(".tabletop").evaluate(el=>getComputedStyle(el).display),"grid");
+        }
+        const tap=async square=>page.locator('[data-square="'+square+'"]').tap();
+        await page.selectOption(".board-mode","easy");
+        await tap(app==="chess"?52:40);
+        await tap(app==="chess"?44:33);
+        await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).plies===2,null,{timeout:4000});
+        assert.equal(await page.inputValue(".board-mode"),"easy");
+        assert.equal(await page.inputValue("#seat"),"1");
+        if(app==="chess"){
+          await page.selectOption(".board-mode","tactical");
+          await tap(51);
+          await tap(35);
+          await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).plies===4,null,{timeout:4000});
+          assert.equal(await page.inputValue(".board-mode"),"tactical");
+        }
+      } else {
+        const deck=await page.locator(app==="pacifism"?".flight-deck":".flight-stick").boundingBox();
+        assert.ok(deck && deck.y>=0 && deck.y+deck.height<=681,app+" controls fit");
+      }
+      assert.deepEqual(errors,[]);
+      console.log("PASS",app);
+    }catch(error){
+      console.error(app,errors,await page.locator("#status").textContent(),(await page.locator("#records").textContent()).slice(0,450));
+      throw error;
+    }
+    await page.close();
+  }
+} finally { await browser.close(); }
