@@ -36,6 +36,11 @@ const NON_WRANGLER_GENERATORS: readonly { file: string; dir: string; namePattern
     dir: "pkgs/bedside-and-away",
     namePattern: /BEDAWAY_WORKER_NAME\|\|'([^']+)'/,
   },
+  {
+    file: "nixos/services/id-mail/worker/config.json",
+    dir: "nixos/services/id-mail/worker",
+    namePattern: /"retire"\s*:\s*\[\s*"([^"]+)"\s*\]/,
+  },
 ];
 /** Whether a Worker's tracked wrangler config + main module declare an internal-only RPC Worker (workers_dev = false, WorkerEntrypoint, no default fetch export). */
 const isInternalRpcOnly = (name: string, dir: string): boolean => {
