@@ -34,6 +34,7 @@ FEATURED_IDS = {
     "ember-engine-idle", "brass-lantern-if", "archivists-conspiracy", "lexicon-ledger",
     "orb-merge", "prism-match", "daily-lexicon", "arc-sling",
     "cage-sudoku", "riichi-mahjong", "chain-blobs", "stix-slice",
+    "heirloom-bazaar", "vaultbreak", "bloodline-ascent", "ghost-armada", "diplomacy-at-dawn",
     "rune-caverns", "falling-sand-lab", "asteroids", "space-invaders",
     "pacifism", "twinstick-arena", "vector-tank", "chess", "shogi",
     "go", "sokoban", "basalt-borough", "loomdeep", "obsidian", "checklist",
@@ -45,6 +46,7 @@ REPLAY_OVERLAY_IDS = {
     "sokoban", "cave-copter", "comet-rally", "sand-factory",
     "chomper-maze", "tetromino-well", "axiom-blocks",
     "orb-merge", "daily-lexicon", "arc-sling", "chain-blobs", "stix-slice",
+    "vaultbreak", "bloodline-ascent", "ghost-armada",
 }
 
 PROGRESSION_IDS = {
@@ -55,6 +57,7 @@ PROGRESSION_IDS = {
     "ember-engine-idle", "brass-lantern-if", "archivists-conspiracy", "lexicon-ledger",
     "orb-merge", "prism-match", "daily-lexicon", "arc-sling",
     "cage-sudoku", "riichi-mahjong", "chain-blobs", "stix-slice",
+    "heirloom-bazaar", "vaultbreak", "bloodline-ascent", "ghost-armada", "diplomacy-at-dawn",
     "pig-picnic", "summit-dice", "paper-comet", "glimmer-otter",
     "faultline", "bulls-and-cows", "basalt-borough", "loomdeep",
     "emberhold", "cistern-keep", "crank-castle", "delta-works",
@@ -471,6 +474,21 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
     elif app_id == "stix-slice":
         category, genres, play_style, era, players = "game", ["arcade", "action", "replay-overlay"], "solo", "1980s-arcade", "1"
         mechanics = ["area-capture", "fast-slow-draw", "qix-hazards", "multi-replay-overlay"]
+    elif app_id == "heirloom-bazaar":
+        category, genres, play_style, era, players = "game", ["economy", "mmorpg", "id-graph"], "async-multiplayer", "modern-indie", "1+"
+        mechanics = ["auction-house", "escrow-trades", "provenance-graph", "currency-conservation"]
+    elif app_id == "vaultbreak":
+        category, genres, play_style, era, players = "game", ["strategy", "stealth", "id-graph", "replay-overlay"], "async-multiplayer", "modern-indie", "1+"
+        mechanics = ["vault-builder", "shadowcast-fov", "pathfinding-check", "multi-replay-overlay"]
+    elif app_id == "bloodline-ascent":
+        category, genres, play_style, era, players = "game", ["roguelike", "rpg", "id-graph", "replay-overlay"], "async-multiplayer", "modern-indie", "1+"
+        mechanics = ["lineage-inheritance", "death-ghosts", "boss-fights", "multi-replay-overlay"]
+    elif app_id == "ghost-armada":
+        category, genres, play_style, era, players = "game", ["tactics", "strategy", "id-graph", "replay-overlay"], "async-multiplayer", "modern-indie", "1+"
+        mechanics = ["fleet-formations", "budget-cap", "rival-ghosts", "multi-replay-overlay"]
+    elif app_id == "diplomacy-at-dawn":
+        category, genres, play_style, era, players = "game", ["strategy", "board", "id-graph"], "async-multiplayer", "modern-indie", "1+"
+        mechanics = ["simultaneous-orders", "treaties-betrayal", "espionage", "currency-conservation"]
     elif app_id in EXPLICIT_CLASSIFICATIONS:
         category, raw_genres, play_style, era, players, raw_mechanics = EXPLICIT_CLASSIFICATIONS[app_id]
         genres = list(raw_genres)

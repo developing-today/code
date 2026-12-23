@@ -3,6 +3,8 @@ id = "stix-slice"
 name = "Stix Slice"
 version = "0.1.0"
 description = "Deterministic Qix-style area-slicing arcade game across 5 escalating stages with fast/slow draw scoring, Sparx patrol hazards, and multi-attempt replay overlays."
+primary_genre = "arcade"
+genres = ["arcade", "action", "replay-overlay"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "arc-sling"
 name = "Arc Sling"
 version = "0.1.0"
 description = "Seeded integer slingshot ballistics puzzle across 6 destructible fortress stages with falling collapses, shot types, and multi-replay ghost overlays."
+primary_genre = "arcade"
+genres = ["arcade", "physics", "puzzle", "replay-overlay"]
 
 [program]
 kind = "roc-world"
