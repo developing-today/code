@@ -15,7 +15,8 @@ test("Mobile public room hosts, joins, withdraws and exchanges turns", {timeout:
     assert.equal(new URL(req.url).origin,origin);
     assert.equal(req.headers.get("cookie"),null);
     assert.equal(req.headers.get("authorization"),null);
-    return mf.dispatchFetch(req.url);
+    const response=await mf.dispatchFetch(req.url);
+    return new Response(await response.text(),{status:response.status,headers:{"content-type":"application/json"}});
   }});
   const browser=await chromium.launch();
   t.after(()=>browser.close());

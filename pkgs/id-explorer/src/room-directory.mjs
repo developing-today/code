@@ -53,9 +53,9 @@ export async function roomResponse(request, seats, actor, admit, config, read = 
     try {
       const started = Date.now();
       const response = await read(source + roomPath + "?" + new URLSearchParams({ game, version }), {
-        redirect: "error", credentials: "omit", signal: AbortSignal.timeout(4500),
+        redirect: "manual", credentials: "omit", signal: AbortSignal.timeout(4500),
       });
-      if (!response.ok) return fail(502);
+      if (!response.ok || response.redirected) return fail(502);
       const data = await bounded(response, 32768);
       if (data.source !== source || data.game !== game || data.version !== version || !Array.isArray(data.rooms) ||
           data.rooms.length > 50) return fail(502);

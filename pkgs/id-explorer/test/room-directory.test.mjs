@@ -41,7 +41,7 @@ test("Federation is one hop, strips unknown fields and never falls back",async()
     calls++;
     assert.equal(url,remote+roomPath+"?game=cairn&version=1");
     assert.equal(options.credentials,"omit");
-    assert.equal(options.redirect,"error");
+    assert.equal(options.redirect,"manual");
     assert.equal(options.headers,undefined);
     return Response.json({source:remote,game:"cairn",version:"1",rooms:[{...seat,name:"hidden"},seat,
       {...seat,code:code.replace("cairn","go")},{...seat,ttlMs:0}]});
@@ -57,6 +57,7 @@ test("Federation is one hop, strips unknown fields and never falls back",async()
   assert.equal((await get(remote,()=>Response.json({source:origin,game:"cairn",version:"1",rooms:[]}))).status,502);
   assert.equal(calls,1);
   await request("POST",offer);
+  assert.equal((await get(remote,()=>Response.redirect("https://bad.example"))).status,502);
   assert.equal((await get(remote,()=>Response.error())).status,502);
   assert.equal((await get(remote,()=>new Response("x".repeat(32769)))).status,502);
 });
@@ -72,4 +73,29 @@ test("Worker authorizes public rooms through the real account session",async t=>
   const listing=await (await mf.dispatchFetch(url)).json();
   assert.equal(listing.rooms[0].code,code);
   assert.deepEqual((await (await mf.dispatchFetch(url+"2")).json()).rooms,[]);
+});
+
+test("Two independent Workers retrieve public seats without audience credentials",async t=>{
+  const host=await worker(t);
+  const {cookie}=await signIn(host);
+  const path=roomPath+"?game=cairn&version=1";
+  const posted=await host.dispatchFetch(site+path,{method:"POST",headers:{origin:site,cookie,
+    "content-type":"application/json"},body:JSON.stringify(offer)});
+  assert.equal(posted.status,200);
+  let hits=0;
+  const guest=await worker(t,null,{origin:site,fetch:async req=>{
+    hits++;
+    assert.equal(req.url,site+path);
+    assert.equal(req.headers.get("cookie"),null);
+    assert.equal(req.headers.get("authorization"),null);
+    const r=await host.dispatchFetch(req.url);
+    return new Response(await r.text(),{status:r.status,headers:{"content-type":"application/json"}});
+  }});
+  const response=await guest.dispatchFetch(remote+path+"&source="+encodeURIComponent(site),
+    {headers:{cookie:"private=never",authorization:"Bearer never"}});
+  assert.equal(hits,1);
+  assert.equal(response.status,200);
+  const page=await response.json();
+  assert.equal(page.rooms[0].code,code);
+  assert.equal(page.source,site);
 });
