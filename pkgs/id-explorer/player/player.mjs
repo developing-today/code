@@ -1743,7 +1743,7 @@ function paint(preserve = false, steering = false) {
           surface.append(action);
         }
       }
-      if (preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated)) {
+      if (preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated, ()=>app.snapshot())) {
         $("graphics").hidden = false;
       }
     }
