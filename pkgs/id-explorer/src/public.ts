@@ -1278,7 +1278,9 @@ export default {
         const cabinet =
           noOverride &&
           url.searchParams.get("cabinet") === "1" &&
-          /^\/try\/(?:player|live|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(url.pathname);
+          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(
+            url.pathname,
+          );
         if (cabinet)
           rewrite.on("body", {
             element(el) {
@@ -1287,7 +1289,7 @@ export default {
           });
         const saves =
           noOverride &&
-          /^\/try\/(?:(?:store|sprites|player|flight|tables|crew|signal|live|reach|haven|realms)\/(?:index\.html)?|realms\/(?:hollow|expedition)(?:\.html)?|index\.html)?$/.test(
+          /^\/try\/(?:(?:store|sprites|player|flight|tables|crew|signal|live(?:\/races)?|reach|haven|realms)\/(?:index\.html)?|realms\/(?:hollow|expedition)(?:\.html)?|index\.html)?$/.test(
             url.pathname,
           );
         if (noOverride) {
