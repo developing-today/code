@@ -544,6 +544,12 @@ export class BridgeSessionServer {
   private announced: Head[] = [];
   private learned = new Set<string>();
   private rangeFlight: Uint8Array[] = [];
+  /** The sync set's range party, built once per session and rebuilt
+   * only after this session ingests a batch: loading and sorting the
+   * whole set on every flight cost O(n log n) per round. Other writers'
+   * events reach the next session, as they would have if they had
+   * landed a moment later. Not snapshotted: a resumed session rebuilds. */
+  private rangeParty: RangeParty | null = null;
   private spent = 0;
   private closed = false;
   private tokenIssued = false;
@@ -748,8 +754,8 @@ export class BridgeSessionServer {
       this.send(frame(TAG.range, frameFlight([{ upper: null, mode: { t: "skip" } }], this.params.frameBudget)[0]));
       return;
     }
-    const party = new RangeParty(await this.events.syncEntries());
-    const reply = party.respond(flight, this.params, this.learned);
+    this.rangeParty ??= new RangeParty(await this.events.syncEntries());
+    const reply = this.rangeParty.respond(flight, this.params, this.learned);
     for (const wire of frameFlight(reply, this.params.frameBudget)) {
       this.send(frame(TAG.range, wire));
     }
@@ -846,6 +852,7 @@ export class BridgeSessionServer {
       afterCommit: this.opts.afterBatchCommit,
     });
     const outcomes = admission.outcomes;
+    this.rangeParty = null;
     this.send(
       jsonFrame(TAG.ack, {
         ...summarizeOutcomes(outcomes),
