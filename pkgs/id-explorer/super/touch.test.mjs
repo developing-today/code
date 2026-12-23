@@ -152,3 +152,19 @@ test('oracle: runMode edge hides the redundant #run button in touch.mjs and hote
   assert.equal(css.indexOf('max-width: min(calc(100vw - 24px), 420px);',touchLand),-1,'wide #hint max-width must not appear after touch-landscape cap')
 })
 
+test('An action touch opens its panel once without forwarding a tap into it',()=>{
+  const p=pad()
+  let prevented=0
+  const tap={cancelable:true,preventDefault(){prevented++}}
+  p.act.ontouchstart(tap)
+  assert.equal(prevented,0)
+  p.act.send('pointerdown',3)
+  p.act.ontouchstart({...tap,cancelable:false})
+  assert.equal(prevented,0)
+  p.act.ontouchstart(tap)
+  assert.equal(prevented,1)
+  p.act.send('pointerup',3)
+  assert.deepEqual(p.events,[{action:'use'}])
+  p.act.onclick({detail:0})
+  assert.deepEqual(p.events,[{action:'use'},{action:'use'}])
+})
