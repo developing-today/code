@@ -79,6 +79,32 @@ Fog := {}.{
         }
     }
 
+    ViewAddressFailure := [InvalidBounds, InvalidRegion, OutsideViewport].{}
+
+    ## Convert a map cell to the local row-major offset used by view_region.
+    ## Geometry only: this does not load tile data or make an access decision.
+    view_offset : GridLine.Bounds, Region, GridLine.Cell -> Try(U64, ViewAddressFailure)
+    view_offset = |bounds, region, map_cell| {
+        if !valid(bounds) { Err(ViewAddressFailure.InvalidBounds) }
+        else if !valid_viewport(bounds, region) { Err(ViewAddressFailure.InvalidRegion) }
+        else if map_cell.x < region.x or map_cell.y < region.y { Err(ViewAddressFailure.OutsideViewport) }
+        else {
+            dx = map_cell.x - region.x
+            dy = map_cell.y - region.y
+            if dx >= region.width or dy >= region.height { Err(ViewAddressFailure.OutsideViewport) }
+            else { Ok(dy * region.width + dx) }
+        }
+    }
+
+    ## Convert a local row-major offset to its map cell.
+    view_cell : GridLine.Bounds, Region, U64 -> Try(GridLine.Cell, ViewAddressFailure)
+    view_cell = |bounds, region, offset| {
+        if !valid(bounds) { Err(ViewAddressFailure.InvalidBounds) }
+        else if !valid_viewport(bounds, region) { Err(ViewAddressFailure.InvalidRegion) }
+        else if offset >= region.width * region.height { Err(ViewAddressFailure.OutsideViewport) }
+        else { Ok({ x: region.x + offset % region.width, y: region.y + offset / region.width }) }
+    }
+
     Change := { cell : GridLine.Cell, tile : Tile }.{}
     DeltaFailure := [InvalidBounds, InvalidState, DifferentBounds, ChangeLimit].{}
 
