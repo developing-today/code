@@ -11,7 +11,7 @@ RFC 3550 (RTP) and RFC 3551 (RTP/AVP) historically discouraged or prohibited car
 
 RFC 8860 sits alongside two companion RTP multiplexing specifications:
 
-- **RFC 8108**: Addresses sending multiple RTP streams of the *same* media type in a single RTP session.
+- **RFC 8108**: Addresses sending multiple RTP streams of the _same_ media type in a single RTP session.
 - **RFC 7160**: Defines rules for supporting multiple RTP timestamp clock rates within a single RTP session.
 - **RFC 8860**: Extends single-session RTP to heterogeneous media types (e.g., audio + video + text), forming the RTP-layer foundation for SDP BUNDLE (`RFC 8843`).
 
@@ -26,12 +26,12 @@ Mixing heterogeneous media types on one RTP session introduces specific protocol
 
 ## Operational Summary for Transport and Media Stacks
 
-| Dimension | Single-Media Legacy Assumption (`RFC 3550`) | Multi-Media RTP Session (`RFC 8860`) |
-| --- | --- | --- |
-| Media types per session | One (e.g., audio-only or video-only) | Multiple heterogeneous types (e.g., audio + video) |
-| Clock rates | Typically uniform per session | Mixed clock rates governed by `RFC 7160` |
-| Payload Type budget | Scoped to one media type | Shared across all media types and redundancy formats |
-| Signaling | Implicit per `m=` transport | Explicit multi-media session signaling required |
-| Security boundary | Per-media transport isolation | Shared session security; split sessions if policies diverge |
+| Dimension               | Single-Media Legacy Assumption (`RFC 3550`) | Multi-Media RTP Session (`RFC 8860`)                        |
+| ----------------------- | ------------------------------------------- | ----------------------------------------------------------- |
+| Media types per session | One (e.g., audio-only or video-only)        | Multiple heterogeneous types (e.g., audio + video)          |
+| Clock rates             | Typically uniform per session               | Mixed clock rates governed by `RFC 7160`                    |
+| Payload Type budget     | Scoped to one media type                    | Shared across all media types and redundancy formats        |
+| Signaling               | Implicit per `m=` transport                 | Explicit multi-media session signaling required             |
+| Security boundary       | Per-media transport isolation               | Shared session security; split sessions if policies diverge |
 
 Implementations adopting RFC 8860 must budget dynamic payload types conservatively across all bundled media lines, validate RTCP reporting intervals across differing media bitrates, and keep separate RTP sessions whenever QoS/DSCP marking or security policies cannot be unified.

@@ -2,8 +2,8 @@
 
 - **Batch**: `21513-b586` (`Track A`, cells `A778-A780`)
 - **Primary References**:
-  - R. M. Graham, *Protection in an Information Processing Utility*, Communications of the ACM, Vol. 11, No. 5, May 1968, pp. 365-369 (originally presented at SOSP '67)
-  - Direct hardware-successor paper documenting Graham's scheme and its Honeywell 6000 hardware realization: M. D. Schroeder and J. H. Saltzer, *A Hardware Architecture for Implementing Protection Rings*, CACM 1972 (`https://multicians.org/protection.html`, `https://web.mit.edu/saltzer/www/publications/HardArch.pdf`)
+  - R. M. Graham, _Protection in an Information Processing Utility_, Communications of the ACM, Vol. 11, No. 5, May 1968, pp. 365-369 (originally presented at SOSP '67)
+  - Direct hardware-successor paper documenting Graham's scheme and its Honeywell 6000 hardware realization: M. D. Schroeder and J. H. Saltzer, _A Hardware Architecture for Implementing Protection Rings_, CACM 1972 (`https://multicians.org/protection.html`, `https://web.mit.edu/saltzer/www/publications/HardArch.pdf`)
 
 ## Scope and Architectural Problem
 
@@ -20,11 +20,11 @@ In the Multics ring model:
 
 Every segment's access control metadata specifies a **ring bracket** `(R1, R2, R3)` (with `R1 <= R2 <= R3`) encoded in its Segment Descriptor Word (`SDW`) alongside read/write/execute flags:
 
-| Bracket / Extension | Ring Range | Permitted Operation |
-| --- | --- | --- |
-| Write bracket | `0 .. R1` | Procedures executing in rings `<= R1` may write to the segment (if write bit is set). |
-| Read bracket | `0 .. R2` | Procedures executing in rings `<= R2` may read the segment (if read bit is set). |
-| Execute bracket | `R1 .. R2` | Procedures executing in `R1 .. R2` may execute the segment without changing rings. |
+| Bracket / Extension           | Ring Range     | Permitted Operation                                                                                                                                                       |
+| ----------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Write bracket                 | `0 .. R1`      | Procedures executing in rings `<= R1` may write to the segment (if write bit is set).                                                                                     |
+| Read bracket                  | `0 .. R2`      | Procedures executing in rings `<= R2` may read the segment (if read bit is set).                                                                                          |
+| Execute bracket               | `R1 .. R2`     | Procedures executing in `R1 .. R2` may execute the segment without changing rings.                                                                                        |
 | Call bracket (gate extension) | `R2 + 1 .. R3` | Less-privileged callers in `R2 < i <= R3` may invoke the segment ONLY through designated **gates** (protected entry points), transitioning execution inward to ring `R2`. |
 
 Calls from ring `i > R3` are prohibited. This structure allows a user-written subsystem (for example, a grading program or proprietary database library) to run in an intermediate ring between the OS kernel and untrusted callers, exposing controlled entry points without kernel modification.

@@ -46,12 +46,12 @@ Because `stderr` may also contain compiler diagnostics or warnings, robust CI pa
 
 ## 4. Comparison with `-Z self-profile`
 
-| Dimension | `-Z time-passes -Z time-passes-format=json` | `-Z self-profile` (`measureme`) |
-| --- | --- | --- |
-| Granularity | Coarse top-level compiler phases (~30-80 spans) | Fine-grained query-level trace (thousands of events) |
-| Overhead | Negligible (<1%) | Noticeable CPU and disk I/O |
-| External Tooling | None (`jq` / Python `json`) | Requires `summarize` / `crox` / `flamegraph` |
-| Best Use Case | Always-on nightly CI phase regression alerts | Deep single-crate query bottleneck investigation |
+| Dimension        | `-Z time-passes -Z time-passes-format=json`     | `-Z self-profile` (`measureme`)                      |
+| ---------------- | ----------------------------------------------- | ---------------------------------------------------- |
+| Granularity      | Coarse top-level compiler phases (~30-80 spans) | Fine-grained query-level trace (thousands of events) |
+| Overhead         | Negligible (<1%)                                | Noticeable CPU and disk I/O                          |
+| External Tooling | None (`jq` / Python `json`)                     | Requires `summarize` / `crox` / `flamegraph`         |
+| Best Use Case    | Always-on nightly CI phase regression alerts    | Deep single-crate query bottleneck investigation     |
 
 ## 5. Relevance to `developing-today/code`
 

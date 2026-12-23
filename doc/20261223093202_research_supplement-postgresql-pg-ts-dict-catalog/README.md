@@ -12,16 +12,17 @@ Separating `pg_ts_dict` from `pg_ts_template` enforces a security boundary: only
 
 ## 2. Schema and Column Semantics
 
-| Column | Type | References | Description |
-| --- | --- | --- | --- |
-| `oid` | `oid` | -- | Row identifier (`regdictionary` OID) |
-| `dictname` | `name` | -- | Dictionary name (unique within `dictnamespace`) |
-| `dictnamespace` | `oid` | `pg_namespace.oid` | Schema containing the dictionary |
-| `dictowner` | `oid` | `pg_authid.oid` | Owning role permitted to `ALTER`/`DROP` |
-| `dicttemplate` | `oid` | `pg_ts_template.oid` | Underlying template supplying `tmplinit` and `tmpllexize` |
-| `dictinitoption` | `text` | -- | Comma-separated key/value init option string passed to `tmplinit` |
+| Column           | Type   | References           | Description                                                       |
+| ---------------- | ------ | -------------------- | ----------------------------------------------------------------- |
+| `oid`            | `oid`  | --                   | Row identifier (`regdictionary` OID)                              |
+| `dictname`       | `name` | --                   | Dictionary name (unique within `dictnamespace`)                   |
+| `dictnamespace`  | `oid`  | `pg_namespace.oid`   | Schema containing the dictionary                                  |
+| `dictowner`      | `oid`  | `pg_authid.oid`      | Owning role permitted to `ALTER`/`DROP`                           |
+| `dicttemplate`   | `oid`  | `pg_ts_template.oid` | Underlying template supplying `tmplinit` and `tmpllexize`         |
+| `dictinitoption` | `text` | --                   | Comma-separated key/value init option string passed to `tmplinit` |
 
 Unique index invariants:
+
 - `pg_ts_dict_oid_index` on `(oid)`
 - `pg_ts_dict_dictname_index` on `(dictname, dictnamespace)`
 
@@ -33,7 +34,7 @@ When `pg_ts_config_map` routes a parser token through an ordered stack of dictio
 2. **Empty Array** (`{}`): Token recognized as a **stop word**; discarded immediately and **not** passed to subsequent dictionaries in the stack.
 3. **`NULL` (Unrecognized)**: Dictionary does not know the token; PostgreSQL passes the original token to the next dictionary in `pg_ts_config_map` (`mapseqno + 1`).
 
-A classic ordering bug occurs when placing a catch-all dictionary like `simple` *before* a stemmer (`english_stem`): because `simple` recognizes every non-stop-word token, the stemmer is never reached.
+A classic ordering bug occurs when placing a catch-all dictionary like `simple` _before_ a stemmer (`english_stem`): because `simple` recognizes every non-stop-word token, the stemmer is never reached.
 
 ## 4. Introspection & Testing
 

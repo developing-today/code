@@ -20,19 +20,19 @@ RFC 8866 enforces a strict grammar order (parsers MUST NOT reorder arbitrary lin
 
 ### Session-Level Lines (in order)
 
-| Type | Req | Meaning |
-| --- | --- | --- |
-| `v=` | Mandatory | Protocol version (always `v=0`) |
-| `o=` | Mandatory | Originator and session identifier (`<username> <sess-id> <sess-version> <nettype> <addrtype> <unicast-address>`) |
-| `s=` | Mandatory | Session name (non-empty UTF-8; single space or `-` if unnamed) |
-| `i=` | Optional | Session information |
-| `u=` | Optional | URI of description |
-| `e=` / `p=` | Optional | Email address / phone number |
-| `c=` | Conditional | Connection information (mandatory at session level unless present in every `m=` section) |
-| `b=` | Optional | Bandwidth information (`CT`, `AS`, `TIAS`) |
-| `t=` | Mandatory (1+) | Active session timing (`<start-time> <stop-time>`, `0 0` for unbounded/WebRTC) |
-| `r=` / `z=` | Optional | Repeat times / time zone adjustments |
-| `a=` | Optional (0+) | Session-level attributes (property `a=<flag>` or value `a=<attr>:<val>`) |
+| Type        | Req            | Meaning                                                                                                          |
+| ----------- | -------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `v=`        | Mandatory      | Protocol version (always `v=0`)                                                                                  |
+| `o=`        | Mandatory      | Originator and session identifier (`<username> <sess-id> <sess-version> <nettype> <addrtype> <unicast-address>`) |
+| `s=`        | Mandatory      | Session name (non-empty UTF-8; single space or `-` if unnamed)                                                   |
+| `i=`        | Optional       | Session information                                                                                              |
+| `u=`        | Optional       | URI of description                                                                                               |
+| `e=` / `p=` | Optional       | Email address / phone number                                                                                     |
+| `c=`        | Conditional    | Connection information (mandatory at session level unless present in every `m=` section)                         |
+| `b=`        | Optional       | Bandwidth information (`CT`, `AS`, `TIAS`)                                                                       |
+| `t=`        | Mandatory (1+) | Active session timing (`<start-time> <stop-time>`, `0 0` for unbounded/WebRTC)                                   |
+| `r=` / `z=` | Optional       | Repeat times / time zone adjustments                                                                             |
+| `a=`        | Optional (0+)  | Session-level attributes (property `a=<flag>` or value `a=<attr>:<val>`)                                         |
 
 Note: RFC 8866 **obsoletes** `k=` (encryption keys) as insecure; implementations MUST NOT generate `k=` lines.
 

@@ -25,6 +25,7 @@ The registration suite exercises over 1,280 receipts, cold restart, legacy migra
 ## Paging older returns
 
 On the return map, **Older stops** requests the next 128 receipts using the cursor from the current private snapshot. **Recent stops** returns to the first page. The origin stays available if it was registered. Search filters the displayed page. The client discards older pages on close and never stores them as local discoveries. The server always checks the authenticated actor and the actual destination receipt before travel. Older workers without paging can continue serving the initial snapshot.
+
 ## Implementation contract (`registration.mjs`)
 
 - **Factory & options**: `openRegistration(sql, opts = {})` accepts `{ maxGuestProfiles = 655360, maxSignedProfiles = 655360, guestStaleMs = 30 * 86400000, isActiveGuest = null }` and returns `{ restore, register, permits, listPage, count, flags, deleteActor }`.
