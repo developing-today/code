@@ -112,10 +112,10 @@ expect {
     wire = EmbedSlot.to_wire(spec)
     updated = EmbedSlot.with_fallback(spec, "Wasm unavailable")
     EmbedSlot.is_wasm(spec)
-    and !EmbedSlot.is_app(spec)
+    and not EmbedSlot.is_app(spec)
     and EmbedSlot.has_cap(spec, "gamepad")
-    and !EmbedSlot.has_cap(spec, "camera")
-    and !EmbedSlot.has_fallback(spec)
+    and not EmbedSlot.has_cap(spec, "camera")
+    and not EmbedSlot.has_fallback(spec)
     and EmbedSlot.has_fallback(updated)
     and wire.kind == "wasm"
     and wire.mode == "integrate"

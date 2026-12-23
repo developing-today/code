@@ -148,48 +148,16 @@ expect match Anniversary.next({ year: 9999, month: 12, day: 31 }, leap_only) {
 expect Anniversary.is_valid_rule(leap_only)
 expect !Anniversary.is_valid_rule({ month: 4, day: 31, feb29: Anniversary.Feb29Policy.Feb28 })
 expect !Anniversary.is_valid_rule({ month: 0, day: 1, feb29: Anniversary.Feb29Policy.Feb28 })
-# Date and Failure are nominal types without is_eq, so these oracles
-# compare through match patterns and field reads rather than ==.
-date_is : Try(Recurrence.Date, Anniversary.Failure), U64, U64, U64 -> Bool
-date_is = |result, year, month, day| match result {
-    Ok(date) => date.year == year and date.month == month and date.day == day
-    Err(_) => Bool.False
-}
-
-bool_is : Try(Bool, Anniversary.Failure), Bool -> Bool
-bool_is = |result, expected| match result {
-    Ok(value) => value == expected
-    Err(_) => Bool.False
-}
-
-days_is : Try(U64, Anniversary.Failure), U64 -> Bool
-days_is = |result, expected| match result {
-    Ok(value) => value == expected
-    Err(_) => Bool.False
-}
-
-expect date_is(Anniversary.on_year(2024, leap_only), 2024, 2, 29)
-expect date_is(Anniversary.on_year(2100, { ..leap_only, feb29: Anniversary.Feb29Policy.Feb28 }), 2100, 2, 28)
-expect date_is(Anniversary.on_year(2100, { ..leap_only, feb29: Anniversary.Feb29Policy.Mar1 }), 2100, 3, 1)
-expect match Anniversary.on_year(2100, leap_only) {
-    Err(Anniversary.Failure.NoLaterDate) => Bool.True
-    _ => Bool.False
-}
-expect match Anniversary.on_year(0, leap_only) {
-    Err(Anniversary.Failure.InvalidToday) => Bool.True
-    _ => Bool.False
-}
-expect match Anniversary.on_year(2026, { month: 2, day: 30, feb29: Anniversary.Feb29Policy.Feb28 }) {
-    Err(Anniversary.Failure.InvalidRule) => Bool.True
-    _ => Bool.False
-}
-expect bool_is(Anniversary.occurs_on({ year: 2024, month: 2, day: 29 }, leap_only), Bool.True)
-expect bool_is(Anniversary.occurs_on(century, leap_only), Bool.False)
-expect bool_is(Anniversary.occurs_on(century, { ..leap_only, feb29: Anniversary.Feb29Policy.Feb28 }), Bool.True)
-expect bool_is(Anniversary.occurs_on({ year: 2100, month: 3, day: 1 }, { ..leap_only, feb29: Anniversary.Feb29Policy.Mar1 }), Bool.True)
-expect days_is(Anniversary.days_until(century, leap_only), 1461)
-expect days_is(Anniversary.days_until(century, { ..leap_only, feb29: Anniversary.Feb29Policy.Feb28 }), 0)
-expect match Anniversary.days_until({ year: 9999, month: 12, day: 31 }, leap_only) {
-    Err(Anniversary.Failure.NoLaterDate) => Bool.True
-    _ => Bool.False
-}
+expect Anniversary.on_year(2024, leap_only) == Ok({ year: 2024, month: 2, day: 29 })
+expect Anniversary.on_year(2100, { ..leap_only, feb29: Anniversary.Feb29Policy.Feb28 }) == Ok({ year: 2100, month: 2, day: 28 })
+expect Anniversary.on_year(2100, { ..leap_only, feb29: Anniversary.Feb29Policy.Mar1 }) == Ok({ year: 2100, month: 3, day: 1 })
+expect Anniversary.on_year(2100, leap_only) == Err(Anniversary.Failure.NoLaterDate)
+expect Anniversary.on_year(0, leap_only) == Err(Anniversary.Failure.InvalidToday)
+expect Anniversary.on_year(2026, { month: 2, day: 30, feb29: Anniversary.Feb29Policy.Feb28 }) == Err(Anniversary.Failure.InvalidRule)
+expect Anniversary.occurs_on({ year: 2024, month: 2, day: 29 }, leap_only) == Ok(Bool.True)
+expect Anniversary.occurs_on(century, leap_only) == Ok(Bool.False)
+expect Anniversary.occurs_on(century, { ..leap_only, feb29: Anniversary.Feb29Policy.Feb28 }) == Ok(Bool.True)
+expect Anniversary.occurs_on({ year: 2100, month: 3, day: 1 }, { ..leap_only, feb29: Anniversary.Feb29Policy.Mar1 }) == Ok(Bool.True)
+expect Anniversary.days_until(century, leap_only) == Ok(1461)
+expect Anniversary.days_until(century, { ..leap_only, feb29: Anniversary.Feb29Policy.Feb28 }) == Ok(0)
+expect Anniversary.days_until({ year: 9999, month: 12, day: 31 }, leap_only) == Err(Anniversary.Failure.NoLaterDate)
