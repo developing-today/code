@@ -264,8 +264,15 @@ func TestMCPTaskConnectionOwnershipSurvivesStoreReopen(t *testing.T) {
 	}
 	for _, method := range []string{"tasks/get", "tasks/result"} {
 		got := protoJSON(t, s2.HandleOn(ctx, other, mcpserver.Request(4, method, map[string]any{"taskId": ownerless.TaskID})))
-		if strings.Contains(got, `"code":-32602`) || !strings.Contains(got, "v1-result") {
+		if strings.Contains(got, `"code":-32602`) {
 			t.Errorf("%s from connection-b did not retain ownerless /v1 access: %s", method, got)
+			continue
+		}
+		if method == "tasks/get" && !strings.Contains(got, ownerless.TaskID) {
+			t.Errorf("tasks/get from connection-b omitted ownerless /v1 task: %s", got)
+		}
+		if method == "tasks/result" && !strings.Contains(got, "v1-result") {
+			t.Errorf("tasks/result from connection-b omitted ownerless /v1 result: %s", got)
 		}
 	}
 }
