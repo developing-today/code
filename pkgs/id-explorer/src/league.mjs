@@ -126,6 +126,17 @@ function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
   return rows;
 }
 
+// Receipt mode (live/replay) describes evidence. Game mode and build
+// describe the competition. Keep the winning row and its proof together.
+function replayKey(playerId, receipt, cohort, scope = "") {
+  return JSON.stringify([scope, playerId, receipt.buildSha256, receipt.gameMode, cohort]);
+}
+
+function betterReplay(candidate, previous) {
+  return !previous || candidate.score > previous.score ||
+    (candidate.score === previous.score && compareLeaderboardRows(candidate, previous) < 0);
+}
+
 // Pure deterministic shard merge (S13.11):
 // `topN(mergeShardStandings(perGameShards)) === topN(global)` with ties,
 // strict weak ordering, trust/mode intersection, and hard Pool exclusion.
@@ -185,7 +196,13 @@ export function mergeShardStandings(shards, { limit = GLOBAL_LIMIT, includeOffli
           continue;
         }
       }
-      const key = JSON.stringify([raw.playerId, effTrust, nextTickAssisted, offline, adjusted, normScope, cohort]);
+      // Merge already classified rows. A receipt never upgrades a trust tier.
+      const replay = (effTrust === "verified" || effTrust === "audited") &&
+        typeof raw.receipt?.buildSha256 === "string" && /^[a-f0-9]{64}$/.test(raw.receipt.buildSha256) &&
+        (raw.receipt.gameMode == null || typeof raw.receipt.gameMode === "string");
+      const key = replay
+        ? replayKey(raw.playerId, raw.receipt, cohort, normScope)
+        : JSON.stringify([raw.playerId, effTrust, nextTickAssisted, offline, adjusted, normScope, cohort]);
       const cand = {
         ...raw,
         scope: normScope,
@@ -198,7 +215,7 @@ export function mergeShardStandings(shards, { limit = GLOBAL_LIMIT, includeOffli
         updatedAt: normUpdatedAt(raw.updatedAt),
       };
       const existing = bestByKey.get(key);
-      if (!existing || compareLeaderboardRows(cand, existing) < 0) {
+      if (replay ? betterReplay(cand, existing) : !existing || compareLeaderboardRows(cand, existing) < 0) {
         bestByKey.set(key, cand);
       }
     }
@@ -852,10 +869,9 @@ async function generalizedStandings(query, env, viewer, opts) {
       // exact proof. A smaller witnessed result cannot hide a larger replay.
       if (trustFilter === "audited" && row.trust !== "audited" ||
           trustFilter === "verified" && row.trust !== "verified") return;
-      const key = JSON.stringify([row.playerId, row.receipt.buildSha256, row.receipt.gameMode, row.cohort]);
+      const key = replayKey(row.playerId, row.receipt, row.cohort);
       const prev = verifiedMap.get(key);
-      if (!prev || row.score > prev.score ||
-          (row.score === prev.score && compareLeaderboardRows(row, prev) < 0)) verifiedMap.set(key, row);
+      if (betterReplay(row, prev)) verifiedMap.set(key, row);
     } else {
       pushBest(selfMap, row);
     }
