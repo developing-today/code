@@ -4,11 +4,11 @@ Canonical reference for the implemented guest-to-host capability declaration
 (`wants`) and event protocol in `pkgs/id/crates/id-caps/src/world_caps.rs` and
 `pkgs/id/crates/id-caps/src/world_caps/catalog.rs`.
 
-> Note on doc drift: `pkgs/id/examples/roc-world/ABI.md` (outside `id-caps`)
-> currently lists only 11 runtime providers and 6 platform modules and omits
-> `MAX_LOC_WATCHES = 4`, duplicate-key rejection, the `args` object-or-null
-> rule, and the optional advisory `"reason"` field on refusal events. A
-> follow-up issue tracks updating `ABI.md` to match this contract.
+> Note on `ABI.md` alignment: `pkgs/id/examples/roc-world/ABI.md` (outside
+> `id-caps`) is now aligned with this contract on the nine `platform.roc`
+> modules, `MAX_LOC_WATCHES = 4`, duplicate-key rejection, the `args`
+> object-or-null rule, and the optional advisory `"reason"` field on refusal
+> events. This document remains the canonical full provider catalog.
 
 ## 1. Document Schema (`parse_wants`)
 

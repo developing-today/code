@@ -206,7 +206,7 @@ const PACKAGED_BY_ID = new Map(packagedApps.map(app => [app.id, app]));
 const WEB_APP_IDS = new Set([...courses.map(([id])=>id), "super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
 const SERVICE_IDS = new Set(["atlas-notes", "meeting-planner"]);
 const LINE_MODE_FALSE_IDS = new Set([
-  "ant-colony-sim", "atlas-notes", "bricks", "defender-scroll", "harbor-hex", "light-trails",
+  "ant-colony-sim", "atlas-notes", "bricks", "defender-scroll", "light-trails",
   "meeting-planner", "pacifism", "paddle-ball", "rhythm-lanes", "space-invaders", "trio-drop",
   "twinstick-arena",
 ]);
@@ -332,7 +332,7 @@ const HAS_PAUSE_NEXT_TICK_IDS = new Set([
 
 // Exact purity declarations extracted from checked-in pkgs/id/**/app.toml [platforms].purity.
 const IMPURE_IDS = new Set([
-  "ant-colony-sim", "asteroids", "bellhop-peak", "berzerk-rooms", "bomber-arena", "bricks",
+  "ant-colony-sim", "asteroids", "atc-sequencing", "bellhop-peak", "berzerk-rooms", "boids-flock", "bomber-arena", "bricks",
   "bridge-builder", "burrow-bell", "cal-personal", "cave-copter", "centipede-trail", "checkers",
   "chess", "comet-rally", "core-graph", "crank-castle", "defender-scroll", "dockyard-dash",
   "domino-topple", "drift-salvage", "falling-sand-lab", "file-explorer", "fish-tank-sim",
@@ -343,7 +343,7 @@ const IMPURE_IDS = new Set([
   "orbit-sweep", "pacifism", "paddle-ball", "paper-comet", "particle-playground", "phpbb",
   "pinball-table", "pinwheel-pier", "pipe-puzzle", "rain-diver", "rhythm-lanes", "ribbon-rush",
   "river-crossing", "sheets", "sonar-hunt", "space-invaders", "sprite-studio", "ssh-viewer",
-  "sticky-didit", "switchback", "telnet-viewer", "territory", "tide-lines", "timers",
+  "sticky-didit", "stunt-bike-trials", "switchback", "telnet-viewer", "territory", "tide-lines", "timers",
   "tower-defense-grid", "traffic-flow-sim", "trio-drop", "tunnel-digger", "twinstick-arena",
   "twitter", "vector-tank", "volt-vault",
 ]);

@@ -46,10 +46,13 @@ make each key on its own device with `wg genkey` and `wg pubkey`. IPv4 only.
 
 ## Platforms, build, and test
 
-Per `app.toml`, this pure, permission-free app (`purity = "pure"`,
-`permissions = []`, `default_surface = "semantic"`, `line_mode = true`, web
-adapter route `/wireguard-planner`) targets `roc-world`, `roc-web-wasm`, and
-`roc-stdio` from the shared `core/App.roc` package:
+Per `app.toml` (`id = "wireguard-planner"`, `version = "0.1.0"`, `[program]
+kind = "roc-world"`, `source = "program/"`), this pure, permission-free app
+(`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`,
+`line_mode = true`, `wasm_bundle = "web/wireguard-planner-web.wasm"`, web
+adapter route `/wireguard-planner`) targets `roc-world`, `roc-web-wasm`,
+`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
+`roc-ssh` from the shared `core/App.roc` package (`wants = |_model| "{}"`):
 
 ```sh
 roc test core/main.roc        # 30 in-source expect checks
