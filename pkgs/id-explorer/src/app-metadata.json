@@ -182,6 +182,47 @@
     ],
     "title": "Aquarium Stocking & Water-Change Calculator"
   },
+  "arc-sling": {
+    "cabinetIcon": "/try/store/cabinet-icons/arc-sling.svg",
+    "category": "game",
+    "era": "modern-mobile",
+    "genres": [
+      "arcade",
+      "physics",
+      "puzzle",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "arc-sling",
+    "mechanics": [
+      "slingshot-ballistics",
+      "wind",
+      "destructible-blocks",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "screenshot": "/try/store/screenshots/arc-sling.png",
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "physics",
+      "progression",
+      "puzzle",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Arc Sling"
+  },
   "archivists-conspiracy": {
     "cabinetIcon": "/try/store/cabinet-icons/archivists-conspiracy.svg",
     "category": "game",
@@ -1303,6 +1344,44 @@
     ],
     "title": "Burrow Bell"
   },
+  "cage-sudoku": {
+    "cabinetIcon": "/try/store/cabinet-icons/cage-sudoku.svg",
+    "category": "game",
+    "era": "classic-tabletop",
+    "genres": [
+      "puzzle",
+      "logic"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "cage-sudoku",
+    "mechanics": [
+      "arithmetic-cages",
+      "pencil-notes",
+      "hints",
+      "undo",
+      "multiple-sizes"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "puzzle",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "screenshot": "/try/store/screenshots/cage-sudoku.png",
+    "tags": [
+      "cli",
+      "game",
+      "logic",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Cage Sudoku"
+  },
   "cairn": {
     "cabinetIcon": "/try/store/cabinet-icons/cairn.svg",
     "category": "game",
@@ -1792,6 +1871,45 @@
       "world"
     ],
     "title": "Centipede Trail"
+  },
+  "chain-blobs": {
+    "cabinetIcon": "/try/store/cabinet-icons/chain-blobs.svg",
+    "category": "game",
+    "era": "1990s-arcade",
+    "genres": [
+      "arcade",
+      "puzzle",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "chain-blobs",
+    "mechanics": [
+      "gravity-chains",
+      "flood-fill-pops",
+      "nuisance-clearing",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "screenshot": "/try/store/screenshots/chain-blobs.png",
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "progression",
+      "puzzle",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Chain Blobs"
   },
   "checkers": {
     "cabinetIcon": "/try/store/cabinet-icons/checkers.svg",
@@ -2970,6 +3088,46 @@
       "world"
     ],
     "title": "Doubling Cube Drills"
+  },
+  "daily-lexicon": {
+    "cabinetIcon": "/try/store/cabinet-icons/daily-lexicon.svg",
+    "category": "game",
+    "era": "modern-mobile",
+    "genres": [
+      "word",
+      "daily",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "daily-lexicon",
+    "mechanics": [
+      "daily-seed",
+      "duplicate-aware-feedback",
+      "streaks",
+      "clues",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "word",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "screenshot": "/try/store/screenshots/daily-lexicon.png",
+    "tags": [
+      "cli",
+      "daily",
+      "game",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "word",
+      "world"
+    ],
+    "title": "Daily Lexicon"
   },
   "data-schema-format": {
     "cabinetIcon": "/try/store/cabinet-icons/data-schema-format.svg",
@@ -7758,6 +7916,48 @@
     ],
     "title": "Ohm, LED and Divider"
   },
+  "orb-merge": {
+    "cabinetIcon": "/try/store/cabinet-icons/orb-merge.svg",
+    "category": "game",
+    "era": "modern-mobile",
+    "genres": [
+      "casual",
+      "physics",
+      "merge",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "orb-merge",
+    "mechanics": [
+      "drop-physics",
+      "tier-merge",
+      "combos",
+      "multi-replay-overlay",
+      "high-score"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "casual",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "screenshot": "/try/store/screenshots/orb-merge.png",
+    "tags": [
+      "casual",
+      "cli",
+      "game",
+      "merge",
+      "physics",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Orb Merge"
+  },
   "orbit": {
     "cabinetIcon": "/try/store/cabinet-icons/orbit.svg",
     "category": "game",
@@ -8909,6 +9109,46 @@
     ],
     "title": "Print Fit"
   },
+  "prism-match": {
+    "cabinetIcon": "/try/store/cabinet-icons/prism-match.svg",
+    "category": "game",
+    "era": "modern-mobile",
+    "genres": [
+      "puzzle",
+      "match-3",
+      "casual"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "prism-match",
+    "mechanics": [
+      "cascade-combos",
+      "auto-shuffle",
+      "hints",
+      "stage-targets",
+      "high-score"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "puzzle",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "screenshot": "/try/store/screenshots/prism-match.png",
+    "tags": [
+      "casual",
+      "cli",
+      "game",
+      "match-3",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Prism Match"
+  },
   "prism-quay": {
     "cabinetIcon": "/try/store/cabinet-icons/prism-quay.svg",
     "category": "game",
@@ -9634,6 +9874,45 @@
       "world"
     ],
     "title": "Ribbon Rush"
+  },
+  "riichi-mahjong": {
+    "cabinetIcon": "/try/store/cabinet-icons/riichi-mahjong.svg",
+    "category": "game",
+    "era": "classic-tabletop",
+    "genres": [
+      "board",
+      "tabletop",
+      "multiplayer"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "riichi-mahjong",
+    "mechanics": [
+      "sha256-wall-commit",
+      "yaku-scoring",
+      "shanghai-solitaire",
+      "points-conservation"
+    ],
+    "playStyle": "pvp",
+    "players": "1-4",
+    "primaryGenre": "board",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "screenshot": "/try/store/screenshots/riichi-mahjong.png",
+    "tags": [
+      "board",
+      "cli",
+      "game",
+      "multiplayer",
+      "progression",
+      "pvp",
+      "tabletop",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Riichi Mahjong"
   },
   "river-crossing": {
     "cabinetIcon": "/try/store/cabinet-icons/river-crossing.svg",
@@ -11039,6 +11318,45 @@
       "world"
     ],
     "title": "Stitch & Row Counter"
+  },
+  "stix-slice": {
+    "cabinetIcon": "/try/store/cabinet-icons/stix-slice.svg",
+    "category": "game",
+    "era": "1980s-arcade",
+    "genres": [
+      "arcade",
+      "action",
+      "replay-overlay"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "stix-slice",
+    "mechanics": [
+      "area-capture",
+      "fast-slow-draw",
+      "qix-hazards",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "arcade",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "screenshot": "/try/store/screenshots/stix-slice.png",
+    "tags": [
+      "action",
+      "arcade",
+      "cli",
+      "game",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Stix Slice"
   },
   "street-brawler": {
     "cabinetIcon": "/try/store/cabinet-icons/street-brawler.svg",
