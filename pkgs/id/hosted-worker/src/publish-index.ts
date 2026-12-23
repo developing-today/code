@@ -95,6 +95,8 @@ export const PUBLISH_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
    )`,
   `CREATE INDEX IF NOT EXISTS publish_index_entry_by_tenant
      ON publish_index_entry (tenant_id, published_at DESC, content_hash)`,
+  `CREATE INDEX IF NOT EXISTS publish_index_entry_by_tenant_kind
+     ON publish_index_entry (tenant_id, kind, published_at DESC, content_hash)`,
 ];
 
 /** The publish_record kind vocabulary (tenancy baseline §2.1). */
@@ -189,6 +191,7 @@ const PREIMAGE_DOMAIN_BYTES = TEXT_ENCODER.encode(PREIMAGE_DOMAIN);
 const PUBLISH_KIND_SET: ReadonlySet<string> = new Set(PUBLISH_KINDS);
 const EVEN_HEX_RE = /^(?:[0-9a-fA-F]{2})*$/;
 const CONTENT_HASH_RE = /^[0-9a-f]{64}$/;
+const DIGEST_HEX_RE = /^[0-9a-fA-F]{64}$/;
 
 /**
  * The canonical signed preimage: domain-separated, every field the
@@ -301,11 +304,13 @@ export async function publish(
 
   // (4) Semantic validation: the declared digest must match the
   // presented bytes, the content hash must be a content address,
-  // and the kind must be in the closed vocabulary.
+  // and the kind must be in the closed vocabulary. Reject malformed
+  // hex digests before hashing potentially large artifact payloads.
   if (
     !CONTENT_HASH_RE.test(input.contentHash) ||
     !PUBLISH_KIND_SET.has(input.kind) ||
     !artifact.envelopeId ||
+    !DIGEST_HEX_RE.test(artifact.digest) ||
     artifact.digest.toLowerCase() !== (await sha256Hex(artifact.artifactBytes))
   )
     return { ok: false, reason: "invalid_artifact" };
@@ -346,25 +351,22 @@ export async function publish(
   )
     return { ok: false, reason: "gate_refused" };
 
-  // (6) Replay: an admitted envelope id is spent, and content this
-  // tenant already has live in the public plane is already granted —
-  // a second grant for it is a replay, not a new publish.
-  if (one(sql, "SELECT publish_id FROM publish_record WHERE publish_id = ? LIMIT 1", artifact.envelopeId))
-    return { ok: false, reason: "replay" };
-  if (
-    one(
+  // (6) Replay + atomic commit: consolidate the three replay probes
+  // into a single EXISTS query inside the transaction so concurrent
+  // publishes cannot race between replay verification and insertion.
+  const admitted = atomically(sql, () => {
+    const replay = one(
       sql,
-      "SELECT publish_id FROM publish_record WHERE tenant_id = ? AND content_hash = ? AND retracted_at IS NULL LIMIT 1",
+      `SELECT 1 AS hit
+       WHERE EXISTS (SELECT 1 FROM publish_record WHERE publish_id = ?)
+          OR EXISTS (SELECT 1 FROM publish_record WHERE tenant_id = ? AND content_hash = ? AND retracted_at IS NULL)
+          OR EXISTS (SELECT 1 FROM publish_index_entry WHERE content_hash = ?)`,
+      artifact.envelopeId,
       input.tenantId,
       input.contentHash,
-    ) ||
-    one(sql, "SELECT publish_id FROM publish_index_entry WHERE content_hash = ? LIMIT 1", input.contentHash)
-  )
-    return { ok: false, reason: "replay" };
-
-  // Admitted: the record and the index entry commit together or
-  // not at all.
-  atomically(sql, () => {
+      input.contentHash,
+    );
+    if (replay) return false;
     sql.exec(
       "INSERT INTO publish_record (publish_id, tenant_id, content_hash, kind, signed_artifact, published_at, retracted_at, policy_version) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
       artifact.envelopeId,
@@ -383,7 +385,9 @@ export async function publish(
       input.kind,
       nowIso,
     );
+    return true;
   });
+  if (!admitted) return { ok: false, reason: "replay" };
   return { ok: true, publishId: artifact.envelopeId, contentHash: input.contentHash, publishedAt: nowIso };
 }
 
