@@ -1,6 +1,7 @@
 import lib.RocCap
 import kit.Tape
 import rng.Rng
+import kit.Record
 
 # Gravity Gunner: an orbital shooter with no direct steering.
 #
@@ -293,11 +294,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    points = score(m).to_str()
-    result = "{\"app_id\":\"orbit-arcade\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":\"${m.phase}\",\"summary\":\"Gravity Gunner ${m.phase} on ${level(m)}, ${points} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"kills\":${m.kills.to_str()},\"wrecks\":${m.wrecks.to_str()},\"hull\":${m.hull.to_str()},\"fuel\":${m.fuel.to_str()},\"beats\":${m.beats.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "orbit-arcade", title: "Gravity Gunner", phase: m.phase, level: level(m), difficulty: m.difficulty, score: score(m),
+    fields: [{ name: "kills", value: m.kills }, { name: "wrecks", value: m.wrecks }, { name: "hull", value: m.hull }, { name: "fuel", value: m.fuel }, { name: "beats", value: m.beats }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 

@@ -472,6 +472,8 @@ function normalizePetname(value){
   return Array.from(text).length<=20&&/^[\p{L}\p{N}][\p{L}\p{M}\p{N} _'’-]*$/u.test(text)?text:null
 }
 
+export const PETNAME_PAGE=256
+
 export function openFriends(sql){
   sql.exec(`CREATE TABLE IF NOT EXISTS friend_edges(
     owner TEXT NOT NULL,
@@ -554,15 +556,24 @@ export function openFriends(sql){
     const items=rows.slice(0,cap).map(r=>({peer:r.peer,pet:r.pet,updatedAt:r.updated_at}))
     return {items,nextCursor:hasMore?items.at(-1).peer:null}
   }
-  function exportPetnamesJsonl(owner){
+  // Export one page at most as large as an import, so every page can be
+  // imported again as it is, and a 6,400-entry book never loads in one read.
+  function exportPetnamesJsonl(owner,{cursor='',limit=PETNAME_PAGE}={}){
     if(!address(owner))return {error:'Invalid account.'}
-    const rows=[...sql.exec('SELECT peer,pet FROM friend_petnames WHERE owner=? ORDER BY peer',owner)]
-    return {jsonl:rows.map(r=>JSON.stringify({owner,peer:r.peer,pet:r.pet})).join('\n'),count:rows.length}
+    const cap=Math.max(1,Math.min(PETNAME_PAGE,Number.isInteger(limit)?limit:PETNAME_PAGE))
+    const rows=[...sql.exec('SELECT peer,pet FROM friend_petnames WHERE owner=? AND peer>? ORDER BY peer LIMIT ?',
+      owner,typeof cursor==='string'?cursor:'',cap+1)]
+    const page=rows.slice(0,cap)
+    return {
+      jsonl:page.map(r=>JSON.stringify({owner,peer:r.peer,pet:r.pet})).join('\n'),
+      count:page.length,
+      nextCursor:rows.length>cap?page.at(-1).peer:null,
+    }
   }
   function importPetnamesJsonl(owner,jsonl,now=Date.now()){
     if(!address(owner)||typeof jsonl!=='string')return {error:'Invalid import.'}
     const lines=jsonl.split('\n').map(l=>l.trim()).filter(Boolean)
-    if(lines.length>256)return {error:'Import exceeds 256 entries.'}
+    if(lines.length>PETNAME_PAGE)return {error:`Import exceeds ${PETNAME_PAGE} entries.`}
     // Validate every line before mutating SQLite so malformed input leaves zero partial writes.
     const parsed=[]
     for(const line of lines){
@@ -612,7 +623,7 @@ export async function friendsRoute(sql,request,now=Date.now(),storage=null){
     if(op==='list')return Response.json(store.list(actor,{cursor:body.cursor,limit:body.limit}))
     if(op==='set_petname')return Response.json(store.setPetname(actor,body.peer,body.pet,now))
     if(op==='list_petnames')return Response.json(store.listPetnames(actor,{cursor:body.cursor,limit:body.limit}))
-    if(op==='export_petnames')return Response.json(store.exportPetnamesJsonl(actor))
+    if(op==='export_petnames')return Response.json(store.exportPetnamesJsonl(actor,{cursor:body.cursor,limit:body.limit}))
     if(op==='import_petnames')return Response.json(store.importPetnamesJsonl(actor,body.jsonl,now))
     return DENIED_RESPONSE()
   })

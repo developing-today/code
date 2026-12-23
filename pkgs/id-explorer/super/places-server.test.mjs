@@ -2971,3 +2971,67 @@ test('#27688 policy oracle • admission and continued access require identical 
   }
   assert.equal(permits(place,owner,0,{}),true)
 })
+
+test('#27792 pagination oracle • 640 and 6,400 friends and petnames page by key with bounded reads, and paged export imports back',async t=>{
+  const {openFriends,PETNAME_PAGE}=await import('./places-server.mjs')
+  for(const count of [640,6400]){
+    const storage=await dbFor(t)
+    if(!storage)return
+    const f=openFriends(storage.sql)
+    const peers=Array.from({length:count},(_,i)=>'u-'+((i+1)*2654435761%4294967296).toString(16).padStart(8,'0')+'f'.repeat(24))
+    storage.transactionSync(()=>{
+      for(const [i,peer] of peers.entries()){
+        f.request(owner,peer,1000+i)
+        f.accept(peer,owner,1000+i)
+        f.setPetname(owner,peer,'Friend '+i,1000+i)
+      }
+    })
+    const sorted=[...peers].sort()
+    // Each page is one primary-key range read, never a scan or a temporary sort.
+    for(const query of ['SELECT peer,state,updated_at FROM friend_edges WHERE owner=? AND peer>? ORDER BY peer LIMIT ?',
+      'SELECT peer,pet,updated_at FROM friend_petnames WHERE owner=? AND peer>? ORDER BY peer LIMIT ?',
+      'SELECT peer,pet FROM friend_petnames WHERE owner=? AND peer>? ORDER BY peer LIMIT ?']){
+      const plan=storage.sql.exec('EXPLAIN QUERY PLAN '+query,owner,'',101).map(r=>r.detail).join(' | ')
+      assert.match(plan,/SEARCH .*USING (INDEX|PRIMARY KEY)/,plan)
+      assert.doesNotMatch(plan,/TEMP B-TREE|SCAN /,plan)
+    }
+    const walk=(read,limit)=>{
+      const seen=[],times=[]
+      let cursor='',pages=0
+      do{
+        const start=performance.now()
+        const page=read({cursor,limit})
+        times.push(performance.now()-start)
+        assert.ok(page.items.length<=limit)
+        seen.push(...page.items.map(i=>i.peer))
+        cursor=page.nextCursor
+        pages++
+      }while(cursor)
+      times.sort((a,b)=>a-b)
+      return {seen,pages,p95:times[Math.ceil(times.length*.95)-1]}
+    }
+    const friends=walk(o=>f.list(owner,o),100)
+    assert.deepEqual(friends.seen,sorted)
+    assert.equal(friends.pages,Math.ceil(count/100))
+    const pets=walk(o=>f.listPetnames(owner,o),100)
+    assert.deepEqual(pets.seen,sorted)
+    console.log(`#27792 N=${count} list p95=${friends.p95.toFixed(3)}ms petnames p95=${pets.p95.toFixed(3)}ms over ${friends.pages} pages`)
+    // A paged export never exceeds the import limit, and every page imports back as it is.
+    const target=await dbFor(t)
+    const g=openFriends(target.sql)
+    let cursor='',pages=0,total=0
+    do{
+      const page=f.exportPetnamesJsonl(owner,{cursor,limit:10000})
+      assert.ok(page.count<=PETNAME_PAGE)
+      assert.equal(page.jsonl.split('\n').filter(Boolean).length,page.count)
+      assert.deepEqual(target.transactionSync(()=>g.importPetnamesJsonl(owner,page.jsonl,5)),{imported:page.count})
+      total+=page.count
+      cursor=page.nextCursor
+      pages++
+    }while(cursor)
+    assert.equal(total,count)
+    assert.equal(pages,Math.ceil(count/PETNAME_PAGE))
+    assert.deepEqual(walk(o=>g.listPetnames(owner,o),100).seen,sorted)
+    assert.equal(g.listPetnames(owner,{cursor:sorted[9],limit:1}).items[0].pet,'Friend '+peers.indexOf(sorted[10]))
+  }
+})

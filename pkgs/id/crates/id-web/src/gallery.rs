@@ -746,13 +746,11 @@ mod tests {
         let chess = bundle("chess", 1, "The classic board game.", &["board"]);
         let hash = chess.manifest().content_hash.clone();
         let dir = tempfile::tempdir().unwrap();
-        let gallery = Arc::new(RwLock::new(Gallery::open_dir(dir.path(), AdmitAll).unwrap()));
+        let gallery = Arc::new(RwLock::new(
+            Gallery::open_dir(dir.path(), AdmitAll).unwrap(),
+        ));
         let app = app(Some(gallery.clone()));
-        gallery
-            .write()
-            .unwrap()
-            .publish(&chess.to_bytes())
-            .unwrap();
+        gallery.write().unwrap().publish(&chess.to_bytes()).unwrap();
         let tomb = SignedProgramTombstone::sign(
             &ProgramTombstone {
                 record: chess.identity(),

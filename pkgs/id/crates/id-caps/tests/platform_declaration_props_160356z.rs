@@ -51,7 +51,10 @@ fn make_valid_declaration(
         expires_at,
         components,
         offered_capabilities,
-        reserved_extensions: RESERVED_EXTENSIONS.iter().map(|s| (*s).to_owned()).collect(),
+        reserved_extensions: RESERVED_EXTENSIONS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
     }
 }
 

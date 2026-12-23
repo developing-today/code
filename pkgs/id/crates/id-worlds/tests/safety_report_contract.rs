@@ -35,7 +35,9 @@ fn safety_report_intake_and_persistent_log_roundtrip() {
 
     let dir = tempfile::tempdir().unwrap();
     let mut log = ReportLog::new();
-    let fact = log.file(signed.clone(), &scope, now, Some(dir.path())).unwrap();
+    let fact = log
+        .file(signed.clone(), &scope, now, Some(dir.path()))
+        .unwrap();
     assert_eq!(fact.sequence, 1);
     assert_eq!(log.len(), 1);
     assert!(log.get(&signed.id()).is_some());

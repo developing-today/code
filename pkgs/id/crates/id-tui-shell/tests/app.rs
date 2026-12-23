@@ -420,19 +420,25 @@ fn wrapped_chat_can_scroll_to_its_start_and_hold_position_during_arrival() {
     for frame in &server[..3] {
         host(&mut app, frame);
     }
-    let event = |sequence: u64, data: String| json!({
-        "type": "event",
-        "event": {
-            "sequence": sequence,
-            "participant_id": 1,
-            "kind": {"kind": "chat", "data": data},
-        }
-    });
-    host(&mut app, &event(5, format!("START {} END", "界".repeat(28))));
+    let event = |sequence: u64, data: String| {
+        json!({
+            "type": "event",
+            "event": {
+                "sequence": sequence,
+                "participant_id": 1,
+                "kind": {"kind": "chat", "data": data},
+            }
+        })
+    };
+    host(
+        &mut app,
+        &event(5, format!("START {} END", "界".repeat(28))),
+    );
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(24, 7)).unwrap();
     let mut chat = |app: &App| {
         terminal.draw(|frame| app.draw(frame)).unwrap();
-        (1..=2).flat_map(|y| (1..23).map(move |x| (x, y)))
+        (1..=2)
+            .flat_map(|y| (1..23).map(move |x| (x, y)))
             .map(|point| terminal.backend().buffer().cell(point).unwrap().symbol())
             .collect::<String>()
     };
@@ -447,14 +453,16 @@ fn wrapped_chat_can_scroll_to_its_start_and_hold_position_during_arrival() {
     assert!(before.contains("START"));
     assert!(!before.contains("END"));
 
-    host(&mut app, &event(6, format!("NEW {} NEWEND", "a".repeat(64))));
+    host(
+        &mut app,
+        &event(6, format!("NEW {} NEWEND", "a".repeat(64))),
+    );
     assert_eq!(chat(&app), before);
     for _ in 0..12 {
         key(&mut app, Key::Down);
     }
     assert!(chat(&app).contains("NEWEND"));
 }
-
 
 #[test]
 fn narrowing_a_scrolled_chat_keeps_the_same_bottom_message() {
@@ -465,14 +473,17 @@ fn narrowing_a_scrolled_chat_keeps_the_same_bottom_message() {
         host(&mut app, frame);
     }
     let send = |app: &mut App, sequence: u64, data: String| {
-        host(app, &json!({
-            "type": "event",
-            "event": {
-                "sequence": sequence,
-                "participant_id": 1,
-                "kind": {"kind": "chat", "data": data},
-            }
-        }));
+        host(
+            app,
+            &json!({
+                "type": "event",
+                "event": {
+                    "sequence": sequence,
+                    "participant_id": 1,
+                    "kind": {"kind": "chat", "data": data},
+                }
+            }),
+        );
     };
     for seq in 5..17 {
         send(&mut app, seq, format!("previous {seq}"));

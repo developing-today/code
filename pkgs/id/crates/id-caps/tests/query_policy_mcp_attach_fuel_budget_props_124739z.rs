@@ -58,7 +58,13 @@ fn sens_from_u8(v: u8) -> QuerySensitivity {
     }
 }
 
-fn make_grant(id: &str, parent: Option<&str>, payer: &str, executor: Option<&str>, expires: u64) -> BudgetGrant {
+fn make_grant(
+    id: &str,
+    parent: Option<&str>,
+    payer: &str,
+    executor: Option<&str>,
+    expires: u64,
+) -> BudgetGrant {
     BudgetGrant {
         grant_id: id.to_owned(),
         parent: parent.map(str::to_owned),

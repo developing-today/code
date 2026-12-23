@@ -8,13 +8,14 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
-use id_sync::wire_frame::{
-    ErrorCode, FrameError, FrameKind, FrameV1, SCHEMA_MAJOR, carrier,
-};
+use id_sync::wire_frame::{ErrorCode, FrameError, FrameKind, FrameV1, SCHEMA_MAJOR, carrier};
 use proptest::prelude::*;
 
 fn ext_strategy() -> impl Strategy<Value = Vec<(u16, Vec<u8>)>> {
-    prop::collection::vec((1u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..=32)), 0..=4)
+    prop::collection::vec(
+        (1u16..=u16::MAX, prop::collection::vec(any::<u8>(), 0..=32)),
+        0..=4,
+    )
 }
 
 fn valid_frame_strategy() -> impl Strategy<Value = FrameV1> {

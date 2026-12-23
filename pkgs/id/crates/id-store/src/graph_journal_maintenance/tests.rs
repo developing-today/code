@@ -1938,10 +1938,23 @@ fn prune_tombstone_identity_is_stable_for_the_same_signer_set() {
     let b = key_from_seed(11);
     let c = key_from_seed(12);
     let policy = policy_of(4, 2, &[&a, &b, &c]);
-    let genesis = make_genesis(JournalMode::StrictChain, &[&writer], policy.clone(), "order");
+    let genesis = make_genesis(
+        JournalMode::StrictChain,
+        &[&writer],
+        policy.clone(),
+        "order",
+    );
     store.put_genesis(&genesis).unwrap();
     let (entries, accs) = build_chain_with_skips(&store, &genesis, &writer, 4);
-    let cp = make_checkpoint(&genesis, &writer, &entries[3], accs[3], None, None, &[&a, &b]);
+    let cp = make_checkpoint(
+        &genesis,
+        &writer,
+        &entries[3],
+        accs[3],
+        None,
+        None,
+        &[&a, &b],
+    );
     store.ingest_checkpoint(&cp).unwrap();
 
     let canonical = tomb_cp(&cp, 0, &policy, &[&a, &b, &c], None, "compact fixture");

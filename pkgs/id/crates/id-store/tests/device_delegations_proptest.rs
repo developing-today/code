@@ -32,16 +32,21 @@ fn arb_delegation() -> impl Strategy<Value = DeviceDelegation> {
         "[a-z0-9]{1,8}",
         arb_id(),
         arb_id(),
-        prop_oneof![Just(DeviceDelegationKind::Add), Just(DeviceDelegationKind::Revoke)],
+        prop_oneof![
+            Just(DeviceDelegationKind::Add),
+            Just(DeviceDelegationKind::Revoke)
+        ],
         arb_id(),
     )
-        .prop_map(|(event_id, account, device, kind, signer)| DeviceDelegation {
-            event_id,
-            account,
-            device,
-            kind,
-            signer,
-        })
+        .prop_map(
+            |(event_id, account, device, kind, signer)| DeviceDelegation {
+                event_id,
+                account,
+                device,
+                kind,
+                signer,
+            },
+        )
 }
 
 proptest! {

@@ -39,5 +39,8 @@ fn extension_encoding_returns_unsupported_encoding_without_affecting_siblings() 
             encoding: Encoding::Extension("base32".to_owned()),
         })
     );
-    assert!(reg.select(&IdUri::parse("id://h/docs/abc").unwrap()).is_ok());
+    assert!(
+        reg.select(&IdUri::parse("id://h/docs/abc").unwrap())
+            .is_ok()
+    );
 }

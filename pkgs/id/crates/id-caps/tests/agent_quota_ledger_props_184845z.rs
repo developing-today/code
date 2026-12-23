@@ -17,10 +17,8 @@ fn quota_of(frames: u64, tool_calls: u64, program_invocations: u64) -> Quota {
 fn class_with(budget: Quota, replenishment: Option<(u64, Quota)>) -> QuotaClass {
     QuotaClass {
         budget,
-        replenishment: replenishment.map(|(every_secs, amount)| Replenishment {
-            every_secs,
-            amount,
-        }),
+        replenishment: replenishment
+            .map(|(every_secs, amount)| Replenishment { every_secs, amount }),
     }
 }
 

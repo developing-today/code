@@ -105,7 +105,9 @@ pub struct PeersOptions {
 /// Validate `ID_DHT_BOOTSTRAP` syntax locally even for local-only peer commands
 /// (`--abuse`, `--rpc` without a remote node) without enforcing `--dht` when
 /// DHT itself is not invoked by the local query.
-pub(crate) fn validate_local_dht_bootstrap_env(dht_bootstrap: Option<&std::ffi::OsStr>) -> Result<()> {
+pub(crate) fn validate_local_dht_bootstrap_env(
+    dht_bootstrap: Option<&std::ffi::OsStr>,
+) -> Result<()> {
     if let Some(raw) = dht_bootstrap {
         super::serve::discovery_wiring::validate_dht_bootstrap(raw)?;
     }
@@ -462,7 +464,8 @@ async fn query_remote_peers(
         std::env::var_os("ID_DHT_BOOTSTRAP").as_deref(),
     )?;
     let mut builder = id_core::connectivity::public_builder(relay_policy).secret_key(client_key);
-    builder = super::serve::discovery_wiring::apply_relay_and_dht_guard(builder, dht_policy, &guard)?;
+    builder =
+        super::serve::discovery_wiring::apply_relay_and_dht_guard(builder, dht_policy, &guard)?;
     if !no_mdns {
         builder = builder.address_lookup(MdnsAddressLookup::builder());
     }
@@ -621,8 +624,8 @@ async fn discover_via_gossip(
         std::env::var_os("ID_PUBLIC_RELAY").as_deref(),
         std::env::var_os("ID_DHT_BOOTSTRAP").as_deref(),
     )?;
-    let mut builder = id_core::connectivity::public_builder(relay_policy)
-        .secret_key(client_key.clone());
+    let mut builder =
+        id_core::connectivity::public_builder(relay_policy).secret_key(client_key.clone());
     builder = super::serve::discovery_wiring::apply_relay_and_dht_guard(
         builder,
         &dht_policy,
@@ -787,9 +790,17 @@ mod tests {
 
     #[tokio::test]
     async fn crawl_peers_refuses_negative_depth_before_networking() {
-        let err = crawl_peers(&[], -1, 1000, 30, false, false, &id_sync::dht::DhtPolicy::Off)
-            .await
-            .unwrap_err();
+        let err = crawl_peers(
+            &[],
+            -1,
+            1000,
+            30,
+            false,
+            false,
+            &id_sync::dht::DhtPolicy::Off,
+        )
+        .await
+        .unwrap_err();
         assert!(err.to_string().contains("depth must be non-negative"));
     }
 
@@ -1290,9 +1301,17 @@ mod tests {
             .await
             .expect("crawl succeeds");
         assert_eq!(crawled.len(), 3);
-        let uncapped = crawl_peers(&seeds, 0, 1000, 1, true, true, &id_sync::dht::DhtPolicy::Off)
-            .await
-            .expect("crawl succeeds");
+        let uncapped = crawl_peers(
+            &seeds,
+            0,
+            1000,
+            1,
+            true,
+            true,
+            &id_sync::dht::DhtPolicy::Off,
+        )
+        .await
+        .expect("crawl succeeds");
         assert_eq!(uncapped.len(), 5);
         let zero = crawl_peers(&seeds, 0, 0, 1, true, true, &id_sync::dht::DhtPolicy::Off)
             .await
@@ -1396,7 +1415,14 @@ mod tests {
             validate_local_dht_bootstrap_env(Some(OsStr::new("127.0.0.1:6881,10.0.0.2:6882")))
                 .is_ok()
         );
-        for bad in ["", "   ", "bad", "127.0.0.1:0", "0.0.0.0:6881", "127.0.0.1:6881,"] {
+        for bad in [
+            "",
+            "   ",
+            "bad",
+            "127.0.0.1:0",
+            "0.0.0.0:6881",
+            "127.0.0.1:6881,",
+        ] {
             assert!(
                 validate_local_dht_bootstrap_env(Some(OsStr::new(bad))).is_err(),
                 "expected local peers check to reject {bad:?}"

@@ -32,7 +32,13 @@ fn apply_position_projects_entities_and_enforces_position_invariants() {
     assert!(mapped_entity(&world, "actor-1").is_some());
 
     let mismatch = apply_position(&mut world, &schema, 2, &d1).unwrap_err();
-    assert!(matches!(mismatch, ProjectionError::PositionMismatch { expected: 2, found: 1 }));
+    assert!(matches!(
+        mismatch,
+        ProjectionError::PositionMismatch {
+            expected: 2,
+            found: 1
+        }
+    ));
 
     let order = apply_position(&mut world, &schema, 1, &d1).unwrap_err();
     assert!(matches!(order, ProjectionError::PositionOrder));
