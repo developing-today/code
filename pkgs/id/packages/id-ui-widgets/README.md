@@ -100,6 +100,21 @@ It omits the active, Waiting and Out rows. An idle panel keeps its
 existing Ready order. Use this for display only; it does not advance
 the turn or decide who can act.
 
+### Announce turn-order changes
+
+After a new encounter snapshot validates, compare it with the last
+displayed panel using `TurnOrder.transition(previous, current)`.
+Announce the current round or active participant when their change
+flags are set. Resolve a newly active participant from the current
+panel; an empty active entry means nobody has the turn.
+
+Join additions and status changes to rows in the current snapshot.
+For removals, use labels from the previous snapshot, since they no
+longer exist in the current one. A label edit or reorder alone does
+not produce these events: redraw the rows without announcing a turn
+or status change. This is a comparison of two snapshots, not a log
+of any intervening actions.
+
 `TradeReview.difference(review, current)` explains a revised fictional
 inventory offer. It reports revision changes and per-side item quantity
 changes, with zero representing a missing item. Modified and removed
