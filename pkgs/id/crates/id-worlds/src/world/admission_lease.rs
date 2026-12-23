@@ -483,4 +483,34 @@ mod tests {
             Err(AdmissionLeaseError::UnsupportedVersion)
         );
     }
+
+    #[test]
+    fn test_blank_and_control_world_ids_are_refused() {
+        for bad_world in ["", "   ", "world\nid", "world\0id"] {
+            assert!(SignedAdmissionLease::issue(bad_world, &writer(), ISSUED, HOUR_MS).is_none());
+            let forged = sign(
+                AdmissionLease {
+                    version: ADMISSION_LEASE_VERSION,
+                    world_id: bad_world.to_owned(),
+                    source: source_of(&writer()),
+                    issued_at_unix_ms: ISSUED,
+                    expires_at_unix_ms: ISSUED + HOUR_MS,
+                },
+                &writer(),
+            );
+            assert_eq!(
+                forged.verify(source_of(&writer()), bad_world, ISSUED),
+                Err(AdmissionLeaseError::WrongWorld)
+            );
+        }
+    }
+
+    #[test]
+    fn test_remaining_ms_is_zero_before_issued_at() {
+        let lease = SignedAdmissionLease::issue(WORLD, &writer(), ISSUED, HOUR_MS).unwrap();
+        assert_eq!(lease.remaining_ms(ISSUED - 1), 0);
+        assert_eq!(lease.remaining_ms(0), 0);
+        assert_eq!(lease.remaining_ms(ISSUED), HOUR_MS);
+        assert_eq!(lease.remaining_ms(ISSUED + HOUR_MS), 0);
+    }
 }
