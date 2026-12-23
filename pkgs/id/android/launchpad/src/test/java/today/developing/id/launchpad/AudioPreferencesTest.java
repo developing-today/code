@@ -85,4 +85,33 @@ public class AudioPreferencesTest {
         assertEquals(AudioPreferences.DEFAULT.captions, parsed.captions);
         assertEquals(AudioPreferences.DEFAULT.reducedMotion, parsed.reducedMotion);
     }
+
+    @Test public void valueSemanticsAndChannelTogglesMatchEffectiveAudibility() {
+        AudioPreferences roundTrip = AudioPreferences.decode(AudioPreferences.DEFAULT.encode());
+        assertEquals(AudioPreferences.DEFAULT, roundTrip);
+        assertEquals(AudioPreferences.DEFAULT.hashCode(), roundTrip.hashCode());
+        assertTrue(AudioPreferences.DEFAULT.isDefault());
+        assertTrue(AudioPreferences.DEFAULT.isAudible());
+        assertTrue(AudioPreferences.DEFAULT.toString().contains("sfxPercent=72"));
+
+        AudioPreferences muted = AudioPreferences.DEFAULT.withMuted(true);
+        assertFalse(muted.isDefault());
+        assertFalse(muted.isAudible());
+
+        AudioPreferences sfxOnly = muted.withSfxEnabled(true).withMusicEnabled(false);
+        assertFalse(sfxOnly.muted);
+        assertTrue(sfxOnly.sfx);
+        assertFalse(sfxOnly.music);
+        assertTrue(sfxOnly.isAudible());
+
+        AudioPreferences bothDisabled = sfxOnly.withSfxEnabled(false);
+        assertTrue(bothDisabled.muted);
+        assertFalse(bothDisabled.isAudible());
+
+        AudioPreferences reEnabledMusic = bothDisabled.withMusicEnabled(true);
+        assertFalse(reEnabledMusic.muted);
+        assertTrue(reEnabledMusic.music);
+        assertTrue(reEnabledMusic.isAudible());
+        assertFalse(reEnabledMusic.withReducedMotion(true).isAudible());
+    }
 }
