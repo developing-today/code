@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 ## Vector Tank: a first-person wireframe tank duel in a walled arena.
 ##
@@ -352,7 +353,7 @@ update = |model, _player, raw| {
             update_event(model, text)
         } else {
             args = List.keep_if(Str.split_on(text, " "), |part| part != "")
-            command = lower(List.get(args, 0) ?? "")
+            command = RocText.lowercase(List.get(args, 0) ?? "")
             count = List.len(args)
             action = action_of(command)
             if count == 1 and action != 99 and model.phase == "play" {
@@ -649,12 +650,6 @@ set_str : List(Str), U64, Str -> List(Str)
 set_str = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
 }
 
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }

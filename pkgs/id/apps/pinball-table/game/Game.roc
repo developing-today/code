@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 ## Pinball Table: one table in fixed-point physics.
 ##
@@ -359,7 +360,7 @@ allowed = |m, action| if m.phase == "over" { Bool.False } else if action >= 4 { 
 
 action_of : List(Str) -> U64
 action_of = |args| {
-    word = lower(List.get(args, 0) ?? "")
+    word = RocText.lowercase(List.get(args, 0) ?? "")
     count = List.len(args)
     if count == 1 and (word == "." or word == "wait") {
         0
@@ -388,7 +389,7 @@ update = |model, _player, raw| {
         update_event(model, text)
     } else {
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
-        command = lower(List.get(args, 0) ?? "")
+        command = RocText.lowercase(List.get(args, 0) ?? "")
         action = action_of(args)
         if action != 99 and allowed(model, action) {
             act(model, action)
@@ -597,12 +598,6 @@ set_str : List(Str), U64, Str -> List(Str)
 set_str = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
 }
 
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }

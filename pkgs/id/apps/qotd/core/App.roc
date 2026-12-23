@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Quote of the Day (QOTD) — Pure deterministic daily quote viewer.
 ##
@@ -403,12 +404,12 @@ truncate_banner_120 = |raw| {
     bytes = Str.to_utf8(raw)
     total_chars = utf8_char_count_bytes(bytes)
     if total_chars <= 120 {
-        bytes_to_str(bytes)
+        RocText.text_of(bytes)
     } else {
         cut = byte_offset_for_chars(bytes, 0, List.len(bytes), 0, 119)
         prefix = List.sublist(bytes, { start: 0, len: cut })
         with_ellipsis = List.concat(prefix, [226, 128, 166])
-        bytes_to_str(with_ellipsis)
+        RocText.text_of(with_ellipsis)
     }
 }
 
@@ -633,11 +634,11 @@ split_once_byte = |s, sep| {
     len = List.len(bytes)
     pos = find_byte(bytes, sep, 0, len)
     if pos >= len {
-        { found: Bool.False, left: bytes_to_str(bytes), right: "" }
+        { found: Bool.False, left: RocText.text_of(bytes), right: "" }
     } else {
         left_b = List.sublist(bytes, { start: 0, len: pos })
         right_b = List.sublist(bytes, { start: pos + 1, len: len - pos - 1 })
-        { found: Bool.True, left: bytes_to_str(left_b), right: bytes_to_str(right_b) }
+        { found: Bool.True, left: RocText.text_of(left_b), right: RocText.text_of(right_b) }
     }
 }
 
@@ -655,7 +656,7 @@ tail_after_first_space = |s| {
     if i2 >= len {
         ""
     } else {
-        bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 }))
+        RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 }))
     }
 }
 
@@ -668,7 +669,7 @@ skip_non_spaces = |bytes, idx, len|
     if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 trim_str : Str -> Str
-trim_str = |s| bytes_to_str(trim_spaces_bytes(Str.to_utf8(Line.format_line(s))))
+trim_str = |s| RocText.text_of(trim_spaces_bytes(Str.to_utf8(Line.format_line(s))))
 
 trim_spaces_bytes : List(U8) -> List(U8)
 trim_spaces_bytes = |bytes| {
@@ -684,12 +685,6 @@ trim_end_idx = |bytes, end|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Unit Expect Tests -----------------------------------------------------
 

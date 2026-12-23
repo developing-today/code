@@ -2,6 +2,7 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import layout.Layout
+import lib.RocText
 
 ## Notion Workspace & Structured Database Pages.
 ##
@@ -314,7 +315,7 @@ parse_md_blocks : Str -> List(Block)
 parse_md_blocks = |md| {
     lines = Line.split_newlines_bytes(Str.to_utf8(md))
     List.fold(lines, [], |acc, lbytes| {
-        s = bytes_to_str(lbytes)
+        s = RocText.text_of(lbytes)
         if s == "" {
             acc
         } else if Str.starts_with(s, "# ") {
@@ -506,7 +507,7 @@ tail_after_first_space = |s| {
     if i2 >= len {
         ""
     } else {
-        bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 }))
+        RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 }))
     }
 }
 
@@ -519,9 +520,9 @@ split_first_word = |s| {
     len = List.len(bytes)
     i0 = skip_spaces(bytes, 0, len)
     i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
+    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
     i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
+    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
     { first: first, rest: rest }
 }
 
@@ -539,12 +540,6 @@ clamp_u32 = |n, fallback|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Expect tests ----------------------------------------------------------
 

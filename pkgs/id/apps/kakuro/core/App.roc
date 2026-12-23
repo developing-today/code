@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import rng.Rng
+import lib.RocText
 
 ## kakuro: a cross-sum puzzle. Black clue cells give the sum of the white
 ## run to their right and the run below them; fill each white cell with a
@@ -532,7 +533,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "phase", value: RocJson.String(model.phase) },
     { key: "width", value: num(model.width) },
     { key: "height", value: num(model.height) },
-    { key: "shape", value: RocJson.Array(List.map(seq(model.height), |r| RocJson.String(bytes_to_str(List.map(seq(model.width), |c| if bool_at(model.white, r * model.width + c) { 46 } else { 35 }))))) },
+    { key: "shape", value: RocJson.Array(List.map(seq(model.height), |r| RocJson.String(RocText.text_of(List.map(seq(model.width), |c| if bool_at(model.white, r * model.width + c) { 46 } else { 35 }))))) },
     { key: "clues", value: RocJson.Array(List.map(model.runs, |run| RocJson.String("${run_name(model, run)} ${U64.to_str(run.sum)}"))) },
     { key: "entries", value: RocJson.Array(List.map(model.entries, num)) },
     { key: "marks", value: RocJson.Array(List.map(model.marks, num)) },
@@ -575,11 +576,11 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "KAKURO-1" {
+        if RocJson.get_string_or(obj, "v", "") != "KAKURO-1" {
             init(0)
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
-            viewer = json_str_or(obj, "viewer", "p1")
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
             moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
             steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or List.len(moves) > max_moves or !(List.any(viewers, |v| v == viewer)) {
@@ -589,7 +590,7 @@ restore = |raw| match RocJson.decode(raw) {
                 if Str.starts_with(played.last_msg, "ERROR") or List.len(played.moves) != List.len(moves) {
                     init(0)
                 } else {
-                    { ..played, viewer: viewer, steps: steps, last_msg: json_str_or(obj, "last_msg", "") }
+                    { ..played, viewer: viewer, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
                 }
             }
         }
@@ -635,12 +636,6 @@ seq_into = |acc, n| {
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
     if count > 18 or start + count > List.len(bytes) {
@@ -666,12 +661,6 @@ parse_u64_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => RocJson.as_string_or(v, fallback)
-    Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str

@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 ## Peg Solitaire on the 33-hole English cross board. A peg jumps
 ## orthogonally over a neighbouring peg into the empty hole beyond, and the
@@ -159,7 +160,7 @@ tier = |model| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed) }
     } else if command == "undo" and List.len(args) == 1 {
@@ -376,12 +377,6 @@ restore = |text| match RocJson.decode(text) {
 
 range : U64, U64 -> List(U64)
 range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
 
 json_strings : List(Str) -> RocJson
 json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))

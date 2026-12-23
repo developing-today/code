@@ -2,6 +2,7 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import layout.Layout
+import lib.RocText
 
 ## Vault / Zettelkasten / Wiki.
 ##
@@ -244,7 +245,7 @@ parse_markdown = |content| {
     fm = extract_frontmatter_bytes(bytes, len)
     links = extract_wikilinks_bytes(bytes, 0, len, [])
     {
-        raw: bytes_to_str(bytes),
+        raw: RocText.text_of(bytes),
         frontmatter: fm,
         links: links,
     }
@@ -256,7 +257,7 @@ extract_frontmatter_bytes : List(U8), U64 -> Str
 extract_frontmatter_bytes = |bytes, len| {
     if len >= 4 and byte_at(bytes, 0) == 45 and byte_at(bytes, 1) == 45 and byte_at(bytes, 2) == 45 and byte_at(bytes, 3) == 10 {
         match find_closing_fence(bytes, 4, len) {
-            Ok(end_idx) => bytes_to_str(List.sublist(bytes, { start: 4, len: end_idx - 4 }))
+            Ok(end_idx) => RocText.text_of(List.sublist(bytes, { start: 4, len: end_idx - 4 }))
             Err(_) => ""
         }
     } else {
@@ -295,7 +296,7 @@ extract_wikilinks_bytes = |bytes, idx, len, acc| {
         match find_close_brackets(bytes, idx + 2, len, len) {
             Ok(link) => {
                 target_bytes = List.sublist(bytes, { start: idx + 2, len: link.target_end - (idx + 2) })
-                target = bytes_to_str(target_bytes)
+                target = RocText.text_of(target_bytes)
                 next_acc = if target != "" and !List.any(acc, |x| x == target) {
                     List.append(acc, target)
                 } else {
@@ -485,7 +486,7 @@ encode_id_component = |text| {
             List.concat(out, [37, hex_upper(b / 16), hex_upper(b % 16)])
         }
     })
-    bytes_to_str(encoded)
+    RocText.text_of(encoded)
 }
 
 hex_upper : U8 -> U8
@@ -588,7 +589,7 @@ tail_after_first_space = |s| {
     if i2 >= len {
         ""
     } else {
-        bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 }))
+        RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 }))
     }
 }
 
@@ -598,9 +599,9 @@ split_first_word = |s| {
     len = List.len(bytes)
     i0 = skip_spaces(bytes, 0, len)
     i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
+    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
     i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
+    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
     { first: first, rest: rest }
 }
 
@@ -624,12 +625,6 @@ clamp_u32 = |n, fallback|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Unit expect tests -----------------------------------------------------
 
