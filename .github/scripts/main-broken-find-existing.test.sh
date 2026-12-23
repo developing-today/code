@@ -13,10 +13,11 @@ mkdir -p "$TMP/bin"
 
 cat >"$TMP/bin/gh" <<'GH'
 #!/usr/bin/env bash
-# Fake gh: only `gh issue list ...` is supported; it prints the JSON
-# stored in $FAKE_ISSUES_JSON.
-if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
-  cat "$FAKE_ISSUES_JSON"
+# Fake gh: only the paginated issue-list API request is supported. It
+# emits canned API pages in gh's --slurp output shape.
+if [ "$1" = "api" ] && [ "$2" = "--paginate" ] && [ "$3" = "--slurp" ] \
+  && [ "$4" = "repos/developing-today/code/issues?state=all&labels=main-broken&per_page=100" ]; then
+  jq -c 'if all(.[]; type == "array") then . else [.] end' "$FAKE_ISSUES_JSON"
   exit 0
 fi
 echo "fake gh: unsupported invocation: $*" >&2
@@ -124,12 +125,10 @@ for spec in "extra-arg" "nonnumeric-run"; do
   [ "$code" -eq 2 ] || fail "$spec should exit 2 (got $code)"
 done
 
-# Case 9 (#23828): a full 200-entry page (possible truncation), a
-# misshapen entry, and a misshapen GH_REPO are exit 2, never
+# Case 9 (#23828): a misshapen entry and a misshapen GH_REPO are exit 2, never
 # "no existing issue".
-jq -n '[range(200) | {number: (1000 + .), state: "CLOSED", body: "unrelated"}]' >"$TMP/full.json"
 echo '[{"number": 9528, "state": "open", "body": "Breakage-ID: f846e6189265"}]' >"$TMP/lower.json"
-for spec in full lower badrepo; do
+for spec in lower badrepo; do
   set +e
   if [ "$spec" = "badrepo" ]; then
     PATH="$TMP/bin:$PATH" FAKE_ISSUES_JSON="$TMP/none.json" \
@@ -142,6 +141,23 @@ for spec in full lower badrepo; do
   set -e
   [ "$code" -eq 2 ] || fail "$spec should exit 2 (got $code)"
 done
+
+# Case 12: paginate past the former 200-item ceiling, and do not treat
+# a pull request carrying the label as a breakage issue.
+jq -n '[range(201) | {number: (1000 + .), state: "CLOSED", body: "unrelated"}]' >"$TMP/page-one.json"
+cat >"$TMP/page-two.json" <<'JSON'
+[{"number": 1300, "state": "OPEN", "body": "Breakage-ID: f846e6189265"}]
+JSON
+# A page collection models `gh api --paginate --slurp` and exercises a
+# match beyond the former first-page limit.
+printf '[%s,%s]\n' "$(cat "$TMP/page-one.json")" "$(cat "$TMP/page-two.json")" >"$TMP/paged.json"
+[ "$(PATH="$TMP/bin:$PATH" FAKE_ISSUES_JSON="$TMP/paged.json" GH_REPO=developing-today/code BID=f846e6189265 RUN_ID=43392267205 bash "$SCRIPT")" = "$(printf '1300\topen')" ] ||
+  fail "matching issue on a later page must be found"
+cat >"$TMP/pr-only.json" <<'JSON'
+[{"number": 1301, "state": "OPEN", "body": "Breakage-ID: f846e6189265", "pull_request": {"url": "https://api.github.com/repos/developing-today/code/pulls/1301"}}]
+JSON
+[ -z "$(PATH="$TMP/bin:$PATH" FAKE_ISSUES_JSON="$TMP/pr-only.json" GH_REPO=developing-today/code BID=f846e6189265 RUN_ID=43392267205 bash "$SCRIPT")" ] ||
+  fail "pull request must not match as a breakage issue"
 
 # Case 10 (#23987): a zero-padded RUN_ID canonicalizes and still
 # matches the canonical run URL (never a duplicate filing); all-zero
