@@ -36,7 +36,7 @@ import {
 import { closeDownloadMenu, toggleDownloadMenu } from "./download-menu";
 import { closeImageBrowser } from "./image-browser";
 import { createNavigation } from "./navigation";
-import { resolveSaveFilename } from "./save-filename";
+import { captureRenameTarget, resolveSaveFilename } from "./save-filename";
 import { type FileTag, fileOrigin, parseTagsResponse, parseTagWsEvent, shortId, tagProvenance } from "./tags-response";
 import { createEditorTagLoadGuard } from "./editor-tag-load";
 import { isCopyFileResponse, isNewFileResponse, isRenameFileResponse, isSaveFileResponse } from "./file-op-responses";
@@ -1458,10 +1458,13 @@ async function init(): Promise<void> {
       const archive = confirm("Archive the original name as a backup?");
 
       const renameBtn = document.getElementById("rename-btn") as HTMLButtonElement | null;
+      const page = editorContainer ?? viewerActions;
+      if (!page) return;
+      const stillHere = captureRenameTarget(page, () => this.collab?.editor?.view);
       const editorView = this.collab?.editor?.view ?? null;
       let navigatingAfterRename = false;
       const showRenameError = (): void => {
-        if (!renameBtn) return;
+        if (!renameBtn || !stillHere()) return;
         renameBtn.disabled = false;
         renameBtn.textContent = "error!";
         setTimeout(() => {
@@ -1483,6 +1486,8 @@ async function init(): Promise<void> {
           : editorView
             ? await this.saveFile()
             : { ok: true as const };
+        // The user may have opened another document while the save drained.
+        if (!stillHere()) return;
         if (!flushResult.ok) {
           console.error("[id] Rename cancelled: current edits could not be saved");
           showRenameError();
@@ -1508,6 +1513,8 @@ async function init(): Promise<void> {
         }
 
         const result: unknown = await response.json();
+        // A completed move must never close a replacement editor.
+        if (!stillHere()) return;
         if (!isRenameFileResponse(result)) {
           console.error("[id] Rename failed: unexpected /api/rename response shape", result);
           showRenameError();
@@ -1527,8 +1534,8 @@ async function init(): Promise<void> {
         console.error("[id] Rename error:", err);
         showRenameError();
       } finally {
-        if (!navigatingAfterRename) this.renameSaveLocked = false;
-        if (!navigatingAfterRename && editorView && this.collab?.editor?.view === editorView) {
+        if (!navigatingAfterRename && stillHere()) this.renameSaveLocked = false;
+        if (!navigatingAfterRename && editorView && stillHere()) {
           editorView.setProps({ editable: () => true });
         }
       }
