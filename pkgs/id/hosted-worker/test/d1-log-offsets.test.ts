@@ -177,10 +177,11 @@ test("the D1 rehome keeps the Durable Object's offsets, and D1 numbers on", asyn
   const batches = await mixedBatches();
   const source = doStore();
   for (const [i, batch] of batches.entries()) source.ingestBatch(batch, NOW + i);
-  const { store: target } = await d1Store();
+  const { store: target, db } = await d1Store();
   await rehomeEventLog(source, target, NOW + 10);
   assert.deepEqual(shape(await target.logOffsetsAfter(0)), shape(source.logOffsetsAfter(0)));
   assert.equal(await target.logHead(), source.logHead());
+  assert.deepEqual(db.prepare("SELECT group_id FROM bridge_consumer_groups").all(), []);
   // Adoption again is harmless.
   assert.equal(await adoptLogOffsets(source, target), source.logOffsetsAfter(0).length);
   const c = await importIdKey(new Uint8Array(32).fill(85));
@@ -226,3 +227,38 @@ function fakeD1Wrap(db: DatabaseSync): D1Binding {
     },
   };
 }
+
+test("the D1 rehome copies consumer-group cursors without their leases", async () => {
+  const batches = await mixedBatches();
+  const sourceDb = new DatabaseSync(":memory:");
+  const sql = {
+    exec(query: string, ...params: unknown[]) {
+      const stmt = sourceDb.prepare(query);
+      if (/^\s*select/i.test(query)) {
+        const rows = stmt.all(...(params as never[])) as Record<string, unknown>[];
+        return { toArray: () => rows };
+      }
+      stmt.run(...(params as never[]));
+      return { toArray: () => [] as Record<string, unknown>[] };
+    },
+  };
+  for (const statement of BRIDGE_SCHEMA) sql.exec(statement);
+  const source = new BridgeStore(sql as never);
+  for (const [i, batch] of batches.entries()) source.ingestBatch(batch, NOW + i);
+  sql.exec(
+    `INSERT INTO bridge_consumer_groups (group_id, committed, lease_id, lease_holder, lease_until, lease_from, lease_to, created_ms, updated_ms)
+     VALUES ('search', 3, 'l1', 'w1', ${NOW + 60_000}, 4, 5, ${NOW}, ${NOW}), ('meter', 0, NULL, NULL, NULL, NULL, NULL, ${NOW}, ${NOW})`,
+  );
+  const { store: target, db } = await d1Store();
+  await rehomeEventLog(source, target, NOW + 10);
+  assert.deepEqual(
+    db
+      .prepare("SELECT group_id, committed, lease_id FROM bridge_consumer_groups ORDER BY group_id")
+      .all()
+      .map((r) => ({ ...r })),
+    [
+      { group_id: "meter", committed: 0, lease_id: null },
+      { group_id: "search", committed: 3, lease_id: null },
+    ],
+  );
+});

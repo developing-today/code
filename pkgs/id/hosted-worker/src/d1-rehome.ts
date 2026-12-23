@@ -320,6 +320,7 @@ export async function adoptLogOffsets(source: BridgeStore, target: D1BridgeStore
     page = source.logOffsetsAfter(page[page.length - 1]!.offset, 4096);
   }
   await target.replaceLogOffsets(rows, source.logHead(), source.logReservedEnd());
+  await target.importConsumerGroups(source.consumerGroupCursors(), Date.now());
   if (!(await target.logOffsetsReady()) || (await target.logHead()) !== source.logHead()) {
     throw new RehomeError("rehome_mismatch", "the D1 commit order does not match the source after adoption");
   }

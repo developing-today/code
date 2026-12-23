@@ -45,6 +45,8 @@ function encodeWireBatch(events: Uint8Array[]): Uint8Array {
   return out;
 }
 
+import { CONSUMER_SCHEMA } from "./log-consumers.ts";
+
 export interface SqlStorageLike {
   exec(
     query: string,
@@ -90,6 +92,8 @@ export const BRIDGE_SCHEMA: string[] = [
      author TEXT NOT NULL, seq INTEGER NOT NULL,
      kind TEXT NOT NULL CHECK (kind IN ('event', 'fork')),
      UNIQUE (author, seq, kind))`,
+  // #22870 slice 2: consumer-group cursors live beside the log.
+  ...CONSUMER_SCHEMA,
 ];
 
 /** One entry of the log's commit order (#22870). */
@@ -214,6 +218,14 @@ export class BridgeStore {
    * in the log before offsets existed, minus one (0 when none were). */
   logReservedEnd(): number {
     return this.backfillMeta()?.end ?? 0;
+  }
+
+  /** Each consumer group's cursor, for the D1 rehome to carry over. */
+  consumerGroupCursors(): { group: string; committed: number }[] {
+    return this.sql
+      .exec("SELECT group_id, committed FROM bridge_consumer_groups ORDER BY group_id")
+      .toArray()
+      .map((r) => ({ group: String(r.group_id), committed: Number(r.committed) }));
   }
 
   /** Commit-order entries after `after`, oldest first. */
