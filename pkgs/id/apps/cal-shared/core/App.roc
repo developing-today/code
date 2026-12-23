@@ -763,7 +763,7 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
             replicas = List.keep_if(List.map(json_array_or(obj, "replicas"), restore_replica), |r| valid_name(r.name))
             current = RocJson.get_string_or(obj, "current", "")
             viewer = RocJson.get_string_or(obj, "viewer", "")
-            days = json_u64_or(obj, "days", 7)
+            days = RocJson.get_u64_or(obj, "days", 7)
             if List.is_empty(replicas) or !(List.any(replicas, |r| r.name == current)) {
                 base
             } else {
@@ -772,10 +772,10 @@ restore_model = |raw| match RocJson.decode_bounded(raw, snapshot_bytes) {
                     replicas: replicas,
                     current: current,
                     viewer: if valid_name(viewer) { viewer } else { current },
-                    from: max_u64(json_u64_or(obj, "from", base.from), 1),
+                    from: max_u64(RocJson.get_u64_or(obj, "from", base.from), 1),
                     days: if days == 0 or days > 62 { 7 } else { days },
                     show_freebusy: RocJson.get_bool_or(obj, "show_freebusy", Bool.False),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY cal-shared")),
                 }
             }
@@ -790,7 +790,7 @@ restore_replica = |item| {
         Err(_) => ""
     })
     ops = OrderedLog.normalize(List.keep_oks(lines, parse_op_line), op_id, op_lt)
-    with_log(name, json_u64_or(item, "seq", 1), ops)
+    with_log(name, RocJson.get_u64_or(item, "seq", 1), ops)
 }
 
 # --- Formatting and parsing helpers ----------------------------------------
@@ -955,15 +955,6 @@ encode_snapshot : RocJson -> Str
 encode_snapshot = |val| match RocJson.encode_document(val) {
     Ok(s) => s
     Err(_) => crash "Unable to encode replica snapshot"
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 json_array_or : RocJson, Str -> List(RocJson)

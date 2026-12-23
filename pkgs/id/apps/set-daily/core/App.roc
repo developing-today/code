@@ -400,7 +400,7 @@ restore = |raw| match RocJson.decode(raw) {
         if json_str_or(obj, "v", "") != "SETDAILY1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
             found = List.map(RocJson.get_array_or(obj, "found", []), |v| positions(json_as_str(v)))
             if seed < 1 or seed > max_seed {
                 init(0)
@@ -414,9 +414,9 @@ restore = |raw| match RocJson.decode(raw) {
                     {
                         ..base,
                         found: found,
-                        hints: json_u64_or(obj, "hints", 0),
+                        hints: RocJson.get_u64_or(obj, "hints", 0),
                         journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
-                        steps: json_u64_or(obj, "steps", 0),
+                        steps: RocJson.get_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY set-daily")),
                     }
                 }
@@ -487,15 +487,6 @@ json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
     Ok(s) => parse_u64_or(s, 99)
     Err(_) => 99
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 

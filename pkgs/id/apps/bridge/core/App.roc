@@ -500,7 +500,7 @@ restore = |raw| {
         match RocJson.decode(raw) {
             Err(_) => init(0)
             Ok(obj) => {
-                seed = json_u64_or(obj, "seed", 1000000007)
+                seed = RocJson.get_u64_or(obj, "seed", 1000000007)
                 viewer = json_str_or(obj, "viewer", "n")
                 version = json_str_or(obj, "v", "")
                 if (version != "BRIDGE1" and version != "BRIDGE2") or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
@@ -692,15 +692,6 @@ json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
     Ok(s) => parse_u64_or(s, 0)
     Err(_) => 0
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 # --- SHA-256 ---------------------------------------------------------------

@@ -697,10 +697,10 @@ restore = |raw| match RocJson.decode(raw) {
         if json_str_or(obj, "v", "") != "RUMMY500-1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
             viewer = json_str_or(obj, "viewer", "p1")
             moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
-            steps = json_u64_or(obj, "steps", 0)
+            steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or List.len(moves) > max_moves or !(seat_index(viewer) < max_seats or viewer == "spectator") {
                 init(0)
             } else {
@@ -856,15 +856,6 @@ json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
     Ok(s) => parse_u64_or(s, 0)
     Err(_) => 0
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 # --- Tests ---------------------------------------------------------------------
