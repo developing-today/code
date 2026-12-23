@@ -8,6 +8,12 @@
 //! - `40` for temporary failures
 //! - `51` / `59` for not-found and bad-request errors
 //! - `60` for client-certificate-required routes.
+//!
+//! Exported submodules:
+//! - [`curator`]: `#18845` slice 2 curator filing fetched Gemini pages and
+//!   `=>` links as citable graph objects under `id_caps::creation_cap`.
+//! - [`preflight`]: pre-connect metadata transport (`/.id-preflight` and
+//!   `/.id-preflight.json`) and honest `roc-gemini` `PlatformDeclaration`.
 
 pub mod curator;
 pub mod preflight;
