@@ -142,14 +142,19 @@ parse_json_control = |raw| match RocJson.decode(raw) {
                 }
             }
         } else if cmd == "tick" {
-            dt = match RocJson.get(doc, "dt") {
-                Ok(v) => json_u64(v) ?? 0
+            match RocJson.get(doc, "dt") {
+                Ok(v) => match json_u64(v) {
+                    Ok(dt) => Tick(dt)
+                    Err(_) => Unknown
+                }
                 Err(_) => match RocJson.get(doc, "interval") {
-                    Ok(v) => json_u64(v) ?? 0
-                    Err(_) => 0
+                    Ok(v) => match json_u64(v) {
+                        Ok(dt) => Tick(dt)
+                        Err(_) => Unknown
+                    }
+                    Err(_) => Tick(0)
                 }
             }
-            Tick(dt)
         } else if cmd == "settings" {
             match RocJson.get(doc, "settings") {
                 Ok(sub) => match RocJson.encode(sub) {
@@ -275,3 +280,11 @@ expect Commands.is_lifecycle_control(Commands.parse_host_control("tick 16")) == 
 expect Commands.control_name(Commands.parse_host_control("{\"cmd\":\"resume\"}")) == "resume"
 expect Commands.control_name(Commands.parse_host_control("settings mode=timed")) == "settings"
 expect Commands.control_name(Commands.parse_host_control("invalid")) == "unknown"
+
+# Parity: JSON tick/time.tick rejects malformed dt/interval values like text `tick <dt>`.
+expect Commands.parse_host_control("{\"cmd\":\"tick\"}") == Tick(0)
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":16}") == Tick(16)
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":-1}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":\"bad\"}") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":\"01\"}") == Unknown
+expect Commands.parse_host_control("{\"cap\":\"time.tick\",\"interval\":\"bad\"}") == Unknown

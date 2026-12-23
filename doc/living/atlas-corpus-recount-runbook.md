@@ -1,7 +1,7 @@
 ---
 created: 2026-12-03
-last-modified: 2026-12-03
-revision: 1
+last-modified: 2026-12-23
+revision: 2
 ---
 
 # Atlas corpus recount runbook (#9097)
@@ -41,10 +41,16 @@ sweeps do not read, and the way to reset that check.
    token. Any drift from the last census retires it for that source; identical
    numbers still get a fresh `measured_at`.
 2. **Fleet-queue store** (inventory §1a). `fleet queue health` for per-queue
-   totals, then `SELECT COUNT(*)` per table over the queue-store read path:
-   `tasks`, `leases`, `lanes`, `workers`, `checkpoints`,
-   `repo_task_lane_ledger`, `events`, `creation_outbox`, `placement_sessions`,
-   `actions_exec_sessions`, `merge_intents`.
+   totals, then `SELECT COUNT(*)` per table over the queue-store read path
+   (25 tables in `pkgs/fleet/crates/fleet-queue/src/turso_queue/core.rs`
+   `SCHEMA`): `tasks`, `leases`, `lanes`, `workers`, `checkpoints`,
+   `repo_task_lane_ledger`, `worker_session_assignments`,
+   `origination_mappings`, `events`, `task_history`, `task_notes`,
+   `queue_links`, `task_deps`, `queue_schema_migrations`, `creation_outbox`,
+   `creation_outbox_circuit`, `reprioritize_sync_outbox`, `merge_intents`,
+   `placement_sessions`, `actions_exec_sessions`, `actions_exec_commands`,
+   `actions_exec_io`, `placement_owner_state`, `placement_claims`,
+   `placement_budgets`.
 3. **Aggregator stores** (§1b). For each `getTursoStoreClient` caller in
    `pm-stack/aggregator/src/`: the backing DB and table, `SELECT COUNT(*)`,
    and `MAX(updated_at)` where the table has one.
@@ -75,9 +81,9 @@ sweeps do not read, and the way to reset that check.
     then the event count from the store's chain rows (sum of each author's
     next sequence number).
 11. **Census row.** Write the step 1 result as a census row with
-    `kind=manual` (`Registry::record_manual_census` in atlas-core,
-    #18768). That resets the stale-census check
-    (`Registry::check_census_freshness`, failing with
+    `kind=manual` (`Registry::record_manual_census` in
+    `pkgs/atlas-search/crates/atlas-core/src/stage.rs`, #18768). That resets
+    the stale-census check (`Registry::check_census_freshness`, failing with
     `runbook/census-stale`).
 
 ## When to run
@@ -96,3 +102,6 @@ a defect, not a steady state.
 - r1 (2026-12-03): Created from the sources inventory's recount procedure
   (steps 1 to 6) plus the recount commands of inventory §§2, 3a, 3b, 4a and
   5a, and the census-row step from the continuous-ingestion design (#9097).
+- r2 (2026-12-23): Synced Step 2 fleet-queue table list to all 25 tables in
+  `pkgs/fleet/crates/fleet-queue/src/turso_queue/core.rs` (`SCHEMA`) and added
+  the exact `atlas-core` source path in Step 11.

@@ -1,3 +1,5 @@
+// Control mapping & gamepad edge tests for ../web/midway.mjs, whose
+// normalized key commands feed `web_update` per ../ABI.md (`web_*` ABI v1).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { midway, gameKey, gamepadEdges, watchControllers } from "../web/midway.mjs";
