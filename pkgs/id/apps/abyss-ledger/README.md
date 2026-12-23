@@ -51,15 +51,15 @@ A pure, deterministic, persistent Roc roguelike inspired by *NetHack*, *Brogue*,
 
 ## Manifest (`app.toml`) & Verification
 
-- **App metadata:** `id = "abyss-ledger"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`.
+- **App metadata:** `id = "abyss-ledger"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "rpg", "dungeon-crawler"]`, `[program] kind = "roc-world"`, `source = "program/"`.
 - **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/abyss-ledger"`.
-- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/abyss-ledger-web.wasm"`.
+- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/abyss-ledger-web.wasm"`.
 - **Purity & permissions:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]` (note: `game/Game.roc` `wants` currently returns an empty subscription/request document).
 - **Targets & inline checks:**
   - `program/main.roc` (`roc-world`)
   - `web/main.roc` + `web/build.sh` (`roc-web-wasm`)
   - `stdio/main.roc` (`roc-stdio`, uses `Game.stdio_program`)
-  - `9` inline `expect` checks in `game/Game.roc`.
+  - `10` inline `expect` checks in `game/Game.roc`.
 
 ```bash
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app abyss-ledger
@@ -67,4 +67,4 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app abyss-ledger
 
 ## Manifest metadata
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/abyss-ledger` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and `wasm_bundle = "web/abyss-ledger-web.wasm"`.
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/abyss-ledger` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and `wasm_bundle = "web/abyss-ledger-web.wasm"`.
