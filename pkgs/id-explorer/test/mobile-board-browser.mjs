@@ -24,9 +24,11 @@ try {
       await page.locator("#cabinet-tools").tap();
       assert.ok(await page.locator("#restart").isVisible());
       await page.locator("#cabinet-tools").tap();
+      await page.locator('body[data-cabinet="play"]').waitFor({timeout:3000});
       if(app==="chess" || app==="checkers"){
         for(const [width,height] of [[730,350],[360,680]]){
           await page.setViewportSize({width,height});
+          await page.locator(".tabletop").waitFor({timeout:3000});
           const b=await page.locator(".tabletop").boundingBox();
           console.log(app,width,b);
           assert.ok(b.width>245 && Math.abs(b.width-b.height)<2 && b.y>=0 && b.y+b.height<=height);
@@ -62,6 +64,9 @@ try {
       assert.deepEqual(errors,[]);
       console.log("PASS",app);
     }catch(error){
+      console.error(app, JSON.stringify(await page.evaluate(()=>[document.body.dataset, ...["main","#surface",".board-session",".tabletop","#cabinet-tools"].map(s=>{
+        const el=document.querySelector(s); if (!el) return null;
+        return [s,el.getBoundingClientRect(),getComputedStyle(el).display,el.hidden]; })])));
       console.error(app,errors,await page.locator("#status").textContent(),(await page.locator("#records").textContent()).slice(0,450));
       throw error;
     }
