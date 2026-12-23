@@ -3,6 +3,8 @@ id = "notebook"
 name = "Notebook"
 version = "0.1.0"
 description = "Jupyter .ipynb v4 and Roclet reactive DAG notebook with topological execution, error/sandbox isolation, and .ipynb/.html/.roc exports."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"
@@ -18,4 +20,4 @@ default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/notebook-web.wasm"
 purity = "impure"
-permissions = ["exec.python"]
+permissions = ["exec.python", "graph", "graph.read"]

@@ -3,12 +3,19 @@
  *
  * Loads any import-free `.wasm` module compiled against
  * `pkgs/id/examples/roc-web-wasm/platform.roc` via `WebAssembly.instantiate`
- * with zero imports, drives its `web_*` ABI, and provides keyboard-to-terminal
- * encoding compatible with `Key.parse`.
+ * with zero imports, drives the `web_*` ABI v1 specified in `../ABI.md`, and
+ * provides keyboard-to-terminal encoding compatible with `Key.parse`.
  */
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+/** Coerce a viewport dimension to a non-negative integer BigInt for u64 ABI calls. */
+function toNonNegU64(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 0n;
+  return BigInt(Math.trunc(n));
+}
 
 const REQUIRED_EXPORTS = [
   "memory",
@@ -31,48 +38,110 @@ function own(obj, key) {
   return Object.hasOwn(obj, key) ? obj[key] : undefined;
 }
 
+/**
+ * Compute lowercase 64-char hex SHA-256 over the exact byte slice of a BufferSource.
+ * Returns `null` if `crypto.subtle` is unavailable.
+ * @param {BufferSource} bytes
+ * @returns {Promise<string | null>}
+ */
+export async function computeWasmSha256(bytes) {
+  const view = ArrayBuffer.isView(bytes)
+    ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    : bytes instanceof ArrayBuffer
+      ? new Uint8Array(bytes)
+      : null;
+  if (!view) {
+    throw new TypeError("Expected BufferSource for WASM bytes");
+  }
+  if (!globalThis.crypto?.subtle) return null;
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", view);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function validateWebWasmExports(ex) {
+  for (const name of REQUIRED_EXPORTS) {
+    if (ex[name] === undefined) {
+      throw new Error(`roc-web-wasm module is missing required export "${name}"`);
+    }
+  }
+  const version = ex.web_abi_version();
+  if (version !== 1) {
+    throw new Error(`unsupported roc-web-wasm ABI version: ${version} (expected 1)`);
+  }
+}
+
 export class WebWasmApp {
-  /** @param {WebAssembly.Exports} exports @param {number} model */
-  constructor(exports, model) {
+  /**
+   * @param {WebAssembly.Exports} exports
+   * @param {number} model
+   * @param {{ buildSha256?: string | null, byteLength?: number | null, seed?: number | bigint }} [meta]
+   */
+  constructor(exports, model, meta = undefined) {
     this.ex = exports;
     this.model = model;
+    this.buildSha256 = typeof meta?.buildSha256 === "string" ? meta.buildSha256 : null;
+    this.byteLength = Number.isInteger(meta?.byteLength) ? meta.byteLength : null;
+    this.seed =
+      meta?.seed !== undefined && meta?.seed !== null
+        ? BigInt.asUintN(64, BigInt(meta.seed))
+        : 0n;
   }
 
   /**
    * Instantiate a `roc-web-wasm` module from raw WASM bytes.
    * @param {BufferSource} bytes
    * @param {number | bigint} [seed=0n]
+   * @param {{ buildSha256?: string | null }} [options]
    */
-  static async instantiate(bytes, seed = 0n) {
+  static async instantiate(bytes, seed = 0n, options = undefined) {
+    const buildSha256 =
+      typeof options?.buildSha256 === "string"
+        ? options.buildSha256
+        : await computeWasmSha256(bytes);
+    const byteLength = bytes.byteLength;
     const { instance } = await WebAssembly.instantiate(bytes, {});
     const ex = instance.exports;
-    for (const name of REQUIRED_EXPORTS) {
-      if (ex[name] === undefined) {
-        throw new Error(`roc-web-wasm module is missing required export "${name}"`);
-      }
+    validateWebWasmExports(ex);
+    const u64Seed = BigInt.asUintN(64, BigInt(seed));
+    const model = ex.web_init(u64Seed);
+    return new WebWasmApp(ex, model, { buildSha256, byteLength, seed: u64Seed });
+  }
+
+  /**
+   * Instantiate a `roc-web-wasm` module from a precompiled `WebAssembly.Module`.
+   * @param {WebAssembly.Module} module
+   * @param {number | bigint} [seed=0n]
+   * @param {{ buildSha256?: string | null, byteLength?: number | null }} [options]
+   */
+  static async fromModule(module, seed = 0n, options = undefined) {
+    if (!(module instanceof WebAssembly.Module)) {
+      throw new TypeError("Expected WebAssembly.Module");
     }
-    const version = ex.web_abi_version();
-    if (version !== 1) {
-      throw new Error(`unsupported roc-web-wasm ABI version: ${version} (expected 1)`);
-    }
-    const model = ex.web_init(BigInt(seed));
-    return new WebWasmApp(ex, model);
+    const instance = await WebAssembly.instantiate(module, {});
+    const ex = instance.exports;
+    validateWebWasmExports(ex);
+    const u64Seed = BigInt.asUintN(64, BigInt(seed));
+    const model = ex.web_init(u64Seed);
+    return new WebWasmApp(ex, model, {
+      buildSha256: typeof options?.buildSha256 === "string" ? options.buildSha256 : null,
+      byteLength: Number.isInteger(options?.byteLength) ? options.byteLength : null,
+      seed: u64Seed,
+    });
   }
 
   /**
    * Fetch and instantiate a `roc-web-wasm` module from a URL.
    * @param {string} url
    * @param {number | bigint} [seed=0n]
+   * @param {{ buildSha256?: string | null }} [options]
    */
-  static async load(url, seed = 0n) {
+  static async load(url, seed = 0n, options = undefined) {
     const res = await fetch(url);
     if (!res.ok) {
       throw new Error(`failed to fetch ${url}: HTTP ${res.status}`);
     }
     const bytes = await res.arrayBuffer();
-    const app = await WebWasmApp.instantiate(bytes, seed);
-    app.byteLength = bytes.byteLength;
-    return app;
+    return WebWasmApp.instantiate(bytes, seed, options);
   }
 
   /** @returns {number} */
@@ -105,16 +174,26 @@ export class WebWasmApp {
     if (bytes.length > 0) {
       new Uint8Array(this.ex.memory.buffer, ptr, bytes.length).set(bytes);
     }
+    let failed = false;
     try {
       return fn(ptr, bytes.length);
     } catch (err) {
+      failed = true;
       const crashMsg = this.lastError();
       if (crashMsg) {
         throw new Error(`roc-web-wasm guest crashed: ${crashMsg}`, { cause: err });
       }
       throw err;
     } finally {
-      this.ex.web_free(ptr, allocLen);
+      if (failed) {
+        try {
+          this.ex.web_free(ptr, allocLen);
+        } catch {
+          // Preserve the original guest crash diagnostic rather than masking it.
+        }
+      } else {
+        this.ex.web_free(ptr, allocLen);
+      }
     }
   }
 
@@ -123,7 +202,8 @@ export class WebWasmApp {
    * @param {number | bigint} [seed=0n]
    */
   reset(seed = 0n) {
-    this.model = this.ex.web_init(BigInt(seed));
+    this.seed = BigInt.asUintN(64, BigInt(seed));
+    this.model = this.ex.web_init(this.seed);
   }
 
   /**
@@ -157,14 +237,19 @@ export class WebWasmApp {
     this.update(0, JSON.stringify(eventObj));
   }
 
-  /** Current view string (either a Screen JSON v1 document or plain text). */
+  /**
+   * Current view string: a versioned JSON surface (`screen/1`, `text/1`,
+   * `semantic/1`, `semantic/2`, `form/1`, `widget/1`) or plain text.
+   */
   view() {
     return this._readOut(this.ex.web_view(this.model));
   }
 
   /** Viewport-aware view string. */
   layout(width, height) {
-    return this._readOut(this.ex.web_layout(this.model, BigInt(width), BigInt(height)));
+    return this._readOut(
+      this.ex.web_layout(this.model, toNonNegU64(width), toNonNegU64(height)),
+    );
   }
 
   /** Raw records JSON string. */
@@ -219,7 +304,7 @@ export class WebWasmApp {
 
 /**
  * Parse a `view()` / `layout()` string into a structured surface document
- * (`screen/1`, `text/1`, `semantic/1`, `form/1`, `widget/1`) or a plain-text
+ * (`screen/1`, `text/1`, `semantic/1` or `semantic/2`, `form/1`, `widget/1`) or a plain-text
  * fallback.
  * @param {string} raw
  */
@@ -236,8 +321,10 @@ export function parseView(raw) {
         if (
           kind === "screen" &&
           version === 1 &&
-          typeof width === "number" &&
-          typeof height === "number" &&
+          Number.isInteger(width) &&
+          width >= 0 &&
+          Number.isInteger(height) &&
+          height >= 0 &&
           Array.isArray(rows)
         ) {
           const styles = own(doc, "styles");
@@ -263,18 +350,23 @@ export function parseView(raw) {
           return {
             kind: "text",
             version: 1,
-            width: typeof width === "number" ? width : 80,
+            width: Number.isInteger(width) && width > 0 ? width : 80,
             lines,
             text: lines.join("\n"),
           };
         }
         const root = own(doc, "root");
-        if (kind === "semantic" && version === 1 && root && typeof root === "object") {
+        if (
+          kind === "semantic" &&
+          (version === 1 || version === 2) &&
+          root &&
+          typeof root === "object"
+        ) {
           const title = own(doc, "title");
           const actions = own(doc, "actions");
           return {
             kind: "semantic",
-            version: 1,
+            version,
             title: typeof title === "string" ? title : "",
             root,
             actions: Array.isArray(actions) ? actions : [],
@@ -400,11 +492,14 @@ export function encodeKeyEvent(event) {
   ) {
     return null;
   }
-  if (Object.hasOwn(SPECIAL_KEYS, key)) {
-    return SPECIAL_KEYS[key];
+  if (key === "Tab" && event.shiftKey && !event.ctrlKey && !event.altKey) {
+    return "\x1b[Z";
   }
-  if (event.ctrlKey && !event.altKey) {
-    if (key.length === 1 && /^[a-z]$/i.test(key)) {
+  if (Object.hasOwn(SPECIAL_KEYS, key)) {
+    return event.ctrlKey || event.altKey ? null : SPECIAL_KEYS[key];
+  }
+  if (event.ctrlKey) {
+    if (!event.altKey && key.length === 1 && /^[a-z]$/i.test(key)) {
       return String.fromCharCode(key.toLowerCase().charCodeAt(0) - 96);
     }
     return null;

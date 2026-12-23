@@ -1,0 +1,23 @@
+[app]
+id = "laundry-symbols"
+name = "Laundry & Fabric Care Symbol Decoder"
+version = "0.1.0"
+description = "Offline decoder for ISO care symbols: wash, dry, iron and bleach instructions in plain language."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/laundry-symbols"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/laundry-symbols-web.wasm"
+purity = "pure"
+permissions = []

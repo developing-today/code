@@ -1,0 +1,23 @@
+[app]
+id = "cloud-cobbler"
+name = "Cloud Cobbler"
+version = "0.1.0"
+description = "Cross twelve floating skies. Stitch bridges, switch lanes, collect sunstones and time lightning crossings to earn all 36 stars."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/cloud-cobbler"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "screen"
+line_mode = true
+wasm_bundle = "web/cloud-cobbler-web.wasm"
+purity = "pure"
+permissions = []

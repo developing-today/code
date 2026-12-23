@@ -1,0 +1,23 @@
+[app]
+id = "http-status-ref"
+name = "HTTP Status & Header Reference"
+version = "0.1.0"
+description = "Look up HTTP status codes and common headers offline, with retry and caching advice."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/http-status-ref"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/http-status-ref-web.wasm"
+purity = "pure"
+permissions = []

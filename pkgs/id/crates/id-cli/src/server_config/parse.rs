@@ -11,7 +11,7 @@ use p2panda_core::Hash;
 use serde::Deserialize;
 use thiserror::Error;
 
-use super::{CreateRule, GroupSpec, Object, PolicySpec, ServerConfig, UserSpec};
+use super::{CreateRule, GroupSpec, Object, PolicySpec, ServerConfig, StoragePolicy, UserSpec};
 use id_directory::directory::{hex_to_array, normalize_key};
 use id_events::groups::{Key, Role};
 use id_events::pull_policy::PullPolicy;
@@ -174,6 +174,7 @@ struct Raw {
     create: Option<RawCreate>,
     policy: Option<RawPolicy>,
     budgets: Option<RawBudgets>,
+    storage: Option<RawStorage>,
     #[serde(default)]
     users: Vec<RawUser>,
     #[serde(default)]
@@ -207,6 +208,12 @@ struct RawBudgets {
     per_ip_bytes_per_hour: Option<u64>,
     #[serde(default)]
     counterparty: Vec<RawCounterparty>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStorage {
+    fetched_blob_cache_bytes: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -345,6 +352,11 @@ pub(super) fn parse(text: &str) -> Result<ServerConfig, ConfigError> {
         None => id_core::abuse::BudgetPolicy::default(),
         Some(raw_budgets) => budget_policy(raw_budgets, &names)?,
     };
+    let storage = raw
+        .storage
+        .map_or_else(StoragePolicy::default, |storage| StoragePolicy {
+            fetched_blob_cache_bytes: storage.fetched_blob_cache_bytes,
+        });
     let boundaries = super::boundaries::parse(&raw.boundaries, raw.residency.as_ref(), |key| {
         matches!(names.get(key), Some(Object::User(_)))
     })?;
@@ -354,6 +366,7 @@ pub(super) fn parse(text: &str) -> Result<ServerConfig, ConfigError> {
         create,
         policy,
         budgets,
+        storage,
         boundaries,
         names,
         aliases,
@@ -680,7 +693,9 @@ mod tests {
 
     use ed25519_dalek::SigningKey;
 
-    use crate::server_config::{ConfigError, CreateRule, Object, PolicySpec, ServerConfig};
+    use crate::server_config::{
+        ConfigError, CreateRule, Object, PolicySpec, ServerConfig, StoragePolicy,
+    };
     use id_events::groups::{Key, Role};
     use id_events::pull_policy::PullPolicy;
     use id_worlds::world::hex_encode;
@@ -739,6 +754,26 @@ mod tests {
             id_directory::seitan::DEFAULT_WINDOW
         );
         assert_eq!(config.policy(), PolicySpec::default());
+    }
+
+    #[test]
+    fn test_fetched_blob_cache_is_opt_in_and_reads_its_byte_cap() {
+        assert_eq!(config("").unwrap().storage(), StoragePolicy::default());
+        assert_eq!(
+            config("\n[storage]\nfetched_blob_cache_bytes = 4096\n")
+                .unwrap()
+                .storage()
+                .fetched_blob_cache_bytes,
+            Some(4096)
+        );
+    }
+
+    #[test]
+    fn test_storage_table_rejects_unknown_fields() {
+        assert!(matches!(
+            config("\n[storage]\nunknown = 1\n"),
+            Err(ConfigError::Parse(_))
+        ));
     }
 
     #[test]

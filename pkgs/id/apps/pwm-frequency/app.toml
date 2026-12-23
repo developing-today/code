@@ -1,0 +1,23 @@
+[app]
+id = "pwm-frequency"
+name = "PWM Calculator"
+version = "0.1.0"
+description = "Convert PWM frequency and duty to period, high and low times and average voltage, and solve timer prescaler and compare values."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/pwm-frequency"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/pwm-frequency-web.wasm"
+purity = "pure"
+permissions = []

@@ -38,7 +38,7 @@ Staging helpers bound producer shapes: an artifact at or below 32 KiB stages as 
 
 ## The registry
 
-Staging databases are found through the stage registry, its own store holding two tables. `staging_units` maps a unit id to its database location, owner, tier, schema version, and lifecycle state — `open`, `closing`, or `merged`. `merge_manifests` is the durable audit record of each successful promotion: rows in, rows promoted, content hash, embedding model, and timestamp, kept after the unit leaves the active states.
+Staging databases are found through the stage registry, its own store holding two tables. `staging_units` maps a unit id to its database location, owner, tier, schema version, and lifecycle state — `open`, `closing`, or `merged`. `merge_manifests` is the durable audit record of each successful promotion: rows in, rows promoted, content hash, embedding model, timestamp, and the manifest generation — 1 for a unit id's first promotion, incremented when a re-registered replacement unit is promoted again — kept after the unit leaves the active states.
 
 The lifecycle is short. A unit is provisioned `open`; producers write; when work is done it moves to `closing`, the signal that an aggregator may pick it up — `atlas-stage units --state open` and its siblings are the read-backs a poll would use. Promotion, below, is the terminal transition to `merged`. A promoted unit's database is stamped and branched as its archive, and that stamp deliberately closes it to further staged writes: promotion is its last write.
 

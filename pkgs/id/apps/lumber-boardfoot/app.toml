@@ -1,0 +1,23 @@
+[app]
+id = "lumber-boardfoot"
+name = "Lumber Board-Foot"
+version = "0.1.0"
+description = "Board feet and cost for lumber, and deck board counts with spacing."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/lumber-boardfoot"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/lumber-boardfoot-web.wasm"
+purity = "pure"
+permissions = []

@@ -1,0 +1,833 @@
+// Universal HiDPI 2D canvas renderer for grid/track games not covered by clubBoard or tiles.
+// Handles `slipstream-sleds` with a bespoke track canvas and extracts rectangular ASCII/JSON grids
+// for other playable puzzle/strategy boards while preserving accessible text fallback.
+
+const INK = "#0b1530";
+const SURFACE = "#122142";
+const BORDER = "#2c4676";
+const IVORY = "#fff4cc";
+const MUTED = "#9eb5d9";
+const SKY = "#68dffa";
+const MINT = "#62ffce";
+const GOLD = "#ffce61";
+const CORAL = "#ff725c";
+const LILAC = "#d39aff";
+
+const SKIP_APPS = new Set([
+  "bill-split", "drive-time", "focus-blocks", "floor-pack", "paint-plan", "power-cost",
+  "print-fit", "reading-pace", "sale-price", "savings-goal", "shift-hours", "trip-cost",
+  "unit-price", "obsidian", "notebook", "checklist", "cloud", "vault", "irc", "phpbb",
+  "launchpad", "chip8", "calendar", "timer", "pomodoro", "countdown", "stopwatch",
+  "rhythm-lanes", "metronome-tap-tempo",
+]);
+
+// Use exact guest dimensions: river rows contain no wall markers and
+// tunnel rows can consist entirely of open spaces. Preserve every cell.
+export function arcadeGrid(id,text) {
+  const spec=new Map([
+    ["river-crossing",[1,11,9,"Y"]],
+    ["tunnel-digger",[1,16,12,"@"]],
+    ["chomper-maze",[2,7,7,"@"]],
+  ]).get(id);
+  if(!spec)return null;
+  const [startLine,w,h,hero]=spec;
+  const rows=String(text).replaceAll("\r","").split("\n").slice(startLine,startLine+h).map(line=>[...line]);
+  if(rows.length!==h || !rows.every(row=>row.length===w))return null;
+  const py=rows.findIndex(row=>row.includes(hero));
+  if(py<0 && !rows.some(row=>row.includes("X")))return null;
+  return {rows,startLine,endLine:startLine+h-1,hero:[rows[py]?.indexOf(hero)??-1,py]};
+}
+
+export function arcadeTap(id,[px,py],x,y) {
+  if(px<0 || py<0)return "";
+  const dx=x-px,dy=y-py;
+  if(!dx && !dy)return id==="tunnel-digger"?"pump":id==="chomper-maze"?"wait":"";
+  if(Math.abs(dx)>=Math.abs(dy))return dx>0?"d":"a";
+  return dy>0?"s":"w";
+}
+
+function drawArcade(ctx,id,grid,zones,records) {
+  const {rows,hero}=grid;
+  const cell=Math.floor(Math.min(464/rows[0].length,280/rows.length));
+  const left=(480-cell*rows[0].length)/2,top=(288-cell*rows.length)/2;
+  ctx.fillStyle=INK;
+  ctx.fillRect(0,0,480,288);
+  rows.forEach((row,r)=>row.forEach((token,c)=>{
+    const x=left+cell*c,y=top+cell*r;
+    const box=(color,u,v,w,h)=>{
+      ctx.fillStyle=color;
+      ctx.fillRect(x+u*cell/10,y+v*cell/10,w*cell/10,h*cell/10);
+    };
+    const eye=(color,accent)=>{
+      box(color,2,2,6,6); box(color,1,4,8,3);
+      box(INK,2,4,6,2); box(accent,3,4,1,1); box(accent,6,4,1,1);
+      box(color,2,8,2,1); box(color,6,8,2,1);
+    };
+    if(id==="river-crossing"){
+      const bank=r===0||r===4||r===8;
+      box(bank?"#265339":r<4?"#125282":"#263245",0,0,10,10);
+      if (token==="~") {box("#2677a5",1,r+2,4,.5);box("#3c9ec1",6,7,2,.5);}
+      if (token===".") box("#d5c895",1,0,4,.45);
+      if (token==="C") {
+        box(INK,1,1,7,8);box(r===6?GOLD:CORAL,0,2,10,6);
+        box(SURFACE,2,3,6,4);box(SKY,r===6?6:2,3,2,4);
+      }
+      if (token==="=") {box("#874232",0,2,10,6);box("#d78749",0,2,10,2);box("#bd6739",2,5,6,1);}
+      if (token==="o") {box(MINT,1,2,8,6);box("#147957",2,1,6,8);box("#65b871",3,3,4,4);}
+      if (token==="#") {box("#387241",0,2,10,7);box("#67a554",2,1,5,2);}
+      if (token==="_"||token==="!") {box(GOLD,0,0,10,9);box("#18363f",1,1,8,8);}
+      if (token==="!") {box(IVORY,2,3,6,2);box(GOLD,4,2,2,5);}
+      if (token==="Y"||token==="@") {eye(token==="Y"?MINT:"#80b259",IVORY);box(IVORY,3,1,1,2);box(IVORY,6,1,1,2);}
+    } else if (id==="tunnel-digger"){
+      if(token==="#") {box(r%2?"#824735":"#73412e",0,0,10,10);box("#ac6642",c%4,2,3,1);box("#542d27",5,7,2,1);}
+      if(token==="a"||token==="A"){box(token==="A"?GOLD:CORAL,1,3,8,5);box("#c74b4a",2,8,6,1);box(MINT,5,1,3,2);box(IVORY,2,4,2,1);}
+      if(token==="@"){
+        eye(SKY,IVORY);box(GOLD,1,2,8,2);box(GOLD,3,1,4,1);
+        const [u,v]=[[4,0],[0,4],[4,8],[8,4]][records?.digger?.[2]??2];
+        box(IVORY,u,v,2,2);
+      }
+      if("e123".includes(token)){eye(LILAC,IVORY);for(let i=0;i<Number(token);i++)box(GOLD,1+i*3,0,2,1);}
+    } else {
+      if(token==="#"){box("#314875",.3,.3,9.4,9.4);box("#658fbe",.3,.3,9.4,1);box("#1c2d56",2,3,6,5);}
+      if(token===".")box(IVORY,4.25,4.25,1.5,1.5);
+      if(token==="O"){box(LILAC,2,2,6,6);box(IVORY,4,4,2,2);}
+      if(token==="@"){eye(MINT,IVORY);box(GOLD,4,0,2,3);}
+      if("GgX".includes(token)){eye(token==="g"?SKY:CORAL,IVORY);box(IVORY,1,1,2,2);box(IVORY,7,1,2,2);}
+    }
+    zones.push([x,y,cell,cell,()=>arcadeTap(id,hero,c,r)]);
+  }));
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, w, h, r);
+  } else {
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+}
+
+export function extractTextGrid(text, records) {
+  const lines = String(text || "").replace(/\r/g, "").split("\n");
+  if (records && typeof records === "object") {
+    const rawGrid = Array.isArray(records.grid) ? records.grid
+      : Array.isArray(records.cells) ? records.cells
+      : null;
+    if (rawGrid && rawGrid.length >= 4 && Array.isArray(rawGrid[0]) && rawGrid[0].length >= 4) {
+      const cols = rawGrid[0].length;
+      if (rawGrid.every(r => Array.isArray(r) && r.length === cols)) {
+        return {
+          startLine: -1,
+          endLine: -1,
+          rows: rawGrid.map(r => r.map(v => String(v))),
+          cursor: Array.isArray(records.cursor) ? records.cursor : null,
+        };
+      }
+    }
+    if (Array.isArray(records.rows) && records.rows.length >= 3 &&
+        records.rows.every(r => typeof r === "string" && r.length >= 4)) {
+      const width = records.rows[0].length;
+      if (records.rows.every(r => r.length === width)) {
+        const startLine = lines.findIndex((line, i) =>
+          line === records.rows[0] &&
+          records.rows.every((row, offset) => lines[i + offset] === row));
+        return {
+          startLine,
+          endLine: startLine >= 0 ? startLine + records.rows.length - 1 : -1,
+          rows: records.rows.map(r => [...r]),
+          cursor: Array.isArray(records.cursor) ? records.cursor : null,
+        };
+      }
+    }
+  }
+
+  if (lines.length < 4) return null;
+
+  // Detect contiguous fixed-width grid blocks (avoid prose or key-value tables with colons).
+  let bestStart = -1;
+  let bestLen = 0;
+  let curStart = -1;
+  let curLen = 0;
+  let curWidth = 0;
+
+  const isCandidateRow = line => {
+    const trimmed = line.trimEnd();
+    if (trimmed.length < 4 || trimmed.length > 64) return false;
+    // Prose / metadata lines commonly contain ': ' or 3+ letter words.
+    if (/^[A-Za-z][A-Za-z0-9 _-]{1,24}:\s/.test(trimmed)) return false;
+    if (/[a-z]{3,}/i.test(trimmed)) return false;
+    const distinct = new Set(trimmed.replace(/\s+/g, "")).size;
+    return distinct >= 1 && (trimmed.includes("#") || trimmed.includes(".") || trimmed.includes("|") ||
+      trimmed.includes("+") || trimmed.includes("@") || /\[.\]/.test(trimmed) ||
+      /^[0-9.*#@XO+\-_|[\] <>^v]+$/i.test(trimmed));
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i].trimEnd();
+    const ok = isCandidateRow(raw);
+    if (ok && (curLen === 0 || Math.abs(raw.length - curWidth) <= 1)) {
+      if (curLen === 0) {
+        curStart = i;
+        curWidth = raw.length;
+      }
+      curLen += 1;
+    } else {
+      if (curLen >= 4 && curLen > bestLen) {
+        bestStart = curStart;
+        bestLen = curLen;
+      }
+      curStart = ok ? i : -1;
+      curLen = ok ? 1 : 0;
+      curWidth = ok ? raw.length : 0;
+    }
+  }
+  if (curLen >= 4 && curLen > bestLen) {
+    bestStart = curStart;
+    bestLen = curLen;
+  }
+  if (bestStart < 0 || bestLen < 4) return null;
+
+  const slice = lines.slice(bestStart, bestStart + bestLen);
+  // Strip outer +---+ border frame lines if present.
+  const framed = slice.filter(l => !/^\s*[+-]{4,}\s*$/.test(l));
+  if (framed.length < 4) return null;
+
+  const rows = framed.map(line => {
+    const stripped = line.replace(/^\s*\|/, "").replace(/\|\s*$/, "");
+    if (stripped.includes("|")) {
+      return stripped.split("|").map(c => c.trim() || " ");
+    }
+    const spaced = stripped.trim().split(/\s+/);
+    if (spaced.length >= 4 && spaced.every(t => t.length <= 3)) {
+      return spaced;
+    }
+    return [...stripped];
+  });
+
+  const cols = rows[0]?.length ?? 0;
+  if (cols < 4 || !rows.every(r => r.length === cols)) return null;
+
+  // Reject uniform noise with only one repeated symbol.
+  const tokenSet = new Set(rows.flat().map(t => t.trim()));
+  if (tokenSet.size < 2) return null;
+
+  return {
+    startLine: bestStart,
+    endLine: bestStart + bestLen - 1,
+    rows,
+    cursor: null,
+  };
+}
+
+export function parseSlipstreamState(text, records) {
+  const rec = records && typeof records === "object" ? records : {};
+  if (Number.isFinite(rec.round) && rec.a && rec.b) {
+    return {
+      round: rec.round,
+      outcome: rec.outcome ?? 0,
+      a: { dist: rec.a.distance ?? 0, heat: rec.a.heat ?? 0, choice: rec.a.choice ?? 0 },
+      b: { dist: rec.b.distance ?? 0, heat: rec.b.heat ?? 0, choice: rec.b.choice ?? 0 },
+    };
+  }
+  const src = String(text || "");
+  const rMatch = src.match(/round[:=\s]+(\d+)/i);
+  const aDist = src.match(/P1[^\d\n]*dist(?:ance)?[:=\s]+(\d+)/i) || src.match(/A[:\s]+(\d+)\/12/i);
+  const bDist = src.match(/P2[^\d\n]*dist(?:ance)?[:=\s]+(\d+)/i) || src.match(/B[:\s]+(\d+)\/12/i);
+  return {
+    round: Number(rMatch?.[1] ?? 0),
+    outcome: 0,
+    a: { dist: Number(aDist?.[1] ?? 0), heat: Number(src.match(/P1[^\n]*heat[:=\s]+(\d+)/i)?.[1] ?? 0), choice: 0 },
+    b: { dist: Number(bDist?.[1] ?? 0), heat: Number(src.match(/P2[^\n]*heat[:=\s]+(\d+)/i)?.[1] ?? 0), choice: 0 },
+  };
+}
+
+function drawSlipstreamSleds(ctx, state, zones) {
+  ctx.fillStyle = INK;
+  ctx.fillRect(0, 0, 480, 288);
+
+  // Ice track panel
+  ctx.fillStyle = SURFACE;
+  roundRect(ctx, 16, 16, 448, 174, 12);
+  ctx.fill();
+  ctx.strokeStyle = BORDER;
+  ctx.stroke();
+
+  ctx.fillStyle = IVORY;
+  ctx.font = "700 13px ui-sans-serif, system-ui, sans-serif";
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.fillText(`SLIPSTREAM SLEDS · ROUND ${state.round + 1}`, 28, 34);
+  ctx.textAlign = "right";
+  ctx.fillStyle = (state.round + 1) % 4 === 0 ? GOLD : MUTED;
+  ctx.fillText((state.round + 1) % 4 === 0 ? "TURN (BOOST x3 ACTIVE)" : "STRAIGHT (DRAFT HEATS)", 452, 34);
+
+  const trackLeft = 52;
+  const trackW = 392;
+  const segW = trackW / 12;
+
+  // Finish banner & turn markers at 4, 8, 12
+  for (let d = 0; d <= 12; d++) {
+    const x = trackLeft + d * segW;
+    const isTurn = d > 0 && d % 4 === 0;
+    ctx.strokeStyle = d === 12 ? GOLD : isTurn ? "rgba(255,206,97,0.45)" : "rgba(158,181,217,0.18)";
+    ctx.lineWidth = d === 12 ? 2.5 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x, 54);
+    ctx.lineTo(x, 174);
+    ctx.stroke();
+    ctx.fillStyle = MUTED;
+    ctx.font = "600 10px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(String(d), x, 182);
+  }
+
+  // Render Rider 1 & Rider 2 lanes
+  const riders = [
+    { label: "P1", r: state.a, y: 84, color: SKY },
+    { label: "P2", r: state.b, y: 138, color: CORAL },
+  ];
+  for (const item of riders) {
+    ctx.fillStyle = "#0e1a36";
+    roundRect(ctx, trackLeft, item.y - 18, trackW, 36, 8);
+    ctx.fill();
+
+    const posX = trackLeft + Math.min(12, Math.max(0, item.r.dist)) * segW;
+    // Slipstream wake
+    const wakeGrad = ctx.createLinearGradient(trackLeft, item.y, posX, item.y);
+    wakeGrad.addColorStop(0, "rgba(104,223,250,0.03)");
+    wakeGrad.addColorStop(1, item.color);
+    ctx.fillStyle = wakeGrad;
+    ctx.fillRect(trackLeft + 4, item.y - 4, Math.max(0, posX - trackLeft - 6), 8);
+
+    // Sled body
+    ctx.fillStyle = item.color;
+    roundRect(ctx, posX - 11, item.y - 10, 22, 20, 6);
+    ctx.fill();
+    ctx.fillStyle = INK;
+    ctx.font = "700 10px ui-sans-serif, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(item.label, posX, item.y + 0.5);
+
+    // Left heat pips
+    ctx.fillStyle = IVORY;
+    ctx.fillText(`${item.label}`, 30, item.y - 4);
+    for (let h = 0; h < 3; h++) {
+      ctx.fillStyle = h < item.r.heat ? GOLD : "#223760";
+      ctx.fillRect(20 + h * 7, item.y + 6, 5, 5);
+    }
+  }
+
+  // Clickable action strip at bottom for P1 (a/s/d) & P2 (j/k/l)
+  const controls = [
+    ["P1 Coast", "a", SKY], ["P1 Draft", "s", SKY], ["P1 Boost", "d", GOLD],
+    ["P2 Coast", "j", CORAL], ["P2 Draft", "k", CORAL], ["P2 Boost", "l", GOLD],
+  ];
+  const btnW = 70;
+  controls.forEach(([label, cmd, color], idx) => {
+    const bx = 18 + idx * (btnW + 4);
+    const by = 210;
+    ctx.fillStyle = SURFACE;
+    roundRect(ctx, bx, by, btnW, 56, 8);
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+    ctx.fillStyle = IVORY;
+    ctx.font = "600 11px ui-sans-serif, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(label, bx + btnW / 2, by + 22);
+    ctx.fillStyle = MUTED;
+    ctx.font = "600 10px ui-monospace, monospace";
+    ctx.fillText(`[${cmd.toUpperCase()}]`, bx + btnW / 2, by + 40);
+    zones.push([bx, by, btnW, 56, cmd]);
+  });
+}
+
+function tilePalette(token, id) {
+  const t = token.trim();
+  if (id === "sokoban") {
+    if (!t) return { bg: "#132245", fg: MUTED, glyph: "" };
+    if (t === "#") return { bg: "#2b3f6c", fg: MUTED, glyph: "" };
+    if (t === ".") return { bg: "#1a2f52", fg: MINT, glyph: "·" };
+    if (t === "$") return { bg: GOLD, fg: INK, glyph: "$" };
+    if (t === "*") return { bg: MINT, fg: INK, glyph: "*" };
+    if (t === "@") return { bg: SKY, fg: INK, glyph: "@" };
+    if (t === "+") return { bg: SKY, fg: GOLD, glyph: "+" };
+  }
+  if (!t || t === "." || t === " ") return { bg: "#132245", fg: MUTED, glyph: "" };
+  if (t === "#" || t === "█" || t === "+") return { bg: "#263a66", fg: MUTED, glyph: "" };
+  if (t === "@" || t === "P" || t === "S") return { bg: SKY, fg: INK, glyph: t };
+  if (t === "*" || t === "$" || t === "G" || t === "H" || t === "E") return { bg: GOLD, fg: INK, glyph: t };
+  if (t === "!" || t === "M" || t === "F") return { bg: CORAL, fg: INK, glyph: t };
+  if (t === "O" || t === "o") return { bg: LILAC, fg: INK, glyph: t };
+  if (t === "X" || t === "x") return { bg: MINT, fg: INK, glyph: t };
+  if (/^\d+$/.test(t)) {
+    const val = Number(t);
+    const bg = val >= 64 ? GOLD : val >= 16 ? LILAC : val >= 4 ? MINT : val >= 1 ? "#24497a" : "#132245";
+    const fg = val >= 4 ? INK : IVORY;
+    return { bg, fg, glyph: t === "0" ? "" : t };
+  }
+  return { bg: "#1c3363", fg: IVORY, glyph: t.slice(0, 2) };
+}
+
+function drawExtractedGrid(ctx, id, grid, zones) {
+  ctx.fillStyle = INK;
+  ctx.fillRect(0, 0, 480, 288);
+
+  const rowCount = grid.rows.length;
+  const colCount = grid.rows[0].length;
+  const maxW = 448;
+  const maxH = 236;
+  const cell = Math.max(8, Math.min(Math.floor(maxW / colCount), Math.floor(maxH / rowCount)));
+  const boardW = cell * colCount;
+  const boardH = cell * rowCount;
+  const left = Math.round((480 - boardW) / 2);
+  const top = Math.round((288 - boardH) / 2) + 8;
+
+  ctx.fillStyle = SURFACE;
+  roundRect(ctx, left - 8, top - 24, boardW + 16, boardH + 32, 10);
+  ctx.fill();
+  ctx.strokeStyle = BORDER;
+  ctx.stroke();
+
+  ctx.fillStyle = MUTED;
+  ctx.font = "600 11px ui-monospace, monospace";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(id.replaceAll("-", " ").toUpperCase(), left, top - 12);
+  ctx.textAlign = "right";
+  ctx.fillText(`${colCount}×${rowCount}`, left + boardW, top - 12);
+
+  for (let r = 0; r < rowCount; r++) {
+    for (let c = 0; c < colCount; c++) {
+      const token = grid.rows[r][c];
+      const pal = tilePalette(token, id);
+      const x = left + c * cell;
+      const y = top + r * cell;
+      if (id==="abyss-ledger") {
+        drawAbyssTile(ctx,token,x,y,cell);
+        zones.push([x,y,cell,cell,()=>abyssStep(grid.rows,c,r)]);
+        continue;
+      }
+      const pad = cell >= 16 ? 1.5 : 0.75;
+      ctx.fillStyle = pal.bg;
+      roundRect(ctx, x + pad, y + pad, cell - pad * 2, cell - pad * 2, Math.min(4, cell * 0.2));
+      ctx.fill();
+      if (id === "sokoban" && (token === "." || token === "*")) {
+        ctx.strokeStyle = token === "*" ? GOLD : MINT;
+        ctx.lineWidth = Math.max(1, Math.min(2, cell * 0.08));
+        ctx.strokeRect(x + pad + 2, y + pad + 2, cell - pad * 2 - 4, cell - pad * 2 - 4);
+      }
+      if (pal.glyph) {
+        ctx.fillStyle = pal.fg;
+        ctx.font = `700 ${Math.max(8, Math.round(cell * 0.48))}px ui-monospace, monospace`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(pal.glyph, x + cell / 2, y + cell / 2 + 0.5);
+      }
+      if (grid.cursor && grid.cursor[0] === c && grid.cursor[1] === r) {
+        ctx.strokeStyle = GOLD;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+      }
+      zones.push([
+        x, y, cell, cell,
+        () => JSON.stringify({ type: "pointer", event: "release", button: "primary", is_click: true, x: c, y: r }),
+      ]);
+    }
+  }
+}
+
+export function createGridCanvas(id, send) {
+  if (SKIP_APPS.has(id)) return null;
+
+  const canvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
+  let zones = [];
+  if (canvas) {
+    canvas.width = 480;
+    canvas.height = 288;
+    canvas.className = "midway-scene grid-canvas-art selectable";
+    canvas.setAttribute("aria-hidden", "true");
+    if (canvas.style) {
+      canvas.style.display = "block";
+      canvas.style.width = "100%";
+      canvas.style.maxWidth = "480px";
+      canvas.style.height = "auto";
+      canvas.style.margin = "0.5rem auto";
+      canvas.style.objectFit = "contain";
+      canvas.style.boxSizing = "border-box";
+    }
+    if (send) {
+      canvas.addEventListener("click", event => {
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const scale = Math.min(rect.width / 480, rect.height / 288);
+        const x = (event.clientX - rect.left - rect.width / 2) / scale + 240;
+        const y = (event.clientY - rect.top - rect.height / 2) / scale + 144;
+        for (let i = zones.length - 1; i >= 0; i--) {
+          const [zx, zy, zw, zh, cmd] = zones[i];
+          if (x < zx || y < zy || x >= zx + zw || y >= zy + zh) continue;
+          const out = typeof cmd === "function" ? cmd() : cmd;
+          if (typeof out === "string" && out) send(out);
+          return;
+        }
+      });
+    }
+  }
+
+  const puzzleState={};
+  return function draw(pre, text, records, enabled = true, snapshot) {
+    if (!pre || !canvas) return false;
+    if(puzzleGuides.has(id) && send){
+      if(!enabled)return true;
+      if(drawPuzzle(pre,id,records,send,puzzleState,snapshot?.()??""))return true;
+    }
+    const isSlipstream = id === "slipstream-sleds";
+    const arcade=arcadeGrid(id,text);
+    const grid = isSlipstream ? null : arcade ?? extractTextGrid(text, records);
+    if (!isSlipstream && !grid) return false;
+    if (!enabled) return true;
+
+    const density = pre.isConnected
+      ? Math.max(1, Math.min(3, (typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1))
+      : Number(pre.dataset?.scale || 1);
+    if (canvas.width !== Math.round(480 * density)) {
+      canvas.width = Math.round(480 * density);
+      canvas.height = Math.round(288 * density);
+    }
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) return false;
+
+    zones = [];
+    ctx.save();
+    try {
+      ctx.setTransform(canvas.width / 480, 0, 0, canvas.height / 288, 0, 0);
+      if (arcade) {
+        drawArcade(ctx,id,arcade,zones,records);
+      } else if (isSlipstream) {
+        drawSlipstreamSleds(ctx, parseSlipstreamState(text, records), zones);
+      } else {
+        drawExtractedGrid(ctx, id, grid, zones);
+      }
+    } catch {
+      return false;
+    } finally {
+      ctx.restore();
+    }
+
+    const lines = String(text || "").replace(/\r/g, "").split("\n");
+    if(arcade){
+      if(id!=="tunnel-digger" && lines.at(-1)?.startsWith("WASD"))lines.pop();
+      if(id==="river-crossing")lines.push("Ride logs and turtles to the gold bays. Avoid cars and water.");
+      if(id==="tunnel-digger")lines.push("Face a burrower and pump four times. Watch for falling apples.");
+      if(id==="chomper-maze")lines.push("Collect crystals. Violet blocks let you chase the sentry.");
+    }
+    const start = isSlipstream ? 1 : grid.startLine;
+    const end = isSlipstream ? Math.max(1, lines.length - 1) : grid.endLine;
+    const title = document.createElement("span");
+    title.className = "midway-title";
+    title.textContent = lines[0] || id;
+    if (title.style) {
+      title.style.display = "block";
+      title.style.whiteSpace = "pre-wrap";
+      title.style.overflowWrap = "anywhere";
+    }
+    const hidden = document.createElement("span");
+    hidden.className = "midway-source";
+    hidden.textContent = start >= 0 && end >= start
+      ? "\n" + lines.slice(start, end + 1).join("\n") + "\n"
+      : "";
+    const headingText = start > 1 ? lines.slice(1, start).join("\n") : "";
+    const heading = headingText ? document.createElement("span") : "";
+    if (heading) {
+      heading.className = "grid-heading";
+      heading.textContent = headingText;
+      if (heading.style) {
+        heading.style.display = "block";
+        heading.style.whiteSpace = "pre-wrap";
+        heading.style.overflowWrap = "anywhere";
+      }
+    }
+    if (id==="abyss-ledger") {
+      lines.pop(); // Keyboard shortcut list is still available in Text mode.
+      if (lines.at(-1)?.startsWith("Floor 1. WASD")) lines.pop();
+      lines.push("Tap a tile to step or attack. Gold hat · merchant. White steps · descend.");
+    }
+    const footerText = end >= 0 && end + 1 < lines.length
+      ? lines.slice(end + 1).join("\n")
+      : (start < 0 ? lines.slice(1).join("\n") : "");
+    const footer = footerText ? document.createElement("span") : "";
+    if (footer) {
+      footer.className = "grid-footer";
+      footer.textContent = footerText;
+      if (footer.style) {
+        footer.style.display = "block";
+        footer.style.whiteSpace = "pre-wrap";
+        footer.style.overflowWrap = "anywhere";
+        footer.style.maxWidth = "100%";
+      }
+    }
+    pre.classList.add("illustrated");
+    if (pre.style) {
+      pre.style.width = "100%";
+      pre.style.maxWidth = "100%";
+      pre.style.boxSizing = "border-box";
+      pre.style.whiteSpace = "pre-wrap";
+      pre.style.overflowWrap = "anywhere";
+      pre.style.textAlign = "center";
+    }
+    pre.replaceChildren(title, heading, hidden, canvas, footer);
+    return true;
+  };
+}
+
+// Each tap is exactly one Roc turn. Recompute after every step so the
+// player can react to moving enemies, hazards and newly uncovered tiles.
+export function abyssStep(rows,tx,ty) {
+  const sy=rows.findIndex(row=>row.includes("@"));
+  if (sy<0 || !rows[ty]?.[tx] || rows[ty][tx]==="#") return "";
+  const sx=rows[sy].indexOf("@");
+  const seen=new Set([sy*19+sx]), queue=[[sx,sy,""]];
+  for (const [x,y,first] of queue) {
+    if (x===tx && y===ty) return first;
+    for (const [dx,dy,key] of [[1,0,"d"],[0,1,"s"],[-1,0,"a"],[0,-1,"w"]]) {
+      const nx=x+dx,ny=y+dy,tile=rows[ny]?.[nx],cell=ny*19+nx;
+      if (!tile || tile==="#" || seen.has(cell)) continue;
+      if ((nx!==tx || ny!==ty) && "M^>".includes(tile)) continue;
+      seen.add(cell);
+      queue.push([nx,ny,first||key]);
+    }
+  }
+  return "";
+}
+
+const abyssIcons={
+  "@":["..mmmmm.","..mwwmm.",".mmkkkm.",".mmwkwm.","..mmmmm.","wmmbbmmw",".mmbbmm.","..m..m.."],
+  "e":["........","........","..rrrr..",".rrrrrr.","rrkwkwrr","rrrrrrrr","rkrkkrkr","........"],
+  "E":["g......g","gg.rr.gg",".rrrrrr.",".rkkkkr.","rrgyygrr",".rrrrrr.",".rrkkrr.",".g....g."],
+  "B":["y..yy..y","gygyygyg",".gggggg.","rrkrrkrr","rwyrrywr","rrrkkrrr","grrrrrrg",".g....g."],
+  "M":["...g....","..ggg...",".gggggg.","gggggggg","..wkkw..",".ggyygg.","gggyyggg","..g..g.."],
+  "$":["........",".gyyyyg.","gyggggyg","gkkkkkkg","yyyyyyyy","ggryyrrg","ggrrrrgg",".gggggg."],
+  "+":["...w....","..wmw...",".wmwmw..","..wmw...","...w....","..mmm...",".mmwwmm.","bbbbbbbb"],
+  ">":["kkkkkkkk","kkkkkkww","kkkkkkbb","kkkkwwbb","kkkkbbbb","kkwwbbbb","kkbbbbbb","wwbbbbbb"],
+  "g":["..llll..",".llllll.","llkllkll","llkllkll","llllllll","llllllll","ll.ll.ll","l......l"],
+  "^":["........","........","........","...r....",".r.w..r.",".wrwr.w.","rwrwrwrw","rrrrrrrr"],
+};
+const abyssInk={m:MINT,w:"#ffffff",k:"#08132b",g:"#d28b38",y:GOLD,b:"#7399ce",r:CORAL,l:LILAC};
+
+export function drawAbyssTile(ctx,token,x,y,size) {
+  const block=(color,u,v,w,h)=>{
+    ctx.fillStyle=color;
+    ctx.fillRect(x+u*size/8,y+v*size/8,w*size/8,h*size/8);
+  };
+  block("#0c1529",0,0,8,8);
+  if(token==="#"){
+    block("#3d5074",0,0,7.7,7);
+    block("#687fa7",0,0,7.7,1);
+    block("#273952",0,5,7.7,2);
+    return;
+  }
+  block(token==="@"?"#18525a":"#172641",.2,.2,7.6,7.6);
+  abyssIcons[token]?.forEach((row,v)=>{
+    for(let u=0;u<row.length;u++) if(row[u]!==".") block(abyssInk[row[u]],u,v,1.04,1.04);
+  });
+}
+
+// Expose only the merchant's current stock and current inventory indices.
+export function abyssPanelActions(text) {
+  const actions=[];
+  for (const [,id,price,count] of text.matchAll(/^([a-z0-9_]+): (\d+)g \(stock (\d+)\)$/gm)) {
+    if(Number(count)>0) actions.push(["buy "+id,"Buy "+id.replaceAll("_"," ")+" · "+price+"g"]);
+  }
+  for (const [,idx,name] of text.matchAll(/^(\d+): (.+?) x\d+ \(wt \d+\)$/gm))
+    actions.push(["equip "+idx,"Equip "+name]);
+  return actions;
+}
+
+// Input adapters for the Roc puzzles. Commands always go through the same
+// guest, history, private save and replay hooks as keyboard play.
+const puzzleGuides = new Map([
+  ["lights-out","Switch off the entire board. A tap flips a lamp and its four neighbours."],
+  ["eight-queens","Place eight queens without sharing a row, column or diagonal. Tap again to remove."],
+  ["knight-tour","Visit every square once. The highlighted squares are your next legal jumps."],
+  ["fifteen-puzzle","Slide a neighbouring tile into the gap. Put the numbers in order."],
+  ["nonogram-picross","Fill the runs shown along the edges. Leave at least one space between runs."],
+  ["sudoku","Select an empty square, then choose a digit. Each row, column and box uses 1–9 once."],
+  ["akari-lightup","Light every floor tile. Keep lamps out of each other's beams and match the wall numbers."],
+  ["hitori","Shade repeated digits without touching another shade or splitting the board."],
+]);
+
+export function puzzleCells(id,r,snapshot="",alternate=false) {
+  if (!puzzleGuides.has(id) || !r) return null;
+  const queens=id==="eight-queens", knight=id==="knight-tour", slide=id==="fifteen-puzzle";
+  const n=queens?8:slide?4:id==="akari-lightup"?7:id==="sudoku"?9:id==="lights-out"?5:r.size;
+  if (!Number.isInteger(n) || n<4 || n>15) return null;
+  const cells=[],path=[];
+  if (queens || knight) {
+    const parts=snapshot.split(":");
+    if (knight) {
+      if(parts[0]!=="K1"+n || !/^\d+$/.test(parts[1])) return null;
+      path.push(Number(BigInt(parts[1])%BigInt(n*n)));
+    } else if (!parts[0].startsWith("Q1")) return null;
+    const packed=knight?parts[2]:parts[0].slice(2);
+    if (typeof packed!=="string" || !/^(?:\d\d)*$/.test(packed)) return null;
+    for (let i=0;i<packed.length;i+=2) path.push(Number(packed.slice(i,i+2)));
+    if (path.length!==(knight?r.visited:r.queens)) return null;
+  }
+  for (let i=0;i<n*n;i++){
+    const y=Math.floor(i/n),x=i%n,spot=(y+1)+" "+(x+1),rc=""+y+x;
+    const dx=j=>Math.abs(x-j%n),dy=j=>Math.abs(y-Math.floor(j/n));
+    let text="",tone="",command="",label="";
+    if (queens) {
+      const placed=path.includes(i);
+      const attacked=path.some(j=>j!==i&&(!dx(j)||!dy(j)||dx(j)===dy(j)));
+      text=placed?"♛":attacked?"·":"";
+      tone=placed?(attacked?"danger":"gold"):attacked?"muted":"";
+      command=rc;label=placed?"Queen":attacked?"Attacked":"Open";
+    } else if(knight) {
+      const here=path.at(-1),visited=path.indexOf(i);
+      const canJump=visited===-1 && dx(here)*dy(here)===2;
+      text=here===i?"♞":visited!==-1?String(visited+1):canJump?"•":"";
+      tone=canJump?"target":here===i?"gold":visited!==-1?"muted":"";
+      if(canJump)command=rc;
+      label=canJump?"Jump here":here===i?"Knight":text;
+    } else if(slide){
+      const tile=r.tiles?.[i],gap=r.tiles?.indexOf(0);
+      if (!Number.isInteger(tile) || gap<0) return null;
+      text=tile?String(tile):"";
+      tone=tile===0?"hole":(tile===i+1?"target":"");
+      if (tile && dx(gap)+dy(gap)===1) command="move "+tile;
+      label=tile?"Tile "+tile:"Gap";
+    } else if(id==="lights-out"){
+      const lit=r.lights?.[y]?.[x]==="*";
+      tone=lit?"gold":"muted";text=lit?"●":"○";label=lit?"On":"Off";
+      command="press "+spot;
+    } else if(id==="akari-lightup"){
+      const ch=r.cells?.[i],coord="abcdefg"[y]+(x+1);
+      if (!ch)return null;
+      const wall=/\d/.test(ch);
+      tone=wall?"wall":ch==="!"?"danger":ch==="@"?"gold":ch==="+"?"lit":"";
+      text=wall?ch:ch==="!"?"!":ch==="@"?"☀":ch==="x"?"×":ch==="+"?"·":"";
+      if(!wall)command=(ch===(alternate?"x":"@") || !alternate && ch==="!"?"clear ":alternate?"mark ":"bulb ")+coord;
+      label=wall?"Wall "+ch:ch==="@"?"Lamp":ch==="+"?"Lit":ch==="!"?"Glare":ch==="x"?"Marked":"Dark";
+    } else if(id==="sudoku"){
+      const ch=r.cells?.[y]?.[x],fixed=r.givens?.[y]?.[x]!==".";
+      if (!ch)return null;
+      text=ch==="."?r.notes?.[i]||"":ch;
+      tone=r.conflicts?.includes(i)?"danger":fixed?"wall":ch==="."&&text?"notes":"";
+      if (!fixed)command="select "+spot;
+      label=(fixed?"Given ":"")+(text||"Empty");
+    } else if(id==="hitori"){
+      const mark=r.marks?.[y]?.[x];
+      text=r.digits?.[y]?.[x];
+      if(!text)return null;
+      tone=r.touching?.includes(i)?"danger":mark==="#"?"shade":mark==="o"?"target":r.duplicates?.includes(i)?"duplicate":"";
+      command=(mark===(alternate?"o":"#")?"clear ":alternate?"circle ":"shade ")+spot;
+      label=text+(mark==="#"?" shaded":mark==="o"?" kept":"");
+    } else {
+      const ch=r.cells?.[y]?.[x];
+      if (!ch)return null;
+      tone=ch==="#"?"target":"";text=ch==="x"?"×":"";
+      command=(ch===(alternate?"x":"#")?"clear ":alternate?"mark ":"fill ")+spot;
+      label=ch==="#"?"Filled":ch==="x"?"Marked":"Empty";
+    }
+    cells.push({text,tone,command,label});
+  }
+  return {n,cells};
+}
+
+function drawPuzzle(pre,id,r,send,state,snapshot) {
+  const board=puzzleCells(id,r,snapshot,state.alternate);
+  if (!board)return false;
+  const {n,cells}=board,root=pre.closest("#surface");
+  if(!root)return false;
+  const make=(tag,cls,label="")=>{
+    const el=document.createElement(tag);
+    el.className=cls;el.textContent=label;
+    return el;
+  };
+  const stage=make("div","touch-puzzle");
+  stage.dataset.puzzle=id;
+  const won=r.won || r.solved || ["tour_complete","solved"].includes(r.app_result?.outcome);
+  const summary=r.app_result?.outcome==="dead_end"?"No jumps left. Undo to try another route.":
+    won?"Solved! "+(r.picture||r.app_result?.summary||""):id==="lights-out"?r.lit+" lights left · "+r.moves+" moves · Par "+r.par:
+    id==="hitori"?r.duplicates.length+" duplicates · "+(r.connected?"Connected":"Split board"):
+    id==="akari-lightup"?r.lit+" / "+r.white+" lit · "+r.glare+" glare":r.app_result?.summary;
+  const status=make("strong","puzzle-status",summary);
+  status.setAttribute("role","status");
+  const grid=make("div","puzzle-grid");
+  grid.style.setProperty("--side",String(n));
+  const clues=id==="nonogram-picross";
+  if(clues){
+    grid.append(make("span",""));
+    for(const clue of r.col_clues)grid.append(make("span","puzzle-clue",clue.join("\n")||"0"));
+  }
+  function play(cmd,index) {
+    send(cmd);
+    root.querySelector('[data-puzzle-index="'+index+'"]')?.focus({preventScroll:true});
+  }
+  cells.forEach(({text,tone,command,label},i)=>{
+    if(clues && i%n===0)grid.append(make("span","puzzle-clue",r.row_clues[i/n].join(" ")||"0"));
+    const btn=make("button","puzzle-cell "+tone,text);
+    btn.type="button";
+    btn.dataset.puzzleIndex=String(i);
+    btn.setAttribute("aria-label","Row "+(Math.floor(i/n)+1)+", column "+(i%n+1)+" · "+(label||"Empty"));
+    if(i===r.selected)btn.setAttribute("aria-pressed","true");
+    if(command)btn.onclick=()=>play(command,i);
+    else btn.setAttribute("aria-disabled","true");
+    grid.append(btn);
+  });
+  const tools=make("div","puzzle-actions");
+  function action(label,cmd){
+    const button=make("button","",label);
+    button.type="button";
+    button.onclick=()=>send(cmd);
+    tools.append(button);
+    return button;
+  }
+  const mode={"sudoku":"Notes","hitori":"Keep","akari-lightup":"Mark","nonogram-picross":"Mark"}[id];
+  if(mode){
+    const toggle=action(mode,"");
+    toggle.setAttribute("aria-pressed",String(!!state.alternate));
+    toggle.onclick=()=>{
+      state.alternate=!state.alternate;
+      drawPuzzle(stage,id,r,send,state,snapshot);
+      root.querySelector(".puzzle-actions button")?.focus({preventScroll:true});
+    };
+  }
+  if(id==="sudoku"){
+    for(let d=1;d<=9;d++)action(String(d),(state.alternate?"n":"")+d).disabled=!cells[r.selected]?.command;
+    action("Erase","0").disabled=!cells[r.selected]?.command;
+  }
+  if (["knight-tour","eight-queens","akari-lightup"].includes(id))action("Undo","undo");
+  action("Reset",id==="fifteen-puzzle"?"restart":"reset");
+  if (id==="knight-tour")for(const size of [5,6,8])action(size+"×"+size,"size "+size);
+  if (id==="akari-lightup" || id==="fifteen-puzzle")action("Next puzzle","new");
+  stage.onkeydown=e=>{
+    if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
+    if (id==="sudoku" && /^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      play((state.alternate && e.key!=="0"?"n":"")+e.key,r.selected);
+      return;
+    }
+    const i=Number(e.target.dataset.puzzleIndex);
+    if (!Number.isInteger(i))return;
+    const next={ArrowLeft:i-1,ArrowRight:i+1,ArrowUp:i-n,ArrowDown:i+n}[e.key];
+    if (next!==undefined){
+      e.preventDefault();
+      grid.querySelector('[data-puzzle-index="'+next+'"]')?.focus();
+    }
+  };
+  stage.append(status,grid,tools,make("p","puzzle-guide",puzzleGuides.get(id)));
+  root.replaceChildren(stage);
+  return true;
+}

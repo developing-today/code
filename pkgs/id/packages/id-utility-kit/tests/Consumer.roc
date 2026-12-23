@@ -1,0 +1,486 @@
+import util.Workspace
+
+Consumer := {}.{}
+
+# Stable sequence selections do not move to a new result after eviction.
+expect {
+    first = Workspace.record_entry(Workspace.initial(2), "first", "1", "one")
+    second = Workspace.record_entry(first, "second", "2", "two")
+    match Workspace.pin_recent(second, SlotA, 1) {
+        Ok(left) => {
+            latest = Workspace.record_entry(left, "third", "3", "three")
+            match Workspace.pin_recent(latest, SlotB, 2) {
+                Ok(both) =>
+                    both.slot_a == Pinned({ seq: 1, label: "first", input: "1", summary: "one" })
+                        and both.slot_b == Pinned({ seq: 2, label: "second", input: "2", summary: "two" })
+                        and Workspace.pin_recent(both, SlotB, 1) == Err(HistoryEntryNotFound)
+                        and Workspace.pin_recent(Workspace.clear_history(both), SlotA, 3) == Err(HistoryEntryNotFound)
+                Err(_) => Bool.False
+            }
+        }
+        Err(_) => Bool.False
+    }
+}
+
+# Oracle: initial workspace starts empty, with no presets, history, slots, or undo/redo entries.
+expect {
+    ws = Workspace.initial(4)
+    ws.active.input == "" and
+        ws.active.summary == "" and
+        ws.history_cap == 4 and
+        ws.next_seq == 1 and
+        List.len(Workspace.list_presets(ws)) == 0 and
+        List.len(Workspace.recent_entries(ws)) == 0 and
+        !Workspace.has_comparison(ws) and
+        !Workspace.can_undo(ws) and
+        !Workspace.can_redo(ws) and
+        Workspace.to_graph_records(ws, "calc") == ""
+}
+
+# Oracle: preset CRUD preserves unique names, trims outer ASCII whitespace, updates duplicates
+# in place without reordering, refuses blank names, and deletes cleanly.
+expect {
+    ws0 = Workspace.initial(8)
+    blank_rejected =
+        Workspace.save_preset(ws0, "", "1+1", "2") == Err(EmptyPresetName) and
+        Workspace.save_preset(ws0, "   \t\n ", "1+1", "2") == Err(EmptyPresetName)
+    missing_rejected =
+        Workspace.load_preset(ws0, "missing") == Err(PresetNotFound) and
+        Workspace.delete_preset(ws0, "missing") == Err(PresetNotFound)
+    flow_ok = match Workspace.save_preset(ws0, " alpha ", "1+1", "2") {
+        Err(_) => Bool.False
+        Ok(ws1) => match Workspace.save_preset(ws1, "beta", "2+2", "4") {
+            Err(_) => Bool.False
+            Ok(ws2) => match Workspace.save_preset(ws2, "alpha", "10+5", "15") {
+                Err(_) => Bool.False
+                Ok(ws3) => {
+                    presets = Workspace.list_presets(ws3)
+                    in_place_update =
+                        List.len(presets) == 2 and
+                        (List.get(presets, 0) ?? { name: "", input: "", summary: "" }) == { name: "alpha", input: "10+5", summary: "15" } and
+                        (List.get(presets, 1) ?? { name: "", input: "", summary: "" }) == { name: "beta", input: "2+2", summary: "4" }
+                    load_and_delete = match Workspace.load_preset(ws3, " alpha ") {
+                        Err(_) => Bool.False
+                        Ok(loaded) =>
+                            loaded.active == { input: "10+5", summary: "15" } and
+                            Workspace.can_undo(loaded) and
+                            !Workspace.can_redo(loaded) and
+                            match Workspace.delete_preset(loaded, "alpha") {
+                                Err(_) => Bool.False
+                                Ok(deleted) =>
+                                    List.len(Workspace.list_presets(deleted)) == 1 and
+                                    Workspace.load_preset(deleted, "alpha") == Err(PresetNotFound) and
+                                    Workspace.delete_preset(deleted, "alpha") == Err(PresetNotFound)
+                            }
+                    }
+                    in_place_update and load_and_delete
+                }
+            }
+        }
+    }
+    blank_rejected and missing_rejected and flow_ok
+}
+
+# Oracle (property): recording N entries into a ring buffer of cap C always preserves
+# len <= C, monotonic seq numbers, newest-first order in recent_entries, and exact eviction.
+record_n : Workspace.State, U64, U64 -> Bool
+record_n = |ws, current, total| {
+    if current > total {
+        expected_len = if total < ws.history_cap { total } else { ws.history_cap }
+        recent = Workspace.recent_entries(ws)
+        order_ok = check_descending_seq(recent, total)
+        List.len(recent) == expected_len and
+            ws.next_seq == total + 1 and
+            order_ok
+    } else {
+        label = "step-${U64.to_str(current)}"
+        next = Workspace.record_entry(ws, label, U64.to_str(current), "ok")
+        recent = Workspace.recent_entries(next)
+        cap_ok = List.len(recent) <= next.history_cap
+        head_ok = match List.get(recent, 0) {
+            Ok(top) => top.seq == current and top.label == label
+            Err(_) => next.history_cap == 0
+        }
+        if cap_ok and head_ok {
+            record_n(next, current + 1, total)
+        } else {
+            Bool.False
+        }
+    }
+}
+
+check_descending_seq : List(Workspace.Entry), U64 -> Bool
+check_descending_seq = |entries, expected_head|
+    List.fold(entries, { ok: Bool.True, expected: expected_head }, |acc, entry| {
+        if acc.ok and entry.seq == acc.expected {
+            { ok: Bool.True, expected: if acc.expected > 0 { acc.expected - 1 } else { 0 } }
+        } else {
+            { ok: Bool.False, expected: acc.expected }
+        }
+    }).ok
+
+expect record_n(Workspace.initial(0), 1, 10)
+expect record_n(Workspace.initial(1), 1, 12)
+expect record_n(Workspace.initial(3), 1, 25)
+expect record_n(Workspace.initial(7), 1, 20)
+
+# Oracle: clear_history empties entries without resetting monotonic seq or pinned slots.
+expect {
+    ws1 = Workspace.record_entry(Workspace.initial(3), "first", "a", "1")
+    ws2 = Workspace.record_entry(ws1, "second", "b", "2")
+    entry_a = List.get(Workspace.recent_entries(ws2), 1) ?? { seq: 0, label: "", input: "", summary: "" }
+    pinned = Workspace.pin_slot_a(ws2, entry_a)
+    cleared = Workspace.clear_history(pinned)
+    resumed = Workspace.record_entry(cleared, "third", "c", "3")
+    List.len(Workspace.recent_entries(cleared)) == 0 and
+        cleared.next_seq == 3 and
+        cleared.slot_a == Pinned(entry_a) and
+        (List.get(Workspace.recent_entries(resumed), 0) ?? { seq: 0, label: "", input: "", summary: "" }).seq == 3
+}
+
+# Oracle: comparison slots A and B are strictly isolated from each other and from history mutations.
+expect {
+    entry_a : Workspace.Entry
+    entry_a = { seq: 10, label: "baseline", input: "x=1", summary: "100" }
+    entry_b : Workspace.Entry
+    entry_b = { seq: 11, label: "candidate", input: "x=2", summary: "200" }
+    entry_a2 : Workspace.Entry
+    entry_a2 = { seq: 12, label: "revised", input: "x=3", summary: "300" }
+    ws0 = Workspace.initial(2)
+    only_a = Workspace.pin_slot_a(ws0, entry_a)
+    only_b = Workspace.pin_slot_b(ws0, entry_b)
+    both = Workspace.pin_slot_b(only_a, entry_b)
+    updated_a = Workspace.pin_slot_a(both, entry_a2)
+    cleared = Workspace.clear_slots(updated_a)
+    !Workspace.has_comparison(ws0) and
+        !Workspace.has_comparison(only_a) and
+        only_a.slot_b == Empty and
+        !Workspace.has_comparison(only_b) and
+        only_b.slot_a == Empty and
+        Workspace.has_comparison(both) and
+        updated_a.slot_a == Pinned(entry_a2) and
+        updated_a.slot_b == Pinned(entry_b) and
+        !Workspace.has_comparison(cleared) and
+        cleared.slot_a == Empty and
+        cleared.slot_b == Empty
+}
+
+# Oracle: undo/redo restores exact snapshots, rejects empty stacks, respects undo_cap,
+# and clears the redo stack on any new commit.
+expect {
+    ws0 = Workspace.with_caps({ input: "s0", summary: "0" }, 4, 2)
+    empty_errs =
+        Workspace.undo(ws0) == Err(NothingToUndo) and
+        Workspace.redo(ws0) == Err(NothingToRedo)
+    ws1 = Workspace.commit(ws0, { input: "s1", summary: "1" })
+    ws2 = Workspace.commit(ws1, { input: "s2", summary: "2" })
+    ws3 = Workspace.commit(ws2, { input: "s3", summary: "3" })
+    cap_ok = List.len(ws3.undo_stack) == 2
+    branch_ok = match Workspace.undo(ws3) {
+        Err(_) => Bool.False
+        Ok(u1) =>
+            u1.active == { input: "s2", summary: "2" } and
+            Workspace.can_undo(u1) and
+            Workspace.can_redo(u1) and
+            match Workspace.undo(u1) {
+                Err(_) => Bool.False
+                Ok(u2) =>
+                    u2.active == { input: "s1", summary: "1" } and
+                    !Workspace.can_undo(u2) and
+                    Workspace.undo(u2) == Err(NothingToUndo) and
+                    match Workspace.redo(u2) {
+                        Err(_) => Bool.False
+                        Ok(r1) => {
+                            forked = Workspace.commit(r1, { input: "s2b", summary: "2b" })
+                            r1.active == { input: "s2", summary: "2" } and
+                                Workspace.can_redo(r1) and
+                                forked.active == { input: "s2b", summary: "2b" } and
+                                !Workspace.can_redo(forked) and
+                                Workspace.redo(forked) == Err(NothingToRedo) and
+                                match Workspace.undo(forked) {
+                                    Ok(back) => back.active == { input: "s2", summary: "2" }
+                                    Err(_) => Bool.False
+                                }
+                        }
+                    }
+            }
+    }
+    empty_errs and cap_ok and branch_ok
+}
+
+# Oracle: undo_cap == 0 never stores undo frames and never errors on commit.
+expect {
+    ws0 = Workspace.with_caps({ input: "a", summary: "1" }, 4, 0)
+    ws1 = Workspace.commit(ws0, { input: "b", summary: "2" })
+    ws1.active == { input: "b", summary: "2" } and
+        !Workspace.can_undo(ws1) and
+        Workspace.undo(ws1) == Err(NothingToUndo)
+}
+
+# Oracle: JSON and CSV escaping helpers handle quotes, commas, newlines, CR, tabs,
+# backslashes, and ASCII control bytes without leaving raw delimiters unescaped.
+expect {
+    Workspace.escape_json("a\"b\\c\nd\re\tf") == "a\\\"b\\\\c\\nd\\re\\tf" and
+        Workspace.quote_json("hi\n\"there\"") == "\"hi\\n\\\"there\\\"\"" and
+        Workspace.escape_csv("plain") == "plain" and
+        Workspace.escape_csv("a,b") == "\"a,b\"" and
+        Workspace.escape_csv("a\"b") == "\"a\"\"b\"" and
+        Workspace.escape_csv("line1\nline2") == "\"line1\nline2\"" and
+        Workspace.escape_csv("cr\rhere") == "\"cr\rhere\"" and
+        Workspace.escape_markdown_cell("a|b\\c\nd\re") == "a\\|b\\\\c<br>de"
+}
+
+# Oracle: control byte < 0x20 encodes as lowercase \u00xx in JSON.
+expect {
+    ctrl = match Str.from_utf8([1, 27]) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+    Workspace.escape_json(ctrl) == "\\u0001\\u001b"
+}
+
+# Oracle: exporters (CSV, Markdown, JSON, ID-graph triples) safely encode special
+# characters and keep graph triple lines strictly 3 tab-separated single-line fields.
+expect {
+    ws0 = Workspace.with_caps({ input: "x, \"y\"\nz", summary: "a|b\\c" }, 4, 4)
+    ws1 = match Workspace.save_preset(ws0, "Q1 \"base\"", "1,2\\3", "line1\nline2") {
+        Ok(w) => w
+        Err(_) => ws0
+    }
+    ws2 = Workspace.record_entry(ws1, "older", "old", "0")
+    ws3 = Workspace.record_entry(ws2, "latest\t\"run\"", "val\\1", "ok, done")
+    entry_a = List.get(Workspace.recent_entries(ws3), 0) ?? { seq: 0, label: "", input: "", summary: "" }
+    entry_b = List.get(Workspace.recent_entries(ws3), 1) ?? { seq: 0, label: "", input: "", summary: "" }
+    ws4 = Workspace.pin_slot_b(Workspace.pin_slot_a(ws3, entry_a), entry_b)
+
+    csv = Workspace.to_csv(ws4)
+    md = Workspace.to_markdown(ws4)
+    json = Workspace.to_json(ws4)
+    graph = Workspace.to_graph_records(ws4, "unit conv")
+
+    csv_ok =
+        Str.contains(csv, "kind,seq,name_or_label,input,summary") and
+        Str.contains(csv, "\"x, \"\"y\"\"\nz\"") and
+        Str.contains(csv, "\"Q1 \"\"base\"\"\"") and
+        Str.contains(csv, "\"line1\nline2\"")
+
+    md_ok =
+        Str.contains(md, "# Workspace") and
+        Str.contains(md, "## Presets") and
+        Str.contains(md, "## Comparison") and
+        Str.contains(md, "## History") and
+        Str.contains(md, "a\\|b\\\\c") and
+        Str.contains(md, "line1<br>line2")
+
+    json_ok =
+        Str.contains(json, "\"schema\":\"id.utility-workspace/v1\"") and
+        Str.contains(json, "\"input\":\"x, \\\"y\\\"\\nz\"") and
+        Str.contains(json, "\"name\":\"Q1 \\\"base\\\"\"") and
+        Str.contains(json, "\"label\":\"latest\\t\\\"run\\\"\"") and
+        Str.contains(json, "\"slot_a\":{\"seq\":2") and
+        Str.contains(json, "\"slot_b\":{\"seq\":1")
+
+    lines = split_lines(graph)
+    graph_ok =
+        List.len(lines) == 11 and
+        List.all(lines, |line| count_byte(line, 9) == 2 and count_byte(line, 13) == 0) and
+        Str.contains(graph, "id.utility/v1:unit%20conv:preset:Q1%20%22base%22\ttype\t\"preset\"") and
+        Str.contains(graph, "id.utility/v1:unit%20conv:entry:2\tlabel\t\"latest\\t\\\"run\\\"\"") and
+        !Str.contains(graph, "id.utility/v1:unit%20conv:entry:1")
+
+    csv_ok and md_ok and json_ok and graph_ok
+}
+
+# Oracle (property): distinct preset names that differ only in punctuation/whitespace
+# produce distinct percent-encoded graph subjects (no collision).
+expect {
+    ws0 = Workspace.initial(2)
+    res = match Workspace.save_preset(ws0, "a b", "1", "x") {
+        Err(_) => ""
+        Ok(ws1) => match Workspace.save_preset(ws1, "a_b", "2", "y") {
+            Err(_) => ""
+            Ok(ws2) => Workspace.to_graph_records(ws2, "tool")
+        }
+    }
+    Str.contains(res, "preset:a%20b\tname\t\"a b\"") and
+        Str.contains(res, "preset:a_b\tname\t\"a_b\"")
+}
+
+count_byte : Str, U8 -> U64
+count_byte = |text, target|
+    List.fold(Str.to_utf8(text), 0, |acc, b| if b == target { acc + 1 } else { acc })
+
+split_lines : Str -> List(Str)
+split_lines = |text| {
+    bytes = Str.to_utf8(text)
+    if List.len(bytes) == 0 {
+        []
+    } else {
+        acc = List.fold(bytes, { lines: [], cur: [] }, |st, b| {
+            if b == 10 {
+                line = match Str.from_utf8(st.cur) {
+                    Ok(s) => s
+                    Err(_) => ""
+                }
+                { lines: List.append(st.lines, line), cur: [] }
+            } else {
+                { lines: st.lines, cur: List.append(st.cur, b) }
+            }
+        })
+        tail = match Str.from_utf8(acc.cur) {
+            Ok(s) => s
+            Err(_) => ""
+        }
+        List.append(acc.lines, tail)
+    }
+}
+
+# Independently enumerate the visible sequence window after repeated writes.
+# Clearing history must preserve the sequence even if no entries are retained.
+expect {
+    List.all([0, 1, 2, 3, 4, 5], |cap|
+        List.all([0, 1, 2, 3, 4, 5, 6, 7, 8], |count| {
+            timeline : List(U64)
+            timeline = [1, 2, 3, 4, 5, 6, 7, 8]
+            written = List.fold(List.keep_if(timeline, |seq| seq <= count), Workspace.initial(cap), |ws, seq|
+                Workspace.record_entry(ws, U64.to_str(seq), "in", "out"))
+            newest_first : List(U64)
+            newest_first = [8, 7, 6, 5, 4, 3, 2, 1]
+            expected = List.keep_if(newest_first, |seq| if seq <= count { count - seq < cap } else { Bool.False })
+            actual = List.map(Workspace.recent_entries(written), |entry| entry.seq)
+            cleared = Workspace.clear_history(written)
+            resumed = Workspace.record_entry(cleared, "after", "in", "out")
+            expected_resumed = if cap == 0 { [] } else { [count + 1] }
+            actual == expected and
+                cleared.next_seq == count + 1 and
+                Workspace.recent_entries(cleared) == [] and
+                List.map(Workspace.recent_entries(resumed), |entry| entry.seq) == expected_resumed and
+                resumed.next_seq == count + 2
+        }))
+}
+
+# Loading a preset branches the active timeline but must not rewind
+# the preset list, run history, comparison slots or sequence counter.
+expect {
+    initial = Workspace.with_caps({ input: "base", summary: "0" }, 2, 2)
+    entered = Workspace.commit(initial, { input: "later", summary: "1" })
+    recorded = Workspace.record_entry(entered, "run", "later", "1")
+    recent = Workspace.recent_entries(recorded)
+    match (Workspace.undo(recorded), List.get(recent, 0)) {
+        (Ok(before), Ok(entry)) => {
+            pinned = Workspace.pin_slot_a(before, entry)
+            match Workspace.save_preset(pinned, "picked", "choice", "2") {
+                Ok(with_preset) => match Workspace.load_preset(with_preset, "picked") {
+                    Ok(loaded) => match Workspace.undo(loaded) {
+                        Ok(back) =>
+                            Workspace.can_redo(with_preset)
+                                and !Workspace.can_redo(loaded)
+                                and loaded.active == { input: "choice", summary: "2" }
+                                and back.active == initial.active
+                                and Workspace.list_presets(back) == Workspace.list_presets(with_preset)
+                                and Workspace.recent_entries(back) == recent
+                                and back.slot_a == Pinned(entry)
+                                and back.slot_b == Empty
+                                and back.next_seq == recorded.next_seq
+                        Err(_) => Bool.False
+                    }
+                    Err(_) => Bool.False
+                }
+                Err(_) => Bool.False
+            }
+        }
+        _ => Bool.False
+    }
+}
+
+# Calculator adapters need one successful action to update the active snapshot
+# and record the exact same result, even when history retention is disabled.
+expect {
+    initial : Workspace.Snapshot
+    initial = { input: "before", summary: "1" }
+    result : Workspace.Snapshot
+    result = { input: "2 + 3", summary: "5" }
+    List.all([0.U64, 1, 4], |cap| {
+        ws = Workspace.with_caps(initial, cap, 1)
+        finished = Workspace.finish_calculation(ws, "addition", result)
+        expected = if cap == 0 { [] } else { [{ seq: 1.U64, label: "addition", input: "2 + 3", summary: "5" }] }
+        finished.active == result and finished.next_seq == 2
+            and Workspace.recent_entries(finished) == expected
+            and match Workspace.undo(finished) {
+                Ok(back) => back.active == initial and Workspace.recent_entries(back) == expected
+                Err(_) => Bool.False
+            }
+    })
+}
+
+# Percent escapes written by a caller stay distinct from actual separators
+# and UTF-8 labels, with the human-facing names preserved as JSON values.
+expect {
+    ws = Workspace.initial(1)
+    match Workspace.save_preset(ws, "café", "2", "ok") {
+        Ok(first) => match Workspace.save_preset(first, "caf%C3%A9", "3", "also ok") {
+            Ok(both) => {
+                plain = Workspace.to_graph_records(both, "app:a")
+                escaped = Workspace.to_graph_records(both, "app%3Aa")
+                Str.contains(plain, "id.utility/v1:app%3Aa:preset:caf%C3%A9\tname\t\"café\"")
+                    and Str.contains(plain, "id.utility/v1:app%3Aa:preset:caf%25C3%25A9\tname\t\"caf%C3%A9\"")
+                    and Str.contains(escaped, "id.utility/v1:app%253Aa:preset:caf%C3%A9\tapp_id\t\"app%3Aa\"")
+                    and !Str.contains(escaped, "id.utility/v1:app%3Aa:")
+                    and List.len(split_lines(plain)) == 10
+                    and List.len(split_lines(escaped)) == 10
+            }
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+}
+
+# Oracle: inspection helpers, seq lookup, slot swapping, and undo/redo depths.
+expect {
+    ws0 = Workspace.initial(2)
+    empty_ok =
+        !Workspace.has_preset(ws0, "alpha")
+            and Workspace.preset_count(ws0) == 0
+            and Workspace.history_count(ws0) == 0
+            and Workspace.latest_entry(ws0) == Err(EmptyHistory)
+            and Workspace.find_entry(ws0, 1) == Err(HistoryEntryNotFound)
+            and Workspace.undo_depth(ws0) == 0
+            and Workspace.redo_depth(ws0) == 0
+    ws1 = Workspace.finish_calculation(ws0, "first", { input: "1+1", summary: "2" })
+    ws2 = Workspace.finish_calculation(ws1, "second", { input: "2+2", summary: "4" })
+    ws3 = Workspace.finish_calculation(ws2, "third", { input: "3+3", summary: "6" })
+    history_ok =
+        Workspace.history_count(ws3) == 2
+            and Workspace.latest_entry(ws3) == Ok({ seq: 3, label: "third", input: "3+3", summary: "6" })
+            and Workspace.find_entry(ws3, 2) == Ok({ seq: 2, label: "second", input: "2+2", summary: "4" })
+            and Workspace.find_entry(ws3, 1) == Err(HistoryEntryNotFound)
+            and Workspace.undo_depth(ws3) == 3
+            and Workspace.redo_depth(ws3) == 0
+    depth_ok = match Workspace.undo(ws3) {
+        Ok(undone) => Workspace.undo_depth(undone) == 2 and Workspace.redo_depth(undone) == 1
+        Err(_) => Bool.False
+    }
+    slots_ok = match Workspace.pin_recent(ws3, SlotA, 2) {
+        Ok(a_pinned) => match Workspace.pin_recent(a_pinned, SlotB, 3) {
+            Ok(both) => {
+                swapped = Workspace.swap_slots(both)
+                restored = Workspace.swap_slots(swapped)
+                swapped.slot_a == both.slot_b
+                    and swapped.slot_b == both.slot_a
+                    and restored.slot_a == both.slot_a
+                    and restored.slot_b == both.slot_b
+            }
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
+    }
+    preset_ok = match Workspace.save_preset(ws3, "  calc  ", "9*9", "81") {
+        Ok(saved) =>
+            Workspace.has_preset(saved, "calc")
+                and Workspace.has_preset(saved, "  calc	")
+                and !Workspace.has_preset(saved, "other")
+                and Workspace.preset_count(saved) == 1
+        Err(_) => Bool.False
+    }
+    empty_ok and history_ok and depth_ok and slots_ok and preset_ok
+}

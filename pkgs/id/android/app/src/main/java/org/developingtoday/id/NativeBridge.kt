@@ -12,6 +12,26 @@ class NativeBridge {
         const val TOUCH_MOVE = 1
         const val TOUCH_UP = 2
         const val TOUCH_CANCEL = 3
+
+        /** Returns true when [action] is one of the defined `TOUCH_*` action codes. */
+        fun isValidTouchAction(action: Int): Boolean =
+            action in TOUCH_DOWN..TOUCH_CANCEL
+
+        /** Stable label for diagnostics and telemetry on [nativeTouch] action codes. */
+        fun touchActionName(action: Int): String = when (action) {
+            TOUCH_DOWN -> "DOWN"
+            TOUCH_MOVE -> "MOVE"
+            TOUCH_UP -> "UP"
+            TOUCH_CANCEL -> "CANCEL"
+            else -> "UNKNOWN($action)"
+        }
+
+        /** Guard for [nativeFling] inputs before crossing JNI: rejects NaN and infinities. */
+        fun isFiniteFlingVelocity(vx: Double, vy: Double): Boolean =
+            vx.isFinite() && vy.isFinite()
+
+        /** Returns true when [sessionId] represents an active native session handle. */
+        fun isLiveSession(sessionId: Long): Boolean = sessionId > 0L
     }
 
     external fun nativeStart(address: String, world: String, capability: String): Long
@@ -19,6 +39,9 @@ class NativeBridge {
     external fun nativeSnapshot(sessionId: Long): String?
 
     external fun nativeStop(sessionId: Long)
+
+    /** Canonically parse an ID URI; null means malformed input. */
+    external fun nativeValidateIdUri(candidate: String): String?
 
     /**
      * Queue one raw touch sample for the live session's gesture
