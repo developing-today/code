@@ -70,13 +70,7 @@ CANON = {
 }
 
 # File, helper: why the copy stays.
-ALLOWED = {
-    ("apps/lora-link-budget/core/App.roc", "range"): "its package has no lib alias yet",
-    (
-        "apps/metronome-tap-tempo/core/App.roc",
-        "range",
-    ): "its package has no lib alias yet",
-}
+ALLOWED: dict[tuple[str, str], str] = {}
 
 
 def violations(root):
