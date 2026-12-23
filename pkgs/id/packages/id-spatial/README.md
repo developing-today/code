@@ -112,6 +112,14 @@ previews. It includes the origin but omits an obstructed interior tile
 or a corner-blocked step. A clear ray includes its endpoint. The full
 trace must fit the budget; it is not a partial or field-of-view scan.
 
+Draw the blocker separately from the visible path. For `BlockedAt`,
+mark the reported interior tile; for `CornerBlocked`, mark the two
+shoulders beside the step. If both shoulders and the next interior
+tile are opaque, the corner is reported first. Opening one shoulder
+then reports the opaque interior tile, with the same visible prefix.
+An opaque destination may still be visible; a clear preview is not
+permission to move through that cell.
+
 `Fog.changes_region(before, after, region, maximum)` reports only status
 changes inside a nonempty in-bounds viewport, in global row-major
 coordinates. Off-screen changes do not count against the budget.

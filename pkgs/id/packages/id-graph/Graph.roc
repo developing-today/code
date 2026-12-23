@@ -27,22 +27,41 @@ Graph := {}.{
         Reset => Ok(ResetRequired)
     }
 
+    ## Return Bool.True when any frame in the batch is a Reset.
+    batch_has_reset : List(GraphFrame) -> Bool
+    batch_has_reset = |frames| List.any(frames, |frame| match frame {
+        Reset => Bool.True
+        _ => Bool.False
+    })
+
+    ## Payload byte cost of a single frame (raw added bytes or UTF-8 removal ID; Reset costs 0).
+    frame_payload_bytes : GraphFrame -> U64
+    frame_payload_bytes = |frame| match frame {
+        RowAdded(encoded) => List.len(encoded)
+        RowRemoved(id) => Str.count_utf8_bytes(id)
+        Reset => 0
+    }
+
+    ## Total payload byte cost across a list of frames without running any row decoder.
+    batch_payload_bytes : List(GraphFrame) -> U64
+    batch_payload_bytes = |frames| List.fold(frames, 0, |total, frame| total + frame_payload_bytes(frame))
+
+    ## Total frame count across a list of pages without running any row decoder.
+    pages_frame_count : List(GraphPage) -> U64
+    pages_frame_count = |pages| List.fold(pages, 0, |total, page| total + List.len(page.frames))
+
     ## A reset anywhere invalidates the entire batch; no decoded row
     ## from this batch should be applied to the caller's former view.
     decode_batch : GraphQuery(row), List(GraphFrame) -> Try(GraphBatch(row), [InvalidRow])
     decode_batch = |descriptor, frames| {
-        resets = List.any(frames, |frame| match frame {
-            Reset => Bool.True
-            _ => Bool.False
-        })
-        if resets {
+        if batch_has_reset(frames) {
             Ok(BatchResetRequired)
         } else {
-            decoded = List.fold(frames, Ok([]), |acc, frame| match acc {
-                Err(InvalidRow) => Err(InvalidRow)
+            decoded = List.fold_until(frames, Ok(List.with_capacity(List.len(frames))), |acc, frame| match acc {
+                Err(InvalidRow) => Break(Err(InvalidRow))
                 Ok(deltas) => match decode_delta(descriptor, frame) {
-                    Ok(delta) => Ok(List.append(deltas, delta))
-                    Err(InvalidRow) => Err(InvalidRow)
+                    Ok(delta) => Continue(Ok(List.append(deltas, delta)))
+                    Err(InvalidRow) => Break(Err(InvalidRow))
                 }
             })
             match decoded {
@@ -105,14 +124,14 @@ Graph := {}.{
         if List.len(pages) > 16 {
             Err(TooManyPages)
         } else {
-            List.fold(pages, Ok(PageDeltas({ next: saved, deltas: [] })), |state, page| match state {
-                Err(reason) => Err(reason)
-                Ok(PageResetRequired) => Ok(PageResetRequired)
+            List.fold_until(pages, Ok(PageDeltas({ next: saved, deltas: [] })), |state, page| match state {
+                Err(reason) => Break(Err(reason))
+                Ok(PageResetRequired) => Break(Ok(PageResetRequired))
                 Ok(PageDeltas(prefix)) => match decode_page(descriptor, prefix.next, page) {
-                    Err(reason) => Err(reason)
-                    Ok(PageResetRequired) => Ok(PageResetRequired)
+                    Err(reason) => Break(Err(reason))
+                    Ok(PageResetRequired) => Break(Ok(PageResetRequired))
                     Ok(PageDeltas(decoded)) =>
-                        Ok(PageDeltas({ next: decoded.next, deltas: List.concat(prefix.deltas, decoded.deltas) }))
+                        Continue(Ok(PageDeltas({ next: decoded.next, deltas: List.concat(prefix.deltas, decoded.deltas) })))
                 }
             })
         }
@@ -151,9 +170,12 @@ Graph := {}.{
             match remaining_frame_budget(pages, limits.frames) {
                 Err(FrameBudgetExceeded) => Err(FrameBudgetExceeded)
                 Ok(_) => {
-                    remaining = List.fold(pages, Ok(limits.payload_bytes), |state, page| match state {
-                        Err(PayloadBudgetExceeded) => Err(PayloadBudgetExceeded)
-                        Ok(left) => remaining_payload_budget(page.frames, left)
+                    remaining = List.fold_until(pages, Ok(limits.payload_bytes), |state, page| match state {
+                        Err(PayloadBudgetExceeded) => Break(Err(PayloadBudgetExceeded))
+                        Ok(left) => match remaining_payload_budget(page.frames, left) {
+                            Err(PayloadBudgetExceeded) => Break(Err(PayloadBudgetExceeded))
+                            Ok(next_left) => Continue(Ok(next_left))
+                        }
                     })
                     match remaining {
                         Err(PayloadBudgetExceeded) => Err(PayloadBudgetExceeded)
@@ -198,21 +220,17 @@ Graph := {}.{
     remaining_payload_budget = |frames, budget| List.fold_until(frames, Ok(budget), |state, frame| match state {
         Err(PayloadBudgetExceeded) => Break(Err(PayloadBudgetExceeded))
         Ok(left) => {
-            bytes = match frame {
-                RowAdded(encoded) => List.len(encoded)
-                RowRemoved(id) => Str.count_utf8_bytes(id)
-                Reset => 0
-            }
+            bytes = frame_payload_bytes(frame)
             if bytes > left { Break(Err(PayloadBudgetExceeded)) } else { Continue(Ok(left - bytes)) }
         }
     })
 
     remaining_frame_budget : List(GraphPage), U64 -> Try(U64, [FrameBudgetExceeded])
-    remaining_frame_budget = |pages, max_frames| List.fold(pages, Ok(max_frames), |state, page| match state {
-        Err(FrameBudgetExceeded) => Err(FrameBudgetExceeded)
+    remaining_frame_budget = |pages, max_frames| List.fold_until(pages, Ok(max_frames), |state, page| match state {
+        Err(FrameBudgetExceeded) => Break(Err(FrameBudgetExceeded))
         Ok(left) => {
             size = List.len(page.frames)
-            if size > left { Err(FrameBudgetExceeded) } else { Ok(left - size) }
+            if size > left { Break(Err(FrameBudgetExceeded)) } else { Continue(Ok(left - size)) }
         }
     })
 
@@ -252,25 +270,25 @@ Graph := {}.{
         limit = if max_bytes < 8388608 { max_bytes } else { 8388608 }
         prefix = "{\"operations\":["
         suffix = "]}"
-        overhead = List.len(Str.to_utf8(prefix)) + List.len(Str.to_utf8(suffix))
+        overhead = Str.count_utf8_bytes(prefix) + Str.count_utf8_bytes(suffix)
         if List.len(operations) > 1024 {
             Err(TooManyOperations)
         } else if limit < overhead {
             Err(RequestTooLarge)
         } else {
-            bounded = List.fold(operations, Ok({ remaining: limit - overhead, parts: [] }), |state, operation| match state {
-                Err(RequestTooLarge) => Err(RequestTooLarge)
+            bounded = List.fold_until(operations, Ok({ remaining: limit - overhead, parts: [] }), |state, operation| match state {
+                Err(RequestTooLarge) => Break(Err(RequestTooLarge))
                 Ok(acc) => {
                     comma = if List.len(acc.parts) == 0 { 0 } else { 1 }
                     if comma > acc.remaining or raw_fields_fit(operation, acc.remaining - comma) == Bool.False {
-                        Err(RequestTooLarge)
+                        Break(Err(RequestTooLarge))
                     } else {
                         fragment = encode_operation(operation)
-                        size = List.len(Str.to_utf8(fragment))
+                        size = Str.count_utf8_bytes(fragment)
                         if size > acc.remaining - comma {
-                            Err(RequestTooLarge)
+                            Break(Err(RequestTooLarge))
                         } else {
-                            Ok({ remaining: acc.remaining - comma - size, parts: List.append(acc.parts, fragment) })
+                            Continue(Ok({ remaining: acc.remaining - comma - size, parts: List.append(acc.parts, fragment) }))
                         }
                     }
                 }
@@ -305,11 +323,11 @@ Graph := {}.{
             IntProperty(subject, key, _) => [subject, key]
             BoolProperty(subject, key, _) => [subject, key]
         }
-        match List.fold(fields, Ok(remaining), |state, field| match state {
-            Err(TooLong) => Err(TooLong)
+        match List.fold_until(fields, Ok(remaining), |state, field| match state {
+            Err(TooLong) => Break(Err(TooLong))
             Ok(left) => {
-                size = List.len(Str.to_utf8(field))
-                if size > left { Err(TooLong) } else { Ok(left - size) }
+                size = Str.count_utf8_bytes(field)
+                if size > left { Break(Err(TooLong)) } else { Continue(Ok(left - size)) }
             }
         }) {
             Ok(_) => Bool.True
@@ -335,3 +353,9 @@ Graph := {}.{
         }
     }
 }
+
+expect Graph.remaining_frame_budget([{ prior: 0, through: 1, frames: [Reset] }, { prior: 1, through: 2, frames: [Reset, Reset] }], 2) == Err(FrameBudgetExceeded)
+expect Graph.remaining_frame_budget([{ prior: 0, through: 1, frames: [Reset] }], 3) == Ok(2)
+expect Graph.remaining_payload_budget([RowRemoved("abc"), Reset], 3) == Ok(0)
+expect Graph.plan_with_budget([], 16) == Err(RequestTooLarge)
+expect Graph.plan_with_budget([], 17) == Ok("{\"operations\":[]}")

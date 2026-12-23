@@ -222,6 +222,11 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
         ? await (await import("./peer-handoff.mjs")).relayFiles(files, pin, process.env.ID_REPLAY_BIN)
         : files;
       await page.goto(origin + "/try/player/replays/");
+      await page.locator("#routes summary").tap();
+      await page.locator("#commands").filter({hasText:"fetch --origin " + origin + " --mirror"}).waitFor();
+      const directory = await page.evaluate(async () => (await (await fetch("/.well-known/id-graph")).json()).replays);
+      assert.equal(directory.inventory, origin + "/try/replay-objects/v1/");
+      assert.deepEqual(directory.providers, []);
       await page.locator("#local summary").tap();
       await page.locator("#peer-files").setInputFiles(copies.reverse());
       await page.locator("#pin").fill(registry.keys[0].publicKey);

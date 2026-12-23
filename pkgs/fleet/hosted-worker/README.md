@@ -173,9 +173,13 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   its `X-Hub-Signature-256` HMAC (503 unconfigured, 401
   unverified, both before any parsing); events/actions outside
   the §16 set are acknowledged as ignored. `POST
-/v1/ingestion/sweep` runs the interval sweeper over a named or
-  configured repo scope (the Worker's `scheduled` handler runs
-  the same sweep on the wrangler cron trigger). One check code
+/v1/ingestion/sweep` runs the interval sweeper on demand over a
+  named or configured repo scope (the scheduled ingestion sweep
+  was retired in C2-S4, #17079; the Worker's `scheduled` handler
+  on the `*/5 * * * *` cron trigger in `wrangler.toml` instead
+  runs the hosted feed builder `runHostedFeedBuild` in
+  `src/feed-builder.ts`, #20764, regenerating the feed projection
+  from `QUEUE_D1` into `FEED_KV`). One check code
   path serves both: the item is read fresh through the GitHub
   item source (never the payload's copy), its pm-metadata block
   is parsed (malformed fails closed, 400), the DB record is

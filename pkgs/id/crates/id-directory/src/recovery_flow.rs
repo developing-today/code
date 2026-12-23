@@ -153,6 +153,66 @@ pub enum Progress {
     },
 }
 
+impl Progress {
+    /// A stable lowercase status label for logs, metrics, and CLI output.
+    #[must_use]
+    pub const fn status_str(&self) -> &'static str {
+        match self {
+            Self::Cancelled { .. } => "cancelled",
+            Self::Waiting { .. } => "waiting",
+            Self::Ready { .. } => "ready",
+        }
+    }
+
+    /// Whether the recovery request is ready to rotate now.
+    #[must_use]
+    pub const fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready { .. })
+    }
+
+    /// Whether a surviving key cancelled the recovery request.
+    #[must_use]
+    pub const fn is_cancelled(&self) -> bool {
+        matches!(self, Self::Cancelled { .. })
+    }
+
+    /// Whether the recovery request is still waiting on approvals or delay.
+    #[must_use]
+    pub const fn is_waiting(&self) -> bool {
+        matches!(self, Self::Waiting { .. })
+    }
+
+    /// Seconds remaining until the recovery delay expires at `now`, or
+    /// `None` if the request was cancelled.
+    #[must_use]
+    pub const fn remaining_delay_secs(&self, now: u64) -> Option<u64> {
+        match self {
+            Self::Cancelled { .. } => None,
+            Self::Waiting { ready_at, .. } => Some(ready_at.saturating_sub(now)),
+            Self::Ready { .. } => Some(0),
+        }
+    }
+
+    /// How many additional distinct guardian approvals are still required,
+    /// or `None` if the request was cancelled.
+    #[must_use]
+    pub fn missing_approvals(&self) -> Option<usize> {
+        match self {
+            Self::Cancelled { .. } => None,
+            Self::Waiting {
+                approvals,
+                threshold,
+                ..
+            } => Some(
+                usize::try_from(*threshold)
+                    .unwrap_or(usize::MAX)
+                    .saturating_sub(*approvals),
+            ),
+            Self::Ready { .. } => Some(0),
+        }
+    }
+}
+
 /// Where the request `request_id` stands at `now`, judged against
 /// `head`, the fold it pins, and the evidence a relay holds.
 ///
@@ -238,4 +298,53 @@ fn requested(request: &AnnexRecord) -> Result<(String, String)> {
         bail!("not a recovery request");
     };
     Ok((identity_id.clone(), request.hash.clone()))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::Progress;
+
+    #[test]
+    fn progress_helpers_report_cancelled_waiting_and_ready_states() {
+        let cancelled = Progress::Cancelled {
+            by: "surviving-key".to_owned(),
+        };
+        assert!(cancelled.is_cancelled());
+        assert!(!cancelled.is_waiting());
+        assert!(!cancelled.is_ready());
+        assert_eq!(cancelled.status_str(), "cancelled");
+        assert_eq!(cancelled.remaining_delay_secs(100), None);
+        assert_eq!(cancelled.missing_approvals(), None);
+
+        let waiting = Progress::Waiting {
+            approvals: 1,
+            threshold: 3,
+            ready_at: 500,
+        };
+        assert!(waiting.is_waiting());
+        assert!(!waiting.is_ready());
+        assert!(!waiting.is_cancelled());
+        assert_eq!(waiting.status_str(), "waiting");
+        assert_eq!(waiting.remaining_delay_secs(200), Some(300));
+        assert_eq!(waiting.remaining_delay_secs(600), Some(0));
+        assert_eq!(waiting.missing_approvals(), Some(2));
+
+        let waiting_met_quorum = Progress::Waiting {
+            approvals: 4,
+            threshold: 3,
+            ready_at: 500,
+        };
+        assert_eq!(waiting_met_quorum.missing_approvals(), Some(0));
+
+        let ready = Progress::Ready {
+            approval_hashes: vec!["h1".to_owned(), "h2".to_owned()],
+        };
+        assert!(ready.is_ready());
+        assert!(!ready.is_waiting());
+        assert!(!ready.is_cancelled());
+        assert_eq!(ready.status_str(), "ready");
+        assert_eq!(ready.remaining_delay_secs(0), Some(0));
+        assert_eq!(ready.missing_approvals(), Some(0));
+    }
 }

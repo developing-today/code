@@ -44,9 +44,13 @@ eframe and the windowing stack. The library target is `id_roc_web_guest`.
 `update(input)` sends participant 1's command or form event, `records()` returns owned JSON and
 `view()` returns the guest view as owned UTF-8. The module has no host imports. The adapter
 limits guest memory to 64 MiB, each call group to 500 million interpreter fuel
-units, input to 256 KiB and records to 1 MiB. Stop using an instance after a trap.
-This is a subset of the [web ABI](../roc-web-wasm/README.md).
-It does not implement a general semantic renderer or the full network shell.
+units, input to 256 KiB and each output document (`records()` and `view()`) to
+1 MiB. Stop using an instance after a trap.
+This binds 9 exports from the [web ABI](../roc-web-wasm/ABI.md) (`memory`,
+`web_abi_version`, `web_init`, `web_alloc`, `web_free`, `web_update`,
+`web_records`, `web_view`, and `web_out_len`); it does not call `web_layout`,
+`web_wants`, `web_snapshot`, `web_restore`, `web_error_ptr`, or `web_error_len`,
+and it does not implement a general semantic renderer or the full network shell.
 
 Keep app-specific code at the presentation boundary. For example the Study
 Cards presenter understands `revealed` and `due_today`. It never assigns a

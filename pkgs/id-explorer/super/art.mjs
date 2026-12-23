@@ -2,7 +2,7 @@ import {lanternScreen} from './lanterns.mjs'
 import {poseClock} from './expressions.mjs'
 import {stitch} from './wardrobe.mjs'
 import {chairAt} from './play.mjs'
-import {genreScreenMotif,resolveCabinetImageChain,resolvePrimaryGenre} from './cabinet.mjs'
+import {cabinetScreenSourceRect,genreScreenMotif,resolveCabinetImageChain,resolvePrimaryGenre} from './cabinet.mjs'
 
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
 export const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
@@ -23,7 +23,7 @@ function glint(c,x,y,color) {
   box(c,x,y-2,2,6,color)
 }
 
-// Use the isolated face transform from the same immutable edition-2 generator
+// Use the isolated face transform from the same immutable edition-2/3 generator
 // as the profile editor. No player-supplied markup reaches the SVG parser.
 function faceImage(profiles,id,variant,hue,palette) {
   const traits=profiles.decodePortrait(variant)??profiles.portraitFor(id)
@@ -224,7 +224,7 @@ export function art(api,onReady) {
       const n=sprite?.n??seed(id)
       const retries=sprite?.retries??0
       let head=null,failed=false
-      if(profiles && (!variant || variant.startsWith('p2:'))) {
+      if(profiles && (!variant || variant.startsWith('p2:') || variant.startsWith('p3:'))) {
         try { head=faceImage(profiles,id,variant,p.hue,p.palette); if(!head) failed=true } catch { failed=true }
       }
       const primary=p.color||coatOverride||neon[n%neon.length],trim=trimOverride||neon[(n>>>8)%neon.length]
@@ -268,8 +268,10 @@ export function art(api,onReady) {
     const seatSide=seat&&(seatFacing==='e'||seatFacing==='w')
     const jump=seat?0:Math.max(0,p.jump||0),buzz=p.drunk||0
     const beat=pose?.waveSin??Math.sin(ms/124)
-    const swing=(dance||p.moving)&&!still?beat:0
-    const bounce=still?0:Math.round(pose?.bobPx??(p.moving?Math.abs(beat)*2:Math.sin(ms/382)*.7))
+    const walking=p.moving&&!seat&&!fall&&!jump&&!dance
+    const stride=Number.isFinite(p.stride)?Math.sin(2*Math.PI*p.stride):Math.sin(ms/86)
+    const swing=still?0:walking?stride:dance?beat:0
+    const bounce=still?0:Math.round(walking?Math.abs(stride)*4:pose?.bobPx??Math.sin(ms/382)*.7)
     const s=scaleFor(p)
     c.save()
     if(isStale) {
@@ -295,8 +297,8 @@ export function art(api,onReady) {
     if(fall) {c.translate(-19,-3);c.rotate(Math.PI*.46)}
     else if(!still)c.rotate((pose?.tiltRad??0)+buzz*.19*Math.sin(ms/250))
     if(!seat)for(const side of [-1,1]) {
-      const x=side*5-4+Math.round(swing*side*3)
-      const y=p.emote==='sleep'?0:jump?(side===1?-6:-3):Math.round(-4*Math.max(0,side*swing))
+      const x=side*5-4+Math.round(swing*side*(walking?5:3))
+      const y=p.emote==='sleep'?0:jump?(side===1?-6:-3):Math.round((walking?-7:-4)*Math.max(0,side*swing))
       box(c,x,-11+y,8,11,inkTone)
       box(c,x+2,-9+y,4,6,slate)
       box(c,x,-5+y,10,5,inkTone)
@@ -355,7 +357,7 @@ export function art(api,onReady) {
         continue
       }
       const angle=jump>9?2.42+.48*beat*side:pose&&(!oneArm||side===1)
-        ?pose.armAngle+(dance?side*.34*pose.armSwing:0):.14+swing*.46*side
+        ?pose.armAngle+(dance?side*.34*pose.armSwing:0):.14+swing*(walking?.80:.46)*side
       c.rotate(-side*angle)
       box(c,-4,-1,8,12,inkTone)
       box(c,-2,0,4,6,primary)
@@ -428,14 +430,16 @@ export function art(api,onReady) {
     if(idx>=entry.chain.length){
       entry.index=entry.chain.length
       entry.img=null
+      entry.url=null
       entry.status='exhausted'
       return
     }
     entry.index=idx
     const url=entry.chain[idx]
     let img
-    try{img=new Image()}catch{entry.img=null;entry.status='exhausted';return}
+    try{img=new Image()}catch{entry.img=null;entry.url=null;entry.status='exhausted';return}
     entry.img=img
+    entry.url=url
     let settled=false
     if('decoding' in img)img.decoding='async'
     img.onload=()=>{
@@ -465,7 +469,7 @@ export function art(api,onReady) {
     const key=chain.join('\n')
     let entry=cabinetImageCache.get(key)
     if(!entry){
-      entry={chain,index:0,img:null,status:'loading'}
+      entry={chain,index:0,img:null,url:null,status:'loading'}
       if(cabinetImageCache.size>=CABINET_IMAGE_CACHE_MAX){
         cabinetImageCache.delete(cabinetImageCache.keys().next().value)
       }
@@ -473,7 +477,9 @@ export function art(api,onReady) {
       loadCabinetStep(key,entry,0)
     }
     if(entry.status==='exhausted')return null
-    return entry.img?.complete&&entry.img.naturalWidth>0?entry.img:null
+    return entry.img?.complete&&entry.img.naturalWidth>0&&entry.url
+      ? {img:entry.img,url:entry.url}
+      : null
   }
   function drawGenreScreen(c,motif,r,color,accent,t,n){
     switch(motif){
@@ -646,21 +652,13 @@ export function art(api,onReady) {
     c.beginPath()
     c.rect(0,0,40,29)
     c.clip()
-    const img=cabinetImage(game)
-    if(img){
-      const sw=40,sh=29
-      const nw=img.naturalWidth,nh=img.naturalHeight||sh
-      const imgAspect=nw/nh,boxAspect=sw/sh
-      let dw=sw,dh=sh,dx=0,dy=0
-      if(Number.isFinite(imgAspect)&&imgAspect>0){
-        if(imgAspect>boxAspect){
-          dh=sh;dw=sh*imgAspect;dx=(sw-dw)/2
-        }else{
-          dw=sw;dh=sw/imgAspect;dy=(sh-dh)/2
-        }
-      }
+    const resolved=cabinetImage(game)
+    const rect=resolved
+      ? cabinetScreenSourceRect(resolved.url,resolved.img.naturalWidth,resolved.img.naturalHeight||29,40,29)
+      : null
+    if(resolved&&rect){
       c.imageSmoothingEnabled=true
-      c.drawImage(img,dx,dy,dw,dh)
+      c.drawImage(resolved.img,rect.sx,rect.sy,rect.sw,rect.sh,0,0,40,29)
     }else{
       for(let j=0;j<12;j++) r((j*13+n)%40,(j*19+Math.floor(t/2))%29,1,1,'#efe3ff98')
       // Attract screens are original geometric miniatures, independent of the launched game.

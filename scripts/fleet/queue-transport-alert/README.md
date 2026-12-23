@@ -14,7 +14,7 @@ file (`~/.local/state/queue-transport-alert/state.json` by default):
 
 - **Probe:** `fleet queue health` by default, `--probe-cmd` to change
   it, or `--tcp host:port` for a bare connect that needs no fleet
-  binary. Bounded by `--probe-timeout` (60s). It never uses the queue
+  binary. Bounded by `--probe-timeout` (60s CLI default; the shipped systemd service overrides this to `--probe-timeout 10`). It never uses the queue
   it watches.
 - **Alert:** on `--threshold` consecutive failures (default 2) it alerts
   once per outage window. With `--apply` it searches open issues whose
@@ -60,10 +60,16 @@ because the incident search dedupes across them:
   to the main chat. This is the only placement that sees the broker host
   itself being off.
 - **On the broker host**, `systemd/queue-transport-alert.{service,timer}`
-  as user units. They probe the Tailscale listener with `--tcp`, which
-  catches tailscaled or the broker being stopped while the host is up,
-  as on 2026-11-18. Observe-only until
-  `~/.config/queue-transport-alert/mode` reads `apply`.
+  as user units (`OnBootSec=5m`, `OnUnitActiveSec=10m`,
+  `RandomizedDelaySec=30s`). The service probes the Tailscale listener
+  with `--tcp 100.99.113.103:4801 --probe-timeout 10`, which catches
+  tailscaled or the broker being stopped while the host is up, as on
+  2026-11-18. Observe-only until `~/.config/queue-transport-alert/mode`
+  reads `apply`. Fleet-wide schedule status is tracked in
+  [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md)
+  (§5 lists `queue-transport-alert.timer` as repo-shipped/not yet
+  installed per `#17365`; §6 records the former Cloudflare Worker cron
+  trigger as retired per `#16242`).
 
 ## Tests
 

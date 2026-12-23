@@ -13,9 +13,10 @@ const BLOBS_BINDING: Record<string, string> = {
 };
 
 const D1_DATABASE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const R2_BUCKET_NAME = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 
 export function tenantWorkerScriptName(databaseId: string): string {
-  if (!D1_DATABASE_ID.test(databaseId)) {
+  if (typeof databaseId !== "string" || !D1_DATABASE_ID.test(databaseId)) {
     throw new Error("tenant Worker requires a Cloudflare D1 database id");
   }
   return `tenant-d1-${databaseId.toLowerCase()}`;
@@ -29,14 +30,18 @@ export function tenantWorkerBindings(
   blobBucketName: string,
 ): Array<Record<string, string>> {
   tenantWorkerScriptName(databaseId);
-  const blobBinding = BLOBS_BINDING[jurisdiction];
-  if (typeof blobBinding !== "string" || blobBucketName.trim() === "") {
+  const normalizedDatabaseId = databaseId.toLowerCase();
+  const blobBinding = Object.prototype.hasOwnProperty.call(BLOBS_BINDING, jurisdiction)
+    ? BLOBS_BINDING[jurisdiction]
+    : undefined;
+  const bucketName = typeof blobBucketName === "string" ? blobBucketName.trim() : "";
+  if (typeof blobBinding !== "string" || !R2_BUCKET_NAME.test(bucketName)) {
     throw new Error("tenant Worker requires its jurisdiction's blob bucket binding");
   }
   return [
-    { type: "d1", name: TENANT_D1_BINDING_NAME, database_id: databaseId.toLowerCase() },
-    { type: "plain_text", name: TENANT_D1_ID_BINDING_NAME, text: databaseId.toLowerCase() },
+    { type: "d1", name: TENANT_D1_BINDING_NAME, database_id: normalizedDatabaseId },
+    { type: "plain_text", name: TENANT_D1_ID_BINDING_NAME, text: normalizedDatabaseId },
     { type: "durable_object_namespace", name: "USERS", class_name: "UserDO" },
-    { type: "r2_bucket", name: blobBinding, bucket_name: blobBucketName },
+    { type: "r2_bucket", name: blobBinding, bucket_name: bucketName },
   ];
 }

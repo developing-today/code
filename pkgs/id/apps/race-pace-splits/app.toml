@@ -3,6 +3,8 @@ id = "race-pace-splits"
 name = "Race Pace & Split Calculator"
 version = "0.1.0"
 description = "Target pace, per-kilometre splits and even-pace finish-time predictions between race distances."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

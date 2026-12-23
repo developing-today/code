@@ -39,3 +39,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/battery-pack-calc/program/buil
 nix develop ./pkgs/id --command bash pkgs/id/apps/battery-pack-calc/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/battery-pack-calc/stdio/build.sh
 ```
+
+## Manifest metadata
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/battery-pack-calc` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/battery-pack-calc-web.wasm"`.

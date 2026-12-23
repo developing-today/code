@@ -66,34 +66,78 @@ pub fn record(
     })
 }
 
-pub fn append(path: &Path, value: &serde_json::Value) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+fn ensure_regular_or_absent(path: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!(
+                        "refusing to follow symlinked ledger path: {}",
+                        path.display()
+                    ),
+                ));
+            }
+            if !meta.file_type().is_file() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("refusing non-regular ledger path: {}", path.display()),
+                ));
+            }
+            Ok(Some(meta))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
-    if path
-        .metadata()
-        .map(|m| m.len() >= MAX_BYTES)
-        .unwrap_or(false)
-    {
+}
+
+pub fn append(path: &Path, value: &serde_json::Value) -> std::io::Result<()> {
+    if path.file_name().is_none() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("ledger path must have a file name: {}", path.display()),
+        ));
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let existing = ensure_regular_or_absent(path)?;
+    if existing.as_ref().is_some_and(|m| m.len() >= MAX_BYTES) {
+        for i in 1..=KEEP {
+            let _ = ensure_regular_or_absent(&rotated(path, i))?;
+        }
         for i in (1..KEEP).rev() {
             let from = rotated(path, i);
             let to = rotated(path, i + 1);
-            if from.exists() {
+            if ensure_regular_or_absent(&from)?.is_some() {
                 let _ = std::fs::remove_file(&to);
-                if let Err(error) = std::fs::rename(from, to) {
+                if let Err(error) = std::fs::rename(&from, &to) {
                     if error.kind() != std::io::ErrorKind::NotFound {
                         return Err(error);
                     }
                 }
             }
         }
-        let _ = std::fs::remove_file(rotated(path, 1));
-        std::fs::rename(path, rotated(path, 1))?;
+        let first = rotated(path, 1);
+        let _ = std::fs::remove_file(&first);
+        std::fs::rename(path, first)?;
     }
+    let _ = ensure_regular_or_absent(path)?;
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)?;
+    if !file.metadata()?.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "opened ledger path is not a regular file: {}",
+                path.display()
+            ),
+        ));
+    }
     writeln!(file, "{value}")
 }
 
@@ -135,6 +179,47 @@ mod tests {
         append(&path, &record("fleet", &[], 2, 1)).unwrap();
         assert!(rotated(&path, 1).exists());
         assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn append_rejects_directory_path() {
+        let dir = std::env::temp_dir().join(format!("fleet-ledger-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let err = append(&dir, &record("fleet", &["queue".into()], 0, 1)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn append_rejects_symlinked_ledger_and_rotation_slot() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!("fleet-ledger-sym-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let victim = dir.join("victim.txt");
+        std::fs::write(&victim, "untouched").unwrap();
+
+        // Symlink directly at the active ledger path must be rejected.
+        let link = dir.join(FILE);
+        symlink(&victim, &link).unwrap();
+        let err = append(&link, &record("fleet", &["queue".into()], 0, 1)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
+        std::fs::remove_file(&link).unwrap();
+
+        // Symlink at a rotation slot must be rejected before rotation mutates files.
+        std::fs::write(&link, vec![b'x'; MAX_BYTES as usize]).unwrap();
+        let rot1 = rotated(&link, 1);
+        symlink(&victim, &rot1).unwrap();
+        let err = append(&link, &record("fleet", &["queue".into()], 0, 1)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
+
         let _ = std::fs::remove_dir_all(dir);
     }
 }

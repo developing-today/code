@@ -10,6 +10,32 @@ Base16 := {}.{
 
     decode : Str -> Try(List(U8), [InvalidChar(U64), BadLength, BadPadding, TrailingBits])
     decode = |text| Radix.decode(text, value, 4, 0)
+
+    ## Exact encoded character length for a byte slice of length `byte_len`.
+    encoded_len : U64 -> U64
+    encoded_len = |byte_len| byte_len * 2
+
+    ## Exact decoded byte count for an even-length hex string.
+    decoded_len : Str -> Try(U64, [BadLength])
+    decoded_len = |text| {
+        len = List.len(Str.to_utf8(text))
+        if len % 2 == 0 { Ok(len / 2) } else { Err(BadLength) }
+    }
+
+    ## Return Bool.True when `text` decodes cleanly as Base16.
+    is_valid : Str -> Bool
+    is_valid = |text| match Base16.decode(text) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## Encode UTF-8 text directly as lowercase Base16.
+    encode_str : Str -> Str
+    encode_str = |text| Base16.encode(Str.to_utf8(text))
+
+    ## Encode UTF-8 text directly as uppercase Base16.
+    encode_str_upper : Str -> Str
+    encode_str_upper = |text| Base16.encode_upper(Str.to_utf8(text))
 }
 
 alphabet : List(U8)
@@ -30,3 +56,15 @@ expect Base16.decode("00ff") == Ok([0, 255])
 expect Base16.decode("abc") == Err(BadLength)
 expect Base16.decode("0g") == Err(InvalidChar(1))
 expect Base16.decode("00==") == Err(BadPadding)
+expect Base16.encoded_len(0) == 0
+expect Base16.encoded_len(6) == 12
+expect Base16.decoded_len("") == Ok(0)
+expect Base16.decoded_len("666f6f") == Ok(3)
+expect Base16.decoded_len("abc") == Err(BadLength)
+expect Base16.is_valid("") == Bool.True
+expect Base16.is_valid("00Ff") == Bool.True
+expect Base16.is_valid("abc") == Bool.False
+expect Base16.is_valid("0g") == Bool.False
+expect Base16.is_valid("00==") == Bool.False
+expect Base16.encode_str("foobar") == "666f6f626172"
+expect Base16.encode_str_upper("foobar") == "666F6F626172"

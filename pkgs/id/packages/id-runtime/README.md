@@ -40,3 +40,20 @@ gate rejects new work instead of wrapping tickets.
 Use the states returned by the API. Persisting or restoring arbitrary records
 requires application validation. Run `roc test tests/package.roc` from this
 directory for the public consumer and short-trace invariants.
+## Exported functions and nominal types
+
+- `Request`
+  - Functions: `begin`, `cancel`, `complete`.
+  - Types: `State := { ticket, active }`, `Reply := { state, accepted }`, `Failure := [Exhausted]`.
+- `Backoff`
+  - Functions: `next`, `remaining`, `total_wait`.
+  - Types: `Policy := { initial, ceiling, retries }`, `Decision := [Stop, Wait(U64)]`.
+- `Debounce`
+  - Functions: `arm`, `poll`.
+  - Types: `State := [Idle, Armed(U64, U64)]`, `Poll := { state, fire }`.
+- `Agenda`
+  - Functions: `schedule`, `cancel`, `drain : List(Job), U64 -> Batch`, `wake`.
+  - Types: `Job := { key, due, payload }`, `Batch := { ready, pending }`.
+- `History`
+  - Functions: `start`, `can_undo`, `can_redo`, `clear`, `push`, `undo`, `redo`.
+  - Types: `State := { current, past, future, capacity }`.

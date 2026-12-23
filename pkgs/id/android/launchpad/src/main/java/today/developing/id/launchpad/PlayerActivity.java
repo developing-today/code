@@ -443,6 +443,8 @@ public final class PlayerActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
+        settings.setUserAgentString(settings.getUserAgentString() + " IDLaunchpadAndroid/1.0 IDOffline/1 IDBuild/"
+                + BuildConfig.VERSION_CODE);
         settings.setMediaPlaybackRequiresUserGesture(false);
         player.setWebChromeClient(new WebChromeClient() {
             @Override public void onShowCustomView(View view, CustomViewCallback callback) {
@@ -579,10 +581,6 @@ public final class PlayerActivity extends Activity {
                             else if (which == 0 || which == 1) handoff(path, which == 0);
                         })
                 .setNegativeButton("Cancel", null).create();
-        menu.setOnDismissListener(dialog -> {
-            if (viewer != null) viewer.menuClosed();
-        });
-        if (viewer != null) viewer.menuOpened();
         menu.show();
     }
 
@@ -703,6 +701,11 @@ public final class PlayerActivity extends Activity {
         if (gamepad != null) gamepad.resetMotionCache();
         if (player != null) player.onPause();
         super.onPause();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (viewer != null) viewer.focusChanged(focused);
     }
 
     @Override protected void onResume() {

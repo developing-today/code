@@ -216,8 +216,10 @@ impl StoredReceipt {
         }
     }
 
-    /// Parse a stored receipt from JSON; an unknown status or a
-    /// non-decimal sequence is a schema failure.
+    /// Parse a stored receipt from JSON; an unknown status,
+    /// non-decimal sequence/work_id, blank identity field, scope
+    /// authority mismatch, or invalid idempotency key is a schema
+    /// failure.
     pub fn from_json(text: &str) -> Result<StoredReceipt, ContractError> {
         let receipt: StoredReceipt =
             serde_json::from_str(text).map_err(|err| ContractError::InvalidSchema {
@@ -226,6 +228,34 @@ impl StoredReceipt {
         if !is_canonical_decimal(&receipt.identity.accepted_sequence) {
             return Err(ContractError::InvalidSchema {
                 detail: "accepted_sequence must be a canonical decimal string".to_string(),
+            });
+        }
+        if receipt.identity.scope.authority_id != receipt.identity.work_authority_id {
+            return Err(ContractError::InvalidSchema {
+                detail: "scope.authority_id must match work_authority_id".to_string(),
+            });
+        }
+        if !is_canonical_decimal(&receipt.identity.work_id) {
+            return Err(ContractError::InvalidSchema {
+                detail: "work_id must be a canonical decimal string".to_string(),
+            });
+        }
+        if receipt.identity.operation_id.trim().is_empty()
+            || receipt.identity.request_digest.trim().is_empty()
+            || receipt.identity.scope.principal_ref.trim().is_empty()
+        {
+            return Err(ContractError::InvalidSchema {
+                detail: "receipt identity fields must be non-empty".to_string(),
+            });
+        }
+        if validate_key(
+            &receipt.identity.scope.idempotency_key,
+            KeySource::WebhookForwarder,
+        )
+        .is_err()
+        {
+            return Err(ContractError::InvalidSchema {
+                detail: "scope.idempotency_key violates key grammar".to_string(),
             });
         }
         Ok(receipt)
@@ -559,7 +589,8 @@ impl OperationLedger {
 
         if let Some(stored) = self.receipts.get(&scope) {
             let operation_id = stored.identity.operation_id.clone();
-            if stored.identity.request_digest != digest {
+            if !constant_time_eq_bytes(stored.identity.request_digest.as_bytes(), digest.as_bytes())
+            {
                 return if command.dry_run {
                     Ok(Acceptance::DryRun(DryRunVerdict::WouldConflict {
                         operation_id,
@@ -602,7 +633,11 @@ impl OperationLedger {
             });
         }
 
-        self.next_sequence += 1;
+        self.next_sequence = self.next_sequence.checked_add(1).ok_or_else(|| {
+            AcceptError::Contract(ContractError::InvalidSchema {
+                detail: "accepted_sequence overflow".to_string(),
+            })
+        })?;
         let receipt = StoredReceipt {
             identity: IdentityBlock {
                 operation_id: command.operation_id.clone(),
@@ -691,6 +726,17 @@ impl OperationLedger {
         }
         Ok(())
     }
+}
+
+fn constant_time_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 #[cfg(test)]
@@ -1465,5 +1511,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn from_json_rejects_mismatched_work_authority() {
+        let mut ledger = OperationLedger::new();
+        let alice = principal("alice");
+        let mut receipt =
+            accepted(ledger.accept(present(&command("op-1", "key-1", "next-up"), &alice)));
+        receipt.identity.work_authority_id = "other-authority".to_string();
+        let err = StoredReceipt::from_json(&receipt.to_json()).unwrap_err();
+        assert!(matches!(err, ContractError::InvalidSchema { .. }));
+    }
+
+    #[test]
+    fn from_json_rejects_non_canonical_work_id_and_blank_identity_fields() {
+        let mut ledger = OperationLedger::new();
+        let alice = principal("alice");
+        let base = accepted(ledger.accept(present(&command("op-1", "key-1", "next-up"), &alice)));
+
+        let mut bad_work_id = base.clone();
+        bad_work_id.identity.work_id = "0042".to_string();
+        assert!(matches!(
+            StoredReceipt::from_json(&bad_work_id.to_json()),
+            Err(ContractError::InvalidSchema { .. })
+        ));
+
+        let mut blank_op = base.clone();
+        blank_op.identity.operation_id = "   ".to_string();
+        assert!(matches!(
+            StoredReceipt::from_json(&blank_op.to_json()),
+            Err(ContractError::InvalidSchema { .. })
+        ));
+
+        let mut blank_digest = base;
+        blank_digest.identity.request_digest = String::new();
+        assert!(matches!(
+            StoredReceipt::from_json(&blank_digest.to_json()),
+            Err(ContractError::InvalidSchema { .. })
+        ));
+    }
+
+    #[test]
+    fn from_json_rejects_invalid_idempotency_key_in_scope() {
+        let mut ledger = OperationLedger::new();
+        let alice = principal("alice");
+        let mut receipt =
+            accepted(ledger.accept(present(&command("op-1", "key-1", "next-up"), &alice)));
+        receipt.identity.scope.idempotency_key = "bad key with space".to_string();
+        assert!(matches!(
+            StoredReceipt::from_json(&receipt.to_json()),
+            Err(ContractError::InvalidSchema { .. })
+        ));
     }
 }

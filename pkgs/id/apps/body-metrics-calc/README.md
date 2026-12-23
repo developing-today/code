@@ -40,3 +40,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/program/buil
 nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/stdio/build.sh
 ```
+
+## Manifest metadata
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/body-metrics-calc` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/body-metrics-calc-web.wasm"`.

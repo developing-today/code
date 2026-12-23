@@ -31,19 +31,25 @@ The seed picks the hole that starts empty. Seed 0, and every multiple of 33, is 
 | Pointer | Click a peg that can jump to select it, then click a highlighted hole   |
 | Pointer | Click the selected peg again to deselect it; a secondary click undoes   |
 
-Rows and columns are numbered from 1, so the centre is `4,4`.
+Rows and columns are numbered from 1, so the centre is `4,4`. Pointer events expect a JSON `type: "pointer"`, `event: "release"`, `is_click: true` payload with 0-based `x` (column) and `y` (row) and `button` set to `"primary"` or `"secondary"`.
 
 ## Views and records
 
-The text view shows pegs as `o`, empty holes as `.`, the selected peg as `@` and the holes it can jump into as `+`, with the pegs left, the jumps available and the moves made. Records carry the board, those counts, whether the game is over and the finish.
+The text view shows pegs as `o`, empty holes as `.`, the selected peg as `@` and the holes it can jump into as `+`, with the pegs left, the jumps available and the moves made.
+
+`records` emits JSON containing `app_id` (`"peg-solitaire"`), `seed`, `start` (`"<row>,<col>"`), `board`, `pegs`, `jumps`, `moves`, `over`, `perfect`, `tier`, and an `app_result` object (`app_id`, `result_kind: "completion"`, `players: ["player"]`, `outcome: "in_progress" | "won" | "finished"`, `summary`).
 
 ## Snapshot
 
-A snapshot holds the seed, the jump history and the selection, with the board as a check. A restore re-deals and replays the jumps, and falls back to a fresh seed-zero game if any jump fails or a check disagrees.
+`snapshot` encodes a JSON `version: 1` object with `version`, `seed`, `history`, `selected` (0-based board index, or `49` when no peg is selected), and `board` (without selection highlighting). `restore` re-deals and replays `history`, checks that `version == 1`, `seed` and `selected` are numeric, `selected` is either `49` or a peg with at least one legal jump, and `board` matches the replayed state; otherwise it falls back to `init(0)`.
+
+## Manifest and capabilities
+
+In `app.toml`, `peg-solitaire` declares `route = "/peg-solitaire"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/peg-solitaire-web.wasm"`, `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From `pkgs/id`, inside `nix develop` (`game/Game.roc` contains 17 `expect` checks):
 
 ```sh
 roc test apps/peg-solitaire/game/main.roc
@@ -51,3 +57,5 @@ bash apps/peg-solitaire/program/build.sh
 bash apps/peg-solitaire/web/build.sh
 bash apps/peg-solitaire/stdio/build.sh
 ```
+
+The build scripts emit `program/peg-solitaire.wasm`, `web/peg-solitaire-web.wasm`, and `stdio/peg-solitaire-stdio`.

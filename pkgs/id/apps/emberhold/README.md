@@ -35,3 +35,16 @@ For a repeatable playthrough use seed zero. Send each character separately.
 | 12 | `xxdddxxfbwxaaaxxsxaa` | One wall, nine coal, zero meals |
 | 18 | `xxfbfbaw` | Three walls, seven coal, six meals |
 | 24 | `awdwpp` | Two coal, four meals, score 199 |
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/emberhold-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```
