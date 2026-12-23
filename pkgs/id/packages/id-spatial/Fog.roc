@@ -172,6 +172,19 @@ Fog := {}.{
         }
     }
 
+    ViewChange := { offset : U64, tile : Tile }.{}
+
+    ## Dirty cells as local row-major indices, ready for a view_region buffer.
+    ## Keep the same map base and viewport; this is not a synchronization delta.
+    view_changes : State, State, Region, U64 -> Try(List(ViewChange), RegionDeltaFailure)
+    view_changes = |before, after, viewport, maximum| match changes_region(before, after, viewport, maximum) {
+        Err(reason) => Err(reason)
+        Ok(found) => Ok(List.map(found, |entry| {
+            offset: (entry.cell.y - viewport.y) * viewport.width + (entry.cell.x - viewport.x),
+            tile: entry.tile,
+        }))
+    }
+
     ApplyFailure := [InvalidBounds, InvalidState, ChangeLimit, Outside, Unordered, Unchanged].{}
 
     ## Apply a canonical list of status changes to the caller's known

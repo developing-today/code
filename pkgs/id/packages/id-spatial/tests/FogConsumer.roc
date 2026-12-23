@@ -579,3 +579,22 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    local_view = { x: 1, y: 0, width: 2, height: 2 }
+    before = { bounds, tiles: List.repeat(Fog.Tile.Unseen, 6) }
+    after = { bounds, tiles: [Fog.Tile.Visible, Fog.Tile.Explored, Fog.Tile.Unseen,
+        Fog.Tile.Unseen, Fog.Tile.Unseen, Fog.Tile.Visible] }
+    match (
+        Fog.view_changes(before, after, local_view, 2),
+        Fog.view_changes(before, after, local_view, 1),
+        Fog.view_changes(before, before, local_view, 0),
+    ) {
+        (Ok([first, last]), Err(Fog.RegionDeltaFailure.ChangeLimit), Ok([])) =>
+            first.offset == 0 and last.offset == 3 and match (first.tile, last.tile) {
+                (Fog.Tile.Explored, Fog.Tile.Visible) => Bool.True
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}
