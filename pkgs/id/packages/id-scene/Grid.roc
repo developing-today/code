@@ -276,7 +276,52 @@ Grid := {}.{
             }
         }
     }
+
+    ## Return the opposite cardinal direction.
+    opposite : Direction -> Direction
+    opposite = |direction| match direction {
+        Direction.North => Direction.South
+        Direction.East => Direction.West
+        Direction.South => Direction.North
+        Direction.West => Direction.East
+    }
+
+    ## Rotate a cardinal direction 90 degrees clockwise.
+    turn_right : Direction -> Direction
+    turn_right = |direction| match direction {
+        Direction.North => Direction.East
+        Direction.East => Direction.South
+        Direction.South => Direction.West
+        Direction.West => Direction.North
+    }
+
+    ## Rotate a cardinal direction 90 degrees counter-clockwise.
+    turn_left : Direction -> Direction
+    turn_left = |direction| match direction {
+        Direction.North => Direction.West
+        Direction.West => Direction.South
+        Direction.South => Direction.East
+        Direction.East => Direction.North
+    }
+
+    ## True when the cell is in bounds and lies on the outer perimeter of the board.
+    is_edge : Board, Cell -> Bool
+    is_edge = |board, cell|
+        contains(board, cell) and
+            (cell.x == 0 or cell.y == 0 or cell.x == board.columns - 1 or cell.y == board.rows - 1)
 }
 
 same_cell : Grid.Cell, Grid.Cell -> Bool
 same_cell = |left, right| left.x == right.x and left.y == right.y
+
+expect Grid.opposite(Grid.Direction.North) == Grid.Direction.South
+expect Grid.opposite(Grid.Direction.East) == Grid.Direction.West
+expect Grid.opposite(Grid.opposite(Grid.Direction.South)) == Grid.Direction.South
+expect Grid.turn_right(Grid.Direction.North) == Grid.Direction.East
+expect Grid.turn_right(Grid.Direction.West) == Grid.Direction.North
+expect Grid.turn_left(Grid.Direction.North) == Grid.Direction.West
+expect Grid.turn_left(Grid.turn_right(Grid.Direction.East)) == Grid.Direction.East
+expect Grid.is_edge({ columns: 3, rows: 3 }, { x: 0, y: 1 }) == Bool.True
+expect Grid.is_edge({ columns: 3, rows: 3 }, { x: 2, y: 2 }) == Bool.True
+expect Grid.is_edge({ columns: 3, rows: 3 }, { x: 1, y: 1 }) == Bool.False
+expect Grid.is_edge({ columns: 3, rows: 3 }, { x: 3, y: 0 }) == Bool.False
