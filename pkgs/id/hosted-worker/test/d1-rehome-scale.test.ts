@@ -11,6 +11,10 @@ function emptySource(): BridgeStore {
     syncEntries: () => [],
     heldEvent: () => undefined,
     canonical: () => ({ chains: {}, applied: [], waiting: [], forks: [] }),
+    logOffsetsReady: () => true,
+    logOffsetsAfter: () => [],
+    logHead: () => 0,
+    logReservedEnd: () => 0,
   } as unknown as BridgeStore;
 }
 
@@ -19,6 +23,9 @@ function emptyTarget(): D1BridgeStore {
     syncEntries: async () => [],
     ingestBatch: async () => [],
     canonical: async () => ({ chains: {}, applied: [], waiting: [], forks: [] }),
+    replaceLogOffsets: async () => {},
+    logOffsetsReady: async () => true,
+    logHead: async () => 0,
   } as unknown as D1BridgeStore;
 }
 

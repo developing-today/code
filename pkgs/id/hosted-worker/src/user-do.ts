@@ -52,7 +52,7 @@ import {
 import { BRIDGE_SCHEMA, BridgeStore, DEFAULT_WAITING_LIMITS, type WaitingLimits } from "./bridge-store.ts";
 import { BlobRefRehomeError, D1BlobRefStore, rehomeBlobRefs, type BlobRef } from "./d1-blob-refs.ts";
 import { D1BridgeStore, type D1Binding } from "./d1-bridge-store.ts";
-import { RehomeError, rehomeEventLog, verifyRehomed } from "./d1-rehome.ts";
+import { RehomeError, adoptLogOffsets, rehomeEventLog, verifyRehomed } from "./d1-rehome.ts";
 import {
   BridgeSessionServer,
   parseSessionSnapshot,
@@ -1094,7 +1094,10 @@ export class UserDO {
         events = { snapshot: rehomed.snapshot, delta: rehomed.delta, authors: rehomed.authors, already_rehomed: false };
       } catch (e) {
         if (!(e instanceof RehomeError) || e.code !== "rehome_target_not_empty") throw e;
-        events = { snapshot: 0, delta: 0, authors: await verifyRehomed(source, target), already_rehomed: true };
+        const authors = await verifyRehomed(source, target);
+        // An earlier run may have stopped between verify and adoption.
+        await adoptLogOffsets(source, target);
+        events = { snapshot: 0, delta: 0, authors, already_rehomed: true };
       }
       const record = await this.tenantBlobRefs();
       if (record === null) throw tenantDbUnavailable();

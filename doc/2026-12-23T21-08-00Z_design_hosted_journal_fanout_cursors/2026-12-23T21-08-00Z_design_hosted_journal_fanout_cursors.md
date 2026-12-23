@@ -137,3 +137,22 @@ No trimming happens today. If a future retention policy trims the log, it record
 - **Backfill on very large logs.** Assigning offsets to an existing large log in one transaction may exceed a Durable Object's or D1's limits. The backfill must be paged and resumable, and `poll` must refuse until it completes.
 - **Lease starvation.** A member that keeps renewing without committing would block its group. Leases are bounded and commits are required to renew past the first batch.
 - **Reader cost on idle tenants.** The pull driver's lag check is a read per tenant per pass. At very large tenant counts the push hint becomes necessary, which is why it is designed in from the start.
+
+## 2026-12-23T22-00-00Z Update: slice 1 for the Durable Object store
+
+Slice 1 landed for the Durable Object log (`src/bridge-store.ts`), with three changes from the plan above:
+
+- The column is `log_offset`, because `OFFSET` is an SQL keyword.
+- The reservation is lazy: the first ingest batch reserves `1..N` for the `N` entries already in the log, so a fresh object holds no bridge rows until it is used. A schema-time reservation would have made every new migration target look non-empty.
+- `bridge_log_offsets` joins `MIGRATED_TABLES`, so a Durable Object to Durable Object migration carries the offsets and the `log_offset*` rows in `bridge_meta` together, and the target numbers on from the source's head.
+
+The D1 store and the D1 rehome copy are the rest of slice 1.
+
+## 2026-12-23T22-40-00Z Update: slice 1 for the D1 store and the rehome
+
+The D1 store (`src/d1-bridge-store.ts`) now numbers its log the same way, and a test checks that both stores give the same offsets for the same batches.
+
+- Each append and first fork notice adds two statements to the batch it already runs, so the offset commits in the same D1 transaction.
+- The backfill is one D1 transaction per page and derives the next reserved offset from the rows already numbered, so concurrent writers share no cursor.
+- Tenant Worker scripts keep the code they were uploaded with, so an older script can keep appending without offsets. Once the reserved range is full, any entry still without an offset takes the next live one at the next backfill. Its offset can then be later than a newer event's from the same author, only while an older and a newer script write the same tenant during a script re-upload.
+- The D1 rehome replays in its own order, then `adoptLogOffsets` replaces the D1 numbering with the source's, so a reader's cursor keeps its meaning across the move. A rehome run again after success adopts again, which is harmless.
