@@ -119,8 +119,15 @@ const SEED_META_FIELDS = [
   "cabinetIcon", "screenshot",
 ];
 
+const courses = [
+  ["summit-circuit","Summit Circuit","Race five drivers on mountain roads. Steer past traffic, collect energy and boost through the straights."],
+  ["powder-gates","Powder Gates","Ski a timed downhill slalom. Carve between flags and tuck for speed across three courses."],
+  ["windward","Windward","Sailboat racing through a buoy course. Trim your sail in shifting winds and beat your best time."],
+  ["skyline-roll","Skyline Roll","Roll a ball along a twisting sky road, jump gaps and land cleanly on three elevated tracks."],
+];
 const seeds = [
   ["flight", "Flight Simulator", "Steer live flocks of birds. Drag their starting points, route or orbit centers, and save your flight. Open Flight Recorder for playback.", "/try/flight/", "Simulation enthusiasts", ["Canvas"], "/try/flight.download"],
+  ...courses.map(([id,title,description])=>[id,title,description,"/try/live/races/?game="+id,"Arcade racers",["Canvas"],null]),
   ...tools.map(t=>[t.id,t.title,t.description,"/try/#"+t.id,t.audience,["WebAssembly"],"/try/everyday.download"]),
   ["crew-calls", "Crew Calls", "Pick game night times across time zones, invite friends, collect their replies and export a calendar event.", "/try/crew/", "Teams and friends", [], null],
   ["signal-loom", "Signal Loom", "Turn the relay tiles to light a star grid. Challenge friends on the same puzzle or play the daily board.", "/try/signal/", "Puzzle lovers", [], null],
@@ -130,7 +137,11 @@ const seeds = [
   ["web-wasm", "Roc Web Platform", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "Roc developers", ["WebAssembly"], "/try/runtime.mjs"],
 ].map(([id,title,description,launch,audience,required,asset], i) => {
   const pkgMeta = PACKAGED_SEED_META.get(id);
-  const meta = {};
+  const meta = courses.some(([key])=>key===id) ? {
+    category:"game",primaryGenre:"arcade",genres:["arcade","simulation"],playStyle:"real-time",
+    tags:["racing","touch","keyboard",id==="windward"?"sailing":id==="powder-gates"?"skiing":"speed"],
+    players:"1",mechanics:["steering","time-trial"],hasProgression:true,
+  } : {};
   if (pkgMeta) {
     for (const field of SEED_META_FIELDS) {
       if (pkgMeta[field] !== undefined) meta[field] = pkgMeta[field];
@@ -189,7 +200,7 @@ const KNOWN_PLATFORMS = new Set([
 ]);
 const APP_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const PACKAGED_BY_ID = new Map(packagedApps.map(app => [app.id, app]));
-const WEB_APP_IDS = new Set(["super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
+const WEB_APP_IDS = new Set([...courses.map(([id])=>id), "super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
 const SERVICE_IDS = new Set(["atlas-notes", "meeting-planner"]);
 const LINE_MODE_FALSE_IDS = new Set([
   "ant-colony-sim", "atlas-notes", "bricks", "defender-scroll", "harbor-hex", "light-trails",
