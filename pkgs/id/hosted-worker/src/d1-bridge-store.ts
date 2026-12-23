@@ -289,6 +289,9 @@ const SYNC_FROM = `
 
 const syncBinds = (author: string, from: number) => [author, from, author, from, author, from];
 
+/** Bindings whose schema this isolate has already ensured. */
+const schemaEnsured = new WeakMap<D1Binding, Promise<void>>();
+
 /** Whether any author sorted after `after` holds an entry at or
  * beyond the caller's frontier for it. */
 function anyBeyond(tops: ReadonlyMap<string, number>, positions: ReadonlyMap<string, number>, after: string): boolean {
@@ -313,12 +316,29 @@ export class D1BridgeStore {
 
   async ensureSchema(): Promise<void> {
     await this.db.batch(D1_BRIDGE_SCHEMA.map((statement) => this.db.prepare(statement)));
+    schemaEnsured.set(this.db, Promise.resolve());
+  }
+
+  /** Create any table added since this tenant's database was first
+   * set up (the commit-order and consumer tables of #22870 arrived
+   * after the first rehomes), once per binding per isolate. Every
+   * method that touches those tables awaits it, because the UserDO
+   * opens the store per request without calling `ensureSchema`. */
+  ensureSchemaOnce(): Promise<void> {
+    let ready = schemaEnsured.get(this.db);
+    if (ready === undefined) {
+      ready = this.db.batch(D1_BRIDGE_SCHEMA.map((statement) => this.db.prepare(statement))).then(() => undefined);
+      ready.catch(() => schemaEnsured.delete(this.db));
+      schemaEnsured.set(this.db, ready);
+    }
+    return ready;
   }
 
   // ----- commit order (#22870) -------------------------------------
 
   /** Whether every entry has its offset; readers wait until it is. */
   async logOffsetsReady(): Promise<boolean> {
+    await this.ensureSchemaOnce();
     if (this.offsetsBackfilled) return true;
     const row = await this.db
       .prepare(
@@ -338,6 +358,7 @@ export class D1BridgeStore {
 
   /** The highest offset taken so far (0 for an empty log). */
   async logHead(): Promise<number> {
+    await this.ensureSchemaOnce();
     const row = await this.db
       .prepare("SELECT value FROM bridge_meta WHERE key = 'log_offset'")
       .bind()
@@ -347,6 +368,7 @@ export class D1BridgeStore {
 
   /** Commit-order entries after `after`, oldest first. */
   async logOffsetsAfter(after: number, limit = 500): Promise<D1LogOffset[]> {
+    await this.ensureSchemaOnce();
     const rows = await this.db
       .prepare(
         "SELECT log_offset, author, seq, kind FROM bridge_log_offsets WHERE log_offset > ? ORDER BY log_offset LIMIT ?",
@@ -366,6 +388,7 @@ export class D1BridgeStore {
    * by (author, seq) with events before forks, then any left over from
    * a writer without offsets. One D1 transaction. */
   async backfillLogOffsets(limit = D1_LOG_OFFSET_BACKFILL_PAGE): Promise<boolean> {
+    await this.ensureSchemaOnce();
     await this.db.batch([
       this.db.prepare(
         `INSERT OR IGNORE INTO bridge_meta (key, value)
@@ -392,6 +415,7 @@ export class D1BridgeStore {
    * verified the logs match). Idempotent: a second call rewrites the
    * same rows. */
   async replaceLogOffsets(rows: readonly D1LogOffset[], head: number, reservedEnd: number): Promise<void> {
+    await this.ensureSchemaOnce();
     this.offsetsBackfilled = false;
     await this.db.batch([
       this.db.prepare("DELETE FROM bridge_log_offsets"),
@@ -424,6 +448,7 @@ export class D1BridgeStore {
   /** Take over consumer-group cursors from the store this log was
    * rehomed from. Leases are not carried: a member re-polls. */
   async importConsumerGroups(rows: readonly { group: string; committed: number }[], nowMs: number): Promise<void> {
+    await this.ensureSchemaOnce();
     if (rows.length === 0) return;
     await this.db.batch(
       rows.map((r) =>
@@ -492,6 +517,7 @@ export class D1BridgeStore {
     checkpoint: D1Checkpoint | null = null,
     topic: Uint8Array | null = null,
   ): Promise<D1ChainHead> {
+    await this.ensureSchemaOnce();
     if (!event.author || !event.id || !Number.isSafeInteger(event.seq) || event.seq < 0) {
       throw new Error("malformed event: author, seq and id are required");
     }
@@ -712,6 +738,7 @@ export class D1BridgeStore {
    * prefix is capped there; stored events past it stay stored, as
    * in the Durable Object store, and no later append is accepted. */
   async recordFork(author: string, seq: number, first: D1ProofEvent, second: D1ProofEvent): Promise<D1ChainHead> {
+    await this.ensureSchemaOnce();
     if (!author || !Number.isSafeInteger(seq) || seq < 0) {
       throw new Error("malformed fork: author and seq are required");
     }
@@ -933,6 +960,7 @@ export class D1BridgeStore {
    * as `BridgeStore.ingestBatch` decides it. Entries are verified
    * events, or a decode refusal recorded in place. */
   async ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Promise<IngestOutcome[]> {
+    await this.ensureSchemaOnce();
     if (!(await this.logOffsetsReady())) await this.backfillLogOffsets();
     await this.expireWaiting(nowMs);
     const outcomes: IngestOutcome[] = [];
