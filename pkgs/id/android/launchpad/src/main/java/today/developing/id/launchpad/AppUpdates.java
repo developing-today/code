@@ -83,6 +83,32 @@ final class AppUpdates {
                 : String.format(effective, "Download %s  ·  %.1f MB", release.version, release.size / 1e6);
     }
 
+    /** Header caption showing the installed Launchpad version, pure for JVM testing. */
+    static String installedCaption(String version) {
+        return "Installed  ·  ID Launchpad " + (version == null ? "" : version);
+    }
+
+    /** True when returning from Android install-permission settings should resume the pending install. */
+    static boolean shouldResumeInstall(String waitingHash, UpdateRelease latest, long installedCode) {
+        return waitingHash != null
+                && isUpdateAvailable(latest, installedCode)
+                && waitingHash.equals(latest.hash);
+    }
+
+    /** Composes the dialog body message, letting an active status override the cached outcome. */
+    static String dialogMessage(String status, UpdateRelease latest, long installedCode,
+                                long lastSuccessMs, DateFormat format) {
+        if (status != null && !status.isEmpty()) return status;
+        String description = outcomeMessage(false, latest, installedCode);
+        if (lastSuccessMs > 0) {
+            DateFormat effective = format != null
+                    ? format
+                    : DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT);
+            description += "\nLast checked " + effective.format(new Date(lastSuccessMs));
+        }
+        return description;
+    }
+
     private boolean available() {
         return archive != null && isUpdateAvailable(latest, archive.installed);
     }
@@ -107,7 +133,7 @@ final class AppUpdates {
         ScrollView scroll = new ScrollView(host);
         scroll.addView(body);
         TextView installed = new TextView(host);
-        installed.setText("Installed  ·  ID Launchpad " + archive.version);
+        installed.setText(installedCaption(archive.version));
         installed.setTextColor(0xffaec2d4);
         body.addView(installed);
         message = new TextView(host);
@@ -145,13 +171,8 @@ final class AppUpdates {
         NativeAppearance.applyRow(host, badge);
         badge.setContentDescription(badgeDescription(latest, archive.installed));
         if (dialog == null) return;
-        String description = outcomeMessage(false, latest, archive.installed);
         long success = prefs.getLong("success", 0);
-        if (success > 0 && status.isEmpty()) {
-            DateFormat format = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT);
-            description += "\nLast checked " + format.format(new Date(success));
-        }
-        message.setText(status.isEmpty() ? description : status);
+        message.setText(dialogMessage(status, latest, archive.installed, success, null));
         check.setEnabled(!busy);
         action.setVisibility(update && !busy ? View.VISIBLE : View.GONE);
         progress.setVisibility(busy ? View.VISIBLE : View.GONE);
@@ -276,7 +297,7 @@ final class AppUpdates {
         if (waiting != null) {
             String expected = waiting;
             waiting = null;
-            if (available() && latest.hash.equals(expected)) install(true);
+            if (shouldResumeInstall(expected, latest, archive.installed)) install(true);
             else finish("");
         } else if (UpdateRelease.due(prefs.getBoolean("daily", true), System.currentTimeMillis(),
                 prefs.getLong("attempt", 0), prefs.getLong("success", 0))) refresh();

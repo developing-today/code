@@ -57,9 +57,10 @@ permissions in `app.toml`.
 
 ## Platforms & build
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]` with
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` with
 `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/rune-caverns-web.wasm"`,
-`purity = "pure"`, and `permissions = ["graph", "graph.read"]`.
+`route = "/rune-caverns"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]`
+(`game/Game.roc` contains 26 `expect` tests).
 
 ```sh
 roc test game/main.roc
