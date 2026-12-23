@@ -1,7 +1,7 @@
 # NixOS Home Manager User Timers (`nixos/home/`)
 
 Home Manager modules in this directory declare laptop user-systemd timers
-tracked in `doc/fleet-schedule-registry.md` Surface 3.
+tracked in `doc/fleet-schedule-registry.md` Surface 2b (laptop systemd user timers).
 
 ## Audited Timer Modules (Exact Nix Specs)
 
@@ -22,7 +22,12 @@ Multi-timer backup modules (`nixos/home/github-backup.nix`,
 `nixos/home/laptop-autocommit.nix`, and `nixos/home/laptop-backups.nix`)
 declare additional backup and autocommit timers; see
 `nixos/home/laptop-state-backup.md` and `doc/fleet-schedule-registry.md`
-Surface 3 for their full per-unit specs.
+Surface 2b for their full per-unit specs. Laptop system-scope systemd timers
+(`pm-stack-follow-main.timer` in `nixos/services/pm-stack/default.nix` and
+`pm-apps-health.timer` in `nixos/services/pm-apps/default.nix`) live under
+`nixos/services/` rather than Home Manager (Surface 2d in
+`doc/fleet-schedule-registry.md`; note `pm-apps-health.timer` is still listed
+under Surface 2b pending registry recategorization).
 
 ## CI & Test Coverage
 
