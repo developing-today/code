@@ -887,22 +887,23 @@ function el(doc, tag, className = "", text = "") {
 async function offlineReplay(pins) {
   const byId = id => document.getElementById(id);
   const status = byId("result");
-  let worker, url, timer;
+  let worker, timer;
   try {
     const read = async id => {
-      const data = Uint8Array.from(atob(byId(id).textContent), c => c.charCodeAt(0));
+      const encoded = byId(id).textContent;
+      const data = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
       const hex = Array.from(digest, n => n.toString(16).padStart(2, "0")).join("");
       if (hex !== pins[id]) throw Error("Changed or missing " + id);
-      return data;
+      return id === "worker" ? encoded : data;
     };
     const [source, bytes, evidence] = await Promise.all(["worker", "guest", "evidence"].map(read));
     const bundle = JSON.parse(new TextDecoder().decode(evidence));
     const receipt = bundle.summary.receipt;
     byId("identity").textContent = [receipt.appId, "Revision " + receipt.revision,
       "Guest " + pins.guest, "Worker " + pins.worker, "Evidence " + receipt.evidenceSha256].join("\n");
-    url = URL.createObjectURL(new Blob([source], {type:"text/javascript"}));
-    worker = new Worker(url, {type:"module"});
+    // Chromium cannot load blob module workers from opaque file origins.
+    worker = new Worker("data:text/javascript;base64," + source, {type:"module"});
     const result = await new Promise((resolve, reject) => {
       timer = setTimeout(() => reject(Error("Simulation timed out")), 15000);
       worker.onerror = worker.onmessageerror = event => reject(Error("Archived worker unavailable. " + (event.message || event.type)));
@@ -930,7 +931,6 @@ async function offlineReplay(pins) {
   } finally {
     clearTimeout(timer);
     worker?.terminate();
-    if (url) URL.revokeObjectURL(url);
   }
 }
 
@@ -969,7 +969,7 @@ export async function offlineReplayHtml(input, deps) {
   const script = "(" + offlineReplay.toString() + ")(" + JSON.stringify(pins) + ");";
   const hash = encodeReplayBytes(new Uint8Array(await crypto.subtle.digest("SHA-256", encode(script))));
   return `<!doctype html><html lang="en"><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; worker-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline replay</title>
 <style>body{color:#e8f2ff;background:#101926;font:1rem system-ui;max-width:54rem;margin:auto;padding:1rem}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}input{width:100%}h1{color:#7be8cc;font-size:1.45rem}</style>
