@@ -224,30 +224,6 @@ sys.exit(1)
 ' "$1" "$2" "$out/ui-dump.raw" "$out/ui-dump.xml"
 }
 
-# describe_screen: say in the job log what the device showed when a
-# field was missing, because the uploaded ui-dump.xml is not readable
-# from every place that reads the log. Password fields' text is never
-# printed, and no node text is longer than 60 characters here.
-describe_screen() {
-  echo "id-android-tap-demo: resumed activity:"
-  timeout 20 adb shell dumpsys activity activities 2>/dev/null | grep -m 3 -E 'mResumedActivity|topResumedActivity' || true
-  echo "id-android-tap-demo: raw dump bytes: $(wc -c <"$out/ui-dump.raw" 2>/dev/null || echo none)"
-  [[ -s $out/ui-dump.xml ]] || {
-    echo "id-android-tap-demo: uiautomator wrote no hierarchy"
-    return 0
-  }
-  python3 -I -c '
-import sys, xml.etree.ElementTree as ET
-root = ET.parse(sys.argv[1]).getroot()
-for node in root.iter("node"):
-    get = node.get
-    text = "<password>" if get("password") == "true" else (get("text") or "")[:60]
-    print("  {} pkg={} text={!r} desc={!r} hint={!r} bounds={}".format(
-        (get("class") or "?").rsplit(".", 1)[-1], get("package") or "",
-        text, (get("content-desc") or "")[:60], (get("hint") or "")[:60], get("bounds") or ""))
-' "$out/ui-dump.xml" | head -60 || true
-}
-
 # wait_ui <kind> <needle> <seconds>
 wait_ui() {
   local deadline=$((SECONDS + $3))
@@ -283,7 +259,6 @@ fill() {
   node=$(wait_ui desc "$1" 30) || node=$(ui text "$2") || {
     echo "id-android-tap-demo: no field labelled '$1' (screen kept in ui-dump.xml)" >&2
     adb exec-out screencap -p >"$out/field-missing.png" || true
-    describe_screen >&2
     return 1
   }
   tap_center "$node"
