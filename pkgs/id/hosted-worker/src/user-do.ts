@@ -2156,20 +2156,18 @@ export class UserDO {
         // The sync set beyond the caller's per-author frontiers, in
         // key order, bounded in count and bytes. Positions are the
         // resumption mechanism: a caller that lost state pulls from
-        // zero and replays into its empty store.
-        const entries = (await store.syncEntries())
-          .filter((e) => e.seq >= (positions.get(e.author) ?? 0))
-          .sort((a, b) => (a.author < b.author ? -1 : a.author > b.author ? 1 : a.seq - b.seq));
+        // zero and replays into its empty store. Both stores read only
+        // the authors past their frontier, not the whole sync set.
+        const log = this.eventLog();
+        const page =
+          log.residency === "do"
+            ? log.store.eventsFrom(positions, maxEvents)
+            : await log.store.eventsFrom(positions, maxEvents);
         const batch: Uint8Array[] = [];
         let batchBytes = 4; // the encoded count prefix encodeBatch writes
-        let more = false;
-        for (const entry of entries) {
-          const held = await store.heldEvent(entry.id);
-          if (!held) continue;
-          if (
-            batch.length >= maxEvents ||
-            batchBytes + encodedEventBytes(held.bytes) > DEFAULT_BRIDGE_LIMITS.maxBatchBytes
-          ) {
+        let more = page.more;
+        for (const held of page.events) {
+          if (batchBytes + encodedEventBytes(held.bytes) > DEFAULT_BRIDGE_LIMITS.maxBatchBytes) {
             if (batch.length === 0) {
               // The first event alone cannot fit any batch under
               // the bound: refuse by name rather than answer with
