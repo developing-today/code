@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import graph.Graph
+import lib.RocList
 
 ## pastebin: a content-addressed pastebin (everyday utility suite, #21554).
 ##
@@ -611,13 +612,7 @@ sha256_hex = |bytes| {
 }
 
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 ## ---- views -----------------------------------------------------------------
 

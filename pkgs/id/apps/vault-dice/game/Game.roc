@@ -1,5 +1,6 @@
 # Six contracts for each player, five dice and three rolls per turn.
 import lib.RocText
+import rng.Rng
 
 Model : {
     seed : U64, rng : U64, humans : U64, difficulty : U64, seat : U64,
@@ -48,11 +49,8 @@ number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(byt
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
 sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else { { rng: next, index: raw % width } }
+    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 contracts : List(U64)

@@ -3,6 +3,7 @@ import kit.Tape
 import rng.Rng
 import lib.RocText
 import kit.Record
+import lib.RocList
 
 # Centipede Trail: shoot a segmented centipede winding down a mushroom field.
 #
@@ -84,9 +85,6 @@ max_path = 1000
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
@@ -111,7 +109,7 @@ set_flag = |flags, at, value| List.map_with_index(flags, |f, i| if i == at { val
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
-    grown = List.fold(indices(cell_count), { rng: s + 1, hp: [] }, |acc, i| {
+    grown = List.fold(RocList.indices(cell_count), { rng: s + 1, hp: [] }, |acc, i| {
         row = i / cols
         if row >= 1 and row <= rows - 2 and i != player_start {
             d = sample(acc.rng, 8)
@@ -122,7 +120,7 @@ start = |seed, difficulty| {
     })
     {
         seed: s, difficulty, rng: grown.rng, hp: grown.hp, poison: List.repeat(Bool.False, cell_count),
-        segs: List.map(indices(10), |k| { at: 9 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False }),
+        segs: List.map(RocList.indices(10), |k| { at: 9 - k, right: Bool.True, down: Bool.True, head: k == 0, dive: Bool.False }),
         at: player_start, alive: Bool.True, bullet: gone, flea: gone, spider: gone,
         spider_right: Bool.True, spider_down: Bool.True, scorpion: gone, beats: 0, score: 0,
         kills: 0, intent: "", phase: "in_progress", path: "",
@@ -180,7 +178,7 @@ strike = |m, cell| {
 
 shoot : Model -> Model
 shoot = |m| {
-    flown = List.fold(indices(3), { m, b: m.bullet, on: Bool.True }, |acc, _k| {
+    flown = List.fold(RocList.indices(3), { m, b: m.bullet, on: Bool.True }, |acc, _k| {
         if !(acc.on) {
             acc
         } else if acc.b < cols {
@@ -375,7 +373,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| RocText.text_of(List.map(indices(cols), |col| square(m, row * cols + col)))), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(rows), |row| RocText.text_of(List.map(RocList.indices(cols), |col| square(m, row * cols + col)))), "\n")
 
 mushrooms : Model -> U64
 mushrooms = |m| List.len(List.keep_if(m.hp, |h| h > 0))

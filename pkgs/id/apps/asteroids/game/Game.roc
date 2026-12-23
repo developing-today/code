@@ -4,6 +4,7 @@ import lib.Screen
 import graph.RunGraph
 import sim.SimSnapshot
 import lib.RocText
+import rng.Rng
 
 # Asteroids: deterministic fixed-point integer physics arcade game.
 #
@@ -92,10 +93,10 @@ inactive_ufo = { active: Bool.False, kind: "large", x: 0, y: 0, vx: 0, vy: 0, fi
 init : U64 -> Model
 init = |seed| {
     r0 = if seed == 0 { 2685821657736338717 } else { seed }
-    r1 = xorshift(r0)
-    r2 = xorshift(r1)
-    r3 = xorshift(r2)
-    r4 = xorshift(r3)
+    r1 = Rng.step(r0)
+    r2 = Rng.step(r1)
+    r3 = Rng.step(r2)
+    r4 = Rng.step(r3)
     a1 = {
         x: 600 + (r1 % 2600).to_i64_wrap(),
         y: 250 + (r2 % 250).to_i64_wrap(),
@@ -252,8 +253,8 @@ hyperspace = |model|
     if model.phase != "playing" {
         model
     } else {
-        r1 = xorshift(model.rng)
-        r2 = xorshift(r1)
+        r1 = Rng.step(model.rng)
+        r2 = Rng.step(r1)
         nx = (r1 % arena_w.to_u64_wrap()).to_i64_wrap()
         ny = (r2 % arena_h.to_u64_wrap()).to_i64_wrap()
         { ..model, rng: r2, ship_x: nx, ship_y: ny, ship_vx: 0, ship_vy: 0, invuln: 24 }
@@ -384,8 +385,8 @@ advance_shot = |v, shot| {
                     if hit.size == 1 {
                         { ..v, rocks: others, score: v.score + 100 }
                     } else {
-                        r1 = xorshift(v.rng)
-                        r2 = xorshift(r1)
+                        r1 = Rng.step(v.rng)
+                        r2 = Rng.step(r1)
                         kx = 6 + (r1 % 8).to_i64_wrap()
                         ky = 6 + (r2 % 8).to_i64_wrap()
                         c1 = {
@@ -420,8 +421,8 @@ spawn_wave : U64, U64 -> { list : List(Asteroid), rng : U64 }
 spawn_wave = |wave, rng_in| {
     count = if wave >= 5 { 6 } else { wave + 1 }
     List.fold_with_index(List.repeat(0, count), { list: [], rng: rng_in }, |acc, _, i| {
-        r1 = xorshift(acc.rng)
-        r2 = xorshift(r1)
+        r1 = Rng.step(acc.rng)
+        r2 = Rng.step(r1)
         side : I64
         side = if i % 2 == 0 { 1 } else { -1 }
         a = {
@@ -466,8 +467,8 @@ step_ufo = |ufo, existing_shots, rng_in, next_ticks, wave, ship_x, ship_y| {
     if !ufo.active {
         # Spawn UFO ONLY when ticks >= 180 (wave-1 short traces are 100% untouched!)
         if next_ticks >= 180 and next_ticks % 180 == 0 {
-            r1 = xorshift(rng_in)
-            r2 = xorshift(r1)
+            r1 = Rng.step(rng_in)
+            r2 = Rng.step(r1)
             kind = if wave >= 3 and (r1 % 2 == 0) { "small" } else { "large" }
             dir : I64
             dir = if r1 % 2 == 0 { 1 } else { -1 }
@@ -484,7 +485,7 @@ step_ufo = |ufo, existing_shots, rng_in, next_ticks, wave, ship_x, ship_y| {
         }
     } else {
         # Move active UFO; jink vertically every 30 ticks; despawn if crossing opposite edge after 120 ticks
-        r1 = if next_ticks % 30 == 0 { xorshift(rng_in) } else { rng_in }
+        r1 = if next_ticks % 30 == 0 { Rng.step(rng_in) } else { rng_in }
         next_vy =
             if next_ticks % 30 == 0 {
                 rem = r1 % 3
@@ -495,7 +496,7 @@ step_ufo = |ufo, existing_shots, rng_in, next_ticks, wave, ship_x, ship_y| {
         nx = wrap_i64(ufo.x + ufo.vx, arena_w)
         ny = wrap_i64(ufo.y + next_vy, arena_h)
         if ufo.fire_cd <= 1 and List.len(moved_shots) < 3 {
-            r2 = xorshift(r1)
+            r2 = Rng.step(r1)
             ang =
                 if ufo.kind == "small" {
                     aim_angle_to(nx, ny, ship_x, ship_y)
@@ -669,14 +670,6 @@ wrap_i64 = |v, lim| {
 
 clamp_i64 : I64, I64, I64 -> I64
 clamp_i64 = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 # --- rendering -------------------------------------------------------------
 

@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import sync.OrderedLog
 import lib.RocJson
+import lib.RocText
 
 ## cal-shared: a multi-writer shared calendar with per-viewer free/busy.
 ##
@@ -689,7 +690,7 @@ op_line = |op| Str.join_with([
 
 parse_op_line : Str -> Try(Op, [Invalid])
 parse_op_line = |line| {
-    parts = List.map(split_bytes(Str.to_utf8(line), 9), bytes_to_str)
+    parts = List.map(split_bytes(Str.to_utf8(line), 9), RocText.text_of)
     part = |idx| List.get(parts, idx) ?? ""
     number = |idx| parse_u64_or(part(idx), 0)
     prev_text = part(8)
@@ -942,12 +943,6 @@ bytes_lt = |a, b, idx| {
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # A model has fixed shallow nesting and validated numeric fields. Refuse
 # to return a replacement document if those invariants ever change.

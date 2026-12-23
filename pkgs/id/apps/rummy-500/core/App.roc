@@ -1,6 +1,9 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
+import lib.RocText
+import lib.RocList
 
 ## rummy-500: two-seat Rummy 500 to 500 with per-viewer hands, digging
 ## into the discard pile, melds, lay-offs onto any meld and hand scores
@@ -229,9 +232,9 @@ meldable = |card, pool, melds| {
 ## The 52 cards in the seeded order for one round.
 shuffled : U64, U64 -> List(U64)
 shuffled = |seed, round| {
-    start = { left: seq(52), out: [], rng: xorshift(seed * 2654435761 + round * 40503 + 501) }
+    start = { left: seq(52), out: [], rng: Rng.step(seed * 2654435761 + round * 40503 + 501) }
     done_shuffle = List.fold(seq(52), start, |acc, _| {
-        next = xorshift(acc.rng)
+        next = Rng.step(acc.rng)
         n = List.len(acc.left)
         pick = (next / 1024) % n
         card = List.get(acc.left, pick) ?? 0
@@ -694,11 +697,11 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "RUMMY500-1" {
+        if RocJson.get_string_or(obj, "v", "") != "RUMMY500-1" {
             init(0)
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
-            viewer = json_str_or(obj, "viewer", "p1")
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
             moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
             steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or List.len(moves) > max_moves or !(seat_index(viewer) < max_seats or viewer == "spectator") {
@@ -708,7 +711,7 @@ restore = |raw| match RocJson.decode(raw) {
                 if Str.starts_with(played.last_msg, "ERROR") or List.len(played.moves) != List.len(moves) {
                     init(0)
                 } else {
-                    { ..played, viewer: viewer, steps: steps, last_msg: json_str_or(obj, "last_msg", "") }
+                    { ..played, viewer: viewer, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
                 }
             }
         }
@@ -733,13 +736,13 @@ suit_chars : List(U8)
 suit_chars = Str.to_utf8("CDSH")
 
 rank_name : U64 -> Str
-rank_name = |card| bytes_to_str([List.get(rank_chars, rank(card)) ?? 63])
+rank_name = |card| RocText.text_of([List.get(rank_chars, rank(card)) ?? 63])
 
 suit_name : U64 -> Str
 suit_name = |st| if st == 0 { "clubs" } else if st == 1 { "diamonds" } else if st == 2 { "spades" } else { "hearts" }
 
 card_name : U64 -> Str
-card_name = |card| bytes_to_str([List.get(rank_chars, rank(card)) ?? 63, List.get(suit_chars, suit(card)) ?? 63])
+card_name = |card| RocText.text_of([List.get(rank_chars, rank(card)) ?? 63, List.get(suit_chars, suit(card)) ?? 63])
 
 ## `QS`, `10h`, `th`: a rank then a suit, either case. 52 when it is not one.
 parse_card : Str -> U64
@@ -791,30 +794,10 @@ log = |model, line| { ..model, journal: List.take_last(List.append(model.journal
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
@@ -841,12 +824,6 @@ parse_u64_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => RocJson.as_string_or(v, fallback)
-    Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str

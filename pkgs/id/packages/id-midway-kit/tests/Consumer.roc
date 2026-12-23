@@ -28,6 +28,8 @@ expect Tape.read("CT1002", "CT1", limits) == Err(BadSeed) and Tape.read("CT1a02"
 expect Tape.read("CT1152", "CT1", { ..limits, seeds: 5 }) == Err(BadSeed) and Tape.read("CT1142", "CT1", { ..limits, seeds: 5 }) == Ok({ seed: 4, difficulty: 2, keys: "" })
 expect Tape.read("CT1100", "CT1", limits) == Err(BadLevel) and Tape.read("CT1104", "CT1", limits) == Err(BadLevel)
 expect Tape.read("LONG7102x", "LONG7", limits) == Ok({ seed: 0, difficulty: 2, keys: "x" })
+expect Tape.read("CT1999x", "CT1", { seeds: 18446744073709551615, levels: 99, budget: 18446744073709551615 }) == Ok({ seed: 89, difficulty: 9, keys: "x" })
+expect Tape.read("CT1102", "CT1", { seeds: 0, levels: 3, budget: 600 }) == Err(BadSeed)
 expect Tape.play(begin(4, 1), "xqx", press).n == 2 and Tape.play(begin(4, 1), "", press) == begin(4, 1)
 expect {
     done = Tape.play(begin(4, 1), "xx", press)

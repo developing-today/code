@@ -1,0 +1,190 @@
+// The daily metering rollup (#23109, the meter_rollup half of #3811).
+//
+// The central account row has carried a `meter_rollup` column since
+// the tenancy baseline ("latest daily rollup, content-free"), and
+// nothing wrote it. Each cron tick, `meterTick` walks a page of active
+// bindings in binding_id order, asks each one's UserDO for its
+// content-free usage through the internal `/v1/meter/rollup` route
+// (through the tenant Worker script when the registry says that script
+// is authoritative), and writes the JSON to the binding's account row.
+// One pass a UTC day: the cursor and the day live in TENANCY_DB's
+// `meta` table under `meter_rollup_driver`.
+//
+// Content-free means counts and byte totals only: no key names, blob
+// hashes, event ids or bodies. The rollup is what an operator (or a
+// later billing step, #2046) reads without opening a tenant.
+
+import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
+import { HDR_TENANT_DATABASE_ID } from "./tenant-worker-binding.ts";
+import { HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED } from "./user-do.ts";
+import { type Jurisdiction, type TenantWorkerNamespaceLike, parseJurisdiction, tenantWorkerStub } from "./routing.ts";
+
+/** Set only by the worker's own rollup calls; the front door strips it. */
+export const HDR_METER_ROLLUP = "x-meter-rollup";
+export const METER_ROLLUP_PATH = "/v1/meter/rollup";
+export const METER_DRIVER_NAME = "meter_rollup_driver";
+export const DEFAULT_METER_BINDINGS_PER_PAGE = 50;
+export const DEFAULT_METER_BINDINGS_PER_TICK = 200;
+
+export type UserStubFor = (bindingId: string, jurisdiction: Jurisdiction) => { fetch(req: Request): Promise<Response> };
+
+/** The content-free rollup one binding reports. */
+export interface MeterRollup {
+  v: 1;
+  day: string;
+  binding_id: string;
+  requests: number;
+  storage_bytes: number;
+  kv_count: number;
+  kv_bytes: number;
+  blob_count: number;
+  blob_bytes: number;
+  bridge_bytes: number;
+  log_head: number;
+  budget_step: string;
+}
+
+export interface MeterDriverEnv {
+  TENANCY_DB?: TenancyDatabase;
+  TENANT_WORKERS?: TenantWorkerNamespaceLike;
+}
+
+interface DriverState {
+  v: 1;
+  day: string;
+  after: string;
+  done: boolean;
+  written: number;
+  failures: number;
+}
+
+interface ListStatement {
+  bind(...values: Array<string | number | null>): ListStatement;
+  all<T extends Record<string, unknown>>(): Promise<{ results?: T[] }>;
+  run?(): Promise<unknown>;
+}
+
+const fresh = (day: string): DriverState => ({ v: 1, day, after: "", done: false, written: 0, failures: 0 });
+
+async function readState(db: TenancyDatabase, day: string): Promise<DriverState> {
+  const row = await db
+    .prepare("SELECT value FROM meta WHERE name = ?")
+    .bind(METER_DRIVER_NAME)
+    .first<{ value: string }>();
+  if (row === null) return fresh(day);
+  try {
+    const s = JSON.parse(String(row.value)) as DriverState;
+    if (s.v === 1 && s.day === day && typeof s.after === "string") return s;
+  } catch {
+    // a malformed state restarts today's pass
+  }
+  return fresh(day);
+}
+
+async function writeState(db: TenancyDatabase, state: DriverState): Promise<void> {
+  const stmt = db
+    .prepare("INSERT INTO meta (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value")
+    .bind(METER_DRIVER_NAME, JSON.stringify(state)) as unknown as ListStatement;
+  if (typeof stmt.run !== "function") throw new Error("tenancy registry cannot write");
+  await stmt.run();
+}
+
+/** Read one binding's rollup from its UserDO. Throws on any failure. */
+export async function readBindingRollup(
+  env: MeterDriverEnv,
+  userStubFor: UserStubFor,
+  bindingId: string,
+  day: string,
+): Promise<MeterRollup> {
+  const binding = await new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
+  if (binding === null || binding.tenantJurisdiction === null || binding.tenantJurisdiction === undefined) {
+    throw new Error("binding has no central tenant jurisdiction");
+  }
+  const jurisdiction = parseJurisdiction(binding.tenantJurisdiction);
+  const databaseId = binding.tenantDatabaseId ?? null;
+  const activation = binding.tenantWorkerActivation ?? null;
+  const useTenantWorker =
+    databaseId !== null && activation !== null && activation.databaseId === databaseId.toLowerCase();
+  const stub = useTenantWorker
+    ? tenantWorkerStub(env.TENANT_WORKERS, databaseId as string)
+    : userStubFor(bindingId, jurisdiction);
+  const headers = new Headers({ [HDR_METER_ROLLUP]: "1" });
+  headers.set(HDR_BINDING, bindingId);
+  headers.set(HDR_JURISDICTION, jurisdiction);
+  headers.set(HDR_ROUTED, "restricted");
+  if (useTenantWorker) headers.set(HDR_TENANT_DATABASE_ID, databaseId as string);
+  const res = await stub.fetch(new Request(`https://hosted.internal${METER_ROLLUP_PATH}`, { headers }));
+  if (!res.ok) throw new Error(`meter rollup answered ${res.status}`);
+  const body = (await res.json()) as Omit<MeterRollup, "v" | "day" | "binding_id">;
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+  return {
+    v: 1,
+    day,
+    binding_id: bindingId,
+    requests: n(body.requests),
+    storage_bytes: n(body.storage_bytes),
+    kv_count: n(body.kv_count),
+    kv_bytes: n(body.kv_bytes),
+    blob_count: n(body.blob_count),
+    blob_bytes: n(body.blob_bytes),
+    bridge_bytes: n(body.bridge_bytes),
+    log_head: n(body.log_head),
+    budget_step: typeof body.budget_step === "string" ? body.budget_step : "normal",
+  };
+}
+
+/** One cron tick: roll up today's remaining active bindings, a page
+ * at a time, up to `maxBindings` (each costs one registry read, one
+ * object call and one row write). Never throws for one binding;
+ * returns the saved state, or null when no tenancy registry is bound.
+ * At the default, one six-hourly tick covers 200 bindings, so a pass
+ * covers 800 a day; more needs a faster cron or a queue fan-out. */
+export async function meterTick(
+  env: MeterDriverEnv,
+  userStubFor: UserStubFor,
+  opts: { now?: Date; bindings?: number; maxBindings?: number } = {},
+): Promise<DriverState | null> {
+  const db = env.TENANCY_DB;
+  if (db === undefined) return null;
+  const day = (opts.now ?? new Date()).toISOString().slice(0, 10);
+  const page = opts.bindings ?? DEFAULT_METER_BINDINGS_PER_PAGE;
+  let budget = opts.maxBindings ?? DEFAULT_METER_BINDINGS_PER_TICK;
+  const state = await readState(db, day);
+  while (!state.done && budget > 0) {
+    const limit = Math.min(page, budget);
+    const rows =
+      (
+        await (
+          db.prepare(
+            "SELECT binding_id FROM binding WHERE binding_id > ? AND status = 'active' ORDER BY binding_id LIMIT ?",
+          ) as unknown as ListStatement
+        )
+          .bind(state.after, limit)
+          .all<{ binding_id: string }>()
+      ).results ?? [];
+    for (const row of rows) {
+      const bindingId = String(row.binding_id);
+      try {
+        const rollup = await readBindingRollup(env, userStubFor, bindingId, day);
+        const stmt = (
+          db.prepare(
+            "UPDATE account SET meter_rollup = ? WHERE account_id = (SELECT account_id FROM binding WHERE binding_id = ?)",
+          ) as unknown as ListStatement
+        ).bind(JSON.stringify(rollup), bindingId);
+        if (typeof stmt.run !== "function") throw new Error("tenancy registry cannot write");
+        await stmt.run();
+        state.written++;
+      } catch {
+        // A binding that cannot report keeps yesterday's rollup; the
+        // failure count tells an operator how many were missed today.
+        state.failures++;
+      }
+      state.after = bindingId;
+    }
+    budget -= rows.length;
+    if (rows.length < limit) state.done = true;
+    if (rows.length === 0) break;
+  }
+  await writeState(db, state);
+  return state;
+}

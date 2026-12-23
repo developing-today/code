@@ -1,4 +1,7 @@
 import lib.RocJson
+import rng.Rng
+import lib.RocText
+import lib.RocList
 
 # Crazy Eights: a shedding card game for two to four seats, with per-viewer
 # hands, a committed shuffle and a reveal journal at the end of each hand.
@@ -130,7 +133,7 @@ shuffle = |seed, hand_no| {
         shuffle_steps,
         { rng: start, cards: fresh_deck },
         |acc, i| {
-            next = xorshift(acc.rng)
+            next = Rng.step(acc.rng)
             j = next % (i + 1)
             { rng: next, cards: swap_at(acc.cards, i, j) }
         },
@@ -182,7 +185,7 @@ commitment = |hand_no, deck| sha256_hex(Str.to_utf8("eights hand ${hand_no.to_st
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
-    words = List.keep_if(Str.split_on(trim_ascii(raw), " "), |w| w != "")
+    words = List.keep_if(Str.split_on(RocText.trim(raw), " "), |w| w != "")
     cmd = lower(part(words, 0))
     first_arg = part(words, 1)
     second_arg = part(words, 2)
@@ -422,8 +425,8 @@ parse_card : Str -> U64
 parse_card = |word| {
     bytes = Str.to_utf8(upper(word))
     short = if List.len(bytes) == 3 and at_byte(bytes, 0) == 49 and at_byte(bytes, 1) == 48 { List.concat([84], List.drop_first(bytes, 2)) } else { bytes }
-    r = index_of(rank_letters, bytes_to_str(List.take_first(short, 1), ""))
-    s = index_of(suit_letters, bytes_to_str(List.drop_first(short, 1), ""))
+    r = index_of(rank_letters, RocText.text_of(List.take_first(short, 1)))
+    s = index_of(suit_letters, RocText.text_of(List.drop_first(short, 1)))
     if List.len(short) == 2 and r != no_seat and s != no_seat { s * 13 + r } else { none_card }
 }
 
@@ -435,10 +438,10 @@ at_byte = |bytes, index|
     }
 
 upper : Str -> Str
-upper = |word| bytes_to_str(List.map(Str.to_utf8(word), |b| if b >= 97 and b <= 122 { b - 32 } else { b }), "")
+upper = |word| RocText.text_of(List.map(Str.to_utf8(word), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
 
 lower : Str -> Str
-lower = |word| bytes_to_str(List.map(Str.to_utf8(word), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")
+lower = |word| RocText.text_of(List.map(Str.to_utf8(word), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 part : List(Str), U64 -> Str
 part = |words, index|
@@ -659,13 +662,7 @@ pile_ok = |bytes| List.len(bytes) % 2 == 0 and List.all(bytes, |b| b >= 48 and b
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 
 # --- SHA-256 ---------------------------------------------------------------
@@ -783,7 +780,7 @@ word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digit
 sha256_hex : List(U8) -> Str
 sha256_hex = |bytes| {
     hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    bytes_to_str(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))), "")
+    RocText.text_of(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
 }
 
 
@@ -792,39 +789,6 @@ sha256_hex = |bytes| {
 encode_or_crash = |value| match RocJson.encode(value) {
     Ok(text) => text
     Err(_) => crash "eights attempted to encode an invalid or oversized JSON value"
-}
-
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 ## A decimal digit at `index`; 99 when it is not a digit.
@@ -855,7 +819,7 @@ pad : U64, U64 -> Str
 pad = |n, count| {
     text = n.to_str()
     short = count - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
+    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
     "${zeros}${text}"
 }
 

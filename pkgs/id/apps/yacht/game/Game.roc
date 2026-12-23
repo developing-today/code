@@ -1,4 +1,6 @@
 import lib.RocJson
+import rng.Rng
+import lib.RocText
 
 # A one-player game of Yacht, the dice game Yahtzee grew out of.
 #
@@ -91,7 +93,7 @@ init = |seed| {
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
     } else if over(model) {
@@ -123,7 +125,7 @@ roll = |model|
             { rng: model.rng, dice: [] },
             |acc, i| {
                 if fresh or !held_at(model.held, i) {
-                    next = xorshift(acc.rng)
+                    next = Rng.step(acc.rng)
                     { rng: next, dice: List.append(acc.dice, 1 + next % 6) }
                 } else {
                     { rng: acc.rng, dice: List.append(acc.dice, die_at(model.dice, i)) }
@@ -305,31 +307,6 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "yacht attempted to encode an invalid or oversized JSON value"
 }
 
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
 field = |value, key|
     match RocJson.get(value, key) {
         Ok(found) => found
@@ -362,14 +339,6 @@ u64_field = |value, key|
 
         Err(_) => 255
     }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 die_at : List(U64), U64 -> U64
 die_at = |dice, i|
@@ -548,7 +517,7 @@ pad : U64, U64 -> Str
 pad = |n, width| {
     text = n.to_str()
     short = width - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
+    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
     "${zeros}${text}"
 }
 

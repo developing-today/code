@@ -4,6 +4,7 @@ import lib.Screen
 import sprites.Sprites
 import studio.App
 import lib.RocText
+import rng.Rng
 
 # Pacifism / Shepard: deterministic fixed-point Geometry Wars Pacifism arena.
 #
@@ -286,7 +287,7 @@ tick = |model|
             next_ticks = after_gates.ticks + 1
             speed = chaser_speed(after_gates.curve, next_ticks)
             moved_chasers = List.map(after_gates.chasers, |c| move_chaser(c, after_gates.px, after_gates.py, after_gates.mode, speed))
-            r1 = xorshift(after_gates.rng)
+            r1 = Rng.step(after_gates.rng)
             delay = spawn_delay(after_gates.curve, next_ticks)
             spawned =
                 if next_ticks % delay == 0 and List.len(moved_chasers) < 16 {
@@ -332,8 +333,8 @@ resolve_gates = |model|
                 mult_gain = if blasted > 0 { blasted } else { 1 }
                 new_mult = acc.multiplier + mult_gain
                 points = (blasted * 100 + 50) * new_mult
-                r1 = xorshift(acc.rng)
-                r2 = xorshift(r1)
+                r1 = Rng.step(acc.rng)
+                r2 = Rng.step(r1)
                 gx = 400 + ((r1 % 22) * 100).to_i64_wrap()
                 gy = 400 + ((r2 % 12) * 100).to_i64_wrap()
                 next_gate = { p1x: gx, p1y: gy - 200, p2x: gx, p2y: gy + 200 }
@@ -392,14 +393,6 @@ clamp_i64 = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
 abs_i64 : I64 -> I64
 abs_i64 = |v| if v < 0 { 0 - v } else { v }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 # --- rendering -------------------------------------------------------------
 

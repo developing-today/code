@@ -1,4 +1,6 @@
 import lib.RocJson
+import lib.RocList
+import lib.RocText
 
 ## Fillomino: write a number from 1 to 9 in every empty cell so the grid
 ## splits into regions, where a region is a group of orthogonally connected
@@ -115,7 +117,7 @@ deal = |seed, pref| {
 digit_grid : List(Str), U64, U64 -> List(U64)
 digit_grid = |rows, n, t| {
     bytes = List.map(rows, Str.to_utf8)
-    List.map(range(0, n * n), |i| {
+    List.map(RocList.range(0, n * n), |i| {
         r = i / n
         c = i % n
         last = n - 1
@@ -142,7 +144,7 @@ digit_grid = |rows, n, t| {
 }
 
 digit_value : U8 -> U64
-digit_value = |byte| List.find_first(range(1, 10), |v| digit_byte(v) == byte) ?? 0
+digit_value = |byte| List.find_first(RocList.range(1, 10), |v| digit_byte(v) == byte) ?? 0
 
 digit_byte : U64 -> U8
 digit_byte = |v| List.get([48, 49, 50, 51, 52, 53, 54, 55, 56, 57], v) ?? 46
@@ -184,7 +186,7 @@ merged = |model| List.map_with_index(model.clues, |clue, i| if clue > 0 { clue }
 
 ## Every cell holds a number and every region has exactly that many cells.
 solved : U64, List(U64) -> Bool
-solved = |n, grid| List.all(range(0, n * n), |i| {
+solved = |n, grid| List.all(RocList.range(0, n * n), |i| {
     v = value_at(grid, i)
     v > 0 and List.len(region_of(n, grid, i)) == v
 })
@@ -193,7 +195,7 @@ solved = |n, grid| List.all(range(0, n * n), |i| {
 settled : Model -> U64
 settled = |model| {
     grid = merged(model)
-    List.len(List.keep_if(range(0, model.size * model.size), |i| {
+    List.len(List.keep_if(RocList.range(0, model.size * model.size), |i| {
         v = value_at(grid, i)
         v > 0 and List.len(region_of(model.size, grid, i)) == v
     }))
@@ -204,7 +206,7 @@ settled = |model| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { deal(model.seed, model.size_pref) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
@@ -214,7 +216,7 @@ update = |model, _player, raw| {
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
     } else {
-        apply_move(model, Str.join_with(List.map(args, lower), " "))
+        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
     }
 }
 
@@ -269,7 +271,7 @@ next_cells = |model, move| {
         } else {
             line = List.map(pattern, digit_value)
             clue_line = List.sublist(model.clues, { start: r * n, len: n })
-            fits = List.all(range(0, n), |c| {
+            fits = List.all(RocList.range(0, n), |c| {
                 byte = List.get(pattern, c) ?? 0
                 clue = value_at(clue_line, c)
                 (byte == 46 or digit_value(byte) > 0) and (clue == 0 or byte == 46 or digit_value(byte) == clue)
@@ -352,10 +354,10 @@ view = |model| {
         v = value_at(model.cells, i)
         if clue > 0 { "(${clue.to_str()})" } else if v > 0 { " ${v.to_str()} " } else { " . " }
     }
-    numbers = "   ${Str.join_with(List.map(range(0, n), |c| "  ${(c + 1).to_str()} "), "")}"
-    border = |r| "   ${Str.join_with(List.map(range(0, n), |c| "+${edge_h(r, c)}"), "")}+"
-    row_line = |r| "${pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(range(0, n), |c| "${edge_v(r, c)}${face(r * n + c)}"), "")}${edge_v(r, n)}"
-    lines = List.fold(range(0, n), [], |acc, r| List.concat(acc, [border(r), row_line(r)]))
+    numbers = "   ${Str.join_with(List.map(RocList.range(0, n), |c| "  ${(c + 1).to_str()} "), "")}"
+    border = |r| "   ${Str.join_with(List.map(RocList.range(0, n), |c| "+${edge_h(r, c)}"), "")}+"
+    row_line = |r| "${pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(RocList.range(0, n), |c| "${edge_v(r, c)}${face(r * n + c)}"), "")}${edge_v(r, n)}"
+    lines = List.fold(RocList.range(0, n), [], |acc, r| List.concat(acc, [border(r), row_line(r)]))
     filled = List.len(List.keep_if(grid, |v| v > 0))
     title = "FILLOMINO ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()}"
     status = if model.won { "SOLVED: every region has its size" } else { "Filled ${filled.to_str()}/${(n * n).to_str()} - settled ${settled(model).to_str()} - moves ${List.len(model.history).to_str()}" }
@@ -370,7 +372,7 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 grid_text : List(U64), U64 -> List(Str)
-grid_text = |grid, n| List.map(range(0, n), |r| Str.join_with(List.map(List.sublist(grid, { start: r * n, len: n }), |v| if v > 0 { v.to_str() } else { "." }), ""))
+grid_text = |grid, n| List.map(RocList.range(0, n), |r| Str.join_with(List.map(List.sublist(grid, { start: r * n, len: n }), |v| if v > 0 { v.to_str() } else { "." }), ""))
 
 ## The public projection: the clues and the player's own numbers. The
 ## solution never appears.
@@ -439,19 +441,10 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 pad_left : Str, U64 -> Str
 pad_left = |text, width| {
     len = List.len(Str.to_utf8(text))
     if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
 }
 
 set_at : List(U64), U64, U64 -> List(U64)
@@ -485,7 +478,7 @@ solving_moves = |model| List.map_with_index(grid_text(model.solution, model.size
 set_moves : Model -> List(Str)
 set_moves = |model| {
     n = model.size
-    spots = List.keep_if(range(0, n * n), |i| value_at(model.clues, i) == 0)
+    spots = List.keep_if(RocList.range(0, n * n), |i| value_at(model.clues, i) == 0)
     List.map(spots, |i| "set ${(i / n + 1).to_str()} ${(i % n + 1).to_str()} ${value_at(model.solution, i).to_str()}")
 }
 
@@ -497,11 +490,11 @@ click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\
 
 ## Every bank puzzle, under every transform, has a valid solution that
 ## agrees with its clues, and the clues alone are not already a solution.
-expect List.all(bank, |p| List.all(range(0, 8), |t| {
+expect List.all(bank, |p| List.all(RocList.range(0, 8), |t| {
     n = List.len(p.clues)
     clues = digit_grid(p.clues, n, t)
     sol = digit_grid(p.solution, n, t)
-    List.len(p.solution) == n and solved(n, sol) and List.all(range(0, n * n), |i| value_at(clues, i) == 0 or value_at(clues, i) == value_at(sol, i)) and !(solved(n, clues))
+    List.len(p.solution) == n and solved(n, sol) and List.all(RocList.range(0, n * n), |i| value_at(clues, i) == 0 or value_at(clues, i) == value_at(sol, i)) and !(solved(n, clues))
 }))
 
 ## Regions and the solved check; two touching 1s merge into a region of 2.
@@ -517,7 +510,7 @@ expect digit_value(55) == 7 and digit_value(46) == 0 and digit_value(48) == 0
 expect deal(11, 0) == deal(11, 0)
 expect init(3) == deal(3, 0)
 expect deal(4, 5).size == 5 and deal(4, 6).size == 6 and deal(4, 7).size == 7
-expect List.len(List.keep_if(range(0, 8), |t| deal(t * 3, 5).transform == t)) == 8
+expect List.len(List.keep_if(RocList.range(0, 8), |t| deal(t * 3, 5).transform == t)) == 8
 expect deal(9, 0).cells == List.repeat(0, deal(9, 0).size * deal(9, 0).size)
 
 ## Illegal moves leave the state unchanged.

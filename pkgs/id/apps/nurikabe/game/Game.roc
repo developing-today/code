@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # Nurikabe: a seeded 7x7 island puzzle. The seed grows a hidden layout of
 # islands that never touch orthogonally, keeps the sea between them one piece
@@ -209,7 +210,7 @@ generate_depth = |puzzle, depth| {
     if outcome.done or depth >= 3 {
         finish(outcome.grow)
     } else {
-        generate_depth(xorshift(puzzle), depth + 1)
+        generate_depth(Rng.step(puzzle), depth + 1)
     }
 }
 
@@ -224,7 +225,7 @@ attempts = |r, k| {
 ## Six tries at a new island, each grown toward two to five cells.
 seed_islands : U64 -> { grow : Grow, r : U64 }
 seed_islands = |start_r| List.fold(List.repeat(0, 6), { grow: fresh_grow, r: start_r }, |acc, _k| {
-    r1 = xorshift(acc.r)
+    r1 = Rng.step(acc.r)
     start = r1 % cell_count
     if owner_of(acc.grow.owner, start) != sea_owner or !list_empty(adjacent_islands(acc.grow.owner, start)) {
         { grow: acc.grow, r: r1 }
@@ -234,7 +235,7 @@ seed_islands = |start_r| List.fold(List.repeat(0, 6), { grow: fresh_grow, r: sta
             { grow: acc.grow, r: r1 }
         } else {
             id = (List.len(placed.grow.sizes) - 1).to_u8_wrap()
-            r2 = xorshift(r1)
+            r2 = Rng.step(r1)
             target = 2 + r2 % 4
             List.fold(List.repeat(0, 12), { grow: placed.grow, r: r2 }, |g, _step| {
                 size = List.get(g.grow.sizes, id.to_u64()) ?? 0
@@ -247,7 +248,7 @@ seed_islands = |start_r| List.fold(List.repeat(0, 6), { grow: fresh_grow, r: sta
                 if size >= target or list_empty(candidates) {
                     g
                 } else {
-                    r3 = xorshift(g.r)
+                    r3 = Rng.step(g.r)
                     pick = List.get(candidates, r3 % List.len(candidates)) ?? 0
                     tried = try_land(g.grow, pick)
                     { grow: tried.grow, r: r3 }
@@ -273,7 +274,7 @@ break_pools = |state, r, tries| {
             List.len(adj) == 1 and small
         })
         choices = if list_empty(extend) { pooled } else { extend }
-        r1 = xorshift(r)
+        r1 = Rng.step(r)
         pick = List.get(choices, r1 % List.len(choices)) ?? 0
         tried = try_land(state, pick)
         break_pools(tried.grow, r1, tries + 1)
@@ -363,7 +364,7 @@ apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
     NewPuzzle => {
-        fresh = puzzle_model(model.seed, xorshift(model.puzzle))
+        fresh = puzzle_model(model.seed, Rng.step(model.puzzle))
         { ..fresh, message: "New puzzle." }
     }
     Mark(cell, mark) => set_mark(model, cell, mark)
@@ -527,7 +528,7 @@ hash : Model -> U64
 hash = |model| {
     won_flag = if model.won { 1 } else { 0 }
     words = List.append(model.marks, won_flag)
-    List.fold(words, xorshift(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| xorshift(U64.bitwise_xor(h, w.to_u64())))
+    List.fold(words, Rng.step(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w.to_u64())))
 }
 
 ## Public records hold the numbers and the player's marks, never the layout.
@@ -591,14 +592,6 @@ restore = |text| match RocJson.decode(text) {
 # --- small helpers -------------------------------------------------------------------
 
 list_empty = |items| List.len(items) == 0
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")

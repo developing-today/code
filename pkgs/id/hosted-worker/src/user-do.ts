@@ -34,6 +34,8 @@ import {
   type R2BucketLike,
 } from "./routing.ts";
 import { BLOB_HOLDER_PATH, HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
+import { HDR_METER_ROLLUP, METER_ROLLUP_PATH } from "./meter-rollup.ts";
+import { USAGE_METER_SCHEMA, readUsageMeter } from "./usage-meter.ts";
 import {
   issueNonce,
   mintVerifiedBridgeBatch,
@@ -52,7 +54,9 @@ import {
 import { BRIDGE_SCHEMA, BridgeStore, DEFAULT_WAITING_LIMITS, type WaitingLimits } from "./bridge-store.ts";
 import { BlobRefRehomeError, D1BlobRefStore, rehomeBlobRefs, type BlobRef } from "./d1-blob-refs.ts";
 import { D1BridgeStore, type D1Binding } from "./d1-bridge-store.ts";
-import { RehomeError, rehomeEventLog, verifyRehomed } from "./d1-rehome.ts";
+import { RehomeError, adoptLogOffsets, rehomeEventLog, verifyRehomed } from "./d1-rehome.ts";
+import { d1ConsumerSql, durableConsumerSql } from "./log-consumers.ts";
+import { handleLogRoute } from "./log-routes.ts";
 import {
   BridgeSessionServer,
   parseSessionSnapshot,
@@ -450,6 +454,8 @@ export class UserDO {
       // this tenant database. SyncCoord stores coordination metadata
       // only; BridgeStore remains the event-content authority.
       for (const statement of SYNC_COORD_SCHEMA) sql.exec(statement);
+      // The trigger-kept storage meter, after every table it counts.
+      for (const statement of USAGE_METER_SCHEMA) sql.exec(statement);
       // #15484: the state of each open bridge WebSocket session, so
       // a session survives the object being evicted while its
       // socket hibernates. One row per socket, removed on close.
@@ -550,6 +556,24 @@ export class UserDO {
    * blob referenced by two users counts toward both — the
    * reference is what each user's storage pays for). */
   private usage() {
+    const meter = readUsageMeter(this.state.storage.sql);
+    if (meter !== null) {
+      return {
+        requests: Number(this.meta("requests") ?? "0"),
+        kv_count: meter.kvCount,
+        kv_bytes: meter.kvBytes,
+        blob_count: meter.blobCount,
+        blob_bytes: meter.blobBytes,
+        bridge_bytes: meter.bridgeBytes,
+        storage_bytes: meter.kvBytes + meter.blobBytes + meter.bridgeBytes,
+      };
+    }
+    return this.recountUsage();
+  }
+
+  /** Usage summed from every row: what the trigger-kept meter must
+   * always equal, and the fallback when the meter is missing. */
+  private recountUsage() {
     const sql = this.state.storage.sql;
     // LENGTH on TEXT counts characters; casting to BLOB counts the
     // UTF-8 bytes the ceiling is defined in (#11349).
@@ -1094,7 +1118,10 @@ export class UserDO {
         events = { snapshot: rehomed.snapshot, delta: rehomed.delta, authors: rehomed.authors, already_rehomed: false };
       } catch (e) {
         if (!(e instanceof RehomeError) || e.code !== "rehome_target_not_empty") throw e;
-        events = { snapshot: 0, delta: 0, authors: await verifyRehomed(source, target), already_rehomed: true };
+        const authors = await verifyRehomed(source, target);
+        // An earlier run may have stopped between verify and adoption.
+        await adoptLogOffsets(source, target);
+        events = { snapshot: 0, delta: 0, authors, already_rehomed: true };
       }
       const record = await this.tenantBlobRefs();
       if (record === null) throw tenantDbUnavailable();
@@ -1819,7 +1846,12 @@ export class UserDO {
       const sourceFenced = this.sourceFence() !== null;
       const targetStaged = this.stagedTarget() !== null;
       const targetActivated = this.env.TENANT_DB_ID === undefined || this.meta("migration_activated") !== null;
-      if (!isMigration && !sourceFenced && !targetStaged && targetActivated) {
+      // The worker's own operator calls (holder sync #29536, the meter
+      // rollup #23109) are not tenant requests: they neither count nor
+      // meet the request cap. Only the worker sets their headers; the
+      // front door strips both from client requests.
+      const internalCall = req.headers.get(HDR_BLOB_HOLDER) === "1" || req.headers.get(HDR_METER_ROLLUP) === "1";
+      if (!isMigration && !internalCall && !sourceFenced && !targetStaged && targetActivated) {
         this.state.storage.sql.exec(
           "INSERT INTO meta (key, value) VALUES ('requests', '1') ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
         );
@@ -1845,7 +1877,7 @@ export class UserDO {
       // toward the window either; the export proof checks are
       // unchanged.
       const capExempt = req.method === "GET" && CAP_EXEMPT_PATHS.has(url.pathname);
-      if (requestCap !== null && !capExempt) this.admitRequest(requestCap, !sourceFenced);
+      if (requestCap !== null && !capExempt && !internalCall) this.admitRequest(requestCap, !sourceFenced);
       // #15483: the placement fact, then the request's own contract
       // preconditions. A caller that presents a placement generation
       // must present the current one (#5867 §2.3); one that names a
@@ -1893,6 +1925,17 @@ export class UserDO {
             ceiling: budget.ceiling,
             thresholds: DEFAULT_LADDER_THRESHOLDS,
           },
+        });
+      }
+      if (url.pathname === METER_ROLLUP_PATH && req.method === "GET") {
+        if (req.headers.get(HDR_METER_ROLLUP) !== "1") throw new FailClosed(404, "not_found", "no such route");
+        // Content-free (#23109): counts and byte totals only.
+        const usage = this.usage();
+        const log = this.eventLog();
+        return json({
+          ...usage,
+          log_head: log.residency === "do" ? log.store.logHead() : await log.store.logHead(),
+          budget_step: (await this.tenantBudget()).step,
         });
       }
       if (isUsage) {
@@ -2234,6 +2277,44 @@ export class UserDO {
         server.serializeAttachment(attachment);
         this.openBridgeSession(server, attachment);
         return new Response(null, { status: 101, webSocket: client } as unknown as ResponseInit);
+      }
+      if (url.pathname === "/v1/log" || url.pathname.startsWith("/v1/log/")) {
+        // #22870: the tenant's own commit order and consumer groups.
+        const run = async () => {
+          const log = this.eventLog();
+          if (log.residency === "do") {
+            const store = log.store;
+            return await handleLogRoute(
+              req,
+              url,
+              {
+                logOffsetsReady: () => store.logOffsetsReady(),
+                logHead: () => store.logHead(),
+                logOffsetsAfter: (after, limit) => store.logOffsetsAfter(after, limit),
+                eventAt: async (author, seq) => store.storedAt(author, seq),
+              },
+              durableConsumerSql(this.state.storage.sql as never),
+            );
+          }
+          const store = log.store;
+          await store.ensureSchemaOnce();
+          return await handleLogRoute(
+            req,
+            url,
+            {
+              logOffsetsReady: () => store.logOffsetsReady(),
+              logHead: () => store.logHead(),
+              logOffsetsAfter: (after, limit) => store.logOffsetsAfter(after, limit),
+              eventAt: async (author, seq) => {
+                const event = await store.storedEvent(author, seq);
+                return event === null ? null : { id: event.id, bytes: event.bytes };
+              },
+            },
+            d1ConsumerSql(this.env.TENANT_DB as never),
+          );
+        };
+        const res = req.method === "GET" ? await run() : await this.serializedWrite(run);
+        if (res !== null) return res;
       }
       if (url.pathname === "/v1/blob-holders/sync" && req.method === "POST") {
         return await this.serializedWrite(async () =>

@@ -1,4 +1,6 @@
 import lib.RocJson
+import lib.RocList
+import lib.RocText
 
 ## Killer Sudoku: fill the 9x9 grid so every row, column and 3x3 box holds
 ## the digits 1 to 9 once each, and the digits inside each dashed cage add
@@ -83,7 +85,7 @@ rng_next = |state| {
 shuffle : List(U64), U64 -> { items : List(U64), state : U64 }
 shuffle = |items, state| {
     n = List.len(items)
-    List.fold(range(0, n), { items, state }, |acc, k| {
+    List.fold(RocList.range(0, n), { items, state }, |acc, k| {
         i = n - 1 - k
         if i == 0 {
             acc
@@ -104,8 +106,8 @@ swap = |list, i, j| {
 
 ## Three permutations of 0..2, one per band or stack.
 three_perms : U64 -> { perms : List(List(U64)), state : U64 }
-three_perms = |state| List.fold(range(0, 3), { perms: [], state }, |acc, _k| {
-    p = shuffle(range(0, 3), acc.state)
+three_perms = |state| List.fold(RocList.range(0, 3), { perms: [], state }, |acc, _k| {
+    p = shuffle(RocList.range(0, 3), acc.state)
     { perms: List.append(acc.perms, p.items), state: p.state }
 })
 
@@ -132,7 +134,7 @@ deal : U64, U64 -> Model
 deal = |seed, level| {
     solution = solved_grid(seed)
     cages = make_cages(seed, solution)
-    order = shuffle(range(0, 81), rng_next(U64.bitwise_xor(seed, 6364136223846793005)))
+    order = shuffle(RocList.range(0, 81), rng_next(U64.bitwise_xor(seed, 6364136223846793005)))
     fresh(seed, level, solution, cages, carve(solution, cages, order.items, clue_target(level)))
 }
 
@@ -164,15 +166,15 @@ cages_of = |model| { cage_of: model.cage_of, sums: model.sums }
 ## transpose. Each of these keeps every row, column and box a permutation.
 solved_grid : U64 -> List(U64)
 solved_grid = |seed| {
-    digits = shuffle(range(0, 9), rng_next(U64.bitwise_xor(seed, 11400714819323198485)))
-    bands = shuffle(range(0, 3), digits.state)
-    stacks = shuffle(range(0, 3), bands.state)
+    digits = shuffle(RocList.range(0, 9), rng_next(U64.bitwise_xor(seed, 11400714819323198485)))
+    bands = shuffle(RocList.range(0, 3), digits.state)
+    stacks = shuffle(RocList.range(0, 3), bands.state)
     rows = three_perms(stacks.state)
     cols = three_perms(rows.state)
     flip = rng_next(cols.state) % 2 == 1
     pick = |perm, i| List.get(perm, i) ?? 0
     within = |perms, band, i| List.get(List.get(perms, band) ?? [], i) ?? 0
-    List.map(range(0, 81), |i| {
+    List.map(RocList.range(0, 81), |i| {
         r0 = i / 9
         c0 = i % 9
         r = if flip { c0 } else { r0 }
@@ -202,7 +204,7 @@ neighbours = |i| {
 ## holds. A cage that runs out of room stays smaller, down to one cell.
 make_cages : U64, List(U64) -> Cages
 make_cages = |seed, solution| {
-    order = shuffle(range(0, 81), rng_next(U64.bitwise_xor(seed, 7046029254386353131)))
+    order = shuffle(RocList.range(0, 81), rng_next(U64.bitwise_xor(seed, 7046029254386353131)))
     digit = |i| List.get(solution, i) ?? 0
     done = List.fold(order.items, { cage_of: List.repeat(no_cell, 81), sums: [], state: order.state }, |acc, i| {
         if (List.get(acc.cage_of, i) ?? 0) != no_cell {
@@ -211,7 +213,7 @@ make_cages = |seed, solution| {
             k = List.len(acc.sums)
             s0 = rng_next(acc.state)
             size = 2 + s0 % 3
-            grown = List.fold(range(0, 3), { members: [i], cage_of: set_at(acc.cage_of, i, k), state: s0 }, |g, _step| {
+            grown = List.fold(RocList.range(0, 3), { members: [i], cage_of: set_at(acc.cage_of, i, k), state: s0 }, |g, _step| {
                 if List.len(g.members) >= size {
                     g
                 } else {
@@ -271,7 +273,7 @@ start_masks : List(U64), Cages -> Masks
 start_masks = |grid, cages| {
     n = List.len(cages.sums)
     empty = { rows: List.repeat(0, 9), cols: List.repeat(0, 9), boxes: List.repeat(0, 9), used: List.repeat(0, n), left: cages.sums, open: List.repeat(0, n) }
-    List.fold(range(0, 81), empty, |m, i| {
+    List.fold(RocList.range(0, 81), empty, |m, i| {
         v = List.get(grid, i) ?? 0
         if v == 0 {
             k = List.get(cages.cage_of, i) ?? 0
@@ -344,7 +346,7 @@ count_solutions = |grid, cages, cap| if clashes(grid, cages) { 0 } else { count_
 ## its total. Checked before searching, so a clashing grid fails at once
 ## rather than after every completion has been tried.
 clashes : List(U64), Cages -> Bool
-clashes = |grid, cages| List.any(range(0, 81), |i| {
+clashes = |grid, cages| List.any(RocList.range(0, 81), |i| {
     v = List.get(grid, i) ?? 0
     k = List.get(cages.cage_of, i) ?? 0
     over = List.fold(members(cages, k), 0, |t, j| t + (List.get(grid, j) ?? 0)) > (List.get(cages.sums, k) ?? 0)
@@ -353,7 +355,7 @@ clashes = |grid, cages| List.any(range(0, 81), |i| {
 
 count_with : List(U64), Cages, Masks, U64 -> U64
 count_with = |grid, cages, m, cap| {
-    best = List.fold(range(0, 81), { idx: no_cell, cand: 0, n: 10 }, |acc, i| {
+    best = List.fold(RocList.range(0, 81), { idx: no_cell, cand: 0, n: 10 }, |acc, i| {
         if acc.n <= 1 or (List.get(grid, i) ?? 0) != 0 {
             acc
         } else {
@@ -386,13 +388,13 @@ peers = |i| {
     r = i / 9
     c = i % 9
     corner = (r / 3) * 27 + (c / 3) * 3
-    all = List.concat(List.concat(List.map(range(0, 9), |k| r * 9 + k), List.map(range(0, 9), |k| k * 9 + c)), List.map(range(0, 9), |k| corner + (k / 3) * 9 + k % 3))
+    all = List.concat(List.concat(List.map(RocList.range(0, 9), |k| r * 9 + k), List.map(RocList.range(0, 9), |k| k * 9 + c)), List.map(RocList.range(0, 9), |k| corner + (k / 3) * 9 + k % 3))
     List.keep_if(all, |j| j != i)
 }
 
 ## The cells of cage k.
 members : Cages, U64 -> List(U64)
-members = |cages, k| List.keep_if(range(0, 81), |j| (List.get(cages.cage_of, j) ?? no_cell) == k)
+members = |cages, k| List.keep_if(RocList.range(0, 81), |j| (List.get(cages.cage_of, j) ?? no_cell) == k)
 
 ## A cage is broken when its digits already pass its total, or it is full
 ## and adds up to something else.
@@ -415,7 +417,7 @@ conflicted = |cells, cages, i| {
 }
 
 conflicts : List(U64), Cages -> List(U64)
-conflicts = |cells, cages| List.keep_if(range(0, 81), |i| conflicted(cells, cages, i))
+conflicts = |cells, cages| List.keep_if(RocList.range(0, 81), |i| conflicted(cells, cages, i))
 
 ## Every cell filled, no unit or cage repeats a digit and every cage adds up.
 solved : List(U64), Cages -> Bool
@@ -425,11 +427,11 @@ solved = |cells, cages| List.all(cells, |v| v >= 1 and v <= 9) and List.is_empty
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { fresh(model.seed, model.level, model.solution, cages_of(model), model.givens) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
-        new_game(model, List.get(args, 1) ?? "", lower(List.get(args, 2) ?? "easy"))
+        new_game(model, List.get(args, 1) ?? "", RocText.lowercase(List.get(args, 2) ?? "easy"))
     } else if command == "" {
         model
     } else if Str.contains(raw, "{") {
@@ -437,7 +439,7 @@ update = |model, _player, raw| {
     } else if List.len(args) == 1 {
         shorthand(model, command)
     } else {
-        apply_move(model, Str.join_with(List.map(args, lower), " "))
+        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
     }
 }
 
@@ -568,7 +570,7 @@ update_pointer = |model, raw| match RocJson.decode(raw) {
 ## ---- views -----------------------------------------------------------------------
 
 note_digits : U64 -> Str
-note_digits = |mask| Str.join_with(List.map(List.keep_if(range(1, 10), |d| U64.bitwise_and(mask, bit(d)) != 0), |d| d.to_str()), "")
+note_digits = |mask| Str.join_with(List.map(List.keep_if(RocList.range(1, 10), |d| U64.bitwise_and(mask, bit(d)) != 0), |d| d.to_str()), "")
 
 ## A cage's label in the map: a to z, then A to Z, then 0 to 9, then #.
 cage_label : U64 -> Str
@@ -600,19 +602,19 @@ view = |model| {
     }
     label_at = |i| cage_label(List.get(model.cage_of, i) ?? 0)
     row_line = |r| {
-        parts = List.map(range(0, 3), |b| Str.join_with(List.map(range(0, 3), |k| cell_text(r * 9 + b * 3 + k)), ""))
-        map = List.map(range(0, 3), |b| Str.join_with(List.map(range(0, 3), |k| label_at(r * 9 + b * 3 + k)), " "))
+        parts = List.map(RocList.range(0, 3), |b| Str.join_with(List.map(RocList.range(0, 3), |k| cell_text(r * 9 + b * 3 + k)), ""))
+        map = List.map(RocList.range(0, 3), |b| Str.join_with(List.map(RocList.range(0, 3), |k| label_at(r * 9 + b * 3 + k)), " "))
         "${(r + 1).to_str()} ${Str.join_with(parts, "|")}    ${Str.join_with(map, " | ")}"
     }
     rule = "  ---------+---------+---------    ------+-------+------"
-    lines = List.fold(range(0, 9), [], |acc, r| {
+    lines = List.fold(RocList.range(0, 9), [], |acc, r| {
         with_rule = if r == 3 or r == 6 { List.append(acc, rule) } else { acc }
         List.append(with_rule, row_line(r))
     })
     title = "KILLER SUDOKU ${level_name(model.level)} seed=${model.seed.to_str()}"
     header = "   1  2  3   4  5  6   7  8  9     cages"
     totals = List.map_with_index(model.sums, |total, k| "${cage_label(k)}=${total.to_str()}")
-    total_lines = List.map(range(0, (List.len(totals) + 11) / 12), |n| "Cage totals: ${Str.join_with(List.sublist(totals, { start: n * 12, len: 12 }), " ")}")
+    total_lines = List.map(RocList.range(0, (List.len(totals) + 11) / 12), |n| "Cage totals: ${Str.join_with(List.sublist(totals, { start: n * 12, len: 12 }), " ")}")
     filled = List.len(List.keep_if(model.cells, |v| v != 0))
     status =
         if model.won {
@@ -645,7 +647,7 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 grid_rows : List(U64) -> List(Str)
-grid_rows = |cells| List.map(range(0, 9), |r| Str.join_with(List.map(List.sublist(cells, { start: r * 9, len: 9 }), |v| if v == 0 { "." } else { v.to_str() }), ""))
+grid_rows = |cells| List.map(RocList.range(0, 9), |r| Str.join_with(List.map(List.sublist(cells, { start: r * 9, len: 9 }), |v| if v == 0 { "." } else { v.to_str() }), ""))
 
 ## The public projection: the givens, the cage map and totals, the
 ## player's digits and notes, and which cells clash. The solution itself is never included.
@@ -715,7 +717,7 @@ restore = |text| match RocJson.decode(text) {
             solution = solved_grid(seed)
             cages = make_cages(seed, solution)
             givens = parse_grid(strings_field(doc, "givens"))
-            clues_fit = List.len(givens) == 81 and List.len(List.keep_if(givens, |v| v != 0)) >= clue_target(level) and List.all(range(0, 81), |i| {
+            clues_fit = List.len(givens) == 81 and List.len(List.keep_if(givens, |v| v != 0)) >= clue_target(level) and List.all(RocList.range(0, 81), |i| {
                 v = List.get(givens, i) ?? 0
                 v == 0 or v == (List.get(solution, i) ?? 0)
             })
@@ -741,15 +743,6 @@ parse_grid = |rows| {
     bytes = List.fold(rows, [], |acc, row| List.concat(acc, Str.to_utf8(row)))
     ok = List.len(rows) == 9 and List.len(bytes) == 81 and List.all(bytes, |b| b == 46 or (b >= 49 and b <= 57))
     if ok { List.map(bytes, |b| if b == 46 { 0 } else { (b - 48).to_u64() }) } else { [] }
-}
-
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
 }
 
 set_at : List(U64), U64, U64 -> List(U64)
@@ -778,7 +771,7 @@ strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values
 ## One `place` per empty cell, in reading order, from the solution.
 solving_moves : Model -> List(Str)
 solving_moves = |model| {
-    empty = List.keep_if(range(0, 81), |i| (List.get(model.givens, i) ?? 0) == 0)
+    empty = List.keep_if(RocList.range(0, 81), |i| (List.get(model.givens, i) ?? 0) == 0)
     List.map(empty, |i| "place ${(i / 9 + 1).to_str()} ${(i % 9 + 1).to_str()} ${(List.get(model.solution, i) ?? 0).to_str()}")
 }
 
@@ -798,7 +791,7 @@ first_where = |items, fallback, pass| List.fold(items, { found: Bool.False, valu
 ## The first empty cell, 1-based, with its index.
 first_empty : Model -> { r : U64, c : U64, i : U64 }
 first_empty = |model| {
-    i = first_where(range(0, 81), 81, |k| (List.get(model.givens, k) ?? 0) == 0)
+    i = first_where(RocList.range(0, 81), 81, |k| (List.get(model.givens, k) ?? 0) == 0)
     { r: i / 9 + 1, c: i % 9 + 1, i }
 }
 
@@ -809,7 +802,7 @@ cages_sound = |seed| {
     solution = solved_grid(seed)
     cages = make_cages(seed, solution)
     n = List.len(cages.sums)
-    List.all(cages.cage_of, |k| k < n) and List.all(range(0, n), |k| {
+    List.all(cages.cage_of, |k| k < n) and List.all(RocList.range(0, n), |k| {
         mine = members(cages, k)
         held = List.map(mine, |j| List.get(solution, j) ?? 0)
         size = List.len(mine)
@@ -820,7 +813,7 @@ cages_sound = |seed| {
 
 ## Solved grids are valid, and differ by seed; cages partition them soundly
 ## and the solution satisfies them.
-expect List.all(range(0, 12), |s| {
+expect List.all(RocList.range(0, 12), |s| {
     g = solved_grid(s)
     cages_sound(s) and solved(g, make_cages(s, g))
 })
@@ -850,7 +843,7 @@ expect init(3) == deal(3, 1) and level_for_seed(4) == 2 and level_for_seed(5) ==
 expect {
     games = List.map([1, 2, 3], |level| deal(7, level))
     counts = List.map(games, clue_count)
-    sound = List.all(games, |g| count_solutions(g.givens, cages_of(g), 2) == 1 and List.all(range(0, 81), |i| {
+    sound = List.all(games, |g| count_solutions(g.givens, cages_of(g), 2) == 1 and List.all(RocList.range(0, 81), |i| {
         v = List.get(g.givens, i) ?? 0
         v == 0 or v == (List.get(g.solution, i) ?? 0)
     }))
@@ -860,7 +853,7 @@ expect {
 ## Illegal moves leave the state unchanged.
 expect {
     g = deal(1, 2)
-    gi = first_where(range(0, 81), 0, |k| (List.get(g.givens, k) ?? 0) != 0)
+    gi = first_where(RocList.range(0, 81), 0, |k| (List.get(g.givens, k) ?? 0) != 0)
     given_spot = "${(gi / 9 + 1).to_str()} ${(gi % 9 + 1).to_str()}"
     e = first_empty(g)
     spot = "${e.r.to_str()} ${e.c.to_str()}"
@@ -922,7 +915,7 @@ expect {
 expect {
     g = deal(2, 1)
     e = first_empty(g)
-    row_cell = first_where(range(0, 9), 0, |k| (List.get(g.givens, (e.r - 1) * 9 + k) ?? 0) != 0)
+    row_cell = first_where(RocList.range(0, 9), 0, |k| (List.get(g.givens, (e.r - 1) * 9 + k) ?? 0) != 0)
     row_digit = List.get(g.givens, (e.r - 1) * 9 + row_cell) ?? 0
     bad = update(g, 0, "place ${e.r.to_str()} ${e.c.to_str()} ${row_digit.to_str()}")
     bad.mistakes == 1 and List.contains(conflicts(bad.cells, cages_of(bad)), e.i) and Str.contains(view(bad), "!")
@@ -933,7 +926,7 @@ expect {
 expect {
     g = deal(6, 1)
     cages = cages_of(g)
-    i = first_where(range(0, 81), 81, |k| List.len(members(cages, List.get(g.cage_of, k) ?? 0)) >= 2)
+    i = first_where(RocList.range(0, 81), 81, |k| List.len(members(cages, List.get(g.cage_of, k) ?? 0)) >= 2)
     k = List.get(g.cage_of, i) ?? 0
     d = List.get(g.solution, i) ?? 1
     others = List.map(List.keep_if(members(cages, k), |j| j != i), |j| List.get(g.solution, j) ?? 0)

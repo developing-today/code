@@ -3,6 +3,7 @@ import kit.Record
 import kit.Tape
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 # Bomber Arena: a bomb-maze duel against a computer rival.
 #
@@ -96,9 +97,6 @@ player_start = 12
 rival_start : U64
 rival_start = 86
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
@@ -122,7 +120,7 @@ is_clear = |i| i == player_start or i == player_start + 1 or i == player_start +
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
-    built = List.fold(indices(cell_count), { rng: s + 1, cells: [], drops: [] }, |acc, i| {
+    built = List.fold(RocList.indices(cell_count), { rng: s + 1, cells: [], drops: [] }, |acc, i| {
         if is_wall(i) {
             { ..acc, cells: List.append(acc.cells, wall_c), drops: List.append(acc.drops, floor_c) }
         } else if is_clear(i) {
@@ -170,7 +168,7 @@ neighbours = |at| List.map([0, 1, 2, 3], |dir| step(at, dir))
 ## up, left, down and right.
 blast : List(U8), U64, U64 -> List(U64)
 blast = |cells, at, reach| List.fold([0, 1, 2, 3], [at], |out, dir| {
-    ray = List.fold(indices(reach), { pos: at, open: Bool.True, hit: [] }, |acc, _k| {
+    ray = List.fold(RocList.indices(reach), { pos: at, open: Bool.True, hit: [] }, |acc, _k| {
         if !acc.open {
             acc
         } else {
@@ -361,7 +359,7 @@ tick = |m| {
     ticked = List.map(placed, |b| { ..b, fuse: b.fuse - 1 })
     boom = chain(cells, ticked, List.map(ticked, |b| b.fuse == 0))
     lit = burning(cells, ticked, boom)
-    broke = List.len(List.keep_if(indices(cell_count), |i| flag_at(lit, i) and kind_at(cells, i) == soft_c))
+    broke = List.len(List.keep_if(RocList.indices(cell_count), |i| flag_at(lit, i) and kind_at(cells, i) == soft_c))
     after = List.map_with_index(cells, |k, i| {
         if !(flag_at(lit, i)) {
             k
@@ -420,7 +418,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| RocText.text_of(List.join(List.map(indices(cols), |col| square(m, row * cols + col))))), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(rows), |row| RocText.text_of(List.join(List.map(RocList.indices(cols), |col| square(m, row * cols + col))))), "\n")
 
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str

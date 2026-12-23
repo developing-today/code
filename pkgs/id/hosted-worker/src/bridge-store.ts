@@ -45,6 +45,8 @@ function encodeWireBatch(events: Uint8Array[]): Uint8Array {
   return out;
 }
 
+import { CONSUMER_SCHEMA } from "./log-consumers.ts";
+
 export interface SqlStorageLike {
   exec(
     query: string,
@@ -81,7 +83,30 @@ export const BRIDGE_SCHEMA: string[] = [
      dep TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (dep, id))`,
   `CREATE INDEX IF NOT EXISTS bridge_waiting_by_dep_id ON bridge_waiting_by_dep(id)`,
   `CREATE TABLE IF NOT EXISTS bridge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  // #22870 slice 1: a dense tenant-wide commit order over the log, for
+  // fan-out readers (design doc/2026-12-23T21-08-00Z_design_hosted_
+  // journal_fanout_cursors). Local commit metadata only: never signed,
+  // never part of peer sync.
+  `CREATE TABLE IF NOT EXISTS bridge_log_offsets (
+     log_offset INTEGER PRIMARY KEY,
+     author TEXT NOT NULL, seq INTEGER NOT NULL,
+     kind TEXT NOT NULL CHECK (kind IN ('event', 'fork')),
+     UNIQUE (author, seq, kind))`,
+  // #22870 slice 2: consumer-group cursors live beside the log.
+  ...CONSUMER_SCHEMA,
 ];
+
+/** One entry of the log's commit order (#22870). */
+export interface LogOffset {
+  offset: number;
+  author: string;
+  seq: number;
+  kind: "event" | "fork";
+}
+
+/** Entries the backfill numbers per ingest batch, so a large existing
+ * log is numbered across many batches instead of inside one. */
+export const LOG_OFFSET_BACKFILL_PAGE = 256;
 
 export interface WaitingLimits {
   perAuthor: number;
@@ -163,10 +188,168 @@ function twoLowest(candidates: { id: string; bytes: Uint8Array }[]): {
 }
 
 export class BridgeStore {
+  private offsetsBackfilled = false;
+
   constructor(
     private sql: SqlStorageLike,
     private limits: WaitingLimits = DEFAULT_WAITING_LIMITS,
   ) {}
+
+  // ----- commit order (#22870) -------------------------------------
+
+  /** Whether every entry has its offset. Readers of the commit order
+   * must wait until it is, because the backfill fills offsets below
+   * ones that appends already took. */
+  logOffsetsReady(): boolean {
+    if (this.offsetsBackfilled) return true;
+    const meta = this.backfillMeta();
+    if (meta === null) return false;
+    this.offsetsBackfilled = meta.next > meta.end;
+    return this.offsetsBackfilled;
+  }
+
+  /** The highest offset taken so far (0 for an empty log). */
+  logHead(): number {
+    const rows = this.sql.exec("SELECT value FROM bridge_meta WHERE key = 'log_offset'").toArray();
+    return rows.length > 0 ? Number(rows[0].value) : 0;
+  }
+
+  /** The first offset after the range reserved for entries that were
+   * in the log before offsets existed, minus one (0 when none were). */
+  logReservedEnd(): number {
+    return this.backfillMeta()?.end ?? 0;
+  }
+
+  /** Each consumer group's cursor, for the D1 rehome to carry over. */
+  consumerGroupCursors(): { group: string; committed: number }[] {
+    return this.sql
+      .exec("SELECT group_id, committed FROM bridge_consumer_groups ORDER BY group_id")
+      .toArray()
+      .map((r) => ({ group: String(r.group_id), committed: Number(r.committed) }));
+  }
+
+  /** Commit-order entries after `after`, oldest first. */
+  logOffsetsAfter(after: number, limit = 500): LogOffset[] {
+    return this.sql
+      .exec(
+        "SELECT log_offset, author, seq, kind FROM bridge_log_offsets WHERE log_offset > ? ORDER BY log_offset LIMIT ?",
+        after,
+        limit,
+      )
+      .toArray()
+      .map((r) => ({
+        offset: Number(r.log_offset),
+        author: String(r.author),
+        seq: Number(r.seq),
+        kind: r.kind === "fork" ? "fork" : "event",
+      }));
+  }
+
+  /** Number up to `limit` of the entries that were in the log when the
+   * offsets were reserved: events by (author, seq), then forks. Once
+   * the reserved range is full, an entry still without an offset (one
+   * that a writer without offsets appended) takes a new one from the
+   * head instead, so nothing is left out. Returns how many were
+   * numbered and whether the backfill is done. */
+  backfillLogOffsets(limit = LOG_OFFSET_BACKFILL_PAGE): { numbered: number; done: boolean } {
+    let meta = this.backfillMeta();
+    if (meta === null) {
+      this.reserveLogOffsets();
+      meta = this.backfillMeta();
+      if (meta === null) return { numbered: 0, done: false };
+    }
+    let next = meta.next;
+    let numbered = 0;
+    for (const kind of ["event", "fork"] as const) {
+      if (numbered >= limit) break;
+      const table = kind === "event" ? "bridge_events" : "bridge_forks";
+      const rows = this.sql
+        .exec(
+          `SELECT t.author, t.seq FROM ${table} t
+             LEFT JOIN bridge_log_offsets o ON o.author = t.author AND o.seq = t.seq AND o.kind = ?
+            WHERE o.log_offset IS NULL ORDER BY t.author, t.seq LIMIT ?`,
+          kind,
+          limit - numbered,
+        )
+        .toArray();
+      for (const r of rows) {
+        if (next <= meta.end) {
+          this.sql.exec(
+            "INSERT INTO bridge_log_offsets (log_offset, author, seq, kind) VALUES (?, ?, ?, ?)",
+            next,
+            String(r.author),
+            Number(r.seq),
+            kind,
+          );
+          next += 1;
+        } else {
+          this.assignLogOffset(String(r.author), Number(r.seq), kind);
+        }
+        numbered += 1;
+      }
+    }
+    if (numbered < limit && next <= meta.end) {
+      // Fewer entries than were reserved: a drain or a repair removed
+      // some. The gap stays a gap; offsets are never reused.
+      next = meta.end + 1;
+    }
+    this.sql.exec("UPDATE bridge_meta SET value = ? WHERE key = 'log_offset_backfill_next'", String(next));
+    const done = next > meta.end && numbered < limit;
+    if (done) this.offsetsBackfilled = true;
+    return { numbered, done };
+  }
+
+  /** Reserve offsets 1..N for the N entries already in the log, once,
+   * so appends number from N + 1 while the backfill pages through the
+   * old ones. A fresh log reserves nothing (N = 0). The rows live in
+   * bridge_meta, which a migration carries with bridge_log_offsets. */
+  private reserveLogOffsets(): void {
+    this.sql.exec(
+      `INSERT OR IGNORE INTO bridge_meta (key, value)
+         SELECT 'log_offset_backfill_end',
+                CAST((SELECT COUNT(*) FROM bridge_events) + (SELECT COUNT(*) FROM bridge_forks) AS TEXT)`,
+    );
+    this.sql.exec("INSERT OR IGNORE INTO bridge_meta (key, value) VALUES ('log_offset_backfill_next', '1')");
+    this.sql.exec(
+      `INSERT OR IGNORE INTO bridge_meta (key, value)
+         SELECT 'log_offset', value FROM bridge_meta WHERE key = 'log_offset_backfill_end'`,
+    );
+  }
+
+  private backfillMeta(): { next: number; end: number } | null {
+    const rows = this.sql
+      .exec(
+        "SELECT key, value FROM bridge_meta WHERE key IN ('log_offset_backfill_next', 'log_offset_backfill_end')",
+      )
+      .toArray();
+    let next: number | null = null;
+    let end: number | null = null;
+    for (const r of rows) {
+      if (r.key === "log_offset_backfill_next") next = Number(r.value);
+      if (r.key === "log_offset_backfill_end") end = Number(r.value);
+    }
+    return next === null || end === null ? null : { next, end };
+  }
+
+  /** Give one entry the next offset, once: the counter moves only when
+   * the entry has none yet, and the insert reads the moved counter. */
+  private assignLogOffset(author: string, seq: number, kind: "event" | "fork"): void {
+    this.sql.exec(
+      `UPDATE bridge_meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
+        WHERE key = 'log_offset'
+          AND NOT EXISTS (SELECT 1 FROM bridge_log_offsets WHERE author = ? AND seq = ? AND kind = ?)`,
+      author,
+      seq,
+      kind,
+    );
+    this.sql.exec(
+      `INSERT OR IGNORE INTO bridge_log_offsets (log_offset, author, seq, kind)
+         SELECT CAST(value AS INTEGER), ?, ?, ? FROM bridge_meta WHERE key = 'log_offset'`,
+      author,
+      seq,
+      kind,
+    );
+  }
 
   // ----- reads -----------------------------------------------------
 
@@ -408,6 +591,7 @@ export class BridgeStore {
   /** One batch, decided in order (the native ingest_batch). Entries
    * are verified events, or a decode refusal recorded in place. */
   ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): IngestOutcome[] {
+    if (!this.logOffsetsReady()) this.backfillLogOffsets();
     this.expire(nowMs);
     const outcomes: IngestOutcome[] = [];
     for (const entry of entries) {
@@ -640,6 +824,7 @@ export class BridgeStore {
       event.checkpoint ? event.checkpoint.headerEncoding : null,
       event.checkpoint ? event.checkpoint.segmentSeq.toString() : null,
     );
+    this.assignLogOffset(event.authorHex, event.seq, "event");
   }
 
   private storeFork(
@@ -656,6 +841,9 @@ export class BridgeStore {
       first.id,
       second.id,
     );
+    // A fork pair can be replaced by a lower pair later; its offset is
+    // when the store first learned of a fork at this position.
+    this.assignLogOffset(author, seq, "fork");
     for (const proofEvent of [first, second]) {
       this.sql.exec("INSERT OR IGNORE INTO bridge_proof_ids (id, author) VALUES (?, ?)", proofEvent.id, author);
       this.sql.exec(
@@ -734,17 +922,37 @@ export class BridgeStore {
   /** The applied prefix is a pure function of stored events and the
    * lowest fork proof; recompute the author's chain row from them. */
   private refreshAuthor(author: string): ChainState {
+    // Every seq below the stored next_seq is present (events are never
+    // removed but by the drain, which drops the chain row too), so the
+    // contiguous run is found by reading only from there: one or two
+    // rows per append, not the author's whole chain.
+    const prior = this.chainOf(author);
     const rows = this.sql
-      .exec("SELECT seq, id FROM bridge_events WHERE author = ? ORDER BY seq ASC", author)
+      .exec(
+        "SELECT seq, id FROM bridge_events WHERE author = ? AND seq >= ? ORDER BY seq ASC",
+        author,
+        prior.next_seq,
+      )
       .toArray();
-    let run = 0;
+    let run = prior.next_seq;
+    const idAt = new Map<number, string>();
     for (const row of rows) {
       if (Number(row.seq) !== run) break;
+      idAt.set(run, row.id as string);
       run += 1;
     }
     const proof = this.lowestProof(author);
     const next = proof ? Math.min(run, proof.seq) : run;
-    const head = next > 0 ? (rows[next - 1].id as string) : null;
+    // A fork below the old next_seq freezes the chain lower down: its
+    // head is then an event the forward read did not cover.
+    const head =
+      next === 0
+        ? null
+        : next === prior.next_seq
+          ? prior.head
+          : next > prior.next_seq
+            ? (idAt.get(next - 1) ?? null)
+            : (this.storedAt(author, next - 1)?.id ?? null);
     const chain: ChainState = { next_seq: next, head, frozen: proof !== null };
     this.sql.exec(
       `INSERT OR REPLACE INTO bridge_chains (author, next_seq, head, frozen)
@@ -856,10 +1064,12 @@ export class BridgeStore {
       "bridge_forks",
       "bridge_chains",
       "bridge_events",
+      "bridge_log_offsets",
     ]) {
       this.sql.exec(`DELETE FROM ${table}`);
     }
-    this.sql.exec("DELETE FROM bridge_meta WHERE key = 'arrival'");
+    this.sql.exec("DELETE FROM bridge_meta WHERE key = 'arrival' OR key LIKE 'log_offset%'");
+    this.offsetsBackfilled = false;
     return report;
   }
 

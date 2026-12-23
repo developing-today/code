@@ -1,4 +1,6 @@
 import lib.RocJson
+import rng.Rng
+import lib.RocText
 
 # One player clears a wall of bricks with a ball and a paddle, on a 40 by
 # 20 court. Four rows of ten bricks, each four columns wide, fill rows 2-5;
@@ -81,7 +83,7 @@ init = |seed| {
 ## as the generator says.
 serve : Model -> Model
 serve = |model| {
-    next = xorshift(model.rng)
+    next = Rng.step(model.rng)
     { ..model, rng: next, x: model.paddle + 3, y: paddle_row - 1, downward: Bool.False, rightward: next % 2 == 1 }
 }
 
@@ -96,7 +98,7 @@ over = |model| model.lives == 0 or cleared(model)
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
     } else if over(model) {
@@ -341,31 +343,6 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "bricks attempted to encode an invalid or oversized JSON value"
 }
 
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
 field = |value, name|
     match RocJson.get(value, name) {
         Ok(found) => found
@@ -399,14 +376,6 @@ u64_field = |value, name|
         Err(_) => 255
     }
 
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 ## A decimal digit at `index`; 99 when it is not a digit.
 digit_at : List(U8), U64 -> U64
 digit_at = |bytes, index|
@@ -435,7 +404,7 @@ pad : U64, U64 -> Str
 pad = |n, count| {
     text = n.to_str()
     short = count - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
+    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
     "${zeros}${text}"
 }
 

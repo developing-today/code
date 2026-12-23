@@ -82,6 +82,7 @@ export { PublicPlaneDO } from "./public-plane-do.ts";
 export { BlobHolderDO } from "./blob-holder-do.ts";
 import { HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
 import { holderTick, type HolderDriverEnv } from "./blob-holder-backfill.ts";
+import { HDR_METER_ROLLUP, meterTick, type MeterDriverEnv } from "./meter-rollup.ts";
 
 interface Env extends CapabilitiesEnv {
   USERS: ObjectNamespaceLike;
@@ -600,6 +601,8 @@ export default {
       // The blob holder principal (#29536) is set only by the worker's
       // own holder calls, never through this door.
       headers.delete(HDR_BLOB_HOLDER);
+      // So is the meter rollup principal (#23109).
+      headers.delete(HDR_METER_ROLLUP);
       headers.set(HDR_BINDING, bindingId);
       headers.set(HDR_JURISDICTION, jurisdiction);
       headers.set(HDR_ROUTED, "restricted");
@@ -635,8 +638,15 @@ export default {
     ).catch((e: unknown) => {
       console.error("blob holder tick failed", e instanceof Error ? e.message : String(e));
     });
+    // #23109: one page of today's content-free metering rollup.
+    const meters = meterTick(env as unknown as MeterDriverEnv, (bindingId, jurisdiction) =>
+      userStub(env.USERS, bindingId, jurisdiction),
+    ).catch((e: unknown) => {
+      console.error("meter rollup tick failed", e instanceof Error ? e.message : String(e));
+    });
+    const background = Promise.all([holders, meters]);
     if (!env.PUBLIC_PLANE || typeof env.PUBLIC_PLANE.get !== "function") {
-      await holders;
+      await background;
       return;
     }
     await Promise.all(
@@ -653,6 +663,6 @@ export default {
           throw new FailClosed(503, "gc_sweep_failed", `GC sweep for ${jurisdiction} failed with status ${res.status}`);
         }
       }),
-    ).finally(() => holders);
+    ).finally(() => background);
   },
 };

@@ -1,5 +1,7 @@
 import lib.RocJson
 import lib.RocText
+import lib.RocList
+import rng.Rng
 
 # Rhythm Lanes: notes fall down four lanes on a fixed beat grid.
 #
@@ -71,25 +73,17 @@ max_steps = 1000
 lane_keys : List(Str)
 lane_keys = ["d", "f", "j", "k"]
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 ## Park-Miller MINSTD with rejection, so every index is equally likely.
 sample : U64, U64 -> { rng : U64, index : U64 }
 sample = |rng, range| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % range) {
-        sample(next, range)
-    } else {
-        { rng: next, index: raw % range }
-    }
+    drawn = Rng.park_miller_draw(rng, range) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 ## Each beat is a note in lane 0 to 3, or a rest (two chances in six).
 chart : U64 -> List(Note)
 chart = |seed| {
-    built = List.fold(indices(beats), { rng: seed % 2147483646 + 1, notes: [] }, |acc, b| {
+    built = List.fold(RocList.indices(beats), { rng: seed % 2147483646 + 1, notes: [] }, |acc, b| {
         drawn = sample(acc.rng, 6)
         notes = if drawn.index < 4 { List.append(acc.notes, { lane: drawn.index, at: (b + lead_in) * beat_ticks }) } else { acc.notes }
         { rng: drawn.rng, notes }
@@ -140,7 +134,7 @@ update = |model, _pid, ev| {
 ## d f j k, 1 2 3 4 or "tap N" pick a lane; anything else gives 4.
 lane_of : Str -> U64
 lane_of = |text| {
-    keyed = List.fold(indices(4), 4, |acc, i| if acc == 4 and List.get(lane_keys, i) == Ok(text) { i } else { acc })
+    keyed = List.fold(RocList.indices(4), 4, |acc, i| if acc == 4 and List.get(lane_keys, i) == Ok(text) { i } else { acc })
     if keyed < 4 {
         keyed
     } else if text == "1" or text == "tap 1" {
@@ -158,7 +152,7 @@ lane_of = |text| {
 
 advance : Model, U64 -> Model
 advance = |model, count| {
-    ran = List.fold(indices(count), model, |m, _i| tick(m))
+    ran = List.fold(RocList.indices(count), model, |m, _i| tick(m))
     { ..ran, outcome: if over(ran) { "done" } else { "ticked" } }
 }
 
@@ -169,7 +163,7 @@ tick = |model| {
         model
     } else {
         now = model.ticks + 1
-        judged = List.fold(indices(List.len(model.notes)), { marks: model.marks, missed: Bool.False }, |acc, i| {
+        judged = List.fold(RocList.indices(List.len(model.notes)), { marks: model.marks, missed: Bool.False }, |acc, i| {
             note = List.get(model.notes, i) ?? { lane: 0, at: 0 }
             if (List.get(acc.marks, i) ?? 1) == 0 and note.at + window < now {
                 { marks: List.set(acc.marks, i, 3) ?? acc.marks, missed: Bool.True }
@@ -190,7 +184,7 @@ points = |base, combo| base * (10 + (if combo > 30 { 30 } else { combo })) / 10
 
 tap : Model, U64 -> Model
 tap = |model, lane| {
-    open = List.keep_if(indices(List.len(model.notes)), |i| {
+    open = List.keep_if(RocList.indices(List.len(model.notes)), |i| {
         note = List.get(model.notes, i) ?? { lane: 9, at: 0 }
         (List.get(model.marks, i) ?? 1) == 0 and note.lane == lane and gap(note.at, model.ticks) <= window
     })
@@ -238,7 +232,7 @@ grade = |model| {
 cell : Model, U64, U64 -> Str
 cell = |model, lane, row| {
     line = row + 1 == rows
-    shown = List.any(indices(List.len(model.notes)), |i| {
+    shown = List.any(RocList.indices(List.len(model.notes)), |i| {
         note = List.get(model.notes, i) ?? { lane: 9, at: 0 }
         if (List.get(model.marks, i) ?? 1) != 0 or note.lane != lane or note.at < model.ticks {
             Bool.False
@@ -253,7 +247,7 @@ cell = |model, lane, row| {
 view : Model -> Str
 view = |model| {
     header = "Rhythm Lanes  score ${model.score.to_str()}  combo ${model.combo.to_str()}  best ${model.best.to_str()}"
-    field = List.map(indices(rows), |row| "|${Str.join_with(List.map(indices(4), |lane| cell(model, lane, row)), "|")}|")
+    field = List.map(RocList.indices(rows), |row| "|${Str.join_with(List.map(RocList.indices(4), |lane| cell(model, lane, row)), "|")}|")
     keys = "  D   F   J   K"
     tally = "perfect ${count_marks(model, 1).to_str()}  good ${count_marks(model, 2).to_str()}  miss ${count_marks(model, 3).to_str()}  notes ${List.len(model.notes).to_str()}"
     status = if over(model) {
@@ -326,7 +320,7 @@ restore = |text| {
     marks = List.map(marks_text, |b| (b - 48).to_u64())
     sane_marks = List.all(marks_text, |b| b >= 48 and b <= 51) and List.len(marks) == List.len(fresh.notes)
     # Notes the clock has carried past the line must have been judged.
-    consistent = List.all(indices(List.len(fresh.notes)), |i| {
+    consistent = List.all(RocList.indices(List.len(fresh.notes)), |i| {
         note = List.get(fresh.notes, i) ?? { lane: 0, at: 0 }
         mark = List.get(marks, i) ?? 0
         if note.at + window < ticks.value { mark != 0 } else { mark != 3 }
@@ -393,8 +387,8 @@ expect List.len(init(42).notes) == 30 and List.take_first(init(42).notes, 3) == 
 ## Taps every waiting note whose beat is `offset` ticks away (negative
 ## offsets tap late), then lets the clock run, for `length` ticks.
 autoplay : Model, U64, (U64 -> I64), (U64 -> Bool) -> Model
-autoplay = |model, length, offset, skip| List.fold(indices(length), model, |m, _t| {
-    tapped = List.fold(indices(List.len(m.notes)), m, |acc, i| {
+autoplay = |model, length, offset, skip| List.fold(RocList.indices(length), model, |m, _t| {
+    tapped = List.fold(RocList.indices(List.len(m.notes)), m, |acc, i| {
         note = List.get(acc.notes, i) ?? { lane: 0, at: 0 }
         due = note.at.to_i64_wrap() + offset(i)
         if (List.get(acc.marks, i) ?? 1) == 0 and !skip(i) and due == acc.ticks.to_i64_wrap() { tap(acc, note.lane) } else { acc }

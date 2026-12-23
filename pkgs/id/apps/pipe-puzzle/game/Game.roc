@@ -2,6 +2,7 @@ import lib.RocCap
 import rng.Rng
 import lib.RocText
 import kit.Record
+import lib.RocList
 
 # Pipe Puzzle: rotate tiles on a 7 x 5 grid so water from the source on
 # the left edge reaches the drain on the right edge.
@@ -75,16 +76,13 @@ seed_count = 90
 at : List(U64), U64 -> U64
 at = |items, i| List.get(items, i) ?? 0
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 ## ---- tiles ---------------------------------------------------------------------
 
 turn : U64 -> U64
 turn = |mask| (mask * 2) % 16 + mask / 8
 
 turned : U64, U64 -> U64
-turned = |mask, times| List.fold(indices(times), mask, |acc, _i| turn(acc))
+turned = |mask, times| List.fold(RocList.indices(times), mask, |acc, _i| turn(acc))
 
 opposite : U64 -> U64
 opposite = |side| turn(turn(side))
@@ -123,7 +121,7 @@ column : U64, U64, U64 -> { spots : List(U64), masks : List(U64) }
 column = |x, y, target| {
     lo = if y < target { y } else { target }
     hi = if y < target { target } else { y }
-    rows = List.map(indices(hi - lo + 1), |k| if y <= target { y + k } else { y - k })
+    rows = List.map(RocList.indices(hi - lo + 1), |k| if y <= target { y + k } else { y - k })
     spots = List.map(rows, |r| r * width + x)
     masks = List.map(rows, |r| {
         into = if r == y { west } else if y < target { north } else { south }
@@ -139,14 +137,14 @@ grid_for : U64 -> Grid
 grid_for = |seed| {
     first = sample(seed + 1, height)
     second = sample(first.rng, height)
-    walked = List.fold(indices(width), { rng: second.rng, y: first.index, spots: [], masks: [] }, |acc, x| {
+    walked = List.fold(RocList.indices(width), { rng: second.rng, y: first.index, spots: [], masks: [] }, |acc, x| {
         pick = sample(acc.rng, height)
         target = if x == width - 1 { second.index } else { pick.index }
         part = column(x, acc.y, target)
         { rng: pick.rng, y: target, spots: List.concat(acc.spots, part.spots), masks: List.concat(acc.masks, part.masks) }
     })
-    dealt = List.fold(indices(cell_count), { rng: walked.rng, tiles: [] }, |acc, pos| {
-        on_route = List.find_first(indices(List.len(walked.spots)), |k| at(walked.spots, k) == pos)
+    dealt = List.fold(RocList.indices(cell_count), { rng: walked.rng, tiles: [] }, |acc, pos| {
+        on_route = List.find_first(RocList.indices(List.len(walked.spots)), |k| at(walked.spots, k) == pos)
         kind = sample(acc.rng, 7)
         base = match on_route {
             Ok(k) => at(walked.masks, k)
@@ -282,10 +280,10 @@ square = |m, pos| {
 
 board : Model -> Str
 board = |m| {
-    rows = List.map(indices(height), |y| {
+    rows = List.map(RocList.indices(height), |y| {
         left = if y == m.source { ">" } else { " " }
         right = if y == m.drain { ">" } else { " " }
-        cells = Str.join_with(List.map(indices(width), |x| square(m, y * width + x)), "")
+        cells = Str.join_with(List.map(RocList.indices(width), |x| square(m, y * width + x)), "")
         "${left}${cells}${right}"
     })
     Str.join_with(rows, "\n")
@@ -357,7 +355,7 @@ expect {
     grid = grid_for(0)
     grid.source == 0 and grid.drain == 3 and List.len(grid.route) == 18 and List.take_first(grid.tiles, 5) == [10, 3, 6, 12, 9]
 }
-expect List.all(indices(seed_count), |s| {
+expect List.all(RocList.indices(seed_count), |s| {
     grid = grid_for(s)
     List.len(grid.tiles) == cell_count and List.first(grid.route) == Ok(grid.source * width) and List.last(grid.route) == Ok(grid.drain * width + width - 1)
 })
@@ -378,7 +376,7 @@ expect {
     harder.difficulty == 3 and play(harder, "dv").difficulty == 3 and play(init(0), "vvv").difficulty == 2
 }
 expect {
-    tape = List.fold(indices(300), "", |acc, _i| "${acc}da")
+    tape = List.fold(RocList.indices(300), "", |acc, _i| "${acc}da")
     out = play(init(0), tape)
     out.phase == "lost" and Str.count_utf8_bytes(out.path) == max_path and out.notice == "Out of time. Reset to retry."
 }
