@@ -64,6 +64,79 @@ VIEWER_KW = ("viewer", "explorer", "pastebin", "qr", "regex", "jwt", "hash", "ba
 CALC_KW = ("calc", "convert", "ratio", "split", "plan", "cost", "price", "goal", "pace", "hours", "size", "pitch", "drop", "code", "divider", "frequency", "compare", "hydration", "grout", "rolls", "stringer", "mitre", "amortizer", "refinance", "affordability", "growth", "metronome", "laundry", "symbols", "ups-runtime", "battery", "window-tax", "floor-pack", "print-fit", "text-counter", "focus-blocks", "compost", "dipole", "feed", "germination", "btu", "lumber", "concrete", "fence", "paint", "solar", "rain-harvest", "ev-charging")
 
 
+GENRE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+EXPLICIT_CLASSIFICATIONS: dict[str, tuple[str, list[str], str, str, str, list[str]]] = {
+    "aurora-reach": ("game", ["arcade", "adventure"], "live-multiplayer", "modern-indie", "1+", ["high-score", "rescue", "shared-ocean"]),
+    "koi-koi": ("game", ["card", "tabletop"], "pvp", "classic-tabletop", "1-2", ["seeded-deal", "set-collection", "deck-management"]),
+    "mexican-train": ("game", ["board", "tabletop"], "pvp", "classic-tabletop", "2-4", ["turn-based", "seeded-deal", "dominoes"]),
+    "notion": ("tool", ["productivity", "collaboration"], "tool", "utility", "1", ["offline-first", "export"]),
+    "notes-wall": ("tool", ["productivity", "collaboration"], "tool", "utility", "1", ["offline-first", "export"]),
+    "recommendations": ("tool", ["productivity", "collaboration"], "tool", "utility", "1", ["offline-first", "export"]),
+    "sticky-didit": ("tool", ["productivity", "utility"], "tool", "utility", "1", ["offline-first", "export"]),
+    "layout": ("tool", ["productivity", "utility"], "tool", "utility", "1", ["offline-first", "export"]),
+    "lending": ("utility", ["utility", "everyday-tool"], "tool", "utility", "1", ["offline-first", "export"]),
+    "chord-scale-finder": ("tool", ["music", "utility"], "tool", "utility", "1", ["offline-first", "presets"]),
+    "color-contrast-palette": ("tool", ["dev-tool", "productivity"], "tool", "utility", "1", ["offline-first", "export"]),
+    "data-schema-format": ("tool", ["dev-tool", "productivity"], "tool", "utility", "1", ["offline-first", "export"]),
+    "env-config-audit": ("tool", ["dev-tool", "productivity"], "tool", "utility", "1", ["offline-first", "export"]),
+    "http-request-craft": ("tool", ["dev-tool", "productivity"], "tool", "utility", "1", ["offline-first", "export"]),
+    "log-trace-slicer": ("tool", ["dev-tool", "productivity"], "tool", "utility", "1", ["offline-first", "export"]),
+    "password-entropy": ("tool", ["dev-tool", "productivity"], "tool", "utility", "1", ["offline-first", "export"]),
+    "screen-dpi-aspect": ("tool", ["dev-tool", "productivity"], "tool", "utility", "1", ["offline-first", "export"]),
+    "date-business-days": ("utility", ["calculator", "everyday-tool"], "tool", "utility", "1", ["exact-math", "presets", "export"]),
+    "drive-time": ("utility", ["calculator", "everyday-tool"], "tool", "utility", "1", ["exact-math", "presets", "export"]),
+    "lora-link-budget": ("utility", ["calculator", "everyday-tool"], "tool", "utility", "1", ["exact-math", "presets", "export"]),
+    "moving-load-estimator": ("utility", ["calculator", "everyday-tool"], "tool", "utility", "1", ["exact-math", "presets", "export"]),
+    "paycheck-estimator": ("utility", ["calculator", "everyday-tool"], "tool", "utility", "1", ["exact-math", "presets", "export"]),
+    "recipe-scaler": ("utility", ["calculator", "everyday-tool"], "tool", "utility", "1", ["exact-math", "presets", "export"]),
+    "stitch-row-counter": ("utility", ["calculator", "everyday-tool"], "tool", "utility", "1", ["exact-math", "presets", "export"]),
+    "yarn-yardage-scaler": ("utility", ["calculator", "everyday-tool"], "tool", "utility", "1", ["exact-math", "presets", "export"]),
+}
+
+
+def validate_genre_slug(slug: Any, app_id: str, field: str) -> str:
+    if not isinstance(slug, str) or not GENRE_SLUG_RE.fullmatch(slug):
+        raise ValueError(f"{app_id}: invalid {field} slug {slug!r}; expected ^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    return slug
+
+
+def normalize_manifest_genres(app_id: str, app_meta: dict[str, Any]) -> list[str] | None:
+    raw_primary = app_meta.get("primary_genre")
+    raw_genres = app_meta.get("genres")
+    if raw_primary is None and raw_genres is None:
+        return None
+    out: list[str] = []
+    if raw_primary is not None:
+        slug = validate_genre_slug(raw_primary, app_id, "app.primary_genre")
+        out.append(slug)
+    if raw_genres is not None:
+        if not isinstance(raw_genres, list):
+            raise ValueError(f"{app_id}: app.genres must be a list of slugs")
+        for item in raw_genres:
+            slug = validate_genre_slug(item, app_id, "app.genres")
+            if slug not in out:
+                out.append(slug)
+    if not out:
+        raise ValueError(f"{app_id}: app.genres must not be empty when declared")
+    return out
+
+
+def validate_entry_genres(app_id: str, entry: dict[str, Any]) -> None:
+    genres = entry.get("genres")
+    if not isinstance(genres, list) or not genres:
+        raise ValueError(f"{app_id}: genres must be a non-empty list")
+    seen: set[str] = set()
+    for slug in genres:
+        validate_genre_slug(slug, app_id, "genres")
+        if slug in seen:
+            raise ValueError(f"{app_id}: duplicate genre slug {slug!r}")
+        seen.add(slug)
+    primary = entry.get("primaryGenre")
+    if primary != genres[0]:
+        raise ValueError(f"{app_id}: primaryGenre {primary!r} does not match genres[0] {genres[0]!r}")
+
+
 def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, Any] | None) -> dict[str, Any]:
     app_meta = manifest.get("app", {})
     plat = manifest.get("platforms", {})
@@ -125,6 +198,10 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
     elif app_id == "bastion-turn":
         category, genres, play_style, era, players = "game", ["tactics", "roguelike", "strategy"], "solo", "modern-indie", "1"
         mechanics = ["enemy-intents", "displacement-push", "grid-defense", "death-ghosts", "meta-progression"]
+    elif app_id in EXPLICIT_CLASSIFICATIONS:
+        category, raw_genres, play_style, era, players, raw_mechanics = EXPLICIT_CLASSIFICATIONS[app_id]
+        genres = list(raw_genres)
+        mechanics = list(raw_mechanics)
     elif any(k in app_id for k in SOCIAL_KW):
         category, genres, play_style, era, players = "social", ["social", "collaboration"], "live-multiplayer", "2000s-web", "1+"
         mechanics = ["messaging", "identity", "sharing"]
@@ -158,6 +235,30 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
     elif is_game_dir:
         category, genres, play_style, era, players = "game", ["indie", "strategy"], "solo", "modern-indie", "1"
         mechanics = ["deterministic", "replayable"]
+
+    manifest_genres = normalize_manifest_genres(app_id, app_meta)
+    if manifest_genres is not None:
+        genres = manifest_genres
+
+    # Guarantee no app ever ships with empty genres.
+    if not genres:
+        if is_game_dir or category == "game":
+            category = "game"
+            genres = ["indie"]
+            if play_style == "tool":
+                play_style = "solo"
+            if era == "utility":
+                era = "modern-indie"
+        else:
+            genres = ["utility"]
+
+    deduped_genres: list[str] = []
+    for slug in genres:
+        validate_genre_slug(slug, app_id, "genres")
+        if slug not in deduped_genres:
+            deduped_genres.append(slug)
+    genres = deduped_genres
+    primary_genre = genres[0]
 
     if "players" in perms:
         if play_style in ("solo", "tool"):
@@ -202,10 +303,11 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
         tier = "warehouse"
 
     tags = sorted(set(tags + genres + [category, play_style]))
-    return {
+    entry = {
         "id": app_id,
         "title": title,
         "category": category,
+        "primaryGenre": primary_genre,
         "genres": genres,
         "tags": tags,
         "playStyle": play_style,
@@ -220,6 +322,8 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
         "cabinetIcon": f"/try/store/cabinet-icons/{app_id}.svg",
         "screenshot": f"/try/store/screenshots/{app_id}.png",
     }
+    validate_entry_genres(app_id, entry)
+    return entry
 
 
 UTILITY_KIT_IDS = {
@@ -250,6 +354,7 @@ def build_metadata() -> dict[str, dict[str, Any]]:
         if app_id in UTILITY_KIT_IDS:
             entry["mechanics"] = sorted(set(entry["mechanics"] + ["presets", "history", "ab-compare", "undo-redo", "export"]))
             entry["tags"] = sorted(set(entry["tags"] + ["utility-kit", "presets", "export"]))
+        validate_entry_genres(app_id, entry)
         out[app_id] = entry
     return out
 
@@ -265,14 +370,20 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     meta = build_metadata()
+    for app_id, row in meta.items():
+        validate_entry_genres(app_id, row)
     rendered = json.dumps(meta, indent=2, sort_keys=True) + "\n"
     if args.check:
         if not OUT_JSON.is_file():
             print(f"enrich_app_metadata: missing {OUT_JSON}", file=sys.stderr)
             return 1
-        if OUT_JSON.read_text(encoding="utf-8") != rendered:
+        raw_text = OUT_JSON.read_text(encoding="utf-8")
+        if raw_text != rendered:
             print("enrich_app_metadata: stale app-metadata.json; run --write", file=sys.stderr)
             return 1
+        parsed = json.loads(raw_text)
+        for app_id, row in parsed.items():
+            validate_entry_genres(app_id, row)
         print(f"app-metadata ok: {len(meta)} apps")
         return 0
     OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
