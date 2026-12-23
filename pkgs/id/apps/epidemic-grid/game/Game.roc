@@ -18,6 +18,7 @@
 # Small is 12 by 8 people, Medium 16 by 10 and Large 20 by 12.
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 Person : { status : U64, days : U64 }
 Count : { sick : U64, immune : U64 }
@@ -69,9 +70,6 @@ chart_rows = 6
 
 chart_columns : U64
 chart_columns = 32
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
@@ -125,7 +123,7 @@ Mixing : { people : List(Person), rng : U64 }
 
 mix : Model -> Mixing
 mix = |m|
-    List.fold(indices(List.len(m.people)), { people: m.people, rng: m.rng }, |acc, c| {
+    List.fold(RocList.indices(List.len(m.people)), { people: m.people, rng: m.rng }, |acc, c| {
         roll = sample(acc.rng, 10)
         if roll.index < m.mobility {
             way = sample(roll.rng, 4)
@@ -145,10 +143,10 @@ Spreading : { next_people : List(Person), rng : U64 }
 
 spread : Model, Mixing -> Spreading
 spread = |m, mixed|
-    List.fold(indices(List.len(mixed.people)), { next_people: [], rng: mixed.rng }, |acc, c| {
+    List.fold(RocList.indices(List.len(mixed.people)), { next_people: [], rng: mixed.rng }, |acc, c| {
         p = person_at(mixed.people, c)
         if p.status == susceptible {
-            exposed = List.count_if(indices(4), |dir| {
+            exposed = List.count_if(RocList.indices(4), |dir| {
                 q = neighbour(m.size, c, dir)
                 q != missing and person_at(mixed.people, q).status == infected
             })
@@ -257,7 +255,7 @@ glyph = |m, c| {
 board : Model -> Str
 board = |m| {
     w = width(m.size)
-    Str.join_with(List.map(indices(height(m.size)), |y| Str.join_with(List.map(indices(w), |x| glyph(m, y * w + x)), "")), "\n")
+    Str.join_with(List.map(RocList.indices(height(m.size)), |y| Str.join_with(List.map(RocList.indices(w), |x| glyph(m, y * w + x)), "")), "\n")
 }
 
 ## One chart column per tick, or per group of ticks once there are more than
@@ -267,7 +265,7 @@ column_counts = |m| {
     total = List.len(m.history)
     group = (total + chart_columns - 1) / chart_columns
     columns = (total + group - 1) / group
-    List.map(indices(columns), |j| {
+    List.map(RocList.indices(columns), |j| {
         last = if (j + 1) * group > total { total - 1 } else { (j + 1) * group - 1 }
         List.get(m.history, last) ?? { sick: 0, immune: 0 }
     })
@@ -289,7 +287,7 @@ chart : Model -> Str
 chart = |m| {
     people = List.len(m.people)
     columns = column_counts(m)
-    Str.join_with(List.map(indices(chart_rows), |row| "|${Str.join_with(List.map(columns, |count| cell(people, count, row)), "")}|"), "\n")
+    Str.join_with(List.map(RocList.indices(chart_rows), |row| "|${Str.join_with(List.map(columns, |count| cell(people, count, row)), "")}|"), "\n")
 }
 
 ## The message line is worked out from the state, so a replay shows the same.

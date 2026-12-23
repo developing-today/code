@@ -12,6 +12,7 @@
 # Every turn burns a bridge, so a game lasts at most twelve crossings.
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 Model : {
     seed : U64, colours : List(U64), deck : List(U64), intact : List(U64),
@@ -39,9 +40,6 @@ seed_count = 90
 
 bridge_count : U64
 bridge_count = 12
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
 at : List(U64), U64 -> U64
 at = |xs, i| List.get(xs, i) ?? 0
@@ -132,7 +130,7 @@ open_bridges : Model -> List(U64)
 open_bridges = |m| {
     here = home(m)
     rival = rival_island(m)
-    List.keep_if(indices(bridge_count), |e| at(m.intact, e) == 1 and touches(e, here) and far_side(e, here) != rival)
+    List.keep_if(RocList.indices(bridge_count), |e| at(m.intact, e) == 1 and touches(e, here) and far_side(e, here) != rival)
 }
 
 ## The card for the turn being played. A trapped mover never draws one.
@@ -300,7 +298,7 @@ route_a : Str
 route_a = "xdxxxxxx"
 
 expect ends(0) == { low: 0, high: 1 } and ends(5) == { low: 7, high: 8 } and ends(6) == { low: 0, high: 3 } and ends(11) == { low: 5, high: 8 }
-expect List.len(List.keep_if(indices(12), |e| touches(e, 4))) == 4 and List.len(List.keep_if(indices(12), |e| touches(e, 0))) == 2
+expect List.len(List.keep_if(RocList.indices(12), |e| touches(e, 4))) == 4 and List.len(List.keep_if(RocList.indices(12), |e| touches(e, 0))) == 2
 expect {
     m = init(0)
     m.colours == [2, 2, 0, 0, 2, 1, 2, 0, 0, 1, 1, 1] and m.deck == [1, 2, 0, 0, 1, 1, 1, 0, 2, 2, 2, 0]

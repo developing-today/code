@@ -3,6 +3,7 @@ import lib.RocJson
 import cards.Cards
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 ## Bridge deal foundation for the hidden-information starter suite (#21455).
 ## A seed and hand number determine one 52-card deal; views reveal a hand only
@@ -570,13 +571,7 @@ seat_index : Str -> U64
 seat_index = |s| if s == "n" { 0 } else if s == "e" { 1 } else if s == "s" { 2 } else if s == "w" { 3 } else { 4 }
 
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 parse_u64 : Str -> U64
 parse_u64 = |s| parse_u64_or(s, 0)

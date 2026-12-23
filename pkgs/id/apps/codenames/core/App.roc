@@ -1,6 +1,7 @@
 import lib.Line
 import lib.RocJson
 import rng.Rng
+import lib.RocList
 
 ## Codenames: a deterministic hidden-information word game for two teams.
 ## Spymasters see the answer key; operatives see only revealed cards.
@@ -317,13 +318,7 @@ ascii_equal_fold = |a, b| {
 }
 
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 add : List(Str), Str -> List(Str)
 add = |xs, x| List.append(xs, x)

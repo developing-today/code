@@ -2,6 +2,7 @@ import lib.RocCap
 import kit.Record
 import kit.Tape
 import rng.Rng
+import lib.RocList
 
 # Fish Tank: keep a small aquarium healthy for eight days.
 #
@@ -55,9 +56,6 @@ last_beat = 240
 
 day_length : U64
 day_length = 30
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
@@ -291,8 +289,8 @@ cell = |m, x, y| {
 
 tank : Model -> Str
 tank = |m| {
-    pointer = Str.join_with(List.map(indices(columns), |x| if x == m.cursor { "v" } else { " " }), "")
-    water = List.map(indices(water_rows), |y| "|${Str.join_with(List.map(indices(columns), |x| cell(m, x, y)), "")}|")
+    pointer = Str.join_with(List.map(RocList.indices(columns), |x| if x == m.cursor { "v" } else { " " }), "")
+    water = List.map(RocList.indices(water_rows), |y| "|${Str.join_with(List.map(RocList.indices(columns), |x| cell(m, x, y)), "")}|")
     sand = Str.join_with(List.map(m.plants, |h| if h == 0 { "_" } else { h.to_str() }), "")
     Str.join_with(List.concat(List.prepend(water, " ${pointer}"), ["|${sand}|"]), "\n")
 }
@@ -355,7 +353,7 @@ repeat : Str, U64 -> Str
 repeat = |text, n| Str.join_with(List.repeat(text, n), "")
 
 planted : Model -> List(U64)
-planted = |m| List.keep_if(indices(columns), |c| (List.get(m.plants, c) ?? 0) > 0)
+planted = |m| List.keep_if(RocList.indices(columns), |c| (List.get(m.plants, c) ?? 0) > 0)
 
 ## Seed 0 on Normal: two more plants, then three pellets every 25 beats.
 route_zero : Str

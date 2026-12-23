@@ -70,3 +70,18 @@ come in several variants with different length limits (#29561). `indices`,
 `range` and `seq_into` are one-line list builders with no shared home yet;
 adding a list module to roc-world would give them one. Open follow-ups are on
 #25992, #26099, #29525, #29534, #29561 and #29574.
+
+---
+
+## 2026-12-23T22-45-00Z Update: RocList and a guard against pasted-back copies
+
+- #29602 added `RocList.indices` and `RocList.range` to roc-world (exported
+  from `package.roc` only, like `Viewer`) and moved 51 app files onto them.
+- #29608 moved the last 18 copies of `bytes_to_str`, `lower` and `range`
+  that were also passed as function values or called inside string
+  interpolations, and added `scripts/roc_shared_helper_guard.py` to
+  `roc-test.sh`. The guard fails when an app file contains the exact text of
+  one of the 12 moved helpers and names the shared function to call.
+- The two packages left on the guard's allowlist (Lora Link Budget and
+  Metronome Tap Tempo) now have the `lib` alias and use `RocList.range`, so
+  the allowlist is empty.

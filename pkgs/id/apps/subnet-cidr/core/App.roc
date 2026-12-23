@@ -4,6 +4,7 @@ import graph.Graph
 import hash.Blake3
 import lib.Line
 import lib.RocJson
+import lib.RocList
 
 ## Subnet, CIDR & IPv6 Calculator (#26032).
 ##
@@ -134,11 +135,8 @@ run = |words| {
 
 ## ---- numbers and text ---------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 pow2 : U64 -> U64
-pow2 = |k| List.fold(range(0, k), 1, |acc, _i| acc * 2)
+pow2 = |k| List.fold(RocList.range(0, k), 1, |acc, _i| acc * 2)
 
 all_v4 : U64
 all_v4 = 4294967296
@@ -161,7 +159,7 @@ group : Str -> Str
 group = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    grouped = List.fold(range(0, n), [], |acc, i| {
+    grouped = List.fold(RocList.range(0, n), [], |acc, i| {
         b = List.get(bytes, i) ?? 48
         if i > 0 and (n - i) % 3 == 0 { List.concat(acc, [44, b]) } else { List.append(acc, b) }
     })
@@ -175,7 +173,7 @@ commas = |n| group(n.to_str())
 power_text : U64 -> Str
 power_text = |n| {
     ## Little-endian decimal digits.
-    digits = List.fold(range(0, n), [1], |acc, _i| {
+    digits = List.fold(RocList.range(0, n), [1], |acc, _i| {
         doubled = List.fold(acc, { out: [], carry: 0 }, |st, d| {
             v = d * 2 + st.carry
             { out: List.append(st.out, v % 10), carry: v / 10 }
@@ -183,7 +181,7 @@ power_text = |n| {
         if doubled.carry > 0 { List.append(doubled.out, doubled.carry) } else { doubled.out }
     })
     len = List.len(digits)
-    Str.join_with(List.map(range(0, len), |i| List.get(hex_chars, List.get(digits, len - 1 - i) ?? 0) ?? "0"), "")
+    Str.join_with(List.map(RocList.range(0, len), |i| List.get(hex_chars, List.get(digits, len - 1 - i) ?? 0) ?? "0"), "")
 }
 
 ## ---- IPv4 -----------------------------------------------------------------------
@@ -310,7 +308,7 @@ split = |text, new_text| match parse_cidr(text) {
             net = c.addr / size * size
             count = pow2(p - c.prefix)
             step = block(p)
-            listed = List.map(range(0, if count < shown { count } else { shown }), |i| {
+            listed = List.map(RocList.range(0, if count < shown { count } else { shown }), |i| {
                 sub = net + i * step
                 "${dotted(sub)}/${p.to_str()}: hosts ${dotted(first_host(sub, p))} to ${dotted(last_host(sub, p))}"
             })
@@ -349,7 +347,7 @@ blocks = |start, stop, acc| {
     if start > stop {
         acc
     } else {
-        bits = List.fold(range(0, 33), 0, |best, k| {
+        bits = List.fold(RocList.range(0, 33), 0, |best, k| {
             size = pow2(k)
             if start % size == 0 and start + size - 1 <= stop { k } else { best }
         })
@@ -419,7 +417,7 @@ mask = |text| {
             Err(e) => Err(e)
             Ok(m) => {
                 size = all_v4 - m
-                found = List.fold(range(0, 33), 99, |acc, k| if pow2(k) == size { 32 - k } else { acc })
+                found = List.fold(RocList.range(0, 33), 99, |acc, k| if pow2(k) == size { 32 - k } else { acc })
                 if found == 99 {
                     Err("${text} is not a netmask: its one bits must come first, with no gaps, as in 255.255.255.192.")
                 } else {
@@ -441,7 +439,7 @@ hosts = |text| match whole(text, 10) {
     Ok(n) => if n < 1 or n > all_v4 - 2 {
         Err("Enter how many hosts you need, from 1 to 4,294,967,294.")
     } else {
-        prefix = List.fold(range(0, 33), 0, |best, p| if usable(p) >= n { p } else { best })
+        prefix = List.fold(RocList.range(0, 33), 0, |best, p| if usable(p) >= n { p } else { best })
         need = if n == 1 { "host needs" } else { "hosts need" }
         noun = if n == 1 { "host" } else { "hosts" }
         Ok({
@@ -528,7 +526,7 @@ expanded = |groups| Str.join_with(List.map(groups, hex4), ":")
 ## more zero groups (the first, on a tie) written as "::".
 compressed : List(U64) -> Str
 compressed = |groups| {
-    zeros = List.fold(range(0, 8), { best_at: 0, best: 0, at: 0, len: 0 }, |st, i| {
+    zeros = List.fold(RocList.range(0, 8), { best_at: 0, best: 0, at: 0, len: 0 }, |st, i| {
         if (List.get(groups, i) ?? 1) == 0 {
             at = if st.len == 0 { i } else { st.at }
             len = st.len + 1

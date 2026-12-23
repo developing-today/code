@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.RocText
+import lib.RocList
 
 ## Gravity Slalom: steer a probe through a course of gates using planetary
 ## gravity and at most three thrust pulses.
@@ -232,12 +233,12 @@ step = |m| {
 }
 
 advance : Model, U64 -> Model
-advance = |model, n| List.fold(range(0, n), model, |m, _k| if m.phase == "flying" { step(m) } else { m })
+advance = |model, n| List.fold(RocList.range(0, n), model, |m, _k| if m.phase == "flying" { step(m) } else { m })
 
 ## The coasting path from the launch, as cells, for up to n ticks.
 preview : Model, U64 -> List({ x : I64, y : I64 })
 preview = |m, n| {
-    walk = List.fold(range(0, n), { m: launch(m), cells: [] }, |acc, _k| {
+    walk = List.fold(RocList.range(0, n), { m: launch(m), cells: [] }, |acc, _k| {
         if acc.m.phase == "flying" {
             next = step(acc.m)
             { m: next, cells: List.append(acc.cells, { x: cell_of(next.px), y: cell_of(next.py) }) }
@@ -291,7 +292,7 @@ update = |model, _player, raw| {
 ## The heading (of 16, or of the 8 even ones) closest to a direction.
 heading_toward : I64, I64, U64 -> U64
 heading_toward = |dx, dy, stride| {
-    best = List.fold(range(0, 16 / stride), { k: 0, dot: -2000000000 }, |acc, j| {
+    best = List.fold(RocList.range(0, 16 / stride), { k: 0, dot: -2000000000 }, |acc, j| {
         k = j * stride
         dot = cos_of(k) * dx + sin_of(k) * dy
         if dot > acc.dot { { k: k, dot: dot } } else { acc }
@@ -354,7 +355,7 @@ rows_text = |m| {
     blank = List.repeat(" ", (field_w * field_h).to_u64_wrap())
     gated = List.fold(List.map_with_index(c.gates, |g, k| { g: g, k: k }), blank, |cells, e| {
         glyph = if e.k < m.gate { ":" } else { "|" }
-        List.fold(range(e.g.y0.to_u64_wrap(), e.g.y1.to_u64_wrap() + 1), cells, |acc, y| put(acc, e.g.x, y.to_i64_wrap(), glyph))
+        List.fold(RocList.range(e.g.y0.to_u64_wrap(), e.g.y1.to_u64_wrap() + 1), cells, |acc, y| put(acc, e.g.x, y.to_i64_wrap(), glyph))
     })
     welled = List.fold(c.wells, gated, |cells, wl| {
         ring = if wl.radius > 1 { List.fold([{ dx: -1, dy: 0 }, { dx: 1, dy: 0 }, { dx: 0, dy: -1 }, { dx: 0, dy: 1 }], cells, |acc, o| put(acc, wl.x + o.dx, wl.y + o.dy, "o")) } else { cells }
@@ -363,7 +364,7 @@ rows_text = |m| {
     dotted = if m.phase == "aiming" { List.fold(preview(m, 40), welled, |cells, p| put(cells, p.x, p.y, ".")) } else { welled }
     padded = put(dotted, start_x, start_y, "S")
     drawn = if m.phase == "aiming" { padded } else { put(padded, cell_of(m.px), cell_of(m.py), "@") }
-    List.map(range(0, field_h.to_u64_wrap()), |y| Str.join_with(List.sublist(drawn, { start: y * w, len: w }), ""))
+    List.map(RocList.range(0, field_h.to_u64_wrap()), |y| Str.join_with(List.sublist(drawn, { start: y * w, len: w }), ""))
 }
 
 view : Model -> Str
@@ -505,9 +506,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
 
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
