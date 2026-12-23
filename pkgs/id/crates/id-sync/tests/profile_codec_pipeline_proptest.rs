@@ -8,8 +8,8 @@ use id_sync::profile_negotiation::{
     SessionState, SyncState, WireProfile,
 };
 use id_sync::rich_profile::{
-    InterpolationCadence, MAX_EXTRAPOLATION_MS, MAX_JITTER_BUFFER_FRAMES, RICH_MAX_HZ,
-    RICH_MIN_HZ, RichMessage, RichReplicaEnvelope, decode_rich_frame, encode_rich_frame,
+    InterpolationCadence, MAX_EXTRAPOLATION_MS, MAX_JITTER_BUFFER_FRAMES, RICH_MAX_HZ, RICH_MIN_HZ,
+    RichMessage, RichReplicaEnvelope, decode_rich_frame, encode_rich_frame,
 };
 use id_sync::server_profile::{
     BackpressureCredit, ChunkReassembler, FlowController, ReassemblerLimits, chunk_payload,
@@ -67,10 +67,17 @@ fn negotiate_pair(
     )
     .unwrap();
 
-    let hello_frame = client.start_hello([0x11; 32], Some([0x22; 32]), ts_ms, nonce).unwrap();
+    let hello_frame = client
+        .start_hello([0x11; 32], Some([0x22; 32]), ts_ms, nonce)
+        .unwrap();
     let hello_bytes = hello_frame.encode().unwrap();
     let (server_session, accept_frame) = server
-        .accept_hello_bytes(&hello_bytes, [0x22; 32], Some([0x11; 32]), ts_ms.saturating_add(1))
+        .accept_hello_bytes(
+            &hello_bytes,
+            [0x22; 32],
+            Some([0x11; 32]),
+            ts_ms.saturating_add(1),
+        )
         .unwrap();
     let accept_bytes = accept_frame.encode().unwrap();
     let client_session = client.handle_response_bytes(&accept_bytes).unwrap();

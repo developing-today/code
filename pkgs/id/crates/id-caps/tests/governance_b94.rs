@@ -18,11 +18,17 @@ fn moderator_role_and_recognized_bits_round_trip() {
 
 #[test]
 fn attenuate_permits_subsets_and_refuses_escalation() {
-    assert_eq!(GovernanceScopes::FLAG.attenuate(GovernanceScopes::FLAG), None);
+    assert_eq!(
+        GovernanceScopes::FLAG.attenuate(GovernanceScopes::FLAG),
+        None
+    );
     let held = GovernanceScopes::FLAG
         .union(GovernanceScopes::HIDE)
         .union(GovernanceScopes::DELEGATE);
-    assert_eq!(held.attenuate(GovernanceScopes::FLAG), Some(GovernanceScopes::FLAG));
+    assert_eq!(
+        held.attenuate(GovernanceScopes::FLAG),
+        Some(GovernanceScopes::FLAG)
+    );
     assert_eq!(held.attenuate(GovernanceScopes::EXPEL), None);
     assert_eq!(
         held.intersect(GovernanceScopes::HIDE.union(GovernanceScopes::ADMIT)),

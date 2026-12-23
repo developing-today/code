@@ -17,6 +17,7 @@
 #
 # Small is 12 by 8 people, Medium 16 by 10 and Large 20 by 12.
 import rng.Rng
+import lib.RocText
 
 Person : { status : U64, days : U64 }
 Count : { sick : U64, immune : U64 }
@@ -71,12 +72,6 @@ chart_columns = 32
 
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
@@ -332,7 +327,7 @@ records = |m| {
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, RocText.text_of([b])))
 
 # The header holds the seed and the size; the tape holds every accepted
 # input, so restore rebuilds the knobs, patient zero and the outbreak.
@@ -345,12 +340,12 @@ restore = |text| {
     if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("EG1") {
         init(0)
     } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        size = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
+        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
+        size = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
         if seed < 10 or seed >= 10 + seed_count or size < 1 or size > 3 {
             init(0)
         } else {
-            replay = play(start(seed - 10, size), as_text(List.drop_first(bytes, 6)))
+            replay = play(start(seed - 10, size), RocText.text_of(List.drop_first(bytes, 6)))
             if snapshot(replay) == text { replay } else { init(0) }
         }
     }

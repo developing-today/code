@@ -1,6 +1,8 @@
 import lib.RocCap
 import kit.Tape
 import rng.Rng
+import lib.RocText
+import kit.Record
 
 # Centipede Trail: shoot a segmented centipede winding down a mushroom field.
 #
@@ -84,12 +86,6 @@ seed_count = 90
 
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
@@ -379,7 +375,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| as_text(List.map(indices(cols), |col| square(m, row * cols + col)))), "\n")
+board = |m| Str.join_with(List.map(indices(rows), |row| RocText.text_of(List.map(indices(cols), |col| square(m, row * cols + col)))), "\n")
 
 mushrooms : Model -> U64
 mushrooms = |m| List.len(List.keep_if(m.hp, |h| h > 0))
@@ -406,11 +402,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = m.score.to_str()
-    result = "{\"app_id\":\"centipede-trail\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Centipede Trail ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"kills\":${m.kills.to_str()},\"segments\":${List.len(m.segs).to_str()},\"beats\":${m.beats.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "centipede-trail", title: "Centipede Trail", phase: m.phase, level: level(m), difficulty: m.difficulty, score: m.score,
+    fields: [{ name: "kills", value: m.kills }, { name: "segments", value: List.len(m.segs) }, { name: "beats", value: m.beats }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 

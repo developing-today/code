@@ -14,6 +14,7 @@
 # is solved when the rectangles cover the grid and none shows #.
 import kit.Record
 import kit.Tape
+import lib.RocText
 
 Rect : { r0 : U64, c0 : U64, r1 : U64, c1 : U64 }
 
@@ -50,12 +51,6 @@ letters = Str.to_utf8("abcdefghijklmnopqrstuvwxyz")
 
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 easy_bank : List(Str)
 easy_bank = [
@@ -273,7 +268,7 @@ glyph = |m, r, c| {
             "."
         } else {
             q = List.get(m.rects, k) ?? { r0: 0, c0: 0, r1: 0, c1: 0 }
-            if rect_ok(m, q) { as_text([List.get(letters, k % 26) ?? 97]) } else { "#" }
+            if rect_ok(m, q) { RocText.text_of([List.get(letters, k % 26) ?? 97]) } else { "#" }
         }
     }
 }

@@ -33,8 +33,7 @@ fn mint_test_lease(
     nonce: u64,
 ) -> Result<LeaseToken, LeaseError> {
     let issuer_pk = grantor.verifying_key().to_bytes();
-    let lease_id =
-        LeaseId::derive_deterministic(&issuer_pk, LeaseDomain::Capability, "hub", nonce);
+    let lease_id = LeaseId::derive_deterministic(&issuer_pk, LeaseDomain::Capability, "hub", nonce);
     let digest_byte = u8::try_from((nonce % 250) + 1).unwrap_or(1);
     let grant = LeaseGrant {
         version: LEASE_WIRE_VERSION,
@@ -60,11 +59,13 @@ fn valid_account_quotas_strategy() -> impl Strategy<Value = AccountQuotas> {
         1_024_u64..=1_073_741_824_u64,
         1_000_u64..=100_000_000_u64,
     )
-        .prop_map(|(max_worlds, max_storage_bytes, max_fuel_per_second)| AccountQuotas {
-            max_worlds,
-            max_storage_bytes,
-            max_fuel_per_second,
-        })
+        .prop_map(
+            |(max_worlds, max_storage_bytes, max_fuel_per_second)| AccountQuotas {
+                max_worlds,
+                max_storage_bytes,
+                max_fuel_per_second,
+            },
+        )
 }
 
 proptest! {

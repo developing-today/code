@@ -20,8 +20,10 @@ fn arb_id() -> impl Strategy<Value = String> {
 }
 
 fn arb_scopes() -> impl Strategy<Value = WorldScopes> {
-    (0u8..=WorldScopes::all_recognized().bits())
-        .prop_filter_map("valid recognized WorldScopes bitmask", WorldScopes::from_bits)
+    (0u8..=WorldScopes::all_recognized().bits()).prop_filter_map(
+        "valid recognized WorldScopes bitmask",
+        WorldScopes::from_bits,
+    )
 }
 
 proptest! {

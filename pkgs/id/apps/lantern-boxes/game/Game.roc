@@ -1,5 +1,7 @@
 # Lantern Boxes. Festival Dots-and-Boxes with 3x3, 4x4, and 5x5 post grids,
 # tactical hints, undo history, streaks, and chain-aware AI.
+import lib.RocText
+
 
 Model : {
     dim : U64,
@@ -506,12 +508,6 @@ apply_undo = |m| {
     }
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 parse_edge_cmd : Str, U64 -> U64
 parse_edge_cmd = |key, total| {
     bytes = Str.to_utf8(key)
@@ -521,7 +517,7 @@ parse_edge_cmd = |key, total| {
         Err(_) => 0
     }
     if (first == 101 or first == 69) and (len == 2 or len == 3) {
-        num_str = as_text(List.sublist(bytes, { start: 1, len: len - 1 }))
+        num_str = RocText.text_of(List.sublist(bytes, { start: 1, len: len - 1 }))
         match U64.from_str(num_str) {
             Ok(idx) => if idx < total { idx } else { 99 }
             Err(_) => 99
@@ -787,7 +783,7 @@ snapshot = |m|
     }
 
 number : List(U8), U64 -> U64
-number = |bytes, i| match U64.from_str(as_text(List.sublist(bytes, { start: i, len: 2 }))) {
+number = |bytes, i| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: i, len: 2 }))) {
     Ok(n) => n
     Err(_) => 99
 }
@@ -888,7 +884,7 @@ restore = |text| {
 # --- Tests ---
 
 play : Str -> Model
-play = |keys| List.fold(Str.to_utf8(keys), init(0), |m, byte| update(m, 1, as_text([byte])))
+play = |keys| List.fold(Str.to_utf8(keys), init(0), |m, byte| update(m, 1, RocText.text_of([byte])))
 
 play_cmds : Model, List(Str) -> Model
 play_cmds = |start, cmds| List.fold(cmds, start, |m, cmd| update(m, 1, cmd))

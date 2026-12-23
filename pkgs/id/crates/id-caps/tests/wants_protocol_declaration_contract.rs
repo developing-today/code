@@ -80,7 +80,10 @@ fn constants_and_refusal_codes_are_stable_and_distinct() {
             DeclarationRefusal::UnknownFormatVersion,
             "declaration.unknown_format_version",
         ),
-        (DeclarationRefusal::BadSignature, "declaration.bad_signature"),
+        (
+            DeclarationRefusal::BadSignature,
+            "declaration.bad_signature",
+        ),
         (
             DeclarationRefusal::NameCollision,
             "declaration.name_collision",
@@ -328,7 +331,10 @@ fn lifecycle_supersede_suspend_resume_withdraw_and_resolve_tuple() {
     };
     let collide_decl = sample_declaration(&other_key, "acme.life", 1, 1);
     assert_eq!(
-        registry.file_signed(&SignedManifest::sign(collide_decl, &other_key), 1_700_000_011),
+        registry.file_signed(
+            &SignedManifest::sign(collide_decl, &other_key),
+            1_700_000_011
+        ),
         Err(DeclarationRefusal::NameCollision)
     );
 
@@ -342,7 +348,10 @@ fn lifecycle_supersede_suspend_resume_withdraw_and_resolve_tuple() {
 
     // Admit -> resolvable, still not in discovery view
     assert!(registry.admit(&d1, "admin", 1_700_000_020).is_ok());
-    assert_eq!(registry.resolve_tuple(&provider, "echo", 1), Some(d1.clone()));
+    assert_eq!(
+        registry.resolve_tuple(&provider, "echo", 1),
+        Some(d1.clone())
+    );
     assert!(registry.declaration_view().is_empty());
 
     // Live -> appears in discovery view; suspend/resume toggles view without losing binding
@@ -350,7 +359,10 @@ fn lifecycle_supersede_suspend_resume_withdraw_and_resolve_tuple() {
     assert_eq!(registry.declaration_view().len(), 1);
     assert!(registry.suspend(&d1).is_ok());
     assert!(registry.declaration_view().is_empty());
-    assert_eq!(registry.resolve_tuple(&provider, "echo", 1), Some(d1.clone()));
+    assert_eq!(
+        registry.resolve_tuple(&provider, "echo", 1),
+        Some(d1.clone())
+    );
     assert!(registry.resume(&d1).is_ok());
     assert_eq!(registry.declaration_view().len(), 1);
 
@@ -448,7 +460,11 @@ fn heartbeat_and_session_liveness_and_tick_sweep_tombstones() {
         registry.mark_live_for_session(&sess_digest, "   "),
         Err(DeclarationRefusal::ProhibitedContent)
     );
-    assert!(registry.mark_live_for_session(&sess_digest, "sess-1").is_ok());
+    assert!(
+        registry
+            .mark_live_for_session(&sess_digest, "sess-1")
+            .is_ok()
+    );
     assert_eq!(registry.end_session("sess-1"), 1);
     assert_eq!(registry.end_session("sess-1"), 0);
     assert_eq!(

@@ -22,7 +22,10 @@ fn signed_cursor_authenticator_accepts_valid_proof_and_rejects_forgery() {
     assert_eq!(cursor.replayed_position(), 42);
 
     let bad_proof = sign_cursor_proof(&other, "spill-1", 3, 42);
-    let err = AuthenticatedReplayCursor::authenticate(&auth, "spill-1", 3, 42, &bad_proof)
-        .unwrap_err();
-    assert!(matches!(err, SpillDispatchRefusal::UnauthenticatedCursor { .. }));
+    let err =
+        AuthenticatedReplayCursor::authenticate(&auth, "spill-1", 3, 42, &bad_proof).unwrap_err();
+    assert!(matches!(
+        err,
+        SpillDispatchRefusal::UnauthenticatedCursor { .. }
+    ));
 }

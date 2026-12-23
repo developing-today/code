@@ -879,9 +879,11 @@ mod tests {
         }
         // Each bound is at most a third above the one below it, so the upper
         // bound a percentile reports overstates the observation by at most that.
-        assert!(BUCKET_BOUNDS_US
-            .windows(2)
-            .all(|pair| pair[1] * 3 <= pair[0] * 4));
+        assert!(
+            BUCKET_BOUNDS_US
+                .windows(2)
+                .all(|pair| pair[1] * 3 <= pair[0] * 4)
+        );
     }
 
     #[test]
