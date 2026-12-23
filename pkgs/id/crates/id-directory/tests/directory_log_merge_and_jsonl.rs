@@ -14,7 +14,7 @@ fn log_sign_merge_jsonl_and_skip_corrupt_lines() {
     let rec1 = log_a
         .append(
             &key,
-            DirectoryEntry::AccountCreated {
+            DirectoryEntry::AccountKeyed {
                 id: pk.clone(),
                 name: "Alice".to_owned(),
             },

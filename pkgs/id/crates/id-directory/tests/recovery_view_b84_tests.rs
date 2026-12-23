@@ -19,7 +19,9 @@ fn status_variants_distinguish_completed_moot_and_open() {
 
 #[test]
 fn relay_view_fails_cleanly_for_unknown_identity() {
-    let relay = RecoveryRelay::new();
+    // RecoveryRelay is file-backed now; an empty store opens on a fresh path.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let relay = RecoveryRelay::open(dir.path().join("relay.jsonl")).unwrap();
     let res = RelayView::new(&relay, "unknown-identity-hex");
     assert!(res.is_err());
 }

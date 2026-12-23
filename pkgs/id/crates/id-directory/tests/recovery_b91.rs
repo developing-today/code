@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use ed25519_dalek::SigningKey;
-use id_core::hex_encode;
+use id_core::hex::hex_encode;
 use id_directory::recovery::{
     AnnexEntry, AnnexRecord, CANCELLED_BY_GUARDIAN_PROCESS, CANCELLED_BY_SURVIVING_KEY,
     RECOVERY_DELAY_SECONDS,

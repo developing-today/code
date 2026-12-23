@@ -15,11 +15,11 @@ fn viewer_resolution_and_line_parsing() {
     let mut auth = DirectoryAuth::default();
 
     let anon = Caller::default();
-    assert_eq!(Viewer::resolve(&dir, &mut auth, &anon, 100), Viewer::Anonymous);
+    assert_eq!(Viewer::resolve(&dir, &mut auth, &anon, 100).unwrap(), Viewer::Anonymous);
 
     let by_cred = Caller::from_secret(&cred);
     assert_eq!(
-        Viewer::resolve(&dir, &mut auth, &by_cred, 100),
+        Viewer::resolve(&dir, &mut auth, &by_cred, 100).unwrap(),
         Viewer::Account(alice.clone())
     );
 
@@ -28,7 +28,7 @@ fn viewer_resolution_and_line_parsing() {
         session: Some(sess),
         ..Caller::default()
     };
-    assert_eq!(Viewer::resolve(&dir, &mut auth, &by_sess, 101), Viewer::Admin);
+    assert_eq!(Viewer::resolve(&dir, &mut auth, &by_sess, 101).unwrap(), Viewer::Admin);
 
     assert!(matches!(parse_line("   ").unwrap(), Line::Blank));
     assert!(matches!(parse_line("help").unwrap(), Line::Help));

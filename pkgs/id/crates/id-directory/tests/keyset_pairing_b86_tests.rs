@@ -21,7 +21,7 @@ fn enrol_offer_and_accept_qr_round_trip_produces_verified_record() {
     let device = key(51);
     let prev_hash = "ab".repeat(32);
 
-    let offer = EnrolOffer::mint(&hex_pub(&admin), &admin, &prev_hash, 1, "tablet")
+    let offer = EnrolOffer::mint(&hex_pub(&admin), &hex_pub(&admin), &prev_hash, 1, "tablet")
         .expect("mint offer");
     let offer_qr = offer.qr_payload().expect("offer qr");
     let parsed_offer = EnrolOffer::parse(&offer_qr).expect("parse offer qr");
@@ -54,6 +54,6 @@ fn device_qr_round_trips_and_rejects_malformed_payload() {
 #[test]
 fn enrol_offer_rejects_invalid_prev_hash_or_empty_label() {
     let admin = key(53);
-    assert!(EnrolOffer::mint(&hex_pub(&admin), &admin, "short", 1, "phone").is_err());
-    assert!(EnrolOffer::mint(&hex_pub(&admin), &admin, &"cd".repeat(32), 1, "   ").is_err());
+    assert!(EnrolOffer::mint(&hex_pub(&admin), &hex_pub(&admin), "short", 1, "phone").is_err());
+    assert!(EnrolOffer::mint(&hex_pub(&admin), &hex_pub(&admin), &"cd".repeat(32), 1, "   ").is_err());
 }

@@ -79,7 +79,7 @@ fn to_jsonl_and_load_round_trip_records() {
     log.insert(rec).unwrap();
 
     let jsonl = to_jsonl(&log).expect("serialize jsonl");
-    let loaded = load(&jsonl).expect("load jsonl");
+    let loaded = load(&jsonl);
     assert_eq!(loaded.log.records().count(), 1);
     assert!(loaded.skipped.is_empty());
 }

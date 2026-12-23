@@ -40,7 +40,17 @@ fn progress_returns_error_when_request_is_absent_from_evidence() {
         guardian_folds: &guardians,
         keyset_first_seen: &keyset_first_seen,
     };
-    let head = KeysetState::default();
+    // KeysetState has no Default impl; an empty head state is spelt out.
+    let head = KeysetState {
+        identity_id: String::new(),
+        admin_keys: BTreeMap::new(),
+        devices: BTreeMap::new(),
+        idp_bindings: BTreeMap::new(),
+        guardian_set: None,
+        pending_guardian_set: None,
+        head_hash: String::new(),
+        records_folded: 0,
+    };
     let err = progress(&evidence, &head, "nonexistent-request-hash", 1_700_000_000).unwrap_err();
     assert!(err.to_string().contains("not available"));
 }

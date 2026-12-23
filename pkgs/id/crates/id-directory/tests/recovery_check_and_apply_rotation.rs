@@ -94,7 +94,7 @@ fn check_rotation_enforces_delay_cancellation_and_applies_successor() {
         ..early
     };
     let succ = check_rotation(&ok).unwrap();
-    let next_state = apply_rotation(&head, &rot, &succ);
+    let next_state = apply_rotation(&head, &rot, &succ).unwrap();
     assert!(next_state.is_admin(&pub_hex(&succ_admin)));
     assert!(next_state.is_device(&pub_hex(&succ_dev)));
     assert!(!next_state.is_admin(&pub_hex(&alice_key)));

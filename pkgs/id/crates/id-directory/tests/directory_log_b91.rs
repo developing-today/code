@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use ed25519_dalek::SigningKey;
-use id_core::hex_encode;
+use id_core::hex::hex_encode;
 use id_directory::directory::DirectoryEntry;
 use id_directory::directory_log::{Log, LogRecord, SkipReason, load, merge, to_jsonl};
 

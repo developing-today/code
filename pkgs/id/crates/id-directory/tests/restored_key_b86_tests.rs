@@ -34,9 +34,7 @@ fn mark_restored_writes_marker_and_settle_reports_pending_without_rotation() {
     assert!(rotation_pending(None, &pub_hex));
     assert_eq!(
         settle(&marker, None).unwrap(),
-        RestoreStatus::Pending {
-            public_key: pub_hex.clone()
-        }
+        RestoreStatus::RotationPending(pub_hex.clone())
     );
 }
 

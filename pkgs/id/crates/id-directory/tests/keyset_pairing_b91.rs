@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use ed25519_dalek::SigningKey;
-use id_core::hex_encode;
+use id_core::hex::hex_encode;
 use id_directory::keyset_pairing::{DeviceQr, EnrolAccept, EnrolOffer};
 
 fn key(seed: u8) -> SigningKey {
