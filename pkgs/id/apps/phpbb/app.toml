@@ -1,8 +1,10 @@
 [app]
 id = "phpbb"
-name = "phpBB Forums"
+name = "Forums"
 version = "0.1.0"
-description = "Forums and bulletin boards with nested sub-boards, threaded replies, polls, data-only themes, moderation audit log, and AppResult stream compatibility."
+description = "Start topics, read discussions and reply to posts on shared boards."
+primary_genre = "social"
+genres = ["social", "collaboration"]
 
 [program]
 kind = "roc-world"

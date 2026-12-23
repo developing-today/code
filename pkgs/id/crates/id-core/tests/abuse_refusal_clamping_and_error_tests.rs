@@ -6,9 +6,7 @@
     missing_debug_implementations
 )]
 
-use id_core::abuse::{
-    RETRY_CAP_MS, RETRY_FLOOR_MS, Refusal, RefusalError, RefusalReason,
-};
+use id_core::abuse::{RETRY_CAP_MS, RETRY_FLOOR_MS, Refusal, RefusalError, RefusalReason};
 
 #[test]
 fn refusal_clamps_temporary_delays_and_omits_retry_for_permanent_blocks() {

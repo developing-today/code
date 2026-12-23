@@ -326,3 +326,103 @@ test("after a rehome, export reads its events from D1 and stamps both watermarks
     /state watermark/,
   );
 });
+
+test("drainDueAt and drainRehomedEventLog reject negative or non-finite retention and clock inputs", async () => {
+  assert.equal(drainDueAt(FLIPPED_AT, -1), null);
+  assert.equal(drainDueAt(FLIPPED_AT, Number.NaN), null);
+  assert.equal(drainDueAt(FLIPPED_AT, Number.POSITIVE_INFINITY), null);
+
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  const shape = src.store.canonical();
+
+  await assert.rejects(
+    () => drainRehomedEventLog(src.store, d1, D1_RESIDENT, Number.NaN),
+    (e: unknown) => e instanceof DrainError && e.code === "drain_too_early",
+  );
+  await assert.rejects(
+    () => drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS, -1),
+    (e: unknown) => e instanceof DrainError && e.code === "drain_not_rehomed",
+  );
+  assert.deepEqual(src.store.canonical(), shape, "refused drain must leave the DO untouched");
+});
+
+test("drainRehomedEventLog skips remote D1 syncEntries read when the DO event log is already empty", async () => {
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  await drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS);
+
+  let d1Reads = 0;
+  const guardedTarget = {
+    async syncEntries() {
+      d1Reads++;
+      throw new Error("should not query D1 when DO has no events to drain");
+    },
+  } as unknown as Parameters<typeof drainRehomedEventLog>[1];
+
+  const second = await drainRehomedEventLog(
+    src.store,
+    guardedTarget,
+    D1_RESIDENT,
+    NOW + DRAIN_RETENTION_MS + 1,
+  );
+  assert.equal(d1Reads, 0);
+  assert.deepEqual(second, { events: 0, proofHeaders: 0, waiting: 0 });
+});
+
+test("rehomeEventLog rejects non-positive or non-integer batchSize and verifyConcurrency before touching target", async () => {
+  const src = await richSource();
+  const d1 = await target();
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    await assert.rejects(() => rehomeEventLog(src.store, d1, NOW + 1, { batchSize: bad }), RangeError);
+    await assert.rejects(() => rehomeEventLog(src.store, d1, NOW + 1, { verifyConcurrency: bad }), RangeError);
+  }
+  assert.equal((await d1.syncEntries()).length, 0);
+});
+
+test("rehomeEventLog produces identical state with bounded concurrent verification", async () => {
+  const src = await richSource();
+  const shape = src.store.canonical();
+  const d1Concurrent = await target();
+  const report = await rehomeEventLog(src.store, d1Concurrent, NOW + 1, {
+    batchSize: 4,
+    verifyConcurrency: 4,
+  });
+  assert.equal(report.snapshot, src.store.syncEntries().length);
+  assert.equal(report.delta, 0);
+  assert.equal(report.authors, 4);
+  assert.deepEqual(await d1Concurrent.canonical(), shape);
+});
+
+test("drainDueAt and drainRehomedEventLog reject retention intervals that overflow Date range", async () => {
+  assert.equal(drainDueAt(FLIPPED_AT, Number.MAX_VALUE), null);
+  assert.equal(drainDueAt(FLIPPED_AT, 8_640_000_000_000_001), null);
+
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  const shape = src.store.canonical();
+
+  await assert.rejects(
+    () => drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS, Number.MAX_VALUE),
+    (e: unknown) => e instanceof DrainError && e.code === "drain_not_rehomed",
+  );
+  assert.deepEqual(src.store.canonical(), shape, "overflowed retention must fail closed without touching the DO");
+});
+
+test("drainRehomedEventLog counts multiple missing DO events without dropping them", async () => {
+  const src = await richSource();
+  const d1 = await target();
+  await rehomeEventLog(src.store, d1, NOW + 1);
+  const frank = await importIdKey(new Uint8Array(32).fill(78));
+  src.store.ingestBatch(await chainOf(frank, 3), NOW + 2);
+  const shape = src.store.canonical();
+
+  await assert.rejects(
+    () => drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS),
+    (e: unknown) => e instanceof DrainError && e.code === "drain_target_missing" && /lacks 3 event\(s\)/.test(e.message),
+  );
+  assert.deepEqual(src.store.canonical(), shape);
+});

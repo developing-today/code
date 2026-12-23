@@ -552,6 +552,20 @@ class TestCLIAndExecutor(unittest.TestCase):
             ),
         ]
 
+        # Oracle: even a pre-approved legacy close rejects the entire batch before I/O.
+        from graph_hygiene.safety import SafetyStopError
+
+        with self.assertRaises(SafetyStopError):
+            run_plan(
+                command="legacy",
+                snapshot=snap,
+                actions=actions,
+                apply=True,
+                client=client,
+                now_utc=now,
+            )
+        self.assertEqual(recorded_mutations, [])
+        actions.pop()
         rec = run_plan(
             command="full-dispatch-test",
             snapshot=snap,
@@ -561,10 +575,10 @@ class TestCLIAndExecutor(unittest.TestCase):
             batch_size=25,
             now_utc=now,
         )
-        self.assertEqual(rec.counts.get("applied"), 7)
+        self.assertEqual(rec.counts.get("applied"), 6)
         self.assertFalse(rec.permission_blocked)
-        # replace_labels runs 2 GraphQL calls (add + remove) => 8 total GraphQL calls
-        self.assertEqual(len(recorded_mutations), 8)
+        # replace_labels runs 2 GraphQL calls (add + remove) => 7 total GraphQL calls
+        self.assertEqual(len(recorded_mutations), 7)
         self.assertIn("removeBlockedBy", recorded_mutations[0][0])
         self.assertIn("addBlockedBy", recorded_mutations[1][0])
         self.assertEqual(recorded_mutations[2][1]["labelIds"], ["LA_blocked"])
@@ -572,7 +586,6 @@ class TestCLIAndExecutor(unittest.TestCase):
         self.assertIn("removeSubIssue", recorded_mutations[4][0])
         self.assertTrue(recorded_mutations[5][1]["replaceParent"])
         self.assertIn("addComment", recorded_mutations[6][0])
-        self.assertEqual(recorded_mutations[7][1]["stateReason"], "COMPLETED")
 
     def test_split_dry_run_and_apply_rejected_and_only_issue_merges(self) -> None:
         # FIX-1: split --dry-run / --apply across subcommand boundary MUST exit 2 before any I/O

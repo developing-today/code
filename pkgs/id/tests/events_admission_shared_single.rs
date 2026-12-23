@@ -114,7 +114,10 @@ fn admit_shared_handles_body_bodyless_replay_and_rebind() {
     assert!(matches!(
         adm.admit_shared(&shared, op0.clone(), &env0, Some(body), &ctx, 100)
             .unwrap(),
-        EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. }
+        EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        }
     ));
     assert_eq!(shared.read(|s| Ok(s.event_body(&ev0.id)?)).unwrap(), body);
 
@@ -133,9 +136,19 @@ fn admit_shared_handles_body_bodyless_replay_and_rebind() {
 
     // Bodyless second event commits cleanly.
     assert!(matches!(
-        adm.admit_shared(&shared, OperationId::new("op-sh-1").unwrap(), &env1, None, &ctx, 100)
-            .unwrap(),
-        EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. }
+        adm.admit_shared(
+            &shared,
+            OperationId::new("op-sh-1").unwrap(),
+            &env1,
+            None,
+            &ctx,
+            100
+        )
+        .unwrap(),
+        EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        }
     ));
     assert!(shared.read(|s| Ok(s.event_applied(&ev1.id)?)).unwrap());
 }

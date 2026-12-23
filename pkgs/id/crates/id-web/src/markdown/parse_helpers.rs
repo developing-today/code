@@ -2,6 +2,8 @@
 //! link reference definitions, footnote synthesis, and destination
 //! protection. Split out of `markdown.rs` for #4704.
 
+use std::collections::HashMap;
+
 use super::*;
 
 /// Append a PM `footnote_definition` node for every definition in
@@ -1378,6 +1380,17 @@ pub(crate) fn protect_newline_destinations(markdown: &str) -> (String, Option<St
     let mut in_indented = false;
     let mut prev_line_blank = true;
     let mut prev_line_indented = false;
+    // Content columns of the list items enclosing the current
+    // line, innermost last (#23682, mirroring #8360 in
+    // collect_link_reference_definitions): indented code is
+    // 4+ columns relative to the innermost item's content
+    // column, so a list paragraph continuation at raw indent 4
+    // (relative indent 2 for a `- ` item) is not code and its
+    // newline destination must still be protected. Blank lines
+    // do not disturb the stack; a new item replaces the levels
+    // at or outside its marker column, and a plain line
+    // dedented past an item's content column leaves that item.
+    let mut list_stack: Vec<usize> = Vec::new();
     let mut protected_any = false;
     while i < bytes.len() {
         // Line-start classification: fences, indented code blocks.
@@ -1407,12 +1420,58 @@ pub(crate) fn protect_newline_destinations(markdown: &str) -> (String, Option<St
                 _ => {}
             }
             fence_line = fence_run.is_some() && (was_in_fence || fence.is_some());
-            // An indented code block starts on a 4+ indented line
-            // after a blank line (or at the start, or continuing an
-            // indented block); a 4+ indented line inside a paragraph
-            // is a lazy continuation, not code.
-            in_indented = indent >= 4 && fence.is_none() && (prev_line_blank || prev_line_indented);
-            prev_line_indented = in_indented || (indent >= 4 && line_blank && prev_line_indented);
+            // Maintain the list-container context (#23682) before
+            // classifying indentation. Lines inside a fence are
+            // literal and neither open nor close items; a
+            // marker-shaped line that is itself indented code
+            // relative to the enclosing item does not open one
+            // either.
+            let line_end = markdown[i..].find('\n').map_or(bytes.len(), |pos| i + pos);
+            let line = &markdown[i..line_end];
+            let rel_before = match list_stack.last() {
+                Some(&top) if indent >= top => indent - top,
+                _ => indent,
+            };
+            let mut opened_item = false;
+            if !was_in_fence && !line.trim().is_empty() {
+                if let Some((marker_col, content_col)) = list_item_columns(line) {
+                    if !(rel_before >= 4 && (prev_line_blank || prev_line_indented)) {
+                        while list_stack.last().is_some_and(|&top| top > marker_col) {
+                            list_stack.pop();
+                        }
+                        list_stack.push(content_col);
+                        opened_item = true;
+                    }
+                } else if strip_container_prefixes(line.trim_start_matches(' '))
+                    == line.trim_start_matches(' ')
+                {
+                    while list_stack.last().is_some_and(|&top| top > indent) {
+                        list_stack.pop();
+                    }
+                }
+            }
+            let rel_indent = match list_stack.last() {
+                Some(&top) if indent >= top => indent - top,
+                _ => indent,
+            };
+            // An indented code block starts on a line indented
+            // 4+ columns relative to its container after a blank
+            // line (or at the start, or continuing an indented
+            // block); a 4+ indented line inside a paragraph is a
+            // lazy continuation, not code.
+            // A line that just opened an item is the item's first
+            // content line, not indented code at its marker
+            // column -- unless five-plus padding columns after
+            // the marker make that content itself indented code
+            // (strip_marker_padding keeps four of them).
+            in_indented = fence.is_none()
+                && if opened_item {
+                    strip_container_prefixes(line.trim_start_matches(' ')).starts_with("    ")
+                } else {
+                    rel_indent >= 4 && (prev_line_blank || prev_line_indented)
+                };
+            prev_line_indented =
+                in_indented || (rel_indent >= 4 && line_blank && prev_line_indented);
             prev_line_blank = line_blank;
             // A blank line is a paragraph break: an inline code span
             // cannot cross it, so any span state ends here and an
@@ -1514,13 +1573,34 @@ pub(crate) fn protect_newline_destinations(markdown: &str) -> (String, Option<St
     }
 }
 
+/// Whether the leading indentation starts a CommonMark indented code
+/// block. A tab advances to the next four-column stop.
+fn is_indented_code_line(line: &str) -> bool {
+    let mut columns = 0;
+    for byte in line.bytes() {
+        match byte {
+            b' ' => columns += 1,
+            b'\t' => columns += 4 - columns % 4,
+            _ => break,
+        }
+        if columns >= 4 {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether `line` is a GFM table delimiter row (`| --- | :---: |`,
 /// `--- | ---`, …): optional outer pipes, every cell a run of dashes
 /// with an optional alignment colon on each side. The line must contain
 /// a pipe — a bare `---` is a setext underline or thematic break, and
 /// every table comrak itself renders carries pipes in its delimiter
-/// row.
+/// row. Indented code is never a table delimiter, even when trimming it
+/// would produce one (#4401798508).
 pub(crate) fn is_table_delimiter_row(line: &str) -> bool {
+    if is_indented_code_line(line) {
+        return false;
+    }
     let trimmed = line.trim();
     if !trimmed.contains('-') || !trimmed.contains('|') {
         return false;
@@ -1550,6 +1630,177 @@ pub(crate) fn byte_is_escaped(bytes: &[u8], i: usize) -> bool {
     backslashes % 2 == 1
 }
 
+#[derive(Clone, Copy)]
+struct BacktickRun {
+    start: usize,
+    end: usize,
+    len: usize,
+    next_same: Option<usize>,
+}
+
+/// Index unescaped backtick runs and their next equal-length run in one
+/// pass. Pair lookup then stays bounded even when every run is unmatched
+/// (#4401798567).
+fn indexed_backtick_runs(line: &str) -> Vec<BacktickRun> {
+    let bytes = line.as_bytes();
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            let start = i;
+            while i < bytes.len() && bytes[i] == b'\\' {
+                i += 1;
+            }
+            let escaped = (i - start) % 2 == 1;
+            if i < bytes.len() && bytes[i] == b'`' {
+                if escaped {
+                    // Only the first tick is escaped; a remaining adjacent
+                    // run can still open or close a code span.
+                    i += 1;
+                    continue;
+                }
+                let run_start = i;
+                while i < bytes.len() && bytes[i] == b'`' {
+                    i += 1;
+                }
+                runs.push(BacktickRun {
+                    start: run_start,
+                    end: i,
+                    len: i - run_start,
+                    next_same: None,
+                });
+            }
+            continue;
+        }
+        if bytes[i] == b'`' {
+            let run_start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            runs.push(BacktickRun {
+                start: run_start,
+                end: i,
+                len: i - run_start,
+                next_same: None,
+            });
+            continue;
+        }
+        i += line[i..].chars().next().map_or(1, |ch| ch.len_utf8());
+    }
+
+    let mut next_by_length = HashMap::new();
+    for index in (0..runs.len()).rev() {
+        let len = runs[index].len;
+        runs[index].next_same = next_by_length.insert(len, index);
+    }
+    runs
+}
+
+/// Skip an inline link destination and optional title, starting at its
+/// opening parenthesis. Backticks inside that suffix are destination text,
+/// not code-span delimiters (#4401798550).
+fn inline_link_destination_end(line: &str, open: usize) -> Option<usize> {
+    let bytes = line.as_bytes();
+    if bytes.get(open) != Some(&b'(') {
+        return None;
+    }
+
+    let mut i = open + 1;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+
+    if bytes.get(i) == Some(&b'<') {
+        i += 1;
+        let mut closed = false;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' {
+                i = (i + 2).min(bytes.len());
+            } else if bytes[i] == b'>' {
+                i += 1;
+                closed = true;
+                break;
+            } else {
+                i += 1;
+            }
+        }
+        if !closed {
+            return None;
+        }
+    } else {
+        let mut nested = 0usize;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+            match bytes[i] {
+                b'\\' => i = (i + 2).min(bytes.len()),
+                b'(' => {
+                    nested += 1;
+                    i += 1;
+                }
+                b')' if nested == 0 => break,
+                b')' => {
+                    nested -= 1;
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+        if nested != 0 {
+            return None;
+        }
+    }
+
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if bytes
+        .get(i)
+        .is_some_and(|byte| *byte == b'\"' || *byte == b'\'')
+    {
+        let quote = bytes[i];
+        i += 1;
+        let mut closed = false;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' {
+                i = (i + 2).min(bytes.len());
+            } else if bytes[i] == quote {
+                i += 1;
+                closed = true;
+                break;
+            } else {
+                i += 1;
+            }
+        }
+        if !closed {
+            return None;
+        }
+    } else if bytes.get(i) == Some(&b'(') {
+        let mut nested = 1usize;
+        i += 1;
+        while i < bytes.len() && nested > 0 {
+            match bytes[i] {
+                b'\\' => i = (i + 2).min(bytes.len()),
+                b'(' => {
+                    nested += 1;
+                    i += 1;
+                }
+                b')' => {
+                    nested -= 1;
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+        if nested != 0 {
+            return None;
+        }
+    }
+
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    (bytes.get(i) == Some(&b')')).then_some(i + 1)
+}
+
 /// Escape every unescaped pipe inside a code span on a single line
 /// (#1424). A code span opens at an unescaped backtick run and closes
 /// at the next run of exactly the same length on the same line; an
@@ -1557,36 +1808,23 @@ pub(crate) fn byte_is_escaped(bytes: &[u8], i: usize) -> bool {
 /// outside code spans (plain-text pipes are the row syntax itself).
 pub(crate) fn escape_code_span_pipes_in_line(line: &str) -> String {
     let bytes = line.as_bytes();
+    let runs = indexed_backtick_runs(line);
     let mut out = String::with_capacity(line.len() + 8);
     let mut i = 0;
+    let mut run_index = 0;
+    let mut bracket_depth = 0usize;
+
     while i < bytes.len() {
-        if bytes[i] == b'`' && !byte_is_escaped(bytes, i) {
-            let mut run = 0;
-            while i + run < bytes.len() && bytes[i + run] == b'`' {
-                run += 1;
-            }
-            // Find the closing run of exactly `run` backticks.
-            let mut close = None;
-            let mut j = i + run;
-            while j < bytes.len() {
-                if bytes[j] == b'`' {
-                    let mut r = 0;
-                    while j + r < bytes.len() && bytes[j + r] == b'`' {
-                        r += 1;
-                    }
-                    if r == run {
-                        close = Some((j, j + r));
-                        break;
-                    }
-                    j += r;
-                } else {
-                    j += 1;
-                }
-            }
-            if let Some((close_start, close_end)) = close {
-                out.push_str(&line[i..i + run]);
+        while run_index < runs.len() && runs[run_index].start < i {
+            run_index += 1;
+        }
+        if run_index < runs.len() && runs[run_index].start == i {
+            let run = runs[run_index];
+            if let Some(close_index) = run.next_same {
+                let close = runs[close_index];
+                out.push_str(&line[run.start..run.end]);
                 let mut backslashes = 0usize;
-                for ch in line[i + run..close_start].chars() {
+                for ch in line[run.end..close.start].chars() {
                     if ch == '|' && backslashes % 2 == 0 {
                         out.push('\\');
                     }
@@ -1597,34 +1835,57 @@ pub(crate) fn escape_code_span_pipes_in_line(line: &str) -> String {
                     }
                     out.push(ch);
                 }
-                out.push_str(&line[close_start..close_end]);
-                i = close_end;
+                out.push_str(&line[close.start..close.end]);
+                i = close.end;
+                run_index = close_index + 1;
                 continue;
             }
-            out.push_str(&line[i..i + run]);
-            i += run;
+            out.push_str(&line[run.start..run.end]);
+            i = run.end;
+            run_index += 1;
             continue;
         }
-        let Some(ch) = line.get(i..).and_then(|remaining| remaining.chars().next()) else {
+
+        if bytes[i] == b'[' && !byte_is_escaped(bytes, i) {
+            bracket_depth += 1;
+            out.push('[');
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b']' && !byte_is_escaped(bytes, i) {
+            if bracket_depth > 0 {
+                bracket_depth -= 1;
+                if bytes.get(i + 1) == Some(&b'(')
+                    && let Some(end) = inline_link_destination_end(line, i + 1)
+                {
+                    out.push_str(&line[i..end]);
+                    i = end;
+                    continue;
+                }
+            }
+            out.push(']');
+            i += 1;
+            continue;
+        }
+
+        let Some(ch) = line[i..].chars().next() else {
             break;
         };
-        let ch_len = ch.len_utf8();
-        out.push_str(&line[i..i + ch_len]);
-        i += ch_len;
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out
 }
 
 /// Escape pipes inside code spans in the rows of every table in
 /// `markdown` (#1424): the header row (identified by the delimiter row
-/// that follows it), and the body rows that follow the delimiter row
-/// up to the next blank line. Lines outside tables are returned
-/// untouched — outside a table `\|` inside a code span is literal
-/// text, not an escape, so escaping there would corrupt the span.
-/// Fenced code blocks are skipped for the same reason (#2362): a
-/// table example inside a fence is literal text comrak renders
-/// verbatim, not a live table — the fence tracking mirrors
-/// `protect_newline_destinations`.
+/// that follows it), and the body rows that follow until a blank line
+/// or a CommonMark block interrupts the table (#4401798536). Lines
+/// outside tables are returned untouched — outside a table `\|` inside
+/// a code span is literal text, not an escape, so escaping there would
+/// corrupt the span. Fenced and indented code blocks are skipped for the
+/// same reason (#2362, #4401798508): a table example inside code is
+/// literal text comrak renders verbatim, not a live table.
 /// A fence delimiter line (CommonMark §4.5): up to three leading
 /// spaces, then a run of at least three backticks or tildes. Either
 /// character toggles — the same approximation
@@ -1648,6 +1909,150 @@ pub(crate) fn is_fence_line(line: &str) -> bool {
         return false;
     }
     1 + chars.take_while(|&c| c == first).count() >= 3
+}
+
+fn starts_commonmark_block(line: &str) -> bool {
+    let rest = line.trim_start_matches(' ');
+    if rest.starts_with('|') {
+        return false;
+    }
+
+    let bytes = rest.as_bytes();
+    let hashes = bytes.iter().take_while(|&&byte| byte == b'#').count();
+    if (1..=6).contains(&hashes) && (hashes == bytes.len() || bytes[hashes].is_ascii_whitespace()) {
+        return true;
+    }
+    if rest.starts_with('>')
+        || rest.starts_with("<!--")
+        || rest.starts_with("<?")
+        || rest.starts_with("<!")
+    {
+        return true;
+    }
+
+    let block_tags = [
+        "address",
+        "article",
+        "aside",
+        "base",
+        "basefont",
+        "blockquote",
+        "body",
+        "caption",
+        "center",
+        "col",
+        "colgroup",
+        "dd",
+        "details",
+        "dialog",
+        "dir",
+        "div",
+        "dl",
+        "dt",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "form",
+        "frame",
+        "frameset",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "head",
+        "header",
+        "hr",
+        "html",
+        "iframe",
+        "legend",
+        "li",
+        "link",
+        "main",
+        "menu",
+        "menuitem",
+        "meta",
+        "nav",
+        "noframes",
+        "ol",
+        "optgroup",
+        "option",
+        "p",
+        "param",
+        "pre",
+        "script",
+        "search",
+        "section",
+        "style",
+        "summary",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "title",
+        "tr",
+        "track",
+        "ul",
+    ];
+    if let Some(tag) = rest.strip_prefix('<') {
+        let tag = tag.strip_prefix('/').unwrap_or(tag);
+        let end = tag
+            .find(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-')
+            .unwrap_or(tag.len());
+        if block_tags
+            .iter()
+            .any(|name| tag[..end].eq_ignore_ascii_case(name))
+        {
+            return true;
+        }
+    }
+
+    if is_thematic_break(rest) || is_list_item_start(rest) {
+        return true;
+    }
+    false
+}
+
+fn is_thematic_break(line: &str) -> bool {
+    let mut marker = None;
+    let mut count = 0;
+    for byte in line.bytes() {
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        if !matches!(byte, b'-' | b'_' | b'*') {
+            return false;
+        }
+        if marker.is_some_and(|previous| previous != byte) {
+            return false;
+        }
+        marker = Some(byte);
+        count += 1;
+    }
+    count >= 3
+}
+
+fn is_list_item_start(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    if bytes
+        .first()
+        .is_some_and(|byte| matches!(*byte, b'-' | b'+' | b'*'))
+    {
+        return bytes.len() == 1 || bytes[1].is_ascii_whitespace();
+    }
+    let digits = bytes
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    (1..=9).contains(&digits)
+        && bytes
+            .get(digits)
+            .is_some_and(|byte| matches!(*byte, b'.' | b')'))
+        && (digits + 1 == bytes.len() || bytes[digits + 1].is_ascii_whitespace())
 }
 
 pub(crate) fn escape_table_code_span_pipes(markdown: &str) -> String {
@@ -1677,6 +2082,11 @@ pub(crate) fn escape_table_code_span_pipes(markdown: &str) -> String {
             out.push_str(raw);
             continue;
         }
+        if is_indented_code_line(line) {
+            in_table = false;
+            out.push_str(raw);
+            continue;
+        }
         if is_table_delimiter_row(line) {
             in_table = true;
             out.push_str(raw);
@@ -1685,9 +2095,14 @@ pub(crate) fn escape_table_code_span_pipes(markdown: &str) -> String {
         if in_table && line.trim().is_empty() {
             in_table = false;
         }
-        let header_row = lines
-            .get(idx + 1)
-            .is_some_and(|next| is_table_delimiter_row(next));
+        let interrupts_table = starts_commonmark_block(line);
+        if in_table && interrupts_table {
+            in_table = false;
+        }
+        let header_row = !interrupts_table
+            && lines
+                .get(idx + 1)
+                .is_some_and(|next| is_table_delimiter_row(next));
         if in_table || header_row {
             out.push_str(&escape_code_span_pipes_in_line(line));
             out.push_str(ending);
@@ -1699,7 +2114,7 @@ pub(crate) fn escape_table_code_span_pipes(markdown: &str) -> String {
 }
 
 /// Restore protected newlines in the converted document: the token
-/// only ever stands inside a link `href` or image `src` attr (the
+/// only ever stands inside a link `href` or image `src`/`linkHref` attr (the
 /// parse produced it from a destination), so only those string attrs
 /// are rewritten — literal text that happens to contain the token
 /// string is untouched.
@@ -1707,7 +2122,7 @@ pub(crate) fn restore_attr_newlines(value: &mut Value, token: &str) {
     match value {
         Value::Object(map) => {
             for (key, val) in map.iter_mut() {
-                if (key == "href" || key == "src")
+                if (key == "href" || key == "src" || key == "linkHref")
                     && let Value::String(text) = val
                     && text.contains(token)
                 {

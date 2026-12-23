@@ -1,11 +1,17 @@
 //! Multi-hook FollowUpSink ordering oracle for FriendEnvelopeAdmission
 //! (P-ING-01, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -84,8 +90,16 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct MultiFollowUp {
@@ -95,9 +109,15 @@ struct MultiFollowUp {
     items: Vec<(OperationId, SignedEnvelope)>,
 }
 impl PrepareHook for MultiFollowUp {
-    fn id(&self) -> &HookId { &self.id }
-    fn namespace(&self) -> &str { self.ns }
-    fn priority(&self) -> i32 { self.prio }
+    fn id(&self) -> &HookId {
+        &self.id
+    }
+    fn namespace(&self) -> &str {
+        self.ns
+    }
+    fn priority(&self) -> i32 {
+        self.prio
+    }
     fn prepare(&self, input: &PrepareInput<'_>) -> PrepareDecision {
         for (op, env) in &self.items {
             input.follow_ups.request(op.clone(), env.clone());
@@ -110,20 +130,43 @@ impl PrepareHook for MultiFollowUp {
 fn multi_hook_follow_ups_preserve_deterministic_order() {
     let alice = key(11);
     let bob = key(22);
-    let env = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 307)).unwrap());
-    let f1 = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 308)).unwrap());
-    let f2 = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 309)).unwrap());
-    let f3 = carrier("alice", &alice, serde_json::to_vec(&signed_friend(&alice, &bob, 310)).unwrap());
+    let env = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 307)).unwrap(),
+    );
+    let f1 = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 308)).unwrap(),
+    );
+    let f2 = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 309)).unwrap(),
+    );
+    let f3 = carrier(
+        "alice",
+        &alice,
+        serde_json::to_vec(&signed_friend(&alice, &bob, 310)).unwrap(),
+    );
 
     let mut pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     );
     pipeline.register_prepare(Arc::new(MultiFollowUp {
-        id: HookId::new("late").unwrap(), ns: "ns/late", prio: 10,
+        id: HookId::new("late").unwrap(),
+        ns: "ns/late",
+        prio: 10,
         items: vec![(OperationId::new("fu-3").unwrap(), f3)],
     }));
     pipeline.register_prepare(Arc::new(MultiFollowUp {
-        id: HookId::new("early").unwrap(), ns: "ns/early", prio: -1,
+        id: HookId::new("early").unwrap(),
+        ns: "ns/early",
+        prio: -1,
         items: vec![
             (OperationId::new("fu-1").unwrap(), f1),
             (OperationId::new("fu-2").unwrap(), f2),
@@ -132,9 +175,16 @@ fn multi_hook_follow_ups_preserve_deterministic_order() {
     let admission = FriendEnvelopeAdmission::new(pipeline);
 
     let FriendEnvelopeAdmissionOutcome::Committed { follow_ups, .. } = admission
-        .admit(OperationId::new("fe-mfu").unwrap(), &env, &ctx(), |_| Ok(()))
+        .admit(
+            OperationId::new("fe-mfu").unwrap(),
+            &env,
+            &ctx(),
+            |_| Ok(()),
+        )
         .unwrap()
-    else { panic!("expected Committed"); };
+    else {
+        panic!("expected Committed");
+    };
     let ops: Vec<&str> = follow_ups.iter().map(|q| q.operation_id.as_str()).collect();
     assert_eq!(ops, ["fu-1", "fu-2", "fu-3"]);
 }

@@ -6,7 +6,6 @@
     missing_debug_implementations
 )]
 
-use std::collections::BTreeSet;
 use id_core::boundary::{
     ActorId, AssuranceLevel, BoundaryDeclaration, BoundaryDeclarationBody, CapabilityKind,
     EnforcementPoint, EvidenceRequirement, FailureBehaviour, ScopeRef, SubjectClass,
@@ -15,6 +14,7 @@ use id_core::intranet::{
     BreakGlassPolicy, ConsentModel, DegradedOutcome, EscrowPolicy, IntranetDeclaration,
     NetworkEvidence, NetworkMechanism, StepUpEvent, StepUpPolicy,
 };
+use std::collections::BTreeSet;
 
 fn base_declaration() -> IntranetDeclaration {
     let boundary = BoundaryDeclaration::new(BoundaryDeclarationBody {
@@ -79,7 +79,8 @@ use id_core::intranet::{PredicateResult, evaluate_network};
 #[test]
 fn required_point_demands_every_required_mechanism() {
     let mut decl = base_declaration();
-    decl.required_points.insert(EnforcementPoint::CapabilityGrant);
+    decl.required_points
+        .insert(EnforcementPoint::CapabilityGrant);
     decl.required.insert(NetworkMechanism::OverlayMembership);
     decl.required.insert(NetworkMechanism::MtlsIdentity);
     assert_eq!(decl.validate(), Ok(()));

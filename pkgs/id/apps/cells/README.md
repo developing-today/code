@@ -7,3 +7,4 @@ Starts with a Gen 0 glider `[[1,0],[2,1],[0,2],[1,2],[2,2]]` that translates `(+
 - `roc-world` target: `program/main.roc`
 - `roc-web-wasm` target: `web/main.roc`
 - `roc-stdio` line target: `stdio/main.roc`
+- Additional declared `app.toml` host targets (via line/semantic adapters): `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`

@@ -45,7 +45,11 @@ fn budget_usage_decays_and_pruning_evicts_only_idle_state() {
 
     let usage_now = eval.budget_usage(0);
     assert_eq!(usage_now.len(), 2);
-    assert!(usage_now.iter().all(|(_, _, u)| u.bytes == 100 && u.messages == 1));
+    assert!(
+        usage_now
+            .iter()
+            .all(|(_, _, u)| u.bytes == 100 && u.messages == 1)
+    );
 
     // At t=0, p_idle has drained buckets so neither endpoint is evicted.
     assert_eq!(eval.prune_idle_endpoints(0), 0);
@@ -54,7 +58,11 @@ fn budget_usage_decays_and_pruning_evicts_only_idle_state() {
     assert_eq!(eval.prune_idle_endpoints(5_000), 1);
 
     // Budget scopes aged out after 2*window_ms (2_000 ms).
-    assert!(eval.budget_usage(5_000).iter().all(|(_, _, u)| u.bytes == 0));
+    assert!(
+        eval.budget_usage(5_000)
+            .iter()
+            .all(|(_, _, u)| u.bytes == 0)
+    );
     assert_eq!(eval.prune_budget_state(5_000), 2);
     assert!(eval.budget_usage(5_000).is_empty());
 

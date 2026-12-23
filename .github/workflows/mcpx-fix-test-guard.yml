@@ -23,7 +23,7 @@ permissions:
   issues: read
 
 concurrency:
-  group: mcpx-fix-test-guard-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: mcpx-fix-test-guard-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

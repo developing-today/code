@@ -74,7 +74,7 @@
 //! within `D_time`; the admitted capabilities authorize and join, the
 //! refused ones left no record (revoking one admitted participant frees
 //! exactly one slot), the canary completes every operation, and the
-//! queues drain and the sessions close.
+//! queues drain and the sessions close within the bounded recovery period.
 //!
 //! Scenario row 3, expensive-operation amplification, installs a world
 //! program whose every `input` costs 12 ms of actor time, so 64
@@ -2826,7 +2826,8 @@ const AMP_SESSIONS: u32 = 16;
 /// `2×C_rate` inputs offered for 30 seconds across the sessions.
 const AMP_RATE_PER_SEC: f64 = 2.0 * SURGE_C_RATE;
 const AMP_ATTACK: Duration = Duration::from_secs(30);
-const AMP_RECOVERY: Duration = Duration::from_secs(30);
+const AMP_DRAIN: Duration = Duration::from_secs(30);
+const AMP_RECOVERY: Duration = Duration::from_secs(60);
 
 /// A world program whose every input burns [`AMP_COST`] of actor time:
 /// the expensive operation row 3 amplifies. It settles each offer it
@@ -3070,9 +3071,10 @@ fn an_expensive_input_flood_keeps_queued_work_bounded_and_the_canary_in_time() {
             let mut canary_sink = canary_writer.await.unwrap();
             let flood_end = Instant::now();
 
-            // The backlog the flood built up drains within the recovery
-            // window; the attacker's answers are measured, not bounded.
-            let drain_until = Instant::now() + AMP_RECOVERY;
+            // Let the backlog drain for one attack-length window, then
+            // leave the remainder of AMP_RECOVERY for a fresh canary chat.
+            // The attacker's answers are measured, not bounded.
+            let drain_until = Instant::now() + AMP_DRAIN;
             let canary_settled = || {
                 let canary_ledger = canary_ledger.lock().unwrap();
                 canary_ledger.answered() + canary_ledger.refusals

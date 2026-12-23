@@ -115,14 +115,44 @@ fn events_admission_refuses_rebind_with_different_event() {
     let ck = chain_key(41);
     let ev1 = make_event(&ck, 0, None);
     let ev2 = make_event(&ck, 1, Some(ev1.id));
-    let env1 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, ev1.bytes.clone());
-    let env2 = carrier(EVENTS_DOMAIN, "alice", &key(41), TENANT_A, ev2.bytes.clone());
+    let env1 = carrier(
+        EVENTS_DOMAIN,
+        "alice",
+        &key(41),
+        TENANT_A,
+        ev1.bytes.clone(),
+    );
+    let env2 = carrier(
+        EVENTS_DOMAIN,
+        "alice",
+        &key(41),
+        TENANT_A,
+        ev2.bytes.clone(),
+    );
 
     let first = admission
-        .admit(&mut store, op("ev-rebind-1"), &env1, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("ev-rebind-1"),
+            &env1,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap();
-    assert!(matches!(first, EventsAdmissionOutcome::Committed { ingest: Ingest::Accepted { .. }, .. }));
+    assert!(matches!(
+        first,
+        EventsAdmissionOutcome::Committed {
+            ingest: Ingest::Accepted { .. },
+            ..
+        }
+    ));
 
-    let second = admission.admit(&mut store, op("ev-rebind-1"), &env2, &ctx("alice", TENANT_A), 0);
+    let second = admission.admit(
+        &mut store,
+        op("ev-rebind-1"),
+        &env2,
+        &ctx("alice", TENANT_A),
+        0,
+    );
     assert!(second.is_err());
 }

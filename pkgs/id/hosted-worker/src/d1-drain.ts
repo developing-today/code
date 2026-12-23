@@ -51,12 +51,18 @@ export interface DrainReport {
 /** One retention interval, in milliseconds. */
 export const DRAIN_RETENTION_MS = RETENTION_FLOOR_DAYS * 24 * 60 * 60 * 1000;
 
+/** Maximum absolute epoch-millisecond timestamp representable by JS Date. */
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
 /** The earliest time the DO's event tables may be drained after a
  * flip recorded at `rehomedAt`, or null when that time is unreadable. */
 export function drainDueAt(rehomedAt: string | null, retentionMs: number = DRAIN_RETENTION_MS): number | null {
-  if (rehomedAt === null) return null;
+  if (rehomedAt === null || !Number.isFinite(retentionMs) || retentionMs < 0) return null;
   const at = Date.parse(rehomedAt);
-  return Number.isNaN(at) ? null : at + retentionMs;
+  if (Number.isNaN(at)) return null;
+  const dueAt = at + retentionMs;
+  if (!Number.isFinite(dueAt) || Math.abs(dueAt) > MAX_DATE_MS) return null;
+  return dueAt;
 }
 
 /** Drain the DO's event tables after a verified rehome, or refuse
@@ -78,19 +84,28 @@ export async function drainRehomedEventLog(
   if (dueAt === null) {
     throw new DrainError("drain_not_rehomed", "the registry records no readable flip time; the DO keeps its events");
   }
-  if (nowMs < dueAt) {
+  if (!Number.isFinite(nowMs) || nowMs < dueAt) {
     throw new DrainError(
       "drain_too_early",
       `one retention interval has not passed since the flip; draining is allowed from ${new Date(dueAt).toISOString()}`,
     );
   }
-  const held = new Set((await target.syncEntries()).map((e) => e.id));
-  const missing = source.syncEntries().filter((e) => !held.has(e.id));
-  if (missing.length > 0) {
-    throw new DrainError(
-      "drain_target_missing",
-      `the D1 store lacks ${missing.length} event(s) the DO holds; rehome the delta before draining`,
-    );
+  const sourceEntries = source.syncEntries();
+  if (sourceEntries.length > 0) {
+    const held = new Set<string>();
+    for (const entry of await target.syncEntries()) {
+      held.add(entry.id);
+    }
+    let missingCount = 0;
+    for (const entry of sourceEntries) {
+      if (!held.has(entry.id)) missingCount++;
+    }
+    if (missingCount > 0) {
+      throw new DrainError(
+        "drain_target_missing",
+        `the D1 store lacks ${missingCount} event(s) the DO holds; rehome the delta before draining`,
+      );
+    }
   }
   return source.drainEventLog();
 }

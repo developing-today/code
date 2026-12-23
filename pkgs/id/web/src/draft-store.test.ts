@@ -16,6 +16,7 @@ import {
   DRAFT_NAMESPACE,
   DraftStore,
   draftSyncDecision,
+  isQuotaExceededError,
   parseDraft,
   restoreOfflineDraftState,
   type RecordStorePort,
@@ -112,6 +113,145 @@ describe("DraftStore", () => {
   });
 });
 
+/**
+ * A port with a hard byte budget over stored values (#26291 oracle):
+ * a batch that would push the total stored size over the budget is
+ * rejected with a QuotaExceededError DOMException, exactly as
+ * IndexedDB rejects an over-quota transaction; delete writes free
+ * their bytes again.
+ */
+class QuotaPort implements RecordStorePort {
+  private readonly data = new Map<string, string>();
+  private readonly appliedOps = new Set<string>();
+
+  constructor(private readonly budgetBytes: number) {}
+
+  private totalBytes(): number {
+    let total = 0;
+    for (const value of this.data.values()) total += value.length;
+    return total;
+  }
+
+  async commitBatch(opId: string, writes: StoreWrite[]): Promise<"committed"> {
+    if (this.appliedOps.has(opId)) return "committed";
+    let projected = this.totalBytes();
+    for (const write of writes) {
+      const existing = this.data.get(write.id);
+      if (existing !== undefined) projected -= existing.length;
+      if (write.value !== null) projected += write.value.length;
+    }
+    if (projected > this.budgetBytes) {
+      throw new DOMException("storage quota exceeded", "QuotaExceededError");
+    }
+    this.appliedOps.add(opId);
+    for (const write of writes) {
+      if (write.value === null) this.data.delete(write.id);
+      else this.data.set(write.id, write.value);
+    }
+    return "committed";
+  }
+
+  async get(_namespace: string, id: string): Promise<string | undefined> {
+    return this.data.get(id);
+  }
+
+  async scan(_namespace: string): Promise<Array<[string, string]>> {
+    return [...this.data.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
+  }
+}
+
+describe("DraftStore quota eviction (#26291)", () => {
+  const BIG_DOC = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "x".repeat(200) }] }] };
+
+  it("evicts the oldest superseded draft so the newest save lands under quota pressure", async () => {
+    // Budget fits roughly two drafts: seeding two leaves no room for
+    // the third until the oldest is evicted.
+    const oneDraftBytes = JSON.stringify({ name: "old.md", baseHash: "h", doc: BIG_DOC, updatedAt: 100 }).length;
+
+    const port = new QuotaPort(oneDraftBytes * 2 + 10);
+    const notices: string[][] = [];
+    const store = new DraftStore(port, { onQuotaEviction: (names) => notices.push(names) });
+    await store.saveDraft("old.md", "h", BIG_DOC, 100);
+    await store.saveDraft("newer.md", "h", BIG_DOC, 200);
+
+    const saved = await store.saveDraft("current.md", "h", BIG_DOC, 300);
+    expect(saved.name).toBe("current.md");
+    expect(await store.loadDraft("current.md")).toEqual(saved);
+    // Oldest-first: old.md is gone, the newer superseded draft survives.
+    expect(await store.loadDraft("old.md")).toBeNull();
+    expect(await store.loadDraft("newer.md")).not.toBeNull();
+    expect(notices).toEqual([["old.md"]]);
+  });
+
+  it("never evicts the draft being saved, and rethrows quota when nothing can be evicted", async () => {
+    const port = new QuotaPort(10); // smaller than any single draft record
+    const store = new DraftStore(port);
+    await expect(store.saveDraft("only.md", "h", DOC, 1)).rejects.toMatchObject({ name: "QuotaExceededError" });
+  });
+
+  it("does not evict anything for non-quota failures", async () => {
+    const port = new MemoryPort();
+    const failing: RecordStorePort = {
+      commitBatch: async (opId, writes) => {
+        // Let deletes through; fail saves with a non-quota error.
+        if (writes.every((write) => write.value === null)) return port.commitBatch(opId, writes);
+        throw new Error("adapter exploded");
+      },
+      get: (namespace, id) => port.get(namespace, id),
+      scan: (namespace) => port.scan(namespace),
+    };
+    const store = new DraftStore(failing);
+    await port.commitBatch("seed:1", [
+      {
+        namespace: DRAFT_NAMESPACE,
+        id: "keep.md",
+        value: JSON.stringify({ name: "keep.md", baseHash: "h", doc: DOC, updatedAt: 1 }),
+      },
+    ]);
+    await expect(store.saveDraft("x.md", "h", DOC, 2)).rejects.toThrow("adapter exploded");
+    expect(await store.loadDraft("keep.md")).not.toBeNull();
+  });
+
+  it("breaks updatedAt ties deterministically by draft name during quota eviction", async () => {
+    const oneDraftBytes = JSON.stringify({ name: "alpha.md", baseHash: "h", doc: BIG_DOC, updatedAt: 100 }).length;
+    const port = new QuotaPort(oneDraftBytes * 2 + 12);
+    const notices: string[][] = [];
+    const store = new DraftStore(port, { onQuotaEviction: (names) => notices.push(names) });
+    await store.saveDraft("zeta.md", "h", BIG_DOC, 100);
+    await store.saveDraft("alpha.md", "h", BIG_DOC, 100);
+
+    await store.saveDraft("current.md", "h", BIG_DOC, 200);
+    expect(await store.loadDraft("alpha.md")).toBeNull();
+    expect(await store.loadDraft("zeta.md")).not.toBeNull();
+    expect(notices).toEqual([["alpha.md"]]);
+  });
+
+  it("evicts multiple oldest drafts when freeing one draft is not enough", async () => {
+    const smallBytes = JSON.stringify({ name: "a.md", baseHash: "h", doc: DOC, updatedAt: 10 }).length;
+    const bigBytes = JSON.stringify({ name: "big.md", baseHash: "h", doc: BIG_DOC, updatedAt: 30 }).length;
+    const port = new QuotaPort(bigBytes + smallBytes - 1);
+    const notices: string[][] = [];
+    const store = new DraftStore(port, { onQuotaEviction: (names) => notices.push(names) });
+    await store.saveDraft("first.md", "h", DOC, 10);
+    await store.saveDraft("second.md", "h", DOC, 20);
+
+    const saved = await store.saveDraft("big.md", "h", BIG_DOC, 30);
+    expect(saved.name).toBe("big.md");
+    expect(await store.loadDraft("first.md")).toBeNull();
+    expect(await store.loadDraft("second.md")).toBeNull();
+    expect(notices).toEqual([["first.md", "second.md"]]);
+  });
+
+  it("recognises quota errors by name, legacy code, and message", () => {
+    expect(isQuotaExceededError(new DOMException("x", "QuotaExceededError"))).toBe(true);
+    expect(isQuotaExceededError(Object.assign(new Error("x"), { code: 22 }))).toBe(true);
+    expect(isQuotaExceededError(new Error("NS_ERROR_DOM_QUOTA_REACHED"))).toBe(true);
+    expect(isQuotaExceededError(new Error("adapter exploded"))).toBe(false);
+    expect(isQuotaExceededError("QuotaExceededError")).toBe(false);
+    expect(isQuotaExceededError(null)).toBe(false);
+  });
+});
+
 describe("parseDraft", () => {
   it("rejects non-JSON, non-objects, and records missing required fields", () => {
     expect(parseDraft(undefined)).toBeNull();
@@ -119,6 +259,9 @@ describe("parseDraft", () => {
     expect(parseDraft("42")).toBeNull();
     expect(parseDraft(JSON.stringify({ name: "x" }))).toBeNull();
     expect(parseDraft(JSON.stringify({ name: "x", baseHash: "h", updatedAt: 1 }))).toBeNull();
+    expect(parseDraft(JSON.stringify([]))).toBeNull();
+    expect(parseDraft(JSON.stringify({ name: "x", baseHash: "h", doc: DOC, updatedAt: -1 }))).toBeNull();
+    expect(parseDraft(JSON.stringify({ name: "x", baseHash: "h", doc: DOC, updatedAt: null }))).toBeNull();
   });
 });
 

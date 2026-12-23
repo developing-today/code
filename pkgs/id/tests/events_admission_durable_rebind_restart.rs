@@ -117,12 +117,30 @@ fn events_admission_durable_refuses_rebind_across_restart() {
         let admission = EventsAdmission::durable(tmp.path(), gate_alice(), Arc::new(AllowReauth));
         let storage = MemStorage::default();
         let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
-        let out = admission.admit(&mut store, op("ev-dur-rebind"), &env0, &ctx("alice", TENANT_A), 0).unwrap();
+        let out = admission
+            .admit(
+                &mut store,
+                op("ev-dur-rebind"),
+                &env0,
+                &ctx("alice", TENANT_A),
+                0,
+            )
+            .unwrap();
         assert!(matches!(out, EventsAdmissionOutcome::Committed { .. }));
     }
 
     let admission = EventsAdmission::durable(tmp.path(), gate_alice(), Arc::new(AllowReauth));
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, WaitingLimits::default(), 0).unwrap();
-    assert!(admission.admit(&mut store, op("ev-dur-rebind"), &env1, &ctx("alice", TENANT_A), 0).is_err());
+    assert!(
+        admission
+            .admit(
+                &mut store,
+                op("ev-dur-rebind"),
+                &env1,
+                &ctx("alice", TENANT_A),
+                0
+            )
+            .is_err()
+    );
 }

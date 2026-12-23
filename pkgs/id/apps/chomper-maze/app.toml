@@ -1,0 +1,23 @@
+[app]
+id = "chomper-maze"
+name = "Chomper Maze"
+version = "0.1.0"
+description = "Multi-stage 7x7 maze chase with power pellets, deterministic ghost AI, and replay overlay traces."
+primary_genre = "arcade"
+genres = ["arcade", "maze", "replay-overlay"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/chomper-maze"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/chomper-maze-web.wasm"
+purity = "pure"
+permissions = ["graph", "graph.read"]

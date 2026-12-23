@@ -59,6 +59,18 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
   graphical list renders line for line. Richer directory
   surfaces (presence detail, counted/uncounted writer sides)
   remain later #5782 slices.
+- Additional shipped modules and tests:
+  - trusted form widgets (`src/form.rs`, `tests/form_widgets.rs`,
+    #8938): pure form rendering and `form_result` / presentation-token
+    handling;
+  - client capability provider grant and local audit adapter
+    (`src/providers.rs`, `tests/provider_file_read_e2e.rs`, F13.7);
+  - optional graph neighborhood viewer command
+    (`src/commands/graph_view.rs`, `tests/graph_view.rs`, #10235);
+  - request-scoped offline working-set readiness projection
+    (`src/offline_working_set.rs`, `tests/offline_working_set.rs`);
+  - local-only Ollama tag suggestion boundary (`src/tag_suggestions.rs`,
+    invoked via `--suggest-tags <one-file>`).
 
 ## Recorded shells v1 capability statements
 
@@ -101,7 +113,8 @@ the equivalent `-dev` packages for your distribution first.
 ## Running
 
 ```sh
-cargo run -p id-native-shell -- --node <node-id> --capability <cap> [--world <name>] [--addr <ip:port>] [--no-relay]
+cargo run -p id-native-shell -- [--node <node-id> --capability <cap>] [--world <name>] [--addr <ip:port>]... [--no-relay]
+cargo run -p id-native-shell -- --suggest-tags <one-file>
 ```
 
 With `--world` the shell joins that world directly: host views
@@ -117,7 +130,12 @@ recents persist in `directory-marks.json` beside the client key
 file. The graphical list renders exactly the lines of the
 directory's accessible text table (`DirectoryApp::text_table`).
 Without `--node`/`--capability` the window opens without a
-session and the startup line on stdout says so.
+session and the startup line on stdout says so. Passing
+`--suggest-tags <one-file>` runs the separate interactive local-only
+Ollama tag-suggestion mode (`src/tag_suggestions.rs`, showing a
+disclosure and requiring explicit consent before sending file bytes
+locally); it cannot be combined with `--node`, `--capability`,
+`--world`, `--addr`, or `--no-relay`.
 
 Inside a session, key presses go to the world as the terminal's own
 `input` bytes. Ctrl+Shift+V and Shift+Insert paste the system
