@@ -228,8 +228,8 @@ proptest::proptest! {
 
         // Oracle: component-wise Meadowcap containment plus a subset of
         // signed permissions, scope, and grant lifetime.
-        prop_assert!(parent.area.contains(&child.area));
-        prop_assert!(parent.grant.permissions.covers(child.grant.permissions));
-        prop_assert_eq!(child.validate_child(&parent, parent_id), Ok(()));
+        proptest::prop_assert!(parent.area.contains(&child.area));
+        proptest::prop_assert!(parent.grant.permissions.covers(child.grant.permissions));
+        proptest::prop_assert_eq!(child.validate_child(&parent, parent_id), Ok(()));
     }
 }
