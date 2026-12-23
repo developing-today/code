@@ -146,7 +146,8 @@ try {
       observer.disconnect();
     }).observe(document,{childList:true});
   });
-  await native.reload();
+  // The home UI replaces the route when it selects a listing. Reopen Account explicitly.
+  await native.goto(home+"?account=1");
   const google=native.locator("#android-google");
   await google.waitFor();
   assert.equal(await google.getAttribute("href"),"/try/store/?native-google=1");

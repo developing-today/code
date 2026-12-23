@@ -34,6 +34,26 @@ try {
   assert.equal(await page.locator("#android-google").count(),0);
   await page.locator("#close").tap();
   console.log("PASS: compact home, verified ID, settings and unavailable Android provider");
+  // Isolate the host from the guest, which has its own mobile browser tests.
+  await page.route("**/try/player/?app=chess*",route=>route.fulfill({contentType:"text/html",body:"<main>Chess</main>"}));
+  await page.locator("#games").tap();
+  await page.locator('#directory-list button[data-id="chess"]').tap();
+  const session=page.locator("#player.immersive[open] #session");
+  await session.waitFor();
+  await page.waitForFunction(()=>!document.fullscreenEnabled || document.fullscreenElement===document.documentElement);
+  for (const [width,height] of [[342,690],[730,350]]) {
+    await page.setViewportSize({width,height});
+    await page.waitForFunction(()=>{
+      const rect=document.querySelector("#session").getBoundingClientRect();
+      return rect.x===0 && rect.y===0 && rect.width===innerWidth && rect.height===innerHeight;
+    });
+  }
+  await page.locator("#stop").tap();
+  await session.waitFor({state:"hidden"});
+  await page.waitForFunction(()=>!document.fullscreenElement);
+  await page.setViewportSize({width:342,height:690});
+  await page.goto(home);
+  console.log("PASS: browser fullscreen, edge-to-edge game and exit in both orientations");
   await page.locator(".quick-links a",{hasText:"Forums"}).tap();
   const reader=page.locator("[data-public-room][data-primary]");
   await reader.locator(".forum-index a").first().waitFor();

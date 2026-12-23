@@ -2272,6 +2272,24 @@ async function download(x) {
 }
 const beginVisit = presenceClient(api);
 let playerActive = false;
+let gameFullscreen=null;
+function enterGameFullscreen() {
+  // Only a real Play gesture can request the browser surface. The modal
+  // fills the viewport independently when a host declines the request.
+  if (!document.fullscreenEnabled || document.fullscreenElement ||
+      !navigator.userActivation?.isActive || window!==window.top) return;
+  const root=document.documentElement;
+  const request=root.requestFullscreen({navigationUI:"hide"}).then(()=>true,()=>false);
+  gameFullscreen=request;
+}
+function releaseGameFullscreen() {
+  const request=gameFullscreen;
+  gameFullscreen=null;
+  request?.then(granted=>{
+    if (granted && !playerActive && document.fullscreenElement===document.documentElement)
+      document.exitFullscreen().catch(()=>{});
+  });
+}
 async function launch(x,shard) {
   if (!Number.isSafeInteger(shard) || shard < 1 || shard > x.shards) throw new Error("Choose a valid shard.");
   send("launch");
@@ -2300,11 +2318,13 @@ async function launch(x,shard) {
   session = data.actor.guest ? null : beginVisit({id:x.id,shard,owner:data.actor.id});
   playerActive = true;
   $("#player").showModal();
+  if ($("#player").classList.contains("immersive")) enterGameFullscreen();
   if (session) await ping(session);
 }
 function leave(hidden = false) {
   if (!playerActive) return;
   playerActive = false;
+  releaseGameFullscreen();
   $("#session").removeAttribute("src");
   $("#session").hidden = true;
   const previous = directoryState;
