@@ -19,6 +19,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "parse_canonical_u64": (
+        "parse_canonical_u64 : Str -> Try(U64, [Invalid])\nparse_canonical_u64 = |raw| {\n    bytes = Str.to_utf8(raw)\n    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {\n        Err(Invalid)\n    } else {\n        match U64.from_str(raw) {\n            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }\n            Err(_) => Err(Invalid)\n        }\n    }\n}\n",
+        "RocText.canonical_u64",
+    ),
     "json_quote": (
         'json_quote : Str -> Str\njson_quote = |text| {\n    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {\n        if b == 34 { List.concat(out, [92, 34]) }\n        else if b == 92 { List.concat(out, [92, 92]) }\n        else if b == 10 { List.concat(out, [92, 110]) }\n        else if b == 13 { List.concat(out, [92, 114]) }\n        else if b == 9 { List.concat(out, [92, 116]) }\n        else if b < 32 {\n            hi = b / 16\n            lo = b % 16\n            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])\n        } else {\n            List.append(out, b)\n        }\n    })\n    match Str.from_utf8(List.append(escaped, 34)) {\n        Ok(s) => s\n        Err(_) => "\\"\\""\n    }\n}\n',
         "JsonText.quote",

@@ -1,6 +1,7 @@
 import daily.Daily
 import replay.Overlay
 import json.JsonText
+import lib.RocText
 
 ## Daily Lexicon — daily seeded five-letter word & trivia sprint.
 ## Wraps id-daily-lexicon (duplicate-aware G/Y/. grading, daily state, replay
@@ -311,19 +312,6 @@ record_cmd = |m, raw_cmd| {
     }
 }
 
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 parse_i64_token : Str -> Try(I64, [Invalid])
 parse_i64_token = |raw| {
     if raw == "" {
@@ -333,12 +321,12 @@ parse_i64_token = |raw| {
             Ok(s) => s
             Err(_) => ""
         }
-        match parse_canonical_u64(rest) {
+        match RocText.canonical_u64(rest) {
             Ok(mag) => Ok(0.I64 - U64.to_i64_wrap(mag))
             Err(_) => Err(Invalid)
         }
     } else {
-        match parse_canonical_u64(raw) {
+        match RocText.canonical_u64(raw) {
             Ok(mag) => Ok(U64.to_i64_wrap(mag))
             Err(_) => Err(Invalid)
         }
@@ -613,7 +601,7 @@ update = |m, _pid, raw| {
         if List.len(parts) != 2 {
             { ..m, notice: "Usage: seed <nonnegative integer>" }
         } else {
-            match parse_canonical_u64(arg) {
+            match RocText.canonical_u64(arg) {
                 Ok(n) => {
                     fresh = init(n)
                     { ..fresh, notice: "Loaded seed ${fresh.seed.to_str()} (daily #${fresh.day.to_str()})." }
@@ -729,7 +717,7 @@ cmd_day = |m, arg, argc| {
     if argc != 2 {
         { ..m, notice: "Usage: day <nonnegative integer>" }
     } else {
-        match parse_canonical_u64(arg) {
+        match RocText.canonical_u64(arg) {
             Err(_) => { ..m, notice: "Usage: day <nonnegative integer> (e.g. 'day 7')." }
             Ok(day) => {
                 ans = Daily.solution(day)
@@ -752,7 +740,7 @@ cmd_sprint = |m, arg, argc| {
     picked_res = if argc <= 1 or arg == "" {
         Ok((m.seed + m.round * 37 + m.games_played * 13) % n)
     } else if argc == 2 {
-        match parse_canonical_u64(arg) {
+        match RocText.canonical_u64(arg) {
             Ok(v) => Ok(v % n)
             Err(_) => Err(Invalid)
         }
@@ -917,7 +905,7 @@ cmd_replay = |m, arg1, arg2, argc| {
                 }
             }
             "seek" => {
-                match parse_canonical_u64(arg2) {
+                match RocText.canonical_u64(arg2) {
                     Ok(tick) => {
                         ctrl = Overlay.seek_clamped(m.replay_ctrl, dur, tick)
                         { ..m, inspect: "replay", replay_ctrl: ctrl, notice: "Seeked to tick ${Overlay.playhead_tick(ctrl).to_str()}/${dur.to_str()}." }
@@ -926,7 +914,7 @@ cmd_replay = |m, arg1, arg2, argc| {
                 }
             }
             "speed" => {
-                match parse_canonical_u64(arg2) {
+                match RocText.canonical_u64(arg2) {
                     Ok(spd) => {
                         ctrl = Overlay.set_speed_x100(m.replay_ctrl, spd)
                         { ..m, inspect: "replay", replay_ctrl: ctrl, notice: "Replay speed set to ${ctrl.speed_x100.to_str()}% (x100)." }
@@ -954,7 +942,7 @@ cmd_replay = |m, arg1, arg2, argc| {
                                 Ok(s) => s
                                 Err(_) => ""
                             }
-                            match parse_canonical_u64(num_s) {
+                            match RocText.canonical_u64(num_s) {
                                 Ok(n) => { ..m, inspect: "replay", replay_filter: LastN(n), notice: "Replay filter: last ${n.to_str()} attempts." }
                                 Err(_) => { ..m, inspect: "replay", notice: "Usage: replay filter all|wins|fails|last<n>" }
                             }
@@ -1327,7 +1315,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["DL1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= max_seed or count > max_command_log {
                         init(0)
