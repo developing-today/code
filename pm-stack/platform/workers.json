@@ -40,7 +40,7 @@
       "workflow": "pm-dispatch-hosted-deploy.yml",
       "address": "https://pm-dispatch-hosted.developing-today.workers.dev",
       "next": "Wake-decision slice (lane 2137-C, 2026-12-01): the cron claims the dispatch_driver lease as hosted and records dispatch_wake_cycles evaluations; the driver door serves fallback claimants. Serving version + drill evidence on #16850. Remainder: the laptop host process claiming through the door for real (needs the laptop leg back).",
-      "lastDeployedCommit": "aa926542455e40a4a4075a9805bddcbc2335c357"
+      "lastDeployedCommit": "6a868fa963c7450927e3bf109bb35705e6589deb"
     },
     {
       "name": "message-bridge",
