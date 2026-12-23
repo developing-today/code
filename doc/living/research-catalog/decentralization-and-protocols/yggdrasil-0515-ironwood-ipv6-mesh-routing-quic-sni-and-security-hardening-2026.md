@@ -26,14 +26,15 @@ Yggdrasil (`yggdrasil-network/yggdrasil-go`, LGPLv3 with linking exception) is a
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Yggdrasil (`0.5.15+`, Ironwood) | Tailscale / WireGuard (`KubeSpan`) | Reticulum (`RNS`) |
-| :--- | :--- | :--- | :--- |
-| Coordination | Zero central coordination server (pure mesh) | Control plane / discovery server | Zero central coordination (delay-tolerant, 500B MTU) |
-| Interface | Standard OS TUN IPv6 (`200::/7` + `300::/64` subnets) | IPv4/IPv6 WireGuard TUN | Custom cryptographic transport (non-IP) |
-| Throughput & latency | Spanning-tree stretch can add hops vs. direct WireGuard | Direct 1-hop UDP (DERP fallback) | Low-bandwidth RF/LoRa/serial + IP |
-| Key/address security | Static key-bound IPv6; `300::/64` prefix brute-force caveat (`#779`) | Rotating Noise keys + ACLs | Cryptographic destination hashes |
+| Dimension            | Yggdrasil (`0.5.15+`, Ironwood)                                      | Tailscale / WireGuard (`KubeSpan`) | Reticulum (`RNS`)                                    |
+| :------------------- | :------------------------------------------------------------------- | :--------------------------------- | :--------------------------------------------------- |
+| Coordination         | Zero central coordination server (pure mesh)                         | Control plane / discovery server   | Zero central coordination (delay-tolerant, 500B MTU) |
+| Interface            | Standard OS TUN IPv6 (`200::/7` + `300::/64` subnets)                | IPv4/IPv6 WireGuard TUN            | Custom cryptographic transport (non-IP)              |
+| Throughput & latency | Spanning-tree stretch can add hops vs. direct WireGuard              | Direct 1-hop UDP (DERP fallback)   | Low-bandwidth RF/LoRa/serial + IP                    |
+| Key/address security | Static key-bound IPv6; `300::/64` prefix brute-force caveat (`#779`) | Rotating Noise keys + ACLs         | Cryptographic destination hashes                     |
 
 ### Key Failure Modes
+
 - **Routing Stretch & Tree Churn**: Even with 2026 cost + tree-distance fixes, compact spanning-tree routing can take higher-latency multi-hop paths than direct WireGuard unless nodes peer directly.
 - **`300::/64` Prefix Collision Caveat**: Historically noted (`#779`), truncating public keys into a `/64` routed subnet has lower collision resistance than full 256-bit keys, so critical services should still authenticate peers at the application/TLS/Noise layer ([Issue #779](https://github.com/yggdrasil-network/yggdrasil-go/issues/779)).
 - **Platform Packaging Friction**: Windows 11 MSI installers hit WiX/packaging regressions (`#1288`), and an official App Store iOS release has lagged (`#1025`), while Linux/Debian (`0.5.15` in sid) and Android remain well-supported ([Issue #1288](https://github.com/yggdrasil-network/yggdrasil-go/issues/1288), [Debian Sid](https://debian.pkgs.org/sid/debian-main-arm64/golang-github-yggdrasil-network-yggdrasil-go-dev_0.5.15-1_all.deb.html)).

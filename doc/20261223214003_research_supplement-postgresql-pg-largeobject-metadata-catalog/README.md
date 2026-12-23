@@ -11,11 +11,11 @@ Added in PostgreSQL 9.0, `pg_largeobject_metadata` stores ownership and access-c
 
 ## 2. Schema Definition & Column Semantics
 
-| Column | Type | Reference | Semantics |
-| --- | --- | --- | --- |
-| `oid` | `oid` | Row identifier | Unique OID identifying the Large Object (`loid` in `pg_largeobject`). |
-| `lomowner` | `oid` | `pg_authid.oid` | OID of the role owning the Large Object (updated via `ALTER LARGE OBJECT ... OWNER TO`). |
-| `lomacl` | `aclitem[]` | Access Control List | Explicit read/write privilege entries for the Large Object (variable-length `CATALOG_VARLEN` field). |
+| Column     | Type        | Reference           | Semantics                                                                                            |
+| ---------- | ----------- | ------------------- | ---------------------------------------------------------------------------------------------------- |
+| `oid`      | `oid`       | Row identifier      | Unique OID identifying the Large Object (`loid` in `pg_largeobject`).                                |
+| `lomowner` | `oid`       | `pg_authid.oid`     | OID of the role owning the Large Object (updated via `ALTER LARGE OBJECT ... OWNER TO`).             |
+| `lomacl`   | `aclitem[]` | Access Control List | Explicit read/write privilege entries for the Large Object (variable-length `CATALOG_VARLEN` field). |
 
 ## 3. Lifecycle & Access Invariants
 
