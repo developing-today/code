@@ -7,16 +7,17 @@ const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
 try {
   const page=await browser.newPage({viewport:{width:360,height:680},hasTouch:true,serviceWorkers:"block"});
   page.on("pageerror",err=>console.error(err.message));
+  page.on("response",response=>{if(response.status()>=400) console.error(response.status(),response.url().split("?")[0]);});
   await page.route(origin+"/try/super/",route=>route.fulfill({contentType:"text/html",
     body:'<body style="margin:0"><iframe style="width:100%;height:100%;border:0" src="/try/player/?app=asteroids&cabinet=1"></iframe>'}));
-  for(const path of ["player.mjs","player.css","club/flight.mjs"]){
+  for(const path of ["player.mjs","player.css","club/flight.mjs","graph-sync.mjs"]){
     await page.route(origin+"/try/player/"+path,route=>route.fulfill({
       path:"player/"+path,contentType:path.endsWith(".css")?"text/css":"text/javascript"}));
   }
   await page.goto(origin+"/try/super/",{waitUntil:"domcontentloaded"});
   const frame=page.frameLocator("iframe");
   const stick=frame.locator(".flight-stick"), fire=frame.getByRole("button",{name:"Fire",exact:true});
-  await stick.waitFor({timeout:45000});
+  await frame.locator('body[data-state="ready"] .flight-stick').waitFor({timeout:30000});
   assert.equal(await frame.locator("#step").isVisible(),false);
   assert.equal(await frame.locator("#restart").isVisible(),false);
   const cdp=await page.context().newCDPSession(page);
