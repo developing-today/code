@@ -90,12 +90,16 @@ impl Problem {
     }
 
     /// Adds one extension member (RFC 9457 §3.2). Names colliding
-    /// with the standard members are the caller's responsibility;
-    /// the standard members always win on the wire because they are
-    /// serialized from their dedicated fields.
+    /// with the five standard RFC 9457 §3.1 members (`type`, `title`,
+    /// `status`, `detail`, `instance`) are ignored so `#[serde(flatten)]`
+    /// can neither overwrite standard fields in `serde_json::Value` nor
+    /// emit duplicate JSON keys on the wire.
     #[must_use]
     pub fn with_extension(mut self, name: impl Into<String>, value: Value) -> Self {
-        self.extensions.insert(name.into(), value);
+        let name = name.into();
+        if !is_reserved_member(&name) {
+            self.extensions.insert(name, value);
+        }
         self
     }
 
@@ -104,6 +108,10 @@ impl Problem {
     pub fn status_code(&self) -> StatusCode {
         StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
     }
+}
+
+fn is_reserved_member(name: &str) -> bool {
+    matches!(name, "type" | "title" | "status" | "detail" | "instance")
 }
 
 impl IntoResponse for Problem {
@@ -205,5 +213,44 @@ mod tests {
                 "detail": "invalid or expired identity token",
             })
         );
+    }
+
+    /// Oracle: RFC 9457 §3.1/§3.2 — extension members cannot collide
+    /// with reserved standard member names or emit duplicate JSON keys.
+    #[test]
+    fn with_extension_ignores_reserved_standard_member_names() {
+        let problem = Problem::new(
+            StatusCode::BAD_REQUEST,
+            "https://example.com/problems/invalid-input",
+            "Invalid input",
+        )
+        .with_detail("field was invalid")
+        .with_instance("/api/items/1")
+        .with_extension("type", json!("https://attacker.example/spoof"))
+        .with_extension("title", json!("Spoofed"))
+        .with_extension("status", json!(200))
+        .with_extension("detail", json!("spoofed detail"))
+        .with_extension("instance", json!("/spoofed"))
+        .with_extension("retry_after", json!(30));
+
+        let value = serde_json::to_value(&problem).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "type": "https://example.com/problems/invalid-input",
+                "title": "Invalid input",
+                "status": 400,
+                "detail": "field was invalid",
+                "instance": "/api/items/1",
+                "retry_after": 30,
+            })
+        );
+
+        let raw = serde_json::to_string(&problem).unwrap();
+        assert_eq!(raw.matches("\"type\":").count(), 1);
+        assert_eq!(raw.matches("\"title\":").count(), 1);
+        assert_eq!(raw.matches("\"status\":").count(), 1);
+        assert_eq!(raw.matches("\"detail\":").count(), 1);
+        assert_eq!(raw.matches("\"instance\":").count(), 1);
     }
 }
