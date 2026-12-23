@@ -1016,22 +1016,16 @@ function mount(room,embed) {
         status.textContent = "Publishing…";
         persist();
         const queueKey = "id.launchpad.outbox.v1";
-        const readQueue = () => {
-          try {
-            const raw = JSON.parse(localStorage.getItem(queueKey) || "[]");
-            return Array.isArray(raw) ? raw : [];
-          } catch { return []; }
-        };
-        const writeQueue = (list) => {
-          try { localStorage.setItem(queueKey, JSON.stringify(list.slice(-20))); } catch {}
-        };
         try {
           await request(room, null, pending);
         } catch (sendError) {
           if (!sendError?.status && !pending.imageData && !pending.image) {
-            const items = readQueue().filter(x => !(x?.kind === "public" && x.room === room && x.payload?.nonce === pending.nonce));
+            const queued = JSON.parse(localStorage.getItem(queueKey) || "[]");
+            if (!Array.isArray(queued)) throw Error("Could not read queued posts. Keep your draft and retry online.");
+            const items = queued.filter(x => !(x?.kind === "public" && x.room === room && x.viewer === pending.viewer && x.payload?.nonce === pending.nonce));
+            if (items.length >= 20) throw Error("Offline queue full. Keep your draft and retry online.");
             items.push({ kind: "public", room, viewer: pending.viewer ?? null, payload: pending, queuedAt: Date.now() });
-            writeQueue(items);
+            localStorage.setItem(queueKey, JSON.stringify(items));
             pending = undefined;
             drafts?.select();
             input.value = title.value = "";
@@ -1090,12 +1084,13 @@ function mount(room,embed) {
                   x?.payload?.nonce ? `n:${x.room}:${x.viewer}:${x.payload.nonce}` : `j:${JSON.stringify(x)}`
                 ));
                 const latest = JSON.parse(localStorage.getItem("id.launchpad.outbox.v1") || "[]");
-                const base = Array.isArray(latest) ? latest : allQueued;
+                if (!Array.isArray(latest)) throw Error("Invalid offline queue.");
+                const base = latest;
                 localStorage.setItem("id.launchpad.outbox.v1", JSON.stringify(
                   base.filter(x => {
                     const key = x?.payload?.nonce ? `n:${x.room}:${x.viewer}:${x.payload.nonce}` : `j:${JSON.stringify(x)}`;
                     return !droppedKeys.has(key);
-                  }).slice(-20),
+                  }),
                 ));
               }
             }

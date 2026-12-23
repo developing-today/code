@@ -1648,16 +1648,20 @@ test("Wave 1 #28294/#28327 oracle: world.mjs oncommand sanitization, surrogate-s
   // 96 corrupt sockets at LIMIT cap are swept on fetch() so callers are not locked out with 503.
   const { db, sql, transactionSync } = makeSqliteStorage();
   t.after(() => db.close());
-  const corrupt96 = Array.from({ length: 96 }, () => ({
+  const corrupt96 = Array.from({ length: 96 }, (_, i) => ({
     readyState: 1,
     code: null,
-    deserializeAttachment() { throw new Error("corrupt"); },
+    deserializeAttachment() {
+      if (i % 6 === 0) throw new Error("corrupt");
+      return [null, null, {}, "bad", {at: NaN}, {at: "0"}][i % 6];
+    },
     serializeAttachment() {},
     close(code) { this.code = code; this.readyState = 3; },
   }));
+  let peers = corrupt96;
   const world = new SuperWorld({
     storage: { sql, transactionSync, getAlarm: async () => null, setAlarm: async () => {} },
-    getWebSockets: () => corrupt96,
+    getWebSockets: () => peers,
     acceptWebSocket() {},
   });
   const prevPair = globalThis.WebSocketPair;
@@ -1680,6 +1684,18 @@ test("Wave 1 #28294/#28327 oracle: world.mjs oncommand sanitization, surrogate-s
     }));
     assert.equal(res.status, 101, "96 corrupt sockets must be reclaimed instead of returning 503 Full");
     assert.ok(corrupt96.every((s) => s.code === 1011));
+    const visit = () => world.fetch(new Request("https://launch.test/api/super/world", {
+      headers: { Upgrade: "websocket", "X-Super-Place": OWNER_32, "X-Super-Actor": VISITOR_32 },
+    }));
+    peers = Array.from({length: 8}, () => makeSocket(VISITOR_32, OWNER_32));
+    assert.equal((await visit()).status, 503);
+    peers[0].serializeAttachment({});
+    assert.equal((await visit()).status, 101);
+    assert.equal(peers.shift().code, 1011);
+    peers[0].serializeAttachment(null);
+    await world.alarm();
+    assert.equal(peers.shift().code, 1011);
+    assert.ok(peers.every(s => s.readyState === 1));
   } finally {
     globalThis.WebSocketPair = prevPair;
     globalThis.Response = prevRes;
@@ -1758,3 +1774,21 @@ test("parkEdits single-slot hardening (#28327): preserves lastConfirmed across f
   }
 });
 
+
+test("#28327 oracle: delayed private pet names reach only the original live session", async (t) => {
+  const { db, sql, transactionSync } = makeSqliteStorage();
+  t.after(() => db.close());
+  const world = new SuperWorld({storage: {sql, transactionSync}, getWebSockets: () => []}, {SUPER_WORLD: {}});
+  for (const change of [null, {denied:true}, {user:VISITOR_32}, {player:{id:VISITOR_32}}, {opened:1}, {at:null}]) {
+    const ws = makeSocket(OWNER_32);
+    ws.serializeAttachment({...ws.deserializeAttachment(), player:{id:OWNER_32}});
+    world._callFriends = async () => {
+      ws.serializeAttachment({...ws.deserializeAttachment(), ...change});
+      return {pet:"private"};
+    };
+    await world.webSocketMessage(ws, JSON.stringify({type:"friends", op:"list_petnames", request:1}));
+    assert.equal(ws.packets.length, change ? 0 : 1);
+    if (!change) assert.equal(ws.packets[0].pet, "private");
+    if (change?.opened) assert.equal(ws.code, 4003);
+  }
+});

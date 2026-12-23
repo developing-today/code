@@ -1098,7 +1098,10 @@ test('R4 revoked reception_greeter & malformed pose null-guard oracle',async t=>
     deserializeAttachment:()=>structuredClone(att)}
   sockets.push(ws)
   await world.webSocketMessage(ws,JSON.stringify({type:'hi',key:'a'.repeat(36),batch:1}))
-  const issued=world.issueAchievement(u1,'reception_greeter',{worldProof:'chat:seed',now:clock})
+  // Oracle: the world uses the signer's normalized reference boundaries.
+  assert.equal(world.issueAchievement(u1,'reception_greeter',{runId:'p%6Fol',now:clock}),null)
+  assert.equal(world.issueAchievement(u1,'reception_greeter',{worldProof:'p%6Fol',now:clock}),null)
+  const issued=world.issueAchievement(u1,'reception_greeter',{worldProof:'carpool:42',now:clock})
   assert.ok(issued?.proofId)
   await world.webSocketMessage(ws,JSON.stringify({type:'achievement-display',achievementId:'reception_greeter'}))
   assert.equal(ws.packets.at(-1).badge.id,'reception_greeter')
