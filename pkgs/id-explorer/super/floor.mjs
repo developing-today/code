@@ -133,7 +133,8 @@ export function floor(api) {
   place('shelf',726,1796,206,62)
   place('shelf',792,1697,72,136)
   place('sink',552,1796,132,62,'Sink')
-  place('fridge',446,1788,76,78,'Fridge')
+  // paintY=1841 orders the fridge after the South wall cutaway extrusion (y=1840) so the lower handle stays unoccluded.
+  place('fridge',446,1788,76,78,'Fridge',{paintY:1841})
   seat(346,1662,'metal',{facing:'n'})
   seat(278,1662,'metal',{facing:'n'})
   let slot=0
