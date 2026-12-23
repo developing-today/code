@@ -461,8 +461,11 @@ export default {
         // never used to select or authorize a route.
         const directory = new PersistentHostedAccountDirectory(env.HOSTED_DIRECTORY);
         try {
-          const routeMetadata = await directory.findRoutingMetadataByBindingId(bindingId);
-          const legacyRecord = await directory.findLegacyByBindingId(bindingId);
+          // Two independent reads: run them together, one round trip.
+          const [routeMetadata, legacyRecord] = await Promise.all([
+            directory.findRoutingMetadataByBindingId(bindingId),
+            directory.findLegacyByBindingId(bindingId),
+          ]);
           if (legacyRecord && routeMetadata) {
             throw new FailClosed(
               503,
