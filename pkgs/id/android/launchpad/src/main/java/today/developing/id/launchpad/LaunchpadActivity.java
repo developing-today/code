@@ -30,6 +30,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -51,7 +52,7 @@ public final class LaunchpadActivity extends Activity {
     private final Rows rows = new Rows();
     private String filter = "All", status = "Loading…", pending;
     private EditText query;
-    private TextView summary, message;
+    private TextView summary, storageSummary, message;
     private Button refresh;
     private AccountBadge badge;
     private LaunchpadAudio audio;
@@ -162,6 +163,12 @@ public final class LaunchpadActivity extends Activity {
         refresh = button("Refresh", () -> load(false), false);
         info.addView(refresh);
         root.addView(info);
+        storageSummary = label("", 13, MUTED);
+        storageSummary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout.LayoutParams storageSlot = margin(2);
+        storageSlot.bottomMargin = dp(4);
+        root.addView(storageSummary, storageSlot);
+        refreshStorageSummary();
 
         message = label("No matches. Try a shorter search or a different filter.", 16, MUTED);
         message.setGravity(Gravity.CENTER);
@@ -248,6 +255,7 @@ public final class LaunchpadActivity extends Activity {
             }
         }
         filter();
+        refreshStorageSummary();
         // Restore the saved scroll index AND its pixel offset, clamped to
         // whatever the (possibly filtered) catalog now shows; the old code
         // dropped the offset and skipped out-of-range positions entirely.
@@ -276,6 +284,14 @@ public final class LaunchpadActivity extends Activity {
                 ? loaded ? "Catalog unavailable. Refresh when connected." : "Opening catalog…"
                 : "No matches. Try a shorter search or a different filter.");
         rows.notifyDataSetChanged();
+    }
+
+    private void refreshStorageSummary() {
+        if (storageSummary == null || isDestroyed() || isFinishing()) return;
+        File filesDir = getFilesDir();
+        OfflineBundleStore store = new OfflineBundleStore(filesDir);
+        StorageQuota.Snapshot snapshot = StorageQuota.inspect(store, StorageQuota.usableBytesFor(filesDir));
+        storageSummary.setText(StorageQuota.formatHeaderSummary(snapshot));
     }
 
     private JSONObject find(String id) {
@@ -340,6 +356,7 @@ public final class LaunchpadActivity extends Activity {
         if (audio != null) audio.resume();
         badge.resume();
         updates.resume();
+        refreshStorageSummary();
         NativeAppearance.apply(this);
         if (dialog != null && dialog.isShowing()) {
             NativeAppearance.applyRow(this, dialog.findViewById(android.R.id.content));
@@ -441,6 +458,21 @@ public final class LaunchpadActivity extends Activity {
         }
         body.addView(play, margin(18));
         body.addView(label(options.hint, 13, MUTED), margin(8));
+        OfflineBundleStore offlineStore = new OfflineBundleStore(getFilesDir());
+        if (offlineStore.isInstalled(id)) {
+            long appBytes = StorageQuota.inspect(offlineStore, 0L).bytesFor(id);
+            String appSize = StorageQuota.formatBytes(appBytes);
+            String appTitle = x.optString("title", id);
+            body.addView(button("Remove offline copy (" + appSize + ")", () -> {
+                if (StorageQuota.evictApp(offlineStore, id)) {
+                    refreshStorageSummary();
+                    details(x, room);
+                    notice("Removed offline copy of " + appTitle + " (" + appSize + ").");
+                } else {
+                    notice("Could not remove offline copy of " + appTitle + ".");
+                }
+            }, false), margin(8));
+        }
 
         String discussion = Catalog.discussion(x);
         if (discussion != null) {
