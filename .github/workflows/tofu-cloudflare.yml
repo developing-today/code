@@ -452,9 +452,10 @@ jobs:
               for rec in probe_list(f"/zones/{zid}/dns_records"):
                   rec.setdefault("zone_id", zid)
                   dns_records.append(rec)
-              for rs in probe_list(f"/zones/{zid}/rulesets"):
-                  rs.setdefault("zone_id", zid)
-                  rulesets.append(rs)
+              for rs in (probe_result(f"/zones/{zid}/rulesets") or []):
+                  if isinstance(rs, dict):
+                      rs.setdefault("zone_id", zid)
+                      rulesets.append(rs)
               settings_res = probe_result(f"/zones/{zid}/settings")
               for st in (settings_res or []):
                   if isinstance(st, dict):
