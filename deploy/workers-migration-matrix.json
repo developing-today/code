@@ -10,8 +10,8 @@
     "excluded_wrangler_configs": 5,
     "census_live_only": 2,
     "companion_configs": 6,
-    "baseline_missing_workers": 10,
-    "baseline_missing_registered_workers": 2,
+    "baseline_missing_workers": 9,
+    "baseline_missing_registered_workers": 1,
     "promote_before_health": 4,
     "distinct_secret_names": 31,
     "by_family": {
@@ -21,8 +21,8 @@
       "d-external": 11
     },
     "by_status": {
-      "bespoke": 12,
-      "bespoke-baseline-missing": 2,
+      "bespoke": 13,
+      "bespoke-baseline-missing": 1,
       "census-live-no-source": 2,
       "excluded": 5,
       "source-preserved-no-workflow": 4,
@@ -35,7 +35,6 @@
     "agent-inbox",
     "drive-door",
     "fleet-gh-cache",
-    "id-hosted-worker",
     "id-mail",
     "ledger-svc",
     "muse-agent-handoff",
@@ -529,7 +528,7 @@
     {
       "unit_id": "id-hosted-worker",
       "family": "b-bespoke",
-      "secondary_families": ["e-baseline-missing"],
+      "secondary_families": [],
       "source_kind": "worker",
       "wrangler_config": "pkgs/id/hosted-worker/wrangler.toml",
       "current_workflow": ".github/workflows/id-hosted-worker-deploy.yml",
@@ -540,13 +539,13 @@
       "protected_environments": [],
       "health_url": "https://id-hosted-worker.developing-today.workers.dev/v1/objects/smoke",
       "version_expect_field": null,
-      "last_deployed_commit": null,
-      "baseline_missing": true,
+      "last_deployed_commit": "b441ca0c9814b65da543ec8bd1c9c099f894c95d",
+      "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_CONTAINERS_TOKEN"],
       "target_adapter": "fleet-deploy-cf-versions",
       "migration_issue": 28196,
       "migration_action": "Migrate .github/workflows/id-hosted-worker-deploy.yml onto staged versions + /version SHA recording (#28196/#28197); restore WFP TENANT_WORKERS (10121) and FedRAMP R2 (10003) once entitlements resolve (#28660).",
-      "status": "bespoke-baseline-missing",
+      "status": "bespoke",
       "notes": "Reclassified out of exclusions into deploy/units.json kind='worker' (build.target=pkgs/id/hosted-worker/wrangler.deploy.toml). pm-stack/platform/workers.json remains state='not deployed' pending pm-console-edge WORKER_BINDINGS/wrangler.jsonc follow-up so gating worker-checks.test.ts stays green. Deploys via wrangler.deploy.toml (#27686); fails closed with HTTP 503 on /v1/objects/smoke (front_door_auth_unconfigured) and /v1/internal/migrations/status (migration_operator_disabled). Primary config field stays wrangler.toml; companion_configs[] tracks wrangler.deploy.toml (production-deploy-config) and wrangler.test.toml (local-test-config)."
     },
     {
