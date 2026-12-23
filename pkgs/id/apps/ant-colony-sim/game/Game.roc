@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # Ant Colony: pheromone foraging on a 24 by 12 grid.
 #
@@ -152,7 +153,7 @@ over = |model| model.ticks >= tick_cap or model.stored == total_food
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" {
         { ..init(model.seed), outcome: "reset" }
     } else if trimmed == "tick" {
@@ -414,7 +415,7 @@ snapshot = |model| "ant-colony v1 seed ${model.seed.to_str()} tick ${model.ticks
 
 restore : Str -> Model
 restore = |text| {
-    words = Str.split_on(trim_ascii(text), " ")
+    words = Str.split_on(RocText.trim(text), " ")
     seed = digits_any(List.get(words, 3) ?? "")
     ticks = digits_any(List.get(words, 5) ?? "")
     shape = List.len(words) == 6 and List.get(words, 0) == Ok("ant-colony") and List.get(words, 1) == Ok("v1") and List.get(words, 2) == Ok("seed") and List.get(words, 4) == Ok("tick")
@@ -461,28 +462,6 @@ string_field = |value, key|
 
         Err(_) => ""
     }
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
 
 # --- tests -----------------------------------------------------------------
 # Golden values come from an independent Python model of the same rules.

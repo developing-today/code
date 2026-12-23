@@ -1,6 +1,7 @@
 import roguelike.RunHistory
 import roguelike.Progression
 import graph.Graph
+import lib.RocText
 
 # Two-floor dungeon. A deterministic seed chooses gates, wells, key rooms
 # and orientation. All commands consume one lantern turn except invalid
@@ -515,20 +516,14 @@ records = |m| {
     "{${table},\"score\":${points},\"depth\":${m.depth.to_str()},\"turns\":${m.turns.to_str()},\"hp\":${m.hp.to_str()},\"gold\":${m.gold.to_str()},\"run_history\":${RunHistory.encode_ledger_json(m.ledger)},\"run_stats\":${RunHistory.encode_stats_json(RunHistory.compute_stats(m.ledger))},\"ghosts\":[${ghosts_json}],\"progression\":${Progression.encode_profile_json(m.profile)},\"heat\":${heat_json},\"graph_records\":${graph_plan_json(m)},\"app_result\":${result}}"
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 number : List(U8), U64, U64 -> U64
-number = |bytes, start, len| match U64.from_str(as_text(List.sublist(bytes, { start: start, len: len }))) {
+number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
     Ok(n) => n
     Err(_) => 0
 }
 
 play : Model, Str -> Model
-play = |start, tape| List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, as_text([c])))
+play = |start, tape| List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, RocText.text_of([c])))
 
 # Two-byte version, seven seed digits and one level digit. Invalid inputs
 # and events past the finish cannot become part of the canonical replay.
@@ -546,7 +541,7 @@ restore = |s| {
         if level < 1 or level > 3 { init(0) }
         else {
             start = { ..init(seed), difficulty: level, hp: vitality(level) }
-            replay = play(start, as_text(List.drop_first(bytes, 10)))
+            replay = play(start, RocText.text_of(List.drop_first(bytes, 10)))
             if snapshot(replay) == s { replay } else { init(0) }
         }
     }

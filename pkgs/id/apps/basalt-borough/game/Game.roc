@@ -1,6 +1,7 @@
 import lib.RocJson
 import graph.RunGraph
 import sim.SimSnapshot
+import lib.RocText
 
 # Basalt Borough: 12-District (+ Endless Seeded) Expedition Puzzle.
 #
@@ -114,7 +115,7 @@ apply_json = |model, doc| {
 
 apply_text : Model, Str -> Model
 apply_text = |model, raw| {
-    cmd = trim_ascii(raw)
+    cmd = RocText.trim(raw)
     if cmd == "left" or cmd == "a" {
         if model.worker.slot > 0 {
             apply_tracked_action(model, move_to(model, { depth: model.worker.depth, slot: model.worker.slot - 1 }))
@@ -840,28 +841,6 @@ u64_field_or = |value, key, fallback|
             }
         Err(_) => fallback
     }
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
 
 # --- tests -----------------------------------------------------------------
 

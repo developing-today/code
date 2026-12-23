@@ -1,6 +1,7 @@
 import lib.RocCap
 import kit.Tape
 import rng.Rng
+import lib.RocText
 
 # River Crossing: hop over a road and a river to fill three home bays.
 #
@@ -64,12 +65,6 @@ missing = 99
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 ## ---- lanes ---------------------------------------------------------------------
 
 ## L is a log, T a turtle, C a car; ~ is water and . open road.
@@ -115,7 +110,7 @@ cell = |m, row, col| {
     shift = m.beat / period(row, m.difficulty)
     offset = List.get(m.phases, lane_slot(row)) ?? 0
     i = if rightward(row) { (col + columns - shift % columns + offset) % columns } else { (col + shift + offset) % columns }
-    found = as_text(List.sublist(Str.to_utf8(pattern(row)), { start: i, len: 1 }))
+    found = RocText.text_of(List.sublist(Str.to_utf8(pattern(row)), { start: i, len: 1 }))
     if found == "T" and diving(m) { "~" } else { found }
 }
 

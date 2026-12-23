@@ -2,6 +2,7 @@ import lib.RocCap
 import kit.Record
 import kit.Tape
 import rng.Rng
+import lib.RocText
 
 # Bomber Arena: a bomb-maze duel against a computer rival.
 #
@@ -97,12 +98,6 @@ rival_start = 86
 
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
@@ -425,7 +420,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| as_text(List.join(List.map(indices(cols), |col| square(m, row * cols + col))))), "\n")
+board = |m| Str.join_with(List.map(indices(rows), |row| RocText.text_of(List.join(List.map(indices(cols), |col| square(m, row * cols + col))))), "\n")
 
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
@@ -485,7 +480,7 @@ expect {
 expect Str.contains(view(play(init(0), route_zero)), "#...+++b+.#\n#.#.#.#P#+#\n#+.******X#\n#.#+#.#b#.#")
 expect board(init(0)) == "###########\n#P.++++++.#\n#.#.#+#.#+#\n#++.....++#\n#.#+#.#+#.#\n#++.+++.+.#\n#+#+#+#+#.#\n#+.+.++..R#\n###########"
 expect List.len(List.keep_if(init(0).cells, |k| k == soft_c)) == 28 and List.len(List.keep_if(init(5).cells, |k| k == soft_c)) == 28
-expect as_text(List.keep_if(init(0).drops, |k| k != floor_c)) == "rrbrbbbbrrr"
+expect RocText.text_of(List.keep_if(init(0).drops, |k| k != floor_c)) == "rrbrbbbbrrr"
 expect blast(init(0).cells, 12, 2) == [12, 23, 34, 13, 14] and blast(init(0).cells, 86, 3) == [86, 75, 64, 53, 85, 84, 83]
 expect acts(2, 1) and acts(2, 2) and !(acts(2, 3)) and acts(3, 3) and !(acts(1, 1)) and acts(1, 2)
 expect {

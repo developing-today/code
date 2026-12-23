@@ -1,6 +1,7 @@
 import lib.RocCap
 import kit.Tape
 import rng.Rng
+import lib.RocText
 
 # Centipede Trail: shoot a segmented centipede winding down a mushroom field.
 #
@@ -84,12 +85,6 @@ seed_count = 90
 
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
@@ -379,7 +374,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| as_text(List.map(indices(cols), |col| square(m, row * cols + col)))), "\n")
+board = |m| Str.join_with(List.map(indices(rows), |row| RocText.text_of(List.map(indices(cols), |col| square(m, row * cols + col)))), "\n")
 
 mushrooms : Model -> U64
 mushrooms = |m| List.len(List.keep_if(m.hp, |h| h > 0))

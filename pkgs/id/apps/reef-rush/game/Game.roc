@@ -5,6 +5,7 @@
 # around the shrinking reef into four kelp beds, one after another. Each X
 # swims ten simulation ticks, so play advances only on input.
 import rng.Rng
+import lib.RocText
 
 
 Agent : { id : U64, x : I64, y : I64, vx : I64, vy : I64 }
@@ -266,12 +267,6 @@ beds = [{ x: 175, y: 150 }, { x: 825, y: 150 }, { x: 825, y: 850 }, { x: 175, y:
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 budget : U64 -> U64
 budget = |difficulty| if difficulty == 1 { 72 } else if difficulty == 2 { 56 } else { 44 }
 
@@ -445,7 +440,7 @@ records = |m| {
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, RocText.text_of([b])))
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore re-swims the school from the seed.
@@ -458,12 +453,12 @@ restore = |text| {
     if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("RR1") {
         new_game(0)
     } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
+        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
+        difficulty = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
         if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
             new_game(0)
         } else {
-            replayed_game = play(begin(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
+            replayed_game = play(begin(seed - 10, difficulty), RocText.text_of(List.drop_first(bytes, 6)))
             if snapshot(replayed_game) == text { replayed_game } else { new_game(0) }
         }
     }

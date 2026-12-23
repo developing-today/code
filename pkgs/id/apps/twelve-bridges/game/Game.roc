@@ -11,6 +11,7 @@
 # mover is trapped and loses at once, and no card is drawn for that turn.
 # Every turn burns a bridge, so a game lasts at most twelve crossings.
 import rng.Rng
+import lib.RocText
 
 Model : {
     seed : U64, colours : List(U64), deck : List(U64), intact : List(U64),
@@ -41,12 +42,6 @@ bridge_count = 12
 
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 at : List(U64), U64 -> U64
 at = |xs, i| List.get(xs, i) ?? 0
@@ -258,7 +253,7 @@ records = |m| {
 # bridge, a to l. Restore replays every crossing, so an illegal tape is refused.
 snapshot : Model -> Str
 snapshot = |m| {
-    tape = as_text(List.map(m.moves, |e| (e + 97).to_u8_wrap()))
+    tape = RocText.text_of(List.map(m.moves, |e| (e + 97).to_u8_wrap()))
     "TB1${(m.seed + 10).to_str()}${m.cursor.to_str()}${tape}"
 }
 
@@ -278,8 +273,8 @@ restore = |text| {
     if List.len(bytes) < 6 or List.len(bytes) > 6 + bridge_count or List.take_first(bytes, 3) != Str.to_utf8("TB1") {
         init(0)
     } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        cursor = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 9
+        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
+        cursor = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 5, len: 1 }))) ?? 9
         if seed < 10 or seed >= 10 + seed_count {
             init(0)
         } else {
@@ -294,7 +289,7 @@ restore = |text| {
 ## ---- tests --------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, RocText.text_of([b])))
 
 ## Seed 0: A follows the cards straight ahead and is trapped first.
 route_b : Str
