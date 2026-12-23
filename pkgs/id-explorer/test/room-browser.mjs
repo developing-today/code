@@ -55,11 +55,17 @@ test("Mobile public room hosts, joins, withdraws and exchanges turns", {timeout:
   }
   const host=await player(true),guest=await player(false);
   assert.deepEqual(await list(),[]);
+  await host.locator("#pair-host").tap();
+  await host.locator("#pair-url").waitFor();
+  assert.deepEqual(await list(),[]);
+  await host.locator("#pair-leave").tap();
   await host.locator("#pair-publish").tap();
   await host.locator("#pair-note").filter({hasText:"Public seat open"}).waitFor();
   assert.equal((await list()).length,1);
   await guest.locator("#pair-refresh").tap();
   await guest.locator("#pair-rooms select").selectOption(origin);
+  await guest.locator("#pair-seat-0").waitFor();
+  assert.equal(await guest.locator("#pair-publish").isVisible(),false);
   await guest.locator("#pair-seat-0").tap();
   for(const p of [host,guest]){
     await p.waitForFunction(()=>window.pair.live);

@@ -245,7 +245,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     if (saved) resumeHint.textContent = "Continue the last shared round with a fresh invite. This shares the round’s moves and clock with your next guest. Reloading or starting another shared round clears it.";
     row.hidden = leave.hidden = true;
     invite.value = "";
-    summary.textContent = "Play with a friend";
+    summary.textContent = hasRelay() ? "Play with a friend · Public games" : "Play with a friend";
     status.textContent = reason;
     help.hidden = explain.hidden = false;
   }
