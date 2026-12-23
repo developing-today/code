@@ -498,6 +498,70 @@ export class BridgeStore {
     return [...byId.values()];
   }
 
+  /** The sync set beyond the caller's per-author frontiers, in
+   * (author, seq, id) order, at most `maxEvents` entries with their
+   * bytes, and whether more remain: the `/v1/bridge/pull` page, as
+   * `D1BridgeStore.eventsFrom` serves it. Reads only the authors with
+   * something at or past their frontier, by index, instead of the
+   * whole sync set. */
+  eventsFrom(
+    positions: ReadonlyMap<string, number>,
+    maxEvents: number,
+  ): { events: HeldEvent[]; more: boolean } {
+    if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) throw new Error("maxEvents must be a positive integer");
+    // Every stored event and fork has a chain row (refreshAuthor), so
+    // chains and the waiting pool name every author with an entry.
+    const tops = this.sql
+      .exec(
+        `SELECT a.author AS author, MAX(
+           COALESCE((SELECT MAX(seq) FROM bridge_events e WHERE e.author = a.author), -1),
+           COALESCE((SELECT MAX(seq) FROM bridge_forks f WHERE f.author = a.author), -1),
+           COALESCE((SELECT MAX(seq) FROM bridge_waiting w WHERE w.author = a.author), -1)) AS top
+         FROM (SELECT author FROM bridge_chains UNION SELECT author FROM bridge_waiting) a
+         ORDER BY a.author`,
+      )
+      .toArray()
+      .map((r) => ({ author: String(r.author), top: Number(r.top) }));
+    const events: HeldEvent[] = [];
+    for (let i = 0; i < tops.length; i++) {
+      const { author, top } = tops[i]!;
+      const from = Math.max(0, positions.get(author) ?? 0);
+      if (top < from) continue;
+      const remaining = maxEvents - events.length;
+      // The union dedupes by (author, seq, id): an event that is both
+      // stored and a fork proof is one key, as in syncEntries.
+      const ids = this.sql
+        .exec(
+          `SELECT seq, id FROM (
+             SELECT seq, id FROM bridge_events WHERE author = ? AND seq >= ?
+             UNION SELECT seq, first_id AS id FROM bridge_forks WHERE author = ? AND seq >= ?
+             UNION SELECT seq, second_id AS id FROM bridge_forks WHERE author = ? AND seq >= ?
+             UNION SELECT seq, id FROM bridge_waiting WHERE author = ? AND seq >= ?)
+           ORDER BY seq, id LIMIT ?`,
+          author,
+          from,
+          author,
+          from,
+          author,
+          from,
+          author,
+          from,
+          remaining + 1,
+        )
+        .toArray();
+      for (const row of ids) {
+        if (events.length === maxEvents) return { events, more: true };
+        const held = this.heldEvent(String(row.id));
+        if (held) events.push(held);
+      }
+      if (events.length === maxEvents) {
+        const later = tops.slice(i + 1).some((t) => t.top >= Math.max(0, positions.get(t.author) ?? 0));
+        return { events, more: later };
+      }
+    }
+    return { events, more: false };
+  }
+
   heldEvent(id: string): HeldEvent | null {
     let rows = this.sql.exec("SELECT author, seq, bytes FROM bridge_events WHERE id = ?", id).toArray();
     if (rows.length > 0) {
