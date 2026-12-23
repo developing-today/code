@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {floor,spawn} from './floor.mjs'
-import {catalog,gap,movement} from './play.mjs'
+import {catalog,gap,movement,near} from './play.mjs'
 import {warehouse,WAREHOUSE_W,WAREHOUSE_H} from './tube.mjs'
 import {clickWalk,destinations} from './walk.mjs'
-import {obstacleMap,validateTrace} from './world.mjs'
+import {obstacleMap,validateTrace,controls} from './world.mjs'
 
 function hotel(start=spawn){
   const p={...start},states={},actions=[],messages=[],log=[]
@@ -268,4 +268,24 @@ test('#27935 route oracle • 230,400 px online walk refines a single district a
   assert.equal(h.nav.active(),false)
   assert.equal(h.log.at(-1)[1].phase,'cancel')
   assert.equal(h.actions.length,0)
+})
+
+test('Door oracle • X and tap can open from both sides, then a tap can cross the threshold',()=>{
+  for(const side of [-1,1]){
+    const {p,api,states,nav,actions,finish}=hotel({x:-72+side*38,y:1310})
+    states.breakroom=true
+    const door=api.objects.find(o=>o.key==='breakroom')
+    assert.equal(near(p,api.objects),door)
+    assert.equal(door.label,'Open door')
+    assert.equal(nav.go(door),true)
+    finish()
+    assert.deepEqual(actions,[door])
+    assert.equal(controls(api.read).check('breakroom',false,p,[p]),'')
+    states.breakroom=false
+    assert.equal(door.label,'')
+    assert.equal(nav.go({x:-72-side*36,y:1310}),true)
+    finish()
+    assert.ok((p.x+72)*side<0)
+    assert.equal(actions.length,1)
+  }
 })

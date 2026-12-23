@@ -1676,11 +1676,7 @@ if (HAS_DOM) {
     }
     const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
     if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>230&&y-h/2<1830){
-      ctx.save()
-      ctx.globalAlpha=shroudAlpha
-      ctx.fillStyle='#130e22'
-      ctx.fillRect(-62,230,892,1600)
-      ctx.restore()
+      hotel.coverInterior(...scene,shroudAlpha)
     }
     if(tube.riding())tube.drawRide(ctx,(c,px,py)=>sprites.avatar(c,{...player,x:px,y:py}))
     if(y+h/2>=220)atmo.effects(...scene)
