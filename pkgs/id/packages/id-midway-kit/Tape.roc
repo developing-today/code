@@ -17,19 +17,22 @@ Tape := {}.{
     read = |text, tag, limits| {
         bytes = Str.to_utf8(text)
         start = Str.count_utf8_bytes(tag)
-        if List.len(bytes) < start + 3 or List.len(bytes) > start + 3 + limits.budget {
+        header_len = start + 3
+        if List.len(bytes) < header_len or List.len(bytes) - header_len > limits.budget {
             Err(BadLength)
         } else if List.take_first(bytes, start) != Str.to_utf8(tag) {
             Err(WrongTag)
         } else {
             seed = U64.from_str(as_text(List.sublist(bytes, { start, len: 2 }))) ?? 0
             difficulty = U64.from_str(as_text(List.sublist(bytes, { start: start + 2, len: 1 }))) ?? 0
-            if seed < 10 or seed >= 10 + limits.seeds {
+            max_seeds = if limits.seeds > 90 { 90 } else { limits.seeds }
+            max_levels = if limits.levels > 9 { 9 } else { limits.levels }
+            if seed < 10 or seed - 10 >= max_seeds {
                 Err(BadSeed)
-            } else if difficulty < 1 or difficulty > limits.levels {
+            } else if difficulty < 1 or difficulty > max_levels {
                 Err(BadLevel)
             } else {
-                Ok({ seed: seed - 10, difficulty, keys: as_text(List.drop_first(bytes, start + 3)) })
+                Ok({ seed: seed - 10, difficulty, keys: as_text(List.drop_first(bytes, header_len)) })
             }
         }
     }
