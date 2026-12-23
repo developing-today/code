@@ -11,7 +11,7 @@ import { worker, signIn, ok, origin } from "./launchpad-fixture.mjs";
 
 const actor = (n) => ({ id: "u-" + String(n).padStart(64, "0"), admin: false });
 const baseListing = (ns, name = "Tool") => ({
-  namespace: ns, name, title: name, description: "Test app", kind: "app",
+  namespace: ns, name, title: name, description: "Test app", kind: "app", primaryGenre: "utility",
   platforms: ["Web"], required: [], optional: [], degraded: "", audience: "",
   topology: "local", shards: 1, capacity: null, tickRate: null, serverFps: null,
   minFps: null, recommendedFps: null, image: "", video: "", launch: "", pages: [],
