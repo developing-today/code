@@ -401,7 +401,7 @@ export function createTapWalk(p){
   }
   return {set,cancel,steer,afterStep,target:()=>target}
 }
-const CATALOG_META_FIELDS = ['qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','category','primaryGenre','image','screenshot']
+const CATALOG_META_FIELDS = ['surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','category','primaryGenre','image','screenshot']
 const CATEGORY_PRIMARY_GENRE = Object.freeze({
   game: 'arcade',
   tool: 'productivity',

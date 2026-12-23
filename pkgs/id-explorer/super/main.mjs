@@ -1205,7 +1205,7 @@ if (HAS_DOM) {
     const root=panel((api.rooms.current()?.name||'Super')+' · '+player.name)
     markPrivate(button(root,'Rooms',()=>rooms(api)))
     button(root,'Random cabinet',()=>{
-      const pool=(api.catalog??[]).filter(g=>g?.id&&g.id!=='super')
+      const pool=api.objects.filter(o=>o.kind==='cabinet'&&o.game).map(o=>o.game)
       if(!pool.length)return
       const pick=pool[Math.floor(Math.random()*pool.length)]
       close()
@@ -1891,7 +1891,13 @@ if (HAS_DOM) {
     scope=hotelScope(store?.actor)
     if(destination&&(destination.invalid||!account(scope)||!navigator.onLine))return roomDenied()
     attachIdentityWatcher()
-    const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({id,title,launch,namespace,featured})=>({id,title,launch,namespace,featured:featured===true}))
+    const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({
+      id,title,launch,namespace,featured,category,surface,primaryGenre,qualityTier,qualityScore,
+      verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
+    })=>({
+      id,title,launch,namespace,featured:featured===true,category,surface,primaryGenre,qualityTier,qualityScore,
+      verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
+    }))
     if(listings?.length)save('catalog',listings)
     const available=listings?.length?listings:local('catalog',[])
     api.catalog=catalog(available.filter(o=>o.id!=='lanterns'))

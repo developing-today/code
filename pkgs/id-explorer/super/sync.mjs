@@ -188,8 +188,10 @@ export function connect(api,route=null) {
     if(k===undefined)return online()?'live':frozen||!ready?'stale':'offline-authored*'
     if(optimistic.has(k))return 'offline-authored*'
     const entry=(frozen?.state??state)[k]
-    if(!entry)return online()?'live':'stale'
-    return normSync(entry.syncState,online()?'live':'stale')
+    // A saved authority frame describes the previous connection. Local
+    // authorship survives disconnection, but liveness must be re-established.
+    const status=normSync(entry?.syncState,'live')
+    return status==='live'&&!online()?'stale':status
   }
   function fixtureStates(){
     const src=frozen?.state??state,out={}
