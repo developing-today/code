@@ -176,3 +176,19 @@ test('oracle: resized controls remain reachable with clearance at screen edges',
         assert.ok(b.top+b.size<=h-(id==='stick'?32:16))
       }
 })
+test('An action touch opens its panel once without forwarding a tap into it',()=>{
+  const p=pad()
+  let prevented=0
+  const tap={cancelable:true,preventDefault(){prevented++}}
+  p.act.ontouchstart(tap)
+  assert.equal(prevented,0)
+  p.act.send('pointerdown',3)
+  p.act.ontouchstart({...tap,cancelable:false})
+  assert.equal(prevented,0)
+  p.act.ontouchstart(tap)
+  assert.equal(prevented,1)
+  p.act.send('pointerup',3)
+  assert.deepEqual(p.events,[{action:'use'}])
+  p.act.onclick({detail:0})
+  assert.deepEqual(p.events,[{action:'use'},{action:'use'}])
+})

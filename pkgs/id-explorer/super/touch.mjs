@@ -135,6 +135,11 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
   bind(leap,()=>{leap.classList.add('active');jump()},null,()=>{
     if(!slid)leap.classList.remove('active')
   })
+  // A native compatibility click can be retargeted to a dialog opened on
+  // pointerup. Suppress it for touches already owned by this action button.
+  use.ontouchstart=e=>{
+    if(e.cancelable&&owners.has(use))e.preventDefault()
+  }
   bind(use,()=>use.classList.add('active'),null,(e,ok)=>{
     use.classList.remove('active')
     if(ok&&inside(use,e))act()
