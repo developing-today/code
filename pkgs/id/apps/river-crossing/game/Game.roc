@@ -1,6 +1,8 @@
 import lib.RocCap
 import kit.Tape
 import rng.Rng
+import lib.RocText
+import kit.Record
 
 # River Crossing: hop over a road and a river to fill three home bays.
 #
@@ -64,12 +66,6 @@ missing = 99
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 ## ---- lanes ---------------------------------------------------------------------
 
 ## L is a log, T a turtle, C a car; ~ is water and . open road.
@@ -115,7 +111,7 @@ cell = |m, row, col| {
     shift = m.beat / period(row, m.difficulty)
     offset = List.get(m.phases, lane_slot(row)) ?? 0
     i = if rightward(row) { (col + columns - shift % columns + offset) % columns } else { (col + shift + offset) % columns }
-    found = as_text(List.sublist(Str.to_utf8(pattern(row)), { start: i, len: 1 }))
+    found = RocText.text_of(List.sublist(Str.to_utf8(pattern(row)), { start: i, len: 1 }))
     if found == "T" and diving(m) { "~" } else { found }
 }
 
@@ -273,11 +269,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    points = m.points.to_str()
-    result = "{\"app_id\":\"river-crossing\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":\"${m.phase}\",\"summary\":\"River Crossing ${m.phase} on ${level(m)}, ${points} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"homes\":${List.len(m.filled).to_str()},\"lives\":${m.lives.to_str()},\"beats\":${m.beat.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "river-crossing", title: "River Crossing", phase: m.phase, level: level(m), difficulty: m.difficulty, score: m.points,
+    fields: [{ name: "homes", value: List.len(m.filled) }, { name: "lives", value: m.lives }, { name: "beats", value: m.beat }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 

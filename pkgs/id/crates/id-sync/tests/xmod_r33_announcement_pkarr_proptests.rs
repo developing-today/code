@@ -17,7 +17,13 @@ use proptest::prelude::*;
 
 const BASE_NOW: u64 = 1_763_500_000;
 
-fn valid_announcement(key: &SigningKey, name: &str, seq: u64, issued_at: u64, ttl: u64) -> Announcement {
+fn valid_announcement(
+    key: &SigningKey,
+    name: &str,
+    seq: u64,
+    issued_at: u64,
+    ttl: u64,
+) -> Announcement {
     Announcement {
         world_id: key.verifying_key().to_bytes(),
         name: name.to_owned(),

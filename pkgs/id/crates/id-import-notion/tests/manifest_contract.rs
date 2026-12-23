@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_import_notion::{
-    Inventory, Manifest, NOTION_API_VERSION, Outcome, Stage,
-};
+use id_import_notion::{Inventory, Manifest, NOTION_API_VERSION, Outcome, Stage};
 
 #[test]
 fn manifest_new_rejects_empty_workspace_and_wrong_version() {
@@ -38,8 +36,14 @@ fn manifest_save_atomic_and_load_roundtrip() {
     )
     .unwrap();
 
-    manifest.verify_resume_identity("ws-roundtrip", NOTION_API_VERSION).unwrap();
-    assert!(manifest.verify_resume_identity("ws-other", NOTION_API_VERSION).is_err());
+    manifest
+        .verify_resume_identity("ws-roundtrip", NOTION_API_VERSION)
+        .unwrap();
+    assert!(
+        manifest
+            .verify_resume_identity("ws-other", NOTION_API_VERSION)
+            .is_err()
+    );
 
     manifest.save_atomic(&path).unwrap();
     let loaded = Manifest::load(&path).unwrap();

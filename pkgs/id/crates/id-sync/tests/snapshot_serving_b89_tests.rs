@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_sync::serving_limits::{
-    FetchCap, OwnerAggregateLimits, ServingRefusal, ShareServingLimits,
-};
+use id_sync::serving_limits::{FetchCap, OwnerAggregateLimits, ServingRefusal, ShareServingLimits};
 use id_sync::snapshot_serving::{SnapshotReadContext, SnapshotServing};
 
 fn default_owner_limits() -> OwnerAggregateLimits {
@@ -71,7 +69,8 @@ fn owner_tuned_limits_narrow_page_without_exceeding_ceiling() {
 
 #[test]
 fn owner_concurrency_gate_and_prune_behave_consistently() {
-    let mut serving = SnapshotServing::new(default_owner_limits(), ShareServingLimits::v1_defaults());
+    let mut serving =
+        SnapshotServing::new(default_owner_limits(), ShareServingLimits::v1_defaults());
     serving.begin_owner_fetch("alice").unwrap();
     assert_eq!(
         serving.begin_owner_fetch("alice"),

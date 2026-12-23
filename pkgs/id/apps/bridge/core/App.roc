@@ -456,7 +456,7 @@ records = |m| {
     } else {
         []
     }
-    encode_json_safe(RocJson.Object(List.concat(before_reveal, reveal)))
+    RocJson.encode_or(RocJson.Object(List.concat(before_reveal, reveal)), "{}")
 }
 
 wants : Model -> Str
@@ -488,7 +488,7 @@ snapshot = |m| {
     saved = if is_notice(m.viewer, m.last_msg) {
         List.append(fields, { key: "notice", value: RocJson.String(m.last_msg) })
     } else { fields }
-    encode_json_safe(RocJson.Object(saved))
+    RocJson.encode_or(RocJson.Object(saved), "{}")
 }
 
 restore : Str -> Model
@@ -500,7 +500,7 @@ restore = |raw| {
         match RocJson.decode(raw) {
             Err(_) => init(0)
             Ok(obj) => {
-                seed = json_u64_or(obj, "seed", 1000000007)
+                seed = RocJson.get_u64_or(obj, "seed", 1000000007)
                 viewer = json_str_or(obj, "viewer", "n")
                 version = json_str_or(obj, "v", "")
                 if (version != "BRIDGE1" and version != "BRIDGE2") or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
@@ -509,13 +509,13 @@ restore = |raw| {
                     # A positive multiple of the modulus saves a zero remainder.
                     # init(0) has a different meaning: choose the default deal.
                     first = init(if seed == 0 { 1000000007 } else { seed })
-                    replayed = List.fold(json_array(obj, "auction_calls"), { model: first, valid: Bool.True }, |acc, value| {
+                    replayed = List.fold(RocJson.get_array_or(obj, "auction_calls", []), { model: first, valid: Bool.True }, |acc, value| {
                         call = json_as_str(value)
                         acting = { ..acc.model, viewer: seat_name(acc.model.auction_turn) }
                         next = update(acting, 0, "bid ${call}")
                         { model: next, valid: acc.valid and !Str.starts_with(next.last_msg, "ERROR:") }
                     })
-                    played = List.fold(json_array(obj, "play_calls"), { model: replayed.model, valid: replayed.valid }, |acc, value| {
+                    played = List.fold(RocJson.get_array_or(obj, "play_calls", []), { model: replayed.model, valid: replayed.valid }, |acc, value| {
                         command = Line.parse_line(json_as_str(value))
                         acting = { ..acc.model, viewer: List.get(command.args, 0) ?? "" }
                         next = update(acting, 0, "play ${List.get(command.args, 1) ?? ""}")
@@ -679,58 +679,19 @@ parse_u64_or = |text, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
 json_str_or : RocJson, Str, Str -> Str
 json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
+    Ok(v) => RocJson.as_string_or(v, fallback)
     Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
     Ok(s) => parse_u64_or(s, 0)
     Err(_) => 0
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 # --- SHA-256 ---------------------------------------------------------------

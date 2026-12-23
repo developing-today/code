@@ -314,7 +314,7 @@ stdio_view = |model| {
 
 ## The puzzle has no hidden information: records show the whole frame.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("fifteen-puzzle") },
     { key: "deal", value: num(model.seed) },
     { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
@@ -335,13 +335,13 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "summary", value: RocJson.String("${U64.to_str(in_place(model))} of 15 tiles in place after ${U64.to_str(model.moves)} moves") },
         ]),
     },
-]))
+]), "{}")
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("FIFTEEN1") },
     { key: "seed", value: num(model.seed) },
     { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
@@ -349,7 +349,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 ## A restore refuses a frame that does not hold 0 to 15 once each, or that
 ## cannot be solved, and deals 1 instead.
@@ -360,17 +360,17 @@ restore = |raw| match RocJson.decode(raw) {
         if json_str_or(obj, "v", "") != "FIFTEEN1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            tiles = List.map(json_array(obj, "tiles"), json_num)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            tiles = List.map(RocJson.get_array_or(obj, "tiles", []), json_num)
             if seed < 1 or seed > max_seed or !is_frame(tiles) or !solvable(tiles) {
                 init(0)
             } else {
                 {
                     seed: seed,
                     tiles: tiles,
-                    moves: json_u64_or(obj, "moves", 0),
-                    journal: List.take_last(List.map(json_array(obj, "journal"), |v| Line.format_line(json_as_str(v))), max_journal),
-                    steps: json_u64_or(obj, "steps", 0),
+                    moves: RocJson.get_u64_or(obj, "moves", 0),
+                    journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
+                    steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY fifteen-puzzle")),
                 }
             }
@@ -427,49 +427,19 @@ parse_u64_or = |text, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
 json_str_or : RocJson, Str, Str -> Str
 json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
+    Ok(v) => RocJson.as_string_or(v, fallback)
     Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
+json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
     Ok(s) => parse_u64_or(s, 99)
     Err(_) => 99
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 

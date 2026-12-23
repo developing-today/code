@@ -10,7 +10,10 @@ use id_caps::world_limits::{
 fn memory_budget_tracks_charge_high_water_release_and_refusals() {
     assert!(MAX_WORLD_MODULE_BYTES > 0);
     assert!(DEFAULT_WORLD_TOTAL_MEMORY_BYTES >= WORLD_MEMORY_BASE_BYTES);
-    assert_eq!(journal_entry_charge(100), JOURNAL_ENTRY_OVERHEAD_BYTES + 100);
+    assert_eq!(
+        journal_entry_charge(100),
+        JOURNAL_ENTRY_OVERHEAD_BYTES + 100
+    );
 
     let mut budget = WorldMemoryBudget::new(1_000);
     assert_eq!(budget.limit_bytes(), 1_000);

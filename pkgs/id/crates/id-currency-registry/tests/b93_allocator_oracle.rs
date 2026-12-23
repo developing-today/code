@@ -1,8 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_currency_registry::{
-    AllocError, Allocator, CURRENCY_RANGE_START, InMemoryStore, LedgerKind, SYSTEM_RANGE_END,
-    Store,
+    AllocError, Allocator, CURRENCY_RANGE_START, InMemoryStore, LedgerKind, SYSTEM_RANGE_END, Store,
 };
 
 #[test]
@@ -39,11 +38,19 @@ fn reserve_specific_enforces_range_and_never_recycles() {
     );
 
     let target = CURRENCY_RANGE_START + 10;
-    alloc.reserve_specific(LedgerKind::Currency, target, "reserved").unwrap();
-    assert!(alloc.reserve_specific(LedgerKind::Currency, target, "dup").is_err());
+    alloc
+        .reserve_specific(LedgerKind::Currency, target, "reserved")
+        .unwrap();
+    assert!(
+        alloc
+            .reserve_specific(LedgerKind::Currency, target, "dup")
+            .is_err()
+    );
 
     // Subsequent sequential allocation advances strictly past the reserved high-water mark.
-    let next = alloc.allocate(LedgerKind::Currency, "after-reserve").unwrap();
+    let next = alloc
+        .allocate(LedgerKind::Currency, "after-reserve")
+        .unwrap();
     assert_eq!(next, target + 1);
 }
 

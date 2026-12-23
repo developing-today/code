@@ -6,6 +6,13 @@
 /// Native Android input conversion and bounded session queue.
 pub mod android_input;
 
+/// Bounded resume after a relay drop (#26044).
+pub mod resume;
+
+pub use resume::{
+    RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
+};
+
 use std::{net::SocketAddr, time::Duration};
 
 use anyhow::{Context, Result, bail};
@@ -240,7 +247,7 @@ impl RemoteWorldSession {
         self.client
             .send_json(frame)
             .await
-            .context("send pointer frame to world host")?;
+            .context(SessionDropped::Send)?;
         self.record("client", frame);
         Ok(())
     }
@@ -359,8 +366,8 @@ impl RemoteWorldSession {
                 .client
                 .recv_json()
                 .await
-                .context("receive world-session frame")?
-                .context("world host closed before sending an update")?;
+                .context(SessionDropped::Receive)?
+                .context(SessionDropped::Closed)?;
             self.record("server", &frame);
             if let Some(update) = parse_session_update(&frame)? {
                 return Ok(update);

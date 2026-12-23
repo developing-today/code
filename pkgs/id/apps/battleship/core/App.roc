@@ -537,7 +537,7 @@ stdio_view = |model| {
 ## Records never carry a hidden placement: only commitments, shots and the
 ## journal, until the reveal adds the layouts to the journal.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("battleship") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
@@ -556,10 +556,10 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "outcome", value: RocJson.String(if model.winner == "" { "in_progress" } else { model.winner }) },
         ]),
     },
-]))
+]), "{}")
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("BSHIP1") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
@@ -579,19 +579,19 @@ snapshot = |model| encode_json_safe(RocJson.Object([
             { key: "commit", value: RocJson.String(s.commit) },
         ]))),
     },
-]))
+]), "{}")
 
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "BSHIP1" {
+        if RocJson.get_string_or(obj, "v", "") != "BSHIP1" {
             init(0)
         } else {
             seats = List.map(json_array_or(obj, "seats"), restore_seat)
             names = List.map(seats, |s| s.name)
-            phase = json_str_or(obj, "phase", "setup")
-            viewer = json_str_or(obj, "viewer", "p1")
+            phase = RocJson.get_string_or(obj, "phase", "setup")
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
             if names != seat_names or !(List.any(["setup", "play", "over"], |p| p == phase)) {
                 init(0)
             } else {
@@ -600,11 +600,11 @@ restore = |raw| match RocJson.decode(raw) {
                     viewer: if viewer == "p1" or viewer == "p2" or viewer == "spectator" { viewer } else { "p1" },
                     phase: phase,
                     turn: if json_u64_or(obj, "turn", 0) == 1 { 1 } else { 0 },
-                    winner: json_str_or(obj, "winner", ""),
-                    revealed: json_bool_or(obj, "revealed", Bool.False),
+                    winner: RocJson.get_string_or(obj, "winner", ""),
+                    revealed: RocJson.get_bool_or(obj, "revealed", Bool.False),
                     journal: List.map(json_array_or(obj, "journal"), |v| Line.format_line(json_as_str(v))),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY battleship")),
+                    last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY battleship")),
                 }
             }
         }
@@ -612,14 +612,14 @@ restore = |raw| match RocJson.decode(raw) {
 
 restore_seat : RocJson -> Seat
 restore_seat = |item| {
-    shots_text = json_str_or(item, "shots", "")
+    shots_text = RocJson.get_string_or(item, "shots", "")
     shots = if shots_text == "" { [] } else { List.keep_if(List.map(Str.split_on(shots_text, ","), |c| parse_u64_or(c, cell_count)), |c| c < cell_count) }
     {
-        name: json_str_or(item, "name", ""),
-        ships: parse_layout(json_str_or(item, "layout", "")),
+        name: RocJson.get_string_or(item, "name", ""),
+        ships: parse_layout(RocJson.get_string_or(item, "layout", "")),
         shots: shots,
-        salt: json_str_or(item, "salt", ""),
-        commit: json_str_or(item, "commit", ""),
+        salt: RocJson.get_string_or(item, "salt", ""),
+        commit: RocJson.get_string_or(item, "commit", ""),
     }
 }
 
@@ -850,30 +850,6 @@ bytes_to_str : List(U8) -> Str
 bytes_to_str = |bytes| match Str.from_utf8(bytes) {
     Ok(s) => s
     Err(_) => ""
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 json_u64_or : RocJson, Str, U64 -> U64

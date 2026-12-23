@@ -7,7 +7,10 @@ use id_bevy_bridge::map::{IdEntityMap, WorldName, WorldPosition};
 fn id_entity_map_tracks_entities_and_positions() {
     let mut world = World::new();
     let e1 = world
-        .spawn((WorldName("hero".to_owned()), WorldPosition { x: 1.0, y: 2.0 }))
+        .spawn((
+            WorldName("hero".to_owned()),
+            WorldPosition { x: 1.0, y: 2.0 },
+        ))
         .id();
     let e2 = world.spawn(WorldName("npc".to_owned())).id();
 

@@ -571,7 +571,7 @@ stdio_view = |model| {
 ## Records carry only public facts: the trains, markers, counts, scores and
 ## the journal. No hand and no boneyard tile appears.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("mexican-train") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "players", value: num(model.players) },
@@ -595,7 +595,7 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "outcome", value: RocJson.String(outcome(model)) },
         ]),
     },
-]))
+]), "{}")
 
 outcome : Model -> Str
 outcome = |model| if model.phase != "done" { "in_progress" } else if model.winner < none { seat_name(model.winner) } else { "tie" }
@@ -607,7 +607,7 @@ num = |n| RocJson.Number(U64.to_str(n))
 ## replays them, so every hand is always the one the seed dealt and no
 ## snapshot can move a tile. A move list that does not replay is refused.
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("MEXTRAIN-1") },
     { key: "seed", value: num(model.seed) },
     { key: "players", value: num(model.players) },
@@ -616,7 +616,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 replay : Model, Str -> Model
 replay = |model, line| {
@@ -636,12 +636,12 @@ restore = |raw| match RocJson.decode(raw) {
         if json_str_or(obj, "v", "") != "MEXTRAIN-1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            players = json_u64_or(obj, "players", 0)
-            rounds = json_u64_or(obj, "rounds", 0)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            players = RocJson.get_u64_or(obj, "players", 0)
+            rounds = RocJson.get_u64_or(obj, "rounds", 0)
             viewer = json_str_or(obj, "viewer", "p1")
-            moves = List.map(json_array(obj, "moves"), json_as_str)
-            steps = json_u64_or(obj, "steps", 0)
+            moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
+            steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or players < 2 or players > max_seats or rounds < 1 or rounds > max_rounds or List.len(moves) > max_moves or !(seat_index(viewer) < players or viewer == "spectator") {
                 init(0)
             } else {
@@ -733,44 +733,14 @@ parse_u64_or = |text, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
 json_str_or : RocJson, Str, Str -> Str
 json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
+    Ok(v) => RocJson.as_string_or(v, fallback)
     Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
-}
+json_as_str = |v| RocJson.as_string_or(v, "")
 
 # --- Tests ---------------------------------------------------------------------
 

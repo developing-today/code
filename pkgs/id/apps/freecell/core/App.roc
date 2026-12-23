@@ -526,7 +526,7 @@ stdio_view = |model| {
 # --- Records, snapshot, restore -------------------------------------------------
 
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("freecell") },
     { key: "deal", value: num(model.deal_no) },
     { key: "moves", value: num(model.moves) },
@@ -548,13 +548,13 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "summary", value: RocJson.String("Deal ${U64.to_str(model.deal_no)}: ${U64.to_str(cards_home(model))} of 52 cards home in ${U64.to_str(model.moves)} moves") },
         ]),
     },
-]))
+]), "{}")
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("FREECELL1") },
     { key: "deal", value: num(model.deal_no) },
     { key: "columns", value: RocJson.Array(List.map(model.columns, |c| RocJson.String(deck_text(c)))) },
@@ -564,7 +564,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 ## A restore refuses any table that does not hold each of the 52 cards
 ## exactly once, counting the cards that each home pile stands for.
@@ -575,12 +575,12 @@ restore = |raw| match RocJson.decode(raw) {
         if json_str_or(obj, "v", "") != "FREECELL1" {
             init(0)
         } else {
-            deal_no = json_u64_or(obj, "deal", 0)
-            column_texts = List.map(json_array(obj, "columns"), json_as_str)
+            deal_no = RocJson.get_u64_or(obj, "deal", 0)
+            column_texts = List.map(RocJson.get_array_or(obj, "columns", []), json_as_str)
             columns = List.map(column_texts, cards_in)
-            cell_texts = List.map(json_array(obj, "cells"), json_as_str)
+            cell_texts = List.map(RocJson.get_array_or(obj, "cells", []), json_as_str)
             cells = List.map(cell_texts, slot_card)
-            home = List.map(json_array(obj, "home"), json_num)
+            home = List.map(RocJson.get_array_or(obj, "home", []), json_num)
             words_ok = List.all(column_texts, |t| List.len(List.keep_if(Str.split_on(t, " "), |w| w != "")) == List.len(cards_in(t)))
             shape_ok = deal_no >= 1 and deal_no <= max_deal and List.len(columns) == 8 and List.len(cells) == 4 and List.len(home) == 4 and List.all(home, |h| h <= 13)
             cells_ok = List.all(List.map_with_index(cells, |c, i| { card: c, text: at_str(cell_texts, i) }), |s| s.card < 52 or s.text == "")
@@ -595,9 +595,9 @@ restore = |raw| match RocJson.decode(raw) {
                     columns: columns,
                     cells: cells,
                     home: home,
-                    moves: json_u64_or(obj, "moves", 0),
-                    journal: List.take_last(List.map(json_array(obj, "journal"), |v| Line.format_line(json_as_str(v))), max_journal),
-                    steps: json_u64_or(obj, "steps", 0),
+                    moves: RocJson.get_u64_or(obj, "moves", 0),
+                    journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
+                    steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY freecell")),
                 }
             }
@@ -727,49 +727,19 @@ parse_u64_or = |text, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
 json_str_or : RocJson, Str, Str -> Str
 json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
+    Ok(v) => RocJson.as_string_or(v, fallback)
     Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
+json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
     Ok(s) => parse_u64_or(s, 99)
     Err(_) => 99
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 # --- Tests ---------------------------------------------------------------------

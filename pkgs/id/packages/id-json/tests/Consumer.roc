@@ -17,12 +17,12 @@ expect JsonText.members("{\"\\uD83D\\uDE00\":1.50,\"😀\":2}") == [
 
 expect JsonText.format("\"\\uD83D\\uDE00\"") == Ok(["\"\\uD83D\\uDE00\""])
 
-expect JsonText.compact(" { \"\uD83D\uDE00\" : [ 1.50 , null ] } ") == Ok("{\"\uD83D\uDE00\":[1.50,null]}")
+expect JsonText.compact(" { \"\\uD83D\\uDE00\" : [ 1.50 , null ] } ") == Ok("{\"\\uD83D\\uDE00\":[1.50,null]}")
 
-expect JsonText.is_valid("{\"\uD83D\uDE00\":1}") == Bool.True
+expect JsonText.is_valid("{\"\\uD83D\\uDE00\":1}") == Bool.True
 
-expect JsonText.is_valid("{\"\uD83D\uDE00\":}") == Bool.False
+expect JsonText.is_valid("{\"\\uD83D\\uDE00\":}") == Bool.False
 
-expect JsonText.member("{\"\uD83D\uDE00\":1.50,\"other\":true}", "😀") == Ok("1.50")
+expect JsonText.member("{\"\\uD83D\\uDE00\":1.50,\"other\":true}", "😀") == Ok("1.50")
 
-expect JsonText.member("{\"\uD83D\uDE00\":1.50}", "absent") == Err(NotFound)
+expect JsonText.member("{\"\\uD83D\\uDE00\":1.50}", "absent") == Err(NotFound)

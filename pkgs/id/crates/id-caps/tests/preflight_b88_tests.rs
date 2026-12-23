@@ -2,9 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::preflight::{
-    DeclaredSide, DisagreementKind, OfferedSide, ScannedSide, preflight,
-};
+use id_caps::preflight::{DeclaredSide, DisagreementKind, OfferedSide, ScannedSide, preflight};
 
 #[test]
 fn aligned_certified_sides_pass_with_zero_disagreements() {
@@ -44,10 +42,12 @@ fn over_declaration_is_reported_but_non_blocking() {
 
     let report = preflight(&declared, &scanned, &offered);
     assert!(report.passes());
-    assert!(report
-        .disagreements
-        .iter()
-        .any(|d| d.kind == DisagreementKind::DeclaredNotScanned));
+    assert!(
+        report
+            .disagreements
+            .iter()
+            .any(|d| d.kind == DisagreementKind::DeclaredNotScanned)
+    );
     assert!(!DisagreementKind::DeclaredNotScanned.is_blocking());
 }
 
@@ -65,12 +65,16 @@ fn uncertified_scan_and_missing_component_block_preflight() {
 
     let report = preflight(&declared, &scanned, &offered);
     assert!(!report.passes());
-    assert!(report
-        .blocking()
-        .any(|d| d.kind == DisagreementKind::ScanUncertified));
-    assert!(report
-        .blocking()
-        .any(|d| d.kind == DisagreementKind::ComponentNotOffered && d.is_component));
+    assert!(
+        report
+            .blocking()
+            .any(|d| d.kind == DisagreementKind::ScanUncertified)
+    );
+    assert!(
+        report
+            .blocking()
+            .any(|d| d.kind == DisagreementKind::ComponentNotOffered && d.is_component)
+    );
 }
 
 #[test]
@@ -84,10 +88,14 @@ fn scanned_exceeds_declared_and_not_offered_are_blocking() {
 
     let report = preflight(&declared, &scanned, &offered);
     assert!(!report.passes());
-    assert!(report
-        .blocking()
-        .any(|d| d.kind == DisagreementKind::ScannedExceedsDeclared));
-    assert!(report
-        .blocking()
-        .any(|d| d.kind == DisagreementKind::NotOffered));
+    assert!(
+        report
+            .blocking()
+            .any(|d| d.kind == DisagreementKind::ScannedExceedsDeclared)
+    );
+    assert!(
+        report
+            .blocking()
+            .any(|d| d.kind == DisagreementKind::NotOffered)
+    );
 }

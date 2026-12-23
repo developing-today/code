@@ -16,8 +16,15 @@ fn fresh_binding_store_returns_none_and_empty_snapshot() {
     let db = Arc::new(Database::create(&db_path).unwrap());
     let store = LoginBindingStore::new(db).unwrap();
 
-    let account = AuthAccount::Opaque { account_id: String::from("alice-b78") };
-    assert!(store.binding(&account, &NoRecoveryThreshold).unwrap().is_none());
+    let account = AuthAccount::Opaque {
+        account_id: String::from("alice-b78"),
+    };
+    assert!(
+        store
+            .binding(&account, &NoRecoveryThreshold)
+            .unwrap()
+            .is_none()
+    );
 
     let snapshot = store.registry_snapshot(&NoRecoveryThreshold).unwrap();
     assert!(snapshot.binding(&account).is_none());

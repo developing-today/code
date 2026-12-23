@@ -243,6 +243,36 @@ roc test packages/id-pong/tests/package.roc
 roc test packages/id-brick-breaker/tests/package.roc
 ```
 
+### Save, deal and report a seeded game with the shared kits
+
+A one-seat seeded game, such as the Midway puzzles, needs four things that
+other games have already built. Reuse them instead of writing them again.
+`apps/window-tax/game/Game.roc` uses all of them.
+
+| Need | Reach for | Package alias in `game/main.roc` |
+| --- | --- | --- |
+| Deal from a seed so every index is equally likely | `Rng.park_miller_draw(state, count)` | `rng: "../../../packages/id-rng/package.roc"` |
+| Save as a seed, a level and the accepted keys | `Tape.write(tag, seed, level, keys)` | `kit: "../../../packages/id-midway-kit/package.roc"` |
+| Restore a save by replaying it, refusing any edit | `Tape.replay(text, tag, limits, start, step, snapshot)` | `kit` |
+| Report the result a Midway playthrough reads | `Record.completion({ app_id, title, phase, level, difficulty, score, fields })` | `kit` |
+| Read a saved JSON value with a fallback | `RocJson.get_string_or`, `get_bool_or`, `get_u64_or`, `get_array_or`, `encode_or` | `lib` |
+| Turn bytes into text, or trim ASCII space | `RocText.text_of`, `RocText.trim` | `lib` |
+
+`Tape.replay` returns the restored state only when its replay saves back to
+exactly the same text. A tape with a key the game would ignore, a foreign
+tag, or a seed or level out of range is refused, so end the call with
+`?? init(0)`. A live game that tapes a manual tick as a dot passes a step
+that turns `.` into `tick`, as `apps/maze-race/game/Game.roc` does.
+
+From `pkgs/id`, dispatch the kits' consumer suites and your game's tests to a
+remote runner, never a laptop:
+
+```sh
+roc test packages/id-midway-kit/tests/package.roc
+roc test packages/id-rng/tests/package.roc
+roc test apps/window-tax/game/main.roc
+```
+
 ## First exercise: a plain-text counter
 
 Use the existing `pkgs/id/examples/roc-text-counter/main.roc` example and the checked-in `pkgs/id/examples/roc-text-counter/text-counter.wasm`; do not fork it by shell. The guest starts at zero, matches only the input `inc`, publishes a structured count, and returns `count=N` from both `view` and `layout`. `wants` returns an empty object. As a deliberately small first exercise, it has no ambient filesystem or network dependency and uses neither a structured screen nor viewport-specific layout.

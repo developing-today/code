@@ -3,6 +3,7 @@ import lib.RocJson
 import lib.Screen
 import graph.RunGraph
 import sim.SimSnapshot
+import lib.RocText
 
 # Asteroids: deterministic fixed-point integer physics arcade game.
 #
@@ -151,7 +152,7 @@ handle_input = |model, ev|
     if ev == " " {
         if model.paused { model } else { fire(model) }
     } else {
-        trimmed = trim_ascii(ev)
+        trimmed = RocText.trim(ev)
         if trimmed == "pause" {
             toggle_pause(model)
         } else if trimmed == "resume" {
@@ -1083,28 +1084,6 @@ u64_field = |doc, key, fallback| parse_u64(field(doc, key), fallback)
 
 i64_field : RocJson, Str, I64 -> I64
 i64_field = |doc, key, fallback| parse_i64(field(doc, key), fallback)
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
 
 # --- tests -----------------------------------------------------------------
 
