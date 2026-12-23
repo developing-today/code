@@ -29,10 +29,14 @@ try {
         for(const [width,height] of [[730,350],[360,680]]){
           await page.setViewportSize({width,height});
           await page.locator(".tabletop").waitFor({timeout:3000});
-          const b=await page.locator(".tabletop").evaluate(el=>el.getBoundingClientRect().toJSON());
+          // Resize replaces the grid. Read both the node and its size in one task.
+          const b=await page.evaluate(()=>{
+            const el=document.querySelector(".tabletop");
+            return {...el.getBoundingClientRect().toJSON(),display:getComputedStyle(el).display};
+          });
           console.log(app,width,b);
           assert.ok(b.width>245 && Math.abs(b.width-b.height)<2 && b.y>=0 && b.y+b.height<=height);
-          assert.equal(await page.locator(".tabletop").evaluate(el=>getComputedStyle(el).display),"grid");
+          assert.equal(b.display,"grid");
         }
         const tap=async square=>page.locator('[data-square="'+square+'"]').tap();
         await page.selectOption(".board-mode","easy");
