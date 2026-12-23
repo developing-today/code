@@ -30,6 +30,7 @@ FEATURED_IDS = {
     "street-brawler", "horde-vanguard", "deck-delver", "sand-factory",
     "chomper-maze", "tetromino-well", "axiom-blocks", "star-sector-bbs",
     "dragon-inn-door", "bastion-turn",
+    "ember-engine-idle", "brass-lantern-if", "archivists-conspiracy", "lexicon-ledger",
     "rune-caverns", "falling-sand-lab", "asteroids", "space-invaders",
     "pacifism", "twinstick-arena", "vector-tank", "chess", "shogi",
     "go", "sokoban", "basalt-borough", "loomdeep", "obsidian", "checklist",
@@ -47,6 +48,7 @@ PROGRESSION_IDS = {
     "core-arena", "horde-vanguard", "deck-delver", "street-brawler",
     "chomper-maze", "tetromino-well", "axiom-blocks", "star-sector-bbs",
     "dragon-inn-door", "bastion-turn",
+    "ember-engine-idle", "brass-lantern-if", "archivists-conspiracy", "lexicon-ledger",
     "pig-picnic", "summit-dice", "paper-comet", "glimmer-otter",
     "faultline", "bulls-and-cows", "basalt-borough", "loomdeep",
     "emberhold", "cistern-keep", "crank-castle", "delta-works",
@@ -198,6 +200,18 @@ def classify_app(app_id: str, manifest: dict[str, Any], census_row: dict[str, An
     elif app_id == "bastion-turn":
         category, genres, play_style, era, players = "game", ["tactics", "roguelike", "strategy"], "solo", "modern-indie", "1"
         mechanics = ["enemy-intents", "displacement-push", "grid-defense", "death-ghosts", "meta-progression"]
+    elif app_id == "ember-engine-idle":
+        category, genres, play_style, era, players = "game", ["incremental", "bbs-door", "strategy"], "solo", "modern-indie", "1"
+        mechanics = ["unfolding-phases", "resource-conservation", "expeditions", "beacon-victory", "meta-progression"]
+    elif app_id == "brass-lantern-if":
+        category, genres, play_style, era, players = "game", ["interactive-fiction", "bbs-door", "adventure"], "solo", "1980s-text", "1"
+        mechanics = ["text-parser", "multi-episode", "checkpoints", "inventory", "undo"]
+    elif app_id == "archivists-conspiracy":
+        category, genres, play_style, era, players = "game", ["deduction", "mystery", "puzzle"], "solo", "modern-indie", "1"
+        mechanics = ["forensic-notebook", "multi-case", "evidence-graph", "hints", "undo"]
+    elif app_id == "lexicon-ledger":
+        category, genres, play_style, era, players = "game", ["puzzle", "adventure", "language"], "solo", "modern-indie", "1"
+        mechanics = ["conlang-glyphs", "hypothesis-journal", "confirmation-waves", "hints", "undo"]
     elif app_id in EXPLICIT_CLASSIFICATIONS:
         category, raw_genres, play_style, era, players, raw_mechanics = EXPLICIT_CLASSIFICATIONS[app_id]
         genres = list(raw_genres)
