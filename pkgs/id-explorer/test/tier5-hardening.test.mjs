@@ -107,7 +107,7 @@ function makeQueueMsg(envelope) {
 // --- SEC-01 & SEC-10 ---
 test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-store and personalized HTML, precaches community CSS, and account signOut clears shell cache", async () => {
   const swSrc = readFileSync(resolve(PKG_DIR, "store/sw.js"), "utf8");
-  assert.match(swSrc, /const SHELL_CACHE = "id-launchpad-shell-v4"/);
+  assert.match(swSrc, /const SHELL_CACHE = "id-launchpad-shell-v5"/);
   assert.match(swSrc, /const ASSET_CACHE = "id-launchpad-assets-v3"/);
   for (const css of ["/try/community/audio.css", "/try/community/panel.css", "/try/community/follow.css"]) {
     assert.ok(swSrc.includes(`"${css}"`), `missing precache entry ${css}`);
@@ -118,7 +118,7 @@ test("SEC-01/SEC-10 oracle: store/sw.js skips /try/super/*, refuses private/no-s
   const precacheMap = new Map([
     ["https://launchpad.test/try/store/", new Response("unpersonalized-shell", { status: 200 })],
   ]);
-  const stores = new Map([["id-launchpad-shell-v4", precacheMap]]);
+  const stores = new Map([["id-launchpad-shell-v5", precacheMap]]);
   const cachesMock = {
     async open(name) {
       if (!stores.has(name)) stores.set(name, new Map());

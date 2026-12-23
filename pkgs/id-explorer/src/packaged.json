@@ -263,6 +263,63 @@
     "screenshot": "/try/store/screenshots/aquarium-stocking.png"
   },
   {
+    "id": "arc-sling",
+    "title": "Arc Sling",
+    "version": "0.1.0",
+    "description": "Seeded integer slingshot ballistics puzzle across 6 destructible fortress stages with falling collapses, shot types, and multi-replay ghost overlays.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "physics",
+      "puzzle",
+      "replay-overlay"
+    ],
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "physics",
+      "progression",
+      "puzzle",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-mobile",
+    "players": "1",
+    "mechanics": [
+      "slingshot-ballistics",
+      "wind",
+      "destructible-blocks",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/arc-sling.svg",
+    "screenshot": "/try/store/screenshots/arc-sling.png"
+  },
+  {
     "id": "archivists-conspiracy",
     "title": "Archivist's Conspiracy",
     "version": "0.1.0",
@@ -1206,6 +1263,66 @@
     "screenshot": "/try/store/screenshots/binairo.png"
   },
   {
+    "id": "bloodline-ascent",
+    "title": "Bloodline Ascent",
+    "version": "0.1.0",
+    "description": "Networked lineage roguelike where successive heirs climb a 6-floor spire, inheriting traits and heirloom relics while blessing or dueling ancestor death-ghost echoes.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "roguelike",
+    "genres": [
+      "roguelike",
+      "rpg",
+      "lineage"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "game",
+      "id-graph",
+      "lineage",
+      "progression",
+      "replay-overlay",
+      "roguelike",
+      "rpg",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "lineage-inheritance",
+      "death-ghosts",
+      "boss-fights",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/bloodline-ascent.svg",
+    "screenshot": "/try/store/screenshots/bloodline-ascent.png"
+  },
+  {
     "id": "body-metrics-calc",
     "title": "Body Metrics Calculator",
     "version": "0.1.0",
@@ -1868,6 +1985,60 @@
     "qualityScore": 74,
     "cabinetIcon": "/try/store/cabinet-icons/burrow-bell.svg",
     "screenshot": "/try/store/screenshots/burrow-bell.png"
+  },
+  {
+    "id": "cage-sudoku",
+    "title": "Cage Sudoku",
+    "version": "0.1.0",
+    "description": "Pure-Roc KenKen / Calcudoku, Killer, and 9x9 Cage Sudoku logic puzzle suite wrapping id-cage-sudoku.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "puzzle",
+    "genres": [
+      "puzzle",
+      "logic"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "logic",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "classic-tabletop",
+    "players": "1",
+    "mechanics": [
+      "arithmetic-cages",
+      "pencil-notes",
+      "hints",
+      "undo",
+      "multiple-sizes"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/cage-sudoku.svg",
+    "screenshot": "/try/store/screenshots/cage-sudoku.png"
   },
   {
     "id": "cairn",
@@ -2582,6 +2753,61 @@
     "qualityScore": 70,
     "cabinetIcon": "/try/store/cabinet-icons/centipede-trail.svg",
     "screenshot": "/try/store/screenshots/centipede-trail.png"
+  },
+  {
+    "id": "chain-blobs",
+    "title": "Chain Blobs",
+    "version": "0.1.0",
+    "description": "Classic 6x12 gravity-chain falling-pair blob puzzler with BFS 4+ flood-fill pops, nuisance stones, escalating chain multipliers, and multi-attempt replay overlay.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "puzzle",
+      "replay-overlay"
+    ],
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "progression",
+      "puzzle",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1990s-arcade",
+    "players": "1",
+    "mechanics": [
+      "gravity-chains",
+      "flood-fill-pops",
+      "nuisance-clearing",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/chain-blobs.svg",
+    "screenshot": "/try/store/screenshots/chain-blobs.png"
   },
   {
     "id": "checkers",
@@ -4302,6 +4528,62 @@
     "screenshot": "/try/store/screenshots/cube-drills.png"
   },
   {
+    "id": "daily-lexicon",
+    "title": "Daily Lexicon",
+    "version": "0.1.0",
+    "description": "Daily seeded five-letter word and trivia sprint wrapping id-daily-lexicon duplicate-aware feedback and id-replay-overlay multi-attempt comparison.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "word",
+    "genres": [
+      "word",
+      "daily",
+      "replay-overlay"
+    ],
+    "tags": [
+      "cli",
+      "daily",
+      "game",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "word",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-mobile",
+    "players": "1",
+    "mechanics": [
+      "daily-seed",
+      "duplicate-aware-feedback",
+      "streaks",
+      "clues",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/daily-lexicon.svg",
+    "screenshot": "/try/store/screenshots/daily-lexicon.png"
+  },
+  {
     "id": "data-schema-format",
     "title": "JSON, KDL & TOML Formatter",
     "version": "0.1.0",
@@ -4710,6 +4992,65 @@
     "qualityScore": 70,
     "cabinetIcon": "/try/store/cabinet-icons/diff-patch-view.svg",
     "screenshot": "/try/store/screenshots/diff-patch-view.png"
+  },
+  {
+    "id": "diplomacy-at-dawn",
+    "title": "Diplomacy at Dawn",
+    "version": "0.1.0",
+    "description": "Featured async grand strategy & espionage ledger across a 12-province realm with 5 rival Houses, simultaneous order adjudication, betrayal detection, conserved CRW treasury economy, and diplomatic dispatches.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "strategy",
+    "genres": [
+      "strategy",
+      "diplomacy",
+      "espionage"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "diplomacy",
+      "espionage",
+      "game",
+      "id-graph",
+      "progression",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "simultaneous-orders",
+      "treaties-betrayal",
+      "espionage",
+      "currency-conservation"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/diplomacy-at-dawn.svg",
+    "screenshot": "/try/store/screenshots/diplomacy-at-dawn.png"
   },
   {
     "id": "dipole-antenna",
@@ -6689,6 +7030,66 @@
     "screenshot": "/try/store/screenshots/gemini-viewer.png"
   },
   {
+    "id": "ghost-armada",
+    "title": "Ghost Armada",
+    "version": "0.1.0",
+    "description": "Shared-seed tactical space fleet skirmish arena with 100-point anti-cheat budget, spatial LOS/nebula terrain, rival and self ghosts, and simultaneous multi-replay overlay.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "tactics",
+    "genres": [
+      "tactics",
+      "strategy",
+      "id-graph",
+      "replay-overlay"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "game",
+      "id-graph",
+      "progression",
+      "replay-overlay",
+      "strategy",
+      "tactics",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "fleet-formations",
+      "budget-cap",
+      "rival-ghosts",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/ghost-armada.svg",
+    "screenshot": "/try/store/screenshots/ghost-armada.png"
+  },
+  {
     "id": "gilded-draw",
     "title": "Gilded Draw",
     "version": "0.1.0",
@@ -7514,6 +7915,67 @@
     "qualityScore": 90,
     "cabinetIcon": "/try/store/cabinet-icons/hearts.svg",
     "screenshot": "/try/store/screenshots/hearts.png"
+  },
+  {
+    "id": "heirloom-bazaar",
+    "title": "Heirloom Bazaar",
+    "version": "0.1.0",
+    "description": "Cross-game shared auction house and heirloom gear provenance graph with conserved GLD ledger, two-phase atomic trades, appraisal multipliers, and NPC market dynamics.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "economy",
+    "genres": [
+      "economy",
+      "auction",
+      "rpg",
+      "social"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "auction",
+      "cli",
+      "economy",
+      "game",
+      "id-graph",
+      "progression",
+      "rpg",
+      "social",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "auction-house",
+      "escrow-trades",
+      "provenance-graph",
+      "currency-conservation"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/heirloom-bazaar.svg",
+    "screenshot": "/try/store/screenshots/heirloom-bazaar.png"
   },
   {
     "id": "hex-minesweeper",
@@ -11197,6 +11659,64 @@
     "screenshot": "/try/store/screenshots/ohms-led-divider.png"
   },
   {
+    "id": "orb-merge",
+    "title": "Orb Merge",
+    "version": "0.1.0",
+    "description": "Deterministic Suika-style integer-board physics drop and merge puzzle with chain combos, overflow danger line, target tier progression, and multi-attempt replay overlay.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "casual",
+    "genres": [
+      "casual",
+      "physics",
+      "merge",
+      "replay-overlay"
+    ],
+    "tags": [
+      "casual",
+      "cli",
+      "game",
+      "merge",
+      "physics",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-mobile",
+    "players": "1",
+    "mechanics": [
+      "drop-physics",
+      "tier-merge",
+      "combos",
+      "multi-replay-overlay",
+      "high-score"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/orb-merge.svg",
+    "screenshot": "/try/store/screenshots/orb-merge.png"
+  },
+  {
     "id": "orbit",
     "title": "Orbit Arcade",
     "version": "0.1.0",
@@ -12841,6 +13361,62 @@
     "screenshot": "/try/store/screenshots/print-fit.png"
   },
   {
+    "id": "prism-match",
+    "title": "Prism Match",
+    "version": "0.1.0",
+    "description": "Deterministic 6x6 match-3 cascade puzzle with combo multipliers, hints, deadlock auto-shuffle, escalating stages, and replayable checkpoints.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "puzzle",
+    "genres": [
+      "puzzle",
+      "match-3",
+      "casual"
+    ],
+    "tags": [
+      "casual",
+      "cli",
+      "game",
+      "match-3",
+      "progression",
+      "puzzle",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-mobile",
+    "players": "1",
+    "mechanics": [
+      "cascade-combos",
+      "auto-shuffle",
+      "hints",
+      "stage-targets",
+      "high-score"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/prism-match.svg",
+    "screenshot": "/try/store/screenshots/prism-match.png"
+  },
+  {
     "id": "prism-quay",
     "title": "Prism Quay",
     "version": "0.1.0",
@@ -13828,6 +14404,61 @@
     "qualityScore": 74,
     "cabinetIcon": "/try/store/cabinet-icons/ribbon-rush.svg",
     "screenshot": "/try/store/screenshots/ribbon-rush.png"
+  },
+  {
+    "id": "riichi-mahjong",
+    "title": "Riichi Mahjong",
+    "version": "0.1.0",
+    "description": "Pure-Roc 4-player Riichi Mahjong with SHA-256 wall commitment and Shanghai solitaire mode.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "board",
+    "genres": [
+      "board",
+      "tabletop",
+      "multiplayer"
+    ],
+    "tags": [
+      "board",
+      "cli",
+      "game",
+      "multiplayer",
+      "progression",
+      "pvp",
+      "tabletop",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "pvp",
+    "era": "classic-tabletop",
+    "players": "1-4",
+    "mechanics": [
+      "sha256-wall-commit",
+      "yaku-scoring",
+      "shanghai-solitaire",
+      "points-conservation"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/riichi-mahjong.svg",
+    "screenshot": "/try/store/screenshots/riichi-mahjong.png"
   },
   {
     "id": "river-crossing",
@@ -15870,6 +16501,61 @@
     "screenshot": "/try/store/screenshots/stitch-row-counter.png"
   },
   {
+    "id": "stix-slice",
+    "title": "Stix Slice",
+    "version": "0.1.0",
+    "description": "Deterministic Qix-style area-slicing arcade game across 5 escalating stages with fast/slow draw scoring, Sparx patrol hazards, and multi-attempt replay overlays.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "action",
+      "replay-overlay"
+    ],
+    "tags": [
+      "action",
+      "arcade",
+      "cli",
+      "game",
+      "progression",
+      "replay-overlay",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1980s-arcade",
+    "players": "1",
+    "mechanics": [
+      "area-capture",
+      "fast-slow-draw",
+      "qix-hazards",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": false,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/stix-slice.svg",
+    "screenshot": "/try/store/screenshots/stix-slice.png"
+  },
+  {
     "id": "street-brawler",
     "title": "Street Brawler",
     "version": "0.1.0",
@@ -17788,6 +18474,66 @@
     "qualityScore": 74,
     "cabinetIcon": "/try/store/cabinet-icons/vault-dice.svg",
     "screenshot": "/try/store/screenshots/vault-dice.png"
+  },
+  {
+    "id": "vaultbreak",
+    "title": "Vaultbreak",
+    "version": "0.1.0",
+    "description": "Dual-phase cyber-heist and vault architect game over deterministic security graphs with pathfinding solvability checks, radial FOV pulsing, and multi-replay ghost overlays.",
+    "service": false,
+    "permissions": [
+      "graph",
+      "graph.read"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "stealth-puzzle",
+    "genres": [
+      "stealth-puzzle",
+      "strategy",
+      "cyberpunk"
+    ],
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "cyberpunk",
+      "game",
+      "id-graph",
+      "progression",
+      "replay-overlay",
+      "stealth-puzzle",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "async-multiplayer",
+    "era": "modern-indie",
+    "players": "1+",
+    "mechanics": [
+      "vault-builder",
+      "shadowcast-fov",
+      "pathfinding-check",
+      "multi-replay-overlay"
+    ],
+    "hasReplayOverlay": true,
+    "hasProgression": true,
+    "graphIntegrated": true,
+    "qualityTier": "featured",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/vaultbreak.svg",
+    "screenshot": "/try/store/screenshots/vaultbreak.png"
   },
   {
     "id": "vector-tank",

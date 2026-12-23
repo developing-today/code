@@ -902,7 +902,7 @@
       "protected_environments": [],
       "health_url": "https://pm-service.developing-today.workers.dev/health",
       "version_expect_field": "version",
-      "last_deployed_commit": "672bf65d51cfc302f19544f3211405096ad0a122",
+      "last_deployed_commit": "809f29bec96e500fa80ace15f560cee816aeec41",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-do-post-health",

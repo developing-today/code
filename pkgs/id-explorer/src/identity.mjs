@@ -1,5 +1,5 @@
 import { LinkedIDs } from "./linked-ids.mjs";
-import { GoogleSignInError, validClientId, verifyGoogle } from "./google.mjs";
+import { androidPresenters, GoogleSignInError, validClientId, verifyGoogle } from "./google.mjs";
 import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 import {
   generateRegistrationOptions, verifyRegistrationResponse,
@@ -295,7 +295,14 @@ export class PublisherAccounts {
           attestationType:"none",
         });
         if (op === "login") options = await generateAuthenticationOptions({rpID,userVerification:"required"});
-        if (op==="google") options = {clientId:this.clientId,nonce:random()};
+        if (op==="google") {
+          const androidReady = androidPresenters(this.androidClientId).length > 0;
+          // Legacy Android HttpURLConnection automatically offers returning
+          // accounts and ignores androidReady. Suppress that optional prompt.
+          if (!androidReady && /^Dalvik[/]/.test(request.headers.get("user-agent") || ""))
+            return reply({error:"Use browser pairing for Google sign-in."},403);
+          options = {clientId:this.clientId,nonce:random(),androidReady};
+        }
         if (op==="key") {
           const purpose = step==="second" ? "Link this ID for mutual access with "+owner :
             step==="verify" ? "Confirm ID linking for "+owner : "ID Launchpad sign-in";

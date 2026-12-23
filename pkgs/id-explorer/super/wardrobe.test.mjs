@@ -184,7 +184,7 @@ test('oracle: music-jukebox.mjs • plant melody editor, Iroh-ID-signed id.super
 test('oracle: cabinet.mjs & curation.mjs • gui/form/cli preview classification, offline score fallback, and front-arcade richness+votes ranking',async()=>{
   const guiGame={id:'rally',title:'Rally',surface:'screen',launch:'/try/player/?app=rally',verified:true}
   const formGame={id:'habit-notes',title:'Habit Notes',surface:'semantic',launch:'/try/player/?app=habit-notes',verified:false}
-  const cliGame={id:'maze-text',title:'Maze CLI',surface:'text',launch:'/try/player/?app=maze-text',verified:false}
+  const cliGame={id:'maze-text',category:'game',title:'Maze CLI',surface:'text',launch:'/try/player/?app=maze-text',verified:false}
 
   const guiMeta=cabinetPreviewMeta(guiGame)
   const formMeta=cabinetPreviewMeta(formGame)
@@ -224,7 +224,7 @@ test('oracle: cabinet.mjs & curation.mjs • gui/form/cli preview classification
     [
       cliGame,
       formGame,
-      {id:'unverified-gui',title:'Proto GUI',surface:'screen',launch:'/try/player/?app=unverified-gui',verified:false},
+      {id:'unverified-gui',category:'game',title:'Proto GUI',surface:'screen',launch:'/try/player/?app=unverified-gui',verified:false},
       guiGame,
     ],
     [
@@ -232,6 +232,6 @@ test('oracle: cabinet.mjs & curation.mjs • gui/form/cli preview classification
       {actor:'b',game:'unverified-gui'},{actor:'c',game:'unverified-gui'},{actor:'d',game:'unverified-gui'},
     ]
   )
-  assert.deepEqual(ranked.map(r=>r.id),['unverified-gui','rally','habit-notes','maze-text'])
+  assert.deepEqual(ranked.map(r=>r.id),['unverified-gui','rally','maze-text'])
   assert.equal(ranked.find(r=>r.id==='maze-text').votes,1,'duplicate actor votes must be deduplicated')
 })
