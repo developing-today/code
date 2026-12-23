@@ -397,7 +397,7 @@ expect {
 }
 # Trading the same pair twice puts the display back.
 expect {
-    twice = play(init(0), "xdxadx")
+    twice = play(init(0), "xdxaxdx")
     twice.south == init(0).south and trades(twice) == 2 and play(init(0), "xxxx").south == init(0).south
 }
 expect play(init(0), "xx").south == [8, 4, 7, 2, 0] and trades(play(init(0), "xx")) == 1
