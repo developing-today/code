@@ -1,3 +1,4 @@
+import { hasArcadeControls } from "../super/arcade-games.mjs";
 import { Catalog } from "./catalog.mjs";
 import { tools } from "./everyday.mjs";
 import { bundled } from "./bundled.mjs";
@@ -108,7 +109,9 @@ function ensureSeedGenres(item) {
   const cabinetIcon = (typeof item.cabinetIcon === "string" && isSafeWebPath(item.cabinetIcon))
     ? item.cabinetIcon
     : genreFallbackIcon(primaryGenre);
-  return { ...item, primaryGenre, genres, cabinetIcon };
+  // The browser renderer may provide a touch board even for a text guest.
+  const controls=hasArcadeControls(item) || ["super","garden","signal-loom","flight"].includes(item.id);
+  return { ...item, primaryGenre, genres, cabinetIcon, ...(controls ? {gameControls:true} : {}) };
 }
 
 const PACKAGED_SEED_META = new Map(packagedApps.map(app => [app.id, app]));

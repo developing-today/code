@@ -159,6 +159,10 @@ const send = command => app.update(1,command);
 // Draw common catalog symbols at both card and banner scale. These
 // paths are bundled UI assets. Publisher text never becomes SVG markup.
 const symbols = {
+  windward:"M24 6v21H9L24 6z M28 13l10 14H28z M6 31h36l-6 7H13z M6 41q4 3 9 0t9 0 9 0 9 0",
+  "summit-circuit":"M6 21 17 7l6 9 7-9 12 14 M10 30l5-9h18l5 9v8H10z M10 29h28 M15 34h3m12 0h3 M14 38v3m20-3v3",
+  "powder-gates":"M25 9a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M26 15l-10 8 12 4-9 7m7-19 6 8 8 1 M21 19l-12-1m0 0L5 29 M7 31l29 10q4 1 6-2",
+  "skyline-roll":"M17 15a8 8 0 1 0 16 0a8 8 0 1 0-16 0 M24 10q-4 2-3 6 M4 32l15-6h14l11 6H28L17 42H5l12-10z",
   irc:"M12 10h24q4 0 4 4v14q0 4-4 4H23l-10 7v-7h-1q-4 0-4-4V14q0-4 4-4Z M16 21h1m7 0h1m7 0h1",
   phpbb:"M8 10h26v18H19l-7 5v-5H8z M15 16h12m-12 6h7 M40 19v16h-4v5l-8-5h-5",
   obsidian:"M13 8h21q4 0 4 4v26H14q-4 0-4-4V12q0-4 3-4Z M11 34q0-4 4-4h23 M17 8v22 M23 15h9 M23 21h6",
@@ -440,6 +444,7 @@ const modeFilters = [...modeNames].map(([key,label])=>
 // Match the actual launch and download routes. A publisher can advertise
 // support for a platform without offering an in-browser session here.
 const availability = [
+  ["Touch games","@touch",touchGame],
   ["Browser apps","@browser",x=>x.namespace==="id" && x.launch && x.kind!=="platform"],
   ["Offline HTML","@offline",x=>!!offlineFile(x)],
   ["Platform previews","@example",x=>x.namespace==="id" && x.kind==="platform"],
@@ -470,6 +475,7 @@ function matches(x, query) {
   const offline = offlineFile(x);
   const game = x.namespace === "id" && (midway.get(x.id) || classics.get(x.id));
   const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
+    touchGame(x) ? "touch games" : "",
     racing(x) ? "racing race" : "", x.id==="windward" ? "sailing sailboat regatta" : "",
     x.category,x.primaryGenre,x.playStyle,x.era,x.qualityTier,
     ...(x.genres ?? []),...(x.tags ?? []),...(x.mechanics ?? []),
@@ -1023,10 +1029,10 @@ function filteredDirectoryRows() {
   const mode = $("#directory-mode").value;
   const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
   return entries().filter(x=>(!accepts || accepts(x)) &&
-    (group === "copies" ? hasCopy(x) : group==="Racing & sailing" ? racing(x) : !group || category(x) === group) &&
+    (group === "copies" ? hasCopy(x) : group==="Touch games" ? touchGame(x) : group==="Racing & sailing" ? racing(x) : !group || category(x) === group) &&
     matchesGenreFilter(x, genre) &&
     matches(x,query))
-    .sort(listingOrder($("#catalog-sort")?.value, recommendations(entries(),effectiveRecentIds()).items));
+    .sort(listingOrder($("#catalog-sort")?.value, discoveryPicks().items));
 }
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
@@ -1102,6 +1108,7 @@ function openDirectory(slug = "", query = "", state, mode = "", genre = undefine
     .filter(([, ,test])=>data.listings.some(test)).map(([label,value])=>new Option(label,value)));
   if ([...select.options].some(option=>option.value===before)) select.value = before;
   const options = [...new Set(entries().map(category))].sort();
+  if (entries().some(touchGame)) options.unshift("Touch games");
   if (entries().some(racing)) options.push("Racing & sailing");
   scanCopies();
   const count = entries().filter(hasCopy).length;
@@ -1126,7 +1133,9 @@ $("#all-apps").onclick = ()=>openDirectory();
 $("#games").onclick = ()=>openDirectory("games");
 if ($("#random-app")) {
   $("#random-app").onclick = () => {
-    const pick = pickRandomApp(visible, selected()?.id || "");
+    const games=visible.filter(touchGame);
+    const pick = pickRandomApp(games.length ? games : visible, selected()?.id || "");
+    if (pick && touchGame(pick)) return playPick(pick).catch(report);
     if (!pick) return;
     choose("select\t"+pick.id);
     const current = $("#cards").querySelector("[aria-current=true]");
@@ -1398,15 +1407,33 @@ function fillShelf(section, heading, items, browseAll) {
   if (browseAll) head.append(button("See all",browseAll,"all-races"));
   const row = el("div",null,"because-row");
   for (const item of items) {
-    const card = button("",()=>openConversation(item)||jumpToListing(item.id),"","because-card");
+    const card = button("",()=>playPick(item),"","because-card");
     card.dataset.pick=item.id;
     const label = el("span");
-    const hint = item.id==="windward" ? "Sailing" : item.primaryGenre || category(item);
+    const hint = ({"windward":"Sailboat racing","summit-circuit":"Mountain racing","skyline-roll":"Sky roads","powder-gates":"Downhill skiing","super":"Social hotel"})[item.id] || item.primaryGenre || category(item);
     label.append(el("strong",item.title),el("small",resumable(item)?"Resume":hint));
     card.append(artwork(item,true),label);
     row.append(card);
   }
   section.append(head,row);
+}
+
+function touchGame(x) {
+  return x?.gameControls === true && recommendable(x) && (isGame(x) || x.id==="super");
+}
+function discoveryPicks() {
+  // Chat and Forums are destinations. Opening them shouldn't train
+  // the game shelf to promote utilities or unexplored terminal apps.
+  const games=entries().filter(touchGame);
+  return recommendations(games,effectiveRecentIds());
+}
+async function playPick(item) {
+  if (touchGame(item) && item.shards===1 && visible.some(x=>x.id===item.id)) {
+    send("select\t"+item.id);
+    show();
+    return launch(item,1);
+  }
+  if (!openConversation(item)) jumpToListing(item.id);
 }
 
 function renderDiscoveryChrome(picks) {
@@ -1418,7 +1445,7 @@ function renderDiscoveryChrome(picks) {
   const dailyEl = $("#daily-challenge");
   if (dailyEl) {
     const challenge = tab==="all" && !publisher && !activeMood && !activeGenre && !$("#platform").value && !$("#search").value.trim()
-      ? dailyFeaturedChallenge(data.listings.filter(x=>recommendable(x)&&(isGame(x)||racing(x)))) : null;
+      ? dailyFeaturedChallenge(data.listings.filter(touchGame)) : null;
     if (!challenge) {
       dailyEl.hidden = true;
       dailyEl.replaceChildren();
@@ -1427,7 +1454,7 @@ function renderDiscoveryChrome(picks) {
       const meta = el("div", null, "daily-challenge-meta");
       meta.append(el("small", challenge.label), el("strong", challenge.title));
       const links = el("div", null, "daily-challenge-actions");
-      links.append(button("Open challenge", () => jumpToListing(challenge.id), "daily-challenge-open", "primary"));
+      links.append(button("Play now", () => playPick(challenge.item), "daily-challenge-open", "primary"));
       const superUrl = superDeepLink(challenge.item);
       if (superUrl) {
         const sLink = link("Visit in Super", superUrl);
@@ -1447,7 +1474,7 @@ function renderDiscoveryChrome(picks) {
   const shelfEl=$("#because-shelf"), races=$("#racing-shelf");
   if (shelfEl) fillShelf(shelfEl,picks.source ? "For you · After "+picks.source.title : "Recommended for you",discover?picks.items:[]);
   if (races) {
-    const games=discover?entries().filter(racing):[];
+    const games=discover?entries().filter(x=>racing(x)&&touchGame(x)):[];
     games.sort((a,b)=>(RACE_TITLES.indexOf(a.id)+1||100)-(RACE_TITLES.indexOf(b.id)+1||100));
     fillShelf(races,"Racing & sailing",games,()=>openDirectory("racing-sailing"));
   }
@@ -1698,7 +1725,7 @@ function renderCollectionsChrome() {
 
 function browse(prefer = app.snapshot()) {
   scanCopies();
-  const picks = recommendations(entries(), effectiveRecentIds());
+  const picks = discoveryPicks();
   renderDiscoveryChrome(picks);
   const scope = $("#platform").value;
   const available = [...availability,...modeFilters].find(([,value])=>value===scope)?.[2] ??
