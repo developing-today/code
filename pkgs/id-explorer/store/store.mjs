@@ -10,7 +10,7 @@ import { boardGames, boardHints } from "../player/boards.mjs";
 import { classics } from "../player/club/classics.mjs";
 import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, manageIDs, signOut, approveAndroid } from "./account.mjs";
-import { publishForm, putRelease } from "./publish.mjs";
+import { GENRE_CATALOG, publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
 import { getSharedAudio } from "../community/audio.mjs";
 import {
@@ -169,6 +169,75 @@ const symbols = {
   sketch:"M11 37l2-8 19-19 6 6-19 19z M28 14l6 6M24 37h14",
 };
 
+const STORE_GENRE_SET = new Set(GENRE_CATALOG);
+// BEGIN_GENRE_ARTWORK_HELPERS
+const ARTWORK_GENRE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const ARTWORK_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+const DEFAULT_GENRE_ICON_URL = "/try/store/cabinet-icons/genres/default.svg";
+
+function isSafeTryIconUrl(raw) {
+  if (typeof raw !== "string" || !raw.startsWith("/try/") || /[\s?#\0\\]/.test(raw)) return false;
+  return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
+}
+
+function resolvePrimaryGenreSlug(item, genreSet) {
+  const candidate = typeof item?.primaryGenre === "string" && item.primaryGenre.trim()
+    ? item.primaryGenre.trim()
+    : (Array.isArray(item?.genres) && typeof item.genres[0] === "string" ? item.genres[0].trim() : "");
+  if (
+    candidate.length >= 1 &&
+    candidate.length <= 32 &&
+    ARTWORK_GENRE_SLUG_RE.test(candidate) &&
+    !ARTWORK_PROTO_KEYS.has(candidate) &&
+    (!genreSet || genreSet.has(candidate))
+  ) {
+    return candidate;
+  }
+  return "default";
+}
+
+function genreFallbackIconUrl(item, genreSet) {
+  return "/try/store/cabinet-icons/genres/" + resolvePrimaryGenreSlug(item, genreSet) + ".svg";
+}
+
+function artworkIconCandidates(item, genreSet) {
+  if (!item || item.hidden) return [];
+  const urls = [];
+  const pushUnique = candidate => {
+    if (candidate && !urls.includes(candidate)) urls.push(candidate);
+  };
+  if (isSafeTryIconUrl(item.cabinetIcon)) pushUnique(item.cabinetIcon);
+  pushUnique(genreFallbackIconUrl(item, genreSet));
+  pushUnique(DEFAULT_GENRE_ICON_URL);
+  return urls;
+}
+
+function appendArtworkIconChain(art, item, glyph, createEl, genreSet) {
+  const candidates = artworkIconCandidates(item, genreSet);
+  if (!candidates.length) {
+    art.append(createEl("b", glyph));
+    return art;
+  }
+  const icon = createEl("img", null, "cabinet-icon");
+  icon.alt = "";
+  icon.referrerPolicy = "no-referrer";
+  icon.loading = "lazy";
+  let idx = 0;
+  icon.src = candidates[idx];
+  icon.onerror = () => {
+    idx++;
+    if (idx < candidates.length) {
+      icon.src = candidates[idx];
+      return;
+    }
+    icon.remove();
+    art.append(createEl("b", glyph));
+  };
+  art.append(icon);
+  return art;
+}
+// END_GENRE_ARTWORK_HELPERS
+
 function artwork(item, small = false) {
   const art = el("div",null,"art " + (item.namespace === "id" ? item.id : "release"));
   if (item.namespace === "id" && item.id !== "flight") {
@@ -188,21 +257,8 @@ function artwork(item, small = false) {
   }
   if (item.id !== "flight" && !Object.hasOwn(symbols,item.id) && item.id !== "cloud-cobbler") {
     const marks = {"bill-split":"÷","recipe-scaler":"½","savings-goal":"◎","unit-price":"¢","sale-price":"%","trip-cost":"↝","shift-hours":"◷","floor-pack":"▤","drive-time":"↦","power-cost":"ϟ","focus-blocks":"◴","reading-pace":"◫","print-fit":"▣","paint-plan":"◩","table-workshop":"▦",peers:"⇄","web-wasm":"{ }"};
-    if (item.cabinetIcon && !item.hidden) {
-      const icon = el("img",null,"cabinet-icon");
-      icon.alt = "";
-      icon.referrerPolicy = "no-referrer";
-      icon.loading = "lazy";
-      icon.src = item.cabinetIcon;
-      icon.onerror = () => {
-        icon.remove();
-        art.append(el("b",marks[item.id] || Array.from(item.title)[0]?.toUpperCase()));
-      };
-      art.append(icon);
-      return art;
-    }
-    art.append(el("b",marks[item.id] || Array.from(item.title)[0]?.toUpperCase()));
-    return art;
+    const glyph = marks[item.id] || Array.from(item.title)[0]?.toUpperCase();
+    return appendArtworkIconChain(art, item, glyph, el, STORE_GENRE_SET);
   }
   // A deterministic landscape with a curved flight path across the sun.
   const svg = (tag,attrs) => {
@@ -407,7 +463,7 @@ function matches(x, query) {
   const offline = offlineFile(x);
   const game = x.namespace === "id" && (midway.get(x.id) || classics.get(x.id));
   const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
-    x.category,x.playStyle,x.era,x.qualityTier,
+    x.category,x.primaryGenre,x.playStyle,x.era,x.qualityTier,
     ...(x.genres ?? []),...(x.tags ?? []),...(x.mechanics ?? []),
     x.hasReplayOverlay ? "replay overlay ghost" : "",
     x.graphIntegrated ? "id graph" : "",
@@ -777,7 +833,7 @@ export {
   syncPressedStates,
 };
 function directoryTagList(x) {
-  const out = new Set([...(x.genres ?? []), ...(x.tags ?? [])]);
+  const out = new Set([...(x.primaryGenre ? [x.primaryGenre] : []), ...(x.genres ?? []), ...(x.tags ?? [])]);
   if (x.hasReplayOverlay) out.add("replay-overlay");
   if (x.graphIntegrated) out.add("id-graph");
   if (x.hasProgression) out.add("progression");
@@ -827,7 +883,8 @@ function renderDirectory() {
     });
     row.dataset.id = x.id;
     const label = el("span");
-    const genreHint = x.genres?.length ? " · "+x.genres.slice(0,2).join(", ") : "";
+    const genreList = x.genres?.length ? x.genres : (x.primaryGenre ? [x.primaryGenre] : []);
+    const genreHint = genreList.length ? " · "+genreList.slice(0,2).join(", ") : "";
     label.append(el("strong",x.title),el("small",category(x)+genreHint+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
     row.append(artwork(x,true),label,el("span",direct ? openLabel(x) : "Details","directory-action"));
     item.append(row);
@@ -1133,7 +1190,8 @@ function renderDiscoveryChrome() {
       for (const item of recs) {
         const card = button("", () => jumpToListing(item.id), "", "because-card");
         const label = el("span");
-        const hint = item.genres?.length ? item.genres.slice(0, 2).join(", ") : category(item);
+        const hintGenres = item.genres?.length ? item.genres : (item.primaryGenre ? [item.primaryGenre] : []);
+        const hint = hintGenres.length ? hintGenres.slice(0, 2).join(", ") : category(item);
         label.append(el("strong", item.title), el("small", hint));
         card.append(artwork(item, true), label);
         row.append(card);
@@ -1651,7 +1709,8 @@ function show() {
     body.append(el("small",x.namespace+" / "+x.name,"path"));
   }
   body.append(el("p",x.description,"desc"));
-  if (x.genres?.length || x.playStyle || x.hasReplayOverlay || x.graphIntegrated || x.hasProgression) {
+  const displayGenres = [...new Set([...(x.primaryGenre ? [x.primaryGenre] : []), ...(x.genres ?? [])].filter(Boolean))];
+  if (displayGenres.length || x.playStyle || x.hasReplayOverlay || x.graphIntegrated || x.hasProgression) {
     const chips = el("div",null,"meta-chips");
     if (x.qualityTier === "featured") chips.append(el("span","Featured","meta-chip warm"));
     if (x.hasReplayOverlay) chips.append(el("span","Replay Overlay","meta-chip accent"));
@@ -1659,7 +1718,7 @@ function show() {
     if (x.hasProgression) chips.append(el("span","Progression","meta-chip"));
     if (x.playStyle && x.playStyle !== "tool") chips.append(el("span",x.playStyle,"meta-chip"));
     if (x.players && x.players !== "1") chips.append(el("span",x.players+"p","meta-chip"));
-    for (const g of (x.genres ?? []).slice(0,4)) chips.append(el("span",g,"meta-chip"));
+    for (const g of displayGenres.slice(0,4)) chips.append(el("span",g,"meta-chip"));
     for (const m of (x.mechanics ?? []).slice(0,3)) chips.append(el("span",m,"meta-chip"));
     body.append(chips);
   }
