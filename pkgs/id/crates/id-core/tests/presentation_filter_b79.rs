@@ -71,5 +71,14 @@ fn compose_applies_supported_chain_and_falls_back_on_missing_cap_or_wrong_target
         reg.compose(&[tint], Target::Whole, &empty_client),
         Composition::Falls { to: Rung::Static, .. }
     ));
-    assert!(Tier::Tier3.max_chain() >= Tier::Tier1.max_chain());
+    // Tiers are richest-first: the richest client composes the longest
+    // chains (Tier1 8, Tier2 4, line-mode Tier3 none).
+    assert_eq!(
+        (
+            Tier::Tier1.max_chain(),
+            Tier::Tier2.max_chain(),
+            Tier::Tier3.max_chain()
+        ),
+        (8, 4, 0)
+    );
 }

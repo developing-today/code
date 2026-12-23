@@ -11,14 +11,16 @@ fn choose_switches_between_log_and_range_at_crossover() {
         difference: 10,
         last_completed_sync_ms: Some(1_000),
     };
-    assert_eq!(choose(&small_diff), SyncMethod::Log);
+    // The documented rule (sync_method module docs): LogSync when the
+    // estimated difference exceeds 0.035 * chains, Range otherwise.
+    assert_eq!(choose(&small_diff), SyncMethod::Range);
 
     let large_diff = Estimate {
         chains: 1_000,
         difference: 500,
         last_completed_sync_ms: Some(1_000),
     };
-    assert_eq!(choose(&large_diff), SyncMethod::Range);
+    assert_eq!(choose(&large_diff), SyncMethod::Log);
     assert_eq!(CROSSOVER_PER_THOUSAND, 35);
 }
 

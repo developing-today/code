@@ -50,13 +50,13 @@ fn fallback_maps_enforce_max_policy_entries() {
     let mut p = PresentationPolicy::default();
     let sub: AssetRef = "sub@1".parse().unwrap();
     for i in 0..MAX_POLICY_ENTRIES {
-        let id: AssetId = format!("asset-{i}").parse().unwrap();
+        let id = AssetId::new(&format!("asset-{i}")).unwrap();
         p.fallback.world_substitutes.insert(id, sub.clone());
     }
     assert!(p.validate().is_ok());
     p.fallback
         .world_substitutes
-        .insert("asset-overflow".parse().unwrap(), sub);
+        .insert(AssetId::new("asset-overflow").unwrap(), sub);
     assert_eq!(
         p.validate().unwrap_err(),
         PolicyError::TooManyEntries("fallback.world_substitutes")

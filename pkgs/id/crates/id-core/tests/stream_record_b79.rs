@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use ed25519_dalek::SigningKey;
-use id_core::hash_profile::HashProfile;
+use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::PayloadId;
 use id_core::stream_record::{
     ChunkRecord, NamespaceId, StreamDescriptor, StreamLifecycle, StreamState, TerminalKind,
@@ -26,7 +26,7 @@ fn stream_descriptor_and_lifecycle_complete_signed_chunk_chain() {
     let tenant = b"tenant-79".to_vec();
     let mut lifecycle = StreamLifecycle::new(desc.clone(), tenant.clone(), None).unwrap();
 
-    let payload = PayloadId::of(HashProfile::RawBlake3, b"chunk-0-bytes").unwrap();
+    let payload = PayloadId::of(HashProfile::RawBlake3_256, b"chunk-0-bytes").unwrap();
     let chunk0 = ChunkRecord::unsigned(
         desc.stream_id.clone(),
         tenant,

@@ -19,7 +19,8 @@ fn recovery_slots_and_deterministic_code_commitments() {
         slot[0] = (i as u8) + 1;
     }
 
-    let generated = GeneratedRecoveryCodes::from_entropy(&identity, entropies);
+    let generated =
+        GeneratedRecoveryCodes::from_entropy(&identity, |slot| entropies[usize::from(slot.index())]);
     let slot0 = RecoverySlot::new(0).unwrap();
     assert!(!slot0.label().is_empty());
 

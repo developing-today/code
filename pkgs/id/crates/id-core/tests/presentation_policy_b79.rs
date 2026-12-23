@@ -12,7 +12,7 @@ fn rung_poorer_filter_pattern_and_glyph_validation() {
     assert_eq!(Rung::Tileset.poorer(Rung::Static), Rung::Tileset);
 
     let exact: FilterPattern = "blur@2".parse().unwrap();
-    let any_ver: FilterPattern = "blur@*".parse().unwrap();
+    let any_ver: FilterPattern = "blur".parse().unwrap();
     let f2: FilterRef = "blur@2".parse().unwrap();
     let f3: FilterRef = "blur@3".parse().unwrap();
     assert!(exact.matches(&f2));
@@ -33,7 +33,7 @@ fn policy_admit_enforces_user_uploads_and_denied_filters() {
     let mut policy = PresentationPolicy::default();
     policy.validate().unwrap();
     policy.assets.user_uploads = Permit::Deny;
-    policy.filters.denied.push("glitch@*".parse().unwrap());
+    policy.filters.denied.push("glitch".parse().unwrap());
 
     let f: FilterRef = "glitch@1".parse().unwrap();
     let facts = ReferenceFacts {

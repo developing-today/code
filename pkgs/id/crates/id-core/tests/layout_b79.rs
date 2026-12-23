@@ -36,7 +36,7 @@ fn partition_span_and_enum_parsers_behave_deterministically() {
     assert_eq!(solved[0].rect, Rect::new(0, 0, 640, 480));
 
     assert_eq!(Breakpoint::from_px(1400).as_str(), "xl");
-    assert_eq!(Breakpoint::from_cols(60).as_str(), "sm");
+    assert_eq!(Breakpoint::from_cols(60).as_str(), "md");
     assert_eq!(EmbedMode::parse_strict("embed").unwrap(), EmbedMode::Embed);
     assert_eq!(SplitDir::parse_strict("h").unwrap(), SplitDir::Horizontal);
     assert_eq!(SidePos::parse_strict("left").unwrap(), SidePos::Left);

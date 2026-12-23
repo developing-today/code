@@ -1,5 +1,5 @@
 //! Integration oracle verifying that expired backup evidence denies
-//! `admit_world_restore` with `DenyReason::EvidenceExpired`.
+//! `admit_world_restore` with `DenyReason::Expired`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -82,7 +82,7 @@ fn expired_backup_evidence_denies_world_restore() {
     match admit_world_restore(&inv, &scope, NOW, &OK) {
         Decision::Deny(reasons) => {
             assert!(
-                reasons.iter().any(|r| matches!(r, DenyReason::EvidenceExpired { .. })),
+                reasons.iter().any(|r| matches!(r, DenyReason::Expired(..))),
                 "got {reasons:?}"
             );
         }

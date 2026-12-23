@@ -15,7 +15,7 @@ fn asset_store_publishes_revisions_and_resolves_declared_parts() {
     let sword = PartName::new("sword").unwrap();
 
     let rev1 = store.publish(id.clone(), [cape.clone()]).unwrap();
-    assert_eq!(rev1.rev, 1);
+    assert_eq!(rev1.revision, 1);
     assert!(store.get(&rev1).unwrap().declares(&cape));
     assert!(!store.get(&rev1).unwrap().declares(&sword));
     assert_eq!(store.latest(&id).unwrap().reference(), &rev1);

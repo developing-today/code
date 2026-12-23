@@ -39,9 +39,11 @@ fn full_migration_lifecycle_idempotency_and_reverse() {
         assert_eq!(outcome, ApplyOutcome::Applied);
         assert_eq!(rec.phase(), expected_phase);
 
-        // Replaying the same transition id is idempotent.
+        // Replaying the same transition id is idempotent: the replay
+        // presents the original request (same id, transition and
+        // from-version), per the current `apply` contract.
         let replay = rec
-            .apply(tr, &TransitionId(tid.to_owned()), rec.version(), token, 2_000)
+            .apply(tr, &TransitionId(tid.to_owned()), ver, token, 2_000)
             .unwrap();
         assert_eq!(replay, ApplyOutcome::AlreadyApplied);
     }

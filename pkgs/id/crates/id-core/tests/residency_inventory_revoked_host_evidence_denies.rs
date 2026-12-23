@@ -1,5 +1,5 @@
 //! Integration oracle verifying that revoked evidence reported by the
-//! `EvidenceVerifier` denies `admit_world_create` with `EvidenceRevoked`.
+//! `EvidenceVerifier` denies `admit_world_create` with `DenyReason::Revoked`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -86,7 +86,7 @@ fn revoked_evidence_denies_scoped_world_create() {
     match admit_world_create(&inv, &scope, NOW, &revoked_verifier) {
         Decision::Deny(reasons) => {
             assert!(
-                reasons.iter().any(|r| matches!(r, DenyReason::EvidenceRevoked { .. })),
+                reasons.iter().any(|r| matches!(r, DenyReason::Revoked(..))),
                 "got {reasons:?}"
             );
         }

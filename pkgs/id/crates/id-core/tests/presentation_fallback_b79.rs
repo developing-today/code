@@ -40,7 +40,7 @@ fn rejects_candidate_that_invents_unknown_tag() {
         rich: None,
         static_substitute: None,
         tileset: None,
-        glyph: FallbackCandidate::glyph("?", BTreeSet::from(["invented".to_owned()]), vec![])
+        glyph: FallbackCandidate::glyph("T", BTreeSet::from(["invented".to_owned()]), vec![])
             .unwrap(),
     };
     let err = plan
