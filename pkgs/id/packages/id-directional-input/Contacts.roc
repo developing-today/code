@@ -70,8 +70,14 @@ expect {
     Contacts.is_empty(empty) and
         Contacts.count(empty) == 0 and
         !Contacts.is_holding(empty, 1) and
-        Contacts.direction_of(empty, 1) == Err(Missing) and
-        Contacts.latest(empty) == Err(Empty)
+        (match Contacts.direction_of(empty, 1) {
+            Err(Missing) => Bool.True
+            _ => Bool.False
+        }) and
+        (match Contacts.latest(empty) {
+            Err(Empty) => Bool.True
+            _ => Bool.False
+        })
 }
 
 expect {

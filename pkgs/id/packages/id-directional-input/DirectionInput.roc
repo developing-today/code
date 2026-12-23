@@ -80,7 +80,7 @@ bit = |value| if value { 1 } else { 0 }
 
 expect {
     s0 = DirectionInput.start({})
-    DirectionInput.is_neutral(s0) and not DirectionInput.any_held(s0)
+    DirectionInput.is_neutral(s0) and !DirectionInput.any_held(s0)
 }
 
 expect {
