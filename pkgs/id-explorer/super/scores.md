@@ -36,6 +36,7 @@ The shared simulation lives in `scores.mjs`. Rally imports the exact same serve,
 ## Display and withdrawal
 
 Open the court list while signed in to withdraw your own best turn. This removes the public entry, clears a displayed trophy and prevents credit for an active turn. Existing event history keeps its normal private retention. Server checks use the full signed-in actor ID. The short public suffix is a display hint only. Showing the court trophy from the hotel menu requires a top-ten entry at the time the server accepts the gesture. A screenshot is not a lasting credential.
+
 ## Implementation contract (`scores.mjs`)
 
 - **Exports & constants**: `scores.mjs` exports 17 symbols: `duration` (`24 * 60` = 1,440 ticks), `rail` (`26`), `speed` (`3.4`) (with internal court lines `line = 312`, `arc = 120`), physics/state helpers `idle()`, `serve(seed = 0)`, `over(s)`, `hoop(s)`, `half(s)`, `advance(s, { direction = 0, target = null } = {})`, `snapshot(s, paused)`, Worker turn functions `startTurn(room, now)`, `ownsTurn(turn, room, id, now)`, `controlCode(input)`, `applyBatch(turn, room, id, packet, now)`, `finishTurn(turn, room, player, user, now)`, SQLite store `openScores(sql)` (`{ credit, withdraw, has, read }`), and client streamer `streamTurn(api, room, share)` (`{ frame, pause, flush }`).

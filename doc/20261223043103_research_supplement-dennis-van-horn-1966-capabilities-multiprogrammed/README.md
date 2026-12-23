@@ -7,7 +7,7 @@
 
 ## Overview
 
-Jack B. Dennis and Earl C. Van Horn's foundational paper, *"Programming Semantics for Multiprogrammed Computations"* (published in *Communications of the ACM*, Vol. 9, No. 3, March 1966, pp. 143-155), introduced the formal concept of **capabilities**, **capability lists (C-lists)**, and **spheres of protection**, alongside a clean set of meta-instructions for writing concurrent, multiprogrammed computations.
+Jack B. Dennis and Earl C. Van Horn's foundational paper, _"Programming Semantics for Multiprogrammed Computations"_ (published in _Communications of the ACM_, Vol. 9, No. 3, March 1966, pp. 143-155), introduced the formal concept of **capabilities**, **capability lists (C-lists)**, and **spheres of protection**, alongside a clean set of meta-instructions for writing concurrent, multiprogrammed computations.
 
 ## Capabilities & Spheres of Protection
 

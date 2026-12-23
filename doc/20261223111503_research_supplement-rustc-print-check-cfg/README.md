@@ -3,8 +3,8 @@
 - **Track**: Track I (`I769-I771`)
 - **Batch**: `21513-b581` (`code-producer-seat`)
 - **Primary Sources**:
-  - The Rust Unstable Book: *`print_check_cfg`* (`https://doc.rust-lang.org/beta/unstable-book/compiler-flags/print-check-cfg.html`)
-  - The Rust Unstable Book: *Compiler flags index* (`https://doc.rust-lang.org/beta/unstable-book/compiler-flags.html`)
+  - The Rust Unstable Book: _`print_check_cfg`_ (`https://doc.rust-lang.org/beta/unstable-book/compiler-flags/print-check-cfg.html`)
+  - The Rust Unstable Book: _Compiler flags index_ (`https://doc.rust-lang.org/beta/unstable-book/compiler-flags.html`)
 
 ## 1. Purpose and Invocation
 

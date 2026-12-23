@@ -177,15 +177,24 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
 
     // Check narrow layout overflow and touch-target height >= 44px
     const layoutCheck = await evalJs(`(() => {
-      const overflow = document.documentElement.scrollWidth > window.innerWidth;
+      // Direct games start in the play view. Open Options as a player would.
+      document.getElementById("cabinet-tools").click();
       document.getElementById("replay-panel").open = true;
       document.getElementById("cache-panel").open = true;
       const targets = [...document.querySelectorAll("#replay-panel button, #replay-panel select, #replay-panel input, #cache-panel button")];
-      const minH = targets.reduce((m, el) => el.offsetParent ? Math.min(m, el.getBoundingClientRect().height) : m, Infinity);
-      return { overflow, minH, count: targets.length };
+      const overflow = document.documentElement.scrollWidth > window.innerWidth;
+      const visible = targets.filter(el => el.offsetParent);
+      const minH = Math.min(...visible.map(el => el.getBoundingClientRect().height));
+      const panels = new Set(visible.map(el => el.closest("details").id));
+      return { overflow, minH, panels: [...panels] };
     })()`);
     assert.equal(layoutCheck.overflow, false, "390px viewport must not overflow");
+    assert.ok(layoutCheck.panels.includes("replay-panel") && layoutCheck.panels.includes("cache-panel"),
+      "Options must expose both replay and cache controls");
     assert.ok(layoutCheck.minH >= 44, `Touch targets must be >= 44px (got ${layoutCheck.minH})`);
+
+    await evalJs('document.getElementById("cabinet-tools").click()');
+    await evalJs('if (document.getElementById("pause").textContent !== "Pause") document.getElementById("pause").click()');
 
     // 2. Drive pause -> #step (next_tick) -> resume -> restart (without page reload!)
     const navCountBefore = await evalJs('performance.getEntriesByType("navigation").length');

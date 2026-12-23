@@ -36,17 +36,17 @@ AUTH <mechanism> [<initial-response>]
 
 ## 3. Essential Reply Codes (RFC 4954 + RFC 3463)
 
-| Code | Enhanced | Meaning |
-| --- | --- | --- |
-| `235` | `2.7.0` | Authentication succeeded |
-| `334` | -- | Base64-encoded SASL server challenge |
-| `432` | `4.7.12` | Password transition needed |
-| `454` | `4.7.0` | Temporary authentication failure (retry later) |
-| `504` | `5.5.4` | Unrecognized or unsupported authentication mechanism |
-| `530` | `5.7.0` | Authentication required before `MAIL FROM` |
-| `534` | `5.7.9` | Authentication mechanism is too weak for policy |
-| `535` | `5.7.8` | Authentication credentials invalid |
-| `538` | `5.7.11` | Encryption (TLS) required for requested mechanism |
+| Code  | Enhanced | Meaning                                              |
+| ----- | -------- | ---------------------------------------------------- |
+| `235` | `2.7.0`  | Authentication succeeded                             |
+| `334` | --       | Base64-encoded SASL server challenge                 |
+| `432` | `4.7.12` | Password transition needed                           |
+| `454` | `4.7.0`  | Temporary authentication failure (retry later)       |
+| `504` | `5.5.4`  | Unrecognized or unsupported authentication mechanism |
+| `530` | `5.7.0`  | Authentication required before `MAIL FROM`           |
+| `534` | `5.7.9`  | Authentication mechanism is too weak for policy      |
+| `535` | `5.7.8`  | Authentication credentials invalid                   |
+| `538` | `5.7.11` | Encryption (TLS) required for requested mechanism    |
 
 ## 4. `MAIL FROM` `AUTH=` Parameter
 

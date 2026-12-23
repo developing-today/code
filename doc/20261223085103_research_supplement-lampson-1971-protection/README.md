@@ -1,7 +1,7 @@
 # Lampson (1971) "Protection" Research Supplement
 
 - Story: `developing-today/code#21513` (Track A, cells `A781-A783`; parent `#18437`, epic `#20785`)
-- Primary Source: Butler W. Lampson, "Protection," *Proceedings of the 5th Annual Princeton Conference on Information Sciences and Systems*, March 1971, pp. 437-443; reprinted in *ACM SIGOPS Operating Systems Review*, Vol. 8, No. 1, January 1974, pp. 18-24 (`https://dl.acm.org/doi/10.1145/775265.775268`)
+- Primary Source: Butler W. Lampson, "Protection," _Proceedings of the 5th Annual Princeton Conference on Information Sciences and Systems_, March 1971, pp. 437-443; reprinted in _ACM SIGOPS Operating Systems Review_, Vol. 8, No. 1, January 1974, pp. 18-24 (`https://dl.acm.org/doi/10.1145/775265.775268`)
 
 ## 1. Core Contribution
 
@@ -21,13 +21,13 @@ Lampson (1971) introduced the **access matrix** as a unified, mechanism-independ
 
 Because a literal dense matrix $A$ is far too large and sparse to store directly, Lampson contrasted the two classic sparse decompositions:
 
-| Dimension | Capability List (Row-Wise) | Access Control List (Column-Wise) |
-| --- | --- | --- |
-| Storage | Attached to each domain $d$ as unforgeable `(object, rights)` tokens | Attached to each object $x$ as `(domain, rights)` entries |
-| Access Check | O(1) possession check on presented capability | Search/lookup of caller's domain in object's ACL |
-| Delegation | Easy (pass capability if copy flag permits) | Requires mutating object ACL (owner right) |
-| Revocation | Hard (must find/invalidate distributed tokens or add indirection) | Easy (delete entry directly from object's ACL) |
-| Auditing ("who can access $x$?") | Hard (requires scanning all domains) | Easy (inspect object $x$'s single ACL) |
+| Dimension                        | Capability List (Row-Wise)                                           | Access Control List (Column-Wise)                         |
+| -------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------- |
+| Storage                          | Attached to each domain $d$ as unforgeable `(object, rights)` tokens | Attached to each object $x$ as `(domain, rights)` entries |
+| Access Check                     | O(1) possession check on presented capability                        | Search/lookup of caller's domain in object's ACL          |
+| Delegation                       | Easy (pass capability if copy flag permits)                          | Requires mutating object ACL (owner right)                |
+| Revocation                       | Hard (must find/invalidate distributed tokens or add indirection)    | Easy (delete entry directly from object's ACL)            |
+| Auditing ("who can access $x$?") | Hard (requires scanning all domains)                                 | Easy (inspect object $x$'s single ACL)                    |
 
 Lampson also noted **lock-key** mechanisms as a hybrid middle ground: an object holds a list of locks, and a domain holds keys, allowing revocation by changing a lock without scanning every domain.
 
