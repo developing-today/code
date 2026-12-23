@@ -74,7 +74,7 @@ Keys have their own export path, separate from file copying: `id key export <OUT
 
 ## Restoring: the manual shape
 
-**Unverified as a product procedure:** there is no restore verb. The shape below is the reverse of the backup above, and the same warning applies: test it on a toy node first.
+Prefer `id backup restore <ARCHIVE.idb2> --target <DIR>` (or its top-level alias `id restore <ARCHIVE.idb2> --target <DIR>`) for verified whole-node `IDBUNDLE/2` restores (`crates/id-cli/src/cli/backup.rs`, #22035; supports `--allow-overwrite`, `--no-auto-pin`, `--bagit-dir`, `--dry-run`, and `--json`). The steps below are the manual raw-copy fallback for a filesystem backup taken without `id backup create`; test on a toy node first.
 
 1. Install an `id` binary of a build that reads the backed-up formats. Format versions are real constraints here: an event store at `id.events.store.v9` is read by a binary that knows v9 (v8 is also accepted by the current code); a world journal written in a newer format than the binary reads fails `journal check`. An old store binary is a known failure shape in the other direction too; see [Troubleshooting](troubleshooting.md).
 2. Place the copied data directory where the restored node will run, with the hidden files intact and the key files access-controlled.
