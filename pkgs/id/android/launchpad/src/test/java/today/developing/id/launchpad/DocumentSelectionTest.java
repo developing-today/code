@@ -47,6 +47,25 @@ public class DocumentSelectionTest {
     @Test public void nullCallbacksReturnEmptyWithoutThrowing() {
         assertTrue(DocumentSelection.collect(true, 1, null, value -> true).isEmpty());
         assertTrue(DocumentSelection.collect(true, 1, i -> "uri", null).isEmpty());
-        assertEquals("*/*", DocumentSelection.mimeType(new String[]{"image/png", null}));
+        assertEquals(DocumentSelection.MIME_ANY, DocumentSelection.mimeType(new String[]{"image/png", null}));
+    }
+
+    @Test public void imageTokenAndBoundsHelpersMatchContract() {
+        assertTrue(DocumentSelection.isImageAccept("image/*"));
+        assertTrue(DocumentSelection.isImageAccept("  IMAGE/PNG "));
+        assertTrue(DocumentSelection.isImageAccept(".jpeg"));
+        assertTrue(DocumentSelection.isImageAccept(".AVIF"));
+        assertFalse(DocumentSelection.isImageAccept(null));
+        assertFalse(DocumentSelection.isImageAccept(""));
+        assertFalse(DocumentSelection.isImageAccept("application/pdf"));
+
+        assertEquals(1, DocumentSelection.maxCount(false));
+        assertEquals(DocumentSelection.LIMIT, DocumentSelection.maxCount(true));
+        assertTrue(DocumentSelection.isWithinBounds(false, 1));
+        assertFalse(DocumentSelection.isWithinBounds(false, 0));
+        assertFalse(DocumentSelection.isWithinBounds(false, 2));
+        assertTrue(DocumentSelection.isWithinBounds(true, DocumentSelection.LIMIT));
+        assertFalse(DocumentSelection.isWithinBounds(true, DocumentSelection.LIMIT + 1));
+        assertFalse(DocumentSelection.isWithinBounds(true, Integer.MAX_VALUE));
     }
 }
