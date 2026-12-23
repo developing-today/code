@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.RocText
+import lib.RocList
 
 ## Shogi: Japanese chess on a 9x9 board, for two players at one screen.
 ##
@@ -212,7 +213,7 @@ board_from_rows = |rows| List.fold(rows, [], |acc, row| {
 
 ## The kind for an uppercase letter, or 0.
 letter_kind : U8 -> U64
-letter_kind = |b| List.fold(range(1, 9), 0, |found, k| if found == 0 and Str.to_utf8(letter(k)) == [b] { k } else { found })
+letter_kind = |b| List.fold(RocList.range(1, 9), 0, |found, k| if found == 0 and Str.to_utf8(letter(k)) == [b] { k } else { found })
 
 start_pos : Pos
 start_pos = { board: board_from_rows(start_rows), hands: List.repeat(0, 14), turn: 1 }
@@ -226,7 +227,7 @@ hand_count = |pos, s, k| List.get(pos.hands, (s - 1) * 7 + k - 1) ?? 0
 king_square : List(U64), U64 -> U64
 king_square = |board, s| {
     target = if s == 1 { king } else { king + 16 }
-    List.fold(range(0, 81), 81, |found, i| if found == 81 and cell(board, i) == target { i } else { found })
+    List.fold(RocList.range(0, 81), 81, |found, i| if found == 81 and cell(board, i) == target { i } else { found })
 }
 
 ## ---- attacks and moves ----------------------------------------------------------
@@ -256,7 +257,7 @@ ray_hits = |board, at, d, s, target| match step(at, d, s) {
 
 ## Is square `target` attacked by any piece of side `by`?
 attacked : List(U64), U64, U64 -> Bool
-attacked = |board, target, by| !List.all(range(0, 81), |i| side_of(cell(board, i)) != by or !attacks_from(board, i, target))
+attacked = |board, target, by| !List.all(RocList.range(0, 81), |i| side_of(cell(board, i)) != by or !attacks_from(board, i, target))
 
 in_check : Pos, U64 -> Bool
 in_check = |pos, s| {
@@ -270,7 +271,7 @@ pseudo_moves : Pos -> List(Move)
 pseudo_moves = |pos| {
     s = pos.turn
     board = pos.board
-    on_board = List.fold(range(0, 81), [], |acc, from| {
+    on_board = List.fold(RocList.range(0, 81), [], |acc, from| {
         p = cell(board, from)
         if side_of(p) != s {
             acc
@@ -291,14 +292,14 @@ pseudo_moves = |pos| {
             })
         }
     })
-    drops = List.fold(range(1, 8), [], |acc, k| {
+    drops = List.fold(RocList.range(1, 8), [], |acc, k| {
         if hand_count(pos, s, k) == 0 {
             acc
         } else {
             own_pawn = if s == 1 { pawn } else { pawn + 16 }
-            List.fold(range(0, 81), acc, |ms, t| {
+            List.fold(RocList.range(0, 81), acc, |ms, t| {
                 col = t % 9
-                nifu = k == pawn and !List.all(range(0, 9), |r| cell(board, r * 9 + col) != own_pawn)
+                nifu = k == pawn and !List.all(RocList.range(0, 9), |r| cell(board, r * 9 + col) != own_pawn)
                 if cell(board, t) != 0 or dead_end(s, k, t / 9) or nifu {
                     ms
                 } else {
@@ -398,8 +399,8 @@ usi = |m| {
 ## SFEN of a position (board, side to move, hands, move number).
 sfen : Pos, U64 -> Str
 sfen = |pos, ply| {
-    rows = List.map(range(0, 9), |r| {
-        done = List.fold(range(0, 9), { text: "", gap: 0.U64 }, |st, c| {
+    rows = List.map(RocList.range(0, 9), |r| {
+        done = List.fold(RocList.range(0, 9), { text: "", gap: 0.U64 }, |st, c| {
             p = cell(pos.board, r * 9 + c)
             if p == 0 {
                 { text: st.text, gap: st.gap + 1 }
@@ -608,9 +609,9 @@ view = |model| {
     pos = model.pos
     header = "SHOGI seed=${model.seed.to_str()} - move ${(List.len(model.history) + 1).to_str()}"
     files = "   9  8  7  6  5  4  3  2  1"
-    rows = List.map(range(0, 9), |r| {
+    rows = List.map(RocList.range(0, 9), |r| {
         ranks = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
-        "|${Str.join_with(List.map(range(0, 9), |c| piece_text(cell(pos.board, r * 9 + c))), "")}| ${List.get(ranks, r) ?? "?"}"
+        "|${Str.join_with(List.map(RocList.range(0, 9), |c| piece_text(cell(pos.board, r * 9 + c))), "")}| ${List.get(ranks, r) ?? "?"}"
     })
     last = List.last(model.history) ?? "-"
     lines = List.concat(
@@ -713,9 +714,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
 
 set_at : List(U64), U64, U64 -> List(U64)
 set_at = |list, i, v| match List.set(list, i, v) {

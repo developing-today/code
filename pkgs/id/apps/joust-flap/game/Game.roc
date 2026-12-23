@@ -1,6 +1,7 @@
 import lib.RocCap
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 # Joust Flap: flap a mount around a lava arena and unseat enemy riders.
 #
@@ -93,9 +94,6 @@ spawns = [
 
 home : Body
 home = { x: 44, y: 36, vx: 0, vy: 0 }
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
 low : I64, I64 -> I64
 low = |a, b| if a < b { a } else { b }
@@ -323,7 +321,7 @@ square = |m, row, col|
     }
 
 board_rows : Model -> List(Str)
-board_rows = |m| List.map(indices(rows), |r| Str.join_with(List.map(indices(cols), |c| square(m, U64.to_i64_wrap(r), U64.to_i64_wrap(c))), ""))
+board_rows = |m| List.map(RocList.indices(rows), |r| Str.join_with(List.map(RocList.indices(cols), |c| square(m, U64.to_i64_wrap(r), U64.to_i64_wrap(c))), ""))
 
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str

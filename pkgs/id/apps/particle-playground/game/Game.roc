@@ -2,6 +2,7 @@ import lib.RocCap
 import kit.Record
 import kit.Tape
 import rng.Rng
+import lib.RocList
 
 # Particle Playground: steer a seeded particle stream into the cup.
 #
@@ -81,9 +82,6 @@ bumper = 2
 
 well : U64
 well = 3
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
@@ -209,7 +207,7 @@ Flight : { motes : List(Mote), caught : U64 }
 
 fly : Model -> Model
 fly = |m| {
-    wells = List.keep_if(indices(List.len(m.field)), |c| field_at(m, c) == well)
+    wells = List.keep_if(RocList.indices(List.len(m.field)), |c| field_at(m, c) == well)
     flown = List.fold(m.motes, { motes: [], caught: 0 }, |acc, p| {
         pulled = pull(wells, p)
         vx0 = clamp(pulled.vx - cut(pulled.vx * m.drag, 16))
@@ -314,7 +312,7 @@ glyph = |m, c| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |y| "${Str.join_with(List.map(indices(columns), |x| glyph(m, y * columns + x)), "")} |"), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(rows), |y| "${Str.join_with(List.map(RocList.indices(columns), |x| glyph(m, y * columns + x)), "")} |"), "\n")
 
 heading : U64 -> Str
 heading = |aim|

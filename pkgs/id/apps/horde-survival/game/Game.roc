@@ -1,6 +1,7 @@
 import lib.RocCap
 import rng.Rng
 import lib.RocText
+import lib.RocList
 
 # Horde Survival: last 480 beats in an arena that fills with monsters.
 #
@@ -81,9 +82,6 @@ kind_pace = |kind| kind + 1
 kind_glyph : U64 -> Str
 kind_glyph = |kind| if kind == 2 { "B" } else if kind == 1 { "z" } else { "b" }
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 clamp : I64, I64, I64 -> I64
 clamp = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 
@@ -157,7 +155,7 @@ spawn_one = |m, beat| {
 }
 
 spawn : Model, U64 -> Model
-spawn = |m, beat| if beat % gap(beat) == 0 { List.fold(indices(swarm(beat)), m, |acc, _| spawn_one(acc, beat)) } else { m }
+spawn = |m, beat| if beat % gap(beat) == 0 { List.fold(RocList.indices(swarm(beat)), m, |acc, _| spawn_one(acc, beat)) } else { m }
 
 Stride : { foes : List(Foe), hp : U64 }
 
@@ -271,7 +269,7 @@ draw_offer = |m| {
     avail = List.keep_if(upgrades, |u| open_upgrade(m, u))
     n = List.len(avail)
     picks = if n < 3 { n } else { 3 }
-    drawn = List.fold(indices(picks), { rng: m.rng, items: avail }, |acc, i| {
+    drawn = List.fold(RocList.indices(picks), { rng: m.rng, items: avail }, |acc, i| {
         rng = Rng.step(acc.rng)
         j = i + (rng / 256) % (n - i)
         { rng, items: swap(acc.items, i, j) }
@@ -353,7 +351,7 @@ square = |m, row, col|
     }
 
 board_rows : Model -> List(Str)
-board_rows = |m| List.map(indices(12), |r| Str.join_with(List.map(indices(24), |c| square(m, U64.to_i64_wrap(r), U64.to_i64_wrap(c))), ""))
+board_rows = |m| List.map(RocList.indices(12), |r| Str.join_with(List.map(RocList.indices(24), |c| square(m, U64.to_i64_wrap(r), U64.to_i64_wrap(c))), ""))
 
 offer_line : Model -> Str
 offer_line = |m| Str.join_with(List.map_with_index(m.offer, |name, i| "${(i + 1).to_str()} ${name}"), "  ")

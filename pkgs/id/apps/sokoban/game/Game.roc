@@ -1,6 +1,7 @@
 import lib.RocJson
 import replay.Overlay
 import graph.Graph
+import lib.RocList
 
 ## Sokoban Episodes: push every crate onto a goal. Walls block, crates can
 ## only be pushed (never pulled) and only one at a time.
@@ -112,8 +113,8 @@ board = |model, ep| {
     bytes = List.map(level.rows, Str.to_utf8)
     h = List.len(bytes)
     w = List.fold(bytes, 0, |acc, row| if List.len(row) > acc { List.len(row) } else { acc })
-    cells = List.map(range(0, w * h), |i| List.get(List.get(bytes, i / w) ?? [], i % w) ?? 32)
-    spots = |wanted| List.keep_if(range(0, w * h), |i| List.contains(wanted, List.get(cells, i) ?? 32))
+    cells = List.map(RocList.range(0, w * h), |i| List.get(List.get(bytes, i / w) ?? [], i % w) ?? 32)
+    spots = |wanted| List.keep_if(RocList.range(0, w * h), |i| List.contains(wanted, List.get(cells, i) ?? 32))
     {
         ..model,
         episode: ep,
@@ -466,7 +467,7 @@ cell_char = |model, i| {
 }
 
 grid_rows : Model -> List(Str)
-grid_rows = |model| List.map(range(0, model.height), |y| Str.join_with(List.map(range(0, model.width), |x| cell_char(model, y * model.width + x)), ""))
+grid_rows = |model| List.map(RocList.range(0, model.height), |y| Str.join_with(List.map(RocList.range(0, model.width), |x| cell_char(model, y * model.width + x)), ""))
 
 episode_name : U64 -> Str
 episode_name = |ep| (List.get(episodes, ep) ?? { name: "", rows: [] }).name
@@ -592,9 +593,6 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
 lower : Str -> Str
 lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
     Ok(t) => t
@@ -655,7 +653,7 @@ click = |x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary
 
 ## Every episode parses with as many goals as crates, and its solution
 ## clears it with the recorded number of pushes.
-expect List.all(range(0, episode_count), |ep| {
+expect List.all(RocList.range(0, episode_count), |ep| {
     g = start_of(ep)
     goals = List.len(List.keep_if(g.goals, |v| v))
     done = update(g, 0, List.get(solutions, ep) ?? "")
@@ -664,7 +662,7 @@ expect List.all(range(0, episode_count), |ep| {
 
 ## No episode starts cleared or stuck, and every solution is minimal enough
 ## that dropping its last step does not clear the episode.
-expect List.all(range(0, episode_count), |ep| {
+expect List.all(RocList.range(0, episode_count), |ep| {
     g = start_of(ep)
     sol = letters(List.get(solutions, ep) ?? "")
     !(g.won) and !(deadlocked(g)) and !(play(g, List.drop_last(sol, 1)).won)
