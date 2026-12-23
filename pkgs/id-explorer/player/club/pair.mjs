@@ -105,6 +105,101 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   status.id = "pair-note";
   status.setAttribute("role","status");
   root.append(summary,resume,help,actions,explain,row,status);
+  // This is a separate, fresh seat. Never list private or resumed rounds.
+  const directory = document.createElement("details");
+  directory.id = "pair-rooms";
+  const title = document.createElement("summary");
+  title.textContent = "Public games";
+  const info = document.createElement("p");
+  info.textContent = "Anyone can take a public seat. Hosting publishes a temporary Iroh invite, game and version. Both players use guest names.";
+  const source = document.createElement("select");
+  source.setAttribute("aria-label","Room directory");
+  source.append(new Option(location.host,""));
+  source.hidden = true;
+  const controls = document.createElement("div");
+  controls.className = "row";
+  const refresh = button("Find games","refresh",controls);
+  const publish = button("Host publicly","publish",controls);
+  const results = document.createElement("div");
+  results.setAttribute("role","status");
+  directory.append(title,info,source,controls,results);
+  actions.after(directory);
+  let revision = 0, expiry;
+  const roomURL = () => "/try/player/rooms/v1?" + new URLSearchParams({game:id,version:String(version)});
+  function clearRooms() {
+    revision++;
+    clearTimeout(expiry);
+    results.replaceChildren();
+    refresh.disabled = false;
+  }
+  async function browse() {
+    clearRooms();
+    const ticket = revision, chosen = source.value;
+    refresh.disabled = true;
+    results.textContent = "Looking for open seats…";
+    try {
+      const path = roomURL() + (chosen ? "&source=" + encodeURIComponent(chosen) : "");
+      const response = await fetch(path,{mode:"same-origin",credentials:"omit",redirect:"error",
+        signal:AbortSignal.timeout(8000),cache:"no-store"});
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (revision !== ticket) return;
+      if (data.source !== (chosen || location.origin) || data.game !== id ||
+          data.version !== String(version) || !Array.isArray(data.rooms)) throw Error();
+      if (!chosen) {
+        source.length = 1;
+        for (const host of data.peers) source.append(new Option(host,host));
+        source.hidden = source.length === 1;
+      }
+      results.replaceChildren();
+      const seats = data.rooms.slice(0,50).filter(r => peerMode(r.code)==="iroh" &&
+        r.code.split(".")[1]===id && r.code.endsWith(".4") && Number.isSafeInteger(r.expires));
+      function draw() {
+        if (ticket !== revision) return;
+        const now = Date.now();
+        const live = seats.filter(r => r.expires > now && r.expires <= now+60000);
+        results.replaceChildren();
+        if (!live.length) { results.textContent = "No open seats for this version. Try again or host a game."; return; }
+        for (const [index,seat] of live.entries()) {
+          const b = button("Join · " + seat.code.split(".")[3].slice(0,8),"seat-"+index,results);
+          b.onclick = () => {
+            if (ticket !== revision || seat.expires <= Date.now()) return draw();
+            start("iroh",seat.code,false,true);
+          };
+        }
+        expiry = setTimeout(draw,Math.min(...live.map(r=>r.expires))-now+1);
+      }
+      draw();
+    } catch {
+      if (revision === ticket) results.textContent = "Directory unavailable. Check the selected server and try again.";
+    } finally { if (revision === ticket) refresh.disabled = false; }
+  }
+  refresh.onclick = source.onchange = browse;
+  publish.onclick = () => start("iroh",null,false,true);
+  function advertise(s,code) {
+    let stopped = false, timer;
+    const sendOffer = action => fetch(roomURL(),{method:"POST",mode:"same-origin",credentials:"same-origin",
+      redirect:"error",headers:{"content-type":"application/json"},keepalive:true,
+      body:JSON.stringify({action,code,public:true}),signal:AbortSignal.timeout(8000)});
+    const remove = () => sendOffer("withdraw").catch(()=>{});
+    s.withdraw = () => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      remove();
+    };
+    async function renew() {
+      try {
+        const response = await sendOffer("publish");
+        if (stopped) return remove();
+        if (!response.ok) return finish(s,response.status===401 ? "Sign in to host publicly." :
+          response.status===409 ? "You already have an open seat. Wait a minute and try again." : "Could not list this game.");
+        status.textContent = "Public seat open. Keep this page open while waiting for a player.";
+        timer = setTimeout(renew,25000);
+      } catch { if (!stopped) finish(s,"Could not renew the public seat."); }
+    }
+    renew();
+  }
   $("hint").after(root);
   let incoming, transport, valid, continuing;
   function readInvite() {
@@ -131,6 +226,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   }
   let active, saved;
   function idle(reason) {
+    directory.hidden = valid || !hasRelay();
     delete document.body.dataset.paired;
     delete root.dataset.live;
     root.removeAttribute("data-busy");
@@ -167,6 +263,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   function finish(s,reason) {
     if (!s || active !== s) return;
     active = null;
+    s.withdraw?.();
     clearTimeout(s.timeout);
     s.link?.close();
     if (s.undo && !s.guest && s.round) {
@@ -348,9 +445,11 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
         apply(s,msg.seat,msg.act) && stamp(s.app)===msg.stamp) render(s);
     else invalid(s);
   }
-  async function start(mode,code,resuming=false) {
+  async function start(mode,code,resuming=false,listed=false) {
     if (active || busy()) return;
     const s = {mode,resuming,guest:!!code,seat:code?2:1,seq:0,now:0};
+    clearRooms();
+    directory.hidden = true;
     active = s;
     resume.hidden = dismiss.hidden = local.hidden = remote.hidden = relay.hidden = join.hidden = true;
     leave.hidden = false;
@@ -365,6 +464,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
         game:id,mode,invite:code,
         onInvite(value) {
           if (active!==s) return;
+          if (listed) return advertise(s,value);
           const url=new URL(location.pathname,location.origin);
           url.searchParams.set("app",id);
           url.hash="peer="+value+(resuming?"&resume=1":"");
@@ -374,8 +474,9 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
         },
         onOpen() {
           if (active!==s) return;
+          s.withdraw?.();
           s.timeout=setTimeout(()=>invalid(s),15000);
-          send(s,{t:"hello",v:String(version),name:nickname(name?.()),resume:resuming ? 1 : undefined});
+          send(s,{t:"hello",v:String(version),name:listed ? "Guest" : nickname(name?.()),resume:resuming ? 1 : undefined});
         },
         onMessage(message) {
           try { receive(s,message); } catch { invalid(s); }

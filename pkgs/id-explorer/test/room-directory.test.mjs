@@ -1,0 +1,70 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {roomPath,roomResponse} from "../src/room-directory.mjs";
+
+const origin="https://games.example", remote="https://other.example";
+const key="u-"+"1".repeat(64);
+const code="i1.cairn."+"b".repeat(32)+"."+"c".repeat(64)+".4";
+function fixture() {
+  const seats=new Map();
+  const request=(method,body,params="",actor={id:key},upstream,from=origin)=>
+    roomResponse(new Request(origin+roomPath+"?game=cairn&version=1"+params,
+      {method,headers:{origin:from,"content-type":"application/json"},body:JSON.stringify(body)}),
+      seats,actor,()=>true,remote,upstream);
+  return {seats,request};
+}
+const offer={code,action:"publish",public:true};
+test("Only fresh, authenticated, explicitly public Iroh seats can be listed",async()=>{
+  const {request,seats}=fixture();
+  for(const bad of [null,{...offer,public:false},...["l1.cairn."+"c".repeat(32),code.slice(0,-1)+"1",
+    code.replace("cairn","go"),"https://bad.example/",code+"."].map(code=>({...offer,code}))])
+    assert.equal((await request("POST",bad)).status,400);
+  assert.equal((await request("POST",offer,"",null)).status,401);
+  assert.equal((await request("POST",offer,"",{id:key},undefined,remote)).status,403);
+  assert.equal(seats.size,0);
+  assert.equal((await request("POST",offer)).status,200);
+  assert.equal((await request("POST",offer,"",{id:"u-"+"2".repeat(64)})).status,409);
+  const page=await (await request("GET")).json();
+  assert.equal(page.rooms[0].code,code);
+  assert.ok(!JSON.stringify(page).includes(key));
+  assert.equal((await request("POST",{action:"withdraw",code})).status,200);
+  assert.equal(seats.size,0);
+  await request("POST",offer);
+  seats.get(key).expires=Date.now()-1;
+  assert.deepEqual((await (await request("GET")).json()).rooms,[]);
+});
+test("Federation is one hop, strips unknown fields and never falls back",async()=>{
+  const {request}=fixture();
+  let calls=0;
+  const seat={code,expires:Date.now()+30000};
+  const upstream=(url,options)=>{
+    calls++;
+    assert.equal(url,remote+roomPath+"?game=cairn&version=1");
+    assert.equal(options.credentials,"omit");
+    assert.equal(options.redirect,"error");
+    assert.equal(options.headers,undefined);
+    return Response.json({game:"cairn",version:"1",rooms:[{...seat,name:"hidden"},seat,
+      {...seat,code:code.replace("cairn","go")},{...seat,expires:0}]});
+  };
+  const get=(host,read=upstream)=>request("GET",undefined,"&source="+host,null,read);
+  assert.equal((await get("https://untrusted.example")).status,403);
+  assert.equal(calls,0);
+  assert.deepEqual((await (await get(remote)).json()).rooms,[seat]);
+  assert.equal(calls,1);
+  await request("POST",offer);
+  assert.equal((await get(remote,()=>Response.error())).status,502);
+  assert.equal((await get(remote,()=>new Response("x".repeat(32769)))).status,502);
+});
+import { worker, signIn, origin as site } from "./launchpad-fixture.mjs";
+test("Worker authorizes public rooms through the real account session",async t=>{
+  const mf=await worker(t);
+  const {cookie}=await signIn(mf);
+  const url=site+roomPath+"?game=cairn&version=1";
+  const post=cookie=>mf.dispatchFetch(url,{method:"POST",headers:{origin:site,cookie,
+    "content-type":"application/json"},body:JSON.stringify(offer)});
+  assert.equal((await post("")).status,401);
+  assert.equal((await post(cookie)).status,200);
+  const listing=await (await mf.dispatchFetch(url)).json();
+  assert.equal(listing.rooms[0].code,code);
+  assert.deepEqual((await (await mf.dispatchFetch(url+"2")).json()).rooms,[]);
+});
