@@ -115,7 +115,10 @@ export function tapTarget(canvas,enabled,commit,project=e=>e,onDrag=null){
     if(point?.id!==e.pointerId)return
     const dx=e.clientX-point.x,dy=e.clientY-point.y
     const dist=Math.hypot(dx,dy)
-    if(dist<=DRAG_DEADZONE_PX)return
+    if(dist<=DRAG_DEADZONE_PX){
+      if(point.dragging&&hasDrag)onDrag(0,0,null)
+      return
+    }
     if(!hasDrag){clear();return}
     if(!enabled()){clear();return}
     point.dragging=true
