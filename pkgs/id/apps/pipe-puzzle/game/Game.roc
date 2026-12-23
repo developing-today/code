@@ -1,6 +1,7 @@
 import lib.RocCap
 import rng.Rng
 import lib.RocText
+import kit.Record
 
 # Pipe Puzzle: rotate tiles on a 7 x 5 grid so water from the source on
 # the left edge reaches the drain on the right edge.
@@ -307,11 +308,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    points = score(m).to_str()
-    result = "{\"app_id\":\"pipe-puzzle\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":\"${m.phase}\",\"summary\":\"Pipe Puzzle ${m.phase} on ${level(m)}, ${points} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"filled\":${List.len(m.filled).to_str()},\"pours\":${m.pours.to_str()},\"beats\":${m.beats.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "pipe-puzzle", title: "Pipe Puzzle", phase: m.phase, level: level(m), difficulty: m.difficulty, score: score(m),
+    fields: [{ name: "filled", value: List.len(m.filled) }, { name: "pours", value: m.pours }, { name: "beats", value: m.beats }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 

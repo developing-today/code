@@ -2,6 +2,7 @@ import lib.RocCap
 import kit.Tape
 import rng.Rng
 import lib.RocText
+import kit.Record
 
 # River Crossing: hop over a road and a river to fill three home bays.
 #
@@ -268,11 +269,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    points = m.points.to_str()
-    result = "{\"app_id\":\"river-crossing\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":\"${m.phase}\",\"summary\":\"River Crossing ${m.phase} on ${level(m)}, ${points} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"homes\":${List.len(m.filled).to_str()},\"lives\":${m.lives.to_str()},\"beats\":${m.beat.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "river-crossing", title: "River Crossing", phase: m.phase, level: level(m), difficulty: m.difficulty, score: m.points,
+    fields: [{ name: "homes", value: List.len(m.filled) }, { name: "lives", value: m.lives }, { name: "beats", value: m.beat }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 

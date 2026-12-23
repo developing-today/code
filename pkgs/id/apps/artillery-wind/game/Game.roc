@@ -10,6 +10,7 @@
 # first and closer every volley. Win within 20 volleys.
 import kit.Tape
 import rng.Rng
+import kit.Record
 
 Model : {
     seed : U64, difficulty : U64, heights : List(U64), rng : U64, wind : U64,
@@ -289,11 +290,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    points = m.points.to_str()
-    result = "{\"app_id\":\"artillery-wind\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":\"${m.phase}\",\"summary\":\"Artillery Duel ${m.phase} on ${level(m)}, ${points} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"volley\":${m.volley.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "artillery-wind", title: "Artillery Duel", phase: m.phase, level: level(m), difficulty: m.difficulty, score: m.points,
+    fields: [{ name: "volley", value: m.volley }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 

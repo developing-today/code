@@ -1,5 +1,6 @@
 import lib.RocCap
 import lib.RocText
+import kit.Record
 
 # The shade can fly through bedrock. Walking into its cell, frozen
 # or moving, is fatal. Chimes extend the player's supply of rings.
@@ -49,11 +50,10 @@ update = |m, _pid, key|
     else { step(m, key) }
 
 records : Model -> Str
-records = |m| {
-    points = score(m).to_str()
-    result = "{\"app_id\":\"burrow-bell\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":\"${m.phase}\",\"summary\":\"Burrow Bell ${m.phase} on ${level(m)}, ${points} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"turns\":${m.turns.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "burrow-bell", title: "Burrow Bell", phase: m.phase, level: level(m), difficulty: m.difficulty, score: score(m),
+    fields: [{ name: "turns", value: m.turns }],
+})
 
 play : Model, Str -> Model
 play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, key| update(state, 1, RocText.text_of([key])))

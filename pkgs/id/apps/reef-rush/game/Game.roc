@@ -6,6 +6,7 @@
 # swims ten simulation ticks, so play advances only on input.
 import rng.Rng
 import lib.RocText
+import kit.Record
 
 
 Agent : { id : U64, x : I64, y : I64, vx : I64, vy : I64 }
@@ -431,11 +432,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    total = points(m).to_str()
-    result = "{\"app_id\":\"reef-rush\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${total},\"outcome\":\"${m.phase}\",\"summary\":\"Reef Rush ${m.phase} on ${level_name(m)}, ${total} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${total},\"p1\":${total},\"beds\":${m.fed.to_str()},\"swims\":${m.moves.to_str()},\"ticks\":${m.sim.tick.to_str()},\"hash\":${state_hash(m.sim).to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "reef-rush", title: "Reef Rush", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "beds", value: m.fed }, { name: "swims", value: m.moves }, { name: "ticks", value: m.sim.tick }, { name: "hash", value: state_hash(m.sim) }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
