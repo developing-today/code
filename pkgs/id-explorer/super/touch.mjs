@@ -50,8 +50,10 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
   }
   function move(e){
     const rect=stick.getBoundingClientRect()
-    const v=stickVector(e.clientX-rect.left-rect.width/2,e.clientY-rect.top-rect.height/2,rect.width/2,edge)
-    const distance=Math.hypot(e.clientX-rect.left-rect.width/2,e.clientY-rect.top-rect.height/2)/(rect.width/2)
+    const radius=rect.width/2
+    const dx=e.clientX-rect.left-radius,dy=e.clientY-rect.top-rect.height/2
+    const v=stickVector(dx,dy,radius,edge)
+    const distance=Number.isFinite(radius)&&radius>0 ? Math.hypot(dx,dy)/radius : 0
     edge=!riding&&mode==='edge'&&distance>=(edge ? .46 : .56)
     sprint=edge&&distance>=(sprint ? .76 : .86)
     steer(v.x,v.y)
@@ -157,10 +159,11 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
 // Leave thumb clearance below the stick even at its lowest setting.
 export function controlBox(id,value,w,h){
   const min=id==='stick'?76:id==='act'?56:46
-  const size=Math.min(Math.max(min,value.size),id==='stick'?190:124,w-24,h-120)
+  const rawSize=Number.isFinite(value.size)?value.size:min
+  const size=Math.max(1,Math.min(Math.max(min,rawSize),id==='stick'?190:124,w-24,h-120))
   const bottom=id==='stick'?32:16
   const dx=Math.max(0,w-size-24),dy=Math.max(0,h-size-bottom-84)
-  const clamp=n=>Math.max(0,Math.min(1,n))
+  const clamp=n=>Number.isFinite(n)?Math.max(0,Math.min(1,n)):0
   return {left:12+dx*clamp(value.x),top:84+dy*clamp(value.y),size,dx,dy}
 }
 
