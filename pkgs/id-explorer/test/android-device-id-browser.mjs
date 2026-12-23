@@ -225,7 +225,7 @@ try {
   // A signed-in app can choose a different browser login. A dropped
   // profile read must retry the confirmation, never the consumed grant.
   await reopened.click("#other-signin");
-  await reopened.click("#android-begin");
+  await reopened.locator("#android-code").waitFor();
   const request=await reopened.getAttribute("#android-open","href");
   const pin=await reopened.textContent("#android-code");
   assert.equal((await linked(reopened)).id,first.id);

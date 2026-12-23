@@ -1308,8 +1308,8 @@ function setupHome() {
     dock.append(dest);
   }
   const theme=$("#theme-prefs");
-  theme.textContent="Themes";
-  dock.append(theme);
+  if (theme) theme.textContent="Themes";
+  if (theme) dock.append(theme);
   bar.after(dock);
   const tray=el("section",null,"store-settings");
   tray.setAttribute("aria-label","Launchpad settings and tools");
