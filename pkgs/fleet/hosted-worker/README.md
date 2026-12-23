@@ -173,9 +173,10 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   its `X-Hub-Signature-256` HMAC (503 unconfigured, 401
   unverified, both before any parsing); events/actions outside
   the §16 set are acknowledged as ignored. `POST
-/v1/ingestion/sweep` runs the interval sweeper over a named or
-  configured repo scope (the Worker's `scheduled` handler runs
-  the same sweep on the wrangler cron trigger). One check code
+/v1/ingestion/sweep` runs the interval sweeper on demand over a named or
+  configured repo scope (the scheduled ingestion sweep cron was retired
+  in #17079; the Worker's `scheduled` handler now runs the hosted feed
+  builder every 5 minutes, #20764). One check code
   path serves both: the item is read fresh through the GitHub
   item source (never the payload's copy), its pm-metadata block
   is parsed (malformed fails closed, 400), the DB record is
@@ -403,8 +404,8 @@ so it does not appear in the capabilities `doors` list.
 - **GitHub writer**: `GitHubWriter` (`src/github.ts`) is the seam
   between the stamping route and the write itself. The Worker wires
   the App rotation writer when fleet App configuration is present
-  and the fixture writer otherwise (local/dev semantics — this
-  package is not deployed).
+  and the fixture writer otherwise (local/dev fallback when App
+  configuration is absent).
 - **GitHub item source**: `GitHubItemSource` (`src/github.ts`) is
   the query door's read seam — current bodies for the §13 fallback
   scan and the §15 divergence check. Both writer classes implement
@@ -424,12 +425,14 @@ npm run typecheck
 npm run dev     # wrangler dev (set RP_ISSUER / TENANCY_FIXTURE_JSON first)
 ```
 
-Deployment uses `wrangler.toml` and `.github/workflows/cf-worker-versions-release.yml`.
-Changes under `pkgs/fleet/hosted-worker/` on `main` run its typecheck and test
-suite, then stage the candidate at 0% while the live version stays at 100%.
-The release checks that `/version` reports the exact merge SHA before it
-promotes the candidate and records the commit in `pm-stack/platform/workers.json`.
-The same workflow remains available for manual rollbacks by version id.
+## Scheduled jobs & CI workflows
+
+- **Worker cron (`wrangler.toml`, `[triggers]`)**: `*/5 * * * *` (every 5 minutes UTC) runs the hosted feed builder (`src/worker.ts` `scheduled` -> `runHostedFeedBuild` in `src/feed-builder.ts`, #20764), regenerating the fleet-feed consumer projection from `QUEUE_D1` into `FEED_KV` (skips cleanly when both production bindings are not present). The older `*/15 * * * *` ingestion sweeper cron (#12590) was retired in #17079; ingestion sweeps remain on-demand via `POST /v1/ingestion/sweep` and `POST /v1/ingestion/backfill`.
+- **Automatic deploy**: `.github/workflows/fleet-hosted-deploy.yml` triggers on pushes to `main` touching `pkgs/fleet/hosted-worker/**` or `.github/workflows/fleet-hosted-deploy.yml` (plus `workflow_dispatch`) and delegates to `.github/workflows/cf-worker-versions-release.yml` (`worker: fleet-hosted`, `operation: deploy`, `record_workflow: fleet-hosted-deploy.yml`). The shared workflow runs `npm run typecheck && npm test`, stages the candidate at 0% while the live version stays at 100%, verifies `/health` and `/version` report the exact merge SHA, promotes, and records the commit in `pm-stack/platform/workers.json`. `.github/workflows/cf-worker-versions-release.yml` remains available for manual rollbacks by version id.
+- **Nightly test workflow**: `.github/workflows/fleet-hosted-worker-tests.yml` runs daily at `29 7 * * *` (07:29 UTC) and on `workflow_dispatch`, executing `npm test` for `pkgs/fleet/hosted-worker` and `bun test` for `pkgs/fleet/conductor-hosted`.
+- **Manual KV validation**: `.github/workflows/fleet-hosted-kv-nonprod.yml` (`workflow_dispatch` only) validates empty vs. configured KV bindings on an isolated preview Worker.
+- **Schedule registry**: Fleet-wide recurring triggers are tracked in `doc/fleet-schedule-registry.md`.
+
 Production D1 wiring is separate from enabling authenticated doors; see the
 [#16096 live verification gate](doc/metadata-durability-16096.md) before
 enabling authenticated create traffic.
