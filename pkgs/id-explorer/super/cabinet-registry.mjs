@@ -367,7 +367,15 @@ export const CABINET_REGISTRY = Object.freeze([
   "rogue-fov-dungeon",
   "snake-arena",
   "sonar-hunt",
-  "tempest-tunnel"
+  "tempest-tunnel",
+  "arc-sling",
+  "cage-sudoku",
+  "chain-blobs",
+  "daily-lexicon",
+  "orb-merge",
+  "prism-match",
+  "riichi-mahjong",
+  "stix-slice"
 ]);
 export const CABINET_INDEX = Object.freeze(
   Object.fromEntries(CABINET_REGISTRY.map((id, index) => [id, index]))
