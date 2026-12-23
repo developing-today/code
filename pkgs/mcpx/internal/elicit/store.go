@@ -89,11 +89,18 @@ func lockStoreDir(dir string) (func(), error) {
 // openAt is OpenAt under the store lock: migrate (if needed), open,
 // tighten.
 func openAt(dest, legacyPath string) (*Broker, error) {
+	return openAtWithMigration(dest, legacyPath, migrateStore)
+}
+
+// openAtWithMigration is openAt with the migration step injected so its
+// failure behavior can be tested without relying on filesystem-specific
+// cross-device rename failures.
+func openAtWithMigration(dest, legacyPath string, migrate func(string, string) error) (*Broker, error) {
 	if legacyPath != "" && legacyPath != dest {
 		_, destErr := os.Stat(dest)
 		_, legacyErr := os.Stat(legacyPath)
 		if os.IsNotExist(destErr) && legacyErr == nil {
-			if err := migrateStore(legacyPath, dest); err != nil {
+			if err := migrate(legacyPath, dest); err != nil {
 				if _, derr := os.Stat(dest); derr != nil {
 					// Migration failed and no store appeared (a
 					// concurrent opener that won the rename leaves
