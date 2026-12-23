@@ -28,14 +28,15 @@ Perfetto (`google/perfetto`) is the production system-wide tracing, app instrume
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | Perfetto (`traced` + SDK + SQL) | `samply` / `perf` / `tracy` | Trade-Off |
-| :--- | :--- | :--- | :--- |
-| Scope | Whole-system (kernel `ftrace` + Android + multi-process app tracks) | Process-focused sampling (`samply`/`perf`) or real-time frame profiler (`tracy`) | Perfetto correlates app spans directly against OS scheduler preemptions and IRQ/IO stalls |
-| Queryability | SQLite/PerfettoSQL over multi-GB traces (CI-automatable) | Interactive flamegraphs / GUI-first | Enables automated p99/tail-latency regression gates in CI via Python/CLI SQL |
-| Android integration | Native platform service since Android 9 + R8/ProGuard deobfuscation | Requires NDK/root or custom build hooks | Zero extra daemon install on Android devices |
-| Setup complexity | Protobuf config + `traced`/`tracebox` privileges for Linux `ftrace` | Single-command `samply record` | Higher initial config overhead on Linux desktops/servers |
+| Dimension           | Perfetto (`traced` + SDK + SQL)                                     | `samply` / `perf` / `tracy`                                                      | Trade-Off                                                                                 |
+| :------------------ | :------------------------------------------------------------------ | :------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------- |
+| Scope               | Whole-system (kernel `ftrace` + Android + multi-process app tracks) | Process-focused sampling (`samply`/`perf`) or real-time frame profiler (`tracy`) | Perfetto correlates app spans directly against OS scheduler preemptions and IRQ/IO stalls |
+| Queryability        | SQLite/PerfettoSQL over multi-GB traces (CI-automatable)            | Interactive flamegraphs / GUI-first                                              | Enables automated p99/tail-latency regression gates in CI via Python/CLI SQL              |
+| Android integration | Native platform service since Android 9 + R8/ProGuard deobfuscation | Requires NDK/root or custom build hooks                                          | Zero extra daemon install on Android devices                                              |
+| Setup complexity    | Protobuf config + `traced`/`tracebox` privileges for Linux `ftrace` | Single-command `samply record`                                                   | Higher initial config overhead on Linux desktops/servers                                  |
 
 ### Key Failure Modes
+
 - **Ring-Buffer Overruns & Dropped Packets**: Under high-frequency `ftrace` (`sched_switch` + syscalls) or verbose `TrackEvent` emission, undersized shared-memory buffers silently drop slices unless long-trace file-flushing (`write_into_file: true`) is configured.
 - **Trace Processor Memory Regressions**: As seen in the `v59.1` regression vs. `v58` on certain large traces ([CHANGELOG](https://github.com/google/perfetto/blob/main/CHANGELOG)), pinning a tested Trace Processor binary version in CI prevents OOM flakes when analyzing multi-GB traces.
 - **Linux `ftrace` Permissions**: Unprivileged containers or Nix shells cannot read `/sys/kernel/tracing` without `CAP_PERFMON`/`CAP_SYS_ADMIN` or a host `traced_probes` daemon; in-process SDK tracing still works without root.

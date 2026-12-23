@@ -1,5 +1,7 @@
 import replay.Overlay
 import rng.Rng
+import json.JsonText
+import lib.RocText
 
 ## Classic 6x12 gravity-chain falling-pair blob puzzler ("Puyo Puyo" / "Dr. Mario" inspired).
 ## Pure, zero-I/O, escape-free ASCII across all 8 platforms with:
@@ -989,19 +991,6 @@ record_cmd = |m, raw_cmd| {
     }
 }
 
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 clip_str : Str, U64 -> Str
 clip_str = |s, max_len| {
     bytes = Str.to_utf8(s)
@@ -1144,7 +1133,7 @@ update = |m, _pid, raw| {
         verb = List.first(parts) ?? ""
         arg1 = List.get(parts, 1) ?? ""
         if verb == "seed" {
-            match parse_canonical_u64(arg1) {
+            match RocText.canonical_u64(arg1) {
                 Ok(new_seed) => init(new_seed)
                 Err(_) => record_cmd({ ..m, notice: "Usage: seed <non-negative integer>." }, cmd)
             }
@@ -1174,7 +1163,7 @@ dispatch = |m, cmd, verb, arg1| {
     } else if cmd == "replay" {
         { ..m, inspect: if m.inspect == "replay" { "" } else { "replay" } }
     } else if verb == "stage" {
-        match parse_canonical_u64(arg1) {
+        match RocText.canonical_u64(arg1) {
             Ok(n) =>
                 if n >= 1 and n <= 5 {
                     switch_board(m, Stage, n)
@@ -1409,28 +1398,6 @@ wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 # JSON Records Export
 # ---------------------------------------------------------------------------
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 records : Model -> Str
 records = |m| {
     mode_s = mode_slug(m.mode)
@@ -1442,16 +1409,16 @@ records = |m| {
         "\"result_kind\":\"score\"",
         "\"players\":[\"p1\"]",
         "\"score\":${m.score.to_str()}",
-        "\"outcome\":${json_quote(phase_s)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(phase_s)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     overlay_json = Overlay.encode_json(m.overlay)
     Str.join_with([
         "{\"app_id\":\"chain-blobs\"",
         "\"seed\":${m.seed.to_str()}",
-        "\"mode\":${json_quote(mode_s)}",
+        "\"mode\":${JsonText.quote(mode_s)}",
         "\"stage\":${m.stage.to_str()}",
-        "\"phase\":${json_quote(phase_s)}",
+        "\"phase\":${JsonText.quote(phase_s)}",
         "\"score\":${m.score.to_str()}",
         "\"max_chain\":${m.max_chain.to_str()}",
         "\"pops\":${m.pops.to_str()}",
@@ -1478,7 +1445,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["CB1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= seed_modulus or count > max_command_log {
                         init(0)

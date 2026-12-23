@@ -22,6 +22,7 @@ The clap derive parser lives in the `id-cli` crate, in `src/cli/`:
 | `cli/gallery.rs`, `cli/registry.rs`, `cli/shell_listing.rs`, `cli/walk.rs`          | The `gallery`, `registry`, `shell-listing`, and `walk` families.                                                                              |
 | `cli/petname.rs`, `cli/moderation.rs`, `cli/talk.rs`                                | The `petname`, `moderation`, and `talk` families.                                                                                             |
 | `cli/claim.rs`, `cli/doc.rs`, `cli/writer_sets.rs`, `cli/match_audit.rs`            | The `claim`, `doc`, `writer-sets` and `match-audit` families.                                                                                 |
+| `cli/backup.rs`                                                                     | The `backup`, `restore`, and `instance` families (`BackupCommand`, `RestoreArgs`, and `InstanceCommand`, #22035 / #22304 / #18437).          |
 | `cli/tests.rs`, `cli/world_limits_args_tests.rs`                                    | The parser test suites for the `cli` module and world-limits argument validation.                                                             |
 
 Declare the new command in the file for its family: a variant on the family's command enum, an argument struct with one `#[arg]` field per flag or positional, and doc comments on both. The doc comments are the help text — clap renders them — so each one states what the argument does, its literal default where it has one, and any requirement or conflict a caller would otherwise have to read the handler to learn. Follow the family's existing conventions for the repeated shapes:
@@ -47,7 +48,7 @@ The feature names are defined in the root `Cargo.toml` and mirrored in `crates/i
 
 ## 2. The handler: `crates/id-cli/src/commands/`
 
-Handlers live in `src/commands/` in the `id-cli` crate, one file per family: `put.rs`, `get.rs`, `find.rs`, `list.rs`, `tag.rs`, `world.rs` with a `world/` submodule directory, `serve.rs` with a `serve/` submodule directory, `group.rs`, `gallery.rs`, `walk.rs`, and the rest. Add the handler to its family's file, or give a new family its own file, and register the module in `commands/mod.rs`.
+Handlers live in `crates/id-cli/src/commands/`, one file per family: `put.rs`, `get.rs`, `find.rs`, `list.rs`, `tag.rs`, `backup.rs`, `world.rs` with a `world/` submodule directory, `serve.rs` with a `serve/` submodule directory, `group.rs`, `gallery.rs`, `walk.rs`, and the rest. Add the handler to its family's file, or give a new family its own file, and register the module in `commands/mod.rs`.
 
 Handler rules, from the existing code:
 
@@ -68,7 +69,7 @@ The interactive REPL does not reuse the clap parser. A line is whitespace-split 
 
 Ask, and record the answer in the change: does this command belong in the REPL too?
 
-- The REPL carries the file-operation set only: `list`, `put`, `get`, `cat`, `find`, `search`, `show`, `peek`, the `tag` family, and its own session commands. It has no `serve`, `world`, `group`, `doc`, `claim`, `key`, `keyset`, `gallery` or `walk` commands, and a command from those families does not get a REPL form.
+- The REPL carries the file-operation set only: `list`, `put`, `get`, `cat`, `find`, `search`, `show`, `peek`, the `tag` family, and its own session commands. It has no `serve`, `world`, `group`, `doc`, `claim`, `key`, `keyset`, `gallery`, `walk`, `backup`, `restore` or `instance` commands, and a command from those families does not get a REPL form.
 - If the command is a file operation and it gets a REPL form: add the match arm in `runner.rs`, add any flag parsing to the hand parser the neighbouring commands use — the REPL re-implements each flag itself, and clap defaults do not carry over — and add the command to the REPL's own `help` output in the same file. Note the standing trap: the REPL's internal default for `find` and `search` format is `union`, where the clap commands default to `tag`. A new shared flag must state its default in both parsers, and the two defaults must be the same unless the difference is deliberate and documented in both places.
 - The REPL also has commands with no clap counterpart at all — `delete`, `rename` and `copy` exist only there. A REPL-only command is a legitimate shape for a session operation, but it is a decision, not an accident: the top-level CLI's inability to perform the operation must be stated in the reference chapter.
 

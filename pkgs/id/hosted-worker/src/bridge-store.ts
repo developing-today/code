@@ -498,6 +498,70 @@ export class BridgeStore {
     return [...byId.values()];
   }
 
+  /** The sync set beyond the caller's per-author frontiers, in
+   * (author, seq, id) order, at most `maxEvents` entries with their
+   * bytes, and whether more remain: the `/v1/bridge/pull` page, as
+   * `D1BridgeStore.eventsFrom` serves it. Reads only the authors with
+   * something at or past their frontier, by index, instead of the
+   * whole sync set. */
+  eventsFrom(
+    positions: ReadonlyMap<string, number>,
+    maxEvents: number,
+  ): { events: HeldEvent[]; more: boolean } {
+    if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) throw new Error("maxEvents must be a positive integer");
+    // Every stored event and fork has a chain row (refreshAuthor), so
+    // chains and the waiting pool name every author with an entry.
+    const tops = this.sql
+      .exec(
+        `SELECT a.author AS author, MAX(
+           COALESCE((SELECT MAX(seq) FROM bridge_events e WHERE e.author = a.author), -1),
+           COALESCE((SELECT MAX(seq) FROM bridge_forks f WHERE f.author = a.author), -1),
+           COALESCE((SELECT MAX(seq) FROM bridge_waiting w WHERE w.author = a.author), -1)) AS top
+         FROM (SELECT author FROM bridge_chains UNION SELECT author FROM bridge_waiting) a
+         ORDER BY a.author`,
+      )
+      .toArray()
+      .map((r) => ({ author: String(r.author), top: Number(r.top) }));
+    const events: HeldEvent[] = [];
+    for (let i = 0; i < tops.length; i++) {
+      const { author, top } = tops[i]!;
+      const from = Math.max(0, positions.get(author) ?? 0);
+      if (top < from) continue;
+      const remaining = maxEvents - events.length;
+      // The union dedupes by (author, seq, id): an event that is both
+      // stored and a fork proof is one key, as in syncEntries.
+      const ids = this.sql
+        .exec(
+          `SELECT seq, id FROM (
+             SELECT seq, id FROM bridge_events WHERE author = ? AND seq >= ?
+             UNION SELECT seq, first_id AS id FROM bridge_forks WHERE author = ? AND seq >= ?
+             UNION SELECT seq, second_id AS id FROM bridge_forks WHERE author = ? AND seq >= ?
+             UNION SELECT seq, id FROM bridge_waiting WHERE author = ? AND seq >= ?)
+           ORDER BY seq, id LIMIT ?`,
+          author,
+          from,
+          author,
+          from,
+          author,
+          from,
+          author,
+          from,
+          remaining + 1,
+        )
+        .toArray();
+      for (const row of ids) {
+        if (events.length === maxEvents) return { events, more: true };
+        const held = this.heldEvent(String(row.id));
+        if (held) events.push(held);
+      }
+      if (events.length === maxEvents) {
+        const later = tops.slice(i + 1).some((t) => t.top >= Math.max(0, positions.get(t.author) ?? 0));
+        return { events, more: later };
+      }
+    }
+    return { events, more: false };
+  }
+
   heldEvent(id: string): HeldEvent | null {
     let rows = this.sql.exec("SELECT author, seq, bytes FROM bridge_events WHERE id = ?", id).toArray();
     if (rows.length > 0) {
@@ -922,17 +986,37 @@ export class BridgeStore {
   /** The applied prefix is a pure function of stored events and the
    * lowest fork proof; recompute the author's chain row from them. */
   private refreshAuthor(author: string): ChainState {
+    // Every seq below the stored next_seq is present (events are never
+    // removed but by the drain, which drops the chain row too), so the
+    // contiguous run is found by reading only from there: one or two
+    // rows per append, not the author's whole chain.
+    const prior = this.chainOf(author);
     const rows = this.sql
-      .exec("SELECT seq, id FROM bridge_events WHERE author = ? ORDER BY seq ASC", author)
+      .exec(
+        "SELECT seq, id FROM bridge_events WHERE author = ? AND seq >= ? ORDER BY seq ASC",
+        author,
+        prior.next_seq,
+      )
       .toArray();
-    let run = 0;
+    let run = prior.next_seq;
+    const idAt = new Map<number, string>();
     for (const row of rows) {
       if (Number(row.seq) !== run) break;
+      idAt.set(run, row.id as string);
       run += 1;
     }
     const proof = this.lowestProof(author);
     const next = proof ? Math.min(run, proof.seq) : run;
-    const head = next > 0 ? (rows[next - 1].id as string) : null;
+    // A fork below the old next_seq freezes the chain lower down: its
+    // head is then an event the forward read did not cover.
+    const head =
+      next === 0
+        ? null
+        : next === prior.next_seq
+          ? prior.head
+          : next > prior.next_seq
+            ? (idAt.get(next - 1) ?? null)
+            : (this.storedAt(author, next - 1)?.id ?? null);
     const chain: ChainState = { next_seq: next, head, frozen: proof !== null };
     this.sql.exec(
       `INSERT OR REPLACE INTO bridge_chains (author, next_seq, head, frozen)

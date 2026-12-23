@@ -16,7 +16,7 @@ Wall-clock microbenchmarks (`criterion`, `divan`, `hyperfine`) suffer from high 
 
 - **Unified Valgrind + Linux `perf` Harness**: Gungraun integrates **Callgrind** (instruction fetches `Ir`, L1/LL cache simulation, estimated cycles), **Cachegrind**, **DHAT** (heap allocation profiling), **Memcheck**, **Massif**, and—as of **`0.19`**—**Linux `perf`** (real hardware CPU cycles and counters) under a single Rust benchmark macro API (`library_benchmark!`, `binary_benchmark!`, `library_benchmark_group!`, `binary_benchmark_group!`, `main!`) ([Gungraun GitHub](https://github.com/gungraun/gungraun); [Gungraun Releases](https://github.com/gungraun/gungraun/releases)).
 - **Async, Multi-Threaded & Multi-Process Support**: Supports both library microbenchmarks and full binary/CLI benchmarks, including async runtimes, multi-threaded workloads, and differential Callgrind flamegraph generation.
-- **Ecosystem Recognition**: Listed in *The Rust Performance Book*, supported by `bencher` for continuous benchmarking dashboards, and distributed via `taiki-e/install-action` (`gungraun-runner@0.18.2`, Dec 2026) ([Gungraun GitHub](https://github.com/gungraun/gungraun); [taiki-e/install-action CHANGELOG](https://github.com/taiki-e/install-action/blob/main/CHANGELOG.md)).
+- **Ecosystem Recognition**: Listed in _The Rust Performance Book_, supported by `bencher` for continuous benchmarking dashboards, and distributed via `taiki-e/install-action` (`gungraun-runner@0.18.2`, Dec 2026) ([Gungraun GitHub](https://github.com/gungraun/gungraun); [taiki-e/install-action CHANGELOG](https://github.com/taiki-e/install-action/blob/main/CHANGELOG.md)).
 
 ## 2. 2025–2026 Evolution (`iai-callgrind` -> `gungraun 0.18`–`0.19`)
 
@@ -28,14 +28,14 @@ Wall-clock microbenchmarks (`criterion`, `divan`, `hyperfine`) suffer from high 
 
 ## 3. Design Trade-Offs & Failure Modes
 
-| Tool | Signal Type | CI Stability | Best Used For |
-| :--- | :--- | :--- | :--- |
-| **Gungraun (`Callgrind` / `DHAT`)** | Deterministic instructions (`Ir`), cache sim, heap bytes | Very high (one-shot, immune to VM jitter) | PR CI regression gates on shared Linux runners |
-| **Gungraun (`Linux perf`)** | Hardware CPU cycles & PMU counters | Medium-high (needs bare-metal/PMU access) | Real microarchitectural validation on dedicated runners |
-| **Criterion / Divan** | Statistical wall-clock time | Low on shared VMs; high on isolated hosts | Real-world latency & SIMD/branch-predictor effects |
+| Tool                                | Signal Type                                              | CI Stability                              | Best Used For                                           |
+| :---------------------------------- | :------------------------------------------------------- | :---------------------------------------- | :------------------------------------------------------ |
+| **Gungraun (`Callgrind` / `DHAT`)** | Deterministic instructions (`Ir`), cache sim, heap bytes | Very high (one-shot, immune to VM jitter) | PR CI regression gates on shared Linux runners          |
+| **Gungraun (`Linux perf`)**         | Hardware CPU cycles & PMU counters                       | Medium-high (needs bare-metal/PMU access) | Real microarchitectural validation on dedicated runners |
+| **Criterion / Divan**               | Statistical wall-clock time                              | Low on shared VMs; high on isolated hosts | Real-world latency & SIMD/branch-predictor effects      |
 
 - **Failure Modes & Constraints**:
-  1. **Estimated Cycles != Wall-Clock Time**: Gungraun explicitly warns that Callgrind's cycle estimate is a *relative comparison metric*, not a substitute for wall-clock timing—SIMD throughput, out-of-order execution, and lock contention can behave differently on real silicon (which is why `0.19` added Linux `perf`) ([Gungraun GitHub](https://github.com/gungraun/gungraun)).
+  1. **Estimated Cycles != Wall-Clock Time**: Gungraun explicitly warns that Callgrind's cycle estimate is a _relative comparison metric_, not a substitute for wall-clock timing—SIMD throughput, out-of-order execution, and lock contention can behave differently on real silicon (which is why `0.19` added Linux `perf`) ([Gungraun GitHub](https://github.com/gungraun/gungraun)).
   2. **Platform Support**: Requires Linux (or Valgrind-supported Unix); **cannot run on Windows** or macOS without a Linux container via `--valgrind-runner`.
   3. **Runner Version Lockstep**: `gungraun-runner` in `$PATH` must match the `gungraun` crate version (straightforward to pin hermetically in Nix `flake.nix` devShells).
 

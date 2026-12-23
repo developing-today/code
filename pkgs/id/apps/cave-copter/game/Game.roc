@@ -4,6 +4,7 @@ import graph.Graph
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import json.JsonText
 
 # Cave Copter: keep a one-button copter clear of a narrowing seeded cave.
 #
@@ -332,33 +333,11 @@ view = |m| {
 layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 records : Model -> Str
 records = |m| {
     pts = points(m).to_str()
     summary = "Cave Copter ${m.phase} on ${level(m)}, ${pts} points"
-    result = "{\"app_id\":\"cave-copter\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":${json_quote(m.phase)},\"summary\":${json_quote(summary)}}"
+    result = "{\"app_id\":\"cave-copter\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
     "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"distance\":${m.dist.to_str()},\"replay_trace\":${replay_trace_json(m)},\"graph_records\":${graph_records_json(m)},\"app_result\":${result}}"
 }
 
@@ -451,4 +430,4 @@ expect {
         Str.contains(rec, "\"replay_trace\":{\"schema\":\"id.replay-overlay/v1\"") and
         Str.contains(rec, "\"graph_records\":{\"operations\":[")
 }
-expect json_quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
+expect JsonText.quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""

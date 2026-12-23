@@ -3,6 +3,7 @@ import lib.Line
 import lib.RocJson
 import rng.Rng
 import lib.RocList
+import lib.RocText
 
 ## mexican-train: Mexican Train dominoes with a double-twelve set for two to
 ## four seats, personal trains, the Mexican train, train markers, doubles
@@ -173,8 +174,8 @@ parse_tile = |text| {
     if List.len(parts) != 2 {
         none
     } else {
-        a = parse_u64_or(arg(parts, 0), none)
-        b = parse_u64_or(arg(parts, 1), none)
+        a = RocText.digits_u64_or(arg(parts, 0), 12, none)
+        b = RocText.digits_u64_or(arg(parts, 1), 12, none)
         if a <= 12 and b <= 12 { make_tile(a, b) } else { none }
     }
 }
@@ -276,9 +277,9 @@ handle_as = |model, who| {
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
-    seed = parse_u64_or(arg(args, 0), 0)
-    players = if arg(args, 1) == "" { 2 } else { parse_u64_or(arg(args, 1), 0) }
-    rounds = if arg(args, 2) == "" { max_rounds } else { parse_u64_or(arg(args, 2), 0) }
+    seed = RocText.digits_u64_or(arg(args, 0), 12, 0)
+    players = if arg(args, 1) == "" { 2 } else { RocText.digits_u64_or(arg(args, 1), 12, 0) }
+    rounds = if arg(args, 2) == "" { max_rounds } else { RocText.digits_u64_or(arg(args, 2), 12, 0) }
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else if players < 2 or players > max_seats {
@@ -693,33 +694,6 @@ seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
 
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")

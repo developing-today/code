@@ -108,6 +108,38 @@ RocText := {}.{
 	join_lines : List(Str) -> Str
 	join_lines = |items| Str.join_with(items, "\n")
 
+	## The value of `text` when it is a canonical unsigned decimal: one or more
+	## ASCII digits with no sign, no leading zero except `0` itself, and no more
+	## than U64 can hold. Anything else is `Err(Invalid)`, so a number read
+	## from a save or an argument writes back as exactly the same text.
+	canonical_u64 : Str -> Try(U64, [Invalid])
+	canonical_u64 = |text| {
+		bytes = Str.to_utf8(text)
+		if List.is_empty(bytes) or !List.all(bytes, |b| b >= 48 and b <= 57) {
+			Err(Invalid)
+		} else {
+			match U64.from_str(text) {
+				Ok(n) => if U64.to_str(n) == text { Ok(n) } else { Err(Invalid) }
+				Err(_) => Err(Invalid)
+			}
+		}
+	}
+
+	## The value of `text` when it is one to `max_digits` ASCII digits, or
+	## `fallback` for anything else: empty text, a sign, a space or too many
+	## digits. Leading zeros are allowed. `max_digits` above 19 counts as 19,
+	## the most decimal digits that always fit in U64, so this never overflows.
+	digits_u64_or : Str, U64, U64 -> U64
+	digits_u64_or = |text, max_digits, fallback| {
+		bytes = Str.to_utf8(text)
+		limit = if max_digits < 19 { max_digits } else { 19 }
+		if List.is_empty(bytes) or List.len(bytes) > limit or !List.all(bytes, |b| b >= 48 and b <= 57) {
+			fallback
+		} else {
+			List.fold(bytes, 0, |acc, b| acc * 10 + (b - 48).to_u64())
+		}
+	}
+
 	## The UTF-8 text of `bytes`, or `""` when they are not valid UTF-8.
 	text_of : List(U8) -> Str
 	text_of = |bytes| match Str.from_utf8(bytes) {
@@ -155,3 +187,17 @@ expect RocText.drop_suffix("notes.txt", ".md") == "notes.txt"
 expect RocText.is_blank(" \t\r\n ")
 expect !RocText.is_blank(" x ")
 expect RocText.non_empty_lines("a\n  \n\tb\n") == ["a", "\tb"]
+expect RocText.canonical_u64("0") == Ok(0)
+expect RocText.canonical_u64("18446744073709551615") == Ok(18446744073709551615)
+expect RocText.canonical_u64("18446744073709551616") == Err(Invalid)
+expect RocText.canonical_u64("007") == Err(Invalid)
+expect RocText.canonical_u64("+7") == Err(Invalid)
+expect RocText.canonical_u64(" 7") == Err(Invalid)
+expect RocText.canonical_u64("") == Err(Invalid)
+expect RocText.digits_u64_or("0042", 12, 9) == 42
+expect RocText.digits_u64_or("123456789012", 12, 9) == 123456789012
+expect RocText.digits_u64_or("1234567890123", 12, 9) == 9
+expect RocText.digits_u64_or("9999999999999999999", 40, 9) == 9999999999999999999
+expect RocText.digits_u64_or("18446744073709551615", 40, 9) == 9
+expect RocText.digits_u64_or("-1", 12, 9) == 9
+expect RocText.digits_u64_or("", 12, 9) == 9
