@@ -268,14 +268,14 @@ pub fn prune_plan(
         return Vec::new();
     }
     let keep = usize::try_from(policy.keep.max(1)).unwrap_or(usize::MAX);
-    let newest = sets.len() - 1;
+    let newest = sets.len().saturating_sub(1);
     sets.iter()
         .enumerate()
         .filter(|(index, set)| {
             if *index == newest {
                 return false;
             }
-            let beyond_count = sets.len() - index > keep;
+            let beyond_count = sets.len().saturating_sub(*index) > keep;
             let too_old = policy
                 .max_age_secs
                 .is_some_and(|max| now_secs.saturating_sub(set.at_secs) > max);
@@ -477,6 +477,97 @@ mod tests {
         assert_eq!(parse_duration_secs("7d").unwrap(), 604_800);
         for bad in ["", "h", "6w", "-1", "1.5h"] {
             assert!(parse_duration_secs(bad).is_err(), "{bad}");
+        }
+    }
+}
+#[cfg(test)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn set_file_name_roundtrips_and_preserves_time_ordering(
+            a in any::<u64>(),
+            b in any::<u64>(),
+            e1 in any::<u64>(),
+            e2 in any::<u64>(),
+        ) {
+            let name_a = set_file_name(a, e1);
+            let name_b = set_file_name(b, e2);
+            prop_assert_eq!(parse_set_name(&name_a), Some((a, e1)));
+            prop_assert_eq!(parse_set_name(&name_b), Some((b, e2)));
+            if a < b {
+                prop_assert!(name_a < name_b);
+            }
+        }
+
+        #[test]
+        fn prune_plan_never_prunes_newest_and_respects_keep_and_off_policy(
+            mut timestamps in prop::collection::vec(0u64..10_000_000, 0..16),
+            keep in 0u32..10,
+            max_age in prop::option::of(1u64..100_000),
+            now_secs in 0u64..20_000_000,
+        ) {
+            timestamps.sort_unstable();
+            let sets: Vec<SnapshotSet> = timestamps
+                .iter()
+                .enumerate()
+                .map(|(i, &at_secs)| SnapshotSet {
+                    world: "w".to_owned(),
+                    path: PathBuf::from(set_file_name(at_secs, i as u64)),
+                    at_secs,
+                    entries: i as u64,
+                    bytes: 64,
+                })
+                .collect();
+
+            // Off policy prunes nothing.
+            prop_assert!(prune_plan(&sets, &SnapshotPolicy::OFF, now_secs).is_empty());
+
+            let policy = SnapshotPolicy {
+                every_secs: MIN_SNAPSHOT_INTERVAL_SECS,
+                keep,
+                max_age_secs: max_age,
+            };
+            let plan = prune_plan(&sets, &policy, now_secs);
+            if let Some(newest) = sets.last() {
+                prop_assert!(!plan.iter().any(|s| s.path == newest.path));
+            }
+            let effective_keep = usize::try_from(keep.max(1)).unwrap_or(usize::MAX);
+            if max_age.is_none() {
+                prop_assert_eq!(plan.len(), sets.len().saturating_sub(effective_keep));
+            } else {
+                prop_assert!(plan.len() <= sets.len().saturating_sub(1));
+            }
+        }
+
+        #[test]
+        fn is_due_respects_off_policy_and_elapsed_interval(
+            every_secs in 0u64..100_000,
+            taken_at in 0u64..10_000_000,
+            now_secs in 0u64..10_000_000,
+        ) {
+            let policy = SnapshotPolicy {
+                every_secs,
+                keep: 1,
+                max_age_secs: None,
+            };
+            let newest = SnapshotSet {
+                world: "w".to_owned(),
+                path: PathBuf::from(set_file_name(taken_at, 1)),
+                at_secs: taken_at,
+                entries: 1,
+                bytes: 32,
+            };
+            if every_secs == 0 {
+                prop_assert!(!is_due(&policy, None, now_secs));
+                prop_assert!(!is_due(&policy, Some(&newest), now_secs));
+            } else {
+                prop_assert!(is_due(&policy, None, now_secs));
+                let expected = now_secs.saturating_sub(taken_at) >= every_secs;
+                prop_assert_eq!(is_due(&policy, Some(&newest), now_secs), expected);
+            }
         }
     }
 }
