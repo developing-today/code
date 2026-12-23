@@ -147,3 +147,36 @@ test("listPublishedByTenant paginates newest-first with kind filter and stats su
   assert.throws(() => listPublishedByTenant(s.sql, TENANT, { limit: 0 }), /publish list limit/);
   assert.throws(() => listPublishedByTenant(s.sql, TENANT, { kind: "unknown" }), /unknown publish kind/);
 });
+
+test("publish consolidates replay probes and short-circuits malformed digests", async () => {
+  const s = await setup();
+
+  // Verify the covering kind-filtered index is installed by PUBLISH_INDEX_SCHEMA_STATEMENTS.
+  const idx = s.db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'publish_index_entry_by_tenant_kind'")
+    .get() as { name?: string } | undefined;
+  assert.equal(idx?.name, "publish_index_entry_by_tenant_kind");
+
+  // Admitted publish executes 5 SELECTs total: binding, tenant, grant, policy, and 1 consolidated replay probe.
+  s.resetSelects();
+  await publishOne(s, 10, "document", "2026-12-23T00:10:00.000Z");
+  assert.equal(s.getSelects(), 5);
+
+  // Malformed digest is rejected in stage (4) without invoking SHA-256 over artifact bytes.
+  const badInput: PublishInput = {
+    tenantId: TENANT,
+    publisherBindingId: BINDING,
+    contentHash: hashOf(11),
+    kind: "document",
+    artifact: {
+      envelopeId: "env-11",
+      digest: "not-a-64-hex-digest",
+      artifactBytes: ARTIFACT_BYTES,
+      signerKeyHex: s.key.publicHex,
+      signatureHex: "",
+    },
+  };
+  badInput.artifact.signatureHex = bytesToHex(await s.key.sign(publishPreimage(badInput)));
+  const badRes = await publish(s.sql, badInput, { now: () => new Date("2026-12-23T00:11:00.000Z") });
+  assert.deepEqual(badRes, { ok: false, reason: "invalid_artifact" });
+});
