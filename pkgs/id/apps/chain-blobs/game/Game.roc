@@ -1,6 +1,7 @@
 import replay.Overlay
 import rng.Rng
 import json.JsonText
+import lib.RocText
 
 ## Classic 6x12 gravity-chain falling-pair blob puzzler ("Puyo Puyo" / "Dr. Mario" inspired).
 ## Pure, zero-I/O, escape-free ASCII across all 8 platforms with:
@@ -990,19 +991,6 @@ record_cmd = |m, raw_cmd| {
     }
 }
 
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 clip_str : Str, U64 -> Str
 clip_str = |s, max_len| {
     bytes = Str.to_utf8(s)
@@ -1145,7 +1133,7 @@ update = |m, _pid, raw| {
         verb = List.first(parts) ?? ""
         arg1 = List.get(parts, 1) ?? ""
         if verb == "seed" {
-            match parse_canonical_u64(arg1) {
+            match RocText.canonical_u64(arg1) {
                 Ok(new_seed) => init(new_seed)
                 Err(_) => record_cmd({ ..m, notice: "Usage: seed <non-negative integer>." }, cmd)
             }
@@ -1175,7 +1163,7 @@ dispatch = |m, cmd, verb, arg1| {
     } else if cmd == "replay" {
         { ..m, inspect: if m.inspect == "replay" { "" } else { "replay" } }
     } else if verb == "stage" {
-        match parse_canonical_u64(arg1) {
+        match RocText.canonical_u64(arg1) {
             Ok(n) =>
                 if n >= 1 and n <= 5 {
                     switch_board(m, Stage, n)
@@ -1457,7 +1445,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["CB1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= seed_modulus or count > max_command_log {
                         init(0)

@@ -1,6 +1,7 @@
 import replay.Overlay
 import rng.Rng
 import json.JsonText
+import lib.RocText
 
 ## Pure deterministic integer slingshot ballistics puzzle across 6 escalating stages.
 ## Features seeded wind (id-rng), destructible Glass/Wood/Stone blocks shielding Targets,
@@ -1051,30 +1052,17 @@ ascii_lower = |s| {
     }
 }
 
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 parse_i64_simple : Str -> Try(I64, [Invalid])
 parse_i64_simple = |raw| {
     trimmed = Str.trim(raw)
     if Str.starts_with(trimmed, "-") {
         rest = Str.drop_prefix(trimmed, "-")
-        match parse_canonical_u64(rest) {
+        match RocText.canonical_u64(rest) {
             Ok(n) => Ok(-U64.to_i64_wrap(n))
             Err(_) => Err(Invalid)
         }
     } else {
-        match parse_canonical_u64(trimmed) {
+        match RocText.canonical_u64(trimmed) {
             Ok(n) => Ok(U64.to_i64_wrap(n))
             Err(_) => Err(Invalid)
         }
@@ -1192,7 +1180,7 @@ apply_cmd = |m, cmd| {
         cmd_ammo_name(m, arg)
     } else if Str.starts_with(cmd, "seed ") {
         arg = Str.trim(Str.drop_prefix(cmd, "seed "))
-        match parse_canonical_u64(arg) {
+        match RocText.canonical_u64(arg) {
             Ok(n) => init(n)
             Err(_) => { ..m, notice: "Usage: seed <non-negative integer>." }
         }
@@ -1675,7 +1663,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["AS1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= 1000000 or count > max_command_log {
                         init(0)

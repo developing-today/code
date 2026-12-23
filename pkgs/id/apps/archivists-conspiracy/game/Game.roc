@@ -5,6 +5,7 @@ import ac.BellNotebook
 import ac.Seal
 import ac.SealNotebook
 import json.JsonText
+import lib.RocText
 
 ## Archivist's Conspiracy: a 3-case forensic deduction mystery over rooms,
 ## ordered watches, witnesses, and ID Graph evidence triples.
@@ -189,19 +190,6 @@ record_cmd = |m, cmd| {
         m
     } else {
         { ..m, command_log: List.append(m.command_log, cmd) }
-    }
-}
-
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
     }
 }
 
@@ -640,7 +628,7 @@ update = |m, _pid, raw| {
         parts = split_words(cmd)
         match parts {
             ["seed", seed_str] => {
-                match parse_canonical_u64(seed_str) {
+                match RocText.canonical_u64(seed_str) {
                     Ok(n) => {
                         if n < max_seed {
                             init(n)
@@ -1811,7 +1799,7 @@ restore : Str -> Model
 restore = |raw| {
     match split_header3(raw) {
         Ok(("AC1", seed_str, count_str, tape)) => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= max_seed or count > max_command_log {
                         init(0)

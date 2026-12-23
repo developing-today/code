@@ -5,6 +5,7 @@ import rpg.Health
 import rpg.Inventory
 import rpg.Combat
 import json.JsonText
+import lib.RocText
 
 ## Bloodline Ascent: a networked lineage roguelike across a 6-floor spire.
 ## Successive heirs inherit 1 trait + 1 heirloom relic from fallen ancestors,
@@ -1032,7 +1033,7 @@ update = |m, _pid, raw| {
         verb = List.first(parts) ?? ""
         arg1 = List.get(parts, 1) ?? ""
         if verb == "seed" {
-            match parse_canonical_u64(arg1) {
+            match RocText.canonical_u64(arg1) {
                 Ok(n) => init(n)
                 Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
             }
@@ -1137,7 +1138,7 @@ cmd_heir = |m, choice| {
             "mystic" | "spirit_bond" => apply_heir_choice(m, "spirit_bond", "echo_lantern", 0)
             "firstborn" => apply_heir_choice(m, "firstborn", "bronze_signet", 0)
             "ember" | "ember_will" => apply_heir_choice(m, "ember_will", "sovereign_seal", 0)
-            _ => match parse_canonical_u64(choice) {
+            _ => match RocText.canonical_u64(choice) {
                 Ok(n) => {
                     idx = if n == 0 { 0 } else { n - 1 }
                     match List.get(m.ancestors, idx) {
@@ -1979,19 +1980,6 @@ records = |m| {
 # Canonical Snapshot / Restore (BA1:<seed>:<count>:<tape>)
 # ---------------------------------------------------------------------------
 
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 snapshot : Model -> Str
 snapshot = |m| {
     count = List.len(m.command_log)
@@ -2003,7 +1991,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["BA1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= 1000000 or count > max_command_log {
                         init(0)

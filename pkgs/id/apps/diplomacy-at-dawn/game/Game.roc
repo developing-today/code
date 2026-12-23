@@ -3,6 +3,7 @@ import social.Chat
 import social.Group
 import econ.Currency
 import json.JsonText
+import lib.RocText
 
 ## Diplomacy at Dawn — Async grand strategy & espionage ledger in pure Roc.
 ## 5 rival Houses (player controls House Aurelia vs deterministic AI Houses:
@@ -1181,7 +1182,7 @@ update = |m, _player_idx, raw_line| {
         { ..fresh, notice: "Campaign reset (seed ${m.seed.to_str()})." }
     } else if Str.starts_with(lower, "seed ") {
         arg = Str.trim(Str.join_with(List.drop_first(List.keep_if(Str.split_on(lower, " "), |p| p != ""), 1), ""))
-        match parse_canonical_u64(arg) {
+        match RocText.canonical_u64(arg) {
             Ok(n) => {
                 fresh = init(n)
                 { ..fresh, notice: "Seeded new campaign with seed ${fresh.seed.to_str()}." }
@@ -1756,19 +1757,6 @@ records = |m| {
 # Canonical Snapshot / Restore (DD1:<seed>:<count>:<tape>)
 # ---------------------------------------------------------------------------
 
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 snapshot : Model -> Str
 snapshot = |m| {
     count = List.len(m.command_log)
@@ -1780,7 +1768,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["DD1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= 1000000 or count > max_command_log {
                         init(0)
