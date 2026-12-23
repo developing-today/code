@@ -206,7 +206,7 @@ const PACKAGED_BY_ID = new Map(packagedApps.map(app => [app.id, app]));
 const WEB_APP_IDS = new Set([...courses.map(([id])=>id), "super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
 const SERVICE_IDS = new Set(["atlas-notes", "meeting-planner"]);
 const LINE_MODE_FALSE_IDS = new Set([
-  "ant-colony-sim", "atlas-notes", "bricks", "defender-scroll", "harbor-hex", "light-trails",
+  "ant-colony-sim", "atlas-notes", "bricks", "defender-scroll", "light-trails",
   "meeting-planner", "pacifism", "paddle-ball", "rhythm-lanes", "space-invaders", "trio-drop",
   "twinstick-arena",
 ]);
