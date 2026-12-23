@@ -320,6 +320,70 @@ async function accountSwitch(a,b){
   console.log('PASS · two signed-in identities, guarded mail, offline resume, cookie switch, second-tab safety dismissal, inbox isolation')
 }
 
+// #27757: keep one browser profile and one origin while switching HttpOnly
+// cookies. Walk with the actual controls and publish via SuperWorld.
+async function boothProfiles(client){
+  const {page,context,welcomes}=client
+  await close(page)
+  const position=axis=>page.locator('#world').evaluate((el,axis)=>+el.dataset[axis],axis)
+  async function walk(axis,target){
+    for(let k=0;k<5;k++){
+      const delta=target-await position(axis)
+      if(Math.abs(delta)<=10)return
+      const sign=Math.sign(delta)
+      const key=axis==='x'?(sign>0?'ArrowRight':'ArrowLeft'):(sign>0?'ArrowDown':'ArrowUp')
+      await page.keyboard.down(key)
+      try{
+        await page.waitForFunction(([axis,sign,dest])=>{
+          const el=document.querySelector('#world')
+          return (+el.dataset[axis]-dest)*sign>=-6
+        },[axis,sign,target],{timeout:25000})
+      }finally{await page.keyboard.up(key)}
+    }
+    assert.ok(Math.abs(target-await position(axis))<=10,'Missed hall table on '+axis)
+  }
+  async function table(){
+    if(await position('x')<840){
+      // Cross Reception below the low lounge, approach the table from the west.
+      await walk('y',3210)
+      await walk('x',1170)
+      await walk('y',3060)
+      await walk('x',1264)
+    }
+    await page.locator('#hint').filter({hasText:'Dress table'}).waitFor()
+    await page.keyboard.press('x')
+    await page.locator('#title').filter({hasText:'Hall table'}).waitFor()
+    return page.getByLabel('Seats',{exact:true})
+  }
+  async function rejoin(key){
+    const previous=welcomes.length
+    await change(context,key)
+    await page.reload()
+    await until('new booth profile',()=>welcomes.length>previous)
+    assert.equal(welcomes.at(-1),actor(key))
+    await online(page,1)
+  }
+  const initial=await table()
+  assert.equal(await initial.inputValue(),'0')
+  await initial.selectOption('2')
+  await press(page,'Share with room')
+  await page.locator('#panel').waitFor({state:'hidden'})
+  const personal=await table()
+  assert.equal(await personal.inputValue(),'2')
+  await personal.selectOption('4')
+  await press(page,'Keep on device')
+  await page.locator('#panel').waitFor({state:'hidden'})
+  await rejoin('a')
+  assert.equal(await (await table()).inputValue(),'4')
+  await close(page)
+  await rejoin('b')
+  assert.equal(await (await table()).inputValue(),'2')
+  await close(page)
+  await rejoin('a')
+  assert.equal(await (await table()).inputValue(),'4')
+  console.log('PASS · same browser kept A’s personal booth through reload, showed B the shared design and restored A')
+}
+
 async function privateRoom(a,b){
   const owner=a.page,guest=b.page
   const open=async p=>{await p.bringToFront();await menu(p);await press(p,'Rooms')}
@@ -429,6 +493,7 @@ try{
   await Promise.all([online(a.page,2),online(b.page,2)])
   if(rooms)await privateRoom(a,b)
   await accountSwitch(a,b)
+  await boothProfiles(a)
   assert.deepEqual(errors,[])
 }finally{
   await browser?.close()
