@@ -80,6 +80,7 @@ export { PublicPlaneDO } from "./public-plane-do.ts";
 // (jurisdiction, hash shard), called only by UserDO and the scheduled
 // handler with an internal header the front door never forwards.
 export { BlobHolderDO } from "./blob-holder-do.ts";
+import { HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
 
 interface Env extends CapabilitiesEnv {
   USERS: ObjectNamespaceLike;
@@ -591,6 +592,9 @@ export default {
       // The migration principal (#3404) is set only by the migration
       // coordinator on its own stub calls, never through this door.
       headers.delete(HDR_MIGRATION);
+      // The blob holder principal (#29536) is set only by the worker's
+      // own holder calls, never through this door.
+      headers.delete(HDR_BLOB_HOLDER);
       headers.set(HDR_BINDING, bindingId);
       headers.set(HDR_JURISDICTION, jurisdiction);
       headers.set(HDR_ROUTED, "restricted");
