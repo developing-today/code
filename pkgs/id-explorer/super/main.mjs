@@ -1683,7 +1683,7 @@ if (HAS_DOM) {
       ctx.save()
       if(syncState!=='live')applyGrayscale(ctx)
       if(o.id!==player.id&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
-      sprites.avatar(ctx,{...o,syncState});ctx.restore()
+      sprites.avatar(ctx,{...o,syncState,stride:o===player?travel.stride():undefined});ctx.restore()
     }
     const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
     if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>230&&y-h/2<1830){
@@ -1838,6 +1838,7 @@ if (HAS_DOM) {
     if(!canMove)walker.cancel()
     const effectiveInput=canMove?walker.steer(dt,input):input
     if(!tube.step(dt,effectiveInput)&&!tube.riding()&&!api.validating()&&!dialog.open&&compose.hidden){
+      if(!walker.active())atmo.approachDoor(effectiveInput)
       travel.step(dt,effectiveInput,nearby)
     }else p.moving=false
     if(p.emote==='fall'||p.emote==='sit')emoteUntil=0

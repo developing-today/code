@@ -350,6 +350,17 @@ export function floor(api) {
       }
       case 'rail': case 'gate': case 'shutter': {
         const e=kind==='shutter'?75:26, hue=kind==='gate'?p.gold:kind==='shutter'?p.rose:p.neon
+        if(o.key==='breakroom'){
+          // Visible from either approach, including a narrow camera that
+          // stops at the wall centre. The chevrons point into the doorway.
+          for(const side of [-1,1]){
+            for(let j=0;j<2;j++)for(let i=0;i<6;i++){
+              const u=side*(24+18*j+i*2)
+              rect(u,-2-i*2,4,4,o.solid?p.gold:p.mint)
+              rect(u,-2+i*2,4,4,o.solid?p.gold:p.mint)
+            }
+          }
+        }
         if(!o.solid){
           if(kind==='shutter'&&h>w){
             rect(a-2,b,w+4,h,'#100d2455')
