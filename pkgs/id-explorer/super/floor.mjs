@@ -1,3 +1,4 @@
+import {normalizeTable} from './backroom.mjs'
 import {boothTone,design,hallFloor,setting} from './events.mjs'
 
 // Fixed north. Locations are centres of footprints, not of the elevated sprite.
@@ -267,6 +268,7 @@ export function floor(api) {
     c.restore()
   }
 
+  let lastTable,table
   function paint(c,o) {
     const {x,y,w,h,kind}=o
     const a=-w/2,b=-h/2
@@ -425,12 +427,22 @@ export function floor(api) {
         counter(25)
         if(kind==='chess') {
           c.translate(0,-25)
-          const {board,flipped}=api.read('chess',{})
+          // Use the same snapshot as the open table. Validate once per shared edit.
+          const current=api.read('chess',null)
+          if(!table||current!==lastTable){
+            table=normalizeTable(current)
+            lastTable=current
+          }
+          const checkers=table.mode==='checkers'
+          const {board,flipped}=checkers?table.checkers:table.chess
           if(flipped)c.rotate(Math.PI)
           for(let i=0;i<8;i++)for(let j=0;j<8;j++){
             rect(i*8-32,j*8-32,8,8,(i+j)%2?p.pine:p.ivory)
-            const piece=board?.[j*8+i]??(j<2?'p':j>=6?'P':'.')
-            if(piece!=='.')oval(i*8-28,j*8-28,3,3,piece===piece.toLowerCase()?p.ink:p.gold)
+            const piece=board[j*8+i]
+            if(piece==='.')continue
+            const light=checkers?piece.toLowerCase()==='w':piece===piece.toUpperCase()
+            oval(i*8-28,j*8-28,3,3,light?p.gold:p.ink)
+            if(checkers&&piece===piece.toUpperCase())oval(i*8-28,j*8-28,1.5,1.5,light?p.ink:p.gold)
           }
         } else if(kind==='cards') {
           rect(a+6,b-19,w-12,h-12,p.teal)
