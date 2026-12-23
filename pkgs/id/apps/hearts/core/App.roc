@@ -575,9 +575,9 @@ restore = |raw| match RocJson.decode(raw) {
         if json_str_or(obj, "v", "") != "HEARTS1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            target = json_u64_or(obj, "target", default_target)
-            hand_no = json_u64_or(obj, "hand_no", 0)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            target = RocJson.get_u64_or(obj, "target", default_target)
+            hand_no = RocJson.get_u64_or(obj, "hand_no", 0)
             phase = json_str_or(obj, "phase", "")
             viewer = json_str_or(obj, "viewer", "n")
             if seed == 0 or seed >= 1000000007 or hand_no == 0 or hand_no > 1000 or target < 1 or target > 1000 or !List.any(["pass", "play", "over"], |p| p == phase) {
@@ -591,7 +591,7 @@ restore = |raw| match RocJson.decode(raw) {
                 taken = List.map(RocJson.get_array_or(obj, "taken", []), |v| json_num(v))
                 scores = List.map(RocJson.get_array_or(obj, "scores", []), |v| json_num(v))
                 winners = List.keep_if(List.map(RocJson.get_array_or(obj, "winners", []), |v| json_num(v)), |s| s < 4)
-                tricks = json_u64_or(obj, "tricks", 0)
+                tricks = RocJson.get_u64_or(obj, "tricks", 0)
                 held = List.fold(hands, List.map(trick, |p| p.card), |acc, h| List.concat(acc, h))
                 shape_ok = List.len(hands) == 4 and List.len(passed) == 4 and List.len(taken) == 4 and List.len(scores) == 4 and tricks <= 13
                 cards_ok = List.all(held, |c| c < 52) and distinct(held) == List.len(held) and List.len(held) == 52 - tricks * 4
@@ -604,10 +604,10 @@ restore = |raw| match RocJson.decode(raw) {
                         hands: List.map(hands, sort_cards),
                         passed: passed,
                         phase: phase,
-                        turn: json_u64_or(obj, "turn", 0) % 4,
+                        turn: RocJson.get_u64_or(obj, "turn", 0) % 4,
                         trick: trick,
                         last_trick: last_trick,
-                        last_winner: json_u64_or(obj, "last_winner", 0) % 4,
+                        last_winner: RocJson.get_u64_or(obj, "last_winner", 0) % 4,
                         tricks: tricks,
                         broken: RocJson.get_bool_or(obj, "broken", Bool.False),
                         taken: taken,
@@ -615,7 +615,7 @@ restore = |raw| match RocJson.decode(raw) {
                         winners: winners,
                         viewer: if List.any(seat_names, |n| n == viewer) or viewer == "spectator" { viewer } else { "n" },
                         journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
-                        steps: json_u64_or(obj, "steps", 0),
+                        steps: RocJson.get_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY hearts")),
                     }
                 }
@@ -786,15 +786,6 @@ json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
     Ok(s) => parse_u64_or(s, 0)
     Err(_) => 0
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 # --- SHA-256 ---------------------------------------------------------------

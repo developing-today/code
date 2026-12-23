@@ -611,8 +611,8 @@ restore = |raw| match RocJson.decode(raw) {
             })
             rebuilt = replay(ops)
             top = List.fold(ops, 0, |acc, o| if o.clock > acc { o.clock } else { acc })
-            saved_clock = json_u64_or(obj, "clock", 0)
-            me = json_u64_or(obj, "me", 1)
+            saved_clock = RocJson.get_u64_or(obj, "clock", 0)
+            me = RocJson.get_u64_or(obj, "me", 1)
             base = init(0)
             {
                 ..base,
@@ -621,7 +621,7 @@ restore = |raw| match RocJson.decode(raw) {
                 elements: rebuilt.board.elements,
                 votes: rebuilt.board.votes,
                 me: if me >= 1 and me <= 99 { me } else { 1 },
-                steps: json_u64_or(obj, "steps", 0),
+                steps: RocJson.get_u64_or(obj, "steps", 0),
                 last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY whiteboard")),
             }
         }
@@ -691,15 +691,6 @@ json_as_str : RocJson -> Str
 json_as_str = |v| match RocJson.as_string(v) {
     Ok(s) => s
     Err(_) => ""
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 # --- Tests ---------------------------------------------------------------------

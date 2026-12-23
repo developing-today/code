@@ -596,9 +596,9 @@ restore = |raw| match RocJson.decode(raw) {
         if json_str_or(obj, "v", "") != "FUTOSHIKI1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            puzzle = json_u64_or(obj, "puzzle", 999)
-            transform = json_u64_or(obj, "transform", 999)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            puzzle = RocJson.get_u64_or(obj, "puzzle", 999)
+            transform = RocJson.get_u64_or(obj, "transform", 999)
             cell_bytes = Str.to_utf8(json_str_or(obj, "cells", ""))
             cells = List.map(cell_bytes, digit_value)
             pencils = List.map(RocJson.get_array_or(obj, "pencils", []), json_num)
@@ -617,10 +617,10 @@ restore = |raw| match RocJson.decode(raw) {
                         ..base,
                         cells: cells,
                         pencils: pencils,
-                        moves: json_u64_or(obj, "moves", 0),
-                        hints: json_u64_or(obj, "hints", 0),
+                        moves: RocJson.get_u64_or(obj, "moves", 0),
+                        hints: RocJson.get_u64_or(obj, "hints", 0),
                         journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
-                        steps: json_u64_or(obj, "steps", 0),
+                        steps: RocJson.get_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY futoshiki")),
                     }
                 }
@@ -692,15 +692,6 @@ json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
     Ok(s) => parse_u64_or(s, 99)
     Err(_) => 99
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 

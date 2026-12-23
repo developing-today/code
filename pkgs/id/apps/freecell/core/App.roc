@@ -575,7 +575,7 @@ restore = |raw| match RocJson.decode(raw) {
         if json_str_or(obj, "v", "") != "FREECELL1" {
             init(0)
         } else {
-            deal_no = json_u64_or(obj, "deal", 0)
+            deal_no = RocJson.get_u64_or(obj, "deal", 0)
             column_texts = List.map(RocJson.get_array_or(obj, "columns", []), json_as_str)
             columns = List.map(column_texts, cards_in)
             cell_texts = List.map(RocJson.get_array_or(obj, "cells", []), json_as_str)
@@ -595,9 +595,9 @@ restore = |raw| match RocJson.decode(raw) {
                     columns: columns,
                     cells: cells,
                     home: home,
-                    moves: json_u64_or(obj, "moves", 0),
+                    moves: RocJson.get_u64_or(obj, "moves", 0),
                     journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY freecell")),
                 }
             }
@@ -740,15 +740,6 @@ json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
     Ok(s) => parse_u64_or(s, 99)
     Err(_) => 99
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 # --- Tests ---------------------------------------------------------------------

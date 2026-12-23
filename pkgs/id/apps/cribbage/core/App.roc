@@ -660,8 +660,8 @@ restore = |raw| match RocJson.decode(raw) {
         if json_str_or(obj, "v", "") != "CRIBBAGE1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            hand_no = json_u64_or(obj, "hand_no", 0)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            hand_no = RocJson.get_u64_or(obj, "hand_no", 0)
             phase = json_str_or(obj, "phase", "")
             viewer = json_str_or(obj, "viewer", "p1")
             if seed == 0 or seed >= 1000000007 or hand_no == 0 or hand_no > 1000 or !List.any(["discard", "peg", "over"], |p| p == phase) {
@@ -673,8 +673,8 @@ restore = |raw| match RocJson.decode(raw) {
                 sequence = parse_plays(json_str_or(obj, "sequence", ""))
                 pegged = parse_plays(json_str_or(obj, "pegged", ""))
                 scores = List.map(RocJson.get_array_or(obj, "scores", []), |v| json_num(v))
-                winner = json_u64_or(obj, "winner", max_seats)
-                turn = json_u64_or(obj, "turn", 0)
+                winner = RocJson.get_u64_or(obj, "winner", max_seats)
+                turn = RocJson.get_u64_or(obj, "turn", 0)
                 deal_of = |s| list_at(dealt.dealt, s)
                 played_by = |s| List.map(List.keep_if(pegged, |p| p.seat == s), |p| p.card)
                 laid = |s| !(List.is_empty(list_at(kept, s)))
@@ -705,12 +705,12 @@ restore = |raw| match RocJson.decode(raw) {
                         count: count,
                         sequence: sequence,
                         pegged: pegged,
-                        last_player: json_u64_or(obj, "last_player", 0) % 2,
+                        last_player: RocJson.get_u64_or(obj, "last_player", 0) % 2,
                         scores: scores,
                         winner: winner,
                         viewer: if seat_index(viewer) < max_seats or viewer == "spectator" { viewer } else { "p1" },
                         journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
-                        steps: json_u64_or(obj, "steps", 0),
+                        steps: RocJson.get_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY cribbage")),
                     }
                 }
@@ -877,15 +877,6 @@ json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
     Ok(s) => parse_u64_or(s, 0)
     Err(_) => 0
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 # --- SHA-256 ---------------------------------------------------------------

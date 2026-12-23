@@ -495,15 +495,15 @@ restore = |raw| match RocJson.decode(raw) {
         if json_str_or(obj, "v", "") != "SPIDER1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            suits = json_u64_or(obj, "suits", 0)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            suits = RocJson.get_u64_or(obj, "suits", 0)
             pile_texts = List.map(RocJson.get_array_or(obj, "piles", []), json_as_str)
             stock_text = json_str_or(obj, "stock", "")
             piles = List.map(pile_texts, cards_in)
             stock = cards_in(stock_text)
             down = List.map(RocJson.get_array_or(obj, "down", []), json_num)
             done = List.map(RocJson.get_array_or(obj, "done", []), json_num)
-            score = json_u64_or(obj, "score", 99999)
+            score = RocJson.get_u64_or(obj, "score", 99999)
             words_ok = List.all(List.append(pile_texts, stock_text), |t| word_count(t) == List.len(cards_in(t)))
             shape_ok = seed > 0 and seed < 1000000007 and (suits == 1 or suits == 2 or suits == 4) and List.len(piles) == pile_count and List.len(down) == pile_count and List.len(stock) % pile_count == 0 and List.len(stock) <= 50 and List.len(done) <= 8 and score <= start_score + 800
             down_ok = List.all(seq(pile_count), |i| down_fits(List.len(list_at(piles, i)), at(down, i)))
@@ -520,10 +520,10 @@ restore = |raw| match RocJson.decode(raw) {
                     down: down,
                     stock: stock,
                     done: done,
-                    moves: json_u64_or(obj, "moves", 0),
+                    moves: RocJson.get_u64_or(obj, "moves", 0),
                     score: score,
                     journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
-                    steps: json_u64_or(obj, "steps", 0),
+                    steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY spider-solitaire")),
                 }
             }
@@ -679,15 +679,6 @@ json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
     Ok(s) => parse_u64_or(s, 99)
     Err(_) => 99
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 

@@ -200,6 +200,23 @@ RocJson := [Null, Bool(Bool), Number(Str), String(Str), Array(List(RocJson)), Ob
 		Err(_) => fallback
 	}
 
+	## Look up `key` and read its number as a U64: one to twelve ASCII digits
+	## and nothing else. A missing key, another type, a sign, a fraction, an
+	## exponent or a longer number returns `fallback`.
+	get_u64_or : RocJson, Str, U64 -> U64
+	get_u64_or = |value, key, fallback| match get_number(value, key) {
+		Ok(text) => u64_lexeme_or(Str.to_utf8(text), fallback)
+		Err(_) => fallback
+	}
+
+	u64_lexeme_or : List(U8), U64 -> U64
+	u64_lexeme_or = |bytes, fallback|
+		if List.is_empty(bytes) or List.len(bytes) > 12 or !List.all(bytes, |b| b >= 48 and b <= 57) {
+			fallback
+		} else {
+			List.fold(bytes, 0, |acc, b| acc * 10 + (b - 48).to_u64())
+		}
+
 	## A string value's text, or `fallback` for any other value.
 	as_string_or : RocJson, Str -> Str
 	as_string_or = |value, fallback| match as_string(value) {
@@ -804,3 +821,20 @@ expect {
 expect RocJson.as_string_or(RocJson.String("x"), "y") == "x" and RocJson.as_string_or(RocJson.Number("3"), "y") == "y"
 expect RocJson.encode_or(RocJson.Array([RocJson.Bool(Bool.True), RocJson.Null]), "{}") == "[true,null]"
 expect RocJson.encode_or(RocJson.String(Str.repeat("x", 70000)), "{}") == "{}"
+expect {
+	doc = RocJson.Object([
+		{ key: "n", value: RocJson.Number("42") },
+		{ key: "big", value: RocJson.Number("123456789012") },
+		{ key: "huge", value: RocJson.Number("1234567890123") },
+		{ key: "frac", value: RocJson.Number("1.5") },
+		{ key: "neg", value: RocJson.Number("-3") },
+		{ key: "text", value: RocJson.String("5") },
+	])
+	RocJson.get_u64_or(doc, "n", 9) == 42
+	and RocJson.get_u64_or(doc, "big", 9) == 123456789012
+	and RocJson.get_u64_or(doc, "huge", 9) == 9
+	and RocJson.get_u64_or(doc, "frac", 9) == 9
+	and RocJson.get_u64_or(doc, "neg", 9) == 9
+	and RocJson.get_u64_or(doc, "text", 9) == 9
+	and RocJson.get_u64_or(doc, "missing", 9) == 9
+}
