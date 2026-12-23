@@ -434,7 +434,24 @@ export default {
       // operator credential (MIGRATION_OPERATOR_TOKEN).
       const caller = authenticateFrontDoor(req, frontDoorCallersFromEnv(env.FRONT_DOOR_CALLERS));
       const bindingId = caller.bindingId;
-      const binding = await new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
+      // #29625: the central registry read and the migration directory
+      // reads are independent, so all three start together and a
+      // request pays one round trip, not two. Their results are still
+      // checked in the same order: the registry refusals come first.
+      const registryRead = new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
+      const directoryRead = env.HOSTED_DIRECTORY
+        ? (async () => {
+            const directory = new PersistentHostedAccountDirectory(env.HOSTED_DIRECTORY!);
+            return await Promise.all([
+              directory.findRoutingMetadataByBindingId(bindingId),
+              directory.findLegacyByBindingId(bindingId),
+            ]);
+          })()
+        : null;
+      // A refused request never awaits the directory read; keep its
+      // failure from surfacing as an unhandled rejection.
+      directoryRead?.catch(() => {});
+      const binding = await registryRead;
       if (binding === null) {
         throw new FailClosed(403, "registry_binding_missing", "no central binding record exists; failing closed");
       }
@@ -456,19 +473,14 @@ export default {
         );
       }
       const jurisdiction = binding.tenantJurisdiction ?? caller.jurisdiction;
-      if (env.HOSTED_DIRECTORY) {
+      if (directoryRead) {
         // Central TENANCY_DB owns account/binding identity, status and the
         // active jurisdiction. HOSTED_DIRECTORY retains only operational
         // migration phase and unknown-residency legacy inventory: those
         // facts have no central equivalent yet. Its copied subject key is
         // never used to select or authorize a route.
-        const directory = new PersistentHostedAccountDirectory(env.HOSTED_DIRECTORY);
         try {
-          // Two independent reads: run them together, one round trip.
-          const [routeMetadata, legacyRecord] = await Promise.all([
-            directory.findRoutingMetadataByBindingId(bindingId),
-            directory.findLegacyByBindingId(bindingId),
-          ]);
+          const [routeMetadata, legacyRecord] = await directoryRead;
           if (legacyRecord && routeMetadata) {
             throw new FailClosed(
               503,
