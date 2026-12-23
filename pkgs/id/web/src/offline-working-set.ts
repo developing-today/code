@@ -62,10 +62,7 @@ export function observationsFromSelectedResponse(
   const outcomes = selection as OfflineWorkingSetOutcome[];
   const values = records as Record<string, unknown>;
   const granted = new Set(outcomes.filter((item) => item.status === "granted").map((item) => item.id));
-  if (
-    Object.keys(values).some((id) => !granted.has(id)) ||
-    [...granted].some((id) => !Object.prototype.hasOwnProperty.call(values, id))
-  ) {
+  if (Object.keys(values).some((id) => !granted.has(id)) || [...granted].some((id) => !Object.hasOwn(values, id))) {
     throw new RangeError("selected response values must match granted IDs");
   }
   return outcomes.map((item) => ({
@@ -73,7 +70,7 @@ export function observationsFromSelectedResponse(
     authorization: item.status,
     locallyAvailable:
       item.status === "granted" &&
-      Object.prototype.hasOwnProperty.call(locallySaved, item.id) &&
+      Object.hasOwn(locallySaved, item.id) &&
       JSON.stringify(locallySaved[item.id]) === JSON.stringify(values[item.id]),
     bytes: item.status === "granted" ? new TextEncoder().encode(JSON.stringify(values[item.id])).byteLength : 0,
   }));
@@ -115,7 +112,9 @@ function isBoundedWorkingSetRequest<T extends { ids?: unknown; maxObjects?: unkn
     ids.length > 0 &&
     ids.length <= 64 &&
     new Set(ids).size === ids.length &&
-    ids.every((id: unknown) => typeof id === "string" && id.length > 0 && new TextEncoder().encode(id).byteLength <= 256) &&
+    ids.every(
+      (id: unknown) => typeof id === "string" && id.length > 0 && new TextEncoder().encode(id).byteLength <= 256,
+    ) &&
     isSafeNonNegativeInteger(maxObjects) &&
     maxObjects <= 64 &&
     isSafeNonNegativeInteger(maxBytes) &&
@@ -140,12 +139,7 @@ export function parseStoredOfflineWorkingSet(raw: string | null): StoredOfflineW
   } catch {
     return null;
   }
-  if (
-    !isRecord(value) ||
-    value.version !== 1 ||
-    !isBoundedWorkingSetRequest(value) ||
-    !isRecord(value.savedRecords)
-  ) {
+  if (!isRecord(value) || value.version !== 1 || !isBoundedWorkingSetRequest(value) || !isRecord(value.savedRecords)) {
     return null;
   }
   const ids = value.ids;
@@ -208,7 +202,7 @@ export function saveOfflineWorkingSet(
 ): boolean {
   const savedRecords: Record<string, unknown> = {};
   for (const item of plan.items) {
-    if (item.status !== "ready" || !Object.prototype.hasOwnProperty.call(authorizedRecords, item.id)) continue;
+    if (item.status !== "ready" || !Object.hasOwn(authorizedRecords, item.id)) continue;
     Object.defineProperty(savedRecords, item.id, {
       value: authorizedRecords[item.id],
       enumerable: true,
