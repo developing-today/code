@@ -274,6 +274,21 @@ for node in nodes[:60]:
 ' "$out/ui-dump.raw" || true
 }
 
+# dismiss_system_dialogs: on a slow first boot the emulator's own apps,
+# usually Pixel Launcher, can raise an "isn't responding" dialog that
+# covers the app under test, so no form field is visible (#29577). Tap
+# Wait on such a dialog, a few times at most, and carry on.
+dismiss_system_dialogs() {
+  local button i
+  for i in 1 2 3 4 5; do
+    ui text "responding" >/dev/null || return 0
+    button=$(ui exact "Wait") || return 0
+    echo "id-android-tap-demo: dismissing a system 'isn't responding' dialog" >&2
+    tap_center "$button"
+    sleep 2
+  done
+}
+
 # fill <content-desc> <hint text> <value>
 fill() {
   # The value is single-quoted for the device shell below; refuse
@@ -283,6 +298,7 @@ fill() {
     return 1
   }
   local node
+  dismiss_system_dialogs
   node=$(wait_ui desc "$1" 30) || node=$(ui text "$2") || {
     echo "id-android-tap-demo: no field labelled '$1' (screen kept in ui-dump.xml)" >&2
     adb exec-out screencap -p >"$out/field-missing.png" || true
@@ -346,6 +362,9 @@ drive() {
   }
   adb wait-for-device
   adb shell getprop ro.build.version.release
+  # Ask Android not to show crash and "isn't responding" dialogs over the
+  # app; dismiss_system_dialogs handles any that still appear.
+  adb shell settings put global hide_error_dialogs 1 || true
   adb install -r "$apk"
   adb logcat -c
   adb shell am start -W -n "$pkg/.MainActivity"
