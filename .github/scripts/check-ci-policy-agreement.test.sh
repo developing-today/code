@@ -8,6 +8,21 @@ set -euo pipefail
 }
 BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SCRIPT="$BASE/.github/scripts/check-ci-policy-agreement.sh"
+# Oracle for #27652's app-manifest policy decision: the CLI suite remains
+# in the manual ID smoke runner, while the app-roster PR exception stays
+# limited to roster freshness paths.
+if ! grep -Fq 'app_manifest::tests remains in the manual ID smoke check, not the id-docs' "$BASE/.github/ci-policy.md"; then
+  echo 'FAIL: ci-policy.md does not record the #27652 app-manifest decision'
+  exit 1
+fi
+if grep -Eq 'app_manifest|id-cli' "$BASE/.github/workflows/id-docs.yml"; then
+  echo 'FAIL: id-docs.yml includes CLI app-manifest validation in the roster-only PR exception'
+  exit 1
+fi
+if ! grep -Fq 'cli) run_test id-cli --lib app_manifest::tests ;;' "$BASE/.github/scripts/id-smoke-check.sh"; then
+  echo 'FAIL: the manual ID smoke runner no longer includes app-manifest validation'
+  exit 1
+fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/.github/workflows"
