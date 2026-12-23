@@ -82,8 +82,11 @@ try{
     await map.getByLabel('Y',{exact:true}).fill(String(y))
   }
 
-  // Cross the plant corridor, turn east through the arcade wall, then north.
-  await move('ArrowLeft','x',-789)
+  // The solid reception partition ends at x=840. Walk around it via Hall.
+  await move('ArrowDown','y',3250,true)
+  await move('ArrowRight','x',928,true)
+  await move('ArrowUp','y',2230,true)
+  await move('ArrowLeft','x',-786,true)
   await move('ArrowUp','y',1322,true)
   await move('ArrowRight','x',-12,true)
   await move('ArrowUp','y',16,true)
@@ -91,6 +94,28 @@ try{
   assert.equal(await page.locator('#room').innerText(),'Warehouse')
   assert.ok(positions.some(p=>p.x< -750&&p.y<1800))
   assert.ok(positions.some(p=>Math.abs(p.x)<49&&p.y<1100&&p.y>300))
+  // #27723: exercise the browser renderer on a detached canvas, without
+  // changing any fixture or position in the running hotel.
+  const ball=await page.evaluate(async()=>{
+    const {atmosphere,trajectory}=await import('./atmosphere.mjs')
+    const start={x:-1060,y:120,z:0,vx:-620,vy:0,vz:54,t:0}
+    const frames=trajectory(start,[]).frames
+    const c=document.createElement('canvas').getContext('2d')
+    const env=atmosphere({
+      player:{x:-1030,y:120},objects:[],local:(_,fallback)=>fallback,
+      read:(k,d)=>k==='ball0'?{...start,vx:0,vz:0}:d
+    })
+    env.step()
+    c.translate(1160,-20)
+    env.draw(c,-1060,120,300,150)
+    const visible=c.getImageData(100,91,1,1).data[3]>0
+    const canKick=env.canKick()
+    env.dispose()
+    return {visible,canKick,rebound:frames.some(f=>f.x===-1088&&f.vx>0),
+      inBounds:frames.every(f=>f.x>=-1088)}
+  })
+  assert.deepEqual(ball,{visible:true,canKick:true,rebound:true,inBounds:true})
+  console.log('PASS • Warehouse ball rendering, kick range and west wall rebound')
   await capture('arrival')
   await action()
   assert.equal(await dialog.isVisible(),false,'First touch before registration must be inert')

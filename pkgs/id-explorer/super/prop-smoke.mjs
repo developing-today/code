@@ -198,8 +198,8 @@ async function ballVisible(u,[x,y]){
 }
 async function pool(desktop,phone){
   await both(async u=>{
-    // Stay west of the desk lamp and east of the planter at the atrium gap.
-    await route(u,[['x',-788,6],['y',1310,14],['x',426,10]])
+    // Clear the card chairs, then use Hall east of the reception partition.
+    await route(u,[['x',-788,6],['y',3250],['x',928],['y',2230],['x',-788,6],['y',1310,14],['x',426,10]])
     await enter(u,'Pool','Pool')
     await ballVisible(u,[190,190])
   })

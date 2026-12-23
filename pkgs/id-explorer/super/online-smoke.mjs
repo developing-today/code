@@ -41,7 +41,7 @@ async function asset(path) {
     await asset(new URL(match[1],'http://localhost'+path).pathname)
   }
 }
-for(const file of ['index.html','hotel.css','main.mjs'])await asset('/try/super/'+file)
+for(const file of ['index.html','hotel.css','fixtures.css','main.mjs'])await asset('/try/super/'+file)
 const {outputFiles}=await build({
   stdin:{contents:`
     import {superRequest,SuperWorld} from './world.mjs'
@@ -188,7 +188,11 @@ try {
     await until('peer expression '+label,()=>b.poses.some(p=>p.id===a.id&&p.emote===value))
   }
   await capture(b.page,'sticker')
-  await move(page,'ArrowLeft','x',-786)
+  // The solid reception partition ends at x=840. Walk around it via Hall.
+  await move(page,'ArrowDown','y',3250,true)
+  await move(page,'ArrowRight','x',928,true)
+  await move(page,'ArrowUp','y',2230,true)
+  await move(page,'ArrowLeft','x',-786,true)
   await move(page,'ArrowUp','y',1322,true)
   await move(page,'ArrowRight','x',-12,true)
   await move(page,'ArrowUp','y',16,true)
