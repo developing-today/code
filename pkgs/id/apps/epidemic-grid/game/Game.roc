@@ -16,6 +16,8 @@
 # under the grid stacks the three compartments over time.
 #
 # Small is 12 by 8 people, Medium 16 by 10 and Large 20 by 12.
+import rng.Rng
+
 Person : { status : U64, days : U64 }
 Count : { sick : U64, immune : U64 }
 Model : {
@@ -81,11 +83,8 @@ as_text = |bytes| match Str.from_utf8(bytes) {
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
 sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
+    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 width : U64 -> U64

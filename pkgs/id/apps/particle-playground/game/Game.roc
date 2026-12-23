@@ -1,6 +1,7 @@
 import lib.RocCap
 import kit.Record
 import kit.Tape
+import rng.Rng
 
 # Particle Playground: steer a seeded particle stream into the cup.
 #
@@ -89,11 +90,8 @@ indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
 sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
+    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 ## Division that drops the fraction toward zero for either sign.
