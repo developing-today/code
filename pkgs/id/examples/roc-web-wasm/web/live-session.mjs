@@ -963,7 +963,8 @@ export class RunSession {
     checkRun(this._lifecycle === "awaiting_start", "Run already started");
     const ts = nowMs ?? this._header.startedAt;
     checkRun(Number.isSafeInteger(ts) && ts >= 0, "Invalid start timestamp");
-    const changeStart = nowMs !== undefined && !this._explicitStartedAt;
+    // A null nowMs means "use the clock", exactly like an omitted one.
+    const changeStart = nowMs != null && !this._explicitStartedAt;
     if (!changeStart) checkRun(ts === this._header.startedAt, "Start frame nowMs must match header.startedAt");
     const nextHeaderBytes = changeStart
       ? utf8.encode(canonicalRunJson({ ...this._header, startedAt: ts })).length : this._headerBytes;
@@ -1035,7 +1036,7 @@ export class RunSession {
     const clonedData = canonicalClone(data);
     const rawNow = nowMs ?? this._clock();
     checkRun(Number.isSafeInteger(rawNow) && rawNow >= 0, "Invalid clock timestamp");
-    if (nowMs !== undefined) {
+    if (nowMs != null) {
       checkRun(rawNow >= this._lastAtMs, "Non-monotonic clock timestamp");
     }
     const actorTypeStr = actorType ? String(actorType) : undefined;
