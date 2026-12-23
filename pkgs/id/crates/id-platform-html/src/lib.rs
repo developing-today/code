@@ -5,6 +5,10 @@
 //! terminal emulator**. When an app explicitly declares `<embed-slot kind="wasm">`,
 //! lowers that slot to `<roc-wasm-app>` paired with a `<noscript>` semantic
 //! fallback (embedding the WASM platform cleanly inside the HTML platform).
+//!
+//! Website-equivalents serving (`#21555`, `IDEA-0605` — declarative
+//! SEO/OpenGraph/Atom metadata and explicit public-anonymous mode) lives
+//! in [`site_equivalents`].
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
