@@ -289,3 +289,20 @@ test('Door oracle • X and tap can open from both sides, then a tap can cross t
     assert.equal(actions.length,1)
   }
 })
+
+test('Reception oracle • the rug between each tabletop and armchairs is traversable, bases stay solid',()=>{
+  for(const x of [-250,-1130])for(const scaleClass of ['small','medium','large']){
+    const tableY=x===-250?3390:3120
+    const {p,api,feet,blocked}=hotel({x:x-125,y:tableY+31,scaleClass})
+    const table=api.objects.find(o=>o.x===x&&o.y===tableY)
+    assert.ok(blocked(table))
+    for(let i=0;i<105;i++){
+      feet.step(1/60,{x:1,y:0},api.objects)
+      assert.ok(!blocked(p))
+    }
+    assert.ok(p.x>x+125,'cross the entire front of '+table.kind+' at '+scaleClass)
+    p.x=x
+    for(let i=0;i<25;i++)feet.step(1/60,{x:0,y:-1},api.objects)
+    assert.ok(!blocked(p)&&p.y>tableY&&p.y<=tableY+30)
+  }
+})

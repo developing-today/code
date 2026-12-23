@@ -1647,7 +1647,7 @@ if (HAS_DOM) {
       ctx.restore()
     }
     if(active&&!tube.riding()&&!travel.seat()&&!atmo.canKick()&&visible(active)){
-      const aw=(active.w||28)+10,ah=(active.h||28)+10
+      const aw=(active.topW||active.w||28)+10,ah=(active.topH||active.h||28)+10
       ctx.save()
       ctx.strokeStyle=active.kind==='gate'?'#ffd97acc':'#78f0bd99'
       ctx.lineWidth=2.5

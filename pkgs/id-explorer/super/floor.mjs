@@ -89,7 +89,11 @@ export function floor(api) {
   function lounge(x,y,tone='wine',kind='table',booth) {
     const first=objects.length
     couch(x,y-84,tone,'s')
-    place(kind,x,y,116,54,kind==='cards'?'Cards':'')
+    // A raised tabletop overhangs its supporting base. The shared floor
+    // model drives navigation, server validation and player collisions;
+    // allow even large feet (13px radius) right up to the visible edge.
+    const topW=116,topH=54,inset=13
+    place(kind,x,y,topW-2*inset,topH-2*inset,kind==='cards'?'Cards':'',{topW,topH})
     seat(x-84,y+72,tone,{facing:'e'})
     seat(x+84,y+72,tone,{facing:'w'})
     if(booth)for(const o of objects.slice(first)){
@@ -297,7 +301,7 @@ export function floor(api) {
 
   let lastTable,table
   function paint(c,o) {
-    const {x,y,w,h,kind}=o
+    const {x,y,kind}=o,w=o.topW??o.w,h=o.topH??o.h
     const a=-w/2,b=-h/2
     if(kind==='cabinet'&&o.game) return api.cabinet(c,o)
     c.save()
