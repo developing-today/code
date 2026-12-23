@@ -90,3 +90,20 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    preview_bounds = { columns: 5, rows: 4 }
+    preview_points = [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 3 }, { x: 4, y: 3 }, { x: 0, y: 0 }]
+    match (
+        GridLine.waypoint_budget(preview_bounds, preview_points),
+        GridLine.trace_waypoints(preview_bounds, preview_points, 12),
+        GridLine.trace_waypoints(preview_bounds, preview_points, 11),
+        GridLine.waypoint_budget(preview_bounds, []),
+        GridLine.waypoint_budget(preview_bounds, [{ x: 5, y: 0 }]),
+    ) {
+        (Ok(12), Ok(sampled), Err(GridLine.PolylineFailure.OverCellBudget),
+            Err(GridLine.PolylineFailure.InvalidWaypointCount),
+            Err(GridLine.PolylineFailure.SegmentFailure(GridLine.Failure.Outside))) => List.len(sampled) == 12
+        _ => Bool.False
+    }
+}
