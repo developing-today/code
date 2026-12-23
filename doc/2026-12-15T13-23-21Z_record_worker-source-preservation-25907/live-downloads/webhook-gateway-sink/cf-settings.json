@@ -1,0 +1,24 @@
+{
+  "result": {
+    "placement": {},
+    "compatibility_date": "2025-09-01",
+    "compatibility_flags": [],
+    "usage_model": "standard",
+    "tags": [],
+    "tail_consumers": [],
+    "logpush": false,
+    "annotations": {
+      "workers/triggered_by": "version_upload"
+    },
+    "bindings": [
+      {
+        "name": "SINK_LOG",
+        "namespace_id": "de71535ffc1a48dc98ffc70343c7b9c1",
+        "type": "kv_namespace"
+      }
+    ]
+  },
+  "success": true,
+  "errors": [],
+  "messages": []
+}

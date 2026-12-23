@@ -16,7 +16,10 @@ fn parse_rejects_disallowed_characters_with_one_based_position() {
     assert!(!format!("{err}").contains('U'));
 
     let err_bang = RecoveryCode::parse("!0000000000000000000").unwrap_err();
-    assert_eq!(err_bang, RecoveryCodeError::InvalidCharacter { position: 1 });
+    assert_eq!(
+        err_bang,
+        RecoveryCodeError::InvalidCharacter { position: 1 }
+    );
 }
 
 #[test]

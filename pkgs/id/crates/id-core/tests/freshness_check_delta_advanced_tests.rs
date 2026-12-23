@@ -14,8 +14,14 @@ use id_core::freshness::{
 
 fn make_frontier(topics: (u64, u64), comments: (u64, u64), members: u64) -> Frontier {
     Frontier::from_inputs([
-        (InputId::new("topics"), InputFrontier::list(topics.0, topics.1)),
-        (InputId::new("comments"), InputFrontier::list(comments.0, comments.1)),
+        (
+            InputId::new("topics"),
+            InputFrontier::list(topics.0, topics.1),
+        ),
+        (
+            InputId::new("comments"),
+            InputFrontier::list(comments.0, comments.1),
+        ),
         (InputId::new("members"), InputFrontier::relation(members)),
     ])
 }

@@ -1,0 +1,16 @@
+# Copper Current
+
+Ride the magnetic rail through a fork and reach the bonus route. The rail
+begins on SOUTH polarity; switch to NORTH before the second manual step. A
+switch after the fork is too late and keeps the train on the main route.
+
+Press P to switch polarity, then Space or Enter to advance one rail segment.
+U undoes the previous action and R resets. In the browser, tap the labeled
+Switch polarity and Step ahead buttons. The controls and polarity are written
+out as text, so no color cue is needed.
+
+The game advances only on an explicit step input. Its `CC1:` save records the
+bounded position, polarity and route result. The same pure Roc package drives
+the ID-world, browser WASM and line-oriented hosts. A fixed event tape is
+checked at 30 and 144 render frames per second; rendering never advances the
+rail. The authored solution switches before moving and reaches the bonus fork.

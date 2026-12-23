@@ -16,9 +16,13 @@ differ: "main push" venues are nightly venues, and post-merge evidence for
 a commit is the next nightly run whose head contains it.
 
 Deploys are not CI and keep their push trigger: `container-images` (image
-publish), `mcpx docs` (GitHub Pages), and `pm-console android` (the app's
+publish), `mcpx docs` (GitHub Pages), `pm-console android` (the app's
 release, on pushes that touch the app; owner's instruction of 2026-11-22
-that the app is built and released by Actions without a person). Jobs that only ran on `push`
+that the app is built and released by Actions without a person), and
+`fleet-delivery` (the single automatic event-driven coalesced delivery
+orchestrator for `main`, with `paths-ignore` for non-deployable docs and a
+30-minute recovery `schedule` whose tiny `gate` job exits before allocating
+build runners when idle; Refs #25896, #25899, #28188, #28189, #28190). Jobs that only ran on `push`
 were widened to `schedule` where the nightly run must do the same work:
 the id arm64 world-snapshot job, the mcpx `basic: test` job, the mcpx and
 mcpx-conformance `ON_MAIN` recording, and the Go module tidy commit. To
@@ -66,8 +70,15 @@ A red `host-eval` therefore means "fix work is filed and routed", never
 - Automatic CI runs on a nightly `schedule`, not on push (2026-11-16 ruling
   above). The only push triggers left are deploys, and any push trigger is
   still restricted to exactly `branches: [main]`.
-- No `pull_request`, `pull_request_target`, PR review/comment, or `merge_group`
-  triggers. PR-only venues become manual-only, not new deployments on main.
+- `pull_request`, `pull_request_target`, PR review/comment, and `merge_group`
+  triggers are forbidden except for the named app-roster guard below. PR-only
+  venues otherwise become manual-only, not new deployments on main.
+- **Narrow exception — `id-docs.yml` app-roster freshness (#22627, 2026-12-12).**
+  Its `pull_request` trigger is path-limited to app manifests, the generated
+  roster, its generator/tests, and the workflow itself. It runs the existing
+  docs and roster freshness checks before merge; it does not deploy. The
+  agreement checker and workflow tests enforce this exception's file and path
+  boundary. All other PR-derived triggers remain forbidden.
 - Tag-push triggers are disabled, including `goreleaser` and `mcpx-release`.
   Their manual snapshot runs remain; automatic tag publication no longer runs.
 - Existing schedules, workflow_dispatch inputs, release-published collectors,
@@ -105,6 +116,29 @@ A red `host-eval` therefore means "fix work is filed and routed", never
 - Do not change Actions enablement, runner/security settings, credentials or
   in-flight runs as part of this trigger policy.
 
+## Cargo lockfile consistency
+
+`.github/workflows/cargo-fresh-resolution.yml` has two separate jobs. The
+`frozen-lockfile` job runs `cargo metadata --frozen` for each committed Rust
+workspace lockfile: Cargo's `--frozen` means both `--locked` and `--offline`,
+so the gate neither rewrites `Cargo.lock` nor resolves newer compatible
+versions. The job first uses `cargo fetch --locked` to seed the exact locked
+package sources on GitHub-hosted runners, then runs the gate with network
+access disabled. A fully air-gapped runner must provide the matching Cargo
+registry/index cache or vendor directory before running the same check; the
+offline fixture test proves the gate itself works without network access.
+
+When a manifest change intentionally needs a lock update, run the relevant
+workspace command without `--locked` (for example,
+`cargo check --manifest-path pkgs/id/Cargo.toml` after a dependency edit, or
+`cargo update -p <package> --manifest-path <workspace>/Cargo.toml` for an
+intentional version bump), inspect the `Cargo.lock` diff, and commit the
+manifest and lock together. Do not run `cargo generate-lockfile` to satisfy
+the frozen gate. The separate `fresh-resolution` job remains the weekly
+SemVer/yank audit; it compares temporary re-resolutions and does not write
+committed locks. This workflow remains weekly/manual-only under the repository's
+no-PR-CI policy.
+
 ## Agreement registry
 
 The existing guard/build registry remains checked by
@@ -122,23 +156,24 @@ recurring cadence recorded under #6187. A disagreement in any leg is a
 defect with exactly one recorded disposition — re-arm, fold, or retire —
 never a state that persists by default.
 
-| Workflow                  | Automatic venue       | Manual |
-| ------------------------- | --------------------- | ------ |
-| workflow-lint             | none                  | yes    |
-| pm-console-android        | main push, path gated | yes    |
-| proxy-port-fallbacks      | none                  | yes    |
-| fleet-search-parity-guard | none                  | yes    |
-| fleet-rust-tests          | nightly schedule      | yes    |
-| pmo-contract-conformance  | nightly schedule      | yes    |
-| fleet-smoke               | main push, path gated | yes    |
-| opencode-config-guard     | nightly schedule      | yes    |
-| mcpx fix-test guard       | nightly schedule      | yes    |
-| production-line guard     | nightly schedule      | yes    |
-| root-status guard         | nightly schedule      | yes    |
-| go modules build          | nightly schedule      | yes    |
-| identity build            | nightly schedule      | yes    |
-| map build                 | nightly schedule      | yes    |
-| mcpx nix build            | nightly schedule      | yes    |
+| Workflow                  | Automatic venue                     | Manual |
+| ------------------------- | ----------------------------------- | ------ |
+| workflow-lint             | none                                | yes    |
+| pm-console-android        | main push, path gated               | yes    |
+| proxy-port-fallbacks      | none                                | yes    |
+| fleet-search-parity-guard | none                                | yes    |
+| fleet-rust-tests          | nightly schedule                    | yes    |
+| pmo-contract-conformance  | nightly schedule                    | yes    |
+| fleet-smoke               | main push, path gated               | yes    |
+| opencode-config-guard     | nightly schedule                    | yes    |
+| mcpx fix-test guard       | nightly schedule                    | yes    |
+| production-line guard     | nightly schedule                    | yes    |
+| root-status guard         | nightly schedule                    | yes    |
+| go modules build          | nightly schedule                    | yes    |
+| identity build            | nightly schedule                    | yes    |
+| map build                 | nightly schedule                    | yes    |
+| mcpx nix build            | nightly schedule                    | yes    |
+| fleet-delivery            | main push, path gated; 30m fallback | yes    |
 
 Other former PR venues retain their existing main/manual/nightly venues;
 `deploy-flake-checks` remains manually runnable. Historical `basic:` job

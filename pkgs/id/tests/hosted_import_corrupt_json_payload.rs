@@ -1,11 +1,17 @@
 //! Corrupt JSON inner payload refusal oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -111,13 +117,23 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct CountOutbox(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CountOutbox {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -128,18 +144,30 @@ impl OutboxHook for CountOutbox {
 fn hosted_corrupt_json_payload_refused_before_commit_and_outbox() {
     let ob = Arc::new(AtomicUsize::new(0));
     let mut pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_outbox(Arc::new(CountOutbox(HookId::new("ob1").unwrap(), ob.clone())));
+    pipeline.register_outbox(Arc::new(CountOutbox(
+        HookId::new("ob1").unwrap(),
+        ob.clone(),
+    )));
     let admission = HostedImportAdmission::new(pipeline);
 
     let alice = signing_key(21);
     let env = carrier_envelope("alice", &alice, b"{not valid export json!!!".to_vec());
     let commits = AtomicUsize::new(0);
-    let res = admission.admit_import(OperationId::new("hi-bad-json").unwrap(), &env, false, &ctx(), |_e, _v| {
-        commits.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    });
+    let res = admission.admit_import(
+        OperationId::new("hi-bad-json").unwrap(),
+        &env,
+        false,
+        &ctx(),
+        |_e, _v| {
+            commits.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+    );
     assert!(res.is_err());
     assert_eq!(commits.load(Ordering::SeqCst), 0);
     assert_eq!(ob.load(Ordering::SeqCst), 0);

@@ -1,0 +1,70 @@
+# id-layout
+
+Turn a recursive layout tree and an explicit parent rectangle into slots without touching any platform UI.
+
+- `Layout`: solve splits, grids and presets into rectangles with active flags. Pass the actual parent origin and extent; a zero-sized extent is valid input. The consumer checks that the thirds presets leave neither gaps nor overlaps.
+
+Viewport extents are clipped at the exclusive coordinate ceiling (one past
+`U32.max`). Empty trailing slots can share the maximum origin; a hit test
+ignores them, as it does inactive tabs. Ordinary slot edges are half-open,
+so the right or bottom edge belongs to the next slot, if any.
+
+The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
+
+## Consumer example
+
+Use `layout` as the alias in your package manifest (see [test manifest](tests/package.roc)). These excerpts are from the compiled [external consumer](tests/Consumer.roc).
+
+```roc
+import layout.Layout
+```
+
+```roc
+covers_thirds : Bool, U32, U32 -> Bool
+covers_thirds = |vertical, width, height| {
+    origin_x = 17.U32
+    origin_y = 23.U32
+    parent = { x: origin_x, y: origin_y, width, height }
+    tree = if vertical { Layout.preset_thirds_v } else { Layout.preset_thirds_h }
+    slots = Layout.solve(tree, parent)
+    origin = if vertical { origin_y } else { origin_x }
+    end = origin + if vertical { height } else { width }
+    folded = List.fold(slots, { next: origin, valid: Bool.True }, |acc, slot| {
+        start = if vertical { slot.rect.y } else { slot.rect.x }
+        span = if vertical { slot.rect.height } else { slot.rect.width }
+        same_plane = if vertical {
+            slot.rect.x == origin_x and slot.rect.width == width
+        } else {
+            slot.rect.y == origin_y and slot.rect.height == height
+        }
+        valid = acc.valid and slot.active and same_plane and start == acc.next and start + span <= end
+        { next: start + span, valid }
+    })
+    folded.valid and folded.next == end and List.len(slots) == 3
+}
+```
+
+`Layout.intersect_rect` intersects two half-open rectangles and
+reports `Empty` for zero overlap, including edge-only contact. It
+clips extents at the coordinate ceiling. Use `Layout.clip_active_slots`
+to crop a solved layout to a local viewport without changing slot IDs
+or display order. Inactive and off-viewport slots are omitted. The
+result does not mutate the layout tree or adjust host focus.
+
+`Layout.focus_step(slots, current_id, direction)` finds the next
+eligible slot in solved display order, wrapping in either direction.
+Only active slots with nonzero width and height are eligible. Missing
+or stale focus starts at the first eligible slot, and no eligible
+slot returns `NotFound`. Pass viewport-clipped slots to limit
+navigation to the visible region. This selects a slot only; the host
+owns key handling and moving actual focus.
+
+`Layout.focus_endpoint(slots, Layout.FocusEndpoint.First)` selects
+the first eligible slot; `Last` selects the last. This gives clients
+a Home/End-style target without requiring previous focus. It uses
+the same eligibility and `NotFound` result as `focus_step`.
+
+`Layout.total_active_area_checked` sums slot areas and returns
+`Overflow` if the exact total cannot fit U64. The convenience
+`total_active_area` saturates at U64 max in that case. Both ignore
+inactive slots and count overlapping active areas separately.

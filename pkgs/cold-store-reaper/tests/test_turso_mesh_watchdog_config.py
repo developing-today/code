@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "nixos" / "home" / "laptop-backups.nix"
+HOST = ROOT / "nixos" / "hosts" / "default.nix"
 WATCHDOG = ROOT / "nixos" / "home" / "laptop-backups-watchdog.sh"
 ENUM_LIST_TYPE = (
     r"type = lib\.types\.addCheck\s*\(\s*lib\.types\.listOf\s*\(\s*lib\.types\.enum"
@@ -79,6 +80,25 @@ class MeshWatchdogConfigTests(unittest.TestCase):
         ):
             with self.subTest(constructor=old):
                 self.assertNotRegex(declaration.replace(old, new), ENUM_LIST_TYPE)
+
+    def test_class_b_run_check_is_independent_and_enabled_on_laptop(self):
+        module = MODULE.read_text(encoding="utf-8")
+        host = HOST.read_text(encoding="utf-8")
+        watchdog = WATCHDOG.read_text(encoding="utf-8")
+        self.assertIn(
+            '(lib.optional cfg.watchdog.meshClassBEnable "mesh-class-b")', module
+        )
+        self.assertRegex(
+            module,
+            r"meshClassBEnable = lib\.mkOption \{\s*type = lib\.types\.bool;\s*default = false;",
+        )
+        self.assertIn("services.laptop-backups.watchdog.meshClassBEnable = true;", host)
+        self.assertIn("if want_job mesh-class-b; then", watchdog)
+        self.assertIn("turso-mesh-restic-class-b: run record", watchdog)
+        self.assertIn("meshClassBMaxSnapshotAgeHours", module)
+        self.assertIn("LAPTOP_BACKUPS_MESH_CLASS_B_MAX_SNAPSHOT_AGE_HOURS", module)
+        self.assertIn("class-b-last-success.json", module)
+        self.assertIn("oldest_snapshot database=", watchdog)
 
     def test_service_forwards_configured_scope_without_enabling_mesh(self):
         module = MODULE.read_text(encoding="utf-8")

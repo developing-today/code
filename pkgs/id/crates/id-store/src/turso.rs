@@ -32,21 +32,18 @@
 //!   identical observable results: the same tests pass against this
 //!   backend and the native backend at the layer this slice owns.
 //! - Explicit transactions over the baton session (`BEGIN`/`COMMIT`/
-//!   `ROLLBACK` as statements in one session), so a later semantics port
-//!   gets the native store's one-transaction-per-batch write shape
-//!   (design §5.2) from the same seam.
+//!   `ROLLBACK` as statements in one session), so the shared event
+//!   store can commit a batch as one transaction.
 //!
-//! # What this module is not yet
+//! # Event-store integration
 //!
-//! It is not yet an [`crate::store_traits::EventStoreBackend`]. The
-//! ingest semantics (verification, fork handling, the waiting pool, the
-//! resolution) live in `id-events`' `EventStore`, written directly
-//! against redb transactions; porting them onto this row layer — without
-//! forking the semantics into a second implementation — is the remaining
-//! E6 work, tracked separately. Callers above `store_traits` therefore
-//! have no hosted-only special case today and gain none from this slice:
-//! nothing in the sync or facade layers names this module's types except
-//! through the re-export.
+//! This row transport sits below [`crate::store_traits::EventStoreBackend`].
+//! In `id-events`, `TenantEventStore::open_tenant` wraps it in a
+//! `TenantBackend` and uses the same `EventStore` implementation as redb.
+//! An uncertain commit can retire the tenant session. Reopen the same
+//! tenant and retry the original signed bytes so the durable rows decide
+//! whether this is a new ingest or a duplicate. See #22087 for remaining
+//! hosted integration and qualification.
 
 use std::fmt;
 use std::io::Read as _;
@@ -187,6 +184,10 @@ pub const STORE_TABLES: &[StoreTable] = &[
     },
     StoreTable {
         name: "first_receipts",
+        kind: TableKind::Single,
+    },
+    StoreTable {
+        name: "talk_body_material",
         kind: TableKind::Single,
     },
 ];
@@ -558,10 +559,15 @@ impl PipelineTransport for HttpTransport {
         }
         // Capped read: at most cap+1 bytes are ever buffered; the +1
         // distinguishes an exactly-at-cap body from an over-cap one.
+        // The +1 saturates (#25258): a configured cap of usize::MAX
+        // keeps the read bound at usize::MAX instead of overflowing
+        // (panic in checked builds, wrap to 0 in unchecked ones). At
+        // that limit no body can exceed the cap, so the lost sentinel
+        // byte changes nothing observable.
         let mut bytes = Vec::new();
         response
             .by_ref()
-            .take((self.max_response_bytes + 1) as u64)
+            .take(self.max_response_bytes.saturating_add(1) as u64)
             .read_to_end(&mut bytes)
             .map_err(|err| TursoError::Transport(err.to_string()))?;
         if bytes.len() > self.max_response_bytes {
@@ -1549,6 +1555,45 @@ mod tests {
             TursoError::Transport(msg) => assert!(msg.contains("too large"), "{msg}"),
             other => panic!("expected a Transport error, got {other:?}"),
         }
+    }
+
+    /// Regression for #25258: a configured cap of usize::MAX must
+    /// not panic or wrap the capped read's cap+1 bound. Oracle: the
+    /// stub's small body comes back intact under the maximum limit,
+    /// and an ordinary exact-at-cap body still passes (the sentinel
+    /// distinction is preserved for ordinary limits). Red before the
+    /// fix (the +1 overflowed), green after.
+    #[test]
+    fn test_http_transport_accepts_max_configured_limit() {
+        use std::io::Write as _;
+        let base = stub_endpoint(|mut stream| {
+            let body = b"{}";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body);
+        });
+        let transport =
+            HttpTransport::with_limits(&base, "token".to_owned(), HTTP_TIMEOUT, usize::MAX)
+                .unwrap();
+        let bytes = transport.pipeline(b"{}").unwrap();
+        assert_eq!(bytes, b"{}");
+        // Ordinary limit, body exactly at the cap: still accepted.
+        let base = stub_endpoint(|mut stream| {
+            let body = b"{}";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body);
+        });
+        let transport =
+            HttpTransport::with_limits(&base, "token".to_owned(), HTTP_TIMEOUT, 2).unwrap();
+        let bytes = transport.pipeline(b"{}").unwrap();
+        assert_eq!(bytes, b"{}");
     }
 
     /// The non-success error embeds only a truncated excerpt of the

@@ -1,0 +1,126 @@
+## Evaluate a finite focus plan against explicit elapsed seconds.
+Focus := {}.{
+    Plan := { work_seconds : U64, break_seconds : U64, blocks : U64 }.{}
+    Phase := [Working({ block : U64, remaining : U64 }), Resting({ block : U64, remaining : U64 }), Finished].{}
+    Failure := [InvalidWork, InvalidBreak, InvalidBlockCount].{}
+
+    ## Total duration of a valid focus plan in seconds, excluding any break
+    ## after the final block.
+    total_seconds : Plan -> Try(U64, Failure)
+    total_seconds = |plan| validate_total(plan)
+
+    ## Total active work duration across all blocks of a valid focus plan.
+    work_total_seconds : Plan -> Try(U64, Failure)
+    work_total_seconds = |plan| match validate_total(plan) {
+        Err(err) => Err(err)
+        Ok(_) => Ok(plan.work_seconds * plan.blocks)
+    }
+
+    WorkTargetFailure := [InvalidPlan(Failure), BeyondWorkTotal].{}
+
+    ## Earliest elapsed second at which the plan reaches the work target.
+    ## At a block boundary, stop before the following break.
+    elapsed_for_work : Plan, U64 -> Try(U64, WorkTargetFailure)
+    elapsed_for_work = |plan, target| match work_total_seconds(plan) {
+        Err(reason) => Err(WorkTargetFailure.InvalidPlan(reason))
+        Ok(total) => if target > total { Err(WorkTargetFailure.BeyondWorkTotal) }
+            else if target == 0 { Ok(0) }
+            else { Ok(target + ((target - 1) / plan.work_seconds) * plan.break_seconds) }
+    }
+
+    ## Seconds remaining until Finished, or zero once elapsed reaches the end.
+    remaining_seconds : Plan, U64 -> Try(U64, Failure)
+    remaining_seconds = |plan, elapsed| match validate_total(plan) {
+        Err(err) => Err(err)
+        Ok(total) => if elapsed >= total { Ok(0) } else { Ok(total - elapsed) }
+    }
+
+    Progress := { work_elapsed : U64, break_elapsed : U64, completed_blocks : U64, remaining : U64 }.{}
+
+    ## Totals for a supplied elapsed time, clamped at the end of the plan.
+    ## A block counts as complete as soon as its working interval ends.
+    progress : Plan, U64 -> Try(Progress, Failure)
+    progress = |plan, elapsed| match validate_total(plan) {
+        Err(reason) => Err(reason)
+        Ok(total) => {
+            bounded = if elapsed < total { elapsed } else { total }
+            cycle = plan.work_seconds + plan.break_seconds
+            whole = bounded / cycle
+            partial = bounded % cycle
+            worked_partial = if partial < plan.work_seconds { partial } else { plan.work_seconds }
+            work_elapsed = whole * plan.work_seconds + worked_partial
+            completed_blocks = whole + (if partial >= plan.work_seconds { 1 } else { 0 })
+            Ok({ work_elapsed, break_elapsed: bounded - work_elapsed, completed_blocks, remaining: total - bounded })
+        }
+    }
+
+    SegmentKind := [Work, Break].{}
+    Segment := { block : U64, start_seconds : U64, end_seconds : U64, kind : SegmentKind }.{}
+
+    ## Enumerate nonempty half-open work and break intervals from plan start.
+    ## A break belongs to the work block preceding it. No trailing break.
+    timeline : Plan -> Try(List(Segment), Failure)
+    timeline = |plan| match validate_total(plan) {
+        Err(reason) => Err(reason)
+        Ok(_) => {
+            cycle = plan.work_seconds + plan.break_seconds
+            per_block = List.map_with_index(List.repeat(Bool.True, plan.blocks), |_, i| {
+                block = i + 1
+                start_seconds = i * cycle
+                work_end = start_seconds + plan.work_seconds
+                work : Segment
+                work = { block, start_seconds, end_seconds: work_end, kind: SegmentKind.Work }
+                if block == plan.blocks or plan.break_seconds == 0 { [work] }
+                else {
+                    rest : Segment
+                    rest = { block, start_seconds: work_end, end_seconds: start_seconds + cycle, kind: SegmentKind.Break }
+                    [work, rest]
+                }
+            })
+            Ok(List.fold(per_block, [], |segments, next| List.concat(segments, next)))
+        }
+    }
+
+    ## Clip finished segments and make the supplied elapsed time zero.
+    ## Retain the original block numbers and kinds for a resume preview.
+    remaining_timeline : Plan, U64 -> Try(List(Segment), Failure)
+    remaining_timeline = |plan, elapsed| match timeline(plan) {
+        Err(reason) => Err(reason)
+        Ok(segments) => {
+            remaining = List.keep_if(segments, |segment| segment.end_seconds > elapsed)
+            Ok(List.map(remaining, |segment| {
+                start = if segment.start_seconds < elapsed { elapsed } else { segment.start_seconds }
+                { ..segment, start_seconds: start - elapsed, end_seconds: segment.end_seconds - elapsed }
+            }))
+        }
+    }
+
+    ## Blocks are numbered from one. There is never a break after the final
+    ## block. A zero-second break goes directly to the next block.
+    position : Plan, U64 -> Try(Phase, Failure)
+    position = |plan, elapsed| match validate_total(plan) {
+        Err(err) => Err(err)
+        Ok(total) =>
+            if elapsed >= total { Ok(Phase.Finished) }
+            else {
+                cycle = plan.work_seconds + plan.break_seconds
+                block = elapsed / cycle + 1
+                within = elapsed % cycle
+                if within < plan.work_seconds {
+                    Ok(Phase.Working({ block, remaining: plan.work_seconds - within }))
+                } else {
+                    Ok(Phase.Resting({ block, remaining: cycle - within }))
+                }
+            }
+    }
+}
+
+validate_total : Focus.Plan -> Try(U64, Focus.Failure)
+validate_total = |plan|
+    if plan.work_seconds == 0 or plan.work_seconds > 86_400 { Err(Focus.Failure.InvalidWork) }
+    else if plan.break_seconds > 86_400 { Err(Focus.Failure.InvalidBreak) }
+    else if plan.blocks == 0 or plan.blocks > 31 { Err(Focus.Failure.InvalidBlockCount) }
+    else {
+        cycle = plan.work_seconds + plan.break_seconds
+        Ok(cycle * (plan.blocks - 1) + plan.work_seconds)
+    }

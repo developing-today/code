@@ -1,0 +1,27 @@
+{
+  "created_on": "2026-11-23T02:59:28.55861Z",
+  "modified_on": "2026-11-23T03:39:28.241771Z",
+  "id": "private-laptop-bridge-smoke",
+  "tag": "b112f209a31b44328e2cb1744355d391",
+  "tags": [],
+  "deployment_id": "",
+  "tail_consumers": null,
+  "logpush": false,
+  "has_assets": false,
+  "has_modules": true,
+  "etag": "493b8042f5bb93796942ae3b3710aa7b12f2688d5bcac9bbe9bd2df7d1e8cbd7",
+  "handlers": ["fetch"],
+  "named_handlers": [
+    {
+      "name": "GatewayMiddleware",
+      "handlers": ["handle"]
+    }
+  ],
+  "last_deployed_from": "cf_cli",
+  "compatibility_date": "2026-07-30",
+  "usage_model": "standard",
+  "limits": {
+    "cpu_ms": 10
+  },
+  "routes": null
+}
