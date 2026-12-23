@@ -8,6 +8,8 @@
 # within one column of a cannon destroys it; any other landing digs a crater.
 # The computer answers each of your shots in the same wind, aiming wide at
 # first and closer every volley. Win within 20 volleys.
+import kit.Tape
+
 Model : {
     seed : U64, difficulty : U64, heights : List(U64), rng : U64, wind : U64,
     angle : U64, power : U64, volley : U64, trail : List(U64),
@@ -69,12 +71,6 @@ at = |items, i| List.get(items, i) ?? 0
 
 gap : U64, U64 -> U64
 gap = |a, b| if a > b { a - b } else { b - a }
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 ## ---- ballistics ----------------------------------------------------------------
 
@@ -304,30 +300,16 @@ records = |m| {
 ## ---- snapshot ------------------------------------------------------------------
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| update(state, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore recomputes the terrain, the craters and the computer's
 # answers.
 snapshot : Model -> Str
-snapshot = |m| "AW1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("AW1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("AW1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "AW1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
