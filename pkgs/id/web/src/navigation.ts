@@ -34,7 +34,7 @@ type NavigationDeps = {
 
 export type Navigation = {
   fetchPartial: (url: string, targetSelector: string) => Promise<void>;
-  navigateTo: (url: string, pushUrl?: boolean) => Promise<void>;
+  navigateTo: (url: string, pushUrl?: boolean, closeEditorBeforeFetch?: boolean) => Promise<void>;
 };
 
 export function createNavigation(deps: NavigationDeps): Navigation {
@@ -92,10 +92,18 @@ export function createNavigation(deps: NavigationDeps): Navigation {
    * Navigate to a URL by fetching it as a partial and swapping #main content.
    * Used by [data-nav] link clicks, programmatic navigation, and popstate.
    */
-  async function navigateTo(url: string, pushUrl: boolean = true): Promise<void> {
+  async function navigateTo(
+    url: string,
+    pushUrl: boolean = true,
+    closeEditorBeforeFetch: boolean = false,
+  ): Promise<void> {
     const token = ++navigationToken;
     const isCurrent = (): boolean => token === navigationToken;
     try {
+      const app = (window as unknown as Record<string, IdAppLike | undefined>).idApp;
+      if (closeEditorBeforeFetch && app?.collab) {
+        app.closeEditor();
+      }
       const response = await fetch(url, {
         headers: { "X-Partial-Request": "true" },
       });
@@ -110,13 +118,11 @@ export function createNavigation(deps: NavigationDeps): Navigation {
       if (!isCurrent()) return;
       const main = document.getElementById("main");
       if (main) {
-        // Close the editor only once this navigation is known to land:
-        // a superseded navigation must not close/reopen the editor for
-        // a page that never arrives (#1462). The old page's DOM is
-        // still in place here, so the close sees the same state it did
-        // when it ran before the fetch.
-        const app = (window as unknown as Record<string, IdAppLike | undefined>).idApp;
-        if (app?.collab) {
+        // Ordinary navigation closes the editor only once this page is
+        // known to land, so a superseded request cannot close it for a
+        // page that never arrives (#1462). Rename opts into an earlier
+        // close after it has flushed and moved the old file.
+        if (!closeEditorBeforeFetch && app?.collab) {
           app.closeEditor();
         }
         pageGeneration++;

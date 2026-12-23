@@ -98,6 +98,7 @@ interface IdApp {
   lastFilename: string | null;
   lastFilePath: string | null;
   autoSave: AutoSaveManager | null;
+  renameSaveLocked: boolean;
   persistDraft: (filename: string, baseHash: string, doc: unknown) => void;
   dropDraft: (filename: string) => void;
   syncDraft: (filename: string) => Promise<void>;
@@ -637,6 +638,7 @@ async function init(): Promise<void> {
     lastFilename: null,
     lastFilePath: null,
     autoSave: null,
+    renameSaveLocked: false,
     _editorChangeHandler: null,
 
     /**
@@ -1125,10 +1127,12 @@ async function init(): Promise<void> {
         }
         this.collab = null;
       }
+      this.renameSaveLocked = false;
       updateStatus("disconnected");
     },
 
     async saveFile(): Promise<SaveResult> {
+      if (this.renameSaveLocked) return { ok: false };
       if (!this.collab?.editor) {
         console.warn("[id] No editor to save");
         return { ok: false };
@@ -1454,12 +1458,37 @@ async function init(): Promise<void> {
       const archive = confirm("Archive the original name as a backup?");
 
       const renameBtn = document.getElementById("rename-btn") as HTMLButtonElement | null;
+      const editorView = this.collab?.editor?.view ?? null;
+      let navigatingAfterRename = false;
+      const showRenameError = (): void => {
+        if (!renameBtn) return;
+        renameBtn.disabled = false;
+        renameBtn.textContent = "error!";
+        setTimeout(() => {
+          renameBtn.textContent = "rename";
+        }, 2000);
+      };
 
       try {
         if (renameBtn) {
           renameBtn.disabled = true;
           renameBtn.textContent = "renaming...";
         }
+
+        // Freeze edits before waiting for pending saves. The destination move
+        // must not race a save that still targets the old filename.
+        editorView?.setProps({ editable: () => false });
+        const flushResult = this.autoSave
+          ? await this.autoSave.flush()
+          : editorView
+            ? await this.saveFile()
+            : { ok: true as const };
+        if (!flushResult.ok) {
+          console.error("[id] Rename cancelled: current edits could not be saved");
+          showRenameError();
+          return;
+        }
+        this.renameSaveLocked = Boolean(editorView);
 
         const response = await fetch("/api/rename", {
           method: "POST",
@@ -1474,20 +1503,14 @@ async function init(): Promise<void> {
         if (!response.ok) {
           const errorText = await response.text();
           console.error("[id] Rename failed:", errorText);
-          if (renameBtn) renameBtn.textContent = "error!";
-          setTimeout(() => {
-            if (renameBtn) renameBtn.textContent = "rename";
-          }, 2000);
+          showRenameError();
           return;
         }
 
         const result: unknown = await response.json();
         if (!isRenameFileResponse(result)) {
           console.error("[id] Rename failed: unexpected /api/rename response shape", result);
-          if (renameBtn) renameBtn.textContent = "error!";
-          setTimeout(() => {
-            if (renameBtn) renameBtn.textContent = "rename";
-          }, 2000);
+          showRenameError();
           return;
         }
         console.log("[id] File renamed:", result);
@@ -1498,14 +1521,15 @@ async function init(): Promise<void> {
 
         // Navigate to the new file name
         const fileUrl = `/edit/${encodeURIComponent(result.name)}`;
-        await navigateTo(fileUrl);
+        navigatingAfterRename = true;
+        await navigateTo(fileUrl, true, true);
       } catch (err) {
         console.error("[id] Rename error:", err);
-        if (renameBtn) {
-          renameBtn.textContent = "error!";
-          setTimeout(() => {
-            if (renameBtn) renameBtn.textContent = "rename";
-          }, 2000);
+        showRenameError();
+      } finally {
+        if (!navigatingAfterRename) this.renameSaveLocked = false;
+        if (!navigatingAfterRename && editorView && this.collab?.editor?.view === editorView) {
+          editorView.setProps({ editable: () => true });
         }
       }
     },

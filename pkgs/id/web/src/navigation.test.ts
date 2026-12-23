@@ -152,9 +152,13 @@ describe("navigateTo supersession", () => {
   });
 
   it("closes the editor before a renamed destination fetch can overlap an old-name autosave", async () => {
-    let oldPathRecreated = false;
+    const files = new Map([["old.md", "intended edits"]]);
+    // The successful rename has already moved the saved content to its new
+    // path before the destination page starts loading.
+    files.set("new.md", files.get("old.md")!);
+    files.delete("old.md");
     let autosaveTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-      oldPathRecreated = true;
+      files.set("old.md", "stale autosave snapshot");
       autosaveTimer = null;
     }, 0);
     closeEditor.mockImplementation(() => {
@@ -164,18 +168,12 @@ describe("navigateTo supersession", () => {
       }
     });
 
-    // The third argument is added for the rename-only close-before-fetch path.
-    // Keep the test executable on the pre-fix branch so it proves the race.
-    const navigateAfterRename = nav.navigateTo as unknown as (
-      url: string,
-      pushUrl: boolean,
-      closeEditorBeforeFetch: boolean,
-    ) => Promise<void>;
-    const navigation = navigateAfterRename("/edit/new.md", true, true);
+    const navigation = nav.navigateTo("/edit/new.md", true, true);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     const closedBeforeResponse = closeEditor.mock.calls.length === 1;
-    const oldPathWasRecreated = oldPathRecreated;
+    const oldPathWasRecreated = files.has("old.md");
+    const contentAtNewPath = files.get("new.md");
     pending.get("/edit/new.md")!.resolve("<p>renamed document</p>");
     await navigation;
 
@@ -184,6 +182,7 @@ describe("navigateTo supersession", () => {
     // contract in the tests above.
     expect(closedBeforeResponse).toBe(true);
     expect(oldPathWasRecreated).toBe(false);
+    expect(contentAtNewPath).toBe("intended edits");
   });
 });
 
