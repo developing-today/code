@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.RocText
 
 # Twin-Stick Arena: move and fire independently in a closed room.
 #
@@ -476,7 +477,7 @@ ended = |model| if model.phase == "won" { "won" } else if model.phase == "over" 
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    text = trim_ascii(ev)
+    text = RocText.trim(ev)
     steering = parse_steer(text)
     if text == "reset" {
         { ..init(model.seed), outcome: "reset" }
@@ -616,7 +617,7 @@ snapshot = |model| {
 ## restores a new game on seed 0.
 restore : Str -> Model
 restore = |text| {
-    words = Str.split_on(trim_ascii(text), " ")
+    words = Str.split_on(RocText.trim(text), " ")
     seed = digits(Str.to_utf8(List.get(words, 2) ?? ""), 19)
     ticks = digits(Str.to_utf8(List.get(words, 3) ?? ""), 9)
     log_text = List.get(words, 4) ?? ""
@@ -682,28 +683,6 @@ string_field = |value, key|
 
         Err(_) => ""
     }
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
 
 # --- tests -----------------------------------------------------------------
 # Golden values come from an independent JavaScript model of the same rules

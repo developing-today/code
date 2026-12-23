@@ -1,4 +1,5 @@
 import lib.RocCap
+import lib.RocText
 
 # Eight future beats stay visible. A flight command changes lane
 # before the bottom objects arrive. A pulse protects two beats.
@@ -54,14 +55,8 @@ records = |m| {
     "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"turns\":${m.turns.to_str()},\"app_result\":${result}}"
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, key| update(state, 1, as_text([key])))
+play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, key| update(state, 1, RocText.text_of([key])))
 
 # Only accepted turns enter the replay. A fixed header stores the seed
 # and initial difficulty independently of how often V was pressed.
@@ -69,7 +64,7 @@ snapshot : Model -> Str
 snapshot = |m| "OS1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}"
 
 digit : List(U8), U64 -> U64
-digit = |bytes, offset| match U64.from_str(as_text(List.sublist(bytes, { start: offset, len: 1 }))) {
+digit = |bytes, offset| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: offset, len: 1 }))) {
     Ok(n) => n
     Err(_) => 0
 }
@@ -85,7 +80,7 @@ restore = |text| {
         if difficulty < 1 or difficulty > 3 {
             init(0)
         } else {
-            replay = play({ ..start, difficulty: difficulty }, as_text(List.drop_first(bytes, 5)))
+            replay = play({ ..start, difficulty: difficulty }, RocText.text_of(List.drop_first(bytes, 5)))
             if snapshot(replay) == text { replay } else { init(0) }
         }
     }

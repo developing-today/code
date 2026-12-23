@@ -1,5 +1,6 @@
 import lib.RocCap
 import kit.Tape
+import lib.RocText
 
 # Lemming Rescue: assign a few skills to a march of lemmings and save the
 # quota before time runs out.
@@ -119,12 +120,6 @@ hatches = [61, 21, 41]
 
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 level_of : Model -> U64
 level_of = |m| m.seed % 3
@@ -386,7 +381,7 @@ square = |m, i| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |row| as_text(List.map(indices(cols), |col| square(m, row * cols + col)))), "\n")
+board = |m| Str.join_with(List.map(indices(rows), |row| RocText.text_of(List.map(indices(cols), |col| square(m, row * cols + col)))), "\n")
 
 out : Model -> U64
 out = |m| List.len(List.keep_if(m.lems, active))

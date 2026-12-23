@@ -1,5 +1,6 @@
 import lib.RocCap
 import rng.Rng
+import lib.RocText
 
 # Pipe Puzzle: rotate tiles on a 7 x 5 grid so water from the source on
 # the left edge reaches the drain on the right edge.
@@ -75,12 +76,6 @@ at = |items, i| List.get(items, i) ?? 0
 
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 ## ---- tiles ---------------------------------------------------------------------
 
@@ -322,7 +317,7 @@ records = |m| {
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, RocText.text_of([b])) })
 
 # The header holds the seed and the starting level; the tape holds every
 # accepted input, so restore recomputes the grid, the water and the score.
@@ -335,13 +330,13 @@ restore = |text| {
     if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("PP1") {
         init(0)
     } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
+        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
+        difficulty = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
         if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
             init(0)
         } else {
             start = init(seed - 10)
-            replay = play({ ..start, difficulty }, as_text(List.drop_first(bytes, 6)))
+            replay = play({ ..start, difficulty }, RocText.text_of(List.drop_first(bytes, 6)))
             if snapshot(replay) == text { replay } else { init(0) }
         }
     }

@@ -1,5 +1,6 @@
 import lib.RocCap
 import rng.Rng
+import lib.RocText
 
 # Gauntlet Crawl: a real-time dungeon for one or two heroes.
 #
@@ -163,12 +164,6 @@ gen_gap = |floor| if floor == 0 { 9 } else if floor == 1 { 7 } else { 5 }
 
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 put_at : List(a), U64, a -> List(a)
 put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
@@ -554,7 +549,7 @@ square = |m, y, x|
                             "D"
                         } else {
                             match List.first(List.keep_if(m.items, |t| t.x == x and t.y == y)) {
-                                Ok(t) => as_text([t.k])
+                                Ok(t) => RocText.text_of([t.k])
                                 Err(_) => {
                                     c = cell(m.floor, x, y)
                                     if c == 35 { "#" } else if c == 62 { ">" } else { "." }
@@ -629,7 +624,7 @@ records = |m| {
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, RocText.text_of([b])) })
 
 # The header holds the seed; the tape holds every accepted input, so restore
 # rebuilds the whole run.
@@ -642,11 +637,11 @@ restore = |text| {
     if List.len(bytes) < 5 or List.len(bytes) > 5 + max_path or List.take_first(bytes, 3) != Str.to_utf8("GC1") {
         init(0)
     } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
+        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
         if seed < 10 or seed >= 10 + seed_count {
             init(0)
         } else {
-            replay = play(start(seed - 10), as_text(List.drop_first(bytes, 5)))
+            replay = play(start(seed - 10), RocText.text_of(List.drop_first(bytes, 5)))
             if snapshot(replay) == text { replay } else { init(0) }
         }
     }

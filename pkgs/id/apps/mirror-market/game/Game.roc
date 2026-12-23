@@ -19,6 +19,7 @@
 import kit.Record
 import kit.Tape
 import rng.Rng
+import lib.RocText
 
 Model : {
     seed : U64, difficulty : U64, north : List(U64), south : List(U64), goal : List(U64),
@@ -49,12 +50,6 @@ seed_count = 90
 
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 Draw : { rng : U64, index : U64 }
 
@@ -254,7 +249,7 @@ points = |m| {
 sign : U64 -> Str
 sign = |v| {
     arrow = if v % 2 == 1 { ">" } else { "<" }
-    "  ${arrow}${as_text([(v / 2).to_u8_wrap() + 65])}"
+    "  ${arrow}${RocText.text_of([(v / 2).to_u8_wrap() + 65])}"
 }
 
 row_text : Str, List(U64) -> Str

@@ -13,6 +13,7 @@
 # tent that touches another tent, or has no tree beside it, shows as !.
 import kit.Record
 import kit.Tape
+import lib.RocText
 
 Model : {
     seed : U64, difficulty : U64, plan : List(U8), marks : List(U64),
@@ -50,12 +51,6 @@ tent_byte = 65
 
 indices : U64 -> List(U64)
 indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 easy_bank : List(Str)
 easy_bank = [
@@ -356,8 +351,8 @@ expect {
     out = play(init(0), route_zero)
     out.phase == "won" and out.presses == 12 and points(out) == 620 and restore(snapshot(out)) == out
 }
-expect as_text(deal(0, 2)) == "A.A...A.T.T.A.T.A...T.TAT.......TA....TAT...T...A...A.T..TA...A."
-expect as_text(List.take_first(deal(5, 3), 20)) == "TATA.T..A..T...A..T." and as_text(deal(7, 1)) == "...ATA.....T.TA..AA..T.TT..A...AT..."
+expect RocText.text_of(deal(0, 2)) == "A.A...A.T.T.A.T.A...T.TAT.......TA....TAT...T...A...A.T..TA...A."
+expect RocText.text_of(List.take_first(deal(5, 3), 20)) == "TATA.T..A..T...A..T." and RocText.text_of(deal(7, 1)) == "...ATA.....T.TA..AA..T.TT..A...AT..."
 expect trees(init(0)) == 12 and List.map(indices(8), |r| want_row(init(0), r)) == [3, 1, 2, 0, 2, 0, 2, 2]
 expect Str.contains(view(init(0)), "[.] .  .  .  .  .  .  .  3 \n T  .  T  .  .  .  T  .  1 \n")
 expect Str.contains(view(init(0)), "\n 3  1  2  0= 2  0= 2  2 \n")
