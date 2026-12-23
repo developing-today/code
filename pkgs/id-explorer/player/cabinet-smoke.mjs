@@ -1,5 +1,5 @@
 // Run from pkgs/id-explorer after staging. A loopback host supplies the real
-// generated worker and Midway bundle, with a synthetic guest HTML annotation.
+// generated worker and Midway bundle, with two synthetic account scopes.
 import assert from "node:assert/strict";
 import {once} from "node:events";
 import {createServer} from "node:http";
@@ -12,19 +12,23 @@ const path="/try/midway.download";
 const cacheName="id-player-midway-v1";
 const types={".js":"text/javascript",".mjs":"text/javascript",".wasm":"application/wasm",
   ".json":"application/json",".css":"text/css",".html":"text/html",".download":"application/octet-stream"};
+const owners={a:"a".repeat(64),b:"b".repeat(64)};
 let broken=false,offline=false,downloads=0,leaked=false;
 const server=createServer(async(req,res)=>{
   if(offline)return req.socket.destroy();
   const url=new URL(req.url,"http://localhost"),key=url.pathname;
   res.setHeader("Cache-Control","no-store");
   if(req.method!=="GET"||!key.startsWith("/try/")){res.writeHead(404);res.end();return}
+  // Match the account-specific HTML annotation in public.ts without using a
+  // real session. The cookie is HttpOnly and the offline GET must omit it.
+  const owner=owners[req.headers.cookie?.match(/(?:^|; *)fixture=([ab])(?:;|$)/)?.[1]]??null;
   if(key==="/try/super/"){
     res.setHeader("Content-Type","text/html");
     res.end('<iframe width="1024" height="700" src="/try/player/?app=switchback"></iframe>');
     return;
   }
   if(key==="/try/player/profile"){
-    res.setHeader("Content-Type","application/json");res.end('{"id":null}');return;
+    res.setHeader("Content-Type","application/json");res.end(JSON.stringify({id:owner}));return;
   }
   if(key===path){
     downloads++;
@@ -39,7 +43,10 @@ const server=createServer(async(req,res)=>{
     const bytes=await readFile(resolve(dir,relative));
     res.setHeader("Content-Type",types[extname(relative)]);
     res.setHeader("Content-Security-Policy","default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; frame-ancestors 'self'");
-    res.end(key==="/try/player/"?bytes.toString().replace("<body>",'<body data-launchpad data-sentinel="account">'):bytes);
+    if(key==="/try/player/"&&owner){
+      res.setHeader("Cache-Control","private, no-store");
+      res.end(bytes.toString().replace("<body>",'<body data-launchpad data-private-saves="'+owner+'">'));
+    }else res.end(bytes);
   } catch {res.writeHead(404);res.end()}
 });
 let browser;
@@ -50,7 +57,8 @@ try {
   const url="http://127.0.0.1:"+server.address().port;
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN||"/usr/bin/google-chrome"});
   const context=await browser.newContext();
-  await context.addCookies([{name:"dummy",value:"not-a-real-login",url}]);
+  const signIn=value=>context.addCookies([{name:"fixture",value,url,httpOnly:true}]);
+  await signIn("a");
   const page=await context.newPage(),errors=[];
   page.on("pageerror",e=>errors.push(e.name));
   page.on("pageerror",e=>console.log("Fixture exception",e.name,e.message.slice(0,130)))
@@ -82,8 +90,14 @@ try {
     assert.deepEqual(result,{mode:"play",chrome:[],overlap:false,field:true,controls:true,scroll:false});
   };
   const button=name=>frame.getByRole("button",{name,exact:true});
+  const checkScope=async owner=>{
+    const body=frame.locator("body");
+    assert.equal(await body.getAttribute("data-private-saves"),owner);
+    if(!owner)assert.equal(await body.getAttribute("data-launchpad"),null);
+  };
   await page.goto(url+"/try/super/");
   await ready("switchback");
+  await checkScope(owners.a);
   assert.equal(downloads,0);
   assert.equal(await frame.locator("#cabinet-tools").count(),0);
   await open("bricks","&cabinet=1");
@@ -135,6 +149,15 @@ try {
   assert.equal(downloads,2);
   assert.deepEqual(await cachedGames(),["bricks"]);
   broken=false;
+  await signIn("b");
+  await open("switchback");
+  await ready("switchback");
+  await checkScope(owners.b);
+  const savedPaths=()=>page.evaluate(async name=>{
+    const cache=await caches.open(name);
+    return (await cache.keys()).map(r=>new URL(r.url).pathname);
+  },cacheName);
+  assert.deepEqual(await savedPaths(),[path]);
   offline=true;
   await context.setOffline(true);
   await open("bricks","&cabinet=1");
@@ -142,7 +165,7 @@ try {
   await frame.locator(".cabinet-offline").waitFor();
   await fit(320,490);
   assert.match(await frame.locator("#status").textContent(),/^\* Offline/);
-  assert.equal(await frame.locator("body[data-sentinel]").count(),0);
+  await checkScope(null);
   assert.equal(await frame.locator("body").evaluate(()=>{
     try{localStorage.getItem("sentinel");return "readable"}catch(e){return e.name}
   }),"SecurityError");
@@ -155,6 +178,7 @@ try {
   await context.setOffline(false);
   await open("bricks","&cabinet=1");
   await ready("bricks");
+  await checkScope(owners.b);
   await frame.locator("#cabinet-tools").click();
   await update();
   assert.equal(downloads,3);
@@ -167,6 +191,7 @@ try {
   await context.setOffline(false);
   await open("switchback","&cabinet=1");
   await ready("switchback");
+  await checkScope(null);
   assert.equal(await frame.locator("body").evaluate(()=>navigator.onLine),true);
   await frame.locator(".cabinet-offline").waitFor();
   await frame.locator("#cabinet-tools").click();
@@ -176,9 +201,12 @@ try {
   assert.match(await frame.locator('#replay-timeline .replay-event span').first().textContent(),/\*$/);
   console.log("PASS: offline replay provenance with a network link and unreachable server");
   offline=false;
+  await signIn("a");
   await open("switchback");
   await ready("switchback");
   assert.equal(await frame.locator("#cabinet-tools").count(),0);
+  await checkScope(owners.a);
+  assert.deepEqual(await savedPaths(),[path]);
   await button("Remove offline games").click();
   await button("Keep games offline").waitFor();
   assert.equal(await page.evaluate(n=>caches.has(n),cacheName),false);
