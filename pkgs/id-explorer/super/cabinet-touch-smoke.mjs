@@ -22,7 +22,7 @@ try{
   const page=await browser.newPage({viewport:{width:360,height:720},hasTouch:true})
   page.setDefaultTimeout(8000)
   const errors=[]
-  page.on('pageerror',e=>errors.push(e.message))
+  page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
   await page.route('https://id.test/**',async r=>{
     const u=new URL(r.request().url()),path=u.pathname
     if(path==='/try/')return r.fulfill({contentType:'text/html',body:'<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="./super/hotel.css"><dialog id="panel"><header><h2>Game</h2><button id="exit">×</button></header><div id="content"></div></dialog>'})
@@ -30,8 +30,10 @@ try{
     if(path==='/try/runs')return r.fulfill({json:{items:[{runId:'turn12345',appId:'asteroids',endedAt:98,score:83}]}})
     if(path==='/try/reach/')return r.fulfill({path:'reach/index.html',contentType:'text/html'})
     if(path==='/try/player/apps/aurora-reach-web.wasm')return r.fulfill({body:wasm,contentType:'application/wasm'})
+    if(path==='/try/live/session.mjs')return r.fulfill({path:'../id/examples/roc-web-wasm/web/live-session.mjs',contentType:'text/javascript'})
+    if(path==='/try/live/run-replay.mjs')return r.fulfill({path:'../id/examples/roc-web-wasm/web/run-replay.mjs',contentType:'text/javascript'})
     if(path==='/try/runtime.mjs')return r.fulfill({path:'../id/examples/roc-web-wasm/web/runtime.mjs',contentType:'text/javascript'})
-    if(/^\/try\/(reach|super)\/[a-z.-]+\.(css|mjs)$/.test(path))
+    if(/^\/try\/(reach|super|live|community)\/[a-z.-]+\.(css|mjs)$/.test(path))
       return r.fulfill({path:path.slice(5),contentType:path.endsWith('css')?'text/css':'text/javascript'})
     return r.fulfill({status:404,body:''})
   })
@@ -51,7 +53,7 @@ try{
       await frame.locator('#surfBayReplay').waitFor()
       await frame.locator('#surfBayReplay').tap()
       await frame.locator('#surfReplay canvas').waitFor()
-      await frame.getByRole('button',{name:'Close',exact:true}).first().click()
+      await frame.locator('#surfReplay').getByRole('button',{name:'Close',exact:true}).click()
     }
     for(const [width,height] of [[360,720],[740,360]]){
       await page.setViewportSize({width,height})
