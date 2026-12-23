@@ -42,15 +42,17 @@ move_range = |kind|
     if kind == "rider" { 2 } else { 1 }
 
 attack_range : Str, Str -> U64
-attack_range = |kind, from_terrain|
+attack_range = |kind, from_terrain| {
     base = if kind == "archer" { 2 } else { 1 }
     if from_terrain == "hill" { base + 1 } else { base }
+}
 
 attack_power : Str, Str -> U64
-attack_power = |kind, target_terrain|
+attack_power = |kind, target_terrain| {
     base = if kind == "archer" { 1 } else { 2 }
     defense = if target_terrain == "forest" { 1 } else { 0 }
     if base > defense { base - defense } else { 0 }
+}
 
 contains_hex : List(Hex), Hex -> Bool
 contains_hex = |occupied, destination|
