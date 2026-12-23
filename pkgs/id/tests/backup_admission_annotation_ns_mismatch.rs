@@ -87,10 +87,16 @@ use id::admission::Annotation;
 
 struct BadNsPrep(HookId);
 impl PrepareHook for BadNsPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "own" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "own"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![Annotation::new("foreign", "k", b"v".to_vec()).unwrap()])
+        PrepareDecision::Annotate(vec![
+            Annotation::new("foreign", "k", b"v".to_vec()).unwrap(),
+        ])
     }
 }
 
@@ -111,5 +117,18 @@ fn backup_admission_foreign_annotation_namespace_refused() {
     let blob = valid_blob(62);
     let sig = sign_upload(&alice, &blob, 1).unwrap();
     let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
-    assert!(admission.admit_upload(&mut store, op("bk-bns-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).is_err());
+    assert!(
+        admission
+            .admit_upload(
+                &mut store,
+                op("bk-bns-1"),
+                &env,
+                &alice_pub,
+                1,
+                &sig,
+                &ctx("alice", TENANT_A),
+                1000
+            )
+            .is_err()
+    );
 }

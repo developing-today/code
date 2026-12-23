@@ -1,0 +1,21 @@
+[app]
+id = "fleet-five"
+name = "Fleet Five"
+version = "0.1.0"
+description = "Fit out three ships and land 14 cargo points in a dice race across the harbor."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/fleet-five"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/fleet-five-web.wasm"
+purity = "pure"
+permissions = []

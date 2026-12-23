@@ -1,0 +1,38 @@
+{
+  "checked_at": "2026-12-13T08:57:10.078342Z",
+  "common_created_at_comparable": 249510,
+  "common_created_at_mismatches": 1560,
+  "common_created_at_timezone_unknown": 572,
+  "common_ids": 250082,
+  "cutover_merged_at": "2026-11-26T13:29:38Z",
+  "d1_database_id": "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb",
+  "d1_only_by_created_at": {
+    "at_or_after_merge": 267567,
+    "before_route": 0,
+    "timezone_unknown": 0,
+    "transition_window": 0
+  },
+  "d1_only_ids": 267567,
+  "d1_pages": 52,
+  "d1_rows": 517649,
+  "d1_watermark_captured_at": "2026-12-13T08:55:38.751269Z",
+  "d1_watermark_rows": 517649,
+  "read_only": true,
+  "route_started_at": "2026-11-26T13:23:00Z",
+  "selected_columns": ["id", "created_at"],
+  "snapshot_bound": "per-store count and max ID captured together before paging; fail on row-count drift",
+  "snapshot_started_at": "2026-12-13T08:55:38.357479Z",
+  "table": "events",
+  "turso_database": "fleet-queue",
+  "turso_only_by_created_at": {
+    "at_or_after_merge": 3612,
+    "before_route": 177530,
+    "timezone_unknown": 28,
+    "transition_window": 0
+  },
+  "turso_only_ids": 181170,
+  "turso_pages": 44,
+  "turso_rows": 431252,
+  "turso_watermark_captured_at": "2026-12-13T08:55:39.077615Z",
+  "turso_watermark_rows": 431252
+}

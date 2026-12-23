@@ -1,11 +1,17 @@
 //! Durable FileOperationLedger replay-after-restart oracle for HostedImportAdmission
 //! (P-ING-05, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -111,13 +117,23 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 struct CountOutbox(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CountOutbox {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -141,7 +157,11 @@ fn hosted_durable_replay_after_restart_returns_already_committed() {
     let ob = Arc::new(AtomicUsize::new(0));
     let commits = AtomicUsize::new(0);
     let alice = signing_key(21);
-    let env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-dr-1")).unwrap());
+    let env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-dr-1")).unwrap(),
+    );
     let op_id = OperationId::new("hi-dur-rep-1").unwrap();
 
     let first_id = {
@@ -152,7 +172,9 @@ fn hosted_durable_replay_after_restart_returns_already_committed() {
                 Ok(())
             })
             .unwrap()
-        else { panic!("expected Committed"); };
+        else {
+            panic!("expected Committed");
+        };
         *receipt.envelope_id()
     };
 
@@ -164,7 +186,9 @@ fn hosted_durable_replay_after_restart_returns_already_committed() {
                 Ok(())
             })
             .unwrap()
-        else { panic!("expected AlreadyCommitted"); };
+        else {
+            panic!("expected AlreadyCommitted");
+        };
         assert_eq!(*receipt.envelope_id(), first_id);
         assert_eq!(commits.load(Ordering::SeqCst), 1);
         assert_eq!(ob.load(Ordering::SeqCst), 1);

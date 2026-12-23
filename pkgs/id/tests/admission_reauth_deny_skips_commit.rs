@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -96,19 +96,25 @@ impl Reauthorizer for FlexReauth {
 
 struct DenyReauth;
 impl Reauthorizer for DenyReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
     fn reauthorize(
         &self,
         _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
     ) -> Result<(), AdmissionRejection> {
-        Err(AdmissionRejection::Unauthorized { problem: "denied".to_string() })
+        Err(AdmissionRejection::Unauthorized {
+            problem: "denied".to_string(),
+        })
     }
 }
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -129,10 +135,13 @@ fn reauthorizer_denial_skips_commit_and_outbox() {
     p.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
 
     let env = signed_env("alice", &key(11), TENANT_A, b"deny".to_vec());
-    assert!(p.run(op("st-rd-1"), &env, &ctx("alice", TENANT_A), |_| {
-        c_clone.store(true, Ordering::SeqCst);
-        Ok(())
-    }).is_err());
+    assert!(
+        p.run(op("st-rd-1"), &env, &ctx("alice", TENANT_A), |_| {
+            c_clone.store(true, Ordering::SeqCst);
+            Ok(())
+        })
+        .is_err()
+    );
     assert!(!committed.load(Ordering::SeqCst));
     assert_eq!(o_cnt.load(Ordering::SeqCst), 0);
 }

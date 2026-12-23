@@ -44,7 +44,10 @@ fn device_enrolment_challenge_validates_scope_and_binding() {
 
     let session = AuthenticatedAccount::from_verified_login(acct.clone());
     registry
-        .enrol(&session, SignedBinding::enrol(gen1_statement(acct.clone(), &sk), &sk).unwrap())
+        .enrol(
+            &session,
+            SignedBinding::enrol(gen1_statement(acct.clone(), &sk), &sk).unwrap(),
+        )
         .unwrap();
 
     assert!(matches!(

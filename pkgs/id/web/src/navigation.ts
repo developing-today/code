@@ -32,8 +32,13 @@ type NavigationDeps = {
   onMainSwapped: () => void;
 };
 
+type FetchPartialOptions = {
+  /** Skip background refreshes that would supersede an in-flight target request. */
+  skipIfInFlight?: boolean;
+};
+
 export type Navigation = {
-  fetchPartial: (url: string, targetSelector: string) => Promise<void>;
+  fetchPartial: (url: string, targetSelector: string, options?: FetchPartialOptions) => Promise<void>;
   navigateTo: (url: string, pushUrl?: boolean) => Promise<void>;
 };
 
@@ -48,14 +53,25 @@ export function createNavigation(deps: NavigationDeps): Navigation {
   // One slot per partial target: a newer fetch for the SAME target
   // supersedes earlier ones; other targets are independent.
   const partialTokens = new Map<string, number>();
+  // Background polling can opt out of issuing another superseding request
+  // while a target already has work in flight. User-driven fetches retain
+  // the default behavior and supersede that work.
+  const partialInFlight = new Map<string, number>();
 
   /**
    * Fetch a URL and replace the innerHTML of a target element.
    * Used for partial page updates (search, pagination, tags WS refresh, peers auto-refresh).
    */
-  async function fetchPartial(url: string, targetSelector: string): Promise<void> {
+  async function fetchPartial(
+    url: string,
+    targetSelector: string,
+    options?: FetchPartialOptions,
+  ): Promise<void> {
+    if (options?.skipIfInFlight && partialInFlight.has(targetSelector)) return;
+
     const token = (partialTokens.get(targetSelector) ?? 0) + 1;
     partialTokens.set(targetSelector, token);
+    partialInFlight.set(targetSelector, token);
     const generation = pageGeneration;
     const isCurrent = (): boolean => partialTokens.get(targetSelector) === token && generation === pageGeneration;
     try {
@@ -72,11 +88,23 @@ export function createNavigation(deps: NavigationDeps): Navigation {
       const target = document.querySelector(targetSelector);
       if (target) {
         target.innerHTML = html;
+        // Only a committed file-list request may update the shareable URL.
+        // Opening a file and returning via browser Back restores this page.
+        if (targetSelector === "#file-list-content" && window.location.pathname === "/files") {
+          const query = new URL(url, window.location.href).search;
+          if (query !== window.location.search) {
+            window.history.replaceState(window.history.state, "", `/files${query}${window.location.hash}`);
+          }
+        }
         deps.onPartialSwapped(targetSelector);
       }
     } catch (err) {
       if (!isCurrent()) return;
       console.error("[id] fetchPartial error:", err);
+    } finally {
+      if (partialInFlight.get(targetSelector) === token) {
+        partialInFlight.delete(targetSelector);
+      }
     }
   }
 

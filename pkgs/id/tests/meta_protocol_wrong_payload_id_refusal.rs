@@ -1,11 +1,17 @@
 //! Mismatched payload_id digest refusal oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
 use id::admission::{
@@ -71,24 +77,41 @@ fn gate() -> AdmissionGate {
 
 struct AllowReauth;
 impl Reauthorizer for AllowReauth {
-    fn policy_epoch(&self) -> u64 { 1 }
-    fn reauthorize(&self, _r: &AdmissionReceipt, _c: &AdmissionContext) -> Result<(), AdmissionRejection> { Ok(()) }
+    fn policy_epoch(&self) -> u64 {
+        1
+    }
+    fn reauthorize(
+        &self,
+        _r: &AdmissionReceipt,
+        _c: &AdmissionContext,
+    ) -> Result<(), AdmissionRejection> {
+        Ok(())
+    }
 }
 
 #[test]
 fn meta_wrong_payload_id_digest_refused_at_gate() {
     let pipeline = AdmissionPipeline::new(
-        gate(), Arc::new(AllowReauth), Arc::new(MemoryOperationLedger::new()), Arc::new(MemoryOutboxJournal::new()),
+        gate(),
+        Arc::new(AllowReauth),
+        Arc::new(MemoryOperationLedger::new()),
+        Arc::new(MemoryOutboxJournal::new()),
     );
     let admission = MetaProtocolAdmission::new(pipeline);
     let alice = key(11);
-    let mut env = carrier("alice", &alice, postcard::to_allocvec(&MetaRequest::List).unwrap());
+    let mut env = carrier(
+        "alice",
+        &alice,
+        postcard::to_allocvec(&MetaRequest::List).unwrap(),
+    );
     env.body.payload_id = PayloadId::of(RAW, b"different-payload-bytes").unwrap();
     let commits = AtomicUsize::new(0);
-    let err = admission.admit_request(OperationId::new("mp-pid-1").unwrap(), &env, &ctx(), |_| {
-        commits.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }).unwrap_err();
+    let err = admission
+        .admit_request(OperationId::new("mp-pid-1").unwrap(), &env, &ctx(), |_| {
+            commits.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert_eq!(commits.load(Ordering::SeqCst), 0);
 }

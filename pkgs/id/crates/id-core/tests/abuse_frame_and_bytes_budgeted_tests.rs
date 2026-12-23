@@ -56,5 +56,11 @@ fn budgeted_frame_and_bytes_records_direction_and_preserves_buckets_on_refusal()
     );
     let dir = eval.counters().snapshot_directional();
     assert_eq!(dir.len(), 1);
-    assert_eq!(dir[0].1.outbound, Counters { frames: 1, bytes: 150 });
+    assert_eq!(
+        dir[0].1.outbound,
+        Counters {
+            frames: 1,
+            bytes: 150
+        }
+    );
 }

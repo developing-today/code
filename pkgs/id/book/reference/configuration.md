@@ -288,6 +288,7 @@ The file accepts the keys below. `[budgets]` has nine scalar keys plus optional 
 | `[budgets] per_world_bytes_per_hour`           | 100 MiB/h shared by all peers served for each world: `104857600`.                                      |
 | `[budgets] per_world_burst_bytes_per_minute`   | 8 MiB/min shared by all peers served for each world: `8388608`.                                       |
 | `[budgets] per_ip_bytes_per_hour`              | 250 MiB/h: `262144000`.                                                                                |
+| `[storage] fetched_blob_cache_bytes`           | Unset disables automatic cache GC; a finite cap opts `id serve` into LRU retention for untagged fetched blobs. |
 | `[[budgets.counterparty]] peer`                | A per-peer override entry.                                                                             |
 | `[[budgets.counterparty]] bytes_per_window`    | Replaces — does not stack with — the per-peer limits for that peer.                                    |
 | `[[budgets.counterparty]] window_seconds`      | The override window.                                                                                   |
@@ -299,6 +300,10 @@ The operator block list is explicitly **not** configuration: it lives in the eve
 ### Budget keys
 
 The parser accepts the nine scalar budget keys listed above. The two per-world range-serving windows are shared across peers in each world. Counterparty override rows replace the per-peer windows for one endpoint.
+
+### Fetched blob retention
+
+`[storage] fetched_blob_cache_bytes` is opt-in: absent means no automatic garbage collection. With a finite cap, `id serve` periodically runs Iroh's mark/sweep GC and retains the most-recently-served untagged fetched blobs within the cap. Tagged blobs are outside this cache cap and remain Iroh GC roots. The current blob-gate reference index is also protected conservatively: any world-referenced blob is retained, even if this means the configured cache cap is exceeded. Because runtime holder discovery is not wired into `serve`, this protects more than only known public-world copies. If the reference snapshot is unavailable, the GC pass aborts rather than treating the world as empty. Serve status and warnings state that tagged/world-referenced bytes are outside the cap and report retained-over-cap references.
 
 ### Worked example
 

@@ -12,7 +12,7 @@
 use crate::error::{CertError, Result};
 use crate::model::{BundleManifest, BundleType, FileRecord, MANIFEST_SCHEMA};
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// SHA-256 of `bytes`, lowercase hex.
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -134,6 +134,23 @@ pub struct Artifact {
     pub bytes: Vec<u8>,
 }
 
+fn validate_artifact_path(rel_path: &str) -> Result<&Path> {
+    let path = Path::new(rel_path);
+    if path.as_os_str().is_empty()
+        || path.components().any(|component| {
+            matches!(
+                component,
+                Component::Prefix(_) | Component::RootDir | Component::ParentDir
+            )
+        })
+    {
+        return Err(CertError::usage(format!(
+            "artifact path '{rel_path}' must be bundle-relative and cannot contain root or parent components"
+        )));
+    }
+    Ok(path)
+}
+
 /// Write a complete bundle: artifacts first (so their checksums can
 /// be indexed), then the manifest. The target directory must not
 /// already contain a manifest — overwriting a CA bundle is a
@@ -152,13 +169,8 @@ pub fn write_bundle(
     std::fs::create_dir_all(dir)?;
     let mut records = Vec::new();
     for art in artifacts {
-        if art.rel_path.contains("..") {
-            return Err(CertError::usage(format!(
-                "artifact path '{}' escapes the bundle",
-                art.rel_path
-            )));
-        }
-        let path = dir.join(&art.rel_path);
+        let relative_path = validate_artifact_path(&art.rel_path)?;
+        let path = dir.join(relative_path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
             if art.visibility == "private" {
@@ -194,12 +206,7 @@ pub fn append_artifacts(
     artifacts: &[Artifact],
 ) -> Result<BundleManifest> {
     for art in artifacts {
-        if art.rel_path.contains("..") {
-            return Err(CertError::usage(format!(
-                "artifact path '{}' escapes the bundle",
-                art.rel_path
-            )));
-        }
+        let relative_path = validate_artifact_path(&art.rel_path)?;
         if manifest.files.iter().any(|f| f.path == art.rel_path) {
             return Err(CertError::policy(format!(
                 "{} is already indexed in {}",
@@ -207,7 +214,7 @@ pub fn append_artifacts(
                 dir.display()
             )));
         }
-        let path = dir.join(&art.rel_path);
+        let path = dir.join(relative_path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }

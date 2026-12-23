@@ -118,12 +118,11 @@ fn happy_path_creates_identity_only_after_publish() {
     let publisher = MemPublisher::default();
     let mut entropy = Counter(1);
 
-    let mut ceremony = match SetupCeremony::begin(custody.clone(), publisher.clone(), &mut entropy)
-        .unwrap()
-    {
-        Begin::Fresh(c) => *c,
-        other => panic!("expected Fresh, got {other:?}"),
-    };
+    let mut ceremony =
+        match SetupCeremony::begin(custody.clone(), publisher.clone(), &mut entropy).unwrap() {
+            Begin::Fresh(c) => *c,
+            other => panic!("expected Fresh, got {other:?}"),
+        };
     assert_eq!(ceremony.stage(), CeremonyStage::KeyHeld);
     assert_eq!(ceremony.created(), None);
 

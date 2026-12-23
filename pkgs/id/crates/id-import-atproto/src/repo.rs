@@ -91,7 +91,7 @@ impl Commit {
 
     /// The DAG-CBOR bytes the commit signature covers: the commit object
     /// with `sig` removed, canonically encoded.
-    fn signing_bytes(&self, value: &Value) -> Result<Vec<u8>> {
+    pub(crate) fn signing_bytes(&self, value: &Value) -> Result<Vec<u8>> {
         let entries = value.as_map()?;
         let unsigned = Value::Map(
             entries
@@ -131,7 +131,10 @@ pub fn ingest_car(
 ) -> Result<VerifiedRepo> {
     let car = CarArchive::read(car_bytes)?;
 
-    // 1. Every block hashes to the CID it is filed under.
+    // 1. Every block hashes to the CID it is filed under. Repository
+    // blocks are dag-cbor by definition: `Cid::for_bytes` computes the
+    // dag-cbor CID, and codec-aware equality means a raw blob CID can
+    // never match a block here even when the digest coincides.
     for (cid, block) in &car.blocks {
         if Cid::for_bytes(block) != *cid {
             return Err(Error::Car(format!(
