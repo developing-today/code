@@ -37,24 +37,24 @@ The per-user object is `UserDO` in `src/user-do.ts`. Its schema version is 3, st
 
 Every route first runs the common guard: routing context present, runtime jurisdiction matches, and the persisted (binding_id, jurisdiction) pair — bound immutably by the first routed request — matches. The object exposes 29 method routes over 26 paths; the table below lists the 16 data-plane routes (including `POST /v1/bridge/b02-snapshot`), and the remaining routes — `GET /v1/storage`, `GET /v1/custody` and the 11 migration-control routes (#3404, including `POST /v1/migration/rehome-d1` and `POST /v1/migration/event-log/serve-d1`) — are tabulated in [The hosted Worker API](../reference/hosted-worker.md).
 
-| Method and path             | Purpose                                                                                                             |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/usage`             | Usage, ceiling, and whether the user is at cap (`at_cap`)                                                           |
-| `GET /v1/export`            | Full KV and blob index export; stays available at cap, by design                                                    |
-| `GET /v1/state`             | binding_id, jurisdiction, schema_version, object name                                                               |
-| `GET /v1/bridge/challenge`  | Issue a single-use ID-key proof nonce (bridge, #3818)                                                               |
-| `POST /v1/bridge/b02-snapshot` | Verify and persist a B02 bridge snapshot payload                                                                 |
-| `GET /v1/bridge/heads`      | Bridge chain heads; a fresh ID-key proof is required per call                                                       |
-| `POST /v1/bridge/push`      | Ingest a batch of signed events; outcomes are accepted, duplicate, fork, waiting, refused                           |
-| `POST /v1/bridge/pull`      | Pull events beyond per-author positions; binary batch, with `x-bridge-more` and `x-bridge-heads` headers            |
-| `GET /v1/bridge/export`     | Export sets for the native `build_export` (#13157); 502 naming the hash if R2 cannot produce a cited blob           |
-| `WS /v1/bridge/ws`          | Bridge session; in-band CHALLENGE/AUTH, binary frames only                                                          |
-| `PUT /v1/blobs`             | Store a content-addressed blob, keyed by SHA-256 hex; deduplicated across users, with a per-user reference row      |
-| `GET /v1/blobs/{64-hex}`    | Fetch a referenced blob                                                                                             |
-| `DELETE /v1/blobs/{64-hex}` | Drop this user's reference only; the R2 bytes are deliberately not deleted (garbage collection is the #9935 family) |
-| `PUT /v1/kv/{key}`          | Per-user KV write; the key must match `[A-Za-z0-9._-]{1,128}`                                                       |
-| `GET /v1/kv/{key}`          | KV read                                                                                                             |
-| `DELETE /v1/kv/{key}`       | KV delete; available at cap                                                                                         |
+| Method and path                | Purpose                                                                                                                                                                                                                                                 |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/usage`                | Usage, ceiling, and whether the user is at cap (`at_cap`)                                                                                                                                                                                               |
+| `GET /v1/export`               | Full KV and blob index export; stays available at cap, by design                                                                                                                                                                                        |
+| `GET /v1/state`                | binding_id, jurisdiction, schema_version, object name                                                                                                                                                                                                   |
+| `GET /v1/bridge/challenge`     | Issue a single-use ID-key proof nonce (bridge, #3818)                                                                                                                                                                                                   |
+| `POST /v1/bridge/b02-snapshot` | Verify and persist a B02 bridge snapshot payload                                                                                                                                                                                                        |
+| `GET /v1/bridge/heads`         | Bridge chain heads; a fresh ID-key proof is required per call                                                                                                                                                                                           |
+| `POST /v1/bridge/push`         | Ingest a batch of signed events; outcomes are accepted, duplicate, fork, waiting, refused                                                                                                                                                               |
+| `POST /v1/bridge/pull`         | Pull events beyond per-author positions; binary batch, with `x-bridge-more` and `x-bridge-heads` headers                                                                                                                                                |
+| `GET /v1/bridge/export`        | Export sets for the native `build_export` (#13157); 502 naming the hash if R2 cannot produce a cited blob                                                                                                                                               |
+| `WS /v1/bridge/ws`             | Bridge session; in-band CHALLENGE/AUTH, binary frames only                                                                                                                                                                                              |
+| `PUT /v1/blobs`                | Store a content-addressed blob, keyed by SHA-256 hex; deduplicated across users, with a per-user reference row                                                                                                                                          |
+| `GET /v1/blobs/{64-hex}`       | Fetch a referenced blob                                                                                                                                                                                                                                 |
+| `DELETE /v1/blobs/{64-hex}`    | Drop this user's reference. Client-encrypted bytes (binding-scoped `cse/<binding>/<hash>` keys) are deleted from R2 at once, since no other user can reference them (#22238); shared plaintext bytes are left for garbage collection (the #9935 family) |
+| `PUT /v1/kv/{key}`             | Per-user KV write; the key must match `[A-Za-z0-9._-]{1,128}`                                                                                                                                                                                           |
+| `GET /v1/kv/{key}`             | KV read                                                                                                                                                                                                                                                 |
+| `DELETE /v1/kv/{key}`          | KV delete; available at cap                                                                                                                                                                                                                             |
 
 Any other path or method returns 404 with `{"error":"not_found"}`. Bridge routes additionally fail closed when the binding record names no ID (Iroh root) key.
 
@@ -81,7 +81,7 @@ The list of absences is part of the specification of the current state:
 
 - Unentitled Cloudflare account features remain intentionally omitted from `wrangler.deploy.toml`: `TENANT_WORKERS` (Workers for Platforms) and `BLOBS_FEDRAMP` / `WORLD_BLOBS_FEDRAMP` fail closed in `src/routing.ts` when absent (#27686).
 - Local `wrangler dev` does not implement jurisdiction restrictions, so local jurisdiction-restricted namespace calls stay fail-closed (`503 jurisdiction_unavailable`).
-- `DELETE /v1/blobs/{64-hex}` drops only the user's reference row and never deletes R2 bytes inline; deferred mark-and-sweep GC lives in `src/gc-sweep.ts` (#12806) and is driven on the 6-hourly public-plane cron schedule (`PublicPlaneDO`).
+- `DELETE /v1/blobs/{64-hex}` drops the user's reference row. For a client-encrypted binding it then deletes the binding-scoped R2 object inline (reported as `reclaimed`), because that binding is its only possible referencer (#22238); shared plaintext bytes are never deleted inline; deferred mark-and-sweep GC lives in `src/gc-sweep.ts` (#12806) and is driven on the 6-hourly public-plane cron schedule (`PublicPlaneDO`).
 - Survey disagreement WEB-9 is resolved: `pkgs/id/hosted-worker/README.md` has been updated and now documents the full 26 paths / 29 method routes (15 client/bridge paths with 18 method routes plus 11 internal `/v1/migration/*` paths with 11 method routes), including blobs, custody, usage and metering, storage contract, export, KV DELETE, and the signed-object bridge.
 
 ## worker-poc: a completed proof, not a service
