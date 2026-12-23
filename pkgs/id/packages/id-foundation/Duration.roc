@@ -58,6 +58,34 @@ Duration := {}.{
             }
         }
     }
+
+    ## Add two durations in seconds, saturating at U64 max instead of overflowing.
+    add_saturating : U64, U64 -> U64
+    add_saturating = |left, right| {
+        if right > 18446744073709551615 - left { 18446744073709551615 }
+        else { left + right }
+    }
+
+    ## Subtract two durations in seconds, saturating at zero on underflow.
+    sub_saturating : U64, U64 -> U64
+    sub_saturating = |left, right| {
+        if right >= left { 0 } else { left - right }
+    }
+
+    ## Absolute difference in seconds between two durations.
+    diff : U64, U64 -> U64
+    diff = |left, right| {
+        if left >= right { left - right } else { right - left }
+    }
+
+    ## Clamp a duration in seconds to [low, high], rejecting inverted bounds.
+    clamp : U64, U64, U64 -> Try(U64, [InvalidBounds])
+    clamp = |value, low, high| {
+        if low > high { Err(InvalidBounds) }
+        else if value < low { Ok(low) }
+        else if value > high { Ok(high) }
+        else { Ok(value) }
+    }
 }
 
 combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
@@ -95,3 +123,16 @@ from_parts = |hours, minutes, seconds| {
 
 two : U64 -> Str
 two = |n| if n < 10 { Str.concat("0", n.to_str()) } else { n.to_str() }
+
+expect Duration.add_saturating(3599, 1) == 3600
+expect Duration.add_saturating(18446744073709551610, 10) == 18446744073709551615
+expect Duration.sub_saturating(120, 45) == 75
+expect Duration.sub_saturating(45, 120) == 0
+expect Duration.sub_saturating(0, 0) == 0
+expect Duration.diff(120, 45) == 75
+expect Duration.diff(45, 120) == 75
+expect Duration.diff(0, 18446744073709551615) == 18446744073709551615
+expect Duration.clamp(50, 10, 100) == Ok(50)
+expect Duration.clamp(5, 10, 100) == Ok(10)
+expect Duration.clamp(150, 10, 100) == Ok(100)
+expect Duration.clamp(50, 100, 10) == Err(InvalidBounds)
