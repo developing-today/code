@@ -85,6 +85,9 @@ expect Commands.parse_host_control("{\"cap\":\"time.tick\",\"interval\":40}") ==
 expect Commands.parse_host_control("frame 2 32 5") == FrameStep({ one: 2, two: 32, steps: 5 })
 expect Commands.parse_host_control("settings mode=endurance") == SettingsDelta("mode=endurance")
 expect Commands.parse_host_control("restart bad") == Unknown
+expect Commands.parse_host_control("tick bad") == Unknown
+expect Commands.parse_host_control("{\"cmd\":\"tick\",\"dt\":-1}") == Unknown
+expect Commands.parse_host_control("{\"cap\":\"time.tick\",\"interval\":\"bad\"}") == Unknown
 
 ## Oracle: Settings validation enforces field schemas, separates cosmetic settings from cohorts,
 ## and produces sorted deterministic JSON.
