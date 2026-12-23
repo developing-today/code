@@ -3,7 +3,9 @@
 // shell without loading the entire player. curation.test checks both registries.
 export const raceIds=Object.freeze(['summit-circuit','powder-gates','windward','skyline-roll'])
 const adapted=new Set([
-  ...raceIds,'rally','lanterns','driftline','aurora-reach','sky-courier',
+  ...raceIds,'rally','lanterns','driftline','aurora-reach','sky-courier','copper-current',
+  'lights-out','eight-queens','knight-tour','fifteen-puzzle','nonogram-picross',
+  'sudoku','akari-lightup','hitori','shogi',
   'tunnel-digger','chomper-maze','abyss-ledger','sokoban','rhythm-lanes','freecell',
   ...`artillery-wind asteroids backgammon basalt-borough battleship bellhop-peak berzerk-rooms
   binairo bomber-arena brass-darts bricks bridge burrow burrow-bell cairn cave-copter cells
