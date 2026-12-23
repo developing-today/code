@@ -116,14 +116,17 @@ layout = |model, _w, _h| {
     ])
     results = List.map(lines(model), |line| Ui.text(line))
     rows = if model.ok {
-        results
+        List.append(results, Ui.text(model.message))
+    } else if List.is_empty(results) {
+        [Ui.alert("error", model.message)]
     } else {
-        List.prepend(results, Ui.alert("error", model.message))
+        List.concat([Ui.alert("error", model.message), Ui.heading(2, "Previous result")], results)
     }
     body = List.prepend(rows, calculator)
     Ui.render_json(Ui.doc(title, Ui.document([Ui.page(title, body)]), [
         Ui.action("example", "example", "Try an example"),
         Ui.action("reset", "reset", "Start over"),
+        Ui.action("help", "help", "How to use"),
     ]))
 }
 
@@ -143,18 +146,24 @@ update = |model, _pid, raw| if Str.starts_with(raw, "{") and Str.count_utf8_byte
         Err(_) => fail(model, "Invalid calculation request.")
     }
 } else {
-    command(model, raw)
+    update_line(model, raw)
 }
 
 value_of : RocJson, Str -> Str
 value_of = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => RocJson.as_string(v) ?? ""
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(text) => text
+        Err(_) => ""
+    }
     Err(_) => ""
 }
 
 calculate : Model, RocJson -> Model
 calculate = |model, doc| {
-    values = RocJson.get(doc, "values") ?? RocJson.Null
+    values = match RocJson.get(doc, "values") {
+        Ok(fields) => fields
+        Err(_) => RocJson.Null
+    }
     label = value_of(values, "wire")
     if value_of(doc, "form_id") != "calculate" or value_of(doc, "action_id") != "calculate" or value_of(doc, "kind") != "submit" {
         fail(model, "Invalid calculation request.")
@@ -173,8 +182,8 @@ calculate = |model, doc| {
     }
 }
 
-command : Model, Str -> Model
-command = |model, raw| match Commands.read(raw, limit) {
+update_line : Model, Str -> Model
+update_line = |model, raw| match Commands.read(raw, limit) {
     TooLong => fail(model, "Use at most 512 bytes. Enter help for an example.")
     Multiline => fail(model, "Enter one command at a time.")
     Help => { ..model, ok: Bool.True, message: help }
