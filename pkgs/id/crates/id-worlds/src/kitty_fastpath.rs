@@ -198,8 +198,8 @@ impl FrameRect {
     fn validate(&self, root_width: u32, root_height: u32) -> Result<(), FastpathError> {
         let inside = self.width > 0
             && self.height > 0
-            && self.x.saturating_add(self.width) <= root_width
-            && self.y.saturating_add(self.height) <= root_height;
+            && self.x.checked_add(self.width).is_some_and(|end| end <= root_width)
+            && self.y.checked_add(self.height).is_some_and(|end| end <= root_height);
         if inside {
             Ok(())
         } else {
@@ -258,7 +258,9 @@ pub fn encode_placeholder_query(query_id: NonZeroU32) -> String {
 /// Precisely the two capabilities queried for placeholder placement.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PlaceholderSupport {
+    /// Whether the terminal supports Unicode placeholder placements (`U=1`).
     pub unicode_placeholders: bool,
+    /// Whether the terminal supports unchanged-cursor placement (`C=1`).
     pub unchanged_cursor: bool,
 }
 
@@ -723,5 +725,127 @@ mod tests {
         let plain =
             encode_frame_update(id(9), PixelFormat::Rgba, 8, 8, rect, 1, "AA==", false).unwrap();
         assert!(!plain.contains("2026"));
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn pixel_format_strategy() -> impl Strategy<Value = PixelFormat> {
+        prop_oneof![
+            Just(PixelFormat::Png),
+            Just(PixelFormat::Rgba),
+            Just(PixelFormat::Rgb),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn shm_transfer_encode_validates_posix_name_and_roundtrips_base64(
+            image_id in 1u32..=u32::MAX,
+            format in pixel_format_strategy(),
+            width in any::<u32>(),
+            height in any::<u32>(),
+            leading_slash in any::<bool>(),
+            body in "[a-zA-Z0-9._-]{1,64}",
+        ) {
+            let id = NonZeroU32::new(image_id).unwrap();
+            let name = if leading_slash {
+                format!("/{body}")
+            } else {
+                body
+            };
+            let transfer = ShmTransfer::encode(id, format, width, height, &name).unwrap();
+            prop_assert_eq!(&transfer.name, &name);
+            prop_assert!(transfer.sequence.starts_with("\x1b_Ga=t,"));
+            prop_assert!(transfer.sequence.ends_with("\x1b\\"));
+
+            let inner = transfer
+                .sequence
+                .strip_prefix("\x1b_G")
+                .unwrap()
+                .strip_suffix("\x1b\\")
+                .unwrap();
+            let (_, payload_b64) = inner.split_once(';').unwrap();
+            let decoded = base64::engine::general_purpose::STANDARD
+                .decode(payload_b64)
+                .unwrap();
+            prop_assert_eq!(decoded, name.as_bytes());
+        }
+
+        #[test]
+        fn shm_transfer_encode_rejects_invalid_names(
+            image_id in 1u32..=u32::MAX,
+            bad_name in prop_oneof![
+                Just(String::new()),
+                Just("/".to_owned()),
+                "[a-z]{1,10}/[a-z]{1,10}",
+                "[a-z]{256,270}",
+                Just("bad\x00name".to_owned()),
+                Just("bad\nname".to_owned()),
+            ],
+        ) {
+            let id = NonZeroU32::new(image_id).unwrap();
+            let err = ShmTransfer::encode(id, PixelFormat::Rgba, 16, 16, &bad_name).unwrap_err();
+            prop_assert_eq!(err, FastpathError::InvalidShmName(bad_name));
+        }
+
+        #[test]
+        fn frame_rect_validation_uses_exact_checked_bounds(
+            image_id in 1u32..=u32::MAX,
+            format in pixel_format_strategy(),
+            root_w in prop_oneof![0u32..=1024u32, (u32::MAX - 16)..=u32::MAX],
+            root_h in prop_oneof![0u32..=1024u32, (u32::MAX - 16)..=u32::MAX],
+            x in prop_oneof![0u32..=1024u32, (u32::MAX - 16)..=u32::MAX],
+            y in prop_oneof![0u32..=1024u32, (u32::MAX - 16)..=u32::MAX],
+            width in prop_oneof![0u32..=1024u32, (u32::MAX - 16)..=u32::MAX],
+            height in prop_oneof![0u32..=1024u32, (u32::MAX - 16)..=u32::MAX],
+        ) {
+            let id = NonZeroU32::new(image_id).unwrap();
+            let rect = FrameRect { x, y, width, height };
+            let expected_ok = width > 0
+                && height > 0
+                && x.checked_add(width).is_some_and(|end| end <= root_w)
+                && y.checked_add(height).is_some_and(|end| end <= root_h);
+
+            let res = encode_frame(id, format, root_w, root_h, rect, "AAAA");
+            prop_assert_eq!(res.is_ok(), expected_ok);
+            if let Ok(seq) = res {
+                prop_assert!(seq.starts_with("\x1b_Ga=f,"));
+                prop_assert!(seq.ends_with(";AAAA\x1b\\"));
+            }
+        }
+
+        #[test]
+        fn parse_placeholder_reply_roundtrips_and_never_panics(
+            query_id in 1u32..=u32::MAX,
+            other_id in 1u32..=u32::MAX,
+            unicode in any::<bool>(),
+            cursor in any::<bool>(),
+            fuzz in prop::collection::vec(any::<u8>(), 0..256),
+        ) {
+            let qid = NonZeroU32::new(query_id).unwrap();
+            let u_val = u8::from(unicode);
+            let c_val = u8::from(cursor);
+            let reply = format!("\x1b_Gi={query_id},e=T,U={u_val},C={c_val};OK\x1b\\");
+            let parsed = parse_placeholder_reply(reply.as_bytes(), qid);
+            prop_assert_eq!(
+                parsed,
+                Some(PlaceholderSupport {
+                    unicode_placeholders: unicode,
+                    unchanged_cursor: cursor,
+                })
+            );
+
+            if other_id != query_id {
+                let wrong = NonZeroU32::new(other_id).unwrap();
+                prop_assert_eq!(parse_placeholder_reply(reply.as_bytes(), wrong), None);
+            }
+
+            let _ = parse_placeholder_reply(&fuzz, qid);
+        }
     }
 }
