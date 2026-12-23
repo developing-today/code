@@ -1,0 +1,18 @@
+[app]
+id = "hnefatafl"
+name = "Hnefatafl"
+version = "0.1.0"
+description = "A deterministic Hnefatafl rules core for id-worlds."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[platforms]
+supported = ["roc-world"]
+default_surface = "screen"
+line_mode = true
+purity = "pure"
+permissions = []

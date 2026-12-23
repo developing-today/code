@@ -138,12 +138,14 @@ impl SpillPool {
     /// reader observation window so stale eligibility cannot carry over.
     pub fn configure(&mut self, identity: impl Into<String>) -> &PoolMember {
         let identity = identity.into();
-        if let Some(existing) = self.members.get_mut(&identity) {
-            *existing = PoolMember::configured(identity);
-            return existing;
-        }
         let member = PoolMember::configured(identity.clone());
-        self.members.entry(identity).or_insert(member)
+        match self.members.entry(identity) {
+            std::collections::btree_map::Entry::Occupied(mut slot) => {
+                slot.insert(member);
+                slot.into_mut()
+            }
+            std::collections::btree_map::Entry::Vacant(slot) => slot.insert(member),
+        }
     }
 
     /// Remove an identity from the roster. This does not change the active

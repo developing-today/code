@@ -34,4 +34,12 @@ public final class NativeAppearanceTest {
         assertAppearance("auto", day, 0xfff1f6ff, DARK_ICONS);
         assertAppearance("auto", night, 0xff0b111c, 0);
     }
+
+    @Test public void nullChoiceAndNullPaletteFailSafelyToDefaults() {
+        AppearanceChoice.Palette dayDefault = NativeAppearance.resolvePalette(null, Configuration.UI_MODE_NIGHT_NO);
+        AppearanceChoice.Palette nightDefault = NativeAppearance.resolvePalette(null, Configuration.UI_MODE_NIGHT_YES);
+        assertEquals(AppearanceChoice.DEFAULT.palette(false).background, dayDefault.background);
+        assertEquals(AppearanceChoice.DEFAULT.palette(true).background, nightDefault.background);
+        assertEquals(0, NativeAppearance.systemBarAppearance(null));
+    }
 }

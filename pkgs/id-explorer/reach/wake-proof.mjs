@@ -19,6 +19,7 @@ export async function checkWakeProof(row, board, { file, receipt }, registry, co
     receipt.abi === file.rules && hash(file.build) && file.build === receipt.buildSha256 &&
     file.build === receipt.validatorSha256 && receipt.evidenceSha256 === digest(file) &&
     receipt.runId === receipt.evidenceSha256 && receipt.finalStateHash === sha256HexSync(file.end) &&
+    Number.isSafeInteger(receipt.receivedAt) && receipt.receivedAt > 0 && receipt.receivedAt === row.posted &&
     receipt.seed === file.seed && receipt.playerId === row.id && receipt.score === row.score &&
     receipt.frames === row.frames && receipt.elapsedMs === Math.round(row.frames * 1000 / 60) &&
     receipt.settingsHash === digest(receipt.settings) && receipt.settings.difficulty === board.level &&

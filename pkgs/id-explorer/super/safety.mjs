@@ -69,7 +69,7 @@ export function openSafety(sql) {
       const visitor=people().find(p=>p.id===peer)
       const receipt=visitor?null:evidence()
       if(!visitor&&receipt?.row.actor!==peer)return {error:'Visitor absent and message unavailable.'}
-      const alias=visitor?.name??receipt.source.alias??'Visitor'
+      const alias=visitor?.name??receipt?.source?.alias??'Visitor'
       if(first('SELECT 1 FROM room_blocks WHERE owner=? LIMIT 1 OFFSET 47',owner)||
         first('SELECT 1 FROM room_blocks LIMIT 1 OFFSET 4095'))return {error:'Block list full. You can still mute chat.'}
       run('INSERT OR REPLACE INTO room_blocks VALUES(?,?,?,?)',owner,peer,alias,now+30*day)
@@ -113,6 +113,7 @@ export function safetyLink(online,send,say,clearSpeaker) {
 
 export function blockAvailability(api,target,nowMs=Date.now()){
   if(!target||!address(target.id))return {canBlock:false,mode:'none',reason:'Visitor unavailable.'}
+  if(api.online?.()===false)return {canBlock:false,mode:'none',reason:'Reconnect to block a visitor.'}
   if(api.people?.().some(p=>p.id===target.id))
     return {canBlock:true,mode:'live',reason:'Visitor is currently in the room (live block).'}
   const hasReceipt=Number.isSafeInteger(target.seq)&&typeof target.proof==='string'&&target.proof.length===36
@@ -126,8 +127,8 @@ export function blockAvailability(api,target,nowMs=Date.now()){
 // Everything displayed here, including message evidence, is literal text.
 export function roomSafety(api,back,visitor,message) {
   const root=api.panel(message?'Report chat':visitor?'Block in Super':'Room safety')
-  let open=true
-  api.onClose(()=>{open=false})
+  let open=true,refreshTimer
+  api.onClose(()=>{open=false;clearInterval(refreshTimer)})
   const add=(tag,text)=>{
     const e=document.createElement(tag)
     e.textContent=text
@@ -143,31 +144,44 @@ export function roomSafety(api,back,visitor,message) {
   const status=add('p','')
   status.setAttribute('role','status')
   let busy=false
-  async function apply(command,success){
-    if(busy)return
-    if(command.op==='block'){
-      const check=blockAvailability(api,{id:command.peer,seq:command.seq,proof:command.proof,at:visitor?.at??message?.at})
-      if(!check.canBlock){status.textContent=check.reason;return}
+  // Presence and receipt lifetime can change while the dialog stays open.
+  // Only observe the selected visitor, and recheck at the point of action.
+  function blockAction(target,confirm=false){
+    const reason=add('small','')
+    reason.setAttribute('aria-live','polite')
+    const action=button('',()=>{
+      if(!open||busy||!refresh())return
+      if(!confirm)return roomSafety(api,back,target)
+      return apply({op:'block',peer:target.id,seq:target.seq,proof:target.proof},'Room block saved.')
+    })
+    function refresh(){
+      const avail=blockAvailability(api,target)
+      const text=!confirm?'Block sender':avail.mode==='receipt'?'Confirm receipt-backed block':'Confirm block'
+      if(action.textContent!==text)action.textContent=text
+      if(reason.textContent!==avail.reason)reason.textContent=avail.reason
+      action.disabled=busy||!avail.canBlock
+      return !action.disabled
     }
+    refresh()
+    refreshTimer=setInterval(refresh,250)
+  }
+  async function apply(command,success){
+    if(!open||busy)return
     busy=true
     status.textContent='Waiting for confirmation…'
     const reply=await api.safety.request(command)
     busy=false
     if(!open)return
     if(reply.error){status.textContent=reply.error;return}
+    clearInterval(refreshTimer)
     root.replaceChildren(status)
     status.textContent=success
-    if(message&&!api.safety.hidden(message.id)){
-      const avail=blockAvailability(api,message)
-      if(avail.canBlock)button('Block sender',()=>roomSafety(api,back,message))
-      else add('small',avail.reason)
-    }
+    if(message&&!api.safety.hidden(message.id))blockAction(message)
     button('Back to hotel menu',back)
   }
   if(message){
     add('p',label(message.name,message.id)+' · '+message.text)
-    const avail=blockAvailability(api,message)
-    if(!api.player.id?.startsWith('u-'))add('p','Sign in to report messages you receive while signed in. You can block this visitor now.')
+    if(!api.player.id?.startsWith('u-'))add('p','Sign in to report messages you receive while signed in.')
     else {
       add('p','Send this recorded message, both room IDs and a reason to private server storage for seven days. Review is not guaranteed. No one is automatically penalized.')
       const select=add('select','')
@@ -179,19 +193,13 @@ export function roomSafety(api,back,visitor,message) {
       }
       button('Submit report',()=>apply({op:'report',seq:message.seq,proof:message.proof,reason:select.value},'Report stored privately.'))
     }
-    const blockBtn=button('Block sender',()=>roomSafety(api,back,message))
-    if(!avail.canBlock)blockBtn.disabled=true
-    add('small',avail.reason)
+    blockAction(message)
   } else {
     add('p','A 30-day block stops room chat both ways and hides that avatar on your screen. They can still see you in the public room. Manage postcards separately at reception.')
     add('small','Guest IDs can change. To report a recent message, select Report beside it before blocking.')
     if(visitor){
-      const avail=blockAvailability(api,visitor)
       add('p',label(visitor.name,visitor.id))
-      add('small',avail.reason)
-      const confirmBtn=button(avail.mode==='receipt'?'Confirm receipt-backed block':'Confirm block',
-        ()=>apply({op:'block',peer:visitor.id,seq:visitor.seq,proof:visitor.proof},'Room block saved.'))
-      if(!avail.canBlock)confirmBtn.disabled=true
+      blockAction(visitor,true)
     } else {
       const rows=api.safety.blocked()
       if(!rows.length)add('p','No room blocks.')

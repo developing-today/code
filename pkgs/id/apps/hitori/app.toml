@@ -1,0 +1,23 @@
+[app]
+id = "hitori"
+name = "Hitori"
+version = "0.1.0"
+description = "Shade cells of a digit grid so no digit repeats unshaded in a row or column, shaded cells never touch and the rest stay connected. Seeded 5x5 to 8x8 deals with repeat, touching and connectivity highlights."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/hitori"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/hitori-web.wasm"
+purity = "pure"
+permissions = []

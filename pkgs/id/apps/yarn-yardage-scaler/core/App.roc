@@ -137,7 +137,7 @@ calculate = |required_mm, pattern_weight, substitute_weight, skein_mm, skein_mg|
     if required_mm == 0 or required_mm == Portions.invalid
         or skein_mm == 0 or skein_mm == Portions.invalid
         or skein_mg == 0 or skein_mg == Portions.invalid
-        or pattern_weight == UnknownWeight or substitute_weight == UnknownWeight
+        or weight_token(pattern_weight) == "unknown" or weight_token(substitute_weight) == "unknown"
     {
         InvalidInput
     } else {
@@ -153,7 +153,7 @@ calculate = |required_mm, pattern_weight, substitute_weight, skein_mm, skein_mg|
             skeins,
             purchased_milli_meters: skeins * skein_mm,
             project_milli_grams: skeins * skein_mg,
-            gauge_risk: pattern_weight != substitute_weight,
+            gauge_risk: weight_token(pattern_weight) != weight_token(substitute_weight),
         })
     }
 }
@@ -309,4 +309,17 @@ expect {
     snapshot(restored) == snapshot(state)
         and lines(restored) == lines(state)
         and Str.contains(view(restored), "Yarn Yardage & Substitution Scaler")
+}
+
+## Oracle: unknown yarn weights are rejected as invalid input.
+expect {
+    bad_pattern = match calculate(1000, UnknownWeight, Worsted, 150, 50) {
+        InvalidInput => Bool.True
+        Calculated(_) => Bool.False
+    }
+    bad_substitute = match calculate(1000, Worsted, UnknownWeight, 150, 50) {
+        InvalidInput => Bool.True
+        Calculated(_) => Bool.False
+    }
+    bad_pattern and bad_substitute
 }

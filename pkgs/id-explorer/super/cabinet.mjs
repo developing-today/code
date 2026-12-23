@@ -9,6 +9,194 @@ export function cabinetURL(game,origin){
   return url
 }
 
+const VALID_CABINET_ID_RE=/^[a-z0-9][a-z0-9-]{0,79}$/
+const GENRE_SLUG_RE=/^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const UNSAFE_URL_CHARS_RE=/[\s\u0000-\u001f\u007f\\]/
+const EXPLICIT_CREDENTIALS_RE=/^https?:\/\/[^/?#]*@/i
+
+const CATEGORY_GENRE_MAP=Object.freeze({
+  game:'arcade',
+  tool:'productivity',
+  utility:'utility',
+  social:'social',
+  simulation:'simulation',
+  platform:'platform',
+})
+
+export const GENRE_SCREEN_MOTIFS=Object.freeze([
+  'roguelike','board','card','dice','puzzle','arcade',
+  'simulation','programming','mmorpg','social','music','utility','platform',
+])
+
+const GENRE_MOTIF_MAP=Object.freeze({
+  roguelike:'roguelike',
+  rpg:'roguelike',
+  'dungeon-crawler':'roguelike',
+  adventure:'roguelike',
+  board:'board',
+  strategy:'board',
+  tactics:'board',
+  tabletop:'board',
+  card:'card',
+  deckbuilder:'card',
+  solitaire:'card',
+  dice:'dice',
+  'push-your-luck':'dice',
+  puzzle:'puzzle',
+  logic:'puzzle',
+  word:'puzzle',
+  arcade:'arcade',
+  action:'arcade',
+  racing:'arcade',
+  shooter:'arcade',
+  indie:'arcade',
+  'bullet-heaven':'arcade',
+  'beat-em-up':'arcade',
+  'precision-platformer':'arcade',
+  platformer:'arcade',
+  simulation:'simulation',
+  sim:'simulation',
+  sandbox:'simulation',
+  'falling-sand':'simulation',
+  cozy:'simulation',
+  programming:'programming',
+  coding:'programming',
+  'bbs-door':'programming',
+  mmorpg:'mmorpg',
+  mmo:'mmorpg',
+  multiplayer:'mmorpg',
+  social:'social',
+  chat:'social',
+  community:'social',
+  music:'music',
+  audio:'music',
+  rhythm:'music',
+  utility:'utility',
+  tool:'utility',
+  productivity:'utility',
+  'dev-tool':'utility',
+  calculator:'utility',
+  'everyday-tool':'utility',
+  platform:'platform',
+  default:'arcade',
+})
+
+export function normalizeGenreSlug(raw){
+  if(typeof raw!=='string')return null
+  const slug=raw.trim().toLowerCase().replace(/[\s_]+/g,'-').replace(/-+/g,'-').replace(/^-+|-+$/g,'')
+  if(!slug||slug.length>32||!GENRE_SLUG_RE.test(slug))return null
+  return slug
+}
+
+export function resolvePrimaryGenre(game){
+  if(!game||typeof game!=='object')return 'default'
+  const explicit=normalizeGenreSlug(game.primaryGenre)
+  if(explicit)return explicit
+  const first=Array.isArray(game.genres)?normalizeGenreSlug(game.genres[0]):null
+  if(first)return first
+  const cat=typeof game.category==='string'?game.category.trim().toLowerCase():''
+  return Object.hasOwn(CATEGORY_GENRE_MAP,cat)?CATEGORY_GENRE_MAP[cat]:'default'
+}
+
+export function genreCabinetIconUrl(genre){
+  const slug=normalizeGenreSlug(genre)||'default'
+  return `/try/store/cabinet-icons/genres/${slug}.svg`
+}
+
+export function genreScreenMotif(genre){
+  const slug=normalizeGenreSlug(genre)
+  if(!slug)return 'arcade'
+  return Object.hasOwn(GENRE_MOTIF_MAP,slug)?GENRE_MOTIF_MAP[slug]:'arcade'
+}
+
+function safeCabinetImageUrl(raw,origin){
+  if(typeof raw!=='string'||!raw)return null
+  if(UNSAFE_URL_CHARS_RE.test(raw))return null
+  if(raw.startsWith('//')||EXPLICIT_CREDENTIALS_RE.test(raw))return null
+  const rawPath=raw.split(/[?#]/,1)[0]
+  if(rawPath.includes('..'))return null
+  let decodedRawPath
+  try{decodedRawPath=decodeURIComponent(rawPath)}catch{return null}
+  if(UNSAFE_URL_CHARS_RE.test(decodedRawPath)||decodedRawPath.includes('..'))return null
+  const baseStr=typeof origin==='string'&&origin&&origin!=='null'?origin:'https://launchpad.local'
+  let base,url
+  try{
+    base=new URL(baseStr)
+    if(base.protocol!=='https:'&&base.protocol!=='http:')return null
+    url=raw.startsWith('/')?new URL(raw,base):new URL(raw)
+  }catch{return null}
+  if(url.origin!==base.origin||url.protocol!==base.protocol||url.username||url.password)return null
+  if(!url.pathname.startsWith('/try/')||url.pathname.includes('//'))return null
+  let decoded
+  try{decoded=decodeURIComponent(url.pathname)}catch{return null}
+  if(UNSAFE_URL_CHARS_RE.test(decoded)||decoded.includes('..'))return null
+  return url.pathname+url.search
+}
+
+export function resolveCabinetImageChain(game,origin){
+  const out=[]
+  const push=u=>{if(u&&!out.includes(u))out.push(u)}
+  if(game&&typeof game==='object'){
+    push(safeCabinetImageUrl(game.image,origin))
+    const safeIcon=safeCabinetImageUrl(game.cabinetIcon,origin)
+    if(safeIcon){
+      push(safeIcon)
+    }else{
+      const id=typeof game.id==='string'?game.id.trim():''
+      if(VALID_CABINET_ID_RE.test(id))push(`/try/store/cabinet-icons/${id}.svg`)
+    }
+  }
+  const genre=resolvePrimaryGenre(game)
+  push(genreCabinetIconUrl(genre))
+  push(genreCabinetIconUrl('default'))
+  return out
+}
+
+const GENERATED_CABINET_SVG_RE=/^\/try\/store\/cabinet-icons\/(?:genres\/)?[^/]+\.svg$/i
+
+export function cabinetScreenSourceRect(url,naturalWidth,naturalHeight,destWidth=40,destHeight=29){
+  if(
+    !Number.isFinite(naturalWidth)||naturalWidth<=0||
+    !Number.isFinite(naturalHeight)||naturalHeight<=0||
+    !Number.isFinite(destWidth)||destWidth<=0||
+    !Number.isFinite(destHeight)||destHeight<=0
+  )return null
+  let pathname=''
+  if(typeof url==='string'&&url){
+    if(url.startsWith('/')){
+      pathname=url.split(/[?#]/,1)[0]
+    }else{
+      try{pathname=new URL(url).pathname}catch{pathname=url.split(/[?#]/,1)[0]}
+    }
+  }
+  if(GENERATED_CABINET_SVG_RE.test(pathname)&&!pathname.includes('..')){
+    return {
+      sx:naturalWidth*(12/64),
+      sy:naturalHeight*(21/80),
+      sw:naturalWidth*(40/64),
+      sh:naturalHeight*(26/80),
+    }
+  }
+  const srcAspect=naturalWidth/naturalHeight
+  const dstAspect=destWidth/destHeight
+  if(srcAspect>dstAspect){
+    const sw=(naturalHeight*destWidth)/destHeight
+    return {
+      sx:(naturalWidth-sw)/2,
+      sy:0,
+      sw,
+      sh:naturalHeight,
+    }
+  }
+  const sh=(naturalWidth*destHeight)/destWidth
+  return {
+    sx:0,
+    sy:(naturalHeight-sh)/2,
+    sw:naturalWidth,
+    sh,
+  }
+}
+
 const GUI_IDS=new Set(['rally','driftline','aurora-reach','sky-courier','asteroids','comet-rally','lanterns','bricks','pong','snake','tetris','breakout'])
 const GUI_LAUNCH=/^\/try\/(?:reach|haven|realms|flight|sprites|tables)\//
 const FORM_HINTS=/(?:form|quiz|notes|survey|checklist|poll|vote|board|tracker|journal|ledger|planner|calc)/i
@@ -118,10 +306,91 @@ export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=
   }
 }
 
+const REPLAY_EXCLUDED_IDS=new Set([
+  'pool','super-backroom-pool','backroom-pool','super-pool',
+  'pool-table','backroom-pool-table','super-pool-table','super-backroom-pool-table',
+])
+
+export function isReplayCapable(game){
+  if(!game||typeof game!=='object')return false
+  const id=String(game.id||'').trim().toLowerCase()
+  if(!id||REPLAY_EXCLUDED_IDS.has(id))return false
+  if(game.leaderboardSupport?.excluded===true)return false
+  return Boolean(
+    game.hasReplayOverlay===true||
+    game.verified===true||
+    game.leaderboardSupport?.eligible===true||
+    id==='rally'
+  )
+}
+
+export function replayOverlayURL(game){
+  if(!isReplayCapable(game))return null
+  const id=String(game.id||'').trim()
+  return '/try/player/replays/?app='+encodeURIComponent(id)+'&overlay=1'
+}
+
+// Keep WebView Back inside this document. The cabinet owns exactly one
+// history entry. Closing via X releases it without reloading the hotel.
+export function cabinetBack(api,host=globalThis.window){
+  const history=host?.history
+  if(!history?.pushState||!host.addEventListener)return
+  const key=crypto.randomUUID()
+  try{history.pushState({...history.state,superCabinet:key},'')}catch{return}
+  let popped=false
+  const back=()=>{
+    if(history.state?.superCabinet===key)return
+    popped=true
+    api.close()
+  }
+  host.addEventListener('popstate',back)
+  api.onClose(()=>{
+    host.removeEventListener('popstate',back)
+    if(!popped&&history.state?.superCabinet===key&&!host.document?.hidden)history.back()
+  })
+}
+
 export function cabinetView(api,dialog,frame,prefs,game=null){
+  cabinetBack(api)
+  const activeGame=game??api?.currentGame??null
   const header=dialog.querySelector('header'),exit=header.querySelector('#exit')
+  let disposed=false,owned=false
+  const iconChain=activeGame?resolveCabinetImageChain(activeGame,globalThis.location?.origin):[]
+  let headerIcon=null
+  if(iconChain.length&&typeof document?.createElement==='function'&&header?.insertBefore){
+    headerIcon=document.createElement('img')
+    headerIcon.className='cabinet-header-icon'
+    headerIcon.alt=''
+    headerIcon.setAttribute('aria-hidden','true')
+    headerIcon.width=24
+    headerIcon.height=24
+    headerIcon.decoding='async'
+    let iconIdx=0
+    headerIcon.onerror=()=>{
+      if(disposed){headerIcon.onerror=null;return}
+      iconIdx+=1
+      if(iconIdx<iconChain.length){
+        headerIcon.src=iconChain[iconIdx]
+      }else{
+        headerIcon.onerror=null
+        headerIcon.hidden=true
+      }
+    }
+    headerIcon.src=iconChain[0]
+  }
   const expand=document.createElement('button')
   expand.type='button'
+  const watchURL=replayOverlayURL(activeGame)
+  let watchLink=null
+  if(watchURL){
+    watchLink=document.createElement('a')
+    watchLink.href=watchURL
+    watchLink.target='_blank'
+    watchLink.rel='noopener noreferrer'
+    watchLink.className='cabinet-watch-runs'
+    watchLink.textContent='Watch all runs'
+    watchLink.setAttribute('aria-label','Watch all runs for '+String(activeGame?.title||activeGame?.id||'this game'))
+  }
   const scoresBtn=document.createElement('button')
   scoresBtn.type='button'
   scoresBtn.textContent='Scores'
@@ -130,7 +399,6 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   let drawer=null,drawerTab='leaderboard',loaded=null
   const fullscreen=()=>document.fullscreenElement===document.documentElement
   const original=fullscreen()
-  let disposed=false,owned=false
   function update(){
     expand.hidden=!document.fullscreenEnabled||!!(document.fullscreenElement&&!fullscreen())
     expand.textContent=fullscreen()?'Window':'Full screen'
@@ -160,6 +428,15 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
       b.setAttribute('aria-pressed',String(drawerTab===id))
       b.onclick=()=>{drawerTab=id;renderDrawer()}
       tabs.append(b)
+    }
+    if(watchURL){
+      const allRuns=document.createElement('a')
+      allRuns.href=watchURL
+      allRuns.target='_blank'
+      allRuns.rel='noopener noreferrer'
+      allRuns.className='cabinet-watch-runs cabinet-drawer-runs'
+      allRuns.textContent='Watch all runs'
+      tabs.append(allRuns)
     }
     drawer.append(tabs)
     const status=document.createElement('p')
@@ -202,7 +479,7 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
     scoresBtn.setAttribute('aria-expanded','true')
     renderDrawer()
     if(!loaded){
-      loaded=await fetchCabinetScores(game,{local:api?.local})
+      loaded=await fetchCabinetScores(activeGame,{local:api?.local})
       if(!disposed&&drawer)renderDrawer()
     }
   }
@@ -226,6 +503,8 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   }
   dialog.classList.add('game-view')
   dialog.classList.toggle('framed',!!frame)
+  if(headerIcon)header.insertBefore(headerIcon,header.firstChild||exit)
+  if(watchLink)header.insertBefore(watchLink,exit)
   header.insertBefore(scoresBtn,exit)
   header.insertBefore(expand,exit)
   const oldLabel=exit.getAttribute('aria-label')
@@ -235,6 +514,9 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   api.onClose(()=>{
     disposed=true
     document.removeEventListener('fullscreenchange',update)
+    if(headerIcon)headerIcon.onerror=null
+    headerIcon?.remove()
+    watchLink?.remove()
     scoresBtn.remove()
     drawer?.remove()
     expand.remove()

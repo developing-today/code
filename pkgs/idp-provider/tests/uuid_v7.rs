@@ -4,7 +4,7 @@
 //! (monotonic `rand_a` counter), §4.1/§4.2 (variant, Nil/Max),
 //! and the Appendix A UUIDv7 worked example.
 
-use idp_provider::uuid_v7::{Uuid, UuidV7Generator, MAX_RAND_A, MAX_RAND_B, MAX_TIMESTAMP_MS};
+use idp_provider::uuid_v7::{MAX_RAND_A, MAX_RAND_B, MAX_TIMESTAMP_MS, Uuid, UuidV7Generator};
 
 /// The RFC 9562 Appendix A UUIDv7 example: unix_ts_ms
 /// 0x017F22E279B0, rand_a 0xCC3, rand_b whose high bits begin
@@ -56,9 +56,9 @@ fn version_and_variant_bits_on_generated_uuids() {
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
     };
-    let mut gen = UuidV7Generator::new();
+    let mut generator = UuidV7Generator::new();
     for i in 0..1_000u64 {
-        let uuid = gen.generate(1_700_000_000_000 + i / 10, next_rand());
+        let uuid = generator.generate(1_700_000_000_000 + i / 10, next_rand());
         assert_eq!(uuid.0[6] >> 4, 0x7, "ver must be 0111");
         assert_eq!(uuid.0[8] >> 6, 0b10, "var must be 10");
         assert!(uuid.is_v7());
@@ -69,12 +69,12 @@ fn version_and_variant_bits_on_generated_uuids() {
 /// strictly increasing in generation (= lexicographic) order.
 #[test]
 fn burst_within_one_millisecond_is_strictly_monotonic() {
-    let mut gen = UuidV7Generator::new();
-    let mut prev = gen.generate(42_000, 0x1111);
+    let mut generator = UuidV7Generator::new();
+    let mut prev = generator.generate(42_000, 0x1111);
     assert_eq!(prev.timestamp_ms(), Some(42_000));
     assert_eq!(prev.rand_a(), Some(0));
     for expected_counter in 1..500u16 {
-        let uuid = gen.generate(42_000, 0x2222);
+        let uuid = generator.generate(42_000, 0x2222);
         assert!(uuid > prev, "burst UUIDs must increase monotonically");
         assert_eq!(uuid.timestamp_ms(), Some(42_000));
         assert_eq!(uuid.rand_a(), Some(expected_counter));
@@ -86,10 +86,10 @@ fn burst_within_one_millisecond_is_strictly_monotonic() {
 /// millisecond rather than wrapping or repeating.
 #[test]
 fn counter_rollover_bumps_timestamp() {
-    let mut gen = UuidV7Generator::new();
-    let mut prev = gen.generate(7_777, 0);
+    let mut generator = UuidV7Generator::new();
+    let mut prev = generator.generate(7_777, 0);
     for _ in 0..=MAX_RAND_A {
-        let uuid = gen.generate(7_777, 0);
+        let uuid = generator.generate(7_777, 0);
         assert!(uuid > prev);
         prev = uuid;
     }
@@ -103,13 +103,13 @@ fn counter_rollover_bumps_timestamp() {
 /// backwards — the last timestamp is kept and the counter runs.
 #[test]
 fn clock_regression_is_clamped_to_last_timestamp() {
-    let mut gen = UuidV7Generator::new();
-    let first = gen.generate(100_000, 5);
-    let regressed = gen.generate(99_999, 5);
+    let mut generator = UuidV7Generator::new();
+    let first = generator.generate(100_000, 5);
+    let regressed = generator.generate(99_999, 5);
     assert!(regressed > first);
     assert_eq!(regressed.timestamp_ms(), Some(100_000));
-    assert_eq!(gen.last_timestamp_ms(), Some(100_000));
-    let forward = gen.generate(100_001, 5);
+    assert_eq!(generator.last_timestamp_ms(), Some(100_000));
+    let forward = generator.generate(100_001, 5);
     assert!(forward > regressed);
     assert_eq!(forward.rand_a(), Some(0), "new tick restarts the counter");
 }
@@ -117,9 +117,9 @@ fn clock_regression_is_clamped_to_last_timestamp() {
 /// Track C183: Nil and Max bound every UUIDv7.
 #[test]
 fn nil_and_max_bound_all_v7() {
-    let mut gen = UuidV7Generator::new();
+    let mut generator = UuidV7Generator::new();
     for ts in [0u64, 1, 1_700_000_000_000, MAX_TIMESTAMP_MS - 1] {
-        let uuid = gen.generate(ts, MAX_RAND_B);
+        let uuid = generator.generate(ts, MAX_RAND_B);
         assert!(Uuid::NIL < uuid, "Nil is below every v7");
         assert!(uuid < Uuid::MAX, "every v7 is below Max");
     }
@@ -132,11 +132,11 @@ fn nil_and_max_bound_all_v7() {
 /// a later tick with counter 0 beats any earlier-tick UUID.
 #[test]
 fn later_millisecond_sorts_after_whole_burst() {
-    let mut gen = UuidV7Generator::new();
-    let mut last_burst = gen.generate(55_000, MAX_RAND_B);
+    let mut generator = UuidV7Generator::new();
+    let mut last_burst = generator.generate(55_000, MAX_RAND_B);
     for _ in 0..100 {
-        last_burst = gen.generate(55_000, MAX_RAND_B);
+        last_burst = generator.generate(55_000, MAX_RAND_B);
     }
-    let next_tick = gen.generate(55_001, 0);
+    let next_tick = generator.generate(55_001, 0);
     assert!(next_tick > last_burst);
 }

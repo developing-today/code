@@ -75,3 +75,40 @@ synthesize versions that are absent from the list.
 ```sh
 cd pkgs/id && roc test packages/id-semver/tests/package.roc
 ```
+
+`VersionRange.explain_any(range, candidate)` reports `Matched`,
+`OutsideRange`, or `PrereleaseExcluded` for existing range expressions.
+It distinguishes a prerelease that meets some branch's bounds but is
+not admitted by that branch's prerelease policy. A match in any other
+branch wins. Invalid range and version inputs remain separate errors.
+
+`VersionRange.explain_bounded(range, candidates, maximum)` reports the same
+reasons for a batch, preserving original order, metadata and repeated
+inputs. It validates the whole range first and rejects an oversized list
+before parsing candidates. A malformed candidate rejects the batch without
+partial results.
+
+`Semver.bump_core(text, CorePart.Major|Minor|Patch)` previews an explicit
+numeric increment and resets lower core components to zero. It drops
+prerelease and build metadata; for example, a patch bump from `1.2.3-rc.1`
+is `1.2.4`, not promotion to `1.2.3`. Decimal carry is exact even beyond
+machine-sized integers, and the result must still fit the 512-byte
+version limit. This does not choose a bump, create a tag, or publish.
+
+`Semver.release_core(text)` returns the strictly validated numeric core
+with prerelease and build metadata removed, without incrementing a field.
+For example, `1.2.3-rc.1+ci.7` previews as `1.2.3`, whereas a patch
+`bump_core` previews `1.2.4`. Neither API tags or publishes anything.
+
+`VersionRange.compare_bounded(before, after, candidates, maximum)` reports
+whether each supplied version matches the old and new expressions. Rows
+preserve input order, metadata and repeated candidates. It validates both
+expressions before checking the candidate budget and rejects the whole
+comparison on malformed versions. This is not a claim that two ranges are
+equivalent for versions outside the supplied list.
+
+`VersionRange.compare_counts_bounded` summarizes those same bounded
+candidates as added, removed, retained, or excluded by both ranges.
+Repeated candidates count separately. The same validation order and
+errors apply, and this does not establish compatibility for versions
+outside the candidate set.

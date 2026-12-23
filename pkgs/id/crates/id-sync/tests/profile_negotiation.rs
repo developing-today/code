@@ -676,3 +676,142 @@ fn negotiation_r2_regression_guards() {
         Err(NegotiationError::Frame(_))
     ));
 }
+
+/// Oracle: `NegotiatedSession(Thin)` rejects any non-zero flag bit (not only
+/// `FLAG_FRAGMENTED`) and strictly rejects out-of-order extension TLVs, matching
+/// `thin_codec` and `id-hw-shell`.
+#[test]
+fn oracle_negotiated_thin_enforces_zero_flags_and_sorted_tlvs() {
+    use id_sync::wire_frame::{FLAG_COMPRESSED, FLAG_ENCRYPTED};
+
+    let mut srv = ProfileSession::new(
+        SessionRole::Responder,
+        NegotiationConfig::server_all_profiles(),
+        false,
+    )
+    .unwrap();
+    let mut cli = ProfileSession::new(
+        SessionRole::Initiator,
+        NegotiationConfig::for_profile(WireProfile::Thin),
+        false,
+    )
+    .unwrap();
+    let hello = cli.start_hello([1; 32], None, 1, [0x22; 16]).unwrap();
+    let (thin, _) = srv.accept_hello_frame(&hello, [2; 32], None, 2).unwrap();
+
+    let meta = FrameMetadata {
+        profile: WireProfile::Thin,
+        qos: QosTier::ControlCritical,
+        sync_state: SyncState::Live,
+        interest: Some(InterestScope::SingleRoom("lobby".to_owned())),
+    };
+    for bad_flag in [FLAG_COMPRESSED, FLAG_ENCRYPTED, 0x80] {
+        assert!(
+            matches!(
+                thin.encode_frame(
+                    FrameKind::Direct,
+                    bad_flag,
+                    [1; 32],
+                    None,
+                    1,
+                    1,
+                    1,
+                    &meta,
+                    vec![],
+                    b"x".to_vec(),
+                ),
+                Err(NegotiationError::FeatureDisallowed {
+                    profile: WireProfile::Thin,
+                    feature: "nonzero_flags",
+                })
+            ),
+            "expected Thin rejection for flag {bad_flag:#04x}"
+        );
+    }
+
+    let valid_bytes = thin
+        .encode_frame(
+            FrameKind::Direct,
+            0,
+            [1; 32],
+            None,
+            1,
+            1,
+            1,
+            &meta,
+            vec![],
+            b"x".to_vec(),
+        )
+        .unwrap();
+    let mut unsorted = FrameV1::decode(&valid_bytes).unwrap();
+    unsorted.extensions.swap(0, 1);
+    assert!(matches!(
+        thin.decode_frame(&unsorted.encode().unwrap()),
+        Err(NegotiationError::InvalidMetadata(_))
+    ));
+}
+
+/// Oracle: `CapabilityReject` preserves `schema_minor` on both header and payload
+/// via `build_reject_frame_with_minor`, and `handle_response_frame` rejects a
+/// tampered `frame.minor` that disagrees with `reject.schema_minor`.
+#[test]
+fn oracle_capability_reject_preserves_and_validates_frame_minor() {
+    let nonce = [0x77; 16];
+    let reject_frame = ProfileSession::build_reject_frame_with_minor(
+        &NegotiationError::NoCommonMinor,
+        3,
+        nonce,
+        [2; 32],
+        Some([1; 32]),
+        50,
+    )
+    .unwrap();
+    assert_eq!(reject_frame.minor, 3);
+    match NegotiationMessage::from_frame(&reject_frame).unwrap() {
+        NegotiationMessage::Reject(r) => {
+            assert_eq!(r.schema_minor, 3);
+            assert_eq!(r.nonce, nonce);
+        }
+        other => panic!("expected Reject, got {other:?}"),
+    }
+
+    let mut cli_ok = ProfileSession::new(
+        SessionRole::Initiator,
+        NegotiationConfig::for_profile(WireProfile::Standard),
+        false,
+    )
+    .unwrap();
+    let _ = cli_ok.start_hello([1; 32], Some([2; 32]), 10, nonce).unwrap();
+    assert!(matches!(
+        cli_ok.handle_response_frame(&reject_frame),
+        Err(NegotiationError::RemoteRejected { .. })
+    ));
+
+    let mut tampered = reject_frame.clone();
+    tampered.minor = 2;
+    let mut cli_bad = ProfileSession::new(
+        SessionRole::Initiator,
+        NegotiationConfig::for_profile(WireProfile::Standard),
+        false,
+    )
+    .unwrap();
+    let _ = cli_bad.start_hello([1; 32], Some([2; 32]), 10, nonce).unwrap();
+    assert!(matches!(
+        cli_bad.handle_response_frame(&tampered),
+        Err(NegotiationError::Malformed(_))
+    ));
+}
+
+/// Oracle: `validate_room_id` rejects ZWNJ (`U+200C`), ZWJ (`U+200D`),
+/// soft-hyphen (`U+00AD`), and word-joiner (`U+2060`).
+#[test]
+fn oracle_validate_room_id_rejects_invisible_joiners_and_soft_hyphen() {
+    for ch in ['\u{00ad}', '\u{200c}', '\u{200d}', '\u{2060}'] {
+        let bad = format!("room{ch}a");
+        assert!(
+            id_sync::profile_negotiation::validate_room_id(&bad).is_err(),
+            "validate_room_id allowed {ch:?}"
+        );
+    }
+}
+

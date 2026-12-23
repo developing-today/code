@@ -203,7 +203,7 @@ async function exercise(page, mf) {
     assert.equal(guest.actor.admin, false);
     assert.deepEqual(guest.namespaces, []);
     const listing = {namespace: clientHeaders["x-publisher"], name: "Visitor", version: "1",
-      kind: "app", description: "demo", platforms: ["Web"], topology: "local"};
+      kind: "app", description: "demo", platforms: ["Web"], topology: "local", primaryGenre: "utility"};
     const denied = await mf.dispatchFetch(home + "api", {
       method: "POST", headers: {...clientHeaders, origin, "content-type": "application/json"},
       body: JSON.stringify({op: "publish", listing, filename: "visitor.dat", base64: "YWJj"}),
@@ -313,8 +313,9 @@ async function exercise(page, mf) {
     assert.equal(await page.isChecked("#auto-cloud"),true);
     const sheet = async ()=>JSON.parse(await page.textContent("#records")).values.A2;
     const editSheet = async value=>{
-      await page.fill("#command","set A2 "+value);
-      await page.press("#command","Enter");
+      await page.fill('#surface form[data-form="set_cell"] [name="cell"], #surface input[name="cell"]',"A2");
+      await page.fill('#surface form[data-form="set_cell"] [name="expr"], #surface input[name="expr"]',String(value));
+      await page.click('#surface button:has-text("Set Cell")');
       assert.equal(await sheet(),value);
     };
     const progress = async (op,action)=>{

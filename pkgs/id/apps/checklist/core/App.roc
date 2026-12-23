@@ -164,6 +164,7 @@ dispatch = |model, raw_ev| {
             "filter" => handle_filter(model, cmd.args)
             "locale" => handle_locale(model, cmd.args)
             "export_vtodo" => handle_export_vtodo(model, cmd.args)
+            "graph" => handle_graph(model, cmd.args)
             "sync" => handle_sync(model, cmd.args)
             "syncall" => sync_all(model)
             "conflicts" => { ..model, last_msg: conflict_report(current_ops(model)) }
@@ -243,7 +244,7 @@ cancel_edit : Model -> Model
 cancel_edit = |model| { ..model, editing: Bool.False, last_msg: "EDIT cancelled" }
 
 help_text : Str
-help_text = "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ> | sync <from> <to> | syncall | conflicts | quit"
+help_text = "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ> | graph [export] | sync <from> <to> | syncall | conflicts | quit"
 
 handle_as : Model, List(Str) -> Model
 handle_as = |model, args| {
@@ -506,6 +507,21 @@ vtodo_task_problem = |problem| match problem {
     Icalendar.TaskProblem.DuplicateUid => "duplicate_uid"
     Icalendar.TaskProblem.TitleTooLong => "title_too_long"
     Icalendar.TaskProblem.BadTitleControl => "invalid_title"
+}
+
+handle_graph : Model, List(Str) -> Model
+handle_graph = |model, args| {
+    sub = arg(args, 0)
+    if sub == "export" {
+        exported = graph_records_of(all_items(current_ops(model)))
+        { ..model, last_msg: if exported == "" { "GRAPH_EXPORT empty" } else { exported } }
+    } else if sub == "" {
+        items = all_items(current_ops(model))
+        lists = names_of(items)
+        { ..model, last_msg: "GRAPH items=${U64.to_str(List.len(items))} lists=${U64.to_str(List.len(lists))}" }
+    } else {
+        { ..model, last_msg: "ERROR: usage: graph [export]" }
+    }
 }
 
 ## Author an edit to an existing item. The new operation supersedes every
@@ -834,7 +850,7 @@ view = |model| layout(model, 80, 24)
 
 layout : Model, U64, U64 -> Str
 layout = |model, width, height| {
-    if exporting_calendar(model) {
+    if exporting_calendar(model) or exporting_graph(model) {
         model.last_msg
     } else {
         checklist_layout(model, width, height)
@@ -843,6 +859,9 @@ layout = |model, width, height| {
 
 exporting_calendar : Model -> Bool
 exporting_calendar = |model| Str.starts_with(model.last_msg, "BEGIN:VCALENDAR\r\n")
+
+exporting_graph : Model -> Bool
+exporting_graph = |model| Str.starts_with(model.last_msg, "id.checklist/v1:")
 
 checklist_layout : Model, U64, U64 -> Str
 checklist_layout = |model, width, height| {
@@ -927,7 +946,7 @@ checklist_layout = |model, width, height| {
 
 stdio_view : Model -> Str
 stdio_view = |model| {
-    if exporting_calendar(model) {
+    if exporting_calendar(model) or exporting_graph(model) {
         model.last_msg
     } else {
         ops = current_ops(model)
@@ -978,8 +997,51 @@ records = |model| {
         { key: "conflicts", value: RocJson.String(describe_conflicts(items)) },
         { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         { key: "last_msg", value: RocJson.String(model.last_msg) },
+        { key: "graph_records", value: RocJson.String(graph_records_of(live)) },
     ]))
 }
+
+## Emit newline-delimited ID-graph triples (subject<TAB>predicate<TAB>json_object)
+## under id.checklist/v1 for each reconciled live checklist item.
+graph_records_of : List(Item) -> Str
+graph_records_of = |items| {
+    lines = List.fold(items, [], |acc, it| {
+        subject = "id.checklist/v1:${encode_id_component(it.list)}:item:${encode_id_component(it.uid)}"
+        done_j = if it.done { "true" } else { "false" }
+        List.concat(acc, [
+            triple_line(subject, "type", Line.json_quote("checklist_item")),
+            triple_line(subject, "list", Line.json_quote(it.list)),
+            triple_line(subject, "id", Line.json_quote(it.uid)),
+            triple_line(subject, "text", Line.json_quote(it.text)),
+            triple_line(subject, "done", done_j),
+            triple_line(subject, "author", Line.json_quote(it.author)),
+        ])
+    })
+    Str.join_with(lines, "\n")
+}
+
+triple_line : Str, Str, Str -> Str
+triple_line = |subject, predicate, obj| "${subject}\t${predicate}\t${obj}"
+
+encode_id_component : Str -> Str
+encode_id_component = |text| {
+    encoded = List.fold(Str.to_utf8(text), [], |out, b| {
+        is_unreserved =
+            (b >= 65 and b <= 90) or
+            (b >= 97 and b <= 122) or
+            (b >= 48 and b <= 57) or
+            b == 45 or b == 95 or b == 46
+        if is_unreserved {
+            List.append(out, b)
+        } else {
+            List.concat(out, [37, hex_upper(b / 16), hex_upper(b % 16)])
+        }
+    })
+    bytes_to_str(encoded)
+}
+
+hex_upper : U8 -> U8
+hex_upper = |n| if n < 10 { 48 + n } else { 55 + n }
 
 ## An operation as one tab-separated line; the text is last because it may
 ## hold any text but a tab.
@@ -1602,3 +1664,57 @@ expect {
         and snapshot(restore(snapshot(edited))) == snapshot(edited)
     })
 }
+
+# ID Graph emission: records().graph_records stays scoped to the open list,
+# graph export emits all live reconciled items across lists, and deleted items
+# are excluded from both.
+expect {
+    empty_exp = update(init(0), 1, "graph export")
+    m = run(init(0), [
+        "list home",
+        "{\"form_id\":\"add_task\",\"action_id\":\"add_task\",\"values\":{\"id\":\"h1\",\"text\":\"Paint \\\"wall\\\" \\\\ ceiling\"}}",
+        "list groceries",
+        "add m1 Milk",
+        "check m1",
+        "add d1 Drop me",
+        "delete d1",
+    ])
+    m_sum = update(m, 1, "graph")
+    m_exp = update(m, 1, "graph export")
+    exported = stdio_view(m_exp)
+    rec = records(m)
+    empty_exp.last_msg == "GRAPH_EXPORT empty"
+    and m_sum.last_msg == "GRAPH items=2 lists=2"
+    and Str.contains(exported, "id.checklist/v1:home:item:h1\ttype\t\"checklist_item\"")
+    and Str.contains(exported, "id.checklist/v1:home:item:h1\ttext\t\"Paint \\\"wall\\\" \\\\ ceiling\"")
+    and Str.contains(exported, "id.checklist/v1:groceries:item:m1\tdone\ttrue")
+    and Str.contains(exported, "id.checklist/v1:groceries:item:m1\tauthor\t\"alice\"")
+    and !Str.contains(exported, "Drop me")
+    and !Line.has_escape(exported)
+    and layout(m_exp, 80, 24) == exported
+    and Str.contains(rec, "\"graph_records\":\"id.checklist/v1:groceries:item:m1\\ttype\\t\\\"checklist_item\\\"")
+    and !Str.contains(rec, "Paint")
+    and !Str.contains(rec, "Drop me")
+}
+
+expect {
+    # Subject percent-encoding isolates punctuation in item ids.
+    g = graph_records_of([
+        {
+            uid: "a:b/c",
+            list: "todo",
+            author: "alice",
+            text: "Check\tescaping",
+            done: Bool.False,
+            rank: 1,
+            text_conflict: Bool.False,
+            done_conflict: Bool.False,
+            rank_conflict: Bool.False,
+            deleted: Bool.False,
+        },
+    ])
+    Str.contains(g, "id.checklist/v1:todo:item:a%3Ab%2Fc\ttype\t\"checklist_item\"")
+    and Str.contains(g, "id.checklist/v1:todo:item:a%3Ab%2Fc\ttext\t\"Check\\tescaping\"")
+    and !Line.has_escape(g)
+}
+

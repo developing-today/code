@@ -15,3 +15,8 @@ Ghost decisions use one flood of the player's connected area, adding each
 reachable cell to the frontier once. Ghost selection preserves the existing
 north/east/south/west tie order for chase and flee. An isolated ghost stays
 put. The rules and checkpoint replay format do not change.
+
+`Maze.legal_moves(state)` lists accepted controls in north, east, south,
+west, wait order, without consuming a turn. A won or lost maze has no
+accepted controls. A blocked direction is omitted, but a move that
+would put the player in danger can still be legal.

@@ -48,9 +48,9 @@ Five binaries exist in the workspace: three by Cargo's implicit
 declared by explicit `[[bin]]` sections in their `Cargo.toml`
 (`id-bevy-presenter`, `id-import-atproto`).
 
-- **The CLI** (`id`, from the root package). 47 top-level commands and
-  214 leaf commands in the non-web profile (plus `login serve` with web
-  support; recounted from Clap source on 2026-12-19, parser definitions in
+- **The CLI** (`id`, from the root package). 50 top-level commands and
+  237 leaf commands in the non-web profile (plus `login serve` with web
+  support; recounted from live Clap 2026-12-22, parser definitions in
   `crates/id-cli/src/cli/`). The 2026-12-03 recount found 230 distinct
   long flags by a balanced scan of every `#[arg(... long ...)]` field
   in `crates/id-cli/src/cli/*.rs`, test modules excluded: an explicit
@@ -137,7 +137,7 @@ The general MCP gateway has a stdio host; graph publication resolution and endpo
    eight functions: `init`, `update`, `view`, `layout`, `records`,
    `wants`, `snapshot`, and `restore`.
 2. **Compile.** The program compiles to an import-free Wasm module under
-   Plaza ABI v1: the module exports `memory` plus 14 `plaza_*` exports
+   Plaza ABI v1: the module may export `memory` plus 16 `plaza_*` export names
    and imports nothing — no WASI, no filesystem, no network, no clock,
    no randomness. Nine Roc guest apps ship in the tree (surveyed
    2026-11-23), including the packaged two-player tic-tac-toe in

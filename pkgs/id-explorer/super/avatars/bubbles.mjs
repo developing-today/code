@@ -420,7 +420,11 @@ export function createBubbleManager(opts = {}) {
   }
 
   function postChat(msg) {
-    if (!msg || typeof msg !== "object" || !isSafeActorId(msg.senderId)) {
+    if (!msg || typeof msg !== "object") {
+      return { ok: false, reason: "invalid_sender" };
+    }
+    const senderId = msg.senderId;
+    if (!isSafeActorId(senderId)) {
       return { ok: false, reason: "invalid_sender" };
     }
     const now = clockFn();
@@ -430,7 +434,7 @@ export function createBubbleManager(opts = {}) {
     if (!validated.ok) {
       return { ok: false, reason: "invalid_text", detail: validated.reason };
     }
-    if (!consumeChat(msg.senderId)) {
+    if (!consumeChat(senderId)) {
       return { ok: false, reason: "rate_limited" };
     }
 
@@ -439,7 +443,7 @@ export function createBubbleManager(opts = {}) {
       stripPrivateFields({
         id: `bbl-${++seq}`,
         kind: "chat",
-        senderId: msg.senderId,
+        senderId,
         displayName: sanitizeDisplayLabel(msg.displayName, "Guest"),
         text: validated.text,
         room: msg.room === undefined ? "Reception" : msg.room,
@@ -449,13 +453,17 @@ export function createBubbleManager(opts = {}) {
       })
     );
 
-    pushSpeakerBubble(msg.senderId, bubble);
+    pushSpeakerBubble(senderId, bubble);
     pushTranscript(bubble);
     return { ok: true, bubble, entry: bubble };
   }
 
   function sendSticker(msg) {
-    if (!msg || typeof msg !== "object" || !isSafeActorId(msg.senderId)) {
+    if (!msg || typeof msg !== "object") {
+      return { ok: false, reason: "invalid_sender" };
+    }
+    const senderId = msg.senderId;
+    if (!isSafeActorId(senderId)) {
       return { ok: false, reason: "invalid_sender" };
     }
     if (typeof msg.stickerId !== "string" || !Object.hasOwn(STICKER_CATALOG, msg.stickerId)) {
@@ -467,12 +475,12 @@ export function createBubbleManager(opts = {}) {
       if (!isSafeActorId(msg.targetId)) {
         return { ok: false, reason: "invalid_target" };
       }
-      if (msg.targetId === msg.senderId) {
+      if (msg.targetId === senderId) {
         return { ok: false, reason: "self_target_not_allowed" };
       }
       const targetBlocks = toIdSet(msg.targetBlockedIds);
-      const blockedByTarget = targetBlocks.has(msg.senderId) ||
-        (typeof opts.isTargetBlocked === "function" && opts.isTargetBlocked(msg.targetId, msg.senderId));
+      const blockedByTarget = targetBlocks.has(senderId) ||
+        (typeof opts.isTargetBlocked === "function" && opts.isTargetBlocked(msg.targetId, senderId));
       if (blockedByTarget) {
         return { ok: false, reason: "blocked" };
       }
@@ -481,7 +489,7 @@ export function createBubbleManager(opts = {}) {
     const now = clockFn();
     prune(now);
 
-    if (!consumeSticker(msg.senderId)) {
+    if (!consumeSticker(senderId)) {
       return { ok: false, reason: "rate_limited" };
     }
 
@@ -497,7 +505,7 @@ export function createBubbleManager(opts = {}) {
         glyph: spec.glyph,
         color: spec.color,
         animation: spec.animation,
-        senderId: msg.senderId,
+        senderId,
         displayName: sanitizeDisplayLabel(msg.displayName, "Guest"),
         targetId: hasTarget ? msg.targetId : null,
         text: hasTarget ? `${spec.glyph} → ${sanitizeDisplayLabel(msg.targetName, msg.targetId.slice(0, 12))}` : `${spec.glyph} ${spec.label}`,
@@ -508,7 +516,7 @@ export function createBubbleManager(opts = {}) {
       })
     );
 
-    pushSpeakerBubble(msg.senderId, bubble);
+    pushSpeakerBubble(senderId, bubble);
     pushTranscript(bubble);
     return { ok: true, bubble, entry: bubble };
   }

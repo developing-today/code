@@ -31,7 +31,7 @@ through a personal user token has two failure modes, both observed live on
   ID 174792676) covers `code`, `opencode`, and `openchamber`; the
   **personal installation** (dezren39, ID 175747567) covers `dezren39/nix`
   and `dezren39/fleet`.
-- **A filing is verified, or it is a failure.** Every create / comment / close
+- **A filing is verified, or it is a failure.** Every create / comment
   is followed by a readback GET, and the result is compared (title, body,
   state) — plus the labels that were sent, for create. A missing, empty, or
   mismatched readback exits nonzero.
@@ -71,7 +71,7 @@ Same flow the pm-stack services already use (see `../../pm-stack`):
    repo is actually in that installation's scope
    (`GET /installation/repositories`) before writing anything.
 4. Writes go to the plain issues API (`POST /repos/{owner}/{repo}/issues`,
-   `.../issues/{n}/comments`, `PATCH .../issues/{n}`) — comments and closes
+   `.../issues/{n}/comments`) — comments
    ride the same token and the same verification rule.
 5. The generic commands stop after step 3: `token` prints the minted token
    (and nothing else) on stdout; `api` makes one caller-specified REST call
@@ -88,10 +88,10 @@ python3 fleet_paperwork.py create --repo developing-today-forks/opencode \
   --title "Preserved branch: … — decision needed (merge / cherry-pick / drop)" \
   --label priority/low --body-file body.md
 
-# Comment / close (also verified).
+# Comment (also verified).
 python3 fleet_paperwork.py comment --repo developing-today-forks/opencode \
   --issue 1203 --body-file comment.md
-python3 fleet_paperwork.py close --repo developing-today-forks/opencode --issue 1203
+# Review closure on GitHub. Direct close is disabled (#10136).
 
 # Generic access: print an installation token (stdout only — every
 # diagnostic goes to stderr, so the capture is clean), then drive gh or

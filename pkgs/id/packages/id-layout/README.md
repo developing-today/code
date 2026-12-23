@@ -43,3 +43,28 @@ covers_thirds = |vertical, width, height| {
     folded.valid and folded.next == end and List.len(slots) == 3
 }
 ```
+
+`Layout.intersect_rect` intersects two half-open rectangles and
+reports `Empty` for zero overlap, including edge-only contact. It
+clips extents at the coordinate ceiling. Use `Layout.clip_active_slots`
+to crop a solved layout to a local viewport without changing slot IDs
+or display order. Inactive and off-viewport slots are omitted. The
+result does not mutate the layout tree or adjust host focus.
+
+`Layout.focus_step(slots, current_id, direction)` finds the next
+eligible slot in solved display order, wrapping in either direction.
+Only active slots with nonzero width and height are eligible. Missing
+or stale focus starts at the first eligible slot, and no eligible
+slot returns `NotFound`. Pass viewport-clipped slots to limit
+navigation to the visible region. This selects a slot only; the host
+owns key handling and moving actual focus.
+
+`Layout.focus_endpoint(slots, Layout.FocusEndpoint.First)` selects
+the first eligible slot; `Last` selects the last. This gives clients
+a Home/End-style target without requiring previous focus. It uses
+the same eligibility and `NotFound` result as `focus_step`.
+
+`Layout.total_active_area_checked` sums slot areas and returns
+`Overflow` if the exact total cannot fit U64. The convenience
+`total_active_area` saturates at U64 max in that case. Both ignore
+inactive slots and count overlapping active areas separately.

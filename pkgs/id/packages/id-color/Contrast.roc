@@ -29,6 +29,155 @@ Contrast := {}.{
             aaa_large: four_and_half,
         }
     }
+
+    ## True when black text achieves higher contrast against `c` than white text.
+    ## Exact WCAG midpoint on the 10^14 luminance scale: sqrt(0.0525) - 0.05.
+    is_light : Color -> Bool
+    is_light = |c| luminance_scaled(c) >= 17912878474780
+
+    ## Choose black or white foreground text for maximum contrast on `background`.
+    best_text_color : Color -> Color
+    best_text_color = |background| if is_light(background) {
+        { r: 0, g: 0, b: 0 }
+    } else {
+        { r: 255, g: 255, b: 255 }
+    }
+
+    ## Convenience predicate for WCAG AA contrast (3:1 large text, 4.5:1 normal).
+    meets_aa : Color, Color, Bool -> Bool
+    meets_aa = |foreground, background, large_text| {
+        report = evaluate(foreground, background)
+        if large_text { report.aa_large } else { report.aa_normal }
+    }
+
+    ## Convenience predicate for WCAG AAA contrast (4.5:1 large text, 7:1 normal).
+    meets_aaa : Color, Color, Bool -> Bool
+    meets_aaa = |foreground, background, large_text| {
+        report = evaluate(foreground, background)
+        if large_text { report.aaa_large } else { report.aaa_normal }
+    }
+
+    Target := [AaNormal, AaLarge, AaaNormal, AaaLarge].{}
+    Selection := [NoMatch, Chosen(Color)].{}
+    PaletteFailure := [TooManyCandidates].{}
+
+    ## Pick in preference order, with no fallback outside the supplied palette.
+    ## Empty palettes return NoMatch; at most 64 opaque colors are accepted.
+    first_meeting : Color, List(Color), Target -> Try(Selection, PaletteFailure)
+    first_meeting = |background, candidates, target| {
+        if List.len(candidates) > 64 { Err(PaletteFailure.TooManyCandidates) }
+        else {
+            Ok(List.fold(candidates, Selection.NoMatch, |selected, front| match selected {
+                Selection.Chosen(_) => selected
+                Selection.NoMatch => {
+                    if meets_target(front, background, target) { Selection.Chosen(front) } else { Selection.NoMatch }
+                }
+            }))
+        }
+    }
+
+    SurfacePaletteFailure := [EmptyBackgrounds, TooManyBackgrounds, TooManyCandidates].{}
+
+    ## Pick the first preferred foreground that passes on every background.
+    ## Accept 1–16 backgrounds and up to 64 preferred foregrounds.
+    first_meeting_all : List(Color), List(Color), Target -> Try(Selection, SurfacePaletteFailure)
+    first_meeting_all = |backgrounds, candidates, target| {
+        if List.is_empty(backgrounds) { Err(SurfacePaletteFailure.EmptyBackgrounds) }
+        else if List.len(backgrounds) > 16 { Err(SurfacePaletteFailure.TooManyBackgrounds) }
+        else if List.len(candidates) > 64 { Err(SurfacePaletteFailure.TooManyCandidates) }
+        else {
+            Ok(List.fold(candidates, Selection.NoMatch, |selected, front| match selected {
+                Selection.Chosen(_) => selected
+                Selection.NoMatch =>
+                    if List.all(backgrounds, |back| meets_target(front, back, target)) {
+                        Selection.Chosen(front)
+                    } else { Selection.NoMatch }
+            }))
+        }
+    }
+
+    meets_target : Color, Color, Target -> Bool
+    meets_target = |foreground, background, target| {
+        report = evaluate(foreground, background)
+        match target {
+            Target.AaNormal => report.aa_normal
+            Target.AaLarge => report.aa_large
+            Target.AaaNormal => report.aaa_normal
+            Target.AaaLarge => report.aaa_large
+        }
+    }
+
+    ## Format a report's rounded contrast ratio as `"R.CC:1"` (e.g. `"4.48:1"`).
+    ratio_str : Report -> Str
+    ratio_str = |report| {
+        whole = report.ratio_hundredths / 100
+        frac = report.ratio_hundredths % 100
+        frac_str = if frac < 10 {
+            Str.concat("0", U64.to_str(frac))
+        } else {
+            U64.to_str(frac)
+        }
+        Str.join_with([U64.to_str(whole), ".", frac_str, ":1"], "")
+    }
+
+    ## Format an opaque sRGB color as lowercase `"#rrggbb"`.
+    to_hex : Color -> Str
+    to_hex = |c| Str.from_utf8_lossy([
+        35,
+        hex_digit(U8.shr_zf_wrap(c.r, 4)),
+        hex_digit(U8.bitwise_and(c.r, 15)),
+        hex_digit(U8.shr_zf_wrap(c.g, 4)),
+        hex_digit(U8.bitwise_and(c.g, 15)),
+        hex_digit(U8.shr_zf_wrap(c.b, 4)),
+        hex_digit(U8.bitwise_and(c.b, 15)),
+    ])
+
+    ## Parse a 6-digit hex color (`"#rrggbb"` or `"rrggbb"`, case-insensitive).
+    from_hex : Str -> Try(Color, [InvalidHex])
+    from_hex = |text| {
+        raw = Str.to_utf8(text)
+        digits = if List.len(raw) == 7 and (List.get(raw, 0) ?? 0) == 35 {
+            List.drop_first(raw, 1)
+        } else {
+            raw
+        }
+        if List.len(digits) != 6 {
+            Err(InvalidHex)
+        } else {
+            match (
+                parse_hex_byte(digits, 0),
+                parse_hex_byte(digits, 2),
+                parse_hex_byte(digits, 4),
+            ) {
+                (Ok(r), Ok(g), Ok(b)) => Ok({ r, g, b })
+                _ => Err(InvalidHex)
+            }
+        }
+    }
+}
+
+hex_digit : U8 -> U8
+hex_digit = |n| if n < 10 { 48 + n } else { 87 + n }
+
+parse_nibble : U8 -> Try(U8, [InvalidHex])
+parse_nibble = |b| if b >= 48 and b <= 57 {
+    Ok(b - 48)
+} else if b >= 97 and b <= 102 {
+    Ok(b - 87)
+} else if b >= 65 and b <= 70 {
+    Ok(b - 55)
+} else {
+    Err(InvalidHex)
+}
+
+parse_hex_byte : List(U8), U64 -> Try(U8, [InvalidHex])
+parse_hex_byte = |bytes, offset| {
+    hi_b = List.get(bytes, offset) ?? 0
+    lo_b = List.get(bytes, offset + 1) ?? 0
+    match (parse_nibble(hi_b), parse_nibble(lo_b)) {
+        (Ok(hi), Ok(lo)) => Ok(hi * 16 + lo)
+        _ => Err(InvalidHex)
+    }
 }
 
 channel : U8 -> U64

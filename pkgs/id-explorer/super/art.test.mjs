@@ -50,7 +50,8 @@ test('scale & fall oracle (S5.7, S8.9) • small/medium/large/unknown scale spri
   assert.deepEqual(SCALE_FACTORS,{small:0.82,medium:1.0,large:1.28})
   const {avatar}=art({player:{id:'p'},online:()=>true})
   for(const [scaleClass,expected] of [['small',0.82],['medium',1.0],['large',1.28],['unknown',1.0]]){
-    const {c,scales,ellipses,rotates,balanced}=recorder()
+    let arcs=0
+    const {c,paints,scales,ellipses,rotates,balanced}=recorder({arc(){arcs++}})
     avatar(c,{id:'peer',x:100,y:200,emote:'fall',scaleClass,face:1})
     balanced()
     assert.ok(Math.abs(scales[0][0]-expected)<1e-9)
@@ -58,6 +59,8 @@ test('scale & fall oracle (S5.7, S8.9) • small/medium/large/unknown scale spri
     assert.ok(Math.abs(ellipses[0][2]-22*expected)<1e-9)
     assert.ok(Math.abs(ellipses[0][3]-5*expected)<1e-9)
     assert.ok(rotates.some(a=>Math.abs(a-Math.PI*0.46)<1e-9))
+    assert.ok(paints.includes('#ffe883'),'fall pose must render dizzy star glints')
+    assert.ok(arcs>=1,'fall pose must render dizzy arc above fallen head')
   }
 })
 
@@ -554,4 +557,94 @@ test('live api.skin & overrides oracle • avatar() and cabinet() read mutated, 
   lateApi.skin={neon:['#66dd11','#66dd22'],overrides:{coat:'#ee0001',trim:'#ee0002',skinTint:'#ee0003',ink:'#ee0004'}}
   assert.ok(hasAll(paintColors(c=>late.avatar(c,{id:'late',x:0,y:0})),['#ee0001','#ee0002','#ee0003','#ee0004']))
   assert.ok(paintColors(c=>late.cabinet(c,{x:0,y:0,game:{id:'g2',title:'Late'},facing:'south'})).some(c=>c==='#66dd11'||c==='#66dd22'))
+})
+
+test('p3 portrait parity oracle (Refs #27683) • avatar() decodes and renders both p2: and p3: variants via portraits.mjs without falling back',async t=>{
+  const portraits=await import('../community/portraits.mjs')
+  const descriptors=['DOMParser','XMLSerializer','Image'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)])
+  t.after(()=>{for(const [k,d] of descriptors){if(d)Object.defineProperty(globalThis,k,d);else delete globalThis[k]}})
+
+  const parsedSources=[]
+  const serialized=[]
+  globalThis.DOMParser=class{
+    parseFromString(source,mime){
+      assert.equal(mime,'image/svg+xml')
+      parsedSources.push(source)
+      // Verify the real SVG places the face <g transform="..."> directly before <g class="id-portrait-effect">.
+      const match=/<g transform="([^"]+)">([\s\S]*?)<\/g><g class="id-portrait-effect">/.exec(source)
+      assert.ok(match,'real portraitSVG must place a transformed face <g> immediately before .id-portrait-effect')
+      const faceNode={
+        localName:'g',
+        hasAttribute:attr=>attr==='transform',
+        transform:match[1],
+      }
+      return {
+        documentElement:{
+          querySelector:sel=>sel==='.id-portrait-effect'?{previousElementSibling:faceNode}:null,
+          replaceChildren(node){this.child=node},
+          setAttribute(){},
+        },
+      }
+    }
+  }
+  globalThis.XMLSerializer=class{
+    serializeToString(svg){
+      const out=`<svg width="96" height="96"><g transform="${svg.child.transform}"></g></svg>`
+      serialized.push(out)
+      return out
+    }
+  }
+  globalThis.Image=class{complete=true;naturalWidth=96;src=''}
+
+  const decoded=[]
+  let fallbackCalls=0
+  const profiles={
+    decodePortrait(v){decoded.push(v);return portraits.decodePortrait(v)},
+    portraitFor(id){fallbackCalls++;return portraits.portraitFor(id)},
+    portraitSVG:(...args)=>portraits.portraitSVG(...args),
+  }
+
+  const p2Variant=portraits.encodePortrait(portraits.portraitFor('u-p2-test',1))
+  const p3Variant=portraits.encodePortrait(portraits.portraitV3('u-p3-test',2))
+  assert.match(p2Variant,/^p2:[0-9a-z]{8}$/)
+  assert.match(p3Variant,/^p3:[0-9a-z]{10}$/)
+
+  const drawn=[]
+  const {avatar}=art({player:{id:'me'},profiles,online:()=>true})
+  avatar(recorder({drawImage:(...args)=>drawn.push(args)}).c,{id:'u-p2-test',avatar:p2Variant,x:0,y:0})
+  avatar(recorder({drawImage:(...args)=>drawn.push(args)}).c,{id:'u-p3-test',avatar:p3Variant,x:0,y:0})
+
+  assert.deepEqual(decoded,[p2Variant,p3Variant],'both p2: and p3: variants must be passed to decodePortrait')
+  assert.equal(fallbackCalls,0,'valid p2: and p3: variants must not fall back to portraitFor')
+  assert.equal(parsedSources.length,2)
+  assert.equal(serialized.length,2)
+  assert.equal(drawn.length,2,'both p2: and p3: portraits must draw via drawImage')
+  assert.ok(parsedSources[1].includes('id-portrait-trim'),'p3 SVG must include edition-3 trim group')
+})
+
+test('Peer tell oracle • flushed cheeks, stronger sway and a stationary heavy marker in still mode',t=>{
+  let now=2000
+  t.mock.method(Date,'now',()=>now)
+  const draw=(drunk,still=false)=>{
+    const {avatar}=art({player:{id:'me'},online:()=>true,stage:()=>({still})})
+    const rec=recorder()
+    avatar(rec.c,{id:'peer',x:40,y:50,drunk,emote:'',color:'#114488'})
+    rec.balanced()
+    return rec
+  }
+  const sober=draw(0),warm=draw(.3),heavy=draw(.9)
+  assert.ok(!sober.paints.includes('#ff6e78'))
+  assert.ok(warm.paints.includes('#ff6e78'))
+  assert.ok(!warm.paints.includes('#ffe883'))
+  assert.ok(heavy.paints.includes('#ffe883'))
+  const sway=p=>Math.abs(p.rotates[0]-sober.rotates[0])
+  assert.ok(sway(warm)>0&&sway(heavy)>sway(warm))
+  // The base sprite has fixed arm rotations even in still mode.
+  const neutral=draw(0,true).rotates
+  for(const time of [2000,2750]){
+    now=time
+    const still=draw(.9,true)
+    assert.ok(still.paints.includes('#ffe883'))
+    assert.deepEqual(still.rotates,neutral)
+  }
 })

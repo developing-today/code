@@ -3,6 +3,8 @@ id = "bridge-builder"
 name = "Bridge Builder"
 version = "0.1.0"
 description = "Brace a deck across a gap with beams and cables under a budget, then send the truck over. Loads settle on a fixed beat, overloaded members break and failures cascade, the same way every time."
+primary_genre = "simulation"
+genres = ["simulation", "sandbox"]
 
 [program]
 kind = "roc-world"

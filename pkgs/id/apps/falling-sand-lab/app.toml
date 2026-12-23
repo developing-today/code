@@ -3,6 +3,8 @@ id = "falling-sand-lab"
 name = "Falling Sand Lab"
 version = "0.1.0"
 description = "An element sandbox on a 40 by 20 grid: sand, water, oil, fire, wood, acid and wall, with smoke from burning. Seeded and replayable, runs on the host's tick clock; paint with clicks or text commands."
+primary_genre = "simulation"
+genres = ["simulation", "sandbox"]
 
 [program]
 kind = "roc-world"
@@ -18,4 +20,4 @@ default_surface = "text"
 line_mode = true
 wasm_bundle = "web/falling-sand-lab-web.wasm"
 purity = "impure"
-permissions = ["time.tick"]
+permissions = ["time.tick", "graph", "graph.read"]

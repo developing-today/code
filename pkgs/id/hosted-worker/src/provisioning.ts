@@ -232,3 +232,173 @@ export function validateEnablement(config: EnablementConfig, evidence: AccountEv
   issuedPlans.add(plan);
   return plan;
 }
+
+export interface EnablementFailureDetail {
+  code: string;
+  message: string;
+}
+
+export type EnablementDiagnostic =
+  | { ok: true; plan: EnablementPlan }
+  | { ok: false; failures: readonly EnablementFailureDetail[] };
+
+export interface BatchEnablementRefusal {
+  jurisdiction: string | null;
+  code: string;
+  message: string;
+}
+
+export interface BatchEnablementReport {
+  ready: readonly EnablementPlan[];
+  refused: readonly BatchEnablementRefusal[];
+  allReady: boolean;
+}
+
+/** Collect every failing provisioning check for one jurisdiction without
+ * short-circuiting on the first error. When all checks pass, delegates to
+ * `validateEnablement` so the returned plan is registered in `issuedPlans`. */
+export function diagnoseEnablement(config: EnablementConfig, evidence: AccountEvidence): EnablementDiagnostic {
+  const failures: EnablementFailureDetail[] = [];
+  const rawJurisdiction = config.jurisdiction;
+  let jurisdiction: Jurisdiction | null = null;
+
+  if (rawJurisdiction === undefined || rawJurisdiction === "") {
+    failures.push({
+      code: "missing_jurisdiction",
+      message: "no jurisdiction is configured; production enablement requires an explicit jurisdiction",
+    });
+  } else if (!(SUPPORTED_JURISDICTIONS as readonly string[]).includes(rawJurisdiction)) {
+    failures.push({
+      code: "unsupported_jurisdiction",
+      message: `configured jurisdiction "${rawJurisdiction}" is not supported; failing closed`,
+    });
+  } else {
+    jurisdiction = rawJurisdiction as Jurisdiction;
+  }
+
+  if (config.restrictedNamespace !== true) {
+    failures.push({
+      code: "unrestricted_fallback_forbidden",
+      message:
+        "production enablement requires the jurisdiction-restricted Durable Object namespace; unrestricted fallback is forbidden",
+    });
+  }
+
+  if (!config.durableObjectBinding) {
+    failures.push({
+      code: "missing_do_binding",
+      message: "no Durable Object binding is configured for the restricted namespace; failing closed",
+    });
+  }
+
+  if (jurisdiction !== null) {
+    const jx = evidence.jurisdictions[jurisdiction];
+    if (!jx) {
+      failures.push({
+        code: "jurisdiction_unverified",
+        message: `no deployed-account evidence for jurisdiction "${jurisdiction}"; failing closed`,
+      });
+    } else {
+      if (jx.durableObjects === "unavailable") {
+        failures.push({
+          code: "jurisdiction_unavailable",
+          message: `jurisdiction-restricted Durable Objects are unavailable for "${jurisdiction}" on the deployed account; failing closed`,
+        });
+      } else if (jx.durableObjects !== "supported") {
+        failures.push({
+          code: "jurisdiction_unverified",
+          message: `restricted Durable Object support for "${jurisdiction}" is unverified on the deployed account; failing closed`,
+        });
+      }
+      if (jx.runtimeTypes === "unavailable") {
+        failures.push({
+          code: "unsupported_runtime_types",
+          message: `the deployed runtime/types do not support jurisdiction restriction for "${jurisdiction}"; failing closed`,
+        });
+      } else if (jx.runtimeTypes !== "supported") {
+        failures.push({
+          code: "runtime_types_unverified",
+          message: `runtime/types support for jurisdiction restriction for "${jurisdiction}" is unverified; failing closed`,
+        });
+      }
+    }
+
+    const bucket = config.bucket;
+    if (!bucket) {
+      failures.push({
+        code: "bucket_missing",
+        message: `no R2 bucket is configured for jurisdiction "${jurisdiction}"; failing closed`,
+      });
+    } else {
+      const expectedBinding = BLOBS_BINDING_FOR_JURISDICTION[jurisdiction];
+      if (bucket.binding !== expectedBinding) {
+        failures.push({
+          code: "bucket_binding_mismatch",
+          message: `bucket binding "${bucket.binding}" is not the authoritative binding "${expectedBinding}" for jurisdiction "${jurisdiction}"; failing closed`,
+        });
+      }
+      if (bucket.declaredJurisdiction !== undefined && bucket.declaredJurisdiction !== jurisdiction) {
+        failures.push({
+          code: "bucket_jurisdiction_mismatch",
+          message: `bucket binding "${bucket.binding}" declares jurisdiction "${bucket.declaredJurisdiction}" but the configured jurisdiction is "${jurisdiction}"; failing closed`,
+        });
+      }
+      const bucketEvidence = evidence.buckets.find((b) => b.bucketName === bucket.bucketName);
+      if (!bucketEvidence || bucketEvidence.actualJurisdiction === null) {
+        failures.push({
+          code: "bucket_unverified",
+          message: `bucket "${bucket.bucketName}" has no verified jurisdiction read-back from the R2 API; a declared binding jurisdiction is not verification; failing closed`,
+        });
+      } else if (bucketEvidence.actualJurisdiction !== jurisdiction) {
+        failures.push({
+          code: "bucket_jurisdiction_mismatch",
+          message: `bucket "${bucket.bucketName}" actually resides in jurisdiction "${bucketEvidence.actualJurisdiction}" per the R2 API, not the configured "${jurisdiction}"; failing closed`,
+        });
+      }
+    }
+  }
+
+  if (failures.length > 0) {
+    return { ok: false, failures: Object.freeze(failures) };
+  }
+  return { ok: true, plan: validateEnablement(config, evidence) };
+}
+
+/** Validate a multi-jurisdiction fleet rollout batch against deployed-account
+ * evidence. Duplicate jurisdictions in the same batch are refused fail-closed. */
+export function validateEnablementBatch(
+  configs: readonly EnablementConfig[],
+  evidence: AccountEvidence,
+): BatchEnablementReport {
+  const ready: EnablementPlan[] = [];
+  const refused: BatchEnablementRefusal[] = [];
+  const seenJurisdictions = new Set<string>();
+
+  for (const config of configs) {
+    const rawJx = config.jurisdiction && config.jurisdiction !== "" ? config.jurisdiction : null;
+    if (rawJx !== null && seenJurisdictions.has(rawJx)) {
+      refused.push({
+        jurisdiction: rawJx,
+        code: "duplicate_jurisdiction",
+        message: `duplicate enablement configuration for jurisdiction "${rawJx}" in rollout batch`,
+      });
+      continue;
+    }
+    if (rawJx !== null) seenJurisdictions.add(rawJx);
+    try {
+      ready.push(validateEnablement(config, evidence));
+    } catch (err) {
+      if (err instanceof FailClosed) {
+        refused.push({ jurisdiction: rawJx, code: err.code, message: err.message });
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  return {
+    ready: Object.freeze(ready),
+    refused: Object.freeze(refused),
+    allReady: refused.length === 0 && ready.length === configs.length,
+  };
+}

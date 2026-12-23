@@ -640,9 +640,10 @@ mod tests {
             None,
             NOW + 100,
         );
+        let v1_bindings = [v1];
         let stack_v1 = NamespaceStack::official_only(BindingUpstream {
             authority: "official-channel",
-            bindings: &[v1],
+            bindings: &v1_bindings,
             authorized_publishers: &official_allow,
         });
         let r1 = stack_v1
@@ -665,9 +666,10 @@ mod tests {
             None,
             NOW + 200,
         );
+        let v2_bindings = [v2];
         let stack_v2 = NamespaceStack::official_only(BindingUpstream {
             authority: "official-channel",
-            bindings: &[v2],
+            bindings: &v2_bindings,
             authorized_publishers: &official_allow,
         });
         let r2 = stack_v2
@@ -709,11 +711,12 @@ mod tests {
             NOW + 100,
         );
 
+        let server_bindings = [server_impl];
         let stack = NamespaceStack::new(
             None,
             Some(BindingUpstream {
                 authority: "hosted-server",
-                bindings: &[server_impl],
+                bindings: &server_bindings,
                 authorized_publishers: &server_allow,
             }),
             BindingUpstream {
@@ -779,20 +782,23 @@ mod tests {
             NOW + 100,
         );
 
+        let local_bindings = [local_impl];
+        let server_bindings = [server_impl];
+        let official_bindings = [official_v2];
         let stack = NamespaceStack::new(
             Some(BindingUpstream {
                 authority: "viewer-local",
-                bindings: std::slice::from_ref(&local_impl),
+                bindings: &local_bindings,
                 authorized_publishers: &local_allow,
             }),
             Some(BindingUpstream {
                 authority: "hosted-server",
-                bindings: &[server_impl],
+                bindings: &server_bindings,
                 authorized_publishers: &server_allow,
             }),
             BindingUpstream {
                 authority: "official-channel",
-                bindings: &[official_v2],
+                bindings: &official_bindings,
                 authorized_publishers: &official_allow,
             },
         );
@@ -804,7 +810,7 @@ mod tests {
         assert_eq!(resolved.source, StackSource::Tier(StackTier::LocalOverride));
         assert_eq!(resolved.authority, "viewer-local");
         assert_eq!(resolved.target, LOCAL_TARGET);
-        assert_eq!(resolved.primary_candidate(), Some(&local_impl));
+        assert_eq!(resolved.primary_candidate(), Some(&local_bindings[0]));
     }
 
     /// Oracle: Unison-style pinned-hash build stays immutable at `v1` even when
@@ -862,15 +868,17 @@ mod tests {
             NOW + 500,
         );
 
+        let local_bindings = [local_impl];
+        let server_bindings = [server_impl];
         let stack = NamespaceStack::new(
             Some(BindingUpstream {
                 authority: "viewer-local",
-                bindings: &[local_impl],
+                bindings: &local_bindings,
                 authorized_publishers: &local_allow,
             }),
             Some(BindingUpstream {
                 authority: "hosted-server",
-                bindings: &[server_impl],
+                bindings: &server_bindings,
                 authorized_publishers: &server_allow,
             }),
             BindingUpstream {
@@ -995,20 +1003,23 @@ mod tests {
             NOW + 500,
         );
 
+        let expired_local_bindings = [expired_local];
+        let rogue_server_bindings = [rogue_server];
+        let official_bindings = [official_v1];
         let stack = NamespaceStack::new(
             Some(BindingUpstream {
                 authority: "viewer-local",
-                bindings: &[expired_local],
+                bindings: &expired_local_bindings,
                 authorized_publishers: &local_allow,
             }),
             Some(BindingUpstream {
                 authority: "hosted-server",
-                bindings: &[rogue_server],
+                bindings: &rogue_server_bindings,
                 authorized_publishers: &server_allow,
             }),
             BindingUpstream {
                 authority: "official-channel",
-                bindings: &[official_v1],
+                bindings: &official_bindings,
                 authorized_publishers: &official_allow,
             },
         );
@@ -1141,9 +1152,10 @@ mod tests {
             None,
             NOW + 100,
         );
+        let collision_bindings = [c1.clone(), c2.clone()];
         let stack = NamespaceStack::official_only(BindingUpstream {
             authority: "official-channel",
-            bindings: &[c1.clone(), c2.clone()],
+            bindings: &collision_bindings,
             authorized_publishers: &official_allow,
         });
         let resolved = stack

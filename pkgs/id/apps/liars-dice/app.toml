@@ -3,6 +3,8 @@ id = "liars-dice"
 name = "Liar's Dice"
 version = "0.1.0"
 description = "Liar's Dice for 2 to 6 seats where each viewer sees only its own dice, every roll is committed with SHA-256 before bidding, and each call reveals and checks every commitment."
+primary_genre = "dice"
+genres = ["dice", "push-your-luck"]
 
 [program]
 kind = "roc-world"

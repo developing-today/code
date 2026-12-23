@@ -1,0 +1,29 @@
+{
+  "checked_at": "2026-12-13T15:05:42.258470Z",
+  "interpretation": "Self-logged prune markers prove recorded invocations only within their retained history; they do not establish a complete lifetime history.",
+  "marker_kind": "events_pruned",
+  "read_only": true,
+  "route_started_at": "2026-11-26T13:23:00Z",
+  "selected_fields": ["aggregate counts", "created_at bounds", "keep_days bounds"],
+  "stores": {
+    "d1": {
+      "deleted_total": 189810,
+      "first_run_at": "2026-11-13T11:26:35Z",
+      "keep_days_max": 30,
+      "keep_days_min": 30,
+      "last_run_at": "2026-12-13T11:24:24Z",
+      "run_count": 29,
+      "runs_since_route": 15
+    },
+    "turso": {
+      "deleted_total": 1,
+      "first_run_at": "2026-11-07T05:33:22Z",
+      "keep_days_max": 3650,
+      "keep_days_min": 30,
+      "last_run_at": "2026-11-26T11:18:35Z",
+      "run_count": 23,
+      "runs_since_route": 0
+    }
+  },
+  "table": "events"
+}

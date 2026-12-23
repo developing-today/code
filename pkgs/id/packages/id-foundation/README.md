@@ -35,3 +35,8 @@ expect Duration.format(3661) == "1:01:01"
   `mean` for rounded averages. Count and sum overflow return errors.
 
 Run `roc test tests/package.roc` from this directory for the external consumer.
+
+`Duration.parse_compact` accepts the output of `format_compact`: below
+an hour use one or two minute digits and exactly two second digits, and
+otherwise use the usual `H:MM:SS` form. Minutes and seconds are 0–59.
+The existing `Duration.parse` still requires three fields.

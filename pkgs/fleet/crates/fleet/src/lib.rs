@@ -24,9 +24,9 @@
 //! pure std-only computation over tag records, so it is exposed
 //! ungated — it compiles into every variant's library unchanged.
 
+pub mod deploy_host;
 #[cfg(feature = "generate")]
 pub mod generate;
-pub mod version_core;
 #[cfg(feature = "id")]
 pub mod id_key;
 #[cfg(feature = "id")]
@@ -37,3 +37,4 @@ pub mod id_proxy;
 pub mod id_serve;
 #[cfg(feature = "id")]
 pub mod iroh_identity;
+pub mod version_core;
