@@ -8082,6 +8082,51 @@
     "screenshot": "/try/store/screenshots/hitori.png"
   },
   {
+    "id": "hnefatafl",
+    "title": "Hnefatafl",
+    "version": "0.1.0",
+    "description": "Viking tafl siege on the 11 by 11 board: the attackers close in with custodial captures while the defenders guide their king to a corner.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "board",
+    "genres": [
+      "board",
+      "strategy"
+    ],
+    "tags": [
+      "board",
+      "canvas-screen",
+      "cli",
+      "game",
+      "solo",
+      "strategy",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/hnefatafl.svg",
+    "screenshot": "/try/store/screenshots/hnefatafl.png"
+  },
+  {
     "id": "holdem",
     "title": "Texas Hold'em",
     "version": "0.1.0",
@@ -13773,6 +13818,51 @@
     "qualityScore": 74,
     "cabinetIcon": "/try/store/cabinet-icons/quarry-four.svg",
     "screenshot": "/try/store/screenshots/quarry-four.png"
+  },
+  {
+    "id": "quiet-march",
+    "title": "Quiet March",
+    "version": "0.1.0",
+    "description": "Two caravans race for one bridge with sealed plans: each round both seal two moves and a bid from a shrinking purse, and the higher bid takes a contested bridge.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen",
+    "category": "game",
+    "primaryGenre": "indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "tags": [
+      "canvas-screen",
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "arcade",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/quiet-march.svg",
+    "screenshot": "/try/store/screenshots/quiet-march.png"
   },
   {
     "id": "race-pace-splits",

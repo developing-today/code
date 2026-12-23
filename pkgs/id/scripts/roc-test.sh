@@ -285,6 +285,10 @@ echo "=== Hashi Bridges (#26149) ==="
 roc test apps/hashi-bridges/game/main.roc
 echo "=== shogi rules, drops and checkmate (#26282) ==="
 roc test apps/shogi/game/main.roc
+echo "=== hnefatafl moves, custodial captures, king capture and escape (#26285) ==="
+roc test apps/hnefatafl/game/main.roc
+echo "=== quiet-march sealed plans, bridge bids and a full march ==="
+roc test apps/quiet-march/game/main.roc
 echo "=== falling sand elements, burning and replay (#26090) ==="
 roc test apps/falling-sand-lab/game/main.roc
 echo "=== traffic flow signals, cars and scoring (#26078) ==="

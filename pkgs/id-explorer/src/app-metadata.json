@@ -5594,7 +5594,7 @@
     "category": "game",
     "era": "modern-indie",
     "genres": [
-      "indie",
+      "board",
       "strategy"
     ],
     "graphIntegrated": false,
@@ -5607,16 +5607,18 @@
     ],
     "playStyle": "solo",
     "players": "1",
-    "primaryGenre": "indie",
+    "primaryGenre": "board",
     "qualityScore": 70,
     "qualityTier": "arcade",
     "screenshot": "/try/store/screenshots/hnefatafl.png",
     "tags": [
+      "board",
       "canvas-screen",
+      "cli",
       "game",
-      "indie",
       "solo",
       "strategy",
+      "wasm",
       "world"
     ],
     "title": "Hnefatafl"
@@ -9584,10 +9586,12 @@
     "screenshot": "/try/store/screenshots/quiet-march.png",
     "tags": [
       "canvas-screen",
+      "cli",
       "game",
       "indie",
       "solo",
       "strategy",
+      "wasm",
       "world"
     ],
     "title": "Quiet March"
