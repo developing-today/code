@@ -33,9 +33,14 @@
 //! valid journal recoverable and visibly reports unsynchronized work).
 //! A journal opened with [`ClientJournal::open_with_storage_budget`]
 //! refuses a save *before* writing when the journal directory already
-//! holds at least the budgeted bytes, so a refused save changes
-//! nothing: every earlier event stays readable, in this process and
-//! after a reopen. [`ClientJournal::unsynchronized`] is the visible
+//! holds at least the budgeted bytes, or when the save's own projected
+//! post-save size — the bytes already held plus the signed event the
+//! save would record, overhead and content counted by
+//! [`LocalEvents::publish_projected_bytes`] — would cross the budget,
+//! and a measurement that cannot inspect every path refuses the save
+//! the same way instead of trusting a partial count, so a refused save
+//! changes nothing: every earlier event stays readable, in this
+//! process and after a reopen. [`ClientJournal::unsynchronized`] is the visible
 //! report: the events this journal authored that no clean session has
 //! confirmed yet, derived from the store itself, so the report is the
 //! same after a reopen as it was before it.
@@ -44,7 +49,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use id_core::connectivity::{DIAL_TIMEOUT, connect};
 use id_events::event_store::sync::ALPN;
 use id_events::event_sync::SESSION_DEADLINE;
@@ -63,6 +68,33 @@ pub enum SyncState {
     /// A clean session after the save showed the peer's store and this
     /// journal held the same events.
     Synchronized,
+}
+
+/// Volatile counters for outbound range connections on this journal handle.
+///
+/// The dialer samples Iroh's connection-wide UDP payload counters just
+/// before closing each exchange that returned, including errors and clean
+/// probes. This includes handshake and retransmission traffic on those
+/// connections, not failed dials, aborted futures, teardown, IP/UDP headers,
+/// relay overhead, inbound sessions or any separate content transport.
+/// Counters saturate and restart from zero on reopen. They are diagnostics,
+/// never confirmation of delivery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct JournalTraffic {
+    /// Number of sampled connections.
+    pub connections: u64,
+    /// Outgoing bytes observed by the dialer's QUIC stack.
+    pub sent_bytes: u64,
+    /// Incoming bytes observed by the dialer's QUIC stack.
+    pub received_bytes: u64,
+}
+
+impl JournalTraffic {
+    fn record(&mut self, sent: u64, received: u64) {
+        self.connections = self.connections.saturating_add(1);
+        self.sent_bytes = self.sent_bytes.saturating_add(sent);
+        self.received_bytes = self.received_bytes.saturating_add(received);
+    }
 }
 
 /// What one [`ClientJournal::reconnect_sync`] call did.
@@ -117,6 +149,7 @@ pub struct ClientJournal {
     events: Arc<Mutex<LocalEvents>>,
     /// Bumped by every save and every session start.
     clock: Mutex<Confirmations>,
+    traffic: Mutex<JournalTraffic>,
     pub(crate) supervisor: Mutex<()>,
     exchange: Mutex<()>,
     /// The journal's directory, measured against `budget` before a save.
@@ -127,20 +160,26 @@ pub struct ClientJournal {
     budget: Option<u64>,
 }
 
-/// The bytes held by the files under `dir`, recursively. Entries that
-/// vanish or cannot be read while measuring are skipped: the figure is
-/// a budget check, not an audit.
-fn dir_bytes(dir: &Path) -> u64 {
+/// The bytes held by the files under `dir`, recursively.
+///
+/// The measurement is complete or it fails: a directory that cannot
+/// be listed, an entry that cannot be inspected, or a file whose
+/// metadata cannot be read is an error, never a skipped byte. A
+/// partial count would understate usage and let a budgeted save
+/// through that the budget should have refused, so the caller treats
+/// any measurement failure as a refusal before writing.
+fn dir_bytes(dir: &Path) -> Result<u64> {
     let mut total = 0u64;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(path) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&path) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
+        let entries =
+            std::fs::read_dir(&path).with_context(|| format!("cannot list {}", path.display()))?;
+        for entry in entries {
+            let entry =
+                entry.with_context(|| format!("cannot inspect an entry of {}", path.display()))?;
+            let file_type = entry
+                .file_type()
+                .with_context(|| format!("cannot inspect {}", entry.path().display()))?;
             // Symlinks are not journal contents: ignoring them avoids both
             // counting bytes outside the journal and traversing cycles.
             if file_type.is_symlink() {
@@ -148,17 +187,37 @@ fn dir_bytes(dir: &Path) -> u64 {
             }
             if file_type.is_dir() {
                 stack.push(entry.path());
-            } else if let Ok(metadata) = entry.metadata() {
+            } else {
+                let metadata = entry.metadata().with_context(|| {
+                    format!("cannot read metadata of {}", entry.path().display())
+                })?;
                 total = total.saturating_add(metadata.len());
             }
         }
     }
-    total
+    Ok(total)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::dir_bytes;
+    use super::{JournalTraffic, dir_bytes};
+
+    /// Oracle: direction-specific sums, saturating independently.
+    #[test]
+    fn test_traffic_counts_each_sample_without_wrapping() {
+        let mut total = JournalTraffic::default();
+        total.record(12, 5);
+        total.record(7, 10);
+        assert_eq!(
+            (total.connections, total.sent_bytes, total.received_bytes),
+            (2, 19, 15)
+        );
+        total.record(u64::MAX, 3);
+        assert_eq!(total.sent_bytes, u64::MAX);
+        assert_eq!(total.received_bytes, 18);
+        total.record(1, u64::MAX);
+        assert_eq!(total.received_bytes, u64::MAX);
+    }
 
     #[cfg(unix)]
     #[test]
@@ -174,9 +233,48 @@ mod tests {
         std::fs::write(external.path().join("large"), [0; 4096]).unwrap();
         symlink(external.path(), journal.path().join("outside")).unwrap();
         symlink(journal.path(), nested.join("ancestor")).unwrap();
-        symlink(external.path().join("large"), journal.path().join("external-file")).unwrap();
+        symlink(
+            external.path().join("large"),
+            journal.path().join("external-file"),
+        )
+        .unwrap();
 
-        assert_eq!(dir_bytes(journal.path()), b"ordinary event".len() as u64);
+        assert_eq!(
+            dir_bytes(journal.path()).unwrap(),
+            b"ordinary event".len() as u64
+        );
+    }
+
+    #[test]
+    fn storage_budget_measurement_fails_on_a_missing_directory() {
+        let journal = tempfile::tempdir().unwrap();
+        assert!(dir_bytes(&journal.path().join("missing")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn storage_budget_measurement_fails_on_an_unreadable_subtree() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let journal = tempfile::tempdir().unwrap();
+        let locked = journal.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("event"), b"hidden event").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Portable seam: a privileged runner (root) can still list a
+        // mode-000 directory, so the failure cannot be reproduced
+        // there; skip the oracle instead of asserting a lie.
+        if std::fs::read_dir(&locked).is_ok() {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let measured = dir_bytes(journal.path());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            measured.is_err(),
+            "an unreadable subtree measured as complete"
+        );
     }
 }
 
@@ -205,7 +303,9 @@ impl ClientJournal {
     }
 
     /// Opens (or creates) the journal in `dir`, refusing saves once the
-    /// journal directory holds at least `budget_bytes`.
+    /// journal directory holds at least `budget_bytes`, and refusing
+    /// any single save whose projected post-save size would cross
+    /// `budget_bytes` even while the directory is still below it.
     ///
     /// The budget models the storage the OS makes available to the
     /// app-private journal directory: when it is exhausted, the next
@@ -230,11 +330,18 @@ impl ClientJournal {
         Ok(Self {
             events: Arc::new(Mutex::new(LocalEvents::open(dir, key)?)),
             clock: Mutex::new(Confirmations::default()),
+            traffic: Mutex::new(JournalTraffic::default()),
             supervisor: Mutex::new(()),
             exchange: Mutex::new(()),
             dir: dir.to_path_buf(),
             budget,
         })
+    }
+
+    /// Read a consistent snapshot across all probe and reconnect attempts.
+    /// See [`JournalTraffic`] for scope and exclusions.
+    pub async fn traffic(&self) -> JournalTraffic {
+        *self.traffic.lock().await
     }
 
     /// The journal's store, for the shell's read paths and for serving
@@ -252,9 +359,12 @@ impl ClientJournal {
     ///
     /// Fails if the store refuses the write (for example on a full disk),
     /// or if the journal was opened with a storage budget and the
-    /// journal directory already holds at least the budgeted bytes.
-    /// Either way the refusal happens before anything is written, so
-    /// the journal still holds every earlier event.
+    /// journal directory already holds at least the budgeted bytes, or
+    /// this save's projected post-save size would cross the budget.
+    /// A budget measurement that cannot inspect every path also fails
+    /// here, rather than acting on a partial count. Either way the
+    /// refusal happens before anything is written, so the journal
+    /// still holds every earlier event.
     pub async fn save(&self, media_type: &str, content: &[u8]) -> Result<Hash> {
         // The budget check and the publish share the events lock, so the
         // measurement a save acts on cannot go stale while another save
@@ -263,11 +373,35 @@ impl ClientJournal {
         // written, exactly as a sequential save would be.
         let mut events = self.events.lock().await;
         if let Some(budget) = self.budget {
-            let used = dir_bytes(&self.dir);
+            let used = dir_bytes(&self.dir).with_context(|| {
+                format!(
+                    "cannot measure the journal storage in {}: the budget cannot be \
+                     enforced, so the save was refused before writing, and the journal \
+                     is unchanged",
+                    self.dir.display()
+                )
+            })?;
             if used >= budget {
                 bail!(
                     "the journal storage is full: {used} of {budget} budgeted bytes \
                      are already held by {}; the save was refused before writing, \
+                     and the journal is unchanged",
+                    self.dir.display()
+                );
+            }
+            // The budget binds the post-save size, not just the bytes
+            // already held: a save whose own event would carry the
+            // journal across the budget is refused here, before
+            // anything is written, exactly like a save that arrives
+            // after the budget is exhausted (#23571). The projection
+            // counts the signed event's encoded envelope plus the
+            // content it names, never the content alone.
+            let projected = events.publish_projected_bytes(media_type, content, &[])?;
+            if used.saturating_add(projected) > budget {
+                bail!(
+                    "the journal storage is full: {used} of {budget} budgeted bytes \
+                     are already held by {}; this save would add {projected} bytes \
+                     and cross the budget, so the save was refused before writing, \
                      and the journal is unchanged",
                     self.dir.display()
                 );
@@ -493,7 +627,12 @@ impl ClientJournal {
                 gate,
             )
             .await;
+            let stats = conn.stats();
             conn.close(0_u32.into(), b"done");
+            self.traffic
+                .lock()
+                .await
+                .record(stats.udp_tx.bytes, stats.udp_rx.bytes);
             let outcome = result?;
             report.sessions += 1;
             report.sent += outcome.sent;

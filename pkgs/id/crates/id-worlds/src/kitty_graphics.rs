@@ -404,13 +404,16 @@ impl GraphicsGate {
         }
     }
 
-    /// The query bytes for `class`, marking its reply as due. `None` when
+    /// The query bytes for `class`, marking its reply as due. Re-querying
+    /// closes that class until a matching answer is recorded. `None` when
     /// the probe never saw kitty graphics: then nothing is sent at all.
     pub fn query(&mut self, class: PayloadClass) -> Option<String> {
         if !self.kitty_graphics {
             return None;
         }
-        self.outstanding[class.index()] = true;
+        let index = class.index();
+        self.outstanding[index] = true;
+        self.accepted[index] = None;
         Some(encode_query(class).to_owned())
     }
 
@@ -629,6 +632,40 @@ mod tests {
         );
     }
 
+    fn assert_dictionary_free_zlib_wrapper(payload: &[u8], adler: u32) {
+        // RFC 1950 §2.2: the two-byte header and the big-endian checksum
+        // are checkable without relying on the compressor's own decoder.
+        assert!(payload.len() >= 6);
+        let [cmf, flg] = [payload[0], payload[1]];
+        assert_eq!(cmf & 0x0f, 8, "compression method must be DEFLATE");
+        assert!(cmf >> 4 <= 7, "window exceeds the RFC 1950 limit");
+        assert_eq!(u16::from_be_bytes([cmf, flg]) % 31, 0, "invalid FCHECK");
+        assert_eq!(
+            flg & 0x20,
+            0,
+            "Kitty RGBA does not send a preset dictionary"
+        );
+        assert_eq!(
+            &payload[payload.len() - 4..],
+            adler.to_be_bytes().as_slice()
+        );
+    }
+
+    #[test]
+    fn test_kitty_zlib_encoder_framing_and_adler32_vectors() {
+        // With an all-zero input s1 remains 1; s2 is the byte count mod
+        // 65521. The all-255 vector wraps both sums and distinguishes byte order.
+        for (input, checksum) in [
+            (vec![], 0x0000_0001),
+            (vec![0; 4], 0x0004_0001),
+            (vec![0; 65_521], 0x0000_0001),
+            (vec![255; 1024], 0x79a6_fc2e),
+        ] {
+            assert_dictionary_free_zlib_wrapper(&zlib(&input).unwrap(), checksum);
+        }
+        assert_dictionary_free_zlib_wrapper(&unb64(RGBA_ZLIB_QUERY_PAYLOAD), 0x0004_0001);
+    }
+
     #[test]
     fn compressed_rgba_inflates_back_to_the_pixels() {
         let pixels: Vec<u8> = (0..64 * 64 * 4_u32)
@@ -650,6 +687,55 @@ mod tests {
         let joined: String = chunks.iter().map(|(_, p)| p.as_str()).collect();
         let mut inflated = Vec::new();
         flate2::read::ZlibDecoder::new(unb64(&joined).as_slice())
+            .read_to_end(&mut inflated)
+            .unwrap();
+        assert_eq!(inflated, pixels);
+    }
+
+    #[test]
+    fn test_compressed_still_round_trips_across_quiet_chunks() {
+        // Fixed, varied RGBA channels ensure compression cannot turn
+        // this fixture into a single packet.
+        let mut state = 0x9e37_79b9_u32;
+        let pixels: Vec<u8> = (0..64 * 64 * 4)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state.to_le_bytes()[0]
+            })
+            .collect();
+        let out = encode_still(
+            id(17),
+            StillPayload::Rgba {
+                data: &pixels,
+                width: 64,
+                height: 64,
+                compress: true,
+            },
+            Action::Store,
+        )
+        .unwrap();
+        let chunks = apcs(&out);
+        assert!(chunks.len() > 2);
+        assert_eq!(chunks[0].0, "a=t,f=32,t=d,s=64,v=64,o=z,i=17,q=2,m=1");
+        let mut payload = String::new();
+        for (index, (control, fragment)) in chunks.iter().enumerate() {
+            let is_last = index + 1 == chunks.len();
+            if index != 0 {
+                assert_eq!(control, if is_last { "m=0,q=2" } else { "m=1,q=2" });
+            }
+            if is_last {
+                assert!(!fragment.is_empty());
+                assert!(fragment.len() <= CHUNK_CHARS);
+            } else {
+                assert_eq!(fragment.len(), CHUNK_CHARS);
+            }
+            payload.push_str(fragment);
+        }
+        let packed = unb64(&payload);
+        let mut inflated = Vec::new();
+        flate2::read::ZlibDecoder::new(packed.as_slice())
             .read_to_end(&mut inflated)
             .unwrap();
         assert_eq!(inflated, pixels);
@@ -828,6 +914,35 @@ mod tests {
             ),
             Ok(None)
         );
+    }
+
+    #[test]
+    fn test_requery_pauses_only_the_selected_payload_class() {
+        let mut gate = GraphicsGate::new(true);
+        let png = png_1x1();
+        let still = StillPayload::Png(&png);
+        gate.record_answer(PayloadClass::Png, true);
+        gate.record_answer(PayloadClass::Rgba, true);
+        assert!(
+            gate.encode_still(id(1), still, Action::Store)
+                .unwrap()
+                .is_some()
+        );
+
+        assert!(gate.query(PayloadClass::Png).is_some());
+        assert!(gate.accepts(PayloadClass::Rgba));
+        assert_eq!(gate.encode_still(id(1), still, Action::Store), Ok(None));
+        assert!(gate.observe_reply(b"Gi=41;ENOTSUPPORTED"));
+        assert_eq!(gate.encode_still(id(1), still, Action::Store), Ok(None));
+
+        assert!(gate.query(PayloadClass::Png).is_some());
+        assert!(gate.observe_reply(b"Gi=41;OK"));
+        assert!(
+            gate.encode_still(id(1), still, Action::Store)
+                .unwrap()
+                .is_some()
+        );
+        assert!(gate.accepts(PayloadClass::Rgba));
     }
 
     #[test]

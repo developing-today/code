@@ -15,8 +15,8 @@
 
 use std::fmt;
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::RngExt as _;
 use ring::signature::{self, RsaPublicKeyComponents, UnparsedPublicKey};
 use serde_json::Value as Json;
@@ -462,7 +462,7 @@ fn percent_encode(text: &str, out: &mut String) {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use ring::rand::SystemRandom;
-    use ring::signature::{EcdsaKeyPair, KeyPair as _, ECDSA_P256_SHA256_FIXED_SIGNING};
+    use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
 
     use super::*;
 
@@ -721,7 +721,9 @@ mod tests {
             &pkce,
         );
         let url = request.url();
-        assert!(url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?response_type=code&"));
+        assert!(
+            url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?response_type=code&")
+        );
         assert!(url.contains("redirect_uri=https%3A%2F%2Fid.example%2Fcb%3Fx%3D1"));
         assert!(url.contains("code_challenge_method=S256"));
         assert!(url.contains(&format!("nonce={}", request.nonce)));
@@ -729,6 +731,37 @@ mod tests {
         let body = token_request_body("abc", "https://id.example/cb", CLIENT, &pkce);
         assert!(body.contains(&format!("code_verifier={}", pkce.verifier())));
         assert_ne!(request.state, request.nonce);
+    }
+
+    #[test]
+    fn pkce_s256_matches_rfc7636_and_keeps_request_fields_separate() {
+        // Public interoperability test vector: RFC 7636 Appendix B.
+        const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        let pkce = Pkce {
+            verifier: Zeroizing::new(VERIFIER.to_owned()),
+        };
+        assert_eq!(pkce.challenge(), CHALLENGE);
+
+        let redirect = "https://client.example.invalid/callback";
+        let request = AuthorizationRequest::new(
+            "https://issuer.example.invalid/authorize",
+            "synthetic-client",
+            redirect,
+            &pkce,
+        );
+        let url = request.url();
+        let query = url.split_once('?').unwrap().1;
+        let pair = format!("code_challenge={CHALLENGE}");
+        assert_eq!(query.split('&').filter(|part| *part == pair.as_str()).count(), 1);
+        assert!(query.split('&').any(|part| part == "code_challenge_method=S256"));
+        assert!(!query.contains(VERIFIER));
+        assert!(!query.split('&').any(|part| part.starts_with("code_verifier=")));
+
+        let body = token_request_body("synthetic-code", redirect, "synthetic-client", &pkce);
+        let pair = format!("code_verifier={VERIFIER}");
+        assert_eq!(body.split('&').filter(|part| *part == pair.as_str()).count(), 1);
+        assert!(!body.split('&').any(|part| part.starts_with("code_challenge=")));
     }
 
     #[test]

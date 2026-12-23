@@ -15,6 +15,13 @@ if [[ $# -ne 0 ]]; then
   usage
 fi
 
+# Caller-set git redirection variables would anchor repo_root to
+# another repository than the checkout this smoke was invoked in
+# (#24108, the #23879 pattern): a leaked GIT_DIR/GIT_WORK_TREE makes
+# rev-parse certify a decoy tree.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
+
 repo_root="$(git rev-parse --show-toplevel)"
 for tool in nix bun python3 curl sha256sum base64 od tr cut sed tar find; do
   if ! command -v "$tool" >/dev/null 2>&1; then
@@ -24,7 +31,19 @@ for tool in nix bun python3 curl sha256sum base64 od tr cut sed tar find; do
 done
 
 umask 077
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/godot-sketch-host.XXXXXXXX")"
+# TMPDIR is operator-controlled (#23927): a padded, relative, or
+# non-directory value must fail named here, not as an obscure mktemp
+# error or a tree created relative to cwd.
+tmp_base="${TMPDIR:-/tmp}"
+if [[ $tmp_base != /* || $tmp_base == *[[:space:]]* || ! -d $tmp_base ]]; then
+  echo "godot-sketch-host-smoke: TMPDIR must be an absolute existing directory: '$tmp_base'" >&2
+  exit 1
+fi
+tmp="$(mktemp -d "$tmp_base/godot-sketch-host.XXXXXXXX")"
+if [[ -z $tmp || ! -d $tmp ]]; then
+  echo "godot-sketch-host-smoke: mktemp did not create a temporary directory" >&2
+  exit 1
+fi
 host_pid=""
 cleanup() {
   if [[ -n $host_pid ]] && kill -0 "$host_pid" 2>/dev/null; then
@@ -38,7 +57,13 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 admin_token="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
-roc_tag="$(tr -d '\n' <"$repo_root/pkgs/id/nix/roc-version")"
+# Trim all whitespace/CR and shape-validate the pin (#23927): a padded
+# or empty roc-version must be a named pin error, not a curl 404.
+roc_tag="$(tr -d ' \t\r\n' <"$repo_root/pkgs/id/nix/roc-version")"
+if [[ ! $roc_tag =~ ^nightly-[A-Za-z0-9._-]+$ ]]; then
+  echo "godot-sketch-host-smoke: malformed roc-version pin: '$roc_tag'" >&2
+  exit 1
+fi
 roc_asset="roc_nightly-linux_x86_64-${roc_tag#nightly-}.tar.gz"
 roc_archive="$tmp/$roc_asset"
 roc_bin_dir="$tmp/roc"
@@ -109,16 +134,45 @@ test -s "$sketch_wasm" || {
   exit 1
 }
 
-id_expression="let flake = builtins.getFlake \"path:$repo_root?dir=pkgs/id\"; in flake.packages.x86_64-linux.id-web.overrideAttrs (_: { doCheck = false; })"
-if ! id_package="$(nix build --impure --expr "$id_expression" --no-link --print-out-paths)"; then
-  echo "godot-sketch-host-smoke: pinned ID runtime build failed; package tests are disabled for this smoke" >&2
-  exit 1
+if [[ -n ${ID_GODOT_HOST_BIN:-} ]]; then
+  id_bin="$ID_GODOT_HOST_BIN"
+else
+  id_expression="let flake = builtins.getFlake \"path:$repo_root?dir=pkgs/id\"; in flake.packages.x86_64-linux.id-web.overrideAttrs (_: { doCheck = false; })"
+  if ! id_package="$(nix build --impure --expr "$id_expression" --no-link --print-out-paths)"; then
+    echo "godot-sketch-host-smoke: pinned ID runtime build failed; package tests are disabled for this smoke" >&2
+    exit 1
+  fi
+  id_bin="$id_package/bin/id"
 fi
-id_bin="$id_package/bin/id"
 test -x "$id_bin" || {
   echo "godot-sketch-host-smoke: pinned ID runtime output has no executable id binary" >&2
   exit 1
 }
+
+# Preserve the exact runtime closure before any credentials enter a process.
+# Fleet publishes this directory even if the later presenter oracle fails.
+if [[ ${ID_GODOT_SAVE_RUNTIME:-0} == 1 ]]; then
+  host_source_sha="${ID_GODOT_HOST_SOURCE_SHA:-$(git rev-parse HEAD)}"
+  if [[ ! $host_source_sha =~ ^[0-9a-f]{40}$ ]]; then
+    echo 'godot-sketch-host-smoke: runtime source SHA must be 40 lowercase hexadecimal characters' >&2
+    exit 1
+  fi
+  runtime_artifact="$repo_root/fleet-output/godot-runtime"
+  mkdir -p "$runtime_artifact"
+  runtime_package="$(dirname "$(dirname "$(readlink -f "$id_bin")")")"
+  if [[ $runtime_package != /nix/store/* ]]; then
+    echo 'godot-sketch-host-smoke: runtime artifact requires a Nix store binary' >&2
+    exit 1
+  fi
+  mapfile -t closure < <(nix-store --query --requisites "$runtime_package")
+  nix-store --export "${closure[@]}" | gzip >"$runtime_artifact/host-closure.nar.gz"
+  printf '%s\n' "$runtime_package" >"$runtime_artifact/host-store-path.txt"
+  printf '%s\n' "$host_source_sha" >"$runtime_artifact/host-source-sha.txt"
+  # The workflow uploader runs outside the root-owned build container. These
+  # files contain binaries/provenance only; never broaden the private host dir.
+  chmod 755 "$repo_root/fleet-output" "$runtime_artifact"
+  chmod 644 "$runtime_artifact/host-closure.nar.gz" "$runtime_artifact/host-store-path.txt" "$runtime_artifact/host-source-sha.txt"
+fi
 
 host_data="$tmp/host"
 guest_data="$tmp/guest"
@@ -264,6 +318,16 @@ report_json="$(ID_WORLD_WS_URL="ws://127.0.0.1:$web_port/ws/world" \
   ID_WORLD_CAPABILITY="$capability" \
   ID_WORLD_NAME="$world" \
   bun "$tmp/ws-smoke.mjs")"
+
+# Opt-in actual Godot export/GUI verification while this same fixture is live.
+# The callback receives credentials only in its environment, never its argv.
+if [[ ${ID_GODOT_PRESENTER_SMOKE:-0} == 1 ]]; then
+  ID_GODOT_PRESENTER_CALLBACK=1 \
+    ID_WORLD_WS_URL="ws://127.0.0.1:$web_port/ws/world" \
+    ID_WORLD_CAPABILITY="$capability" ID_WORLD_NAME="$world" \
+    ID_GODOT_HOST_REPORT="$report_json" \
+    bash "$repo_root/scripts/godot-sketch-presenter-smoke.sh"
+fi
 
 output_dir="$repo_root/fleet-output/godot-sketch-host-smoke"
 mkdir -p "$output_dir"

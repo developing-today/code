@@ -43,7 +43,13 @@ async fn async_write_and_read_frame_round_trip_and_eof() {
     write_frame_to(&mut wire, b"").await.unwrap();
 
     let mut cursor = wire.as_slice();
-    assert_eq!(read_frame_from(&mut cursor).await.unwrap(), Some(b"frame-one".to_vec()));
-    assert_eq!(read_frame_from(&mut cursor).await.unwrap(), Some(Vec::new()));
+    assert_eq!(
+        read_frame_from(&mut cursor).await.unwrap(),
+        Some(b"frame-one".to_vec())
+    );
+    assert_eq!(
+        read_frame_from(&mut cursor).await.unwrap(),
+        Some(Vec::new())
+    );
     assert_eq!(read_frame_from(&mut cursor).await.unwrap(), None);
 }

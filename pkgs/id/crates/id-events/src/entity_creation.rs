@@ -179,8 +179,7 @@ impl SchemaRegistry {
             }
         }
         for field in fields {
-            if !schema.required_fields.contains(field) && !schema.allowed_fields.contains(field)
-            {
+            if !schema.required_fields.contains(field) && !schema.allowed_fields.contains(field) {
                 return Err(SchemaError::UnexpectedField {
                     entity_type: entity_type.to_owned(),
                     field: field.clone(),

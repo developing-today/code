@@ -21,7 +21,7 @@
 //! can be semantically equivalent here while differing byte for
 //! byte, and byte equality is neither required nor asserted.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -131,7 +131,10 @@ impl fmt::Display for MigrationRecordError {
         match self {
             Self::EmptyField(field) => write!(f, "migration record field {field} is empty"),
             Self::DigestMismatch(field) => {
-                write!(f, "migration record {field} digest does not match its bytes")
+                write!(
+                    f,
+                    "migration record {field} digest does not match its bytes"
+                )
             }
             Self::NoProperties => write!(f, "migration record names no properties"),
             Self::DuplicateProperty(name) => {
@@ -264,10 +267,12 @@ impl MigrationRecord {
         if self.properties.is_empty() {
             return Err(MigrationRecordError::NoProperties);
         }
-        for window in self.properties.windows(2) {
-            if window[0].name == window[1].name {
+        // Deserialized/edited records need not retain the constructor's sort.
+        let mut names = BTreeSet::new();
+        for property in &self.properties {
+            if !names.insert(property.name.as_str()) {
                 return Err(MigrationRecordError::DuplicateProperty(
-                    window[0].name.clone(),
+                    property.name.clone(),
                 ));
             }
         }
@@ -393,16 +398,14 @@ mod tests {
             PropertyRecord {
                 name: "date_timezone".to_string(),
                 outcome: PropertyOutcome::Lost,
-                evidence: "v2 dates are naive; the +02:00 offset is dropped by design"
-                    .to_string(),
+                evidence: "v2 dates are naive; the +02:00 offset is dropped by design".to_string(),
                 source_value_digest: None,
                 result_value_digest: None,
             },
             PropertyRecord {
                 name: "custom_embed".to_string(),
                 outcome: PropertyOutcome::Unsupported,
-                evidence: "v2 has no embed block; the property cannot be represented"
-                    .to_string(),
+                evidence: "v2 has no embed block; the property cannot be represented".to_string(),
                 source_value_digest: None,
                 result_value_digest: None,
             },
@@ -512,6 +515,25 @@ mod tests {
     /// Oracle: a property whose outcome differs between hosts is a
     /// named difference, and the records are not equivalent.
     #[test]
+    fn validate_rejects_nonadjacent_duplicate_property_after_serde_round_trip() {
+        let mut record = fixture_record(true);
+        record.properties.reverse();
+        assert_eq!(record.validate(), Ok(()));
+        let mut repeated = record.properties[0].clone();
+        let duplicate_name = repeated.name.clone();
+        repeated.outcome = PropertyOutcome::Unknown;
+        record.properties.push(repeated);
+
+        let encoded = serde_json::to_vec(&record).expect("fixture serializes");
+        let decoded: MigrationRecord =
+            serde_json::from_slice(&encoded).expect("fixture round trips");
+        assert_eq!(
+            decoded.validate(),
+            Err(MigrationRecordError::DuplicateProperty(duplicate_name))
+        );
+    }
+
+    #[test]
     fn test_compare_normalized_detects_difference() {
         let host_a = fixture_record(true);
         let mut changed = fixture_properties();
@@ -532,7 +554,10 @@ mod tests {
             comparison.differences[0].left,
             Some(PropertyOutcome::Preserved)
         );
-        assert_eq!(comparison.differences[0].right, Some(PropertyOutcome::Unknown));
+        assert_eq!(
+            comparison.differences[0].right,
+            Some(PropertyOutcome::Unknown)
+        );
     }
 
     /// Oracle: the retained-bytes invariant — mutating the retained

@@ -209,6 +209,14 @@ async fn main() -> Result<()> {
         .get_matches_from(id::cli::normalize_args(std::env::args_os()));
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 
+    // Pure plans must not create a data root, initialize logging files or open
+    // a collection, even when a launcher supplies global ID options.
+    if let Some(Command::Graph(args)) = cli.command.as_ref()
+        && matches!(args.command, id::cli::graph::GraphCommand::Eval)
+    {
+        return id::graph::run_eval(args);
+    }
+
     // #2145: `--web-listen` conflicts only with an *explicitly-set*
     // `--bind`/`--port`; clap defaults must not count, so read the value
     // sources from a matches pass (`Cli::parse` above already validated
@@ -299,6 +307,7 @@ async fn main() -> Result<()> {
 
     match cli.command {
         None => run_repl(None).await,
+        Some(Command::Graph(args)) => id::graph::dispatch(*args).await,
         Some(Command::Repl { node }) => run_repl(node).await,
         Some(Command::Serve(args)) => {
             let id::cli::ServeArgs {
@@ -335,6 +344,7 @@ async fn main() -> Result<()> {
                 world_name,
                 world_ssh_port,
                 world_checkpoint_every,
+                world_min_tick_ms,
                 world_max_open,
                 world_max_sessions,
                 world_max_per_account,
@@ -405,6 +415,7 @@ async fn main() -> Result<()> {
                 world_name,
                 world_ssh_port,
                 world_checkpoint_every,
+                world_min_tick_ms,
                 world_max_open,
                 world_max_sessions,
                 world_max_per_account,
@@ -458,6 +469,7 @@ async fn main() -> Result<()> {
             no_default_topic,
             no_relay,
             no_mdns,
+            dht,
             node,
             abuse,
         }) => {
@@ -474,6 +486,7 @@ async fn main() -> Result<()> {
                 no_default_topic,
                 no_relay,
                 no_mdns,
+                dht,
                 abuse,
             };
             cmd_peers(node, options).await
@@ -538,7 +551,18 @@ async fn main() -> Result<()> {
         Some(Command::Compact {
             json,
             retain_recent,
-        }) => id::commands::cmd_compact(cli.event_store, json, retain_recent).await,
+            redb,
+            data_dir,
+        }) => {
+            if redb {
+                id::commands::cmd_compact_redb(data_dir, json)
+            } else {
+                id::commands::cmd_compact(cli.event_store, json, retain_recent).await
+            }
+        }
+        Some(Command::Backup { command }) => id::commands::cmd_backup(command).await,
+        Some(Command::Restore(args)) => id::commands::cmd_restore(&args),
+        Some(Command::Instance { command }) => id::commands::cmd_instance(command),
         Some(Command::Publish {
             world,
             listen,

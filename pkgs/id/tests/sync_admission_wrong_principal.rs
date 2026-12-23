@@ -120,7 +120,13 @@ fn sync_admission_refuses_wrong_principal_before_ingest() {
     let ev = signed_event(62, 0, None);
     let env = carrier(SYNC_DOMAIN, "alice", &key(61), TENANT_A, ev.bytes.clone());
 
-    let res = admission.admit(&mut store, op("sync-wp-1"), &env, &ctx("mallory", TENANT_A), 0);
+    let res = admission.admit(
+        &mut store,
+        op("sync-wp-1"),
+        &env,
+        &ctx("mallory", TENANT_A),
+        0,
+    );
     assert!(res.is_err());
     assert!(ledger.entry(&op("sync-wp-1")).is_none());
 }

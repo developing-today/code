@@ -165,3 +165,46 @@ fn expired_lease_does_not_change_resolve_context_lease_semantics() {
     );
     assert!(state.resolve_live(&name, 110).is_err());
 }
+
+#[test]
+fn rebinding_one_workspace_does_not_retarget_the_others_context() {
+    let mut first = RegistryState::new(RegistryId::handle("workspace-a").unwrap());
+    let mut second = RegistryState::new(RegistryId::handle("workspace-b").unwrap());
+    add(&mut first, 0, definition("docs", "files", 1));
+    add(&mut second, 0, definition("docs", "notes", 1));
+    let name = NamespaceId::new("docs").unwrap();
+
+    let before = first
+        .resolve_context(authority("example.test"), &name)
+        .unwrap();
+    let other = second
+        .resolve_context(authority("example.test"), &name)
+        .unwrap();
+    assert_eq!(before.namespace_id(), other.namespace_id());
+    assert_ne!(before.registry_id(), other.registry_id());
+    assert_eq!(before.handler().as_str(), "files");
+    assert_eq!(other.handler().as_str(), "notes");
+
+    first
+        .update(
+            &AdminScopeAuthorizer::new("registry-admin"),
+            &MutationContext::new("operator", "tenant-a", "registry-admin").unwrap(),
+            1,
+            definition("docs", "wiki", 2),
+        )
+        .unwrap();
+    let after = first
+        .resolve_context(authority("example.test"), &name)
+        .unwrap();
+    assert_eq!(after.handler().as_str(), "wiki");
+    assert_eq!(after.schema_version(), 2);
+    assert_eq!(after.registry_generation(), 2);
+    assert_eq!(before.registry_generation(), 1);
+    assert_eq!(before.handler().as_str(), "files");
+    assert_eq!(
+        second
+            .resolve_context(authority("example.test"), &name)
+            .unwrap(),
+        other
+    );
+}

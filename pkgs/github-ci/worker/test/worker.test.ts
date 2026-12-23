@@ -383,7 +383,7 @@ describe("github-ci scheduled retention (#6581)", () => {
     expect(calls).toEqual([
       {
         db: "fleet-platform",
-        sql: "DELETE FROM ci_events WHERE received_at < datetime('now', '-90 days')",
+        sql: "DELETE FROM ci_events WHERE datetime(received_at) < datetime('now', '-90 days')",
       },
     ]);
 

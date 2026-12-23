@@ -147,7 +147,12 @@ fn test_cli_parse_compact_retention() {
             let cli = try_parse_on_big_stack(["id", "compact"]).unwrap();
             assert!(matches!(
                 cli.command,
-                Some(Command::Compact { json: false, retain_recent })
+                Some(Command::Compact {
+                    json: false,
+                    retain_recent,
+                    redb: false,
+                    data_dir: None,
+                })
                     if retain_recent == crate::commands::compact::DEFAULT_RETAIN_RECENT
             ));
             let cli = try_parse_on_big_stack([
@@ -165,7 +170,9 @@ fn test_cli_parse_compact_retention() {
                 cli.command,
                 Some(Command::Compact {
                     json: true,
-                    retain_recent: 0
+                    retain_recent: 0,
+                    redb: false,
+                    data_dir: None,
                 })
             ));
             for invalid in ["-1", "not-a-number", "4294967296"] {
@@ -332,6 +339,7 @@ fn test_cli_parse_serve() {
                 world_name,
                 world_ssh_port,
                 world_checkpoint_every,
+                world_min_tick_ms,
                 world_max_open,
                 world_max_sessions,
                 world_idle_secs,
@@ -375,6 +383,7 @@ fn test_cli_parse_serve() {
             assert_eq!(world_name, "lobby");
             assert!(world_ssh_port.is_none());
             assert_eq!(world_checkpoint_every, 1000);
+            assert_eq!(world_min_tick_ms, 1000);
             assert_eq!(world_max_open, 256);
             assert_eq!(world_max_sessions, 1024);
             assert_eq!(world_idle_secs, None);
@@ -397,6 +406,62 @@ fn test_cli_parse_serve() {
             assert!(telnet_app.is_none());
         }
         _ => panic!("Expected Serve command"),
+    }
+}
+
+/// Oracle: only an explicit world host can change the clock floor. The
+/// existing grant policy and the default one-second interval stay intact.
+#[test]
+fn test_cli_parse_serve_world_min_tick_ms() {
+    let host = ["id", "serve", "--world", "--world-admin-token", "fixture"];
+    let Some(Command::Serve(defaults)) = parse_on_big_stack(host).command else {
+        panic!("Expected Serve command");
+    };
+    assert_eq!(defaults.world_min_tick_ms, 1000);
+    #[cfg(feature = "world-state")]
+    assert_eq!(
+        defaults.world_min_tick_ms,
+        id_worlds::world::WorldLimits::default().min_tick_ms
+    );
+    for value in ["40", "50", "1000", "60000"] {
+        let parsed = parse_on_big_stack(host.into_iter().chain(["--world-min-tick-ms", value]));
+        let Some(Command::Serve(args)) = parsed.command else {
+            panic!("Expected Serve command");
+        };
+        assert_eq!(args.world_min_tick_ms.to_string(), value);
+        assert_eq!(args.world_cap_policy, "deny");
+        assert!(args.world_caps.is_empty());
+    }
+    for value in [
+        "0",
+        "39",
+        "60001",
+        "-1",
+        "50.5",
+        "NaN",
+        "18446744073709551616",
+    ] {
+        let args = host.into_iter().chain(["--world-min-tick-ms", value]);
+        assert!(try_parse_on_big_stack(args).is_err(), "{value} must fail");
+    }
+    assert!(try_parse_on_big_stack(["id", "serve", "--world-min-tick-ms", "50"]).is_err());
+}
+
+proptest::proptest! {
+    /// Oracle: every integer in the documented range survives parsing
+    /// unchanged. Out-of-range values are rejected rather than clamped.
+    #[test]
+    fn test_cli_parse_serve_world_min_tick_ms_range(ms in 0_u64..=100_000) {
+        let value = ms.to_string();
+        let parsed = try_parse_on_big_stack([
+            "id", "serve", "--world", "--world-admin-token", "fixture",
+            "--world-min-tick-ms", &value,
+        ]);
+        let floor = match parsed.map(|cli| cli.command) {
+            Ok(Some(Command::Serve(args))) => Some(args.world_min_tick_ms),
+            _ => None,
+        };
+        proptest::prop_assert_eq!(floor, (40..=60_000).contains(&ms).then_some(ms));
     }
 }
 
@@ -917,6 +982,7 @@ fn test_cli_parse_peers_default() {
             no_default_topic,
             no_relay,
             no_mdns,
+            dht,
             node,
             abuse,
         }) => {
@@ -932,6 +998,7 @@ fn test_cli_parse_peers_default() {
             assert!(!no_default_topic);
             assert!(!no_relay);
             assert!(!no_mdns);
+            assert!(!dht);
             assert!(node.is_none());
             assert!(!abuse);
         }
@@ -1916,6 +1983,26 @@ fn test_cli_parse_peers_no_mdns() {
     match cli.command {
         Some(Command::Peers { no_mdns, .. }) => {
             assert!(no_mdns);
+        }
+        _ => panic!("Expected Peers command"),
+    }
+}
+
+#[test]
+fn test_cli_parse_peers_dht() {
+    // Oracle: S5.16 — DHT is strictly opt-in (false by default, true only with --dht).
+    let default_cli = parse_on_big_stack(["id", "peers"]);
+    match default_cli.command {
+        Some(Command::Peers { dht, no_mdns, .. }) => {
+            assert!(!dht);
+            assert!(!no_mdns);
+        }
+        _ => panic!("Expected Peers command"),
+    }
+    let dht_cli = parse_on_big_stack(["id", "peers", "--dht"]);
+    match dht_cli.command {
+        Some(Command::Peers { dht, .. }) => {
+            assert!(dht);
         }
         _ => panic!("Expected Peers command"),
     }
@@ -3132,6 +3219,39 @@ fn test_world_client_commands_never_dispatch_serve() {
 }
 
 #[test]
+fn world_announce_accepts_complete_pre_join_facts_inputs() {
+    let node = "ab".repeat(32);
+    let parsed = Cli::try_parse_from([
+        "id",
+        "world",
+        "announce",
+        "--key-file",
+        "world.key",
+        "--node",
+        &node,
+        "--name",
+        "Harbor",
+        "--ruleset",
+        "harbor-rules-v1",
+        "--capability",
+        "chat.say",
+        "--capability",
+        "players.list",
+        "--persistence-policy",
+        "local-durable",
+        "--platform",
+        "roc-world",
+        "--facts-epoch",
+        "2",
+    ]);
+
+    assert!(
+        parsed.is_ok(),
+        "pre-join facts flags should parse: {parsed:?}"
+    );
+}
+
+#[test]
 fn test_cli_parse_world_roles_and_list_json() {
     let node = "a".repeat(64);
     let cli = parse_on_big_stack([
@@ -4322,6 +4442,9 @@ fn test_cli_parse_hosted_actions() {
             HostedCommand::Heads { .. } => 0,
             HostedCommand::Push { .. } => 1,
             HostedCommand::Pull { .. } => 2,
+            HostedCommand::Sync { .. } | HostedCommand::Custody { .. } => {
+                unreachable!("unexpected hosted subcommand: {action}")
+            }
         };
         assert_eq!(index, expect, "{action}");
         let target = command.target();

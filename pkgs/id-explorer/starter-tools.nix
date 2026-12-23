@@ -18,6 +18,7 @@ pkgs.mkShell {
     pkgs.binaryen
     pkgs.wasm-tools
     pkgs.nodejs_24
+    pkgs.python3
   ]
   ++ pkgs.lib.optional browser pkgs.chromium;
   ID_BROWSER_FONTS =

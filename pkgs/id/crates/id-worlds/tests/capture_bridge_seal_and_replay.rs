@@ -23,8 +23,8 @@ use id_core::graph::journal::{
 };
 use id_core::signed_envelope::LogicalGraphId;
 use id_worlds::capture_bridge::{
-    CaptureConfig, CaptureError, CaptureRing, ReplayCursor, SealedSegment, SegmentSealer,
-    genesis_state,
+    CaptureConfig, CaptureError, CaptureRing, MAX_FRAME_BYTES, MAX_VERIFY_BATCH_SEGMENTS,
+    ReplayBatchError, ReplayCursor, ReplaySegmentRef, SealedSegment, SegmentSealer, genesis_state,
 };
 
 const MAC_KEY: [u8; 32] = [7u8; 32];
@@ -150,6 +150,103 @@ fn frames_seal_into_signed_segments_and_replay_exactly() {
         JournalStatus::Clean { head_seq: 3, .. }
     ));
     assert_eq!(ring.state(), sealed[2].commit.state);
+}
+
+#[test]
+fn persisted_replay_cursor_resumes_at_each_sealed_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let genesis = genesis();
+    let mut journal = new_sealer(&genesis);
+    let config = CaptureConfig {
+        seal_every_frames: 3,
+        seal_every_ms: 60_000,
+    };
+    let mut ring = CaptureRing::create(
+        dir.path().join("ring"),
+        MAC_KEY,
+        config,
+        1,
+        genesis_state(&genesis.id),
+    )
+    .unwrap();
+    let input: Vec<_> = (1..=10).map(frame).collect();
+    let mut sealed = Vec::new();
+    for (i, bytes) in input.iter().enumerate() {
+        let seq = i as u64 + 1;
+        assert_eq!(ring.append(bytes, seq).unwrap(), seq);
+        if ring.should_seal(seq) {
+            sealed.push(ring.seal(&mut journal).unwrap());
+        }
+    }
+    sealed.push(ring.seal(&mut journal).unwrap());
+    assert_eq!(sealed.len(), 4);
+    drop(ring);
+
+    // The caller still verifies the journal; stored cursor bytes alone carry
+    // no authenticity or writer authority.
+    let entries: Vec<_> = sealed.iter().map(|s| s.entry.clone()).collect();
+    let fold = fold_strict_chain(
+        &genesis,
+        &entries,
+        None,
+        None,
+        None,
+        CheckpointTrustPolicy::FullChainOnly,
+    )
+    .unwrap();
+    assert!(matches!(
+        fold.status,
+        JournalStatus::Clean { head_seq: 4, .. }
+    ));
+
+    let mut uninterrupted = ReplayCursor::new(&genesis.id);
+    let mut output = Vec::new();
+    for segment in &sealed {
+        output.extend(
+            uninterrupted
+                .apply(&segment.entry, &segment.blob, &segment.bytes)
+                .unwrap()
+                .frames,
+        );
+    }
+    assert_eq!(output, input);
+    for cut in 1..sealed.len() {
+        let mut prefix = ReplayCursor::new(&genesis.id);
+        let mut seen = 0;
+        for segment in &sealed[..cut] {
+            seen += prefix
+                .apply(&segment.entry, &segment.blob, &segment.bytes)
+                .unwrap()
+                .frames
+                .len();
+        }
+        assert_eq!(seen, cut * 3);
+        let path = dir.path().join(format!("checkpoint-{cut}"));
+        let mut bytes = prefix.next_seq().to_le_bytes().to_vec();
+        bytes.extend_from_slice(&prefix.state());
+        std::fs::write(&path, bytes).unwrap();
+        let saved = std::fs::read(&path).unwrap();
+        let mut suffix_cursor = ReplayCursor::resume(
+            u64::from_le_bytes(saved[..8].try_into().unwrap()),
+            saved[8..].try_into().unwrap(),
+        );
+        assert_eq!(suffix_cursor.next_seq(), seen as u64 + 1);
+        let mut suffix = Vec::new();
+        for segment in &sealed[cut..] {
+            suffix.extend(
+                suffix_cursor
+                    .apply(&segment.entry, &segment.blob, &segment.bytes)
+                    .unwrap()
+                    .frames,
+            );
+        }
+        assert_eq!(suffix.as_slice(), &output[seen..]);
+        assert_eq!(suffix_cursor, uninterrupted);
+        eprintln!(
+            "CAPTURE_CURSOR_RESUME_OK cut={cut} prefix={seen} suffix={}",
+            suffix.len()
+        );
+    }
 }
 
 #[test]
@@ -370,4 +467,152 @@ fn oversize_frames_and_foreign_signers_are_refused() {
     assert_eq!(ring.pending().len(), 1);
     let s = ring.seal(&mut new_sealer(&genesis)).unwrap();
     assert_eq!(s.commit.frame_count, 1);
+}
+
+#[test]
+fn replay_reads_empty_and_full_frames_in_the_same_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let genesis = genesis();
+    let mut journal = new_sealer(&genesis);
+    let mut ring = CaptureRing::create(
+        dir.path().join("ring"),
+        MAC_KEY,
+        CaptureConfig::default(),
+        1,
+        genesis_state(&genesis.id),
+    )
+    .unwrap();
+    let full = (0..MAX_FRAME_BYTES).map(|i| (i % 251) as u8).collect();
+    let expected = vec![Vec::new(), full, vec![1, 2], Vec::new()];
+    for (i, bytes) in expected.iter().enumerate() {
+        let seq = i as u64 + 1;
+        assert_eq!(ring.append(bytes, seq).unwrap(), seq);
+    }
+    let sealed = ring.seal(&mut journal).unwrap();
+    let mut cursor = ReplayCursor::new(&genesis.id);
+    let actual = cursor
+        .apply(&sealed.entry, &sealed.blob, &sealed.bytes)
+        .unwrap();
+    assert_eq!(actual.frames, expected);
+    assert_eq!(cursor.next_seq(), 5);
+    assert_eq!(cursor.state(), sealed.commit.state);
+}
+
+#[test]
+fn verifying_a_segment_without_frames_keeps_the_same_replay_cursor() {
+    let dir = tempfile::tempdir().unwrap();
+    let genesis = genesis();
+    let mut journal = new_sealer(&genesis);
+    let mut ring = CaptureRing::create(
+        dir.path().join("ring"),
+        MAC_KEY,
+        CaptureConfig::default(),
+        1,
+        genesis_state(&genesis.id),
+    )
+    .unwrap();
+    ring.append(b"first", 1).unwrap();
+    ring.append(b"", 2).unwrap();
+    let first = ring.seal(&mut journal).unwrap();
+    ring.append(b"third", 3).unwrap();
+    let second = ring.seal(&mut journal).unwrap();
+
+    let mut verifier = ReplayCursor::new(&genesis.id);
+    let mut player = ReplayCursor::new(&genesis.id);
+    let commitment = verifier
+        .verify(&first.entry, &first.blob, &first.bytes)
+        .unwrap();
+    let replayed = player
+        .apply(&first.entry, &first.blob, &first.bytes)
+        .unwrap();
+    assert_eq!(commitment, replayed.commit);
+    assert_eq!(verifier, player);
+    assert_eq!(verifier.next_seq(), 3);
+    let continued = verifier
+        .apply(&second.entry, &second.blob, &second.bytes)
+        .unwrap();
+    assert_eq!(continued.frames, vec![b"third".to_vec()]);
+    assert_eq!(verifier.state(), second.commit.state);
+}
+
+#[test]
+fn verification_batch_rolls_back_on_a_late_gap_and_matches_sequential_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let genesis = genesis();
+    let mut journal = new_sealer(&genesis);
+    let mut ring = CaptureRing::create(
+        dir.path().join("ring"),
+        MAC_KEY,
+        CaptureConfig::default(),
+        1,
+        genesis_state(&genesis.id),
+    )
+    .unwrap();
+    ring.append(b"first", 1).unwrap();
+    let first = ring.seal(&mut journal).unwrap();
+    ring.append(b"second", 2).unwrap();
+    let second = ring.seal(&mut journal).unwrap();
+
+    let one = ReplaySegmentRef {
+        entry: &first.entry,
+        blob: &first.blob,
+        bytes: &first.bytes,
+    };
+    let two = ReplaySegmentRef {
+        entry: &second.entry,
+        blob: &second.blob,
+        bytes: &second.bytes,
+    };
+    let start = ReplayCursor::new(&genesis.id);
+    let mut cursor = start;
+    assert!(matches!(
+        cursor.verify_batch(&[one, one], usize::MAX),
+        Err(ReplayBatchError::Segment {
+            index: 1,
+            error: CaptureError::Discontinuous { .. }
+        })
+    ));
+    assert_eq!(cursor, start);
+    let commits = cursor
+        .verify_batch(&[one, two], first.bytes.len() + second.bytes.len())
+        .unwrap();
+    assert_eq!(commits, [first.commit, second.commit]);
+    let mut sequential = start;
+    sequential.verify(one.entry, one.blob, one.bytes).unwrap();
+    sequential.verify(two.entry, two.blob, two.bytes).unwrap();
+    assert_eq!(cursor, sequential);
+}
+
+#[test]
+fn verification_batch_refuses_limits_without_advancing() {
+    let dir = tempfile::tempdir().unwrap();
+    let genesis = genesis();
+    let mut journal = new_sealer(&genesis);
+    let mut ring = CaptureRing::create(
+        dir.path().join("ring"),
+        MAC_KEY,
+        CaptureConfig::default(),
+        1,
+        genesis_state(&genesis.id),
+    )
+    .unwrap();
+    ring.append(b"first", 1).unwrap();
+    let sealed = ring.seal(&mut journal).unwrap();
+    let segment = ReplaySegmentRef {
+        entry: &sealed.entry,
+        blob: &sealed.blob,
+        bytes: &sealed.bytes,
+    };
+    let start = ReplayCursor::new(&genesis.id);
+    let mut cursor = start;
+    assert!(matches!(
+        cursor.verify_batch(&[segment; MAX_VERIFY_BATCH_SEGMENTS + 1], usize::MAX),
+        Err(ReplayBatchError::TooManySegments)
+    ));
+    assert!(matches!(
+        cursor.verify_batch(&[segment], sealed.bytes.len() - 1),
+        Err(ReplayBatchError::ByteBudget)
+    ));
+    assert!(cursor.verify_batch(&[], 0).unwrap().is_empty());
+    assert_eq!(cursor, start);
 }

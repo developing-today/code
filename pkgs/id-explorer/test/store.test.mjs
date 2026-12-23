@@ -6,7 +6,7 @@ import { catalogDb } from "./catalog-db.mjs";
 const origin = "https://id.test";
 const owner = "owner@example.org";
 const member = "artist@example.org";
-const input = {kind:"app",name:"棋 / Board",description:"Play together",platforms:["Web"],version:"1",topology:"local"};
+const input = {kind:"app",name:"棋 / Board",description:"Play together",platforms:["Web"],version:"1",topology:"local",primaryGenre:"board"};
 
 test("oracle: only allowlisted humans can publish and only the owner curates",async t=>{
   assert.equal(await storeActor("issuer/subject", undefined, owner),null);
@@ -37,18 +37,41 @@ test("oracle: only allowlisted humans can publish and only the owner curates",as
   assert.equal((await call({op:"download",id:"bill-split"})).status,503);
   const {listings} = await (await call()).json();
   assert.equal(listings.find(x=>x.id==="bill-split").downloads,0);
+  assert.equal(listings.find(x=>x.id==="table-workshop").launch,"/try/tables/");
+  for (const id of ["bill-split","recipe-scaler","unit-price","savings-goal","sale-price","trip-cost","shift-hours","floor-pack","drive-time","power-cost","focus-blocks","reading-pace","print-fit","paint-plan"]) {
+    const matching = listings.filter(x=>x.id===id);
+    assert.equal(matching.length,1,id);
+    assert.equal(matching[0].launch,"/try/#"+id);
+  }
   const x = listings.find(x=>x.id===id);
   assert.equal(x.featured,false);
   assert.equal(x.asset,undefined);
   assert.equal(x.downloads,1);
   assert.equal(x.sha256,"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 });
+test("the bundled Workshop download points to the offline file", async t=>{
+  const db = catalogDb();
+  t.after(db.close);
+  const actor = await storeActor("issuer/subject",owner,owner);
+  const res = await storeResponse(new Request(origin+"/try/store/api",{
+    method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({op:"download",id:"table-workshop"}),
+  }),db,actor,{fetch:req=>new Response(new URL(req.url).pathname)});
+  assert.equal(res.status,200);
+  assert.equal(await res.text(),"/try/tables.download");
+  assert.match(res.headers.get("content-disposition"), /ID-Tables\.html$/);
+});
+
 test("oracle: manifest limits, server targets and HTTPS links are enforced at the host",()=>{
   const listing = {...input,namespace:"g-art"};
   for (const extra of [{image:"data:,x"},{video:"file:///x"},{launch:"javascript:0"},
     {platforms:[]},{minFps:60,recommendedFps:30},{tickRate:-1},{shards:2},
-    {topology:"sharded"},{pages:Array(6).fill({title:"x",markdown:"x"})}]) {
+    {topology:"sharded"},{pages:Array(6).fill({title:"x",markdown:"x"})},
+    {primaryGenre:undefined},{primaryGenre:""},{primaryGenre:"BOARD"},
+    {primaryGenre:"__proto__"},{genres:"board"},{genres:["BAD"]}]) {
     assert.throws(()=>manifest({...listing,...extra}),{status:400});
   }
-  assert.equal(manifest({...listing,topology:"sharded",shards:25}).shards,25);
+  const ok = manifest({...listing,topology:"sharded",shards:25,genres:["strategy","board","strategy"]});
+  assert.equal(ok.shards,25);
+  assert.equal(ok.primaryGenre,"board");
+  assert.deepEqual(ok.genres,["board","strategy"]);
 });

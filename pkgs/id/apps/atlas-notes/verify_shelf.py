@@ -8,19 +8,99 @@ collection removes only its memberships, and merging tags preserves the union.
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+import multiprocessing
 import tempfile
 from unittest.mock import patch
 from pathlib import Path
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shelf import Shelf
 
 
+def verify_tag_merge(path):
+    shelf = Shelf(path)
+    for citation in ("shared", "source-only", "target-only"):
+        shelf.save_citation(citation, {"source_id": citation, "revision_id": "rev-1"})
+    shelf.add_tag("shared", "old")
+    shelf.add_tag("shared", "new")
+    shelf.add_tag("source-only", "old")
+    shelf.add_tag("target-only", "new")
+
+    before = path.read_bytes()
+    with patch("shelf.os.replace", side_effect=OSError("simulated tag merge failure")):
+        try:
+            shelf.merge_tags("old", "new")
+        except OSError:
+            pass
+        else:
+            raise AssertionError("unsuccessful tag merge accepted")
+    assert path.read_bytes() == before
+    reopened = Shelf(path)
+    assert reopened.tags_for("source-only") == ["old"]
+    assert reopened.tags_for("target-only") == ["new"]
+    assert not list(path.parent.glob(".shelf-*"))
+
+    shelf.merge_tags("old", "new")
+    reopened = Shelf(path)
+    for citation in ("shared", "source-only", "target-only"):
+        assert reopened.tags_for(citation) == ["new"]
+    # tags_for alone would not catch a persisted duplicate membership.
+    assert json.loads(path.read_bytes())["tags"] == {
+        "new": ["shared", "source-only", "target-only"],
+    }
+    print("atlas shelf: atomic tag union and reopen passed")
+
+
+def edit_shelf_in_child(path, collection, tag, barrier):
+    shelf = Shelf(path)
+    barrier.wait(timeout=15)
+    shelf.add_to_collection("fixture", collection)
+    barrier.wait(timeout=15)
+    shelf.add_tag("fixture", tag)
+
+
+def verify_concurrent_processes(path):
+    shelf = Shelf(path)
+    for name in ("first", "second"):
+        shelf.create_collection(name, name)
+    shelf.save_citation("fixture", {"source_id": "synthetic", "revision_id": "r1"})
+
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    children = [
+        context.Process(target=edit_shelf_in_child, args=(path, name, f"tag-{name}", barrier))
+        for name in ("first", "second")
+    ]
+    started = []
+    try:
+        for child in children:
+            child.start()
+            started.append(child)
+        for child in children:
+            child.join(timeout=20)
+            assert child.exitcode == 0, f"shelf writer exit code: {child.exitcode}"
+    finally:
+        for child in started:
+            if child.is_alive():
+                child.terminate()
+                child.join(timeout=5)
+            child.close()
+
+    reopened = Shelf(path)
+    assert reopened.collections_for("fixture") == ["first", "second"]
+    assert reopened.tags_for("fixture") == ["tag-first", "tag-second"]
+    assert reopened.citation("fixture") == {"source_id": "synthetic", "revision_id": "r1"}
+    print("atlas shelf: independent process writes survived reopen")
+
+
 def main():
     if len(sys.argv) != 1:
         raise SystemExit("usage: verify_shelf.py")
     with tempfile.TemporaryDirectory(prefix="atlas-notes-shelf-") as directory:
+        verify_tag_merge(Path(directory) / "tag-merge.json")
+        verify_concurrent_processes(Path(directory) / "concurrent-processes.json")
         path = Path(directory) / "shelf.json"
         shelf = Shelf(path)
         shelf.create_collection("reading", "Reading")
@@ -77,6 +157,21 @@ def main():
         assert Shelf(path).collections_for("citation:other") == ["reading"]
         assert Shelf(path).tags_for("citation:alpha") == ["field-notes"]
         print("atlas shelf: atomic collection move, retry and reversal passed")
+        collection_bytes = path.read_bytes()
+        browse = [sys.executable, str(Path(__file__).with_name("shelf.py")), str(path), "--collections"]
+        first_collections = subprocess.check_output([*browse, "--limit", "2"], text=True)
+        assert json.loads(first_collections) == {
+            "collections": [{"id": "archive", "name": "Archive"}, {"id": "reading", "name": "Reading"}],
+            "next_after": "reading",
+        }
+        remaining = subprocess.check_output([*browse, "--after", "reading"], text=True)
+        assert json.loads(remaining) == {
+            "collections": [{"id": "research", "name": "Research"}], "next_after": None,
+        }
+        refused = subprocess.run([*browse, "--tag", "field-notes"], capture_output=True, check=False)
+        assert refused.returncode == 2 and not refused.stdout
+        assert path.read_bytes() == collection_bytes
+        print("atlas shelf: local collection list pagination and CLI passed")
         after_restart.remove_collection("reading")
         restarted_again = Shelf(path)
         assert restarted_again.collections_for("citation:alpha") == ["research"]

@@ -270,7 +270,7 @@ func (p *Pool) saveUpstreamSession(eff *config.Resolved, key string, legacyLane 
 		return
 	}
 	in := ref.ptr.Load()
-	if in == nil || in.Client == nil || in.Client.Era != mcpclient.EraLegacy {
+	if in == nil || in.Client == nil || in.Client.Metadata().Era != mcpclient.EraLegacy {
 		return
 	}
 	hs, ok := in.Client.HTTPSession()
@@ -403,18 +403,18 @@ func sanitizedSessionURL(raw string) string {
 // Used by startLane and by the takeover path (resumeInstance), so a
 // session adopted from a predecessor is persisted exactly like one
 // this daemon started.
-func (p *Pool) installSessionPersistence(eff *config.Resolved, key string, legacyLane bool, ref *instanceRef, cl *mcpclient.Client, tr mcpclient.Transport) {
-	if p.sessionStore() == nil {
-		return
-	}
-	if ht, ok := tr.(*mcpclient.HTTPTransport); ok {
+func (p *Pool) installSessionPersistence(eff *config.Resolved, key string, legacyLane bool, ref *instanceRef, in *Instance, cl *mcpclient.Client, tr mcpclient.Transport) {
+	if ht, ok := tr.(*mcpclient.HTTPTransport); ok && eff != nil {
 		ht.SetSessionAdoptedHook(func(string) {
 			p.saveUpstreamSession(eff, key, legacyLane, ref)
 		})
 	}
 	if cl != nil {
 		cl.SetSessionSettledHook(func() {
-			p.saveUpstreamSession(eff, key, legacyLane, ref)
+			p.sessionRecovered(in)
+			if eff != nil {
+				p.saveUpstreamSession(eff, key, legacyLane, ref)
+			}
 		})
 	}
 }

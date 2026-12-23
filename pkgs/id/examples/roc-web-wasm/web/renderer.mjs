@@ -230,11 +230,17 @@ export function isSafeUrl(url) {
     return !trimmed.startsWith("//") && !trimmed.startsWith("/\\");
   }
   const lower = trimmed.toLowerCase();
-  return (
-    lower.startsWith("https:") ||
-    lower.startsWith("http:") ||
-    lower.startsWith("id:")
-  );
+  if (lower.startsWith("https://") || lower.startsWith("http://")) {
+    const rest = trimmed.slice(lower.indexOf("://") + 3);
+    const authority = rest.split(/[/?#]/, 1)[0];
+    return authority.length > 0 && !authority.includes("\\");
+  }
+  if (lower.startsWith("id:")) {
+    const body = trimmed.slice(3);
+    if (!body || body === "//") return false;
+    return !body.startsWith("\\");
+  }
+  return false;
 }
 
 /**
@@ -564,9 +570,17 @@ function semanticNumber(raw) {
  * @returns {string}
  */
 function formatSemanticNumber(n) {
+  if (Math.abs(n) >= 1e21) return String(n).replace("e+", "e");
   const rounded = Math.round(n * 1000) / 1000;
   const text = String(Number(rounded.toFixed(3)));
   return text === "-0" ? "0" : text;
+}
+
+/** Fraction of a finite range, even when subtracting the endpoints overflows. */
+function finiteSemanticFraction(value, min, max) {
+  const span = max - min;
+  if (Number.isFinite(span)) return (value - min) / span;
+  return (value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5);
 }
 
 /**
@@ -618,7 +632,7 @@ function buildSemanticMeter(docRef, node) {
   meter.setAttribute("value", formatSemanticNumber(value));
   meter.setAttribute("aria-label", label);
   const clamped = Math.min(Math.max(value, min), max);
-  const percent = Math.floor(((clamped - min) / (max - min)) * 100);
+  const percent = Math.floor(finiteSemanticFraction(clamped, min, max) * 100);
   const numbers = docRef.createElement("span");
   numbers.className = "sem-meter-value";
   const suffix = unit ? ` ${unit}` : "";
@@ -648,13 +662,24 @@ function firstChildTagged(el, tag) {
 }
 
 /**
- * Give every tree branch's `<details>` a key made of its position and label
- * path, so a rebuilt view can find the branch it replaces.
+ * Give every tree branch's `<details>` a key made of its containing tree,
+ * position and label path, so a rebuilt view can find the branch it replaces.
+ * Two trees with identical branch layouts must never share a key: each
+ * `.sem-tree` contributes its document-order index and title to the prefix,
+ * so identical labels and positions in separate trees stay distinct. A title
+ * or order change only loses carried state, never hands it to another tree.
  */
-function assignTreeKeys(el, prefix) {
+function assignTreeKeys(el, prefix, state = { trees: 0 }) {
   let index = 0;
   for (const child of el?.childNodes ?? []) {
     if (child?.nodeType !== 1) continue;
+    if (child.classList?.contains("sem-tree")) {
+      const title = child.getAttribute?.("aria-label") ?? "";
+      const treePrefix = `${prefix}/tree:${state.trees}:${title}`;
+      state.trees += 1;
+      assignTreeKeys(child, treePrefix, state);
+      continue;
+    }
     if (child.classList?.contains("sem-tree-item")) {
       const details = firstChildTagged(child, "DETAILS");
       const label = details
@@ -664,10 +689,10 @@ function assignTreeKeys(el, prefix) {
       index++;
       if (details) {
         details.dataset.treeKey = key;
-        assignTreeKeys(firstChildTagged(details, "UL"), key);
+        assignTreeKeys(firstChildTagged(details, "UL"), key, state);
       }
     } else {
-      assignTreeKeys(child, prefix);
+      assignTreeKeys(child, prefix, state);
     }
   }
 }
@@ -726,7 +751,7 @@ function buildSemanticSparkline(docRef, node) {
   const glyphs = points
     .map((v) => {
       if (span <= 0) return SPARKLINE_RAMP[SPARKLINE_RAMP.length / 2];
-      const idx = Math.round(((v - lo) / span) * (SPARKLINE_RAMP.length - 1));
+      const idx = Math.round(finiteSemanticFraction(v, lo, hi) * (SPARKLINE_RAMP.length - 1));
       return SPARKLINE_RAMP[Math.min(Math.max(idx, 0), SPARKLINE_RAMP.length - 1)];
     })
     .join("");
@@ -1757,6 +1782,12 @@ export function renderForm(container, doc, opts = {}) {
  */
 export function renderWidget(container, doc, opts = {}) {
   const docRef = getDoc(container);
+  const active = container.getRootNode?.()?.activeElement ?? docRef.activeElement;
+  const activeId = active?.dataset?.controlId;
+  const preserveButton = active?.tagName === "BUTTON" && activeId &&
+    active.dataset.action && active.parentElement?.className === "world-widget-controls" &&
+    container.contains(active) &&
+    Array.from(active.parentElement.children).filter((child) => child.dataset.controlId === activeId).length === 1;
   const wrapper = docRef.createElement("div");
   wrapper.className = "world-widget";
 
@@ -1831,6 +1862,16 @@ export function renderWidget(container, doc, opts = {}) {
 
   wrapper.append(controlsEl);
   container.replaceChildren(wrapper);
+  if (preserveButton) {
+    const matches = Array.from(controlsEl.children).filter((child) => child.dataset.controlId === activeId);
+    const next = matches[0];
+    // An ID reused for a new action or kind is not the same control.
+    if (matches.length === 1 && next.tagName === "BUTTON" &&
+        next.className === active.className && next.dataset.action === active.dataset.action &&
+        !next.disabled) {
+      next.focus({ preventScroll: true });
+    }
+  }
 }
 
 /**

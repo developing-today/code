@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::frames::{
     BINARY_FRAME_MARKER, Decoded, FrameBuffer, MAX_FRAME_BYTES, encode_frame, mark_binary_frame,
@@ -41,6 +36,9 @@ fn frame_buffer_reports_oversized_and_binary_marker_round_trip() {
 
     let marked = mark_binary_frame(b"\x01\x02\x03");
     assert_eq!(marked[0], BINARY_FRAME_MARKER);
-    assert_eq!(unmark_binary_frame(&marked), Some(b"\x01\x02\x03".as_slice()));
+    assert_eq!(
+        unmark_binary_frame(&marked),
+        Some(b"\x01\x02\x03".as_slice())
+    );
     assert_eq!(unmark_binary_frame(b"plain-json"), None);
 }
