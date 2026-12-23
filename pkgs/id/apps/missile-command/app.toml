@@ -3,6 +3,8 @@ id = "missile-command"
 name = "Missile Command"
 version = "0.1.0"
 description = "Real-time arcade defence: aim the crosshair and launch interceptors from three silos to stop warheads and splitting MIRVs from reaching six cities over five waves."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"
