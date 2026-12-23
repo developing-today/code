@@ -20,10 +20,35 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// Upper bounds of the latency histogram buckets, in microseconds. The
-/// final bucket is the overflow (`> 1s`).
-const BUCKET_BOUNDS_US: [u64; 7] = [100, 500, 2_000, 10_000, 50_000, 250_000, 1_000_000];
+/// Upper bounds of the latency histogram buckets, in microseconds (#29514).
+///
+/// Ten bounds per decade (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6 and 8 times a
+/// power of ten) from 10 us to 10 s, so a reported percentile, which is the
+/// upper bound of its bucket, is never more than a third above the observation.
+/// The earlier seven bounds (100 us, 500 us, 2 ms, 10 ms, 50 ms, 250 ms and
+/// 1 s) are all still bounds. The final bucket is the overflow (`> 10s`).
+const BUCKET_BOUNDS_US: [u64; 61] = bucket_bounds();
 const BUCKETS: usize = BUCKET_BOUNDS_US.len() + 1;
+
+/// Steps of one decade, in tenths of the decade's base.
+const DECADE_STEPS: [u64; 10] = [10, 12, 15, 20, 25, 30, 40, 50, 60, 80];
+
+const fn bucket_bounds() -> [u64; 61] {
+    let mut bounds = [0_u64; 61];
+    let mut base = 1_u64;
+    let mut decade = 0;
+    while decade < 6 {
+        let mut step = 0;
+        while step < DECADE_STEPS.len() {
+            bounds[decade * DECADE_STEPS.len() + step] = base * DECADE_STEPS[step];
+            step += 1;
+        }
+        base *= 10;
+        decade += 1;
+    }
+    bounds[60] = 10_000_000;
+    bounds
+}
 const MAX_SESSION_METRIC_SNAPSHOTS: usize = 1024;
 
 fn unix_time_ms() -> u64 {
@@ -817,13 +842,19 @@ mod tests {
         assert_eq!(snapshot.command_latency.count, 3);
         assert_eq!(snapshot.command_latency.sum_us, 50 + 700 + 2_000_000);
         assert_eq!(snapshot.command_latency.buckets.len(), BUCKETS);
-        assert_eq!(snapshot.command_latency.buckets[0], 1, "50us in bucket 0");
-        assert_eq!(snapshot.command_latency.buckets[2], 1, "700us in bucket 2");
-        assert_eq!(
-            snapshot.command_latency.buckets[BUCKETS - 1],
-            1,
-            "2s in the overflow bucket"
-        );
+        let bucket_of = |us: u64| {
+            BUCKET_BOUNDS_US
+                .iter()
+                .position(|bound| us <= *bound)
+                .unwrap_or(BUCKETS - 1)
+        };
+        assert_eq!(bucket_of(50), 7, "50us is at most 50us");
+        assert_eq!(bucket_of(700), 19, "700us is at most 800us");
+        assert_eq!(bucket_of(2_000_000), 53, "2s is at most 2s");
+        assert_eq!(snapshot.command_latency.buckets[7], 1);
+        assert_eq!(snapshot.command_latency.buckets[19], 1);
+        assert_eq!(snapshot.command_latency.buckets[53], 1);
+        assert_eq!(snapshot.command_latency.buckets.iter().sum::<u64>(), 3);
         assert_eq!(snapshot.journal_appends_total, 1);
         assert_eq!(snapshot.journal_append_latency.count, 1);
         assert_eq!(snapshot.checkpoints_total, 1);
@@ -836,6 +867,38 @@ mod tests {
         let json = serde_json::to_value(&snapshot).unwrap();
         assert_eq!(json["commands_total"], 3);
         assert_eq!(json["frame_bytes_total"], 42);
+    }
+
+    #[test]
+    fn bucket_bounds_keep_the_old_bounds_and_bound_the_error() {
+        assert_eq!(BUCKET_BOUNDS_US[0], 10);
+        assert_eq!(BUCKET_BOUNDS_US[BUCKET_BOUNDS_US.len() - 1], 10_000_000);
+        assert!(BUCKET_BOUNDS_US.windows(2).all(|pair| pair[0] < pair[1]));
+        for old in [100, 500, 2_000, 10_000, 50_000, 250_000, 1_000_000] {
+            assert!(BUCKET_BOUNDS_US.contains(&old), "{old}us is still a bound");
+        }
+        // Each bound is at most a third above the one below it, so the upper
+        // bound a percentile reports overstates the observation by at most that.
+        assert!(BUCKET_BOUNDS_US
+            .windows(2)
+            .all(|pair| pair[1] * 3 <= pair[0] * 4));
+    }
+
+    #[test]
+    fn tail_percentiles_resolve_between_the_old_bounds() {
+        let metrics = WorldMetrics::default();
+        for _ in 0..95 {
+            metrics.record_command(Duration::from_micros(900));
+        }
+        for _ in 0..5 {
+            metrics.record_command(Duration::from_micros(3_100));
+        }
+        let latency = metrics.snapshot(0).command_latency;
+        // The old bounds reported 2 ms and 10 ms here, and a 10 ms p95 met
+        // the hotness command-latency warning bound.
+        assert_eq!(latency.p50_us(), Some(1_000));
+        assert_eq!(latency.p95_us(), Some(4_000));
+        assert_eq!(latency.p99_us(), Some(4_000));
     }
 
     #[test]
