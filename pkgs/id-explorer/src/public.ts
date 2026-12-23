@@ -6,7 +6,14 @@ import { progressPath, progressInternal, routeProgress, serveProgress } from "./
 import { routeSaves, savePath, saveInternal, serveSaves, sweepSaves } from "./save-objects.mjs";
 import { runsInternal, runsPath, routeRuns, serveRuns, sweepRuns } from "./runs.mjs";
 import { sessionPath, saveActor, saveSession } from "./save-session.mjs";
-import { evidencePath, evidenceResponse, keysPath, runEnvironment, type runServices } from "./run-evidence.mjs";
+import {
+  evidencePath,
+  evidenceResponse,
+  keysPath,
+  replayRoutes,
+  runEnvironment,
+  type runServices,
+} from "./run-evidence.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
@@ -935,6 +942,7 @@ export default {
             version: 1,
             visibility: "public",
             endpoint: new URL("/try/graph/api", url).href,
+            replays: replayRoutes(url.origin, env.RUN_ISSUER_ORIGIN),
             rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections", sprites: "sprites" },
             feeds: ["recent", "forum", "chat", "links", "connections", "room", "target"],
             feedPage: { max: 50, cursors: ["before", "after"], signedIn: ["mine"] },

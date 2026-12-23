@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { digest, evidencePath, evidenceResponse, inspect, keysPath, runEnvironment, runServices } from "../src/run-evidence.mjs";
+import { digest, evidencePath, evidenceResponse, inspect, keysPath, replayRoutes, runEnvironment, runServices } from "../src/run-evidence.mjs";
 
 const issuer = "https://example.com";
 const actor = { id: "u-" + "1".repeat(64) };
@@ -151,4 +151,19 @@ test("Resuming HTTP inventory includes each visible ID once across both storage 
   assert.ok(inspected.slice(105).every(r => r.warning && r.trust !== "official"));
   bucket.list = () => ({ objects: [], truncated: true, cursor: "loop" });
   assert.equal((await handle(evidencePath + "?cursor=loop")).status, 502);
+});
+
+test("Replay routes stay on the configured issuer and never export another site's relay", () => {
+  const official = "https://id-launchpad.developing-today.workers.dev";
+  const routes = replayRoutes(official, official);
+  assert.equal(routes.inventory, official + evidencePath);
+  assert.equal(routes.keys, official + keysPath);
+  assert.equal(routes.providers[0].relay, "https://relay.security.cab/");
+  assert.match(routes.providers[0].endpoint, /^[a-f0-9]{64}$/);
+  assert.ok(routes.providers[0].services.includes("replay:arcade"));
+  assert.deepEqual(replayRoutes(issuer, issuer).providers, []);
+  assert.equal(replayRoutes(official, issuer), undefined);
+  assert.equal(replayRoutes(issuer, official), undefined);
+  assert.equal(replayRoutes(issuer, undefined), undefined);
+  assert.equal(replayRoutes("http://example.com", "http://example.com"), undefined);
 });
