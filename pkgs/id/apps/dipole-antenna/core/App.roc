@@ -334,7 +334,7 @@ entry_json = |e| RocJson.Object([
 ])
 
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("dipole-antenna") },
     { key: "input", value: RocJson.String(model.input) },
     { key: "result", value: RocJson.String(model.result) },
@@ -342,20 +342,20 @@ records = |model| encode_json_safe(RocJson.Object([
     { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("DIPOLE1") },
     { key: "input", value: RocJson.String(model.input) },
     { key: "saved", value: RocJson.Array(List.map(model.saved, |e| RocJson.String(e.input))) },
     { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 ## The result of a stored input, worked out again, or Err.
 recomputed : Str -> Try(Str, Str)
@@ -372,7 +372,7 @@ restore = |raw| match RocJson.decode(raw) {
             init(0)
         } else {
             input = Line.format_line(json_str_or(obj, "input", ""))
-            inputs = List.map(json_array(obj, "saved"), |v| Line.format_line(json_as_str(v)))
+            inputs = List.map(RocJson.get_array_or(obj, "saved", []), |v| Line.format_line(json_as_str(v)))
             current = if input == "" { Ok("") } else { recomputed(input) }
             saved = List.map(inputs, |s| { input: s, result: recomputed(s) ?? "" })
             if List.len(inputs) > max_saved or List.any(saved, |e| e.result == "") {
@@ -384,7 +384,7 @@ restore = |raw| match RocJson.decode(raw) {
                         input: input,
                         result: result,
                         saved: saved,
-                        journal: List.take_last(List.map(json_array(obj, "journal"), |v| Line.format_line(json_as_str(v))), max_journal),
+                        journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
                         steps: json_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY dipole-antenna")),
                     }
@@ -444,26 +444,14 @@ parse_u64_or = |text, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
 json_str_or : RocJson, Str, Str -> Str
 json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
+    Ok(v) => RocJson.as_string_or(v, fallback)
     Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
+json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
@@ -478,15 +466,6 @@ json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
         Err(_) => fallback
     }
     Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 

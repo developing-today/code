@@ -127,15 +127,15 @@ update = |model, _pid, raw_ev| {
 
 apply_json_event : Model, RocJson -> Model
 apply_json_event = |model, doc| {
-    cmd = upper_ascii(json_str_or(doc, "cmd", ""))
+    cmd = upper_ascii(RocJson.get_string_or(doc, "cmd", ""))
     if cmd == "SET" {
-        cell = json_str_or(doc, "cell", "")
-        expr = json_str_or(doc, "expr", "")
+        cell = RocJson.get_string_or(doc, "cell", "")
+        expr = RocJson.get_string_or(doc, "expr", "")
         apply_set(model, cell, expr)
     } else if cmd == "UNSET" {
-        apply_unset(model, json_str_or(doc, "cell", ""))
+        apply_unset(model, RocJson.get_string_or(doc, "cell", ""))
     } else if cmd == "GET" {
-        apply_get(model, json_str_or(doc, "cell", ""))
+        apply_get(model, RocJson.get_string_or(doc, "cell", ""))
     } else if cmd == "CLEAR" {
         apply_clear(model)
     } else if cmd == "EVAL" {
@@ -1505,7 +1505,7 @@ records = |model| {
             { key: "deps", value: RocJson.Array(List.map(c.deps, |s| RocJson.String(s))) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("sheets") },
             { key: "ok", value: RocJson.Bool(Bool.True) },
@@ -1515,7 +1515,7 @@ records = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -1526,7 +1526,7 @@ snapshot = |model| {
             { key: "expr", value: RocJson.String(c.expr) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.String("SH1") },
             { key: "cells", value: RocJson.Array(cells_arr) },
@@ -1534,7 +1534,7 @@ snapshot = |model| {
             { key: "last_reply", value: RocJson.String(model.last_reply) },
             { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -1542,19 +1542,19 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(doc) =>
-            if json_str_or(doc, "v", "") != "SH1" {
+            if RocJson.get_string_or(doc, "v", "") != "SH1" {
                 init(0)
             } else {
                 raw_cells = List.fold(json_arr_or(doc, "cells"), [], |acc, item| {
-                    cid = normalize_cell_id(json_str_or(item, "id", ""))
+                    cid = normalize_cell_id(RocJson.get_string_or(item, "id", ""))
                     if cid == "" {
                         acc
                     } else {
-                        upsert_raw_pair(acc, cid, json_str_or(item, "expr", ""))
+                        upsert_raw_pair(acc, cid, RocJson.get_string_or(item, "expr", ""))
                     }
                 })
                 evaled = evaluate_sheet(raw_cells)
-                reply = json_str_or(doc, "last_reply", "RESTORED")
+                reply = RocJson.get_string_or(doc, "last_reply", "RESTORED")
                 lines = List.map(json_arr_or(doc, "stdio_lines"), |it| match RocJson.as_string(it) {
                     Ok(s) => s
                     Err(_) => ""
@@ -1572,21 +1572,6 @@ restore = |raw| {
 }
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
