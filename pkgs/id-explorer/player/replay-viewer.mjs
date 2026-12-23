@@ -477,9 +477,11 @@ function privateConsent(value) {
   return { privateArchive: value?.privateArchive === true, publicGraph: false };
 }
 
-export function readRunConsent({ storage = safeStorage(), prefix = "" } = {}) {
+export function readRunConsent({ storage = safeStorage(), prefix = "", defaultPrivate = false } = {}) {
   try {
-    return privateConsent(JSON.parse(storage?.getItem(prefix + CONSENT_KEY) ?? "null"));
+    const value = storage?.getItem(prefix + CONSENT_KEY);
+    if (value===null && defaultPrivate===true) return privateConsent({privateArchive:true});
+    return privateConsent(JSON.parse(value ?? "null"));
   } catch {
     return privateConsent(null);
   }
@@ -498,12 +500,14 @@ export function createRunSyncClient({
   origin = globalThis.location?.origin ?? "https://id.test",
   enabled = () => true,
   ownerId = () => null,
+  requireOwner = false,
 } = {}) {
   async function postJson(path, bodyObj, { keepalive = false } = {}) {
     if (!enabled() || !fetchFn) return { skipped: true };
     const body = JSON.stringify(bodyObj);
     const headers = { "content-type": "application/json" };
     const viewer = ownerId();
+    if (requireOwner && !viewer) return { skipped: true };
     if (viewer) headers["x-id-viewer"] = viewer;
     const res = await fetchFn(origin + path, {
       method: "POST",
@@ -566,6 +570,7 @@ export function createRunSyncClient({
       if (!enabled() || !fetchFn) return { ok: false };
       const headers = {};
       const viewer = ownerId();
+      if (requireOwner && !viewer) return { skipped: true };
       if (viewer) headers["x-id-viewer"] = viewer;
       const res = await fetchFn(`${origin}/try/runs/${encodeURIComponent(runId)}`, {
         method: "DELETE",
@@ -784,7 +789,7 @@ export function classifyRunTrust(bundle, verification = null) {
   if (offline) {
     return { key: "offline", label: "Offline / self-reported", tone: "warn" };
   }
-  return { key: "self_reported", label: "Offline / self-reported", tone: "neutral" };
+  return { key: "self_reported", label: "Unverified score", tone: "neutral" };
 }
 
 export function buildValidatorVersionOptions(bundle, extraVersions = []) {
@@ -1182,6 +1187,7 @@ export function mountReplayPanel({
   syncClient = null,
   storage = safeStorage(),
   consentPrefix = "",
+  defaultPrivate = false,
   hosted = false,
   canSync = () => false,
   getActiveBundle = null,
@@ -1204,7 +1210,7 @@ export function mountReplayPanel({
 
   // Consent toggles when hosted
   const consentRow = el(doc, "div", "replay-row");
-  let consent = readRunConsent({ storage, prefix: consentPrefix });
+  let consent = readRunConsent({ storage, prefix: consentPrefix, defaultPrivate });
   const privLabel = el(doc, "label");
   const privCheck = el(doc, "input");
   privCheck.type = "checkbox";
