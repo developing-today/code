@@ -1387,7 +1387,9 @@ test("Wave 1 #28327 oracle: 409 accountChanged flag and concurrent outbox enqueu
   const initial = [{ kind: "public", room: "chat", viewer: OWNER_32, payload: { nonce: "n-first", text: "first" } }];
   const concurrent = { kind: "public", room: "chat", viewer: OWNER_32, payload: { nonce: "n-concurrent", text: "second" } };
   const map = new Map([["id.launchpad.outbox.v1", JSON.stringify(initial)]]);
-  await vm.runInNewContext(flushBlock, {
+  let reloads = 0;
+  const fixture = {
+    index: { reload() { reloads++; } },
     viewer: OWNER_32,
     room: "chat",
     posted: false,
@@ -1402,9 +1404,25 @@ test("Wave 1 #28327 oracle: 409 accountChanged flag and concurrent outbox enqueu
       }
     },
     Set, Array, JSON,
-  });
+  };
+  await vm.runInNewContext(flushBlock, fixture);
   const remaining = JSON.parse(map.get("id.launchpad.outbox.v1") || "[]");
   assert.deepEqual(remaining.map((x) => x.payload.nonce), ["n-concurrent"]);
+  assert.equal(reloads, 1, "the accepted post must refresh the room index once");
+
+  // A session switch during the retry must leave the draft with its owner.
+  let retries = 0;
+  await vm.runInNewContext(flushBlock, {
+    ...fixture,
+    posted: false,
+    request: async () => {
+      retries++;
+      throw Object.assign(new Error("account changed"), { status: 409, accountChanged: true });
+    },
+  });
+  assert.equal(retries, 1);
+  assert.equal(reloads, 1, "no index refresh on account mismatch");
+  assert.deepEqual(JSON.parse(map.get("id.launchpad.outbox.v1")), remaining);
 });
 
 test("Wave 1 #28294/#28327 oracle: save-objects 416 sends accept-ranges: bytes, M20 stale If-Range returns 200, and store Bearer requires single ASCII space", async (t) => {
