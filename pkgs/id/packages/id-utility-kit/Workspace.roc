@@ -132,6 +132,12 @@ Workspace := {}.{
         { ..ws, history: next_history, next_seq: ws.next_seq + 1 }
     }
 
+    ## Commit and record the same successful calculation snapshot.
+    ## A render or rejected calculation should leave the workspace unchanged.
+    finish_calculation : State, Str, Snapshot -> State
+    finish_calculation = |ws, label, next|
+        record_entry(commit(ws, next), label, next.input, next.summary)
+
     ## Return history entries newest-first.
     recent_entries : State -> List(Entry)
     recent_entries = |ws| reverse_list(ws.history)
@@ -148,6 +154,22 @@ Workspace := {}.{
     ## Pin an entry snapshot to comparison slot B without touching slot A.
     pin_slot_b : State, Entry -> State
     pin_slot_b = |ws, entry| { ..ws, slot_b: Pinned(entry) }
+
+    ## Pin retained history by stable sequence, independent of list position.
+    ## Missing, cleared or evicted entries do not change either slot.
+    pin_recent : State, [SlotA, SlotB], U64 -> Try(State, [HistoryEntryNotFound])
+    pin_recent = |ws, side, seq| {
+        found : Try(Entry, [HistoryEntryNotFound])
+        found = List.fold(ws.history, Err(HistoryEntryNotFound), |prior, entry|
+            if entry.seq == seq { Ok(entry) } else { prior })
+        match found {
+            Err(_) => Err(HistoryEntryNotFound)
+            Ok(entry) => match side {
+                SlotA => Ok(pin_slot_a(ws, entry))
+                SlotB => Ok(pin_slot_b(ws, entry))
+            }
+        }
+    }
 
     ## Clear both comparison slots A and B.
     clear_slots : State -> State

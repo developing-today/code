@@ -82,7 +82,13 @@ export function connect(api,route=null) {
     return send({type:'freight',actor:attached,point,target,request:++request})
   }
   api.save('visitor.v1',key)
-  const watchers=new Map(),optimistic=new Map()
+  const watchers=new Map(),optimistic=new Map(),lastConfirmed=new Map()
+  function syncConfirmedFrom(src) {
+    lastConfirmed.clear()
+    for(const [k,entry] of Object.entries(src??{})) {
+      if(entry&&entry.syncState!=='offline-authored*') lastConfirmed.set(k,entry.value)
+    }
+  }
   let socket,closed=false,ready=false,riding=false,recovering=null,wait=750,retry,heartbeat
   let last=performance.now(),seen=last,previous='',dirty=false
   let anchor={x:p.x,y:p.y,n:0},confirmed=anchor,pending=[],n=0,overflow=false
@@ -145,7 +151,7 @@ export function connect(api,route=null) {
     })
   }
   function freeze() {
-    if(!frozen)frozen={state:{...state},members:new Map(stills().map(q=>[q.id,q]))}
+    if(!frozen)frozen={state:{...state},confirmed:new Map(lastConfirmed),members:new Map(stills().map(q=>[q.id,q]))}
   }
   function thaw() {
     const old=frozen?.state??{}
@@ -169,8 +175,14 @@ export function connect(api,route=null) {
   const flush=setInterval(persist,2500)
   function read(k,fallback) {return optimistic.get(k)??(frozen?.state??state)[k]?.value??fallback}
   function readConfirmed(k,fallback) {
-    const entry=(frozen?.state??state)[k]
-    return entry?.syncState==='offline-authored*'?fallback:entry?.value??fallback
+    if(frozen){
+      if(frozen.confirmed.has(k))return frozen.confirmed.get(k)
+      const entry=frozen.state[k]
+      return entry?.syncState==='offline-authored*'?fallback:entry?.value??fallback
+    }
+    const entry=state[k]
+    if(entry?.syncState==='offline-authored*')return lastConfirmed.has(k)?lastConfirmed.get(k):fallback
+    return entry?.value??fallback
   }
   function syncState(k){
     if(k===undefined)return online()?'live':frozen||!ready?'stale':'offline-authored*'
@@ -199,15 +211,21 @@ export function connect(api,route=null) {
   const validating=()=>restoring||checking!==null
   const online=()=>ready&&socket?.readyState===1&&!recovering&&!validating()
   const writable=k=>online()&&!optimistic.has(k)
-  function parkEdits() {
+  function parkEdits(skipKey) {
     // An unacknowledged change is a local draft until the next authoritative
     // snapshot. It must never shadow later disconnected edits to the same key.
+    if(!optimistic.size) return
     const local=frozen?.state??state
+    const parked=[]
     for(const [k,value] of optimistic) {
       local[k]={rev:local[k]?.rev??0,value,syncState:'offline-authored*'}
+      parked.push(k)
       dirty=true
     }
     optimistic.clear()
+    for(const k of parked) {
+      if(k!==skipKey) update(k)
+    }
   }
   function send(packet) {
     if(socket?.readyState!==1) return false
@@ -307,10 +325,16 @@ export function connect(api,route=null) {
     if(online()) {
       if(optimistic.has(k)) {api.say('Waiting for the last change');update(k);return false}
       const rev=state[k]?.rev??0
-      if(!send({type:'edit',key:k,rev,value})) return false
+      if(!send({type:'edit',key:k,rev,value})) {
+        // Failed send (e.g. bufferedAmount overflow closing the socket): preserve any
+        // earlier in-flight optimistic edits as offline-authored drafts immediately
+        // instead of waiting for onclose, while returning false for the failed edit.
+        parkEdits()
+        return false
+      }
       optimistic.set(k,value)
     } else {
-      parkEdits()
+      parkEdits(k)
       const local=frozen?.state??state
       local[k]={rev:local[k]?.rev??0,value,syncState:'offline-authored*'}
     }
@@ -485,6 +509,7 @@ export function connect(api,route=null) {
       checking=null
       freeze()
       state=m.state
+      syncConfirmedFrom(m.state)
       optimistic.clear()
       members=new Map(m.people.map(q=>[q.id,peer(q,m.at)]))
       p.id=m.player.id
@@ -533,6 +558,8 @@ export function connect(api,route=null) {
     if(m.type==='edit') {
       optimistic.delete(m.key)
       state[m.key]={rev:m.rev,value:m.value,...(VALID_SYNC.has(m.syncState)?{syncState:m.syncState}:{})}
+      if(VALID_SYNC.has(m.syncState)&&m.syncState==='offline-authored*') lastConfirmed.delete(m.key)
+      else lastConfirmed.set(m.key,m.value)
       if(recovering||checking) return
       if(m.error) api.say(m.error)
       update(m.key)

@@ -176,7 +176,7 @@ impl ThinMessage {
                 if SyncState::from_wire(*sync_state).is_none() {
                     return Err(ThinCodecError::Invalid("unknown sync_state byte".to_owned()));
                 }
-                if joined.len() + left.len() > THIN_MAX_PRESENCE_ITEMS {
+                if joined.len().saturating_add(left.len()) > THIN_MAX_PRESENCE_ITEMS {
                     return Err(ThinCodecError::Invalid("delta presence exceeds limit".to_owned()));
                 }
                 for name in joined.iter().chain(left.iter()) {
@@ -320,6 +320,16 @@ pub fn decode_thin_frame(
         return Err(ThinCodecError::Oversized(bytes.len()));
     }
     let frame = FrameV1::decode(bytes)?;
+    if frame.major != SCHEMA_MAJOR {
+        return Err(ThinCodecError::Invalid(
+            "unsupported schema major".to_owned(),
+        ));
+    }
+    if frame.minor != 0 {
+        return Err(ThinCodecError::Invalid(
+            "unsupported schema minor".to_owned(),
+        ));
+    }
     if frame.endpoint_kind()? != FrameKind::Direct {
         return Err(ThinCodecError::Invalid("thin frame must be Direct".to_owned()));
     }
@@ -375,6 +385,17 @@ pub fn decode_thin_frame(
         return Err(ThinCodecError::NonCanonical);
     }
     msg.validate()?;
+    match &msg {
+        ThinMessage::PresenceDelta { sync_state, .. }
+        | ThinMessage::JournalHead { sync_state, .. }
+            if SyncState::from_wire(*sync_state) != Some(meta.sync_state) =>
+        {
+            return Err(ThinCodecError::Invalid(
+                "thin payload sync_state disagrees with SyncState TLV".to_owned(),
+            ));
+        }
+        _ => {}
+    }
     match &meta.interest {
         Some(InterestScope::SingleRoom(room_id)) if room_id == msg.room_id() => {}
         _ => {

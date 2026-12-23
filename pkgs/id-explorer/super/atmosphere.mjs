@@ -1018,6 +1018,7 @@ export function atmosphere(api) {
   )
   const openSince=new Map()
   const nextCloseAttemptAt=new Map()
+  const pendingGateSounds=new Map()
   const AUTO_CLOSE_RETRY_MS=2500
   const roomAlarms={
     arcade:{active:false,elapsed:0,intensity:0,lightLevel:1,closingPending:false,dimming:false,reloaded:false,nextToneAt:0,nextWriteAt:0},
@@ -1026,6 +1027,10 @@ export function atmosphere(api) {
   const actorList=()=>[api.player,...(typeof api.people==='function'?api.people():[])].filter(Boolean)
   const objGap=(p,o)=>Math.hypot(Math.max(0,Math.abs((p?.x??0)-(o?.x??0))-(o?.w??0)/2),Math.max(0,Math.abs((p?.y??0)-(o?.y??0))-(o?.h??0)/2))
   const canAutoWrite=o=>api.online?.()!==true||objGap(api.player,o)<=150
+  const readConfirmed=(k,f)=>typeof api.confirmed==='function'?api.confirmed(k,f):api.read(k,f)
+  const isObjClosed=(o,key,reader)=>key==='breakroom'
+    ?reader(key,false)===true
+    :(!reader(o.gateKey,true)||reader(key,true)===true)
   const roomKeyOf=name=>name==='Arcade'||name==='arcade'?'arcade':name==='Den'||name==='den'?'den':null
   function roomLightLevel(name){
     const key=roomKeyOf(name)
@@ -1062,7 +1067,6 @@ export function atmosphere(api) {
   }
   function stepAlarms(safeDt){
     const people=actorList()
-    const readConfirmed=(k,f)=>typeof api.confirmed==='function'?api.confirmed(k,f):api.read(k,f)
     for(const [rk,st] of Object.entries(roomAlarms)){
       const target=ROOM_RECTS[rk].name
       const isClosed=readConfirmed(rk,false)===true
@@ -1077,6 +1081,7 @@ export function atmosphere(api) {
             st.closingPending=false
             st.intensity=0
             st.dimming=true
+            pendingGateSounds.delete(rk)
             a.sound('gate')
           }else if(ms>=st.nextWriteAt&&api.objects.some(o=>o.kind==='button'&&o.key===rk&&canAutoWrite(o))){
             st.nextWriteAt=ms+AUTO_CLOSE_RETRY_MS
@@ -1086,6 +1091,7 @@ export function atmosphere(api) {
               st.closingPending=false
               st.intensity=0
               st.dimming=true
+              pendingGateSounds.delete(rk)
               a.sound('gate')
             }
           }
@@ -1114,19 +1120,38 @@ export function atmosphere(api) {
       }
     }
   }
+  function stepPendingGateSounds(){
+    for(const [key,pending] of pendingGateSounds){
+      const fallback=!['arcade','den','breakroom'].includes(key)
+      const confirmedVal=readConfirmed(key,fallback)
+      if(confirmedVal===pending.target){
+        pendingGateSounds.delete(key)
+        a.sound('gate')
+      }else if(pending.obj&&pending.target===true&&isObjClosed(pending.obj,key,readConfirmed)){
+        pendingGateSounds.delete(key)
+        a.sound('gate')
+      }else if(api.read(key,fallback)!==pending.target||ms>=pending.expiresAt){
+        pendingGateSounds.delete(key)
+      }
+    }
+  }
   function stepAutoClose(){
     if(!autoCloseObjects.length)return
     const people=actorList()
     for(const o of autoCloseObjects){
       const key=o.key
-      const isClosed=key==='breakroom'
-        ?api.read(key,false)===true
-        :(!api.read(o.gateKey,true)||api.read(key,true)===true)
-      if(isClosed){
+      const isConfirmedClosed=isObjClosed(o,key,readConfirmed)
+      const isClosed=isObjClosed(o,key,api.read)
+      if(isConfirmedClosed){
         openSince.delete(key)
         nextCloseAttemptAt.delete(key)
+        if(pendingGateSounds.get(key)?.target===true){
+          pendingGateSounds.delete(key)
+          a.sound('gate')
+        }
         continue
       }
+      if(isClosed)continue
       const someoneInThreshold=people.some(p=>inside(p,o,12))
       if(someoneInThreshold){
         openSince.delete(key)
@@ -1145,7 +1170,14 @@ export function atmosphere(api) {
       if(ms-openSince.get(key)>=AUTO_CLOSE_MS){
         openSince.delete(key)
         nextCloseAttemptAt.set(key,ms+AUTO_CLOSE_RETRY_MS)
-        if(api.write?.(key,true)!==false)a.sound('gate')
+        if(api.write?.(key,true)!==false){
+          if(isObjClosed(o,key,readConfirmed)){
+            pendingGateSounds.delete(key)
+            a.sound('gate')
+          }else{
+            pendingGateSounds.set(key,{target:true,obj:o,expiresAt:ms+AUTO_CLOSE_RETRY_MS})
+          }
+        }
       }
     }
   }
@@ -1158,6 +1190,7 @@ export function atmosphere(api) {
     a.play(ms,weather,stage)
     stepAlarms(safeDt)
     stepAutoClose()
+    stepPendingGateSounds()
     if(weather.storm && ms%38000<1400 && ms-lastThunder>30000 && api.player.y>=220) {
       lastThunder=ms
       a.thunder()
@@ -1250,6 +1283,7 @@ export function atmosphere(api) {
           api.say('Space occupied')
           break
         }
+        const fallback=!['arcade','den','breakroom'].includes(o.key)
         if(api.write(o.key,closing)!==false){
           if(!closing&&(o.key==='arcade'||o.key==='den')){
             const st=roomAlarms[o.key]
@@ -1261,7 +1295,14 @@ export function atmosphere(api) {
             openSince.set(o.key,ms)
             nextCloseAttemptAt.delete(o.key)
           }
-          a.sound('gate')
+          const autoObj=closing?autoCloseObjects.find(x=>x.key===o.key):null
+          const confirmedNow=autoObj?isObjClosed(autoObj,o.key,readConfirmed):readConfirmed(o.key,fallback)===closing
+          if(confirmedNow){
+            pendingGateSounds.delete(o.key)
+            a.sound('gate')
+          }else{
+            pendingGateSounds.set(o.key,{target:closing,obj:autoObj,expiresAt:ms+AUTO_CLOSE_RETRY_MS})
+          }
           api.say?.((o.label||'Gate')+(closing?' closed':' open'))
         }
         break

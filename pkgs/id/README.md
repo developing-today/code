@@ -359,6 +359,36 @@ Search uses structured query terms (space-separated, ANDed together):
 
 Quoted strings work in key:value position: `"key:":":value"` matches key `key:` with value `:value`.
 
+### Discover a room and its services
+
+Build the `id-discover` binary from `id-cli`. For a direct, local example,
+start a directory in one terminal and copy its printed endpoint ID.
+
+```sh
+id-discover announce --listen 127.0.0.1:48701 --service room:arcade \
+  --service presence:arcade --service board:arcade
+```
+
+In another terminal, replace `ENDPOINT` with that ID.
+
+```sh
+id-discover seek --service room:arcade --peer ENDPOINT \
+  --addr 127.0.0.1:48701 --room-services --watch
+```
+
+The direct form performs no public lookup. To explicitly discover public rooms
+instead, build with the `dht` feature and replace `--peer ENDPOINT --addr
+127.0.0.1:48701` with `--dht`. Only the room selector goes to Mainline.
+
+Each JSON snapshot includes the room's endpoint, service and expiry. With
+`--room-services`, each room also has a `services` array. The client checks
+`presence:arcade`, `board:arcade` and `replay:arcade` on that same authenticated
+Iroh connection. This example returns presence and board hints. Missing or
+timed-out replies leave the room visible. Discard each entry at its own
+`expires_at` (Unix seconds) and discard all its services when the room expires.
+A hint means the operator advertised a selector. It provides no player count,
+verification of scores or guarantee that the advertised application is reachable.
+
 ## REPL
 
 The interactive REPL supports shell-like features:

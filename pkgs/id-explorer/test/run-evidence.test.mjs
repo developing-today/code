@@ -19,7 +19,13 @@ function setup() {
       if (!blobs.has(key)) blobs.set(key, { key, bytes, customMetadata: options.customMetadata });
     },
     get(key) { if (blobs.has(key)) return new Response(blobs.get(key).bytes); },
-    list: () => ({ objects: [...blobs.values()] }),
+    head: key => blobs.get(key) ?? null,
+    list({ prefix, cursor, limit, delimiter }) {
+      const keys = [...blobs.keys()].sort().filter(key => key.startsWith(prefix) &&
+        (!cursor || key > cursor) && (!delimiter || !key.slice(prefix.length).includes(delimiter)));
+      const objects = keys.slice(0, limit).map(key => blobs.get(key));
+      return { objects, truncated: keys.length > limit, cursor: objects.at(-1)?.key };
+    },
   };
   const env = { PACKAGES: bucket, ...runServices(storage, bucket, issuer) };
   const handle = (path, options, who = actor) =>
@@ -108,4 +114,41 @@ test("Oracle: only the exact configured secure origin has catalog signing capabi
   const published = await production.publishRunEvidence({ kind: "run", data: {} });
   const external = { PACKAGES: bucket, ...runServices(storage, bucket, issuer) };
   assert.equal((await evidenceResponse(new Request(issuer + published.href), external)).status, 404);
+});
+
+test("Resuming HTTP inventory includes each visible ID once across both storage prefixes", async () => {
+  const { env, handle, blobs, bucket } = setup();
+  const { keyId } = await env.runKey();
+  const id = i => i.toString(16).padStart(64, "0");
+  function put(i, trust, folder = "") {
+    const key = "replay-objects/v1/" + folder + id(i);
+    blobs.set(key, { key, customMetadata: { keyId, trust } });
+  }
+  for (let i = 0; i < 105; i++) put(i, "official");
+  for (let i = 105; i < 220; i++) put(i, "unsigned", "quarantine/");
+  put(1, "unsigned", "quarantine/");
+  put(220, "official", "quarantine/");
+  put(221, "official", "private/");
+  async function walk(include) {
+    const args = new URLSearchParams();
+    if (include) args.set("includeUntrusted", "1");
+    const rows = [];
+    for (let n = 0; n < 10; n++) {
+      const { objects, cursor } = await (await handle(evidencePath + "?" + args)).json();
+      assert.ok(objects.length <= 100);
+      rows.push(...objects);
+      if (cursor === null) return rows;
+      assert.notEqual(cursor, args.get("cursor"));
+      args.set("cursor", cursor);
+    }
+    assert.fail("inventory did not terminate");
+  }
+  const visible = await walk(false);
+  assert.deepEqual(visible.map(r => r.id), Array.from({ length: 105 }, (_, i) => id(i)));
+  const inspected = await walk(true);
+  assert.deepEqual(inspected.slice(0, 105), visible);
+  assert.deepEqual(inspected.map(r => r.id), Array.from({ length: 221 }, (_, i) => id(i)));
+  assert.ok(inspected.slice(105).every(r => r.warning && r.trust !== "official"));
+  bucket.list = () => ({ objects: [], truncated: true, cursor: "loop" });
+  assert.equal((await handle(evidencePath + "?cursor=loop")).status, 502);
 });
