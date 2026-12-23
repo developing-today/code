@@ -475,6 +475,10 @@ export function isBackroomShrouded(p, shroudAlpha) {
   return Boolean(p && shroudAlpha > 0.5 && p.x >= -62 && p.x < 830 && p.y >= 230 && p.y < 1830)
 }
 
+export function painterOrderY(o) {
+  return Number.isFinite(o?.paintY) ? o.paintY : (o?.y ?? 0)
+}
+
 export function gatherNearby(p, tubeObjects = [], hotelObjects = []) {
   if (!p || typeof p !== 'object') return []
   const px = Number.isFinite(p.x) ? p.x : 0
@@ -1644,7 +1648,7 @@ if (HAS_DOM) {
       ctx.restore()
     }
     const realRead=api.read
-    for(const o of [...drawables,...warehouseProps,...actors].sort((a,b)=>a.y-b.y)){
+    for(const o of [...drawables,...warehouseProps,...actors].sort((a,b)=>painterOrderY(a)-painterOrderY(b))){
       if(o._warehouse){
         tube.paint(ctx,o,{time:timeSec})
         continue

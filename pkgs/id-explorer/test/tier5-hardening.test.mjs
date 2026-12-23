@@ -1685,3 +1685,76 @@ test("Wave 1 #28294/#28327 oracle: world.mjs oncommand sanitization, surrogate-s
     globalThis.Response = prevRes;
   }
 });
+
+test("parkEdits single-slot hardening (#28327): preserves lastConfirmed across fallbacks, notifies watchers, and parks earlier optimistic edits on failed send", () => {
+  const prevWS = globalThis.WebSocket;
+  const prevWin = globalThis.window;
+  const prevLoc = globalThis.location;
+  const prevNav = globalThis.navigator;
+  let wsInstance = null;
+  class FakeWS {
+    constructor() {
+      this.readyState = 1;
+      this.bufferedAmount = 0;
+      this.sent = [];
+      wsInstance = this;
+    }
+    send(payload) { this.sent.push(JSON.parse(payload)); }
+    close() { this.readyState = 3; }
+  }
+  globalThis.WebSocket = FakeWS;
+  globalThis.location = { href: "https://launch.test/try/super/", origin: "https://launch.test", protocol: "https:", host: "launch.test", search: "" };
+  globalThis.window = { addEventListener() {}, removeEventListener() {}, location: globalThis.location };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: true } });
+
+  let conn = null;
+  try {
+    const saved = new Map();
+    const arcadeUpdates = [];
+    conn = connect({
+      player: { ...spawn, name: "Parker" },
+      owner: () => "guest",
+      local: (k, d) => (k === "visitor.v1" ? "9".repeat(36) : saved.get(k) ?? d),
+      save: (k, v) => saved.set(k, v),
+      say() {},
+      message() {},
+      onClose() {},
+    });
+    conn.watch("arcade", (v) => arcadeUpdates.push(v));
+    wsInstance.onmessage({
+      data: JSON.stringify({
+        type: "welcome",
+        player: { id: "self", x: spawn.x, y: spawn.y, name: "Parker" },
+        n: 0,
+        state: { arcade: { rev: 1, value: false }, den: { rev: 2, value: true } },
+        people: [],
+        at: Date.now(),
+      }),
+    });
+
+    // Send optimistic edit on arcade, then trigger bufferedAmount overflow on den.
+    assert.equal(conn.write("arcade", true), true);
+    assert.equal(conn.read("arcade", false), true);
+    assert.equal(conn.confirmed("arcade", true), false, "optimistic edit must preserve true lastConfirmed=false regardless of fallback");
+
+    const updatesBeforeFail = arcadeUpdates.length;
+    wsInstance.bufferedAmount = 70000;
+    assert.equal(conn.write("den", false), false, "overflowed send must fail closed");
+    // Earlier in-flight optimistic edit on arcade must be parked immediately (even before onclose fires).
+    assert.equal(conn.read("arcade", false), true, "earlier optimistic edit must not be dropped");
+    assert.equal(conn.syncState("arcade"), "offline-authored*", "earlier optimistic edit must be parked as offline-authored*");
+    assert.ok(arcadeUpdates.length > updatesBeforeFail, "parkEdits must notify watchers for parked keys");
+    assert.equal(conn.confirmed("arcade", true), false, "single-slot parkEdits must still return lastConfirmed=false regardless of caller fallback");
+    assert.equal(conn.confirmed("arcade", false), false);
+    // The failed send on den must not overwrite den's confirmed value.
+    assert.equal(conn.read("den", false), true);
+    assert.equal(conn.confirmed("den", false), true);
+  } finally {
+    conn?.stop();
+    globalThis.WebSocket = prevWS;
+    globalThis.window = prevWin;
+    globalThis.location = prevLoc;
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav });
+  }
+});
+

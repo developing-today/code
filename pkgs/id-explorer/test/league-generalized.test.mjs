@@ -1438,3 +1438,164 @@ test("Unicode dash pool scope normalization oracle (#28234) • GET 200 disabled
   assert.equal(isPoolExcluded("midway"), false);
   assert.equal(isPoolExcluded("asteroids-web"), false);
 });
+
+test("officialProof & d1TableExists cache isolation (#27962 item 5 / #28328): hits valid entries, misses every tampered key/issuer/validator field, never caches failures or missing tables", async t => {
+  const storage = catalogDb();
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    storage.close();
+    db.close();
+  });
+
+  let verifyCalls = 0;
+  let verifyAllow = true;
+  let tableCheckCalls = 0;
+  const currentRelease = { buildSha256: "a".repeat(64), validatorSha256: "a".repeat(64) };
+  const env = {
+    RUN_ISSUER: "https://id.test",
+    RUN_VALIDATORS: { bricks: currentRelease },
+    verifyRunReceipt: async (_msg, signature) => {
+      verifyCalls++;
+      return verifyAllow && signature === "fixture";
+    },
+    GRAPH: {
+      prepare(sql) {
+        if (/sqlite_master/i.test(sql)) tableCheckCalls++;
+        const make = args => ({
+          async all() {
+            return { results: db.prepare(sql).all(...args) };
+          },
+        });
+        return {
+          bind: (...args) => make(args),
+          all: () => make([]).all(),
+        };
+      },
+    },
+  };
+
+  const getBoard = (scope = "bricks", query = "") =>
+    read(leagueResponse(new Request(`${endpoint}scope=${scope}${query}`), storage, null, () => true, env), 200);
+
+  // 1. d1TableExists must NOT cache false: missing table is re-checked and picked up as soon as created.
+  const beforeTable = await getBoard();
+  assert.equal(beforeTable.sources.runsPublic, false);
+  assert.equal(tableCheckCalls, 1);
+  const beforeTable2 = await getBoard();
+  assert.equal(beforeTable2.sources.runsPublic, false);
+  assert.equal(tableCheckCalls, 2, "false d1TableExists must never be cached");
+
+  for (const stmt of runsPublicSchemaSql) db.exec(stmt);
+  const baseRow = {
+    run_id: "run_cache_001",
+    owner: actor(1).id,
+    app_id: "bricks",
+    app_version: "1.0.0",
+    build_sha256: "a".repeat(64),
+    mode_root: "standard",
+    world_id: null,
+    cabinet_id: null,
+    instance_id: null,
+    seed: "1",
+    settings_hash: "default",
+    started_at: 1000,
+    ended_at: 2000,
+    status: "ended",
+    frame_count: 10,
+    total_bytes: 512,
+    ticks: 10,
+    rounds: 1,
+    offline: 0,
+    next_tick_assisted: 0,
+    settings_changed: 0,
+    restarted: 0,
+    trust: "verified",
+    replayed: 1,
+    score: 500,
+    metric: "points",
+    final_state_hash: "c".repeat(64),
+    graph_action_id: null,
+    header_json: "{}",
+    updated_at: 2000,
+  };
+  baseRow.header_json = JSON.stringify({ scoreProof: receiptFor(baseRow) });
+
+  const putRow = r => {
+    db.exec("DELETE FROM runs_public");
+    db.prepare(`INSERT INTO runs_public(
+      run_id, owner, app_id, app_version, build_sha256, mode_root, world_id, cabinet_id, instance_id,
+      seed, settings_hash, started_at, ended_at, status, frame_count, total_bytes, ticks, rounds,
+      offline, next_tick_assisted, settings_changed, restarted, trust, replayed, score, metric,
+      final_state_hash, graph_action_id, header_json, updated_at
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      r.run_id, r.owner, r.app_id, r.app_version, r.build_sha256, r.mode_root, r.world_id, r.cabinet_id, r.instance_id,
+      r.seed, r.settings_hash, r.started_at, r.ended_at, r.status, r.frame_count, r.total_bytes, r.ticks, r.rounds,
+      r.offline, r.next_tick_assisted, r.settings_changed, r.restarted, r.trust, r.replayed, r.score, r.metric,
+      r.final_state_hash, r.graph_action_id, r.header_json, r.updated_at,
+    );
+  };
+  putRow(baseRow);
+
+  // 2. Negative receipt verification is never cached.
+  verifyAllow = false;
+  const failFirst = await getBoard();
+  assert.equal(failFirst.sources.runsPublic, true);
+  assert.equal(tableCheckCalls, 3, "table creation noticed immediately");
+  assert.equal(failFirst.rows.length, 0, "failed verification must fail closed");
+  assert.equal(verifyCalls, 1);
+
+  verifyAllow = true;
+  const passSecond = await getBoard();
+  assert.equal(tableCheckCalls, 3, "true d1TableExists must be cached per db");
+  assert.equal(passSecond.rows.length, 1, "negative verification must not be cached");
+  assert.equal(verifyCalls, 2);
+
+  // 3. Repeated identical verified row hits officialProof cache (no repeat verifyRunReceipt call).
+  const passThird = await getBoard();
+  assert.equal(tableCheckCalls, 3);
+  assert.equal(passThird.rows.length, 1);
+  assert.equal(verifyCalls, 2, "valid receipt should hit officialProof cache");
+
+  // 4. Tampering ANY signed field misses cache and fails closed.
+  const tamperedProof = JSON.parse(baseRow.header_json);
+  tamperedProof.scoreProof.receipt.signature = "tampered";
+  const tampers = [
+    ["run_id", { run_id: "run_cache_999" }],
+    ["owner", { owner: actor(2).id }],
+    ["app_id", { app_id: "shogi" }, "shogi"],
+    ["trust", { trust: "audited" }],
+    ["score", { score: 999 }],
+    ["settings_hash", { settings_hash: "d".repeat(64) }, "bricks", "&cohort=" + "d".repeat(64)],
+    ["build_sha256", { build_sha256: "e".repeat(64) }],
+    ["final_state_hash", { final_state_hash: "f".repeat(64) }],
+    ["proof_json", { header_json: JSON.stringify(tamperedProof) }],
+  ];
+  for (const [field, patch, scope = "bricks", query = ""] of tampers) {
+    putRow({ ...baseRow, ...patch });
+    const res = await getBoard(scope, query);
+    assert.equal(res.rows.length, 0, `tampering ${field} must miss cache and fail closed`);
+  }
+
+  // 5. Changing env.RUN_ISSUER misses cache and fails closed.
+  putRow(baseRow);
+  env.RUN_ISSUER = "https://other.test";
+  assert.equal((await getBoard()).rows.length, 0, "issuer change must miss cache and fail closed");
+  env.RUN_ISSUER = "https://id.test";
+  assert.equal((await getBoard()).rows.length, 1);
+  assert.equal(verifyCalls, 3, "tampered proof_json caused 1 extra signature check; issuer miss failed claim check first");
+
+  // 6. Changing installed validatorSha256 or buildSha256 misses cache and fails closed.
+  env.RUN_VALIDATORS = { bricks: { buildSha256: "a".repeat(64), validatorSha256: "9".repeat(64) } };
+  assert.equal((await getBoard()).rows.length, 0, "validatorSha256 change must miss cache and fail closed");
+  assert.equal(verifyCalls, 4, "validatorSha256 miss re-ran verification before rejecting");
+
+  env.RUN_VALIDATORS = { bricks: { buildSha256: "8".repeat(64), validatorSha256: "a".repeat(64) } };
+  assert.equal((await getBoard()).rows.length, 0, "buildSha256 change must miss cache and fail closed");
+  assert.equal(verifyCalls, 5, "buildSha256 miss re-ran verification before rejecting");
+
+  // Restoring original installed release serves cached valid entry cleanly.
+  env.RUN_VALIDATORS = { bricks: currentRelease };
+  assert.equal((await getBoard()).rows.length, 1);
+  assert.equal(verifyCalls, 5, "original key remains cached without redundant verification");
+});
+

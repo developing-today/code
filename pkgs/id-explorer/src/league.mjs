@@ -304,11 +304,20 @@ async function d1All(db, sql, ...args) {
   return Array.isArray(res) ? res : (res?.results ?? []);
 }
 
+const existingTables = new WeakMap();
 async function d1TableExists(db, name) {
   if (!db || typeof db.prepare !== "function") return false;
+  const known = existingTables.get(db);
+  if (known?.has(name)) return true;
   try {
     const rows = await d1All(db, "SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name=?", name);
-    return rows.length > 0;
+    if (rows.length > 0) {
+      let set = known;
+      if (!set) existingTables.set(db, set = new Set());
+      set.add(name);
+      return true;
+    }
+    return false;
   } catch (err) {
     // Only explicit missing-table errors for the queried table map to false; re-throw transient D1 failures.
     const msg = String(err?.message ?? err);
@@ -610,14 +619,28 @@ async function historicalBuild(env, claims) {
     app.buildSha256 === claims.buildSha256 && app.validatorSha256 === claims.validatorSha256);
 }
 
+const PROOF_CACHE_MAX = 4096;
+const verifiedProofs = new WeakMap();
+const keyPart = v => (v === null ? "N" : v === undefined ? "U" : typeof v === "number" ? (Object.is(v, -0) ? "D-0" : `D${v}`) : `S${String(v).length}:${v}`);
+function proofCacheKey(issuer, row, release) {
+  return `${keyPart(issuer)}|${keyPart(row.run_id)}|${keyPart(row.owner)}|${keyPart(row.app_id)}|${keyPart(row.trust)}|${keyPart(row.score)}|${keyPart(row.settings_hash)}|${keyPart(row.build_sha256)}|${keyPart(row.final_state_hash)}|${release ? `R${keyPart(release.buildSha256)},${keyPart(release.validatorSha256)}` : "X"}|${keyPart(row.proof_json)}`;
+}
 async function officialProof(row, env) {
   if (!row.proof_json || !env?.verifyRunReceipt || !env.RUN_ISSUER ||
       !["verified", "audited"].includes(row.trust)) return null;
+  const release = env.RUN_VALIDATORS?.[row.app_id];
+  const cacheKey = proofCacheKey(env.RUN_ISSUER, row, release);
+  let cache = verifiedProofs.get(env);
+  if (cache?.has(cacheKey)) {
+    const hit = cache.get(cacheKey);
+    cache.delete(cacheKey);
+    cache.set(cacheKey, hit);
+    return hit;
+  }
   try {
     const { receipt, receiptObjectId } = JSON.parse(row.proof_json);
     const { signature, ...signed } = receipt;
     const { resultId, ...claims } = signed;
-    const release = env.RUN_VALIDATORS?.[row.app_id];
     if (claims.issuer !== env.RUN_ISSUER || claims.format !== "id.run.receipt/v1" ||
         claims.mode !== (row.trust === "audited" ? "live" : "replay") ||
         claims.playerId !== row.owner || claims.runId !== row.run_id || claims.appId !== row.app_id ||
@@ -628,7 +651,11 @@ async function officialProof(row, env) {
     const installed = release && claims.buildSha256 === release.buildSha256 &&
       claims.validatorSha256 === release.validatorSha256;
     if (!installed && !await historicalBuild(env, claims)) return null;
-    return { receipt, ...(receiptObjectId ? { receiptObjectId } : {}) };
+    const value = { receipt, ...(receiptObjectId ? { receiptObjectId } : {}) };
+    if (!cache) verifiedProofs.set(env, cache = new Map());
+    if (cache.size >= PROOF_CACHE_MAX) cache.delete(cache.keys().next().value);
+    cache.set(cacheKey, value);
+    return value;
   } catch {
     return null;
   }
@@ -696,7 +723,8 @@ async function readRunsPublicRows(db, scope, cohort, includeOffline, ownerList) 
         build_sha256, final_state_hash, json_extract(header_json, '$.scoreProof') AS proof_json,
         score, metric, trust, replayed, offline, next_tick_assisted, settings_changed, restarted, updated_at
       FROM runs_public
-      WHERE app_id=? AND status='ended' AND score IS NOT NULL${cohortSql}${offlineSql}${ownerSql}`;
+      WHERE app_id=? AND status='ended' AND score IS NOT NULL${cohortSql}${offlineSql}${ownerSql}
+      ORDER BY score DESC, updated_at ASC`;
     return d1All(db, sql, scope, ...cohortArgs, ...ownerArgs);
   }
   const results = [];
@@ -706,7 +734,8 @@ async function readRunsPublicRows(db, scope, cohort, includeOffline, ownerList) 
         build_sha256, final_state_hash, json_extract(header_json, '$.scoreProof') AS proof_json,
         score, metric, trust, replayed, offline, next_tick_assisted, settings_changed, restarted, updated_at
       FROM runs_public
-      WHERE app_id=? AND status='ended' AND score IS NOT NULL${cohortSql}${offlineSql}${ownerSql}`;
+      WHERE app_id=? AND status='ended' AND score IS NOT NULL${cohortSql}${offlineSql}${ownerSql}
+      ORDER BY score DESC, updated_at ASC`;
     const rows = await d1All(db, sql, scope, ...cohortArgs, ...owners);
     for (let i = 0; i < rows.length; i++) results.push(rows[i]);
   }
