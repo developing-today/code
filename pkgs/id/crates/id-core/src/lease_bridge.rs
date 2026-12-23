@@ -116,9 +116,14 @@ pub fn renew_against(
     answers.extend(table.renew_all(holder, &requests, grantor_now));
     answers
         .into_iter()
-        .map(|(id, answer)| {
-            let epoch = expected_epochs[&id];
+        .filter_map(|(id, answer)| {
+            let epoch = *expected_epochs.get(&id)?;
             let outcome = match answer {
+                Ok(lease) if lease.id != id => BatchRenewal::Failed(LeaseError::Unknown(id)),
+                Ok(lease) if lease.epoch != epoch => BatchRenewal::Failed(LeaseError::StaleEpoch {
+                    presented: epoch,
+                    current: lease.epoch,
+                }),
                 Ok(lease) => {
                     let deadline = lease.clone().anchor(reply_received_at, margin).deadline_ms;
                     map.apply_expiry(id.0, epoch, deadline);
@@ -131,7 +136,7 @@ pub fn renew_against(
                     BatchRenewal::Failed(error)
                 }
             };
-            (id, outcome)
+            Some((id, outcome))
         })
         .collect()
 }
