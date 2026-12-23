@@ -136,6 +136,17 @@ try {
     if (/accounts\.google\.com|google\.mjs/.test(r.url())) external.push(r.url());
   });
   await native.goto(home+"?account=1");
+  // With no registered presenter even a picker-capable APK uses pairing.
+  await native.locator("#android-begin.primary").waitFor();
+  assert.equal(await native.locator("#android-google").count(),0);
+  await native.addInitScript(()=>{
+    new MutationObserver((_,observer)=>{
+      if (!document.documentElement) return;
+      document.documentElement.dataset.androidGoogle="ready";
+      observer.disconnect();
+    }).observe(document,{childList:true});
+  });
+  await native.reload();
   const google=native.locator("#android-google");
   await google.waitFor();
   assert.equal(await google.getAttribute("href"),"/try/store/?native-google=1");
