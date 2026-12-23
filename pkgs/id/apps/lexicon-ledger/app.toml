@@ -3,6 +3,8 @@ id = "lexicon-ledger"
 name = "Lexicon Ledger"
 version = "0.1.0"
 description = "Chants of Sennaar-style multi-chapter conlang glyph-decoding puzzle game wrapping id-lexicon-ledger with witness clues, hypothesis journal notes, and confirmation waves."
+primary_genre = "puzzle"
+genres = ["puzzle", "adventure", "language"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "brass-lantern-if"
 name = "Brass Lantern IF"
 version = "0.1.0"
 description = "Classic Zork-inspired 3-episode interactive fiction anthology (Signal Bell, Floodgate, Harbor) built on pure Roc checkpoints and escape-free BBS text output."
+primary_genre = "interactive-fiction"
+genres = ["interactive-fiction", "bbs-door", "adventure"]
 
 [program]
 kind = "roc-world"
