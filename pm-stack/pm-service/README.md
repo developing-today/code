@@ -55,7 +55,10 @@ bun run typecheck
 ## Slice 2 — Hosted collector (#12826)
 
 `src/collector/` is the registry-driven multi-board ingest of
-design §3, running on Workers Cron Triggers:
+design §3, designed to run on Workers Cron Triggers (note:
+`pm-stack/pm-service/wrangler.toml` currently declares no `[triggers]`
+cron while production collector/refresh adapters remain pending per
+`pm-stack/platform/workers.json`, `#14969`, `#14970`):
 
 - `pool.ts` — the same GraphQL pool query the laptop collector runs
   (fields, views, `parent`, `blockedBy`/`blocking`, labels,
@@ -523,3 +526,21 @@ also checks that:
 ```sh
 cd pm-stack/pm-service && bun test test/reconcile-engine.test.ts
 ```
+
+## Scheduling, deployment & CI posture
+
+- **Worker bindings & scheduling (`pm-stack/pm-service/wrangler.toml`):**
+  Binds `BOARD_DO` (`BoardDO`) and three D1 databases (`TENANCY_DB` /
+  `id-hosted-tenancy`, `PM_AUTH_DB` / `pm-auth`, `PM_TENANT_US_D1` /
+  `pm-service`). No `[triggers]` cron is declared in `wrangler.toml` yet;
+  `pm-stack/platform/workers.json` tracks production adapters for the
+  scheduled collector and quota/event refresh under `#14969` and `#14970`.
+- **Release workflow (`.github/workflows/pm-service-deploy.yml`):**
+  Runs on pushes to `main` touching `pm-stack/pm-service/**`,
+  `pm-stack/platform/workers.json`, or
+  `.github/workflows/pm-service-deploy.yml`, and on `workflow_dispatch`
+  (with optional `rollback_version`), running `bun test` and
+  `bun run typecheck` before deploying and health-gating `/health`.
+- **Nightly test workflow (`.github/workflows/pm-stack-tests.yml`):**
+  Runs nightly at `17 7 * * *` UTC and on `workflow_dispatch` (registered
+  in `doc/fleet-schedule-registry.md` Surface 4).

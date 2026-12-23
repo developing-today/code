@@ -19,3 +19,10 @@ Wrap-around side-scrolling planetary rescue shooter built for `roc-world`, `roc-
 - `v`: Cycle difficulty before tick 1.
 - `tick` / `step N`: Advance fixed ticks.
 - `reset`: Restart on current seed.
+## Engine Limits & Manifest
+
+`game/Game.roc` enforces `5` waves (`max_waves = 5`), at most `6` active laser bolts (`max_bolts = 6`), and `step N` batch sizes of `1–500` ticks (`max_step_batch = 500`), handling both `{"cap":"time.tick",...}` and `{"kind":"Tick"}` JSON host events identically to plain `"tick"`.
+
+`app.toml` declares app ID `defender-scroll` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/defender-scroll` (`mode = "adapter"`, `wasm_bundle = "web/defender-scroll-web.wasm"`), `default_surface = "text"`, `line_mode = false`, `purity = "impure"`, `permissions = ["time.tick"]`, and supported platforms `roc-world`, `roc-web-wasm`, and `roc-stdio`.
+
+Source layout: `game/` (`Game.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), and `web/` (`main.roc`, `build.sh`).

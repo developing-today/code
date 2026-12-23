@@ -43,3 +43,42 @@ it("keeps a 5,000-document library bounded and opens the focused document", () =
     root.remove();
   }
 });
+
+it("supports PageDown/PageUp navigation and ignores malformed keydown targets or negative scrollTop", () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  try {
+    const open = vi.fn();
+    const names = Array.from({ length: 200 }, (_, index) => `doc-${index}`);
+    renderWorldDocuments(root, names, open);
+    const press = (key: string) => document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+    );
+
+    root.focus();
+    press("ArrowDown");
+    expect(document.activeElement?.textContent).toBe("doc-0");
+
+    press("PageDown");
+    expect(document.activeElement?.textContent).toBe("doc-8");
+    press("PageUp");
+    expect(document.activeElement?.textContent).toBe("doc-0");
+
+    // Negative rubber-band overscroll must clamp to row 0 without blanking rows.
+    root.scrollTop = -128;
+    root.dispatchEvent(new Event("scroll"));
+    expect(root.querySelectorAll("button").length).toBeGreaterThan(0);
+
+    // A button with an empty documentIndex must not coerce Number("") -> 0.
+    const orphan = document.createElement("button");
+    orphan.dataset.documentIndex = "";
+    root.append(orphan);
+    orphan.focus();
+    const event = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+    orphan.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(orphan);
+  } finally {
+    root.remove();
+  }
+});

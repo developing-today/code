@@ -4,6 +4,11 @@
 #
 # Scans `../../apps/*/web/build.sh` automatically (supporting all 41+ apps
 # as they are added), or builds only the app IDs passed as arguments.
+#
+# ABI reference: staged `.wasm` modules target `./platform.roc` and `./ABI.md`
+# (`web_*` ABI v1, 14 exports + linear memory, `web_abi_version() -> 1`) linked
+# against `./targets/wasm32/host.wasm` (built via `./build-host.sh`); distinct
+# from the multiplayer `plaza_*` ABI v1 in `../roc-world/ABI.md`.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 

@@ -89,3 +89,14 @@ export PATH="/home/antigravity/.local/bin:$PATH"
 roc test pkgs/id/apps/street-brawler/game/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app street-brawler
 ```
+
+## Platforms & Capabilities
+
+Declared in `app.toml` and `game/Game.roc`:
+
+- **Route:** `/street-brawler`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input:** `default_surface = "text"`, `line_mode = true`
+- **Web WASM bundle:** `web/street-brawler-web.wasm`
+- **Capabilities:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in `game/Game.roc`)
+- **Build scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh`
