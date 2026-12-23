@@ -31,6 +31,14 @@ class_name = "TenantOpsDO"
 name = "PUBLIC_PLANE"
 class_name = "PublicPlaneDO"
 
+# #29536: the plaintext blob holder ledger, one object per
+# (jurisdiction, hash shard), named through routing.blobHolderStub.
+# UserDO admits and releases holders on plaintext upload and delete.
+# Ledgers start dry: nothing is deleted until a backfill completes.
+[[durable_objects.bindings]]
+name = "BLOB_HOLDERS"
+class_name = "BlobHolderDO"
+
 # #15538: the authenticated front door dispatches D1 tenants into
 # per-tenant User Worker scripts. Each script is uploaded with only its
 # own TENANT_DB D1 binding; its name is derived from tenant_db.database_id.
@@ -49,6 +57,10 @@ new_sqlite_classes = ["TenantOpsDO"]
 [[migrations]]
 tag = "v3"
 new_sqlite_classes = ["PublicPlaneDO"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["BlobHolderDO"]
 
 # GC sweep schedule (#12807): one sweep epoch per jurisdiction's
 # public plane every six hours, ending in the CDN epoch advance.

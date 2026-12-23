@@ -354,7 +354,7 @@ stdio_view = |model| {
 ## Records show the cards and the sets found so far, never the sets still to
 ## find.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("set-daily") },
     { key: "puzzle", value: num(model.seed) },
     { key: "cards", value: RocJson.Array(List.map(card_lines(model), |l| RocJson.String(l))) },
@@ -375,13 +375,13 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "summary", value: RocJson.String("${U64.to_str(List.len(model.found))} of 6 sets found with ${U64.to_str(model.hints)} hints") },
         ]),
     },
-]))
+]), "{}")
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("SETDAILY1") },
     { key: "seed", value: num(model.seed) },
     { key: "found", value: RocJson.Array(List.map(model.found, |t| RocJson.String(triple_text(t)))) },
@@ -389,7 +389,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 ## A restore deals the seed again and refuses found sets that are not sets
 ## of that deal, or that repeat, and deals puzzle 1 instead.
@@ -401,7 +401,7 @@ restore = |raw| match RocJson.decode(raw) {
             init(0)
         } else {
             seed = json_u64_or(obj, "seed", 0)
-            found = List.map(json_array(obj, "found"), |v| positions(json_as_str(v)))
+            found = List.map(RocJson.get_array_or(obj, "found", []), |v| positions(json_as_str(v)))
             if seed < 1 or seed > max_seed {
                 init(0)
             } else {
@@ -415,7 +415,7 @@ restore = |raw| match RocJson.decode(raw) {
                         ..base,
                         found: found,
                         hints: json_u64_or(obj, "hints", 0),
-                        journal: List.take_last(List.map(json_array(obj, "journal"), |v| Line.format_line(json_as_str(v))), max_journal),
+                        journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
                         steps: json_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY set-daily")),
                     }
@@ -474,26 +474,14 @@ parse_u64_or = |text, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
 json_str_or : RocJson, Str, Str -> Str
 json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
+    Ok(v) => RocJson.as_string_or(v, fallback)
     Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
+json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
@@ -508,15 +496,6 @@ json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
         Err(_) => fallback
     }
     Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 

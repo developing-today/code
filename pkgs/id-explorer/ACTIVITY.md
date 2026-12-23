@@ -93,9 +93,26 @@ previous cutoff. Up to 128 windows are accepted. Omit `format` only for
 pre-indexed full GRAPH mirrors. The reader checks the primary high-water
 mark, seal for compact exports and endpoint events before serving a mirror.
 A missing binding or failed check returns an error. Removing the variable
-routes all reads back to GRAPH. Keep the primary intact and append-only.
-This offloads feed reads. It does not partition live writes, replace a
-backup or authorize primary deletion. No mirrors are provisioned by default.
+routes all reads back to GRAPH. By default keep the primary intact and
+append-only. This offloads feed reads. It does not partition live writes or
+replace a backup. No mirrors are provisioned by default.
+
+To give a sealed range back to the primary's 10 GB budget, write its anchor
+and prune statements from the same backup:
+
+```sh
+node history-snapshot.mjs GRAPH.sqlite 1 1000000 public-01.sql \
+  --emit-anchor-sql anchor-01.sql --prune-sealed
+```
+
+Apply `anchor-01.sql` to the primary only after `GRAPH_LOG_01` is bound and
+verified, and only while its backup is kept. It records the range's boundary
+events in `archived_windows`, so the reader still checks the mirror once the
+rows are gone, then deletes the range's `events` and `post_context` rows. The
+deletes run only while that exact anchor stands. Without `--prune-sealed` the
+file records the anchor alone. A pruned event no longer blocks a later repeat
+of the same room, ID and actor, and its posts are served only by the mirror,
+so removing `GRAPH_HISTORY` after a prune drops that range from the feeds.
 
 Run `node test/measure-feeds.mjs --rows 100000000 --shard-size 1000000` on
 a remote Node 24 runner to reproduce the [SQL measurement](https://github.com/dezren39/fleet/actions/runs/49050139005).

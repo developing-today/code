@@ -4,6 +4,8 @@
 # The playable layer below wraps the simulation: a lure steers a school of 48
 # around the shrinking reef into four kelp beds, one after another. Each X
 # swims ten simulation ticks, so play advances only on input.
+import rng.Rng
+
 
 Agent : { id : U64, x : I64, y : I64, vx : I64, vy : I64 }
 Reef : { x : I64, y : I64, radius : I64 }
@@ -281,11 +283,8 @@ level_name = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "No
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
 sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
+    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 ## A seeded order for the four beds.
