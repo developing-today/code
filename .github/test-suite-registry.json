@@ -4186,6 +4186,7 @@
         "pkgs/deploy/**",
         "lib/default.nix",
         "pkgs/pm-aggregator/package.nix",
+        "pkgs/pm-projector/package.nix",
         ".github/workflows/deploy-flake-checks.yml"
       ],
       "invocation": "nix build .#checks.x86_64-linux.deploy-list .#checks.x86_64-linux.deploy-list-malformed",

@@ -84,8 +84,8 @@ A red `host-eval` therefore means "fix work is filed and routed", never
   below.
 - **Narrow exception — `deploy-flake-checks.yml` (#7322, #29500, 2026-12-23).**
   Its `pull_request` trigger is limited to `pkgs/deploy/**`, `lib/default.nix`,
-  `pkgs/pm-aggregator/package.nix`, and the workflow itself. It runs the
-  `basic: deploy flake checks` job for the two deploy-list checks. This restores
+  the `pm-aggregator` and `pm-projector` package definitions, and the workflow
+  itself. It runs the `basic: deploy flake checks` job for the two deploy-list checks. This restores
   the missing suite signal without adding a required status check or a
   merge-queue trigger; the agreement checker enforces the workflow and path
   boundary.

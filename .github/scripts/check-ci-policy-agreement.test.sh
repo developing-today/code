@@ -65,7 +65,7 @@ expect_fail 'main plus tags should fail'
 printf 'on:\n  push:\n    branches: [main]\n  workflow_dispatch:\njobs: {}\n' >"$TMP/.github/workflows/fixture.yml"
 bash "$SCRIPT" "$TMP"
 # The deploy flake workflow is limited to deploy sources, the pm-aggregator
-# fixed-output hash, and the workflow itself.
+# and pm-projector fixed-output hashes, and the workflow itself.
 cat >"$TMP/.github/workflows/deploy-flake-checks.yml" <<'YAML'
 on:
   pull_request:
@@ -73,6 +73,7 @@ on:
       - 'pkgs/deploy/**'
       - 'lib/default.nix'
       - 'pkgs/pm-aggregator/package.nix'
+      - 'pkgs/pm-projector/package.nix'
       - '.github/workflows/deploy-flake-checks.yml'
   workflow_dispatch:
 jobs: {}
@@ -107,6 +108,7 @@ on:
       - 'pkgs/deploy/**'
       - 'lib/default.nix'
       - 'pkgs/pm-aggregator/package.nix'
+      - 'pkgs/pm-projector/package.nix'
       - '.github/workflows/deploy-flake-checks.yml'
   pull_request_target:
 jobs: {}
