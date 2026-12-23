@@ -444,7 +444,6 @@ expect {
 }
 mask32 : U64
 mask32 = 4294967295
-]
 
 xor3 : U64, U64, U64 -> U64
 xor3 = |a, b, c| U64.bitwise_xor(U64.bitwise_xor(a, b), c)
