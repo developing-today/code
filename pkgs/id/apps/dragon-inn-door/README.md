@@ -8,12 +8,12 @@ A Legend of the Red Dragon (LORD)-inspired daily-turn fantasy tavern BBS door RP
 
 ## Multi-Host BBS Fit
 
-Pure, zero-I/O, escape-free line-mode design supporting:
+Pure, zero-I/O, escape-free line-mode design (`app.toml`: `id = "dragon-inn-door"`, `route = "/dragon-inn-door"`, `mode = "adapter"`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/dragon-inn-door-web.wasm"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`; `wants` returns `{"v":1,"subscribe":[],"requests":[]}`) supporting:
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
 - `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
-- `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
+- `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`; `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`).
 - `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 - Zero ANSI escape bytes (`0x1B`) are emitted by `view`, `layout`, or `stdio_view`.
 
@@ -40,26 +40,27 @@ Pure, zero-I/O, escape-free line-mode design supporting:
 
 | Command | Effect |
 | --- | --- |
-| `go <inn\|forest\|armory\|bank\|healer\|master\|dragon>` | Travel between town locations (outside combat) |
+| `go <inn\|forest\|armory\|bank\|healer\|master\|dragon>` | Travel between town locations (outside combat; aliases `tavern`, `woods`, `shop`, `yard`, `lair`) |
 | `forest` / `fight` / `f` | Start a seeded forest encounter (costs 1 daily fight) |
 | `attack` / `a` | Strike in forest combat, master duel, or Red Dragon fight |
 | `heal` / `h` | Drink a Red Tonic (or full heal for 15g at Apothecary) |
-| `flee` | Escape combat or forfeit the active duel back to the Inn |
+| `flee` / `run` | Escape combat or forfeit the active duel back to the Inn |
 | `buy <item>` | Buy `dagger`, `short_sword`, `long_sword`, `dragon_bane`, `leather`, `chain`, `plate`, or `tonic` |
 | `equip <item>` | Equip a weapon or armor piece from the bag |
-| `inv` | Toggle inventory & equipped stats view |
-| `bank deposit <amt>` / `bank withdraw <amt>` | Move `GLD` between purse (`hero`) and savings (`vault`) |
+| `inv` / `inventory` / `bag` | Toggle inventory & equipped stats view |
+| `bank deposit\|dep\|d <amt>` / `bank withdraw\|wd\|w <amt>` | Move `GLD` between purse (`hero`) and savings (`vault`) |
 | `rest` | Rest at the Red Dragon Inn (10g full restore, or free hearth nap if broke) |
 | `talk` | Speak with the local NPC; accepts available quests & turns in completed quests |
-| `quests` | Toggle quest journal view (`q_forest` -> `q_troll`, `q_master`, `q_dragon`) |
+| `quests` / `journal` | Toggle quest journal view (`q_forest` -> `q_troll`, `q_master`, `q_dragon`) |
 | `forage` / `brew` / `repair` / `story` | Daily `id-dragon-inn` tavern turns (3/day) |
 | `order <provisions\|preserves\|crates>` | Dispatch cellar commissions once `renown >= 4` |
 | `challenge` | Duel Master Turgon to advance to the next level |
 | `dragon` | Face Vermithrax the Red (3 phases, enrage tick 18, Flame Breath telegraphs) |
-| `nextday` | Advance via `Inn.tomorrow`, refreshing 10 daily fights & 3 tavern turns |
+| `nextday` / `next day` | Advance via `Inn.tomorrow`, refreshing 10 daily fights & 3 tavern turns |
 | `graph` | Toggle `id.dragon-inn-door/v1:...` graph triples view |
-| `legend` / `help` | Toggle town legend or command help |
+| `legend` / `map` / `help` / `?` | Toggle town legend or command help |
 | `records` | Toggle raw JSON export (`stdio_program` and `view`) |
+| `tick` | No-op (leaves game state unchanged) |
 | `reset` | Reset adventure for the current seed |
 
 ## Progression
@@ -86,17 +87,19 @@ Emits a single valid JSON object including:
 
 ### Canonical Snapshot / Restore
 
-`snapshot` produces `DI1:<seed>:<command_count>:<semicolon_separated_commands>`.
-`restore` strictly validates the `DI1` tag, canonical decimal `seed` (`< 1000000`) and `command_count`, replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
+`snapshot` produces `DI1:<seed>:<command_count>:<semicolon_separated_commands>`. Seeds are normalized modulo `1000000`, the command log is capped at `240` entries (`max_command_log = 240`), and the event log retains the latest `24` entries (`max_event_log = 24`).
+`restore` strictly validates the `DI1` tag, canonical decimal `seed` (`< 1000000`) and `command_count` (`<= 240`), replays every command from `init(seed)`, and confirms `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
 
 ## Verification
 
+From the repository root (`game/Game.roc` defines 33 inline `expect` tests; only `web/build.sh` is provided for bundle builds):
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/dragon-inn-door/game/main.roc
-roc check pkgs/id/apps/dragon-inn-door/program/main.roc
-roc check pkgs/id/apps/dragon-inn-door/web/main.roc
-roc check pkgs/id/apps/dragon-inn-door/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/dragon-inn-door/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/dragon-inn-door/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/dragon-inn-door/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/dragon-inn-door/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/dragon-inn-door/web/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app dragon-inn-door
 ```
 
