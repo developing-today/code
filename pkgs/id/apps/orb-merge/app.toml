@@ -3,6 +3,8 @@ id = "orb-merge"
 name = "Orb Merge"
 version = "0.1.0"
 description = "Deterministic Suika-style integer-board physics drop and merge puzzle with chain combos, overflow danger line, target tier progression, and multi-attempt replay overlay."
+primary_genre = "casual"
+genres = ["casual", "physics", "merge", "replay-overlay"]
 
 [program]
 kind = "roc-world"

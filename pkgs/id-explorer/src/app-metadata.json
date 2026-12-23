@@ -879,6 +879,47 @@
     ],
     "title": "Binairo"
   },
+  "bloodline-ascent": {
+    "cabinetIcon": "/try/store/cabinet-icons/bloodline-ascent.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "roguelike",
+      "rpg",
+      "lineage"
+    ],
+    "graphIntegrated": true,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "bloodline-ascent",
+    "mechanics": [
+      "lineage-inheritance",
+      "death-ghosts",
+      "boss-fights",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "async-multiplayer",
+    "players": "1+",
+    "primaryGenre": "roguelike",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "screenshot": "/try/store/screenshots/bloodline-ascent.png",
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "game",
+      "id-graph",
+      "lineage",
+      "progression",
+      "replay-overlay",
+      "roguelike",
+      "rpg",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Bloodline Ascent"
+  },
   "body-metrics-calc": {
     "cabinetIcon": "/try/store/cabinet-icons/body-metrics-calc.svg",
     "category": "utility",
@@ -3409,6 +3450,46 @@
     ],
     "title": "Diff & Patch Hunk Viewer"
   },
+  "diplomacy-at-dawn": {
+    "cabinetIcon": "/try/store/cabinet-icons/diplomacy-at-dawn.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "strategy",
+      "diplomacy",
+      "espionage"
+    ],
+    "graphIntegrated": true,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "diplomacy-at-dawn",
+    "mechanics": [
+      "simultaneous-orders",
+      "treaties-betrayal",
+      "espionage",
+      "currency-conservation"
+    ],
+    "playStyle": "async-multiplayer",
+    "players": "1+",
+    "primaryGenre": "strategy",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "screenshot": "/try/store/screenshots/diplomacy-at-dawn.png",
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "diplomacy",
+      "espionage",
+      "game",
+      "id-graph",
+      "progression",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Diplomacy at Dawn"
+  },
   "dipole-antenna": {
     "cabinetIcon": "/try/store/cabinet-icons/dipole-antenna.svg",
     "category": "utility",
@@ -4781,6 +4862,47 @@
     ],
     "title": "Gemini Viewer"
   },
+  "ghost-armada": {
+    "cabinetIcon": "/try/store/cabinet-icons/ghost-armada.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "tactics",
+      "strategy",
+      "id-graph",
+      "replay-overlay"
+    ],
+    "graphIntegrated": true,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "ghost-armada",
+    "mechanics": [
+      "fleet-formations",
+      "budget-cap",
+      "rival-ghosts",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "async-multiplayer",
+    "players": "1+",
+    "primaryGenre": "tactics",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "screenshot": "/try/store/screenshots/ghost-armada.png",
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "game",
+      "id-graph",
+      "progression",
+      "replay-overlay",
+      "strategy",
+      "tactics",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Ghost Armada"
+  },
   "gilded-draw": {
     "cabinetIcon": "/try/store/cabinet-icons/gilded-draw.svg",
     "category": "game",
@@ -5354,6 +5476,48 @@
       "world"
     ],
     "title": "Hearts"
+  },
+  "heirloom-bazaar": {
+    "cabinetIcon": "/try/store/cabinet-icons/heirloom-bazaar.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "economy",
+      "auction",
+      "rpg",
+      "social"
+    ],
+    "graphIntegrated": true,
+    "hasProgression": true,
+    "hasReplayOverlay": false,
+    "id": "heirloom-bazaar",
+    "mechanics": [
+      "auction-house",
+      "escrow-trades",
+      "provenance-graph",
+      "currency-conservation"
+    ],
+    "playStyle": "async-multiplayer",
+    "players": "1+",
+    "primaryGenre": "economy",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "screenshot": "/try/store/screenshots/heirloom-bazaar.png",
+    "tags": [
+      "async-multiplayer",
+      "auction",
+      "cli",
+      "economy",
+      "game",
+      "id-graph",
+      "progression",
+      "rpg",
+      "social",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Heirloom Bazaar"
   },
   "hex-minesweeper": {
     "cabinetIcon": "/try/store/cabinet-icons/hex-minesweeper.svg",
@@ -12689,6 +12853,47 @@
       "world"
     ],
     "title": "Vault Dice"
+  },
+  "vaultbreak": {
+    "cabinetIcon": "/try/store/cabinet-icons/vaultbreak.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "stealth-puzzle",
+      "strategy",
+      "cyberpunk"
+    ],
+    "graphIntegrated": true,
+    "hasProgression": true,
+    "hasReplayOverlay": true,
+    "id": "vaultbreak",
+    "mechanics": [
+      "vault-builder",
+      "shadowcast-fov",
+      "pathfinding-check",
+      "multi-replay-overlay"
+    ],
+    "playStyle": "async-multiplayer",
+    "players": "1+",
+    "primaryGenre": "stealth-puzzle",
+    "qualityScore": 70,
+    "qualityTier": "featured",
+    "screenshot": "/try/store/screenshots/vaultbreak.png",
+    "tags": [
+      "async-multiplayer",
+      "cli",
+      "cyberpunk",
+      "game",
+      "id-graph",
+      "progression",
+      "replay-overlay",
+      "stealth-puzzle",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Vaultbreak"
   },
   "vector-tank": {
     "cabinetIcon": "/try/store/cabinet-icons/vector-tank.svg",

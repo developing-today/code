@@ -3,6 +3,8 @@ id = "riichi-mahjong"
 name = "Riichi Mahjong"
 version = "0.1.0"
 description = "Pure-Roc 4-player Riichi Mahjong with SHA-256 wall commitment and Shanghai solitaire mode."
+primary_genre = "board"
+genres = ["board", "tabletop", "multiplayer"]
 
 [program]
 kind = "roc-world"
