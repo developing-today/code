@@ -3,6 +3,9 @@
 // All account keys, R2 buckets, Durable Objects and D1 ledgers are ephemeral.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { basename, resolve } from "node:path";
 import test from "node:test";
 import { build } from "esbuild";
@@ -62,7 +65,7 @@ async function connect(t, mf, account) {
     }
     if (path === "/try/player/apps/bricks-web.wasm") return route.fulfill({ body: game, contentType: "application/wasm" });
     if (/^\/try\/(player|community)\/[a-z0-9./-]+\.(mjs|css)$/.test(path) && !path.includes("..")) {
-      const file = /^\/try\/player\/((runtime|renderer|live-session)\.mjs|styles\.css)$/.test(path)
+      const file = /^\/try\/player\/((runtime|renderer|live-session|run-replay)\.mjs|styles\.css)$/.test(path)
         ? resolve(web, basename(path)) : path.slice(5);
       if (!existsSync(file)) return route.fulfill({ status: 404, body: "Missing static asset" });
       return route.fulfill({ body: readFileSync(file), contentType: path.endsWith(".css") ? "text/css" : "text/javascript" });
@@ -170,6 +173,31 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       await page.goto(origin + href);
       await page.locator("#replay-verify-status").filter({ hasText: /^Verified/ }).waitFor();
       assert.ok(calls.some(c => c.path === "/try/validators/v1/release/" + revision + "/player/replay-worker.mjs"));
+      // A fresh offline browser has neither the release nor any cached scripts.
+      const dir = mkdtempSync(resolve(tmpdir(), "id-offline-"));
+      t.after(() => rmSync(dir, { recursive:true, force:true }));
+      const pending = page.waitForEvent("download", {timeout:15000});
+      await page.locator("#replay-offline-verifier").evaluate(button => button.click());
+      const saved = resolve(dir, "replay.html");
+      await (await pending).saveAs(saved);
+      const local = await page.context().browser().newPage({offline:true});
+      const requests = [];
+      local.on("request", r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
+      await local.goto(pathToFileURL(saved).href);
+      await local.locator("#result").filter({hasText:"Locally reproduced score 50"}).waitFor({timeout:15000});
+      assert.ok(await local.locator("#frame").isVisible());
+      assert.match(await local.locator("#identity").innerText(), new RegExp(revision));
+      const original = readFileSync(saved,"utf8");
+      for (const part of ["worker","guest","evidence"]) {
+        const bad = resolve(dir, part + ".html");
+        writeFileSync(bad, original.replace(new RegExp('id="' + part + '">.'), m => m.slice(0,-1) + (m.endsWith("A") ? "B" : "A")));
+        await local.goto(pathToFileURL(bad).href);
+        await local.locator("#result").filter({hasText:"Changed or missing " + part}).waitFor({timeout:4000});
+        assert.ok(await local.locator("#frame").isHidden());
+      }
+      assert.deepEqual(requests, []);
+      await local.close();
+      console.log("Offline replay reproduced 50, rejected three altered components with zero network requests");
       // Independently signed copies from a different issuer. This peer is
       // unreachable to the client and has no key in the hosted registry.
       const files = [];
