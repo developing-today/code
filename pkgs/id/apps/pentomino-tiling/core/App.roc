@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
 
 ## pentomino-tiling: cover a rectangle with all twelve pentominoes, each
 ## used once, turned and flipped as you like.
@@ -210,7 +211,7 @@ deal : Model -> Model
 deal = |model| {
     puzzle = model.puzzle + 1
     lines = List.get(boards, (model.seed + puzzle) % List.len(boards)) ?? []
-    variant = (xorshift(model.seed * 2654435761 + puzzle * 40503 + 7) / 1024) % 4
+    variant = (Rng.step(model.seed * 2654435761 + puzzle * 40503 + 7) / 1024) % 4
     across = if variant % 2 == 1 { List.map(lines, |l| bytes_to_str(backwards(Str.to_utf8(l)))) } else { lines }
     turned = if variant >= 2 { backwards(across) } else { across }
     height = List.len(turned)
@@ -597,14 +598,6 @@ seq_into : List(U64), U64 -> List(U64)
 seq_into = |acc, n| {
     i = List.len(acc)
     if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 arg : List(Str), U64 -> Str

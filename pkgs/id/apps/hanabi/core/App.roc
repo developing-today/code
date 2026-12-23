@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
 
 ## hanabi: cooperative Hanabi for 2 to 5 seats with the inverse projection.
 ##
@@ -121,7 +122,7 @@ seat_index = |name| {
 ## The 50 cards in an order fixed by the seed: each step takes a card at a
 ## pseudo-random position of what is left.
 shuffled : U64 -> List(U64)
-shuffled = |seed| shuffle_from(seq(deck_size), [], xorshift(seed + 1))
+shuffled = |seed| shuffle_from(seq(deck_size), [], Rng.step(seed + 1))
 
 shuffle_from : List(U64), List(U64), U64 -> List(U64)
 shuffle_from = |left, acc, rng| {
@@ -132,7 +133,7 @@ shuffle_from = |left, acc, rng| {
         idx = rng % n
         card = List.get(left, idx) ?? 0
         rest = List.concat(List.take_first(left, idx), List.drop_first(left, idx + 1))
-        shuffle_from(rest, List.append(acc, card), xorshift(rng))
+        shuffle_from(rest, List.append(acc, card), Rng.step(rng))
     }
 }
 
@@ -614,14 +615,6 @@ json_as_str : RocJson -> Str
 json_as_str = |v| match RocJson.as_string(v) {
     Ok(s) => s
     Err(_) => ""
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 # --- Small helpers ---------------------------------------------------------

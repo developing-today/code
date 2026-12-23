@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
 
 ## rummy-500: two-seat Rummy 500 to 500 with per-viewer hands, digging
 ## into the discard pile, melds, lay-offs onto any meld and hand scores
@@ -229,9 +230,9 @@ meldable = |card, pool, melds| {
 ## The 52 cards in the seeded order for one round.
 shuffled : U64, U64 -> List(U64)
 shuffled = |seed, round| {
-    start = { left: seq(52), out: [], rng: xorshift(seed * 2654435761 + round * 40503 + 501) }
+    start = { left: seq(52), out: [], rng: Rng.step(seed * 2654435761 + round * 40503 + 501) }
     done_shuffle = List.fold(seq(52), start, |acc, _| {
-        next = xorshift(acc.rng)
+        next = Rng.step(acc.rng)
         n = List.len(acc.left)
         pick = (next / 1024) % n
         card = List.get(acc.left, pick) ?? 0
@@ -797,14 +798,6 @@ seq_into : List(U64), U64 -> List(U64)
 seq_into = |acc, n| {
     i = List.len(acc)
     if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 arg : List(Str), U64 -> Str

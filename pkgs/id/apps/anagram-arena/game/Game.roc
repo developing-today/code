@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # Anagram Arena: a seeded rack of seven letters and a bundled word list for
 # that rack. Each submission of letters from the rack uses one of twenty
@@ -224,18 +225,10 @@ shuffle_letters = |letters, seed| {
     len = List.len(letters)
     steps = List.map_with_index(List.repeat(0, if len > 1 { len - 1 } else { 0 }), |_zero, i| len - 1 - i)
     mixed = List.fold(steps, { rng: seed, items: letters }, |acc, i| {
-        next = xorshift(acc.rng)
+        next = Rng.step(acc.rng)
         { rng: next, items: swap_at(acc.items, i, next % (i + 1)) }
     })
     if mixed.items == letters and len > 1 { List.append(List.drop_first(letters, 1), byte_at(letters, 0)) } else { mixed.items }
-}
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 rack_of_index : U64 -> Rack

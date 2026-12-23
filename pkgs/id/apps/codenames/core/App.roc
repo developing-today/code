@@ -1,5 +1,6 @@
 import lib.Line
 import lib.RocJson
+import rng.Rng
 
 ## Codenames: a deterministic hidden-information word game for two teams.
 ## Spymasters see the answer key; operatives see only revealed cards.
@@ -295,7 +296,7 @@ repeat_role = |role, count| List.map(seq(count), |_i| role)
 shuffle : List(U64), U64 -> List(U64)
 shuffle = |input, seed| {
     List.fold(seq(List.len(input)), { left: input, out: [], rng: seed }, |s, _i| {
-        r = xorshift(s.rng)
+        r = Rng.step(s.rng)
         n = List.len(s.left)
         pick = (r / 1024) % n
         item = List.get(s.left, pick) ?? 2
@@ -322,14 +323,6 @@ seq_into : List(U64), U64 -> List(U64)
 seq_into = |acc, n| {
     i = List.len(acc)
     if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 add : List(Str), Str -> List(Str)

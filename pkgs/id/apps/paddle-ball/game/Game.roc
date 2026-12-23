@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # Two players, a ball and two paddles on a 40 by 20 court, first to five
 # points. The left paddle stands in column 1 and the right one in column
@@ -79,7 +80,7 @@ tick_cap = 9999999999
 init : U64 -> Model
 init = |seed| {
     start = if seed == 0 { 2685821657736338717 } else { seed }
-    rng = xorshift(start)
+    rng = Rng.step(start)
     { seed: seed, rng: rng, left_top: 8, right_top: 8, x: centre_x, y: centre_y, rightward: Bool.True, downward: rng % 2 == 1, left_score: 0, right_score: 0, ticks: 0 }
 }
 
@@ -192,7 +193,7 @@ bounce = |model, offset|
     } else if offset == paddle_len - 1 {
         { ..model, downward: Bool.True }
     } else {
-        next = xorshift(model.rng)
+        next = Rng.step(model.rng)
         { ..model, rng: next, downward: next % 2 == 1 }
     }
 
@@ -208,7 +209,7 @@ score = |model, side| {
     if over(scored) {
         scored
     } else {
-        next = xorshift(model.rng)
+        next = Rng.step(model.rng)
         { ..scored, rng: next, x: centre_x, y: centre_y, rightward: side == "right", downward: next % 2 == 1 }
     }
 }
@@ -407,14 +408,6 @@ u64_field = |value, name|
 
         Err(_) => 255
     }
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## A decimal digit at `index`; 99 when it is not a digit.
 digit_at : List(U8), U64 -> U64

@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
 
 ## masyu: draw one loop through the centres of the cells so that it passes
 ## every pearl.
@@ -175,7 +176,7 @@ deal : Model -> Model
 deal = |model| {
     puzzle = model.puzzle + 1
     pick = List.get(puzzles, (model.seed + puzzle) % List.len(puzzles)) ?? { clues: [], loop: [] }
-    variant = (xorshift(model.seed * 2654435761 + puzzle * 40503 + 11) / 1024) % 4
+    variant = (Rng.step(model.seed * 2654435761 + puzzle * 40503 + 11) / 1024) % 4
     flip_lr = variant % 2 == 1
     flip_ud = variant >= 2
     turn_rows = |lines| {
@@ -668,14 +669,6 @@ seq_into : List(U64), U64 -> List(U64)
 seq_into = |acc, n| {
     i = List.len(acc)
     if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
 }
 
 arg : List(Str), U64 -> Str
