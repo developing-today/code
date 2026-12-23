@@ -1652,3 +1652,61 @@ dialog::backdrop {
   color: var(--accent);
   min-height: 1.2em;
 }
+
+header .bar {
+  flex-wrap: wrap;
+  padding-block: 8px;
+}
+.discover-controls,
+.shelf-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.discover-controls {
+  margin: 14px 0;
+}
+.discover-controls > * {
+  min-height: 44px;
+  padding-inline: 10px;
+  font-size: 0.875rem;
+}
+#theme-prefs {
+  color: var(--accent);
+}
+.shelf-heading .because-title {
+  color: var(--ink);
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+#all-races {
+  color: var(--accent);
+  background: transparent;
+  border: none;
+  padding: 6px 10px;
+}
+.because-shelf {
+  grid-template-columns: minmax(0, 1fr);
+  margin-bottom: 12px;
+}
+.because-card > span {
+  min-width: 0;
+}
+@media (max-width: 740px) {
+  .because-card {
+    flex-basis: min(190px, 59vw);
+    grid-template-columns: 38px minmax(0, 1fr);
+    padding: 8px;
+  }
+  .because-card .art {
+    width: 38px;
+    height: 38px;
+  }
+  .discover-controls > * {
+    max-width: calc(50% - 3px);
+    font-size: 0.8125rem;
+    padding-inline: 6px;
+  }
+}
