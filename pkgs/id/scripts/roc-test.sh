@@ -83,6 +83,8 @@ echo "=== SemVer Range Calculator app (#26055) ==="
 roc test apps/semver-range/core/main.roc
 echo "=== Seeded RNG: legacy dice replay consumer (#26099) ==="
 roc test packages/id-rng/tests/package.roc
+echo "=== Midway kit: key tapes and completion records (#29525) ==="
+roc test packages/id-midway-kit/tests/package.roc
 echo "=== Playing cards: shared 52-card deck consumer (#26157) ==="
 roc test packages/id-cards/tests/package.roc
 
