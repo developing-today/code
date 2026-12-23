@@ -477,6 +477,8 @@ export function isBackroomShrouded(p, shroudAlpha) {
 }
 
 export function painterOrderY(o) {
+  // Elevated feet should paint above the tabletop even on its north half.
+  if(!o?.kind && o?.jump>=25)return (o.y??0)+Math.min(128,o.jump*4)
   return Number.isFinite(o?.paintY) ? o.paintY : (o?.y ?? 0)
 }
 
@@ -1654,7 +1656,7 @@ if (HAS_DOM) {
       ctx.restore()
     }
     if(active&&!tube.riding()&&!travel.seat()&&!atmo.canKick()&&visible(active)){
-      const aw=(active.w||28)+10,ah=(active.h||28)+10
+      const aw=(active.topW||active.w||28)+10,ah=(active.topH||active.h||28)+10
       ctx.save()
       ctx.strokeStyle=active.kind==='gate'?'#ffd97acc':'#78f0bd99'
       ctx.lineWidth=2.5
@@ -1683,11 +1685,7 @@ if (HAS_DOM) {
     }
     const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
     if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>230&&y-h/2<1830){
-      ctx.save()
-      ctx.globalAlpha=shroudAlpha
-      ctx.fillStyle='#130e22'
-      ctx.fillRect(-62,230,892,1600)
-      ctx.restore()
+      hotel.coverInterior(...scene,shroudAlpha)
     }
     if(tube.riding())tube.drawRide(ctx,(c,px,py)=>sprites.avatar(c,{...player,x:px,y:py}))
     if(y+h/2>=220)atmo.effects(...scene)

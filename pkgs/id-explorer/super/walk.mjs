@@ -15,7 +15,8 @@ function hit(pos,objects){
   for(const o of objects){
     if(!o.label||o.kind==='wall')continue
     const dx=Math.abs(pos.x-o.x),dy=pos.y-o.y
-    if(dx>o.w/2+4||dy>o.h/2+4||dy< -o.h/2-(height[o.kind]??25))continue
+    const w=o.topW??o.w,h=o.topH??o.h
+    if(dx>w/2+4||dy>h/2+4||dy< -h/2-(height[o.kind]??25))continue
     const d=gap(pos,o)+distance(pos,o)*.001
     if(d<score){best=o;score=d}
   }

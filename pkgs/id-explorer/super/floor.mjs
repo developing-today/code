@@ -41,10 +41,19 @@ export function floor(api) {
   }
   const dynamic=(o,when)=>Object.defineProperty(o,'solid',{enumerable:true,get:when})
   function wall(x,y,u,v) {
-    place('wall',(x+u)/2,(y+v)/2,Math.abs(x-u)||20,Math.abs(y-v)||20)
+    return place('wall',(x+u)/2,(y+v)/2,Math.abs(x-u)||20,Math.abs(y-v)||20)
   }
   function shutter(key,x,y,w,h) {
-    dynamic(place('shutter',x,y,w,h,'',{key}),()=>api.read(key,false))
+    const door=place('shutter',x,y,w,h,'',{key})
+    dynamic(door,()=>api.read?.(key,false)??false)
+    // A closed service door is its own control. Once open, let taps walk
+    // through it and leave closing to the existing occupancy timer.
+    if(key==='breakroom'){
+      let prompt='Open door'
+      Object.defineProperty(door,'label',{
+        enumerable:true,get:()=>door.solid?prompt:'',set:value=>{prompt=value||'Open door'}
+      })
+    }
   }
   // Envelope, maintenance passage, open-ended south partition, den and locked office.
   wall(-1460,220,-1460,5336)
@@ -59,7 +68,7 @@ export function floor(api) {
   wall(72,780,840,780)
   wall(840,220,840,1840)
   wall(-1460,1840,-1180,1840)
-  wall(-348,1840,840,1840)
+  const atriumWall=wall(-348,1840,840,1840)
   shutter('arcade',-764,1840,832,20)
   place('button',-304,1880,32,24,'Shutter',{key:'arcade'})
   wall(-1460,2640,840,2640)
@@ -80,7 +89,11 @@ export function floor(api) {
   function lounge(x,y,tone='wine',kind='table',booth) {
     const first=objects.length
     couch(x,y-84,tone,'s')
-    place(kind,x,y,116,54,kind==='cards'?'Cards':'')
+    // A raised tabletop overhangs its supporting base. The shared floor
+    // model drives navigation, server validation and player collisions;
+    // allow even large feet (13px radius) right up to the visible edge.
+    const topW=116,topH=54,inset=13
+    place(kind,x,y,topW-2*inset,topH-2*inset,kind==='cards'?'Cards':'',{topW,topH,surfaceHeight:25})
     seat(x-84,y+72,tone,{facing:'e'})
     seat(x+84,y+72,tone,{facing:'w'})
     if(booth)for(const o of objects.slice(first)){
@@ -125,8 +138,8 @@ export function floor(api) {
   place('music',-1200,1910,176,58,'Compose')
   couch(-966,2030,'teal','s')
   couch(276,2080,'teal','s')
-  place('pool',538,1200,122,226,'Pool')
-  place('chess',550,1540,82,76,'Chess')
+  place('pool',538,1200,122,226,'Pool',{surfaceHeight:32})
+  place('chess',550,1540,82,76,'Chess',{surfaceHeight:25})
   seat(550,1468,'metal',{activity:'chess',facing:'s'})
   seat(550,1612,'metal',{activity:'chess',facing:'n'})
   place('crt',730,870,134,60,'Computer')
@@ -184,7 +197,24 @@ export function floor(api) {
     place('button',l-48,b+44,32,24,'Pitch rails',{key:gateKey})
   })
 
-  function draw(c,x,y,w,h) {
+  // Extend the public tile grid behind the partition. This layer never
+  // exposes private fixtures, and repaints the raised face of the south wall.
+  const arcadeCover={...plans[0],right:plans[1].right}
+  function coverInterior(c,x,y,w,h,alpha){
+    c.save()
+    c.globalAlpha=alpha
+    c.beginPath();c.rect(-62,230,892,1600);c.clip()
+    draw(c,x,y,w,h,true)
+    for(const u of [28,260,566,766]){
+      if(u<x-w/2-80||u>x+w/2+80||y+h/2<1600||y-h/2>1760)continue
+      paint(c,{kind:'plant',size:1,x:u,y:1740,w:44,h:34})
+      paint(c,{kind:'plant',size:.65,x:u+42,y:1748,w:28,h:22})
+    }
+    paint(c,atriumWall)
+    c.restore()
+  }
+
+  function draw(c,x,y,w,h,cover=false) {
     const l=x-w/2,t=y-h/2,r=x+w/2,b=y+h/2
     const box=(u,v,a,d,col)=>{c.fillStyle=col;c.fillRect(u,v,a,d)}
     const visible=(u,v,a,d)=>u-a/2<r&&u+a/2>l&&v-d/2<b&&v+d/2>t
@@ -195,7 +225,7 @@ export function floor(api) {
       Den:['#191831','#262042',64,52]
     }
     c.save()
-    for(const area of plans) {
+    for(const area of cover?[arcadeCover]:plans) {
       const {left,top,right,bottom,name}=area
       if(left>=r||top>=b||right<=l||bottom<=t)continue
       const [a,z,dx,dy]=tile[name],boards=dy<=32
@@ -226,6 +256,7 @@ export function floor(api) {
       }
       c.restore()
     }
+    if(cover){c.restore();return}
     box(82,230,748,540,p.ink)
     box(2640,230,422,330,p.ink)
     // Inlaid carpets. Keep transit paths free of signage.
@@ -270,7 +301,7 @@ export function floor(api) {
 
   let lastTable,table
   function paint(c,o) {
-    const {x,y,w,h,kind}=o
+    const {x,y,kind}=o,w=o.topW??o.w,h=o.topH??o.h
     const a=-w/2,b=-h/2
     if(kind==='cabinet'&&o.game) return api.cabinet(c,o)
     c.save()
@@ -561,5 +592,5 @@ export function floor(api) {
       }
     }
   }
-  return {objects,room,bounds,draw,paint,setPalette}
+  return {objects,room,bounds,draw,paint,coverInterior,setPalette}
 }
