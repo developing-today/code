@@ -379,21 +379,35 @@ export class GcSweeper {
     const epoch = this.openEpoch(now);
     const graceUntil = new Date(nowMs + this.policy.graceMs).toISOString();
 
+    // Load existing candidate states once in O(1) SQL queries to avoid
+    // an N+1 point-SELECT loop over every unreferenced content ID.
+    const existingStates = new Map<string, CandidateState>();
+    const activeIds: string[] = [];
+    for (const row of this.sql
+      .exec("SELECT content_id, state FROM gc_candidate ORDER BY content_id")
+      .toArray()) {
+      const contentId = String(row.content_id);
+      const state = String(row.state) as CandidateState;
+      existingStates.set(contentId, state);
+      if (state === "candidate") activeIds.push(contentId);
+    }
+
     const cleared: string[] = [];
-    for (const c of this.activeCandidates()) {
-      if (this.index.lookup(c.contentId).referencingDbs.length > 0) {
-        this.setState(c.contentId, "live", now);
-        cleared.push(c.contentId);
+    for (const contentId of activeIds) {
+      if (this.index.lookup(contentId).referencingDbs.length > 0) {
+        this.setState(contentId, "live", now);
+        existingStates.set(contentId, "live");
+        cleared.push(contentId);
       }
     }
 
     const marked: string[] = [];
     for (const contentId of this.index.unreferencedContent()) {
-      const existing = this.candidate(contentId);
-      if (existing?.state === "candidate" || existing?.state === "fenced") continue;
+      const existingState = existingStates.get(contentId);
+      if (existingState === "candidate" || existingState === "fenced") continue;
       // Content already deleted comes back only when it was published
       // again; otherwise there is nothing left to collect.
-      if (existing?.state === "deleted" && !this.hasFreshLocation(contentId)) continue;
+      if (existingState === "deleted" && !this.hasFreshLocation(contentId)) continue;
       this.sql.exec(
         `INSERT INTO gc_candidate (content_id, state, epoch, marked_at, grace_until, fence_seq, updated_at)
          VALUES (?, 'candidate', ?, ?, ?, NULL, ?)
@@ -406,6 +420,7 @@ export class GcSweeper {
         graceUntil,
         now,
       );
+      existingStates.set(contentId, "candidate");
       marked.push(contentId);
     }
     this.sql.exec("UPDATE gc_epoch SET marked = ? WHERE epoch = ?", marked.length, epoch);

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { HDR_METER_ROLLUP, METER_ROLLUP_PATH, meterTick } from "../src/meter-rollup.ts";
+import { DEFAULT_METER_CONCURRENCY, HDR_METER_ROLLUP, METER_ROLLUP_PATH, meterTick } from "../src/meter-rollup.ts";
 import { userStub } from "../src/routing.ts";
 import { HDR_BINDING, HDR_CSE, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../src/user-do.ts";
 
@@ -222,4 +222,55 @@ test("one tick covers several pages up to its budget", async () => {
   assert.deepEqual([state?.written, state?.done], [2, false]);
   state = await meterTick(w.env, w.stubFor, { now, bindings: 1, maxBindings: 2 });
   assert.deepEqual([state?.written, state?.done], [3, true]);
+});
+
+test("meterTick fans out within bounded concurrency while advancing cursor in binding_id order", async () => {
+  const D = "dddddddddddddddddddddddddddddddd";
+  const E = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+  const w = await world([
+    { id: A, jurisdiction: "us" },
+    { id: B, jurisdiction: null },
+    { id: C, jurisdiction: "us" },
+    { id: D, jurisdiction: "us" },
+    { id: E, jurisdiction: "us" },
+  ]);
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const wrappedStubFor: typeof w.stubFor = (bindingId, jurisdiction) => {
+    const inner = w.stubFor(bindingId, jurisdiction);
+    return {
+      async fetch(req: Request) {
+        inFlight++;
+        if (inFlight > maxInFlight) maxInFlight = inFlight;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        try {
+          return await inner.fetch(req);
+        } finally {
+          inFlight--;
+        }
+      },
+    };
+  };
+
+  const state = await meterTick(w.env, wrappedStubFor, {
+    now: new Date("2026-12-23T23:00:00Z"),
+    bindings: 10,
+    maxBindings: 10,
+    concurrency: 3,
+  });
+  assert.ok(maxInFlight >= 2 && maxInFlight <= 3, `expected bounded overlap in [2, 3], got ${maxInFlight}`);
+  assert.deepEqual([state?.written, state?.failures, state?.done, state?.after], [4, 1, true, E]);
+  assert.equal(rollupOf(w.db, "acct-1"), null);
+  assert.equal(rollupOf(w.db, "acct-4")?.binding_id, E);
+});
+
+test("meterTick validates bindings, maxBindings, and concurrency options", async () => {
+  assert.ok(Number.isSafeInteger(DEFAULT_METER_CONCURRENCY) && DEFAULT_METER_CONCURRENCY >= 1);
+  const w = await world([{ id: A, jurisdiction: "us" }]);
+  const now = new Date("2026-12-23T23:00:00Z");
+  await assert.rejects(() => meterTick(w.env, w.stubFor, { now, bindings: 0 }), RangeError);
+  await assert.rejects(() => meterTick(w.env, w.stubFor, { now, maxBindings: -1 }), RangeError);
+  await assert.rejects(() => meterTick(w.env, w.stubFor, { now, concurrency: 0 }), RangeError);
+  await assert.rejects(() => meterTick(w.env, w.stubFor, { now, concurrency: 1.5 }), RangeError);
+  await assert.rejects(() => meterTick(w.env, w.stubFor, { now, concurrency: Number.NaN }), RangeError);
 });

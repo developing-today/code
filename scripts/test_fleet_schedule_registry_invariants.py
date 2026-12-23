@@ -14,7 +14,7 @@ Run tests:
   python3 scripts/test_fleet_schedule_registry_invariants.py -v
 
 Optional drift report (compares Surface 4 vs .github/workflows/*.yml and
-Surface 7 vs wrangler.{toml,jsonc} without failing CI while pending doc PRs
+Surface 7 vs wrangler*.{toml,jsonc} without failing CI while pending doc PRs
 land):
   python3 scripts/test_fleet_schedule_registry_invariants.py --audit-drift
 """
@@ -98,34 +98,119 @@ def parse_surface_tables(text: str):
     return tables
 
 
+def extract_active_workflow_crons(content: str) -> list[str]:
+    """Return non-commented cron expressions from a GitHub Actions workflow."""
+    crons = []
+    for line in content.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        m = re.search(r'cron:\s*["\']?([^"\'\n#]+)', line)
+        if m:
+            crons.append(m.group(1).strip())
+    return crons
+
+
+def parse_surface4_workflows(
+    lines: list[str],
+    repo_scope: str = "developing-today/code",
+) -> dict[str, tuple[int, str]]:
+    """Map workflow basename -> (1-based line, cadence cell) in Surface 4.
+
+    Handles both ``| `foo.yml` |`` and ``| `foo` (`.github/workflows/foo.yml`) |``
+    row formats, scoped to ``repo_scope`` so external-repo rows (for example
+    ``dezren39/darwin-nix``) do not collide with local workflow filenames.
+    """
+    s4_start = next(i for i, l in enumerate(lines) if l.startswith("## Surface 4"))
+    s5_start = next(i for i, l in enumerate(lines) if l.startswith("## Surface 5"))
+    found: dict[str, tuple[int, str]] = {}
+    for idx in range(s4_start, s5_start):
+        line = lines[idx]
+        if not line.startswith("|") or re.match(r"^\|\s*-+", line):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 3 or cells[1] != repo_scope:
+            continue
+        m = re.search(r"([A-Za-z0-9_.-]+\.ya?ml)", cells[0])
+        if not m and len(cells) > 5:
+            m = re.search(r"([A-Za-z0-9_.-]+\.ya?ml)", cells[5])
+        if m:
+            found[m.group(1)] = (idx + 1, cells[2])
+    return found
+
+
+def collect_wrangler_crons(root: Path) -> dict[str, list[str]]:
+    """Collect declared Cloudflare Worker cron expressions from wrangler configs."""
+    by_rel_dir: dict[str, list[str]] = {}
+    wranglers = sorted(
+        set(
+            list(root.rglob("wrangler*.toml"))
+            + list(root.rglob("wrangler*.jsonc"))
+            + list(root.rglob("wrangler*.json"))
+        )
+    )
+    for path in wranglers:
+        content = path.read_text(encoding="utf-8", errors="ignore")
+        # Strip full-line comments before matching crons arrays.
+        cleaned = "\n".join(
+            l for l in content.splitlines() if not l.lstrip().startswith(("#", "//"))
+        )
+        m = re.search(r'["\']?crons["\']?\s*[:=]\s*\[(.*?)\]', cleaned, re.S)
+        if not m:
+            continue
+        crons = re.findall(r'["\']([^"\']+)["\']', m.group(1))
+        if not crons:
+            continue
+        rel_dir = path.parent.relative_to(root).as_posix() + "/"
+        existing = by_rel_dir.setdefault(rel_dir, [])
+        for expr in crons:
+            if expr not in existing:
+                existing.append(expr)
+    return by_rel_dir
+
+
 def audit_live_repo_drift() -> int:
     """Print repo-verifiable Surface 4 and Surface 7 drift diagnostics."""
     text = REGISTRY.read_text(encoding="utf-8")
     lines = text.splitlines()
 
     # Surface 4 vs .github/workflows/*.yml
-    wf_crons = {}
+    wf_crons: dict[str, list[str]] = {}
     for wf in sorted(glob.glob(str(ROOT / ".github" / "workflows" / "*.y*ml"))):
         content = Path(wf).read_text(encoding="utf-8", errors="ignore")
-        crons = [c.strip() for c in re.findall(r'cron:\s*["\']?([^"\'\n#]+)', content)]
+        crons = extract_active_workflow_crons(content)
         if crons:
             wf_crons[Path(wf).name] = crons
 
-    s4_start = next(i for i, l in enumerate(lines) if l.startswith("## Surface 4"))
-    s5_start = next(i for i, l in enumerate(lines) if l.startswith("## Surface 5"))
-    s4_listed = {
-        m.group(1)
-        for l in lines[s4_start:s5_start]
-        for m in [re.match(r"^\| `([^`]+\.ya?ml)`", l)]
-        if m
-    }
-    missing_s4 = sorted(set(wf_crons) - s4_listed)
-    orphaned_s4 = sorted(s4_listed - set(wf_crons))
+    s4_listed = parse_surface4_workflows(lines)
+    missing_s4 = sorted(set(wf_crons) - set(s4_listed))
+    orphaned_s4 = sorted(set(s4_listed) - set(wf_crons))
+    cadence_drifts_s4 = [
+        (wf, crons, s4_listed[wf][1])
+        for wf, crons in sorted(wf_crons.items())
+        if wf in s4_listed and any(c not in s4_listed[wf][1] for c in crons)
+    ]
     print(
         f"Surface 4: {len(wf_crons)} scheduled workflows on disk, {len(s4_listed)} listed"
     )
     print(f"  Missing from Surface 4 ({len(missing_s4)}): {missing_s4}")
     print(f"  Orphaned in Surface 4 ({len(orphaned_s4)}): {orphaned_s4}")
+    print(f"  Cadence drifts in Surface 4 ({len(cadence_drifts_s4)}): {cadence_drifts_s4}")
+
+    # Surface 7 vs wrangler*.{toml,jsonc,json}
+    s7_start = next(i for i, l in enumerate(lines) if l.startswith("## Surface 7"))
+    s8_start = next(i for i, l in enumerate(lines) if l.startswith("## Surface 8"))
+    s7_text = "\n".join(lines[s7_start:s8_start])
+    wrangler_crons = collect_wrangler_crons(ROOT)
+    missing_s7 = []
+    for rel_dir, crons in sorted(wrangler_crons.items()):
+        for expr in crons:
+            if rel_dir not in s7_text or expr not in s7_text:
+                missing_s7.append((rel_dir, expr))
+    total_s7_crons = sum(len(v) for v in wrangler_crons.values())
+    print(
+        f"Surface 7: {total_s7_crons} wrangler cron triggers across {len(wrangler_crons)} Worker dirs"
+    )
+    print(f"  Missing from Surface 7 ({len(missing_s7)}): {missing_s7}")
     return 0
 
 
@@ -177,6 +262,24 @@ class FleetScheduleRegistryInvariantsTest(unittest.TestCase):
                 (ROOT / rel).exists(),
                 f"Missing referenced registry support file: {rel}",
             )
+
+    def test_surface4_workflow_parser_handles_both_row_formats(self):
+        sample = [
+            "## Surface 4 — GitHub Actions schedules (3 entries)",
+            "| workflow | repo | cadence | state |",
+            "| --- | --- | --- | --- |",
+            "| `alpha.yml` | developing-today/code | `0 1 * * *` | active |",
+            "| `beta` (`.github/workflows/beta.yml`) | developing-today/code | `0 2 * * *` | active |",
+            "| `agents.yml` | dezren39/darwin-nix | `0 5 * * *` | active |",
+            "## Surface 5 — Mac launchd jobs (0 entries)",
+        ]
+        parsed = parse_surface4_workflows(sample)
+        self.assertEqual(sorted(parsed.keys()), ["alpha.yml", "beta.yml"])
+        self.assertEqual(parsed["beta.yml"][1], "`0 2 * * *`")
+        self.assertEqual(
+            extract_active_workflow_crons("  # - cron: '0 0 * * *'\n  - cron: '17 7 * * *'\n"),
+            ["17 7 * * *"],
+        )
 
 
 if __name__ == "__main__":

@@ -89,3 +89,15 @@ test("monotonic RangeParty.respond reconciles 256-key skewed sets with exact sym
   assert.deepEqual(result.learnedB, expectedDiff);
   assert.ok(result.flights >= 2);
 });
+
+test("keyBytes and keyFromBytes round-trip across 32-bit and MAX_SAFE_INTEGER boundaries", () => {
+  const cases = [0, 1, 0x7fffffff, 0xffffffff, 0x100000000, 0x123456789abcd, Number.MAX_SAFE_INTEGER];
+  for (const seq of cases) {
+    const key = makeKey(3, seq);
+    const raw = keyBytes(key);
+    assert.equal(raw.length, KEY_LEN);
+    assert.deepEqual(keyFromBytes(raw), key);
+  }
+  const hiLo = keyBytes(makeKey(3, 0x00123456789abc));
+  assert.deepEqual(Array.from(hiLo.subarray(32, 40)), [0x00, 0x00, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc]);
+});
