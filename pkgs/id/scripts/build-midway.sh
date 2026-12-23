@@ -63,8 +63,9 @@ memory=8454144
 if [[ $id == abyss-ledger ]]; then memory=9437184; fi
 compiler=()
 passes=(-Os)
+# Bloodline Ascent also needs the dev backend. The pinned LLVM build segfaults.
 case "$target/$id" in
-  web/abyss-ledger|web/deck-delver|web/star-sector-bbs|web/chomper-maze)
+  web/abyss-ledger|web/bloodline-ascent|web/deck-delver|web/star-sector-bbs|web/chomper-maze)
     compiler=(--opt=dev)
     passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
     ;;
