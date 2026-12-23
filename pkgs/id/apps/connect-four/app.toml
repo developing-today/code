@@ -3,6 +3,8 @@ id = "connect-four"
 name = "Connect Four"
 version = "0.1.0"
 description = "A two-player Roc world Connect Four game."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

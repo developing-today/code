@@ -3,6 +3,8 @@ id = "cube-drills"
 name = "Doubling Cube Drills"
 version = "0.1.0"
 description = "Backgammon doubling cube drills: ten seeded short bear-off positions per drill, each answered no double, double/take or double/pass and scored against exact money-play cubeful equities, with streaks and a review of every answer."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "horde-vanguard"
 name = "Horde Vanguard"
 version = "0.1.0"
 description = "Bullet-heaven arena survivors-like with auto-attacking weapon builds, evolutions, waves, and meta-progression."
+primary_genre = "bullet-heaven"
+genres = ["bullet-heaven", "survivors-like", "action-roguelike"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "backgammon"
 name = "Backgammon"
 version = "0.1.0"
 description = "A two-player Roc world Backgammon game with seeded dice, the bar and bearing off."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

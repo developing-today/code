@@ -3,6 +3,8 @@ id = "harbor-hex"
 name = "Harbor Hex"
 version = "0.1.0"
 description = "A pure route model for an original two-seat hex-channel connection game."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "galley-rush"
 name = "Galley Rush"
 version = "0.1.0"
 description = "A two-cook hotseat game about coordinating one shared oven."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

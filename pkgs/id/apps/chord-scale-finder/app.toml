@@ -3,6 +3,8 @@ id = "chord-scale-finder"
 name = "Guitar Chord & Scale Finder"
 version = "0.1.0"
 description = "Spell any chord or scale by letter, with guitar fingerings and fret diagrams in standard tuning, offline on web, stdio and roc-world."
+primary_genre = "music"
+genres = ["music", "utility"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "deck-delver"
 name = "Deck Delver"
 version = "0.1.0"
 description = "Roguelike deckbuilder with branching 8-floor spire map, combo multipliers, relics, telegraphed enemy intents, shop economy, multi-phase bosses, and persistent run history."
+primary_genre = "deckbuilder"
+genres = ["deckbuilder", "roguelike", "strategy"]
 
 [program]
 kind = "roc-world"

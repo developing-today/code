@@ -3,6 +3,8 @@ id = "color-contrast-palette"
 name = "Color Contrast & Palette Checker"
 version = "0.1.0"
 description = "Check WCAG contrast for a text and background pair, convert hex, RGB and HSL, and build a palette from one colour."
+primary_genre = "dev-tool"
+genres = ["dev-tool", "productivity"]
 
 [program]
 kind = "roc-world"

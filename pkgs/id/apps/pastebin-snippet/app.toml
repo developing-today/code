@@ -3,6 +3,8 @@ id = "pastebin-snippet"
 name = "Pastebin & Snippet Share"
 version = "0.1.0"
 description = "Store text and code snippets under their SHA-256 hash, with optional leases, raw reads and line diffs, offline on web, stdio and roc-world."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

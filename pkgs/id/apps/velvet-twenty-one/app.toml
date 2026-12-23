@@ -3,6 +3,8 @@ id = "velvet-twenty-one"
 name = "Velvet Twenty-One"
 version = "0.1.0"
 description = "Five hands of blackjack with soft aces, naturals and a double-down option."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

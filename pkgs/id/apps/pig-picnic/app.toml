@@ -3,6 +3,8 @@ id = "pig-picnic"
 name = "Pig Picnic"
 version = "0.1.0"
 description = "Two picnic rivals race to pack 30 points before a hungry pig raids the blanket."
+primary_genre = "dice"
+genres = ["dice", "push-your-luck"]
 
 [program]
 kind = "roc-world"

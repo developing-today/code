@@ -3,6 +3,8 @@ id = "summit-dice"
 name = "Summit Dice"
 version = "0.1.0"
 description = "Choose a numbered trail on each roll and climb three summits in twelve pitches."
+primary_genre = "dice"
+genres = ["dice", "push-your-luck"]
 
 [program]
 kind = "roc-world"

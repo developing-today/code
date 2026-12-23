@@ -3,6 +3,8 @@ id = "wireguard-planner"
 name = "WireGuard Peer & AllowedIPs Planner"
 version = "0.1.0"
 description = "Plan a WireGuard tunnel subnet: give each peer an address, set AllowedIPs, endpoints and keepalive, see which AllowedIPs overlap and where traffic goes, and render the interface config with key placeholders."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

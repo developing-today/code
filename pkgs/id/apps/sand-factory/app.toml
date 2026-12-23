@@ -3,6 +3,8 @@ id = "sand-factory"
 name = "Sand Factory"
 version = "0.1.0"
 description = "Falling-sand physics, cellular reactions, conveyor logistics, factory contracts, and shareable ID-graph blueprints."
+primary_genre = "falling-sand"
+genres = ["falling-sand", "automation", "sandbox"]
 
 [program]
 kind = "roc-world"

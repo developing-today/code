@@ -3,6 +3,8 @@ id = "patience"
 name = "Patience"
 version = "0.1.0"
 description = "A one-player Roc world patience (Klondike-style solitaire) game with a seeded deal and face-down cards kept out of every view."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

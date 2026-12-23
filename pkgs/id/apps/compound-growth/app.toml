@@ -3,6 +3,8 @@ id = "compound-growth"
 name = "Compound Growth"
 version = "0.1.0"
 description = "Project compound growth with yearly contributions, a year-by-year table and doubling time."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

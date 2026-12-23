@@ -3,6 +3,8 @@ id = "citadel-race"
 name = "Citadel Race"
 version = "0.1.0"
 description = "Cross the field while three rival armies race for their own distant gates."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

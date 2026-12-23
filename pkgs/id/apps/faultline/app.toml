@@ -3,6 +3,8 @@ id = "faultline"
 name = "Faultline"
 version = "0.1.0"
 description = "Dig through shifting seams and bring three stranded miners back to the lift before the air runs out."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

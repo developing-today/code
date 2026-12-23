@@ -3,6 +3,8 @@ id = "lantern-logic"
 name = "Lantern Logic"
 version = "0.1.0"
 description = "Find the hidden lantern switches from row and column counts. Switches never touch, and windows count the switches around them. A fixed tutorial with exactly one solution, and seeded Normal and Hard grids opened until they have one solution too."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

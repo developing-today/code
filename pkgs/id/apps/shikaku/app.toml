@@ -3,6 +3,8 @@ id = "shikaku"
 name = "Shikaku"
 version = "0.1.0"
 description = "Split the grid into rectangles, each holding exactly one number equal to its size. Seeded puzzles with one solution; broken rectangles show as they are drawn."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

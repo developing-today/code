@@ -3,6 +3,8 @@ id = "quarry-four"
 name = "Quarry Four"
 version = "0.1.0"
 description = "Drop stones in the quarry and connect four against three rivals."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

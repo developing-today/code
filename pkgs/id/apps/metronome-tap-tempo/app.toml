@@ -3,6 +3,8 @@ id = "metronome-tap-tempo"
 name = "Metronome & Tap Tempo"
 version = "0.1.0"
 description = "Set a tempo by number or by tapping, pick a time signature and accented beats, and list exact beat times without drift."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "cairn"
 name = "Cairn"
 version = "0.1.0"
 description = "Stack, capture and fortify stone towers. Two players compete for row and column bonuses over twelve turns."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

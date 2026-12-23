@@ -3,6 +3,8 @@ id = "moon-wheel"
 name = "Moon Wheel"
 version = "0.1.0"
 description = "Six spins of a single-zero roulette wheel with ten inside and outside bets."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

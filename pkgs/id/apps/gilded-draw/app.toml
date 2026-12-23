@@ -3,6 +3,8 @@ id = "gilded-draw"
 name = "Gilded Draw"
 version = "0.1.0"
 description = "Five hands of draw poker with optional holds and a Jacks or Better pay table."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

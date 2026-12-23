@@ -3,6 +3,8 @@ id = "yarn-yardage-scaler"
 name = "Yarn Yardage & Substitution Scaler"
 version = "0.1.0"
 description = "Calculate skeins, total project weight, and gauge risk when substituting yarn."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

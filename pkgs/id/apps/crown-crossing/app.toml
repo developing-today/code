@@ -3,6 +3,8 @@ id = "crown-crossing"
 name = "Crown Crossing"
 version = "0.1.0"
 description = "Lead a pawn across the tiled court before your rival reaches your gate."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

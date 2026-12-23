@@ -3,6 +3,8 @@ id = "delta-works"
 name = "Delta Works"
 version = "0.1.0"
 description = "Dig channels and protect a village while guiding the flood into two ponds."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

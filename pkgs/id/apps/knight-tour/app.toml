@@ -3,6 +3,8 @@ id = "knight-tour"
 name = "Knight's Tour"
 version = "0.1.0"
 description = "Move a knight in L-steps to unvisited squares on 8x8, 6x6 or 5x5 boards, with Warnsdorff hints and dead-end detection."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

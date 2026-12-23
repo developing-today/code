@@ -3,6 +3,8 @@ id = "euchre-table"
 name = "Euchre Table"
 version = "0.1.0"
 description = "Call trump, play the bowers and take five tricks with your partner or go alone."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

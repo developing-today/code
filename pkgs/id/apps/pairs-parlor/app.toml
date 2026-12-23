@@ -3,6 +3,8 @@ id = "pairs-parlor"
 name = "Pairs Parlor"
 version = "0.1.0"
 description = "Two players turn over matching calling cards in a velvet salon."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

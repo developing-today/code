@@ -3,6 +3,8 @@ id = "vault-dice"
 name = "Vault Dice"
 version = "0.1.0"
 description = "Roll up to three times. Hold dice to form pairs, triples and runs. Choose each of six contracts once."
+primary_genre = "dice"
+genres = ["dice", "push-your-luck"]
 
 [program]
 kind = "roc-world"

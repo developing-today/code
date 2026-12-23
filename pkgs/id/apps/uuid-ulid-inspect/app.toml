@@ -3,6 +3,8 @@ id = "uuid-ulid-inspect"
 name = "UUID & ULID Inspector"
 version = "0.1.0"
 description = "Decode UUID versions, variants and timestamps and ULID times, convert between them, and compare or sort identifiers."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "hash-checksum"
 name = "Hash & Checksum Inspector"
 version = "0.1.0"
 description = "MD5, SHA-1, SHA-256, BLAKE3 and CRC32 of text or hex bytes, with a check against an expected value and weak algorithms flagged."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

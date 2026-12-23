@@ -3,6 +3,8 @@ id = "regex-glob-test"
 name = "Regex & Glob Tester"
 version = "0.1.0"
 description = "Test a regular expression or glob against sample text, with match spans, capture groups and a plain-language breakdown of the pattern."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

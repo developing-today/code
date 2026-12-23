@@ -3,6 +3,8 @@ id = "slipstream-sleds"
 name = "Slipstream Sleds"
 version = "0.1.0"
 description = "A two-rider drafting race with simultaneous turns and contact-free overtakes."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

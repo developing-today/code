@@ -3,6 +3,8 @@ id = "core-arena"
 name = "Core Arena"
 version = "0.1.0"
 description = "Programmable Bot-Wars & Network Intrusion Arena with a deterministic tick VM and simultaneous multi-bot battle replay."
+primary_genre = "programming"
+genres = ["programming", "bot-wars", "cybersecurity"]
 
 [program]
 kind = "roc-world"

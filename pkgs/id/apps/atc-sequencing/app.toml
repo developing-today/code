@@ -3,6 +3,8 @@ id = "atc-sequencing"
 name = "Tower Control"
 version = "0.1.0"
 description = "Sequence safe landings in a deterministic fuel-and-separation puzzle."
+primary_genre = "simulation"
+genres = ["simulation", "sandbox"]
 
 [program]
 kind = "roc-world"
