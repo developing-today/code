@@ -192,10 +192,6 @@ impl CapNotice {
         !self.client_side.is_empty() || !self.server_side.is_empty()
     }
 
-    /// The classes a connecting choice may deny: the new client-side
-    /// classes only. Server-side lines are disclosure only and carry
-    /// no controls (#5959 §4).
-    #[must_use]
     /// The declared `http.fetch` sources as fixed disclosure lines,
     /// one per source, in declaration order (#18746): the entry
     /// verbatim, plus the stated capture lifetime when the app
@@ -216,6 +212,10 @@ impl CapNotice {
             .collect()
     }
 
+    /// The classes a connecting choice may deny: the new client-side
+    /// classes only. Server-side lines are disclosure only and carry
+    /// no controls (#5959 §4).
+    #[must_use]
     pub fn deniable_classes(&self) -> BTreeSet<&str> {
         self.client_side
             .iter()
@@ -355,12 +355,7 @@ pub fn apply_choice(
             remembered: None,
             load_bearing_refusal: false,
         },
-        NoticeChoice::ConnectOnce => AppliedChoice {
-            connects: true,
-            remembered: None,
-            load_bearing_refusal: false,
-        },
-        NoticeChoice::ConnectAndRemember => {
+        NoticeChoice::ConnectOnce | NoticeChoice::ConnectAndRemember => {
             let deniable = notice.deniable_classes();
             let denied: BTreeSet<&str> = denied_classes
                 .iter()
@@ -378,14 +373,15 @@ pub fn apply_choice(
                     load_bearing_refusal: true,
                 };
             }
-            let remembered: BTreeSet<String> = new
-                .iter()
-                .filter(|class| !denied.contains(class.as_str()))
-                .cloned()
-                .collect();
+            let remembered = matches!(choice, NoticeChoice::ConnectAndRemember).then(|| {
+                new.iter()
+                    .filter(|class| !denied.contains(class.as_str()))
+                    .cloned()
+                    .collect()
+            });
             AppliedChoice {
                 connects: true,
-                remembered: Some(remembered),
+                remembered,
                 load_bearing_refusal: false,
             }
         }
