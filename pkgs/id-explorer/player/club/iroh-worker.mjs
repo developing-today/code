@@ -56,12 +56,13 @@ async function run({game,invite,nonce}) {
   // The random invite label selects this single game session. Endpoints
   // are ephemeral and the ticket only names a fixed relay and a public ID.
   const alpn = "id/midway/1/"+game+"/"+nonce;
-  const ep = await Endpoint.bind({alpns:invite ? [] : [alpn],relayUrls});
+  if (invite && peerMode(invite) !== "iroh") return finish("Invalid invite.");
+  const slot = invite ? Number(invite.split(".")[4]) : 4;
+  const ep = await Endpoint.bind({alpns:invite ? [] : [alpn],relayUrls:[relayUrls[slot]]});
   if (closed) return ep.close();
   endpoint = ep;
   if (invite) {
     problem = "Could not join that Iroh game. Check that the host still has the table open.";
-    if (peerMode(invite) !== "iroh") return finish("Invalid invite.");
     const [,,,id,relay] = invite.split(".");
     const addr = new EndpointAddr(id,[relayUrls[Number(relay)]]);
     connection = await ep.connect(addr,alpn);

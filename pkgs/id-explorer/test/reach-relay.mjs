@@ -84,7 +84,7 @@ async function start(name, invite) {
   }, invite);
   await page.waitForFunction(() => Boolean(window.test.ticket));
   const ticket = await page.evaluate(() => window.test.ticket);
-  assert.ok(/^ar1\.[0-9a-f]{32}\.[0-9a-f]{64}\.[0-3]$/.test(ticket), name + " ticket format");
+  assert.ok(/^ar1\.[0-9a-f]{32}\.[0-9a-f]{64}\.[0-4]$/.test(ticket), name + " ticket format");
   node.wasm = wasmLoads > node.before;
   assert.ok(node.worker && node.wasm, name + " must load the actual Iroh worker and WASM");
   return { name, page, ticket };
