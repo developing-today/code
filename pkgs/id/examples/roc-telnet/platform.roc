@@ -3,6 +3,11 @@
 ## Compiles pure Roc programs against the `roc-telnet` platform contract while
 ## sharing the pure `roc-world/package.roc` libraries (`Ui`, `Screen`, `Key`,
 ## `Line`, `RocJson`, `Term`, etc.).
+##
+## ABI contract: ../roc-world/ABI.md (Plaza ABI v1, 8 guest callbacks over
+## Box(Model), linked against ../roc-world/targets/ host artifacts). Note:
+## compare wasm32.exports below against ../roc-world/platform.roc (16 exports,
+## including paired plaza_compiler_dialect_version and plaza_state_codec_version).
 platform ""
     requires {
         [Model : model] for program : {
