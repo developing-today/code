@@ -3,6 +3,8 @@ id = "calc-graph"
 name = "Function plotter"
 version = "0.1.0"
 description = "Plots y = f(x) as Unicode Braille (2x4 dots per cell) with an exact sample table, roots and extrema, on Roc Dec; pan and zoom the viewport."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

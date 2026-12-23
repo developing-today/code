@@ -456,6 +456,18 @@ test('ORA-TUBE-FREIGHT-FAIL-CLOSED • F-R3-1 throwing api.freight() fails close
   mapFail='second';mapCalls=0
   assert.doesNotThrow(()=>mapH.floor.act(mapH.floor.objects(0,0).find(o=>o.kind==='terminal')))
 
+  // Losing a socket while opening the station must never crash the action.
+  mapH.api.close()
+  mapFail='all'
+  assert.doesNotThrow(()=>mapH.floor.act(mapH.floor.objects(0,0).find(o=>o.kind==='terminal')))
+  assert.equal(mapH.messages.at(-1),'Maintenance')
+  mapFail='none'
+  for(const send of [()=>false,()=>{throw Error('socket closed')}]){
+    mapH.api.registerStation=send
+    assert.doesNotThrow(()=>mapH.floor.act(mapH.floor.objects(0,0).find(o=>o.kind==='terminal')))
+    assert.equal(mapH.slots.div.textContent,'MAINTENANCE')
+    mapH.api.close()
+  }
   // Missing api.freight (non-throwing mock environment) still warns once and lets OK emit transit.
   const noFreight=makeHarness(undefined)
   t.after(()=>noFreight.api.close())

@@ -324,11 +324,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$USE_REMOTE" == "true" ]]; then
-            cat > infra/cloudflare/backend_override.tf <<'EOF'
-          terraform {
-            backend "s3" {}
-          }
-          EOF
+            rm -f infra/cloudflare/backend_override.tf
             umask 077
             cat > "$RUNNER_TEMP/backend-r2.hcl" <<EOF
           bucket                      = "${TFSTATE_BUCKET}"
@@ -343,9 +339,13 @@ jobs:
           use_path_style              = true
           EOF
             tofu -chdir=infra/cloudflare init -reconfigure -input=false -backend-config="$RUNNER_TEMP/backend-r2.hcl"
-            echo "Backend initialized: R2 remote state"
+            echo "Backend initialized: R2 remote state (${TFSTATE_BUCKET})"
           else
-            rm -f infra/cloudflare/backend_override.tf
+            cat > infra/cloudflare/backend_override.tf <<'EOF'
+          terraform {
+            backend "local" {}
+          }
+          EOF
             tofu -chdir=infra/cloudflare init -reconfigure -input=false
             echo "Backend initialized: local state (non-remote dry mode)"
           fi

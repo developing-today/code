@@ -3,6 +3,8 @@ id = "atlas-notes"
 name = "Atlas Notes"
 version = "0.1.0"
 description = "Publish sample notes in an ID session, grant or revoke one revision, then search and open it as another reader."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "local-service"

@@ -3,6 +3,8 @@ id = "focus-blocks"
 name = "Focus Blocks"
 version = "0.1.0"
 description = "Schedule focused work and breaks with a start and finish time for each block."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

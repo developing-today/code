@@ -5,7 +5,7 @@ S5 and #27659. The optional room scenario also covers #27668. Run in a disposabl
 ```sh
 cd pkgs/id-explorer
 npm install
-npm install --no-save --package-lock=false playwright-core
+npx playwright-core install --with-deps chromium --only-shell
 node super/signed-smoke.mjs
 node super/signed-smoke.mjs --rooms
 ```
@@ -14,6 +14,7 @@ The second command for the probe includes both scenarios. Use it after the priva
 
 | Boundary               | Required evidence                                                                                                                                                                                                                                                                                       |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| First connection       | A second tab switches the fixture cookie while the original tab waits for the store response. Check both guest to signed-in and signed-in to guest. The page must require a reload, send no movement and receive no welcome.                                                                            |
 | Post office            | Reciprocal consent and successful delivery in the UI. Sender gets no inbox copy. Failed profile request produces no socket read.                                                                                                                                                                        |
 | Interrupted foreground | Offline event closes the socket and dismisses a draft. Freeze and resume Chromium, reconnect as the original actor, verify no private request was replayed, explicitly reopen the inbox.                                                                                                                |
 | Changed account        | Switch the fixture cookie with an inbox open. Refresh denies another socket read. Reload switches both the confirmed actor and display name. The new account sees an empty inbox.                                                                                                                       |

@@ -3,6 +3,8 @@ id = "domino-topple"
 name = "Domino Topple"
 version = "0.1.0"
 description = "Lay dominoes, turners, forks and balls on a seeded course, then tip the starter and watch the chain reaction. Knock down every flag to win. The chain runs on a fixed beat, so the same course and pieces always fall the same way."
+primary_genre = "board"
+genres = ["board", "strategy"]
 
 [program]
 kind = "roc-world"

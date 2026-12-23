@@ -131,6 +131,29 @@ func TestUnresolvedInternalRef(t *testing.T) {
 	}
 }
 
+func TestUnresolvedInternalAnchor(t *testing.T) {
+	_, err := Compile(json.RawMessage(`{"$ref": "#missing"}`))
+	var ure *UnresolvedRefError
+	if !errors.As(err, &ure) {
+		t.Fatalf("err = %T %v, want UnresolvedRefError", err, err)
+	}
+	const want = "schemaval:///schema.json#missing"
+	if ure.Ref != want {
+		t.Fatalf("UnresolvedRefError.Ref = %q, want %q", ure.Ref, want)
+	}
+}
+
+func TestInternalAnchorReference(t *testing.T) {
+	s := mustCompile(t, `{
+		"$defs": {
+			"positive": {"$anchor": "positive", "type": "integer", "minimum": 1}
+		},
+		"$ref": "#positive"
+	}`)
+	mustValidate(t, s, `2`)
+	_ = mustNotValidate(t, s, `0`)
+}
+
 // (e) A remote $ref is a compile error and produces zero HTTP traffic.
 func TestRemoteRefMakesNoRequests(t *testing.T) {
 	var hits atomic.Int64
@@ -246,6 +269,31 @@ func TestSchemaTooLarge(t *testing.T) {
 func TestFormatsAreAnnotations(t *testing.T) {
 	s := mustCompile(t, `{"type": "string", "format": "email"}`)
 	mustValidate(t, s, `"not-an-email"`)
+}
+
+func TestFormatsAreAnnotationsForLegacyDrafts(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		schema string
+	}{
+		{
+			name:   "draft-04",
+			schema: `{"$schema":"http://json-schema.org/draft-04/schema#","type":"object","properties":{"address":{"type":"string","format":"email"}}}`,
+		},
+		{
+			name:   "draft-06",
+			schema: `{"$schema":"http://json-schema.org/draft-06/schema#","type":"object","properties":{"address":{"type":"string","format":"email"}}}`,
+		},
+		{
+			name:   "draft-07",
+			schema: `{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"address":{"type":"string","format":"email"}}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := mustCompile(t, tc.schema)
+			mustValidate(t, s, `{"address":"not-an-email"}`)
+		})
+	}
 }
 
 // A malformed schema is a CompileError, not a dialect or ref error.
