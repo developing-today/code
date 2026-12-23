@@ -327,14 +327,14 @@ describe("richSchema list tight attrs (#1469)", () => {
           richSchema.nodes.paragraph.create(null, [richSchema.text("one")]),
         ]),
       ]);
-    const dom = DOMSerializer.fromSchema(richSchema).serializeNode(node) as HTMLElement;
-    const container = document.createElement("div");
-    container.append(dom);
-    const roundTrip = ProseMirrorDOMParser.fromSchema(richSchema).parse(container).firstChild;
+      const dom = DOMSerializer.fromSchema(richSchema).serializeNode(node) as HTMLElement;
+      const container = document.createElement("div");
+      container.append(dom);
+      const roundTrip = ProseMirrorDOMParser.fromSchema(richSchema).parse(container).firstChild;
 
       expect(dom.tagName.toLowerCase()).toBe(tagName);
-    expect(dom.getAttribute("data-tight")).toBe(String(tight));
-    expect(roundTrip?.attrs.tight).toBe(tight);
+      expect(dom.getAttribute("data-tight")).toBe(String(tight));
+      expect(roundTrip?.attrs.tight).toBe(tight);
       if (nodeName === "ordered_list") {
         expect(dom.getAttribute("start")).toBe("3");
         expect(roundTrip?.attrs.order).toBe(3);
