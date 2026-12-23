@@ -151,14 +151,14 @@ contains no terrain data or access decision.
 1. Fill the viewport with `Fog.view_region(state, viewport)`. Keep its
    rectangle and the matching map revision with the display buffer.
 2. When observations change but the rectangle stays the same, use
-   `Fog.changes_region(previous, current, viewport, maximum)`. The
-   returned changes use map coordinates. Convert them with
-   `Fog.view_offset(bounds, viewport, cell)` before indexing the
-   buffer. In a viewport starting at `(10, 4)` with width 3 and height
-   at least 2, map cell `(11, 5)` maps to offset 4. Use
-   `Fog.view_cell(bounds, viewport, offset)` for the reverse conversion.
-   Both refuse coordinates outside the specified viewport. They only
-   convert coordinates; they do not read or authorize tile data.
+   `Fog.view_changes(previous, current, viewport, maximum)` for local
+   row-major buffer indices. Each returned offset is paired with the new
+   tile status. If your renderer instead uses map coordinates, keep
+   `Fog.changes_region`. To convert a single cell, use
+   `Fog.view_offset(bounds, viewport, cell)`: in a viewport starting at
+   `(10, 4)` with width 3 and height at least 2, map cell `(11, 5)`
+   maps to offset 4. `Fog.view_cell` reverses that conversion. The
+   coordinate helpers provide no access to tile data.
 3. If the patch exceeds its budget, the base revision is unavailable,
    or the camera moves, rebuild from `view_region` on the current
    rectangle. A patch for the old rectangle cannot include tiles the
