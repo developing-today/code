@@ -119,6 +119,9 @@ impl SignedAdmissionLease {
         now_unix_ms: u64,
         duration_ms: u64,
     ) -> Option<Self> {
+        if world_id.trim().is_empty() || world_id.chars().any(char::is_control) {
+            return None;
+        }
         if duration_ms == 0 || duration_ms > MAX_ADMISSION_LEASE_DURATION_MS {
             return None;
         }
@@ -160,7 +163,10 @@ impl SignedAdmissionLease {
         if self.lease.source != pinned_source {
             return Err(AdmissionLeaseError::WrongSource);
         }
-        if self.lease.world_id != world_id {
+        if world_id.trim().is_empty()
+            || world_id.chars().any(char::is_control)
+            || self.lease.world_id != world_id
+        {
             return Err(AdmissionLeaseError::WrongWorld);
         }
         if self.lease.duration_ms() > MAX_ADMISSION_LEASE_DURATION_MS {
@@ -201,8 +207,11 @@ impl SignedAdmissionLease {
     }
 
     /// Milliseconds of admission window left at `now_unix_ms` (zero
-    /// once expired), for operator staleness reporting.
+    /// before issuance or once expired), for operator staleness reporting.
     pub fn remaining_ms(&self, now_unix_ms: u64) -> u64 {
+        if now_unix_ms < self.lease.issued_at_unix_ms {
+            return 0;
+        }
         self.lease.expires_at_unix_ms.saturating_sub(now_unix_ms)
     }
 
