@@ -51,10 +51,16 @@ final class CatalogRouting {
                 && (launch.equals("/try/player/?app=" + id) || launch.equals("/try/#" + id));
     }
 
+    static boolean isCourse(String id) {
+        return "summit-circuit".equals(id) || "windward".equals(id)
+                || "powder-gates".equals(id) || "skyline-roll".equals(id);
+    }
+
     /** Returns true iff launch is an allowlisted first-party flagship route for id. */
     static boolean isFlagshipLaunch(String id, String launch) {
         if (id == null || launch == null) return false;
-        return launch.equals("/try/live/") || launch.equals("/try/reach/")
+        return (isCourse(id) && launch.equals("/try/live/races/?game=" + id))
+                || launch.equals("/try/live/") || launch.equals("/try/reach/")
                 || launch.equals("/try/haven/") || launch.equals("/try/sprites/")
                 || launch.equals("/try/realms/") || launch.equals("/try/realms/hollow.html")
                 || launch.equals("/try/realms/expedition.html") || launch.equals("/try/tables/")
