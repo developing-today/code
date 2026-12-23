@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  RunSession, exportRunJson, reimportRunBundle, sha256HexSync, verifyRunTranscript,
+  RunSession, exportRunJson, reimportRunBundle, sha256HexSync, validateRawInputPayload, verifyRunTranscript,
 } from "../web/live-session.mjs";
 import { WebWasmApp } from "../web/runtime.mjs";
 
@@ -273,4 +273,13 @@ test("a null nowMs uses the recorder clock exactly like an omitted one", () => {
   assert.equal(recorded[0].startedAt, 100);
   assert.deepEqual(recorded[1], recorded[0]);
   assert.deepEqual(recorded[1].frames.slice(-1).map(f => [f.nowMs, f.dtMs]), [[5000, 0]]);
+});
+
+test("the standalone raw input check rejects values the wire codecs reject", () => {
+  for (const value of [1n, () => 1, Symbol("s"), { nested: 2n }, [() => 3]]) {
+    assert.throws(() => validateRawInputPayload({ __idRunRaw: "value", value }), /plain JSON/);
+  }
+  assert.throws(() => validateRawInputPayload({ __idRunRaw: "object", value: { fn: () => 1 } }), /plain JSON/);
+  validateRawInputPayload({ __idRunRaw: "value", value: [1, "two", { three: null }] });
+  validateRawInputPayload({ __idRunRaw: "object", value: { n: 1 }, actorType: "ai" });
 });
