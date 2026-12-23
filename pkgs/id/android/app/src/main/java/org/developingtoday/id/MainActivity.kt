@@ -451,6 +451,12 @@ class MainActivity : Activity() {
                             }
                         }
                         "connecting" -> status.text = "Connecting to world host…"
+                        // #26044: the native session lost its relay and is
+                        // joining again with backoff; keep the last view.
+                        "resuming" -> {
+                            val notice = if (snapshot.isNull("notice")) null else snapshot.optString("notice", "")
+                            status.text = formatResumingStatus(notice)
+                        }
                         "error" -> {
                             stopSession()
                             status.text = formatErrorStatus(snapshot.optString("error", ""))
@@ -514,6 +520,13 @@ class MainActivity : Activity() {
                 "Connected to live app"
             } else {
                 "Connected to live app ($notice)"
+            }
+
+        internal fun formatResumingStatus(notice: String?): String =
+            if (notice.isNullOrBlank()) {
+                "Relay dropped, reconnecting…"
+            } else {
+                "Relay dropped, $notice"
             }
 
         internal fun formatSurfaceViewText(rawText: String?): String =
