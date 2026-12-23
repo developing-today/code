@@ -294,7 +294,7 @@ handle_bid = |model, text| {
     } else if bid > size {
         { ..model, last_msg: "ERROR: bid_must_be_0_to_${U64.to_str(size)}" }
     } else {
-        bids = put_at(model.bids, seat, bid)
+        bids = RocList.replace_at(model.bids, seat, bid)
         after = log({ ..model, bids: bids, turn: (seat + 1) % model.seats }, "${seat_name(seat)} bids ${U64.to_str(bid)}")
         if List.all(bids, |b| b != no_bid) {
             first = first_seat(model.hand_no, model.seats)
@@ -352,7 +352,7 @@ handle_play = |model, text| {
         } else {
             played = {
                 ..model,
-                hands: put_at(model.hands, seat, List.keep_if(hand_of(model, seat), |c| c != card)),
+                hands: RocList.replace_at(model.hands, seat, List.keep_if(hand_of(model, seat), |c| c != card)),
                 trick: List.append(model.trick, { seat: seat, card: card }),
                 turn: (seat + 1) % model.seats,
                 last_msg: "PLAYED ${seat_name(seat)} ${card_name(card)}",
@@ -385,7 +385,7 @@ finish_trick = |model| {
     winner = trick_winner(model.trick, trump_suit(model)).seat
     shown = Str.join_with(List.map(model.trick, |p| "${seat_name(p.seat)} ${card_name(p.card)}"), ", ")
     tricks = model.tricks + 1
-    won = put_at(model.won, winner, at(model.won, winner) + 1)
+    won = RocList.replace_at(model.won, winner, at(model.won, winner) + 1)
     after = log(
         { ..model, trick: [], last_trick: model.trick, last_winner: winner, tricks: tricks, won: won, turn: winner, last_msg: "TRICK ${U64.to_str(tricks)} ${seat_name(winner)}" },
         "trick ${U64.to_str(tricks)}: ${shown}; ${seat_name(winner)} takes it",
@@ -738,8 +738,6 @@ list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -891,7 +889,7 @@ expect {
 expect {
     base = bid_all(deal({ ..init(7), hand_no: 1 }), "0")
     hand = [parse_card("3S"), parse_card("5C")]
-    m = { ..base, hands: put_at(base.hands, 0, hand), trick: [], turn: 0, viewer: "p1" }
+    m = { ..base, hands: RocList.replace_at(base.hands, 0, hand), trick: [], turn: 0, viewer: "p1" }
     led_club = { ..m, trick: [{ seat: 3, card: parse_card("9C") }] }
     illegal(m, 0, parse_card("3S")) == ""
     and illegal(m, 0, parse_card("4S")) == "not_in_hand"
@@ -972,7 +970,7 @@ expect {
 expect {
     m = autoplay(bid_all(deal({ ..init(11), hand_no: 5 }), "1"), 6)
     back = restore(snapshot(m))
-    stolen = snapshot({ ..m, hands: put_at(m.hands, 0, List.append(hand_of(m, 0), List.first(hand_of(m, 1)) ?? 0)) })
+    stolen = snapshot({ ..m, hands: RocList.replace_at(m.hands, 0, List.append(hand_of(m, 0), List.first(hand_of(m, 1)) ?? 0)) })
     early = snapshot({ ..m, winners: [0] })
     m.phase == "play"
     and List.len(m.trick) == 2

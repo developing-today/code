@@ -275,15 +275,6 @@ stdio_init = |seed| init(seed)
 # String & Helper Utilities
 # ---------------------------------------------------------------------------
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    bytes = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(bytes) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 ascii_upper : Str -> Str
 ascii_upper = |s| {
     bytes = List.map(Str.to_utf8(s), |b| if b >= 97 and b <= 122 { b - 32 } else { b })
@@ -295,7 +286,7 @@ ascii_upper = |s| {
 
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(ascii_lower(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
@@ -589,7 +580,7 @@ daily_replay_ok = |m| match m.mode {
 
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
-    cmd = ascii_lower(Str.trim(raw))
+    cmd = RocText.lowercase(Str.trim(raw))
     if cmd == "" or cmd == "tick" {
         m
     } else if cmd == "reset" {
@@ -617,7 +608,7 @@ update = |m, _pid, raw| {
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = ascii_lower(Str.trim(line))
+    cmd = RocText.lowercase(Str.trim(line))
     if cmd == "records" {
         { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
     } else {
@@ -765,7 +756,7 @@ cmd_sprint = |m, arg, argc| {
 
 cmd_guess : Model, Str -> Model
 cmd_guess = |m, raw_word| {
-    word = ascii_lower(Str.trim(raw_word))
+    word = RocText.lowercase(Str.trim(raw_word))
     if m.status != Playing {
         { ..m, notice: "Round finished! Type 'next', 'day <n>', 'sprint', or 'replay'." }
     } else if !is_five_lower_ascii(word) {

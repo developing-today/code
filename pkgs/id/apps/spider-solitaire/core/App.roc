@@ -297,8 +297,8 @@ place = |model, from, to, n| {
     src = list_at(model.piles, from)
     keep = List.len(src) - n
     moving = List.drop_first(src, keep)
-    lifted = { ..model, piles: put_at(model.piles, from, List.take_first(src, keep)) }
-    dropped = { ..lifted, piles: put_at(lifted.piles, to, List.concat(list_at(lifted.piles, to), moving)) }
+    lifted = { ..model, piles: RocList.replace_at(model.piles, from, List.take_first(src, keep)) }
+    dropped = { ..lifted, piles: RocList.replace_at(lifted.piles, to, List.concat(list_at(lifted.piles, to), moving)) }
     turned = turn_up(dropped, from)
     counted = { ..turned, moves: turned.moves + 1, score: if turned.score > 0 { turned.score - 1 } else { 0 } }
     logged = log(counted, "${U64.to_str(counted.moves)}. ${deck_text(moving)} from pile ${U64.to_str(from + 1)} to pile ${U64.to_str(to + 1)}")
@@ -311,9 +311,9 @@ turn_up = |model, i| {
     len = List.len(list_at(model.piles, i))
     d = at(model.down, i)
     if len == 0 {
-        { ..model, down: put_at(model.down, i, 0) }
+        { ..model, down: RocList.replace_at(model.down, i, 0) }
     } else if d >= len {
-        { ..model, down: put_at(model.down, i, len - 1) }
+        { ..model, down: RocList.replace_at(model.down, i, len - 1) }
     } else {
         model
     }
@@ -326,7 +326,7 @@ collect = |model, i| {
     len = List.len(pile)
     top = List.last(pile) ?? no_card
     if top != no_card and rank(top) == 0 and movable(model, i) >= 13 {
-        cleared = { ..model, piles: put_at(model.piles, i, List.take_first(pile, len - 13)), done: List.append(model.done, suit(top)), score: model.score + 100 }
+        cleared = { ..model, piles: RocList.replace_at(model.piles, i, List.take_first(pile, len - 13)), done: List.append(model.done, suit(top)), score: model.score + 100 }
         turned = turn_up(cleared, i)
         log(turned, "run of ${suit_word(suit(top))} finished from pile ${U64.to_str(i + 1)}, ${U64.to_str(List.len(turned.done))} of 8")
     } else {
@@ -603,8 +603,6 @@ list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, item| List.map_with_index(list, |x, i| if i == idx { item } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -786,7 +784,7 @@ expect {
     m = run(init(7), ["new 7 4"])
     first = list_at(m.piles, 0)
     hidden = at(first, 0)
-    swapped = { ..m, piles: put_at(m.piles, 0, put_at(first, 0, at(m.stock, 0))), stock: put_at(m.stock, 0, hidden) }
+    swapped = { ..m, piles: RocList.replace_at(m.piles, 0, RocList.replace_at(first, 0, at(m.stock, 0))), stock: RocList.replace_at(m.stock, 0, hidden) }
     reordered = { ..m, stock: List.concat(List.drop_first(m.stock, 1), List.take_first(m.stock, 1)) }
     records(swapped) == records(m)
     and records(reordered) == records(m)
@@ -813,11 +811,11 @@ expect {
 # refuses a table that is not the game's cards.
 expect {
     played = wander(run(init(3), ["new 3 2"]), 5, 400)
-    bent = { ..played, stock: put_at(played.stock, 0, (at(played.stock, 0) + 1) % 52) }
+    bent = { ..played, stock: RocList.replace_at(played.stock, 0, (at(played.stock, 0) + 1) % 52) }
     same_cards(all_cards(played), full_deck(2))
     and played.moves > 0
     and restore(snapshot(played)) == played
-    and restore(snapshot({ ..played, down: put_at(played.down, 0, 99) })) == init(0)
+    and restore(snapshot({ ..played, down: RocList.replace_at(played.down, 0, 99) })) == init(0)
     and (List.is_empty(played.stock) or restore(snapshot(bent)) == init(0))
     and restore("junk") == init(0)
 }

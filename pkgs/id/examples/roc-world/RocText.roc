@@ -208,6 +208,30 @@ RocText := {}.{
 		}
 	}
 
+	## The first space-separated word of `text` and what follows it, with the
+	## spaces around the word dropped. Only ASCII space (32) separates words;
+	## a tab stays part of a word. Both parts are `""` when there is nothing.
+	split_first_word : Str -> { first : Str, rest : Str }
+	split_first_word = |text| {
+		bytes = Str.to_utf8(text)
+		len = List.len(bytes)
+		start = skip_while_space(bytes, 0, len)
+		end = skip_until_space(bytes, start, len)
+		after = skip_while_space(bytes, end, len)
+		{
+			first: text_of(List.sublist(bytes, { start: start, len: end - start })),
+			rest: if after < len { text_of(List.sublist(bytes, { start: after, len: len - after })) } else { "" },
+		}
+	}
+
+	skip_while_space : List(U8), U64, U64 -> U64
+	skip_while_space = |bytes, index, len|
+		if index < len and byte_at(bytes, index) == 32 { skip_while_space(bytes, index + 1, len) } else { index }
+
+	skip_until_space : List(U8), U64, U64 -> U64
+	skip_until_space = |bytes, index, len|
+		if index < len and byte_at(bytes, index) != 32 { skip_until_space(bytes, index + 1, len) } else { index }
+
 	## The UTF-8 text of `bytes`, or `""` when they are not valid UTF-8.
 	text_of : List(U8) -> Str
 	text_of = |bytes| match Str.from_utf8(bytes) {
@@ -275,3 +299,7 @@ expect RocText.unescape_line(RocText.escape_line("a\u(1F)b%c")) == Ok("a\u(1F)b%
 expect RocText.unescape_line("bad%4") == Err(BadEncoding)
 expect RocText.unescape_line("bad%zz") == Err(BadEncoding)
 expect RocText.unescape_line("%FF") == Err(BadEncoding)
+expect RocText.split_first_word("  join   #roc now ") == { first: "join", rest: "#roc now " }
+expect RocText.split_first_word("quit") == { first: "quit", rest: "" }
+expect RocText.split_first_word("   ") == { first: "", rest: "" }
+expect RocText.split_first_word("a\tb c") == { first: "a\tb", rest: "c" }

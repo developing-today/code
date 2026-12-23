@@ -1,5 +1,6 @@
 import lib.RocJson
 import rng.Rng
+import lib.RocList
 
 # Kuromasu: a seeded 7x7 grid. The seed scatters shaded cells that never touch
 # and keep the white cells connected, then numbers a few white cells with how
@@ -120,7 +121,7 @@ neighbours = |c| {
 
 ## Which cells are reachable from start through cells that pass ok.
 reach : U64, (U64 -> Bool) -> List(Bool)
-reach = |start, ok| flood([start], set_at(List.repeat(Bool.False, cell_count), start, Bool.True), ok)
+reach = |start, ok| flood([start], RocList.replace_at(List.repeat(Bool.False, cell_count), start, Bool.True), ok)
 
 flood : List(U64), List(Bool), (U64 -> Bool) -> List(Bool)
 flood = |frontier, seen, ok| {
@@ -130,7 +131,7 @@ flood = |frontier, seen, ok| {
         out = List.fold(frontier, { seen: seen, next: [] }, |acc, c|
             List.fold(neighbours(c), acc, |a, n| {
                 fresh = ok(n) and !(List.get(a.seen, n) ?? Bool.True)
-                if fresh { { seen: set_at(a.seen, n, Bool.True), next: List.append(a.next, n) } } else { a }
+                if fresh { { seen: RocList.replace_at(a.seen, n, Bool.True), next: List.append(a.next, n) } } else { a }
             }))
         flood(out.next, out.seen, ok)
     }
@@ -162,7 +163,7 @@ shuffle_from = |items, i, r| {
         j = r1 % (i + 1)
         a = List.get(items, i) ?? 0
         b = List.get(items, j) ?? 0
-        swapped = set_at(set_at(items, i, b), j, a)
+        swapped = RocList.replace_at(RocList.replace_at(items, i, b), j, a)
         shuffle_from(swapped, i - 1, r1)
     }
 }
@@ -260,7 +261,7 @@ search = |before, c, clues, limit| {
             if List.len(acc.found) >= limit or acc.over {
                 acc
             } else {
-                trial = set_at(acc.state, c, v)
+                trial = RocList.replace_at(acc.state, c, v)
                 if fits(trial, c, clues) {
                     search({ ..acc, state: trial }, c + 1, clues, limit)
                 } else {
@@ -268,7 +269,7 @@ search = |before, c, clues, limit| {
                 }
             }
         })
-        { ..done, state: set_at(done.state, c, 0) }
+        { ..done, state: RocList.replace_at(done.state, c, 0) }
     }
 }
 
@@ -309,7 +310,7 @@ generate = |puzzle| {
         if acc.count >= target or taken or crowded {
             { ..acc, r: r2 }
         } else {
-            trial = set_at(acc.shade, c, Bool.True)
+            trial = RocList.replace_at(acc.shade, c, Bool.True)
             if parts(|k| !(List.get(trial, k) ?? Bool.True)) == 1 {
                 { shade: trial, count: acc.count + 1, r: r2 }
             } else {
@@ -323,7 +324,7 @@ generate = |puzzle| {
     order = shuffle(shaded.r, List.len(whites)).items
     first_clues = List.fold(List.take_first(order, 6), List.repeat(0, cell_count), |clues, i| {
         c = at(whites, i)
-        set_at(clues, c, at(seen, c))
+        RocList.replace_at(clues, c, at(seen, c))
     })
     settled = List.fold(all_cells, { clues: first_clues, next: 6, done: Bool.False }, |acc, _round| {
         if acc.done {
@@ -333,12 +334,12 @@ generate = |puzzle| {
             if result.over {
                 i = next_unclued(acc.clues, whites, order, acc.next)
                 c = at(whites, at(order, i))
-                { ..acc, clues: set_at(acc.clues, c, at(seen, c)), next: i }
+                { ..acc, clues: RocList.replace_at(acc.clues, c, at(seen, c)), next: i }
             } else {
                 match List.first(List.keep_if(result.found, |s| s != shade)) {
                     Ok(other) => {
                         pick = splitter(shade, other, seen, acc.clues)
-                        { ..acc, clues: set_at(acc.clues, pick, at(seen, pick)) }
+                        { ..acc, clues: RocList.replace_at(acc.clues, pick, at(seen, pick)) }
                     }
                     Err(_) => { ..acc, done: Bool.True }
                 }
@@ -423,7 +424,7 @@ apply = |model, command| match command {
         } else {
             match List.last(model.undo) {
                 Ok(entry) => {
-                    marks = set_at(model.marks, entry.cell, entry.mark)
+                    marks = RocList.replace_at(model.marks, entry.cell, entry.mark)
                     { ..model, marks: marks, undo: List.drop_last(model.undo, 1), message: "Undid the change to ${cell_name(entry.cell)}." }
                 }
                 Err(_) => model
@@ -440,7 +441,7 @@ set_mark = |model, cell, mark| {
     if model.won or clue_at(model, cell) > 0 or old == mark {
         model
     } else {
-        marked = { ..model, marks: set_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
+        marked = { ..model, marks: RocList.replace_at(model.marks, cell, mark), undo: List.append(model.undo, { cell: cell, mark: old }), moves: model.moves + 1 }
         if solved(marked) {
             { ..marked, won: Bool.True, message: "Solved in ${marked.moves.to_str()} moves." }
         } else if mark == 1 {
@@ -686,8 +687,6 @@ shade_text : Model -> Str
 shade_text = |model| Str.join_with(List.map(model.shade, |s| if s { "#" } else { "." }), "")
 
 ## List.set reports an index out of range; every index here is in range.
-set_at : List(a), U64, a -> List(a)
-set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect clue_text(init(0)) == "0,0,0,4,0,0,0,0,0,0,0,0,0,0,2,0,0,0,5,0,6,0,7,0,5,0,0,4,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,5,0,0,0,0"
 expect shade_text(init(0)) == "....#..#..#..#..#....#...#....#..#..#.#..#....#.."

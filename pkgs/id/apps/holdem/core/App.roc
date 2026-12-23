@@ -256,10 +256,10 @@ post = |model, s, amount| {
     paid = if amount > stack { stack } else { amount }
     {
         ..model,
-        stacks: put_at(model.stacks, s, stack - paid),
-        bets: put_at(model.bets, s, at(model.bets, s) + paid),
-        contrib: put_at(model.contrib, s, at(model.contrib, s) + paid),
-        allin: if paid == stack { put_at(model.allin, s, Bool.True) } else { model.allin },
+        stacks: RocList.replace_at(model.stacks, s, stack - paid),
+        bets: RocList.replace_at(model.bets, s, at(model.bets, s) + paid),
+        contrib: RocList.replace_at(model.contrib, s, at(model.contrib, s) + paid),
+        allin: if paid == stack { RocList.replace_at(model.allin, s, Bool.True) } else { model.allin },
     }
 }
 
@@ -410,7 +410,7 @@ act = |model, action, amount| {
             { ..model, last_msg: "ERROR: ${problem}" }
         } else {
             outcome = apply(model, seat, action, amount)
-            settle({ ..outcome.model, acted: put_at(outcome.model.acted, seat, Bool.True), last_msg: "${shout(action)} ${seat_name(seat)}${outcome.note}" }, seat)
+            settle({ ..outcome.model, acted: RocList.replace_at(outcome.model.acted, seat, Bool.True), last_msg: "${shout(action)} ${seat_name(seat)}${outcome.note}" }, seat)
         }
     }
 }
@@ -421,7 +421,7 @@ apply = |model, seat, action, amount| {
     stack = at(model.stacks, seat)
     owed = model.current_bet - at(model.bets, seat)
     if action == "fold" {
-        { model: log({ ..model, folded: put_at(model.folded, seat, Bool.True) }, "${seat_name(seat)} folds"), note: "" }
+        { model: log({ ..model, folded: RocList.replace_at(model.folded, seat, Bool.True) }, "${seat_name(seat)} folds"), note: "" }
     } else if action == "check" {
         { model: log(model, "${seat_name(seat)} checks"), note: "" }
     } else if action == "call" {
@@ -451,7 +451,7 @@ apply = |model, seat, action, amount| {
 win_by_fold : Model, U64 -> Model
 win_by_fold = |model, s| {
     amount = pot(model)
-    paid = log({ ..model, stacks: put_at(model.stacks, s, at(model.stacks, s) + amount) }, "${seat_name(s)} wins ${U64.to_str(amount)} uncontested")
+    paid = log({ ..model, stacks: RocList.replace_at(model.stacks, s, at(model.stacks, s) + amount) }, "${seat_name(s)} wins ${U64.to_str(amount)} uncontested")
     end_hand(paid, "${seat_name(s)} wins ${U64.to_str(amount)}")
 }
 
@@ -499,7 +499,7 @@ award = |model, pots, scores| {
         first = List.first(winners) ?? 0
         stacks = List.fold(winners, acc.stacks, |st, s| {
             bonus = if s == first { extra } else { 0 }
-            put_at(st, s, at(st, s) + share + bonus)
+            RocList.replace_at(st, s, at(st, s) + share + bonus)
         })
         names = Str.join_with(List.map(winners, seat_name), ",")
         { stacks: stacks, lines: List.append(acc.lines, "${names} wins ${U64.to_str(layer.amount)}") }
@@ -916,8 +916,6 @@ list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -1137,7 +1135,7 @@ expect {
     back = restore(snapshot(m))
     snapshot(back) == snapshot(m)
     and back.deck == m.deck
-    and restore(snapshot({ ..m, stacks: put_at(m.stacks, 0, 5000) })).seed == 1
+    and restore(snapshot({ ..m, stacks: RocList.replace_at(m.stacks, 0, 5000) })).seed == 1
     and restore("junk").seed == 1
 }
 
@@ -1163,7 +1161,7 @@ expect {
 # that seat may still call.
 expect {
     start = init(7)
-    m = run({ ..start, stacks: put_at(start.stacks, 0, 80) }, ["as p4", "raise 60", "as p1", "allin", "as p2", "call", "as p3", "call"])
+    m = run({ ..start, stacks: RocList.replace_at(start.stacks, 0, 80) }, ["as p4", "raise 60", "as p1", "allin", "as p2", "call", "as p3", "call"])
     m.turn == 3
     and m.current_bet == 80
     and run(m, ["as p4", "raise 200"]).last_msg == "ERROR: raising_not_reopened call or fold"
@@ -1176,7 +1174,7 @@ expect {
 # short, and a stack below the big blind is offered its one legal bet.
 expect {
     start = init(7)
-    flop = { ..start, phase: "flop", current_bet: 0, bets: [0, 0, 0, 0], acted: [Bool.False, Bool.False, Bool.False, Bool.False], stacks: put_at(start.stacks, 0, 15) }
+    flop = { ..start, phase: "flop", current_bet: 0, bets: [0, 0, 0, 0], acted: [Bool.False, Bool.False, Bool.False, Bool.False], stacks: RocList.replace_at(start.stacks, 0, 15) }
     bring_in("preflop", [10, 15, 0, 0]) == 20
     and bring_in("preflop", [10, 20, 60, 0]) == 60
     and bring_in("flop", [0, 15, 0, 0]) == 15
