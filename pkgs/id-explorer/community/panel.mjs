@@ -21,6 +21,85 @@ const api = "/try/graph/api";
 const validRoom = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const rooms = new Map([["irc","chat"],["chat","chat"],["phpbb","forum"],["forums","forum"]]);
 
+const forumSections=new Map([
+  ["-","General discussion"],["games","Games & high scores"],["help","Help & troubleshooting"],
+  ["ideas","Ideas & feedback"],["showcase","Projects & creations"],
+]);
+const publicLobbies=new Map([["forum","Forums"],["chat","Live chat"]]);
+const sectionName=name=>forumSections.get(name)??"#"+name;
+export function directoryLink(room,forum,section){
+  if(typeof room!=="string"||!validRoom.test(room)||room==="connections"||room==="sprites")throw new Error("Invalid public room");
+  const params=new URLSearchParams({app:forum?"phpbb":"irc",room});
+  if(section){
+    if(!forum||!/^(-|[a-z0-9][a-z0-9_-]{0,31})$/.test(section))throw new Error("Invalid forum section");
+    params.set("section",section);
+  }
+  return "/try/player/?"+params;
+}
+
+// Fetch only on the standalone public surface, using the same destination
+// guard as the message reader. Keep the default choices usable on failure.
+function directory({room,forum,sections,guard,signal}){
+  const box=element("nav",null,{class:"discussion-directory","aria-label":sections?"Forum sections":"Public room directory"});
+  const rows=element("div");
+  const note=element("small","",{role:"status"});
+  const more=button("Show more",()=>load(cursor));
+  const defaults=sections?forumSections:publicLobbies;
+  const entries=new Map();
+  let cursor=null,revision=0;
+  function entry(name,counts){
+    const title=sections?sectionName(name):publicLobbies.get(name)??"#"+name;
+    let link=entries.get(name);
+    if(!link){
+      const href=sections?directoryLink(room,true,name):directoryLink(name,publicLobbies.has(name)?name==="forum":forum);
+      link=element("a",null,{href});
+      link.append(element("strong",title),element("small"));
+      rows.append(link);
+      entries.set(name,link);
+    }
+    const n=sections?counts?.topics:counts?.posts;
+    const unit=sections?"topic":"post";
+    link.lastChild.textContent=Number.isSafeInteger(n)?n.toLocaleString()+" "+unit+(n===1?"":"s"):"";
+  }
+  async function load(after){
+    if(!guard()||signal.aborted)return;
+    const current=++revision;
+    more.disabled=true;
+    note.textContent="Loading…";
+    const query=new URLSearchParams({directory:sections?"sections":"rooms"});
+    if(sections)query.set("room",room);
+    if(after)query.set("after",after);
+    try{
+      const response=await fetch(api+"?"+query,{signal,cache:"no-store",redirect:"error",credentials:"omit",referrerPolicy:"no-referrer"});
+      const page=await readJson(response);
+      if(signal.aborted||!guard()||revision!==current)return;
+      if(!response.ok||!Array.isArray(page.items))throw new Error();
+      if(!after){
+        entries.clear();rows.replaceChildren();
+        for(const name of defaults.keys())entry(name);
+      }
+      for(const row of page.items)entry(row.name,row);
+      cursor=page.next;
+      if(!cursor)for(const name of defaults.keys()){
+        if(!entries.get(name).lastChild.textContent)entry(name,{topics:0,posts:0});
+      }
+      more.textContent="Show more";
+      more.hidden=!cursor;
+      note.textContent="";
+    }catch{
+      if(signal.aborted||revision!==current)return;
+      note.textContent="Directory unavailable. You can still open a room.";
+      more.textContent="Retry";
+      more.hidden=false;
+    }finally{if(revision===current)more.disabled=false;}
+  }
+  for(const name of defaults.keys())entry(name);
+  more.hidden=true;
+  box.append(rows,note,more);
+  load();
+  return {box,reload:()=>load()};
+}
+
 export function defaultRoom(url, fallback, online = true) {
   if (!online || !["http:", "https:"].includes(url.protocol) || hasOverride(url.searchParams)) return null;
   const app = url.searchParams.get("app") ??
@@ -282,6 +361,9 @@ function mount(room,embed) {
     try { ({target,quote} = readContext(params,room)); }
     catch (error) { contextError = error.message; }
   }
+  const boards=primary && forum && !target && !quote && !contextError && room!=="links";
+  const section=boards ? params.get("section") : null;
+  if(section)try{directoryLink(room,true,section);}catch(error){contextError=error.message;}
   const subject = target && targetInfo(target,forum);
   const quotation = element("section",null,{class:"quotation"});
   const extra = attachments(viewerOptions);
@@ -289,14 +371,16 @@ function mount(room,embed) {
   let contextLoaded = false;
   let thread = room !== "connections" && (primary || embed) ? initial : null;
   let topics = forum;
-  const refresh = button("Refresh", () => load());
+  let index,sectionBar;
+  const refresh = button("Refresh", () => {index?.reload();load();});
   const home = button(forum ? "Topics" : "All messages", () => changeView(null,forum));
   const activity = button("All posts", () => changeView(null,false));
   const heading = element("h3", null, {class:"context"});
   let drafts, needsImage = false, imageHash;
   // Never mix drafts for two linked objects or two different quoted posts.
   function openDrafts(source = quote) {
-    return roomDrafts(viewer,target || source ? [room,target,source] : room,forum);
+    const scope=section?[room,"section",section]:target || source ? [room,target,source] : room;
+    return roomDrafts(viewer,scope,forum);
   }
   const older = button("Older posts", () => load(next));
   if (room !== "connections") {
@@ -309,27 +393,30 @@ function mount(room,embed) {
       const error=element("p","",{role:"alert"});
       const actions=element("div",null,{class:"tools delivery"});
       actions.append(button("Cancel",()=>dialog.close()),element("button","Open room",{type:"submit"}));
-      form.append(element("strong","Open a public room"),name,
+      const browsing=new AbortController();
+      const rooms=directory({room,forum,guard,signal:browsing.signal});
+      form.append(element("strong","Browse public rooms"),rooms.box,
+        element("strong","Open or start a room by name"),name,
         element("p","Use lowercase letters, numbers, dashes or underscores. Anyone with the room name can read its posts."),
         error,actions);
       form.onsubmit=event=>{
         event.preventDefault();
         const value=name.value.trim().toLowerCase();
-        if (!validRoom.test(value) || value==="connections") {
+        if (!validRoom.test(value) || value==="connections" || value==="sprites") {
           error.textContent="Choose another name starting with a letter or number.";
           return;
         }
         if (busy) return;
         const url=new URL(location.href);
         url.searchParams.set("room",value);
-        for (const key of ["thread","quote","target"]) url.searchParams.delete(key);
+        for (const key of ["thread","quote","target","section"]) url.searchParams.delete(key);
         location.assign(url);
       };
       dialog.append(form);
-      dialog.onclose=()=>dialog.remove();
+      dialog.onclose=()=>{browsing.abort();dialog.remove();};
       root.append(dialog);
       dialog.showModal();
-      name.select();
+      rooms.box.querySelector("a")?.focus();
     }));
     for (const [name, app, destination] of [["Chat","irc","chat"],["Forums","phpbb","forum"]]) {
       if (room !== destination) links.append(element("a",name,{href:"/try/player/?app="+app,target:"_blank",rel:"noopener"}));
@@ -392,7 +479,7 @@ function mount(room,embed) {
   const discard = button("Discard", () => {
     if (!busy && confirm("Discard this unsent draft?")) {
       title.value = input.value = "";
-      extra.restore(null,replyTo);
+      extra.restore(null,replyTo || section);
       needsImage = false;
       edited();
       input.focus();
@@ -417,6 +504,8 @@ function mount(room,embed) {
     const selected = {room};
     if (target) selected.target = target;
     if (thread) selected.thread = thread;
+    else if(section==="-")return null;
+    else if(section)selected.category=section;
     else if (filter.values.category) selected.category = filter.values.category;
     return selected;
   };
@@ -456,7 +545,7 @@ function mount(room,embed) {
     panel.classList.add("room-reader");
     const destinations=panel.querySelector(".destinations");
     const change=destinations.querySelector("button");
-    change.textContent="Room";
+    change.textContent="Rooms";
     change.setAttribute("aria-label","Change room");
     const nav=element("nav",null,{class:"room-nav","aria-label":"Room controls"});
     const options=element("section",null,{class:"room-options",id:"room-options","aria-label":"Room tools"});
@@ -496,6 +585,21 @@ function mount(room,embed) {
     const body=element("div",null,{class:"room-body"});
     const page=element("div",null,{class:"room-feed"});
     if (subject) page.append(subject);
+    if(boards&&!contextError){
+      if(section){
+        sectionBar=element("nav",null,{class:"current-section","aria-label":"Current section"});
+        sectionBar.append(element("a","‹ Sections",{href:directoryLink(room,true)}),element("strong",sectionName(section)));
+        // The current section owns new topic placement. Replies inherit it
+        // from their parent on the server. Avoid competing category inputs.
+        filter.box.querySelector('[aria-label="Filter by category"]').hidden=true;
+      }else{
+        sectionBar=element("details",null,{class:"forum-index"});
+        index=directory({room,forum,sections:true,guard,signal});
+        sectionBar.append(element("summary","Forum sections"),index.box);
+        sectionBar.open=!thread;
+      }
+      page.append(sectionBar);
+    }
     page.append(heading,feed,older);
     if (chat) page.prepend(older);
     const footer=element("div",null,{class:"room-footer"});
@@ -619,7 +723,8 @@ function mount(room,embed) {
       if (thread !== null) roomBtn.removeAttribute("aria-current");
       else if (!forum) roomBtn.setAttribute("aria-current","true");
     }
-    heading.textContent = thread !== null ? "Conversation" : "";
+    if(sectionBar)sectionBar.hidden=!!thread||(!section&&!topics);
+    heading.textContent = thread !== null ? "Conversation" : boards && topics && !section ? "Latest topics" : "";
     list.setAttribute("aria-label", chat ? "Messages, oldest first" : thread !== null ? "Original post and replies, oldest first" : topics ? "Newest topics first" : "Newest posts first");
     older.textContent = chat ? "Earlier messages" : thread !== null ? "Older replies" : topics ? "Older topics" : "Older posts";
   }
@@ -642,7 +747,7 @@ function mount(room,embed) {
     if (!drafts) return;
     const live=extra.snapshot();
     const note=drafts.write(replyTo,input.value,title.value,pending?.nonce,{
-      category:live.category,needsImage:!!(needsImage || live.file || live.image),imageHash,
+      category:!replyTo&&section&&section!=="-"?section:live.category,needsImage:!!(needsImage || live.file || live.image),imageHash,
       live:live.file || live.image ? live : undefined,
     });
     describeDraft(note);
@@ -698,7 +803,7 @@ function mount(room,embed) {
       const draft = drafts?.read(item?.id);
       input.value = draft?.text ?? "";
       title.value = draft?.title ?? "";
-      extra.restore(draft?.live ?? {category:draft?.category},item);
+      extra.restore(draft?.live ?? {category:draft?.category},item || section);
       needsImage = !!draft?.needsImage && !draft.live;
       imageHash = draft?.imageHash;
       if (needsImage) extra.box.open=true;
@@ -1001,6 +1106,7 @@ function mount(room,embed) {
           throw new Error("Reattach the missing image or choose Remove image.");
         }
         const fields = {viewer,...await extra.fields()};
+        if(!replyTo&&section&&section!=="-")fields.category=section;
         // Keep the original delivery identity only when the same picture
         // is supplied again. No filename, bytes or image ID touch storage.
         if (fields.imageData || fields.image) {
@@ -1029,7 +1135,7 @@ function mount(room,embed) {
             pending = undefined;
             drafts?.select();
             input.value = title.value = "";
-            extra.restore();
+            extra.restore(null,section);
             needsImage = false;
             imageHash = undefined;
             persist();
@@ -1044,7 +1150,7 @@ function mount(room,embed) {
         pending = undefined;
         drafts?.select();
         input.value = title.value = "";
-        extra.restore();
+        extra.restore(null,section);
         needsImage=false;
         imageHash=undefined;
         persist();
@@ -1097,10 +1203,15 @@ function mount(room,embed) {
           }
         } catch {}
       }
+      if (posted) index?.reload();
       if (!incremental) status.textContent = chat ? "Loading messages…" : "Reading posts…";
       const filters = thread ? {thread} : topics ? {topics:1} : {};
       if (target) filters.target = target;
-      if (!thread) Object.assign(filters,filter.values);
+      if (!thread) {
+        Object.assign(filters,filter.values);
+        if(section==="-")filters.unfiled=1;
+        else if(section)filters.category=section;
+      }
       filter.box.hidden = !!thread;
       if (before != null) filters.before = before;
       if (cursor) filters.after = cursor;
