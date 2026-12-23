@@ -24,17 +24,17 @@ A gang-scheduled workload declares a `PodGroup` (within or referenced by a `Work
 
 ## 3. Scheduling Framework Lifecycle
 
-| Extension Point | Gang Scheduling Behavior |
-| --- | --- |
-| `PreEnqueue` / `QueueSort` | Holds or orders sibling Pods so incomplete groups (fewer than `minCount` Pods created) do not churn the scheduling queue prematurely |
-| `Reserve` | Temporarily reserves node resources (CPU, memory, GPUs, DRA claims) in the scheduler cache for each candidate Pod |
-| `Permit` | Returns `Wait` with a bounded timeout until `reserved_count >= minCount`; once quorum is reached, calls `Allow()` on all waiting sibling Pods atomically |
-| `Unreserve` | If the `Permit` timeout expires or a sibling fails to find a feasible node, releases all reserved resources for the group so competing workloads can progress without deadlock |
+| Extension Point            | Gang Scheduling Behavior                                                                                                                                                       |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PreEnqueue` / `QueueSort` | Holds or orders sibling Pods so incomplete groups (fewer than `minCount` Pods created) do not churn the scheduling queue prematurely                                           |
+| `Reserve`                  | Temporarily reserves node resources (CPU, memory, GPUs, DRA claims) in the scheduler cache for each candidate Pod                                                              |
+| `Permit`                   | Returns `Wait` with a bounded timeout until `reserved_count >= minCount`; once quorum is reached, calls `Allow()` on all waiting sibling Pods atomically                       |
+| `Unreserve`                | If the `Permit` timeout expires or a sibling fails to find a feasible node, releases all reserved resources for the group so competing workloads can progress without deadlock |
 
 ## 4. Operational Guardrails
 
 1. **Bounded Wait Timeouts**: Keeping the `Permit` wait timeout tight prevents half-reserved gangs from starving smaller interactive workloads during cluster saturation.
-2. **Preemption Interaction**: Gang preemption must evaluate whether preempting victims frees enough aggregate capacity for the *entire* `minCount` group rather than evicting Pods for a single member that will subsequently time out in `Permit`.
+2. **Preemption Interaction**: Gang preemption must evaluate whether preempting victims frees enough aggregate capacity for the _entire_ `minCount` group rather than evicting Pods for a single member that will subsequently time out in `Permit`.
 3. **Autoscaler Alignment**: Cluster Autoscaler / Karpenter must recognize `PodGroup` quorum demands as an atomic scale-up unit so node provisioning does not stop short of `minCount`.
 
 ## 5. Relevance to `developing-today/code`

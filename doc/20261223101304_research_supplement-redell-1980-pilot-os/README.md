@@ -1,9 +1,9 @@
-# Research Supplement: Redell et al. (1980) -- *Pilot: An Operating System for a Personal Computer*
+# Research Supplement: Redell et al. (1980) -- _Pilot: An Operating System for a Personal Computer_
 
 - **Batch**: `21513-b579` (`code-producer-seat`, backfill of released `21513-b578` cells)
 - **Track / Items**: Track A (`A769-A771`)
 - **Primary / Reference Sources**:
-  - D. D. Redell, Y. K. Dalal, T. R. Horsley, H. C. Lauer, W. C. Lynch, P. R. McJones, H. G. Murray, and S. C. Purcell, "Pilot: An Operating System for a Personal Computer," *Communications of the ACM*, Vol. 23, No. 2, pp. 81-92, February 1980 -- https://pages.cs.wisc.edu/~dusseau/Classes/CS736/Papers/pilot.pdf
+  - D. D. Redell, Y. K. Dalal, T. R. Horsley, H. C. Lauer, W. C. Lynch, P. R. McJones, H. G. Murray, and S. C. Purcell, "Pilot: An Operating System for a Personal Computer," _Communications of the ACM_, Vol. 23, No. 2, pp. 81-92, February 1980 -- https://pages.cs.wisc.edu/~dusseau/Classes/CS736/Papers/pilot.pdf
   - DBLP Bibliographic Record -- https://dblp.org/pid/03/811
 - **Scope**: Additive documentation supplement (`compiled_by_producer: false`). Refs #21513, Refs #18437, Refs #20785.
 

@@ -27,12 +27,12 @@ a=dcsa:2 hlang-recv:en
 
 Key attributes defined or profiled by RFC 8865:
 
-| Attribute | Scope | Semantics |
-| --- | --- | --- |
-| `subprotocol="t140"` | `a=dcmap:` | Identifies the T.140 RTT data channel subprotocol |
-| `fmtp:t140 cps=<N>` | `a=dcsa:` | Maximum characters per second the receiver can accept (default unlimited if omitted; gateways often cap at `cps=30` for PSTN/RTP interop) |
-| `sendonly` / `recvonly` / `sendrecv` / `inactive` | `a=dcsa:` | Media directionality for the T.140 channel (default `sendrecv`) |
-| `hlang-send` / `hlang-recv` | `a=dcsa:` | Human language tags (RFC 8373) for accessibility routing |
+| Attribute                                         | Scope      | Semantics                                                                                                                                 |
+| ------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `subprotocol="t140"`                              | `a=dcmap:` | Identifies the T.140 RTT data channel subprotocol                                                                                         |
+| `fmtp:t140 cps=<N>`                               | `a=dcsa:`  | Maximum characters per second the receiver can accept (default unlimited if omitted; gateways often cap at `cps=30` for PSTN/RTP interop) |
+| `sendonly` / `recvonly` / `sendrecv` / `inactive` | `a=dcsa:`  | Media directionality for the T.140 channel (default `sendrecv`)                                                                           |
+| `hlang-send` / `hlang-recv`                       | `a=dcsa:`  | Human language tags (RFC 8373) for accessibility routing                                                                                  |
 
 ## 3. Buffering, Rate Limiting, and Loss Semantics
 

@@ -12,6 +12,7 @@
 Published in March 2013 by B. Leiba (Proposed Standard, DOI `10.17487/RFC6854`), RFC 6854 updates RFC 5322 (replacing Section 3.6.2 Originator Fields and updating Section 3.6.6 Resent Fields) to permit RFC 5322 `<group>` syntax in `From:` and `Sender:` header fields.
 
 Historically (since RFC 822), `From:` required at least one usable `<mailbox>` address so recipients could send replies. RFC 6854 relaxes the grammar primarily to accommodate two narrow cases:
+
 - **Empty groups for non-replyable automated systems** (e.g., `From: Automated System:;`), where no usable reply mailbox exists.
 - **Internationalized email downgrading** (paired with RFC 6857 / RFC 6530), allowing legacy clients that cannot reply to non-ASCII addresses to still display originator context cleanly.
 
@@ -27,5 +28,5 @@ RFC 6854 explicitly treats the syntax change as narrow permission rather than ge
 ## 3. Message-Parser & Mail-Policy Takeaways
 
 1. **Tolerant Parsing, Strict Emission**: Email parsers must accept `<group>` (including empty groups like `Automated System:;`) in `From:`, `Sender:`, and `Resent-From:`/`Resent-Sender:`, while outbound mail composers should continue emitting standard `mailbox-list` / `mailbox` syntax by default.
-2. **Flattened Mailbox Counting**: Validation of the `Sender:` presence rule must count mailboxes *recursively across group members*, not just top-level comma-separated tokens.
+2. **Flattened Mailbox Counting**: Validation of the `Sender:` presence rule must count mailboxes _recursively across group members_, not just top-level comma-separated tokens.
 3. **Reply-Path Guardrails**: Automated reply builders must handle zero-mailbox empty groups in `From:` gracefully rather than crashing or constructing malformed recipient addresses.

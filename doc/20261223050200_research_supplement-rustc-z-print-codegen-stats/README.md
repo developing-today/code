@@ -15,10 +15,10 @@ The nightly `rustc` unstable options `-Z print-codegen-stats` and `-Z print-code
 
 In `compiler/rustc_session/src/options.rs`, both flags are declared on `rustc_session::options::UnstableOptions` and surfaced through `rustc_session::Session` and `rustc_session::config::dbopts`:
 
-| Flag | `UnstableOptions` Field | Rust Type | Default | Incremental Tracking |
-| --- | --- | --- | --- | --- |
-| `-Z print-codegen-stats` | `print_codegen_stats` | `bool` | `false` (`no`) | `[UNTRACKED]` |
-| `-Z print-codegen-stats-json` | `print_codegen_stats_json` | `Option<String>` | `None` | `[UNTRACKED]` |
+| Flag                          | `UnstableOptions` Field    | Rust Type        | Default        | Incremental Tracking |
+| ----------------------------- | -------------------------- | ---------------- | -------------- | -------------------- |
+| `-Z print-codegen-stats`      | `print_codegen_stats`      | `bool`           | `false` (`no`) | `[UNTRACKED]`        |
+| `-Z print-codegen-stats-json` | `print_codegen_stats_json` | `Option<String>` | `None`         | `[UNTRACKED]`        |
 
 Key behavioral properties grounded in `rustc_session`:
 
