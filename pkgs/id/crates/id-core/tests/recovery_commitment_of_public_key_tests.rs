@@ -17,6 +17,9 @@ fn commitment_is_sha256_of_raw_verifying_key_bytes() {
     let pk = seed.public_key(&id, slot);
     let expected: [u8; 32] = Sha256::digest(pk.as_bytes()).into();
 
-    assert_eq!(RecoveryCommitment::of_public_key(&pk), RecoveryCommitment(expected));
+    assert_eq!(
+        RecoveryCommitment::of_public_key(&pk),
+        RecoveryCommitment(expected)
+    );
     assert_eq!(seed.commitment(&id, slot), RecoveryCommitment(expected));
 }

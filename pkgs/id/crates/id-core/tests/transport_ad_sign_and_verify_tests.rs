@@ -59,7 +59,11 @@ fn sign_verify_canonical_bytes_and_priority_ordering() {
 
     let signed = ad.sign(&key);
     let verified = signed.verify(&subject).unwrap();
-    let ordered: Vec<TransportKind> = verified.ordered_transports().iter().map(|t| t.kind).collect();
+    let ordered: Vec<TransportKind> = verified
+        .ordered_transports()
+        .iter()
+        .map(|t| t.kind)
+        .collect();
     assert_eq!(
         ordered,
         vec![

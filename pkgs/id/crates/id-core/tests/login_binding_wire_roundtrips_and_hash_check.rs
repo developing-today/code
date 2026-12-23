@@ -41,7 +41,10 @@ fn wire_roundtrips_preserve_records_and_reject_mismatched_stored_hash() {
         device_key: dev_key,
         scope: vec!["world:alpha:write".to_owned()],
     };
-    assert_eq!(ChallengePurpose::from_wire(&purpose.to_wire()).unwrap(), purpose);
+    assert_eq!(
+        ChallengePurpose::from_wire(&purpose.to_wire()).unwrap(),
+        purpose
+    );
 
     let signed = SignedBinding::enrol(gen1_statement(acct.clone(), &sk), &sk).unwrap();
     assert_eq!(SignedBinding::from_wire(&signed.to_wire()).unwrap(), signed);
@@ -54,12 +57,18 @@ fn wire_roundtrips_preserve_records_and_reject_mismatched_stored_hash() {
     bad_stored.statement_hash[0] ^= 0x01;
     assert!(matches!(
         StoredBinding::from_wire(&bad_stored.to_wire()),
-        Err(BindingError::Field { field: "statement_hash", .. })
+        Err(BindingError::Field {
+            field: "statement_hash",
+            ..
+        })
     ));
 
     let mut issuer = ChallengeIssuer::new("https://rp.example", 60).unwrap();
     let challenge = issuer.issue(&registry, &acct, purpose, 200).unwrap();
-    assert_eq!(Challenge::from_wire(&challenge.to_wire()).unwrap(), challenge);
+    assert_eq!(
+        Challenge::from_wire(&challenge.to_wire()).unwrap(),
+        challenge
+    );
 
     let resp = challenge.sign(&sk).unwrap();
     assert_eq!(ChallengeResponse::from_wire(&resp.to_wire()).unwrap(), resp);

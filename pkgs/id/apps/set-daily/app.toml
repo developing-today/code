@@ -1,0 +1,23 @@
+[app]
+id = "set-daily"
+name = "Set Daily"
+version = "0.1.0"
+description = "Set Daily: find the six sets among twelve cards, where each feature is all the same or all different across three cards, with seeded deals that always hold exactly six sets."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/set-daily"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/set-daily-web.wasm"
+purity = "pure"
+permissions = []

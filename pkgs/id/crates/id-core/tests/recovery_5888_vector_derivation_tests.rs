@@ -15,7 +15,10 @@ fn published_5888_vector_matches_every_derived_artifact() {
     let seed = RecoverySeed::from_entropy(std::array::from_fn(|i| i as u8));
     let slot = RecoverySlot::new(0).unwrap();
 
-    assert_eq!(seed.to_code().printed().as_str(), "0082-0C20-A1G7-104G-M2RC");
+    assert_eq!(
+        seed.to_code().printed().as_str(),
+        "0082-0C20-A1G7-104G-M2RC"
+    );
     assert_eq!(
         hex_encode(&seed.signing_key(&identity, slot).to_bytes()),
         "ff8bb0c3394081cb029d87da441dd3f444ea6e508e6d6c8d1d175a11e210f99a"

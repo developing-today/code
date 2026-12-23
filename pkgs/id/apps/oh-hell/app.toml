@@ -1,0 +1,23 @@
+[app]
+id = "oh-hell"
+name = "Oh Hell"
+version = "0.1.0"
+description = "Oh Hell for 3 to 5 seats over a 19-hand ladder: exact bids, trump from the up-card, per-viewer hands, and a SHA-256 commitment to every shuffled deck checked by a post-hand reveal journal."
+primary_genre = "card"
+genres = ["card", "tabletop"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/oh-hell"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/oh-hell-web.wasm"
+purity = "pure"
+permissions = []

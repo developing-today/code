@@ -116,9 +116,21 @@ fn prepare_veto_in_second_hook_short_circuits_third_hook_and_commit() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(StepPrepare { id: HookId::new("h1").unwrap(), veto: false, runs: r1.clone() }));
-    pipeline.register_prepare(Arc::new(StepPrepare { id: HookId::new("h2").unwrap(), veto: true, runs: r2.clone() }));
-    pipeline.register_prepare(Arc::new(StepPrepare { id: HookId::new("h3").unwrap(), veto: false, runs: r3.clone() }));
+    pipeline.register_prepare(Arc::new(StepPrepare {
+        id: HookId::new("h1").unwrap(),
+        veto: false,
+        runs: r1.clone(),
+    }));
+    pipeline.register_prepare(Arc::new(StepPrepare {
+        id: HookId::new("h2").unwrap(),
+        veto: true,
+        runs: r2.clone(),
+    }));
+    pipeline.register_prepare(Arc::new(StepPrepare {
+        id: HookId::new("h3").unwrap(),
+        veto: false,
+        runs: r3.clone(),
+    }));
 
     let env = signed_env("alice", &key(31), b"veto-chain".to_vec());
     let commits_c = commits.clone();

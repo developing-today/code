@@ -3,6 +3,8 @@ id = "core-graph"
 name = "Core Graph"
 version = "0.1.0"
 description = "Rummager collections, Cobweb live and snapshot transclusion, and multi-parent graph objects addressed via id:// URIs."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

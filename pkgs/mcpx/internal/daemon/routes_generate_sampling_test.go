@@ -292,6 +292,60 @@ func TestScriptGeneratePluginModelTimeoutSettlesQuestion(t *testing.T) {
 	if ans.Action != elicit.Cancel {
 		t.Fatalf("settled action = %v, want cancel", ans.Action)
 	}
+	// Oracle: either timer may win, but both settle cancellation and
+	// classify the generation as a timeout (asserted above).
+	if ans.By != "expiry" && ans.By != "script-generate" {
+		t.Fatalf("settled by = %q, want expiry or script-generate", ans.By)
+	}
+}
+
+// Oracle: an expiry answer is a deadline only when model.timeout is
+// configured; prompt.sampleTimeout alone remains provider unavailable.
+// Inject the expiry answer to exercise the broker-wins branch without
+// depending on scheduler timing against the context deadline.
+func TestScriptAnswererExpiryClassification(t *testing.T) {
+	for _, provider := range []string{"sampling", "plugin"} {
+		for _, timed := range []bool{false, true} {
+			name := provider + "/sample-timeout"
+			if timed {
+				name = provider + "/model-timeout"
+			}
+			t.Run(name, func(t *testing.T) {
+				s, broker := samplingGenerateServer(t)
+				pol := samplingGeneratePolicy()
+				if timed {
+					pol.ModelTimeout = time.Hour
+				} else {
+					pol.ModelTimeout = 0
+					pol.PromptSampleTimeout = time.Hour
+				}
+				ctx, cancel := context.WithCancel(withPolicy(context.Background(), pol))
+				defer cancel()
+				errc := make(chan error, 1)
+				go func() {
+					_, err := s.scriptAnswerer("expiry-session", provider)(ctx,
+						model.Request{Messages: []model.Message{{Role: "user", Content: "hello"}}})
+					errc <- err
+				}()
+				q := awaitPending(t, broker, "expiry-session")
+				if err := broker.Respond(elicit.Answer{ID: q.ID, Action: elicit.Cancel, By: "expiry"}); err != nil {
+					t.Fatal(err)
+				}
+				want := model.ErrUnavailable
+				if timed {
+					want = context.DeadlineExceeded
+				}
+				select {
+				case err := <-errc:
+					if !errors.Is(err, want) {
+						t.Fatalf("expiry error = %v, want %v", err, want)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("answerer did not return after expiry")
+				}
+			})
+		}
+	}
 }
 
 func TestScriptGeneratePluginLoopGuard(t *testing.T) {
