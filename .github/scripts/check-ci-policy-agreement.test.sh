@@ -64,14 +64,15 @@ printf 'on:\n  push:\n    branches: [main]\n    tags: [v*]\njobs: {}\n' >"$TMP/.
 expect_fail 'main plus tags should fail'
 printf 'on:\n  push:\n    branches: [main]\n  workflow_dispatch:\njobs: {}\n' >"$TMP/.github/workflows/fixture.yml"
 bash "$SCRIPT" "$TMP"
-# The deploy flake workflow is the only second PR-trigger exception; it must
-# retain exactly the source and self-trigger paths from the policy.
+# The deploy flake workflow is limited to deploy sources, the pm-aggregator
+# fixed-output hash, and the workflow itself.
 cat >"$TMP/.github/workflows/deploy-flake-checks.yml" <<'YAML'
 on:
   pull_request:
     paths:
       - 'pkgs/deploy/**'
       - 'lib/default.nix'
+      - 'pkgs/pm-aggregator/package.nix'
       - '.github/workflows/deploy-flake-checks.yml'
   workflow_dispatch:
 jobs: {}
@@ -94,6 +95,18 @@ on:
     paths:
       - 'pkgs/deploy/**'
       - 'lib/default.nix'
+      - 'pm-stack/aggregator/**'
+  workflow_dispatch:
+jobs: {}
+YAML
+expect_fail 'deploy flake PR exception must reject an unapproved dependency path'
+cat >"$TMP/.github/workflows/deploy-flake-checks.yml" <<'YAML'
+on:
+  pull_request:
+    paths:
+      - 'pkgs/deploy/**'
+      - 'lib/default.nix'
+      - 'pkgs/pm-aggregator/package.nix'
       - '.github/workflows/deploy-flake-checks.yml'
   pull_request_target:
 jobs: {}

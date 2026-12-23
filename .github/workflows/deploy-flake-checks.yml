@@ -17,6 +17,7 @@ on:
     paths:
       - "pkgs/deploy/**"
       - "lib/default.nix"
+      - "pkgs/pm-aggregator/package.nix"
       - ".github/workflows/deploy-flake-checks.yml"
   workflow_dispatch:
 
