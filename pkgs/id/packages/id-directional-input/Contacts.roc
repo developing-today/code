@@ -2,7 +2,10 @@ import DirectionInput
 
 ## Track up to 16 normalized hardware pointer IDs on a virtual D-pad.
 Contacts := {}.{
-    Contact := { id : U64, direction : DirectionInput.Direction }.{}
+    Contact := { id : U64, direction : DirectionInput.Direction }.{
+        is_eq : Contact, Contact -> Bool
+        is_eq = |a, b| a.id == b.id and a.direction == b.direction
+    }
     State := { contacts : List(Contact) }.{}
     Failure := [AtCapacity].{}
 
