@@ -548,3 +548,34 @@ expect {
             if x + width > 4 or y + height > 3 { Bool.True }
             else { view_matches_filter(asymmetric, { x, y, width, height }) }))))
 }
+
+expect {
+    map_bounds = { columns: 7, rows: 6 }
+    viewport = { x: 2, y: 1, width: 3, height: 4 }
+    offsets = List.map_with_index(List.repeat(Bool.True, 12), |_, index| index)
+    List.all(offsets, |offset| match Fog.view_cell(map_bounds, viewport, offset) {
+        Ok(map_cell) => map_cell.x == 2 + offset % 3 and map_cell.y == 1 + offset / 3
+            and match Fog.view_offset(map_bounds, viewport, map_cell) {
+                Ok(found) => found == offset
+                Err(_) => Bool.False
+            }
+        Err(_) => Bool.False
+    })
+}
+
+expect {
+    map_bounds = { columns: 7, rows: 6 }
+    viewport = { x: 2, y: 1, width: 3, height: 4 }
+    match (
+        Fog.view_offset(map_bounds, viewport, cell(1, 2)),
+        Fog.view_offset(map_bounds, viewport, cell(5, 2)),
+        Fog.view_cell(map_bounds, viewport, 12),
+        Fog.view_cell(map_bounds, { ..viewport, width: 0 }, 0),
+        Fog.view_cell({ columns: 0, rows: 0 }, viewport, 0),
+    ) {
+        (Err(Fog.ViewAddressFailure.OutsideViewport), Err(Fog.ViewAddressFailure.OutsideViewport),
+            Err(Fog.ViewAddressFailure.OutsideViewport), Err(Fog.ViewAddressFailure.InvalidRegion),
+            Err(Fog.ViewAddressFailure.InvalidBounds)) => Bool.True
+        _ => Bool.False
+    }
+}
