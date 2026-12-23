@@ -32,10 +32,10 @@ func StorePath(stateDir string) string {
 // CLI: <effective logging.dir>/elicit.db — the logging directory is
 // honoured as a migration source only; the destination is always
 // StorePath). Migration preserves pending questions: files are renamed
-// into place, with a copy-then-delete fallback when a rename cannot
-// cross filesystems. If migration fails outright, the legacy store is
-// opened where it lies, tightened in place, rather than leaving the
-// broker unusable or stranding its questions.
+// into temporary files and published together only after every copy
+// succeeds. If migration fails, partial destination files are removed
+// and the intact legacy store is opened where it lies, tightened in
+// place, rather than leaving the broker unusable or stranding questions.
 //
 // The store directory is created and held at defaults.DirMode (0700)
 // and the database files at 0600. Tightening is chmod-if-looser and
