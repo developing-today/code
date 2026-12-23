@@ -12,9 +12,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use proptest::prelude::*;
 
 const ALL_STATUSES: [HopStatus; 9] = [
@@ -74,7 +72,10 @@ fn arb_remote_action() -> impl Strategy<Value = RemoteAction> {
                 receipt,
                 at,
             }),
-        (arb_non_answer_status(), prop_oneof![0_u64..=2000, Just(u64::MAX)])
+        (
+            arb_non_answer_status(),
+            prop_oneof![0_u64..=2000, Just(u64::MAX)]
+        )
             .prop_map(|(status, at)| RemoteAction::Status { status, at }),
         Just(RemoteAction::Unrecorded),
     ]

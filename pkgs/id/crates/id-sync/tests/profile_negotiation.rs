@@ -57,8 +57,16 @@ fn legacy_frame_v1_golden_vector_compat_and_fail_closed() {
         "01000202111111111111111111111111111111111111111111111111111111111111111101222222222222222222222222222222222222222222222222222222222222222201000000026869",
     );
     // Vector A is CapabilityNegotiation (kind=0); Vector B is Direct (kind=2).
-    assert!(FrameMetadata::from_frame(&FrameV1::decode(&vector_a).unwrap()).unwrap().is_none());
-    assert!(FrameMetadata::from_frame(&FrameV1::decode(&vector_b).unwrap()).unwrap().is_none());
+    assert!(
+        FrameMetadata::from_frame(&FrameV1::decode(&vector_a).unwrap())
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        FrameMetadata::from_frame(&FrameV1::decode(&vector_b).unwrap())
+            .unwrap()
+            .is_none()
+    );
 
     let strict = ProfileSession::new(
         SessionRole::Responder,
@@ -115,7 +123,9 @@ fn profile_session_state_machine_mbt() {
     assert!(matches!(client.state(), SessionState::Negotiating));
     assert!(matches!(server.state(), SessionState::Negotiating));
 
-    let hello = client.start_hello([1; 32], Some([2; 32]), 100, nonce).unwrap();
+    let hello = client
+        .start_hello([1; 32], Some([2; 32]), 100, nonce)
+        .unwrap();
     let hello_bytes = hello.encode().unwrap();
 
     // Duplicate start_hello rejected.
@@ -143,12 +153,17 @@ fn profile_session_state_machine_mbt() {
         false,
     )
     .unwrap();
-    let _ = bad_nonce_client.start_hello([1; 32], Some([2; 32]), 100, [0x11; 16]).unwrap();
+    let _ = bad_nonce_client
+        .start_hello([1; 32], Some([2; 32]), 100, [0x11; 16])
+        .unwrap();
     assert_eq!(
         bad_nonce_client.handle_response_bytes(&accept.encode().unwrap()),
         Err(NegotiationError::NonceMismatch)
     );
-    assert!(matches!(bad_nonce_client.state(), SessionState::Rejected(_)));
+    assert!(matches!(
+        bad_nonce_client.state(),
+        SessionState::Rejected(_)
+    ));
 
     // Valid accept activates initiator.
     let cli_active = client
@@ -190,7 +205,9 @@ fn profile_session_state_machine_mbt() {
         false,
     )
     .unwrap();
-    let strict_hello = strict_cli.start_hello([3; 32], None, 10, [0xAB; 16]).unwrap();
+    let strict_hello = strict_cli
+        .start_hello([3; 32], None, 10, [0xAB; 16])
+        .unwrap();
     assert_eq!(
         only_low_srv.accept_hello_frame(&strict_hello, [4; 32], None, 11),
         Err(NegotiationError::NoCommonProfile)
@@ -270,7 +287,18 @@ fn profile_metadata_and_limits_enforced() {
         interest: Some(InterestScope::SingleRoom("lobby".to_owned())),
     };
     let encoded = thin
-        .encode_frame(FrameKind::Direct, 0, [1; 32], None, 1, 1, 5, &ok_meta, vec![], b"ok".to_vec())
+        .encode_frame(
+            FrameKind::Direct,
+            0,
+            [1; 32],
+            None,
+            1,
+            1,
+            5,
+            &ok_meta,
+            vec![],
+            b"ok".to_vec(),
+        )
         .unwrap();
     let (_, decoded_meta) = thin.decode_frame(&encoded).unwrap();
     assert_eq!(decoded_meta, ok_meta);
@@ -283,8 +311,19 @@ fn profile_metadata_and_limits_enforced() {
         interest: Some(InterestScope::Global),
     };
     assert!(
-        thin.encode_frame(FrameKind::Direct, 0, [1; 32], None, 1, 2, 6, &global, vec![], vec![])
-            .is_err()
+        thin.encode_frame(
+            FrameKind::Direct,
+            0,
+            [1; 32],
+            None,
+            1,
+            2,
+            6,
+            &global,
+            vec![],
+            vec![]
+        )
+        .is_err()
     );
 
     // Rooms (>1) forbidden on Thin.
@@ -295,8 +334,19 @@ fn profile_metadata_and_limits_enforced() {
         interest: Some(InterestScope::Rooms(vec!["a".to_owned(), "b".to_owned()])),
     };
     assert!(
-        thin.encode_frame(FrameKind::Direct, 0, [1; 32], None, 1, 2, 6, &multi, vec![], vec![])
-            .is_err()
+        thin.encode_frame(
+            FrameKind::Direct,
+            0,
+            [1; 32],
+            None,
+            1,
+            2,
+            6,
+            &multi,
+            vec![],
+            vec![]
+        )
+        .is_err()
     );
 
     // Fragmentation forbidden on Thin.
@@ -325,7 +375,18 @@ fn profile_metadata_and_limits_enforced() {
         ..ok_meta.clone()
     };
     assert!(matches!(
-        thin.encode_frame(FrameKind::Direct, 0, [1; 32], None, 1, 2, 6, &bulk, vec![], vec![]),
+        thin.encode_frame(
+            FrameKind::Direct,
+            0,
+            [1; 32],
+            None,
+            1,
+            2,
+            6,
+            &bulk,
+            vec![],
+            vec![]
+        ),
         Err(NegotiationError::FeatureDisallowed {
             feature: "bulk_backfill_qos",
             ..
@@ -580,7 +641,9 @@ fn negotiation_r2_regression_guards() {
         false,
     )
     .unwrap();
-    let (_, mut accept) = srv_ok.accept_hello_frame(&hello, [2; 32], None, 11).unwrap();
+    let (_, mut accept) = srv_ok
+        .accept_hello_frame(&hello, [2; 32], None, 11)
+        .unwrap();
     accept.minor = 1;
     assert!(matches!(
         cli.handle_response_frame(&accept),
@@ -601,7 +664,9 @@ fn negotiation_r2_regression_guards() {
     )
     .unwrap();
     let thin_hello = thin_cli.start_hello([1; 32], None, 1, [7; 16]).unwrap();
-    let (thin_sess, _) = thin_srv.accept_hello_frame(&thin_hello, [2; 32], None, 2).unwrap();
+    let (thin_sess, _) = thin_srv
+        .accept_hello_frame(&thin_hello, [2; 32], None, 2)
+        .unwrap();
 
     let no_interest = FrameMetadata {
         profile: WireProfile::Thin,
@@ -610,7 +675,18 @@ fn negotiation_r2_regression_guards() {
         interest: None,
     };
     assert!(matches!(
-        thin_sess.encode_frame(FrameKind::Direct, 0, [1; 32], None, 1, 1, 1, &no_interest, vec![], vec![]),
+        thin_sess.encode_frame(
+            FrameKind::Direct,
+            0,
+            [1; 32],
+            None,
+            1,
+            1,
+            1,
+            &no_interest,
+            vec![],
+            vec![]
+        ),
         Err(NegotiationError::InterestViolation(_))
     ));
 
@@ -653,7 +729,9 @@ fn negotiation_r2_regression_guards() {
     )
     .unwrap();
     let rich_hello = rich_cli.start_hello([1; 32], None, 1, [9; 16]).unwrap();
-    let (rich_sess, _) = rich_srv.accept_hello_frame(&rich_hello, [2; 32], None, 2).unwrap();
+    let (rich_sess, _) = rich_srv
+        .accept_hello_frame(&rich_hello, [2; 32], None, 2)
+        .unwrap();
     let rich_meta = FrameMetadata {
         profile: WireProfile::Rich,
         qos: QosTier::StateReliable,
@@ -781,7 +859,9 @@ fn oracle_capability_reject_preserves_and_validates_frame_minor() {
         false,
     )
     .unwrap();
-    let _ = cli_ok.start_hello([1; 32], Some([2; 32]), 10, nonce).unwrap();
+    let _ = cli_ok
+        .start_hello([1; 32], Some([2; 32]), 10, nonce)
+        .unwrap();
     assert!(matches!(
         cli_ok.handle_response_frame(&reject_frame),
         Err(NegotiationError::RemoteRejected { .. })
@@ -795,7 +875,9 @@ fn oracle_capability_reject_preserves_and_validates_frame_minor() {
         false,
     )
     .unwrap();
-    let _ = cli_bad.start_hello([1; 32], Some([2; 32]), 10, nonce).unwrap();
+    let _ = cli_bad
+        .start_hello([1; 32], Some([2; 32]), 10, nonce)
+        .unwrap();
     assert!(matches!(
         cli_bad.handle_response_frame(&tampered),
         Err(NegotiationError::Malformed(_))
@@ -814,4 +896,3 @@ fn oracle_validate_room_id_rejects_invisible_joiners_and_soft_hyphen() {
         );
     }
 }
-

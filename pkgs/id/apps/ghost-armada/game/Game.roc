@@ -3,6 +3,8 @@ import spatial.GridLine
 import spatial.Visibility
 import spatial.FieldOfView
 import spatial.Fog
+import json.JsonText
+import lib.RocText
 
 ## Ghost Armada — Shared-seed tactical space fleet battle arena with simultaneous
 ## multi-replay overlay. Built on id-spatial (GridLine, Visibility, FieldOfView,
@@ -1234,7 +1236,7 @@ cmd_rival = |m, arg| {
             Err(_) => { ..m, notice: "No self-ghost saved yet. Run 'engage' first." }
         }
     } else {
-        match parse_canonical_u64(arg) {
+        match RocText.canonical_u64(arg) {
             Ok(n) =>
                 if n >= 1 and n <= 4 {
                     spec = rival_spec(n)
@@ -1250,7 +1252,7 @@ cmd_rival = |m, arg| {
 
 cmd_seed : Model, Str -> Model
 cmd_seed = |m, arg| {
-    match parse_canonical_u64(arg) {
+    match RocText.canonical_u64(arg) {
         Ok(raw_seed) => {
             s = raw_seed % 1000000
             arena = build_arena(s)
@@ -1356,7 +1358,7 @@ cmd_replay = |m, arg1, arg2| {
         next_loop = !m.overlay_ctrl.loop
         { ..m, inspect: "overlay", overlay_ctrl: Overlay.set_loop(m.overlay_ctrl, next_loop), notice: "Replay loop: ${if next_loop { "on" } else { "off" }}." }
     } else if arg1 == "speed" {
-        match parse_canonical_u64(arg2) {
+        match RocText.canonical_u64(arg2) {
             Ok(sp) => {
                 ctrl = Overlay.set_speed_x100(m.overlay_ctrl, sp)
                 { ..m, inspect: "overlay", overlay_ctrl: ctrl, notice: "Replay speed set to ${ctrl.speed_x100.to_str()}x100." }
@@ -1378,13 +1380,13 @@ cmd_replay = |m, arg1, arg2| {
         } else if arg2 == "failures" {
             { ..m, inspect: "overlay", overlay_filter: Failures, notice: "Replay filter: failures." }
         } else {
-            match parse_canonical_u64(arg2) {
+            match RocText.canonical_u64(arg2) {
                 Ok(n) => { ..m, inspect: "overlay", overlay_filter: LastN(n), notice: "Replay filter: last ${n.to_str()}." }
                 Err(_) => { ..m, inspect: "overlay", notice: "Usage: replay filter <all|winners|failures|N>." }
             }
         }
     } else {
-        match parse_canonical_u64(arg1) {
+        match RocText.canonical_u64(arg1) {
             Ok(t) => {
                 ctrl = Overlay.seek_clamped(m.overlay_ctrl, dur, t)
                 { ..m, inspect: "overlay", overlay_ctrl: ctrl, notice: "Replay scrubbed to tick ${Overlay.playhead_tick(ctrl).to_str()}/${dur.to_str()}." }
@@ -1677,37 +1679,15 @@ graph_triples = |m| {
     List.concat(base, List.concat(ghost_t, marker_t))
 }
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 encode_marker_json : DestructionMarker -> Str
 encode_marker_json = |mk| {
     Str.join_with([
         "{\"tick\":${mk.tick.to_str()}",
         "\"x\":${mk.x.to_str()}",
         "\"y\":${mk.y.to_str()}",
-        "\"hull\":${json_quote(mk.hull)}",
-        "\"side\":${json_quote(mk.side)}",
-        "\"cause\":${json_quote(mk.cause)}}",
+        "\"hull\":${JsonText.quote(mk.hull)}",
+        "\"side\":${JsonText.quote(mk.side)}",
+        "\"cause\":${JsonText.quote(mk.cause)}}",
     ], ",")
 }
 
@@ -1718,7 +1698,7 @@ records = |m| {
     overlay_json = Overlay.encode_json(filtered_overlay(m))
     markers_json = Str.join_with(List.map(m.all_markers, encode_marker_json), ",")
     triples_json = Str.join_with(
-        List.map(graph_triples(m), |t| "{\"subject\":${json_quote(t.s)},\"predicate\":${json_quote(t.p)},\"object\":${json_quote(t.o)}}"),
+        List.map(graph_triples(m), |t| "{\"subject\":${JsonText.quote(t.s)},\"predicate\":${JsonText.quote(t.p)},\"object\":${JsonText.quote(t.o)}}"),
         ",",
     )
     summary = "Ghost Armada ${m.phase}, seed ${m.seed.to_str()}, W/L/D ${m.wins.to_str()}/${m.losses.to_str()}/${m.draws.to_str()}, score ${m.score.to_str()}"
@@ -1727,13 +1707,13 @@ records = |m| {
         "\"result_kind\":\"score\"",
         "\"players\":[\"p1\"]",
         "\"score\":${m.score.to_str()}",
-        "\"outcome\":${json_quote(m.phase)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(m.phase)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     Str.join_with([
         "{\"app_id\":\"ghost-armada\"",
         "\"seed\":${m.seed.to_str()}",
-        "\"phase\":${json_quote(m.phase)}",
+        "\"phase\":${JsonText.quote(m.phase)}",
         "\"wins\":${m.wins.to_str()}",
         "\"losses\":${m.losses.to_str()}",
         "\"draws\":${m.draws.to_str()}",
@@ -1741,8 +1721,8 @@ records = |m| {
         "\"score\":${m.score.to_str()}",
         "\"fleet_cost\":${cost.to_str()}",
         "\"budget_valid\":${if valid { "true" } else { "false" }}",
-        "\"stance\":${json_quote(stance_code(m.stance))}",
-        "\"order\":${json_quote(order_code(m.order))}",
+        "\"stance\":${JsonText.quote(stance_code(m.stance))}",
+        "\"order\":${JsonText.quote(order_code(m.order))}",
         "\"active_rival\":${m.battle.rival_id.to_str()}",
         "\"self_ghosts\":${List.len(m.self_ghosts).to_str()}",
         "\"los_blocks\":${m.total_los_blocks.to_str()}",
@@ -1757,19 +1737,6 @@ records = |m| {
 # ---------------------------------------------------------------------------
 # Canonical Snapshot / Restore (GA1:<seed>:<count>:<tape>)
 # ---------------------------------------------------------------------------
-
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
 
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
@@ -1801,7 +1768,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["GA1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= 1000000 or count > max_command_log {
                         init(0)

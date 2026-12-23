@@ -76,6 +76,13 @@ export { TenantOpsDO } from "./tenant-ops.ts";
 // behind the same authenticated edge as the tenancy routes, and
 // the scheduled handler drives its GC sweep.
 export { PublicPlaneDO } from "./public-plane-do.ts";
+// The plaintext blob holder ledger (#29536): one object per
+// (jurisdiction, hash shard), called only by UserDO and the scheduled
+// handler with an internal header the front door never forwards.
+export { BlobHolderDO } from "./blob-holder-do.ts";
+import { HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
+import { holderTick, type HolderDriverEnv } from "./blob-holder-backfill.ts";
+import { HDR_METER_ROLLUP, meterTick, type MeterDriverEnv } from "./meter-rollup.ts";
 
 interface Env extends CapabilitiesEnv {
   USERS: ObjectNamespaceLike;
@@ -94,6 +101,10 @@ interface Env extends CapabilitiesEnv {
   /** Per-jurisdiction public plane objects (#12807). A missing
    * binding fails closed like every other unconfigured seam. */
   PUBLIC_PLANE?: ObjectNamespaceLike;
+  /** #29536: the plaintext blob holder ledger, swept by `scheduled`. */
+  BLOB_HOLDERS?: ObjectNamespaceLike;
+  /** "live" lets the scheduled driver promote holder shards to delete. */
+  BLOB_HOLDER_GC?: string;
   /** Dedicated operator credential; unset keeps migration control disabled. */
   MIGRATION_OPERATOR_TOKEN?: string;
   /** The central account/binding registry. Missing configuration fails closed. */
@@ -450,8 +461,11 @@ export default {
         // never used to select or authorize a route.
         const directory = new PersistentHostedAccountDirectory(env.HOSTED_DIRECTORY);
         try {
-          const routeMetadata = await directory.findRoutingMetadataByBindingId(bindingId);
-          const legacyRecord = await directory.findLegacyByBindingId(bindingId);
+          // Two independent reads: run them together, one round trip.
+          const [routeMetadata, legacyRecord] = await Promise.all([
+            directory.findRoutingMetadataByBindingId(bindingId),
+            directory.findLegacyByBindingId(bindingId),
+          ]);
           if (legacyRecord && routeMetadata) {
             throw new FailClosed(
               503,
@@ -587,6 +601,11 @@ export default {
       // The migration principal (#3404) is set only by the migration
       // coordinator on its own stub calls, never through this door.
       headers.delete(HDR_MIGRATION);
+      // The blob holder principal (#29536) is set only by the worker's
+      // own holder calls, never through this door.
+      headers.delete(HDR_BLOB_HOLDER);
+      // So is the meter rollup principal (#23109).
+      headers.delete(HDR_METER_ROLLUP);
       headers.set(HDR_BINDING, bindingId);
       headers.set(HDR_JURISDICTION, jurisdiction);
       headers.set(HDR_ROUTED, "restricted");
@@ -614,7 +633,25 @@ export default {
    * unconfigured public plane skips the tick; a configured plane
    * whose sweep fails fails the invocation loudly. */
   async scheduled(_event: { cron: string }, env: Env): Promise<void> {
-    if (!env.PUBLIC_PLANE || typeof env.PUBLIC_PLANE.get !== "function") return;
+    // #29536: one bounded step of the plaintext blob holder backfill
+    // and sweeps. Its failures are its own and never stop the
+    // publication sweep below.
+    const holders = holderTick(env as unknown as HolderDriverEnv, (bindingId, jurisdiction) =>
+      userStub(env.USERS, bindingId, jurisdiction),
+    ).catch((e: unknown) => {
+      console.error("blob holder tick failed", e instanceof Error ? e.message : String(e));
+    });
+    // #23109: one page of today's content-free metering rollup.
+    const meters = meterTick(env as unknown as MeterDriverEnv, (bindingId, jurisdiction) =>
+      userStub(env.USERS, bindingId, jurisdiction),
+    ).catch((e: unknown) => {
+      console.error("meter rollup tick failed", e instanceof Error ? e.message : String(e));
+    });
+    const background = Promise.all([holders, meters]);
+    if (!env.PUBLIC_PLANE || typeof env.PUBLIC_PLANE.get !== "function") {
+      await background;
+      return;
+    }
     await Promise.all(
       SUPPORTED_JURISDICTIONS.map(async (jurisdiction) => {
         const stub = publicPlaneStub(env.PUBLIC_PLANE!, jurisdiction);
@@ -629,6 +666,6 @@ export default {
           throw new FailClosed(503, "gc_sweep_failed", `GC sweep for ${jurisdiction} failed with status ${res.status}`);
         }
       }),
-    );
+    ).finally(() => background);
   },
 };

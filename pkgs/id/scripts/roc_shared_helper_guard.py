@@ -1,0 +1,122 @@
+"""Refuse app copies of helpers that a shared Roc package already provides.
+
+Operator script argument contract (#3352): every argument is declared and
+validated strictly with ``allow_abbrev=False``; unaccounted arguments exit
+with status 2. This reads source files only and changes nothing.
+
+Each entry below is the exact text of a helper that apps used to copy, and
+the shared function that replaces it. A file under ``apps/`` that contains
+one of these texts fails the check, unless ``ALLOWED`` lists that file and
+helper with the reason it cannot move yet. Rename or reformat a copy and it
+is no longer caught, so this guards against pasting a known helper back in,
+not against every duplicate; ``roc_helper_census.py`` finds those.
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+CANON = {
+    "parse_canonical_u64": (
+        "parse_canonical_u64 : Str -> Try(U64, [Invalid])\nparse_canonical_u64 = |raw| {\n    bytes = Str.to_utf8(raw)\n    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {\n        Err(Invalid)\n    } else {\n        match U64.from_str(raw) {\n            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }\n            Err(_) => Err(Invalid)\n        }\n    }\n}\n",
+        "RocText.canonical_u64",
+    ),
+    "json_quote": (
+        'json_quote : Str -> Str\njson_quote = |text| {\n    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {\n        if b == 34 { List.concat(out, [92, 34]) }\n        else if b == 92 { List.concat(out, [92, 92]) }\n        else if b == 10 { List.concat(out, [92, 110]) }\n        else if b == 13 { List.concat(out, [92, 114]) }\n        else if b == 9 { List.concat(out, [92, 116]) }\n        else if b < 32 {\n            hi = b / 16\n            lo = b % 16\n            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])\n        } else {\n            List.append(out, b)\n        }\n    })\n    match Str.from_utf8(List.append(escaped, 34)) {\n        Ok(s) => s\n        Err(_) => "\\"\\""\n    }\n}\n',
+        "JsonText.quote",
+    ),
+    "seq_into": (
+        "seq_into : List(U64), U64 -> List(U64)\nseq_into = |acc, n| {\n    i = List.len(acc)\n    if i >= n { acc } else { seq_into(List.append(acc, i), n) }\n}\n",
+        "RocList.indices",
+    ),
+    "trim_ascii_bytes": (
+        'trim_ascii : Str -> Str\ntrim_ascii = |text| {\n    bytes = Str.to_utf8(text)\n    trimmed = trim_end(trim_start(bytes))\n    bytes_to_str(trimmed, "")\n}\n',
+        "RocText.trim",
+    ),
+    "as_text": (
+        'as_text : List(U8) -> Str\nas_text = |bytes| match Str.from_utf8(bytes) {\n    Ok(s) => s\n    Err(_) => ""\n}\n',
+        "RocText.text_of",
+    ),
+    "bytes_to_str": (
+        'bytes_to_str : List(U8) -> Str\nbytes_to_str = |bytes| match Str.from_utf8(bytes) {\n    Ok(s) => s\n    Err(_) => ""\n}\n',
+        "RocText.text_of",
+    ),
+    "lower": (
+        'lower : Str -> Str\nlower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {\n    Ok(t) => t\n    Err(_) => ""\n}\n',
+        "RocText.lowercase",
+    ),
+    "trim_ascii": (
+        'trim_ascii : Str -> Str\ntrim_ascii = |text| {\n    bytes = Str.to_utf8(text)\n    trimmed = trim_end(trim_start(bytes))\n    match Str.from_utf8(trimmed) {\n        Ok(s) => s\n        Err(_) => ""\n    }\n}\n',
+        "RocText.trim",
+    ),
+    "indices": (
+        "indices : U64 -> List(U64)\nindices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)\n",
+        "RocList.indices",
+    ),
+    "range": (
+        "range : U64, U64 -> List(U64)\nrange = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }\n",
+        "RocList.range",
+    ),
+    "encode_json_safe": (
+        'encode_json_safe : RocJson -> Str\nencode_json_safe = |val| match RocJson.encode(val) {\n    Ok(s) => s\n    Err(_) => "{}"\n}\n',
+        'RocJson.encode_or(value, "{}")',
+    ),
+    "json_bool_or": (
+        "json_bool_or : RocJson, Str, Bool -> Bool\njson_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {\n    Ok(v) => match RocJson.as_bool(v) {\n        Ok(b) => b\n        Err(_) => fallback\n    }\n    Err(_) => fallback\n}\n",
+        "RocJson.get_bool_or",
+    ),
+    "json_str_or": (
+        "json_str_or : RocJson, Str, Str -> Str\njson_str_or = |obj, key, fallback| match RocJson.get(obj, key) {\n    Ok(v) => match RocJson.as_string(v) {\n        Ok(s) => s\n        Err(_) => fallback\n    }\n    Err(_) => fallback\n}\n",
+        "RocJson.get_string_or",
+    ),
+    "json_array": (
+        "json_array : RocJson, Str -> List(RocJson)\njson_array = |obj, key| match RocJson.get(obj, key) {\n    Ok(v) => match RocJson.as_array(v) {\n        Ok(items) => items\n        Err(_) => []\n    }\n    Err(_) => []\n}\n",
+        "RocJson.get_array_or(value, key, [])",
+    ),
+    "xorshift": (
+        "xorshift : U64 -> U64\nxorshift = |state| {\n    s = if state == 0 { 88172645463325252 } else { state }\n    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))\n    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))\n    U64.bitwise_xor(b, U64.shl_wrap(b, 17))\n}\n",
+        "Rng.step",
+    ),
+    "sample": (
+        "sample : U64, U64 -> Draw\nsample = |rng, span| {\n    next_rng = (rng * 48271) % 2147483647\n    raw = next_rng - 1\n    if raw >= 2147483646 - (2147483646 % span) {\n        sample(next_rng, span)\n    } else { { rng: next_rng, index: raw % span } }\n}\n",
+        "Rng.park_miller_draw",
+    ),
+}
+
+# File, helper: why the copy stays.
+ALLOWED: dict[tuple[str, str], str] = {}
+
+
+def violations(root):
+    found = []
+    for path in sorted((root / "apps").glob("**/*.roc")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        rel = str(path.relative_to(root))
+        for name, (body, shared) in CANON.items():
+            if body in text and (rel, name) not in ALLOWED:
+                found.append((rel, name, shared))
+    return found
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0], allow_abbrev=False
+    )
+    parser.add_argument(
+        "--root", type=Path, default=ROOT, help="the pkgs/id directory to scan"
+    )
+    args = parser.parse_args(argv)
+    found = violations(args.root)
+    for rel, name, shared in found:
+        print(f"{rel}: copies `{name}`; call {shared} instead")
+    if found:
+        print(f"{len(found)} copied helper(s) found", file=sys.stderr)
+        return 1
+    print(f"no copies of the {len(CANON)} shared helpers found")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

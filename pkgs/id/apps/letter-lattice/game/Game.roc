@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # Letter Lattice: a seeded 4x4 grid of letter dice. Players find words of three
 # or more letters by chaining dice that touch (sideways or diagonally), using
@@ -109,7 +110,7 @@ board_model = |seed, puzzle, message| {
 roll : U64 -> List(U8)
 roll = |puzzle| {
     rolled = List.fold(dice, { faces: [], r: U64.bitwise_xor(puzzle, 5871781006564002453) }, |acc, _die| {
-        r = xorshift(acc.r)
+        r = Rng.step(acc.r)
         { faces: List.append(acc.faces, List.get(bag, r % 64) ?? 69), r: r }
     })
     rolled.faces
@@ -124,7 +125,7 @@ deal = |puzzle, tries| {
     if List.len(words) >= min_words or tries >= 20 {
         { puzzle: puzzle, grid: grid, words: words }
     } else {
-        deal(xorshift(puzzle), tries + 1)
+        deal(Rng.step(puzzle), tries + 1)
     }
 }
 
@@ -206,7 +207,7 @@ guess = |model, word| {
 apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
-    NewBoard => board_model(model.seed, xorshift(model.puzzle), "New board.")
+    NewBoard => board_model(model.seed, Rng.step(model.puzzle), "New board.")
     Invalid => model
     _ => if model.over { model } else { play_move(model, command) }
 }
@@ -375,7 +376,7 @@ hash = |model| {
     over_flag = if model.over { 1 } else { 0 }
     found_words = List.fold(model.found, [], |acc, w| List.append(List.concat(acc, List.map(Str.to_utf8(w), |b| b.to_u64())), 0))
     words = List.concat(List.concat(List.concat(List.map(model.grid, |b| b.to_u64()), found_words), List.concat([999], model.path)), [model.score, model.seconds, model.misses, over_flag])
-    List.fold(words, xorshift(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| xorshift(U64.bitwise_xor(h, w)))
+    List.fold(words, Rng.step(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w)))
 }
 
 json_strings : List(Str) -> RocJson
@@ -443,14 +444,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 # --- small helpers -------------------------------------------------------------------
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")

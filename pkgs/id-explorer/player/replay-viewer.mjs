@@ -1355,7 +1355,8 @@ export function mountReplayPanel({
   const serverVerifyBtn = el(doc, "button", "", "Upload privately & verify");
   serverVerifyBtn.type = "button";
   serverVerifyBtn.id = "replay-server-verify";
-  serverVerifyBtn.hidden = !hosted;
+  // A standalone run page that cannot sync has nothing private to upload.
+  serverVerifyBtn.hidden = !hosted || Boolean(standaloneRoot && !canSync());
   const exitBtn = el(doc, "button", "", "Back to live");
   exitBtn.type = "button";
   exitBtn.id = "replay-exit";
@@ -1507,6 +1508,10 @@ export function mountReplayPanel({
   }
 
   let controller = null;
+  // Each open or exit takes a new generation, so an open still waiting on
+  // its dependencies or structural check cannot bring a replay back after
+  // the viewer exited or a newer open began.
+  let openGeneration = 0;
   let activeViewerBundle = null;
   let activePeerPin = null;
   let availableRuns = [];
@@ -1711,8 +1716,12 @@ export function mountReplayPanel({
   }
 
   async function openBundle(bundle, { enterPlayerReplay = !standaloneRoot, autoVerify = true, peerPin = null, compareRuntime = false } = {}) {
+    const generation = ++openGeneration;
+    const superseded = { ok: false, status: "superseded" };
     const resolvedDeps = await resolveDeps(deps);
+    if (generation !== openGeneration) return superseded;
     const structural = await resolvedDeps.verifyRunTranscript(bundle, { yieldAsync: false });
+    if (generation !== openGeneration) return superseded;
     if (!structural.ok) {
       if (!controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = "Could not open replay: " + (structural.error || structural.status);
@@ -1777,7 +1786,8 @@ export function mountReplayPanel({
       return result;
     };
 
-    controller = createReplayController(bundle, {
+    let session = null;
+    session = createReplayController(bundle, {
       simulate: isolated ? simulate : null,
       deps: resolvedDeps,
       createGuest,
@@ -1836,17 +1846,22 @@ export function mountReplayPanel({
           statusEl.textContent = `Frame #${f.seq}/${state.total} · ${f.kind}${f.mode ? " (" + f.mode + ")" : ""}`;
         }
         void renderStageFrame(state, resolvedDeps).catch((err) => {
+          // A late failure from a session that was closed or replaced must
+          // not overwrite the newer session's status.
+          if (session && controller !== session) return;
           if (!controller) statusEl.dataset.verifyState = "error";
           statusEl.textContent = "Could not render replay frame: " + (err?.message || "render error");
         });
       },
     });
+    controller = session;
     if (autoVerify) {
-      await controller.verify();
+      await session.verify();
     }
   }
 
   function exitReplay() {
+    openGeneration++;
     controller?.close();
     controller = null;
     activeViewerBundle = null;

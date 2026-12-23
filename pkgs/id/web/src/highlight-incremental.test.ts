@@ -23,9 +23,9 @@ vi.mock("prosemirror-highlight/shiki", async (importOriginal) => {
 
 it("re-tokenizes only the edited code block in a warm 10,000-line document", async () => {
   const blocks = Array.from({ length: 40 }, (_, block) =>
-    rawSchema.node("code_block", null, [rawSchema.text(
-      Array.from({ length: 250 }, (_, line) => `const value_${block}_${line} = "hello";`).join("\n"),
-    )]),
+    rawSchema.node("code_block", null, [
+      rawSchema.text(Array.from({ length: 250 }, (_, line) => `const value_${block}_${line} = "hello";`).join("\n")),
+    ]),
   );
   const plugin = createSyntaxHighlightPlugin({ filename: "large.js", lineNumbers: false });
   const doc = rawSchema.node("doc", null, blocks);
@@ -34,8 +34,8 @@ it("re-tokenizes only the edited code block in a warm 10,000-line document", asy
   const view = new EditorView(mount, {
     state: EditorState.create({ schema: rawSchema, doc, plugins: [plugin] }),
   });
-  const decoratedBlocks = () => [...view.dom.querySelectorAll("pre")]
-    .filter((pre) => pre.querySelector("span[style]")).length;
+  const decoratedBlocks = () =>
+    [...view.dom.querySelectorAll("pre")].filter((pre) => pre.querySelector("span[style]")).length;
   try {
     await vi.waitFor(() => expect(decoratedBlocks()).toBe(blocks.length), {
       timeout: 15_000,

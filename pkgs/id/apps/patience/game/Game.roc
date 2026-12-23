@@ -1,6 +1,7 @@
 import lib.RocJson
 import cards.Cards
 import rng.Rng
+import lib.RocText
 
 # Patience: a one-player game of Klondike-style solitaire with a seeded deal.
 #
@@ -87,7 +88,7 @@ init = |seed| {
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
     } else if is_won(model) {
@@ -396,7 +397,7 @@ found_text = |model, suit| {
 row_text : Model, U64 -> Str
 row_text = |model, r| {
     line = List.fold(columns, "", |acc, c| "${acc}${cell(model, c, r)}")
-    bytes_to_str(trim_end(Str.to_utf8(line)), "")
+    RocText.text_of(trim_end(Str.to_utf8(line)))
 }
 
 cell : Model, U64, U64 -> Str
@@ -487,7 +488,7 @@ restore = |text| {
     parts = Str.split_on(text, "/")
     first = Str.to_utf8(part(parts, 0))
     head = List.take_first(first, 45)
-    seed_digits = bytes_to_str(List.take_first(head, 20), "")
+    seed_digits = RocText.text_of(List.take_first(head, 20))
     seed = match U64.from_str(seed_digits) {
         Ok(n) => n
         Err(_) => 0
@@ -550,25 +551,6 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "patience attempted to encode an invalid or oversized JSON value"
 }
 
-bytes_to_str : List(U8), Str -> Str
-bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
-    Ok(text) => text
-    Err(_) => fallback
-}
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    bytes_to_str(trimmed, "")
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
 trim_end : List(U8) -> List(U8)
 trim_end = |bytes| match List.last(bytes) {
     Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
@@ -611,7 +593,7 @@ u64_field = |value, name|
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
     match List.get(bytes, index) {
-        Ok(b) => bytes_to_str([b], "")
+        Ok(b) => RocText.text_of([b])
         Err(_) => ""
     }
 
@@ -643,7 +625,7 @@ pad : U64, U64 -> Str
 pad = |n, count| {
     text = n.to_str()
     short = count - List.len(Str.to_utf8(text))
-    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
+    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
     "${zeros}${text}"
 }
 

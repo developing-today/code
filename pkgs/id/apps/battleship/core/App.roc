@@ -1,6 +1,9 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
+import lib.RocText
+import lib.RocList
 
 ## battleship: two-player Battleship with per-viewer views and committed
 ## placements.
@@ -218,7 +221,7 @@ handle_auto = |model, args| match setup_seat(model) {
 ## one always fits within a few draws; the bound only guards the recursion.
 auto_place : Seat, Spec, U64, U64 -> { seat : Seat, rng : U64 }
 auto_place = |seat, spec, rng, tries| {
-    next = xorshift(rng)
+    next = Rng.step(rng)
     if tries >= 400 {
         { seat, rng: next }
     } else {
@@ -537,7 +540,7 @@ stdio_view = |model| {
 ## Records never carry a hidden placement: only commitments, shots and the
 ## journal, until the reveal adds the layouts to the journal.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("battleship") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
@@ -556,10 +559,10 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "outcome", value: RocJson.String(if model.winner == "" { "in_progress" } else { model.winner }) },
         ]),
     },
-]))
+]), "{}")
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("BSHIP1") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
@@ -579,19 +582,19 @@ snapshot = |model| encode_json_safe(RocJson.Object([
             { key: "commit", value: RocJson.String(s.commit) },
         ]))),
     },
-]))
+]), "{}")
 
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "BSHIP1" {
+        if RocJson.get_string_or(obj, "v", "") != "BSHIP1" {
             init(0)
         } else {
             seats = List.map(json_array_or(obj, "seats"), restore_seat)
             names = List.map(seats, |s| s.name)
-            phase = json_str_or(obj, "phase", "setup")
-            viewer = json_str_or(obj, "viewer", "p1")
+            phase = RocJson.get_string_or(obj, "phase", "setup")
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
             if names != seat_names or !(List.any(["setup", "play", "over"], |p| p == phase)) {
                 init(0)
             } else {
@@ -600,11 +603,11 @@ restore = |raw| match RocJson.decode(raw) {
                     viewer: if viewer == "p1" or viewer == "p2" or viewer == "spectator" { viewer } else { "p1" },
                     phase: phase,
                     turn: if json_u64_or(obj, "turn", 0) == 1 { 1 } else { 0 },
-                    winner: json_str_or(obj, "winner", ""),
-                    revealed: json_bool_or(obj, "revealed", Bool.False),
+                    winner: RocJson.get_string_or(obj, "winner", ""),
+                    revealed: RocJson.get_bool_or(obj, "revealed", Bool.False),
                     journal: List.map(json_array_or(obj, "journal"), |v| Line.format_line(json_as_str(v))),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY battleship")),
+                    last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY battleship")),
                 }
             }
         }
@@ -612,14 +615,14 @@ restore = |raw| match RocJson.decode(raw) {
 
 restore_seat : RocJson -> Seat
 restore_seat = |item| {
-    shots_text = json_str_or(item, "shots", "")
+    shots_text = RocJson.get_string_or(item, "shots", "")
     shots = if shots_text == "" { [] } else { List.keep_if(List.map(Str.split_on(shots_text, ","), |c| parse_u64_or(c, cell_count)), |c| c < cell_count) }
     {
-        name: json_str_or(item, "name", ""),
-        ships: parse_layout(json_str_or(item, "layout", "")),
+        name: RocJson.get_string_or(item, "name", ""),
+        ships: parse_layout(RocJson.get_string_or(item, "layout", "")),
         shots: shots,
-        salt: json_str_or(item, "salt", ""),
-        commit: json_str_or(item, "commit", ""),
+        salt: RocJson.get_string_or(item, "salt", ""),
+        commit: RocJson.get_string_or(item, "commit", ""),
     }
 }
 
@@ -744,19 +747,19 @@ word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digit
 sha256_hex : List(U8) -> Str
 sha256_hex = |bytes| {
     hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    bytes_to_str(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
+    RocText.text_of(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
 }
 
 # --- Formatting and parsing helpers ----------------------------------------
 
 row_letter : U64 -> Str
-row_letter = |row| bytes_to_str([(65 + row).to_u8_wrap()])
+row_letter = |row| RocText.text_of([(65 + row).to_u8_wrap()])
 
 lower : Str -> Str
-lower = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+lower = |text| RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 upper : Str -> Str
-upper = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
+upper = |text| RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
 
 fmt_coord : U64 -> Str
 fmt_coord = |cell| "${row_letter(cell / side)}${U64.to_str(cell % side + 1)}"
@@ -782,14 +785,6 @@ parse_coord = |text| {
     }
 }
 
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 
 
 # --- Small list helpers ----------------------------------------------------
@@ -799,13 +794,7 @@ holds = |list, value| List.any(list, |x| x == value)
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 keep_oks : List(a), (a -> Try(b, e)) -> List(b)
 keep_oks = |list, f| List.fold(list, [], |acc, x| match f(x) {
@@ -814,7 +803,7 @@ keep_oks = |list, f| List.fold(list, [], |acc, x| match f(x) {
 })
 
 short_commit : Str -> Str
-short_commit = |commit| bytes_to_str(List.take_first(Str.to_utf8(commit), 16))
+short_commit = |commit| RocText.text_of(List.take_first(Str.to_utf8(commit), 16))
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -844,36 +833,6 @@ parse_u64_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 json_u64_or : RocJson, Str, U64 -> U64

@@ -174,16 +174,43 @@ expect match Anniversary.next({ year: 9999, month: 12, day: 31 }, leap_only) {
 expect Anniversary.is_valid_rule(leap_only)
 expect !Anniversary.is_valid_rule({ month: 4, day: 31, feb29: Anniversary.Feb29Policy.Feb28 })
 expect !Anniversary.is_valid_rule({ month: 0, day: 1, feb29: Anniversary.Feb29Policy.Feb28 })
-expect Anniversary.on_year(2024, leap_only) == Ok({ year: 2024, month: 2, day: 29 })
-expect Anniversary.on_year(2100, { ..leap_only, feb29: Anniversary.Feb29Policy.Feb28 }) == Ok({ year: 2100, month: 2, day: 28 })
-expect Anniversary.on_year(2100, { ..leap_only, feb29: Anniversary.Feb29Policy.Mar1 }) == Ok({ year: 2100, month: 3, day: 1 })
-expect Anniversary.on_year(2100, leap_only) == Err(Anniversary.Failure.NoLaterDate)
-expect Anniversary.on_year(0, leap_only) == Err(Anniversary.Failure.InvalidToday)
-expect Anniversary.on_year(2026, { month: 2, day: 30, feb29: Anniversary.Feb29Policy.Feb28 }) == Err(Anniversary.Failure.InvalidRule)
-expect Anniversary.occurs_on({ year: 2024, month: 2, day: 29 }, leap_only) == Ok(Bool.True)
-expect Anniversary.occurs_on(century, leap_only) == Ok(Bool.False)
-expect Anniversary.occurs_on(century, { ..leap_only, feb29: Anniversary.Feb29Policy.Feb28 }) == Ok(Bool.True)
-expect Anniversary.occurs_on({ year: 2100, month: 3, day: 1 }, { ..leap_only, feb29: Anniversary.Feb29Policy.Mar1 }) == Ok(Bool.True)
-expect Anniversary.days_until(century, leap_only) == Ok(1461)
-expect Anniversary.days_until(century, { ..leap_only, feb29: Anniversary.Feb29Policy.Feb28 }) == Ok(0)
-expect Anniversary.days_until({ year: 9999, month: 12, day: 31 }, leap_only) == Err(Anniversary.Failure.NoLaterDate)
+# Nominal results have no structural equality here, so the expects
+# below compare a plain text rendering of each result.
+date_text : Try(Recurrence.Date, Anniversary.Failure) -> Str
+date_text = |result| match result {
+    Ok(d) => "${d.year.to_str()}-${d.month.to_str()}-${d.day.to_str()}"
+    Err(reason) => failure_text(reason)
+}
+
+bool_text : Try(Bool, Anniversary.Failure) -> Str
+bool_text = |result| match result {
+    Ok(b) => if b { "yes" } else { "no" }
+    Err(reason) => failure_text(reason)
+}
+
+days_text : Try(U64, Anniversary.Failure) -> Str
+days_text = |result| match result {
+    Ok(n) => n.to_str()
+    Err(reason) => failure_text(reason)
+}
+
+failure_text : Anniversary.Failure -> Str
+failure_text = |reason| match reason {
+    Anniversary.Failure.InvalidToday => "InvalidToday"
+    Anniversary.Failure.InvalidRule => "InvalidRule"
+    Anniversary.Failure.NoLaterDate => "NoLaterDate"
+}
+
+expect date_text(Anniversary.on_year(2024, leap_only)) == "2024-2-29"
+expect date_text(Anniversary.on_year(2100, { ..leap_only, feb29: Anniversary.Feb29Policy.Feb28 })) == "2100-2-28"
+expect date_text(Anniversary.on_year(2100, { ..leap_only, feb29: Anniversary.Feb29Policy.Mar1 })) == "2100-3-1"
+expect date_text(Anniversary.on_year(2100, leap_only)) == "NoLaterDate"
+expect date_text(Anniversary.on_year(0, leap_only)) == "InvalidToday"
+expect date_text(Anniversary.on_year(2026, { month: 2, day: 30, feb29: Anniversary.Feb29Policy.Feb28 })) == "InvalidRule"
+expect bool_text(Anniversary.occurs_on({ year: 2024, month: 2, day: 29 }, leap_only)) == "yes"
+expect bool_text(Anniversary.occurs_on(century, leap_only)) == "no"
+expect bool_text(Anniversary.occurs_on(century, { ..leap_only, feb29: Anniversary.Feb29Policy.Feb28 })) == "yes"
+expect bool_text(Anniversary.occurs_on({ year: 2100, month: 3, day: 1 }, { ..leap_only, feb29: Anniversary.Feb29Policy.Mar1 })) == "yes"
+expect days_text(Anniversary.days_until(century, leap_only)) == "1461"
+expect days_text(Anniversary.days_until(century, { ..leap_only, feb29: Anniversary.Feb29Policy.Feb28 })) == "0"
+expect days_text(Anniversary.days_until({ year: 9999, month: 12, day: 31 }, leap_only)) == "NoLaterDate"

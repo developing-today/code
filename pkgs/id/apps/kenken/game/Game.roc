@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # KenKen: a seeded 6x6 cage-arithmetic latin square. The seed shuffles the
 # rows, columns and symbols of a cyclic latin square into a hidden solution,
@@ -95,7 +96,7 @@ shuffle : U64, U64 -> { order : List(U64), r : U64 }
 shuffle = |n, start| {
     steps = List.map_with_index(List.repeat(0, n - 1), |_zero, k| n - 1 - k)
     List.fold(steps, { order: List.map_with_index(List.repeat(0, n), |_zero, i| i), r: start }, |acc, i| {
-        r = xorshift(acc.r)
+        r = Rng.step(acc.r)
         j = r % (i + 1)
         a = List.get(acc.order, i) ?? 0
         b = List.get(acc.order, j) ?? 0
@@ -117,7 +118,7 @@ generate = |puzzle| {
         if (List.get(acc.owner, cell) ?? 0) != 255 {
             acc
         } else {
-            r = xorshift(acc.r)
+            r = Rng.step(acc.r)
             roll = r % 20
             size = if roll < 2 { 1 } else if roll < 11 { 2 } else if roll < 18 { 3 } else { 4 }
             id = List.len(acc.groups).to_u8_wrap()
@@ -130,7 +131,7 @@ generate = |puzzle| {
         if List.len(cells) == 1 {
             { r: acc.r, out: List.append(acc.out, { cells: cells, op: 0, target: List.first(values) ?? 0 }) }
         } else {
-            r = xorshift(acc.r)
+            r = Rng.step(acc.r)
             cage =
                 if List.len(cells) == 2 {
                     a = List.get(values, 0) ?? 1
@@ -178,7 +179,7 @@ grow = |state, size, id| {
         if List.len(candidates) == 0 {
             state
         } else {
-            r = xorshift(state.r)
+            r = Rng.step(state.r)
             pick = List.get(candidates, r % List.len(candidates)) ?? 0
             grow({ owner: set_at(state.owner, pick, id), cells: List.append(state.cells, pick), r: r }, size, id)
         }
@@ -264,7 +265,7 @@ apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
     NewPuzzle => {
-        fresh = puzzle_model(model.seed, xorshift(model.puzzle))
+        fresh = puzzle_model(model.seed, Rng.step(model.puzzle))
         { ..fresh, message: "New puzzle." }
     }
     Set(cell, digit) => place(model, cell, digit)
@@ -504,7 +505,7 @@ hash : Model -> U64
 hash = |model| {
     won_flag = if model.won { 1 } else { 0 }
     words = List.concat(List.concat(model.values, model.notes), [model.selected.to_u8_wrap(), won_flag])
-    List.fold(words, xorshift(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| xorshift(U64.bitwise_xor(h, w.to_u64())))
+    List.fold(words, Rng.step(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w.to_u64())))
 }
 
 ## Public records hold the cages and the player's grid, never the solution.
@@ -566,14 +567,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 # --- small helpers -------------------------------------------------------------------
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")

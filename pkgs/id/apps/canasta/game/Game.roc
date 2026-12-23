@@ -1,4 +1,5 @@
 import lib.RocJson
+import rng.Rng
 
 # Canasta for four players in two partnerships (p1 and p3 against p2 and p4),
 # dealt from a seeded double deck with four jokers. Players draw or take the
@@ -222,7 +223,7 @@ shuffled : U64, U64 -> List(U64)
 shuffled = |game, hand| {
     start = { left: seq(108), out: [], rng: U64.bitwise_xor(U64.bitwise_xor(game, 1442695040888963407), hand) }
     mixed = List.fold(seq(108), start, |acc, _| {
-        roll = xorshift(acc.rng)
+        roll = Rng.step(acc.rng)
         chosen = roll % List.len(acc.left)
         card = List.get(acc.left, chosen) ?? 0
         { left: List.concat(List.take_first(acc.left, chosen), List.drop_first(acc.left, chosen + 1)), out: List.append(acc.out, card), rng: roll }
@@ -413,7 +414,7 @@ viewer_seat = |model| if model.viewer == "turn" { model.turn } else { List.fold(
 apply : Model, Command -> Model
 apply = |model, command| match command {
     Reset => init(model.seed)
-    NewGame => new_game(model.seed, xorshift(model.game))
+    NewGame => new_game(model.seed, Rng.step(model.game))
     View(who) => if who == model.viewer { model } else { { ..model, viewer: who, message: "Viewing as ${who}." } }
     NextHand => if model.phase == "over" { deal({ ..model, hand: model.hand + 1 }) } else { model }
     Invalid => model
@@ -717,7 +718,7 @@ hash = |model| {
     melds = List.fold(model.melds, [], |acc, ms| List.append(List.fold(ms, acc, |a, x| List.concat(List.append(a, x.rank + 400), x.cards)), 500))
     tail = List.concat(model.red3, List.map(model.scores, |s| s.to_u64_wrap()))
     words = List.concat(List.concat(List.concat(List.concat(head, hands), List.append(model.pile, 300)), melds), tail)
-    List.fold(words, xorshift(U64.bitwise_xor(model.game, 6364136223846793005)), |h, w| xorshift(U64.bitwise_xor(h, w)))
+    List.fold(words, Rng.step(U64.bitwise_xor(model.game, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w)))
 }
 
 json_strings : List(Str) -> RocJson
@@ -795,14 +796,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 # --- small helpers -------------------------------------------------------------------
-
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) { Ok(text) => text Err(_) => fallback }
 lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }), "")

@@ -1,6 +1,9 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
+import lib.RocText
+import lib.RocList
 
 ## hanabi: cooperative Hanabi for 2 to 5 seats with the inverse projection.
 ##
@@ -121,7 +124,7 @@ seat_index = |name| {
 ## The 50 cards in an order fixed by the seed: each step takes a card at a
 ## pseudo-random position of what is left.
 shuffled : U64 -> List(U64)
-shuffled = |seed| shuffle_from(seq(deck_size), [], xorshift(seed + 1))
+shuffled = |seed| shuffle_from(seq(deck_size), [], Rng.step(seed + 1))
 
 shuffle_from : List(U64), List(U64), U64 -> List(U64)
 shuffle_from = |left, acc, rng| {
@@ -132,7 +135,7 @@ shuffle_from = |left, acc, rng| {
         idx = rng % n
         card = List.get(left, idx) ?? 0
         rest = List.concat(List.take_first(left, idx), List.drop_first(left, idx + 1))
-        shuffle_from(rest, List.append(acc, card), xorshift(rng))
+        shuffle_from(rest, List.append(acc, card), Rng.step(rng))
     }
 }
 
@@ -493,7 +496,7 @@ stdio_view = |model| {
 ## Records carry the shared table and the journal. Hands never reach them:
 ## a seat that reads the records must not learn its own cards.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("hanabi") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
@@ -514,13 +517,13 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "outcome", value: RocJson.String(if model.phase == "over" { U64.to_str(score(model)) } else { "in_progress" }) },
         ]),
     },
-]))
+]), "{}")
 
 nums_json : List(U64) -> RocJson
 nums_json = |list| RocJson.Array(List.map(list, |n| RocJson.Number(U64.to_str(n))))
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("HANABI1") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
@@ -544,7 +547,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
             { key: "n", value: RocJson.Bool(c.number_known) },
         ]))))),
     },
-]))
+]), "{}")
 
 json_nums : RocJson, Str -> List(U64)
 json_nums = |obj, key| List.map(json_array_or(obj, key), |v| match RocJson.as_number(v) {
@@ -560,12 +563,12 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "HANABI1" {
+        if RocJson.get_string_or(obj, "v", "") != "HANABI1" {
             init(0)
         } else {
             seed = json_u64_or(obj, "seed", 0)
             hands = List.map(json_array_or(obj, "hands"), |h| match RocJson.as_array(h) {
-                Ok(items) => List.map(items, |item| { card: json_u64_or(item, "card", 999), color_known: json_bool_or(item, "c", Bool.False), number_known: json_bool_or(item, "n", Bool.False) })
+                Ok(items) => List.map(items, |item| { card: json_u64_or(item, "card", 999), color_known: RocJson.get_bool_or(item, "c", Bool.False), number_known: RocJson.get_bool_or(item, "n", Bool.False) })
                 Err(_) => []
             })
             n = List.len(hands)
@@ -576,11 +579,11 @@ restore = |raw| match RocJson.decode(raw) {
             loose = List.concat(List.concat(deck, discards), held)
             cards_ok = List.all(loose, |c| c < deck_size) and List.all(seq(List.len(loose)), |i| List.count_if(loose, |c| c == (List.get(loose, i) ?? 999)) == 1)
             counted = List.len(loose) + List.fold(stacks, 0, |acc, x| acc + x) == deck_size
-            phase = json_str_or(obj, "phase", "play")
+            phase = RocJson.get_string_or(obj, "phase", "play")
             turn = json_u64_or(obj, "turn", 0)
             clues = json_u64_or(obj, "clues", 99)
             fuses = json_u64_or(obj, "fuses", 99)
-            viewer = json_str_or(obj, "viewer", "p1")
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
             viewer_ok = viewer == "spectator" or (match seat_index(viewer) {
                 Ok(i) => i < n
                 Err(_) => Bool.False
@@ -597,14 +600,14 @@ restore = |raw| match RocJson.decode(raw) {
                     clues: clues,
                     fuses: fuses,
                     turn: turn,
-                    last_round: json_bool_or(obj, "last_round", Bool.False),
+                    last_round: RocJson.get_bool_or(obj, "last_round", Bool.False),
                     turns_left: json_u64_or(obj, "turns_left", 0),
                     phase: phase,
                     viewer: if viewer_ok { viewer } else { "p1" },
                     seed: seed,
                     journal: List.map(json_array_or(obj, "journal"), |v| Line.format_line(json_as_str(v))),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY hanabi")),
+                    last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY hanabi")),
                 }
             }
         }
@@ -616,25 +619,11 @@ json_as_str = |v| match RocJson.as_string(v) {
     Err(_) => ""
 }
 
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 # --- Small helpers ---------------------------------------------------------
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -664,36 +653,6 @@ parse_u64_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 json_u64_or : RocJson, Str, U64 -> U64

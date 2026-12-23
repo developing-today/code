@@ -1,6 +1,8 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
+import lib.RocList
 
 ## liars-dice: Liar's Dice for 2 to 6 seats with per-viewer views and
 ## committed dice.
@@ -475,7 +477,7 @@ stdio_view = |model| {
 ## Records carry counts, commitments and the journal. Dice reach them only
 ## through the journal, after a call reveals them.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("liars-dice") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "round", value: RocJson.Number(U64.to_str(model.round)) },
@@ -495,10 +497,10 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "outcome", value: RocJson.String(if model.winner == "" { "in_progress" } else { model.winner }) },
         ]),
     },
-]))
+]), "{}")
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("LDICE1") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "phase", value: RocJson.String(model.phase) },
@@ -523,7 +525,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
             { key: "commit", value: RocJson.String(s.commit) },
         ]))),
     },
-]))
+]), "{}")
 
 ## A snapshot is taken back only if its table is one play could reach:
 ## seats p1 to pN (2 to 6), at most five dice each, rolled dice that match the
@@ -532,18 +534,18 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "LDICE1" {
+        if RocJson.get_string_or(obj, "v", "") != "LDICE1" {
             init(0)
         } else {
             seats = List.map(json_array_or(obj, "seats"), restore_seat)
             n = List.len(seats)
             names_ok = List.all(List.map_with_index(seats, |s, i| s.name == seat_name(i)), |ok| ok)
             seats_ok = List.all(seats, |s| s.count <= start_dice and (List.is_empty(s.dice) or List.len(s.dice) == s.count) and List.all(s.dice, |d| d >= 1 and d <= 6))
-            phase = json_str_or(obj, "phase", "roll")
+            phase = RocJson.get_string_or(obj, "phase", "roll")
             turn = json_u64_or(obj, "turn", 0)
             bid = { seat: json_u64_or(obj, "bid_seat", 0), qty: json_u64_or(obj, "bid_qty", 0), face: json_u64_or(obj, "bid_face", 0) }
             seed = json_u64_or(obj, "seed", 0)
-            viewer = json_str_or(obj, "viewer", "p1")
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
             if n < 2 or n > max_seats or !names_ok or !seats_ok or !(List.any(["roll", "bid", "over"], |p| p == phase)) or turn >= n or bid.seat >= n or bid.face > 6 {
                 init(seed)
             } else {
@@ -554,12 +556,12 @@ restore = |raw| match RocJson.decode(raw) {
                     round: json_u64_or(obj, "round", 1),
                     turn: turn,
                     bid: bid,
-                    has_bid: json_bool_or(obj, "has_bid", Bool.False),
-                    winner: json_str_or(obj, "winner", ""),
+                    has_bid: RocJson.get_bool_or(obj, "has_bid", Bool.False),
+                    winner: RocJson.get_string_or(obj, "winner", ""),
                     seed: seed,
                     journal: List.map(json_array_or(obj, "journal"), |v| Line.format_line(json_as_str(v))),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY liars-dice")),
+                    last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY liars-dice")),
                 }
             }
         }
@@ -567,13 +569,13 @@ restore = |raw| match RocJson.decode(raw) {
 
 restore_seat : RocJson -> Seat
 restore_seat = |item| {
-    dice_str = json_str_or(item, "dice", "")
+    dice_str = RocJson.get_string_or(item, "dice", "")
     {
-        name: json_str_or(item, "name", ""),
+        name: RocJson.get_string_or(item, "name", ""),
         count: json_u64_or(item, "count", 99),
         dice: parse_dice(dice_str),
-        salt: json_str_or(item, "salt", ""),
-        commit: json_str_or(item, "commit", ""),
+        salt: RocJson.get_string_or(item, "salt", ""),
+        commit: RocJson.get_string_or(item, "commit", ""),
     }
 }
 
@@ -706,7 +708,7 @@ word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digit
 sha256_hex : List(U8) -> Str
 sha256_hex = |bytes| {
     hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    bytes_to_str(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
+    RocText.text_of(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
 }
 
 ## The 32 digest bytes of SHA-256.
@@ -720,16 +722,10 @@ sha256_bytes = |bytes| {
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 short_commit : Str -> Str
-short_commit = |commit| bytes_to_str(List.take_first(Str.to_utf8(commit), 16))
+short_commit = |commit| RocText.text_of(List.take_first(Str.to_utf8(commit), 16))
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -759,36 +755,6 @@ parse_u64_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
-}
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 json_u64_or : RocJson, Str, U64 -> U64

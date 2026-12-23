@@ -812,8 +812,9 @@ impl Gallery {
     /// narrowed to what the admission state lists and not tombstoned.
     #[must_use]
     pub fn list(&self, query: &ListQuery) -> Vec<BundleRecord> {
-        self.registry
-            .list_where(query, |manifest| self.is_listed_identity(&manifest.identity()))
+        self.registry.list_where(query, |manifest| {
+            self.is_listed_identity(&manifest.identity())
+        })
     }
 
     /// Whether this gallery lists the record with `content_hash`: it holds the
@@ -1374,7 +1375,11 @@ mod tests {
         assert_eq!(changed, 1);
         assert!(gallery.is_identity_tombstoned(&urgent_target.identity()));
         assert!(!gallery.is_identity_tombstoned(&unheld_new.identity()));
-        assert!(gallery.fetch(&urgent_target.manifest().content_hash).is_none());
+        assert!(
+            gallery
+                .fetch(&urgent_target.manifest().content_hash)
+                .is_none()
+        );
     }
 
     #[test]

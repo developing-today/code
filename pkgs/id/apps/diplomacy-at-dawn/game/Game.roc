@@ -2,6 +2,8 @@ import social.Identity
 import social.Chat
 import social.Group
 import econ.Currency
+import json.JsonText
+import lib.RocText
 
 ## Diplomacy at Dawn — Async grand strategy & espionage ledger in pure Roc.
 ## 5 rival Houses (player controls House Aurelia vs deterministic AI Houses:
@@ -1180,7 +1182,7 @@ update = |m, _player_idx, raw_line| {
         { ..fresh, notice: "Campaign reset (seed ${m.seed.to_str()})." }
     } else if Str.starts_with(lower, "seed ") {
         arg = Str.trim(Str.join_with(List.drop_first(List.keep_if(Str.split_on(lower, " "), |p| p != ""), 1), ""))
-        match parse_canonical_u64(arg) {
+        match RocText.canonical_u64(arg) {
             Ok(n) => {
                 fresh = init(n)
                 { ..fresh, notice: "Seeded new campaign with seed ${fresh.seed.to_str()}." }
@@ -1718,28 +1720,6 @@ graph_triples = |m| {
     )
 }
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 records : Model -> Str
 records = |m| {
     conserved = Currency.conserved(m.bank)
@@ -1752,11 +1732,11 @@ records = |m| {
         "\"result_kind\":\"completion\"",
         "\"players\":[\"p1\"]",
         "\"score\":${pts.to_str()}",
-        "\"outcome\":${json_quote(m.phase)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(m.phase)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     triples_json = Str.join_with(
-        List.map(graph_triples(m), |t| "{\"subject\":${json_quote(t.s)},\"predicate\":${json_quote(t.p)},\"object\":${json_quote(t.o)}}"),
+        List.map(graph_triples(m), |t| "{\"subject\":${JsonText.quote(t.s)},\"predicate\":${JsonText.quote(t.p)},\"object\":${JsonText.quote(t.o)}}"),
         ",",
     )
     Str.join_with([
@@ -1777,19 +1757,6 @@ records = |m| {
 # Canonical Snapshot / Restore (DD1:<seed>:<count>:<tape>)
 # ---------------------------------------------------------------------------
 
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 snapshot : Model -> Str
 snapshot = |m| {
     count = List.len(m.command_log)
@@ -1801,7 +1768,7 @@ restore : Str -> Model
 restore = |raw| {
     match Str.split_on(raw, ":") {
         ["DD1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
+            match (RocText.canonical_u64(seed_str), RocText.canonical_u64(count_str)) {
                 (Ok(seed), Ok(count)) => {
                     if seed >= 1000000 or count > max_command_log {
                         init(0)

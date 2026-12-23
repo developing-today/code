@@ -22,7 +22,10 @@ fn join_validates_capability_and_resume_token_bounds() {
     assert_eq!(frame["capability"], "cap-ok");
 
     let huge_cap = "x".repeat(MAX_CAPABILITY_BYTES + 1);
-    assert!(matches!(join(&huge_cap, None, None), Err(FrameError::OutOfContract(_))));
+    assert!(matches!(
+        join(&huge_cap, None, None),
+        Err(FrameError::OutOfContract(_))
+    ));
 
     let huge_tok = "t".repeat(MAX_RESUME_TOKEN_BYTES + 1);
     assert!(matches!(

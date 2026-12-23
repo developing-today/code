@@ -1,6 +1,9 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
+import lib.RocText
+import lib.RocList
 
 ## kakuro: a cross-sum puzzle. Black clue cells give the sum of the white
 ## run to their right and the run below them; fill each white cell with a
@@ -192,7 +195,7 @@ find_runs = |width, height, white| {
 ## repeating a digit already in the cell's across or down run.
 fill : U64, U64, List(Bool), List(Run) -> List(U64)
 fill = |seed, salt, white, runs| {
-    start = { digits: List.repeat(0, List.len(white)), rng: xorshift(seed * 2654435761 + salt * 40503 + 3) }
+    start = { digits: List.repeat(0, List.len(white)), rng: Rng.step(seed * 2654435761 + salt * 40503 + 3) }
     filled = List.fold(seq(List.len(white)), start, |acc, i| {
         if !(bool_at(white, i)) {
             acc
@@ -200,7 +203,7 @@ fill = |seed, salt, white, runs| {
             mine = List.keep_if(runs, |run| holds(run.cells, i))
             used = flat_map(mine, |run| List.map(run.cells, |j| at(acc.digits, j)))
             free = List.keep_if(List.map(seq(9), |d| d + 1), |d| !(holds(used, d)))
-            next = xorshift(acc.rng)
+            next = Rng.step(acc.rng)
             pick = if List.is_empty(free) { 1 } else { List.get(free, (next / 1024) % List.len(free)) ?? 1 }
             { digits: put_at(acc.digits, i, pick), rng: next }
         }
@@ -524,14 +527,14 @@ stdio_view = |model| {
 ## Records carry clues, entries, pencil marks, the tally and the journal,
 ## never the puzzle's own digits.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("kakuro") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "puzzle", value: num(model.puzzle) },
     { key: "phase", value: RocJson.String(model.phase) },
     { key: "width", value: num(model.width) },
     { key: "height", value: num(model.height) },
-    { key: "shape", value: RocJson.Array(List.map(seq(model.height), |r| RocJson.String(bytes_to_str(List.map(seq(model.width), |c| if bool_at(model.white, r * model.width + c) { 46 } else { 35 }))))) },
+    { key: "shape", value: RocJson.Array(List.map(seq(model.height), |r| RocJson.String(RocText.text_of(List.map(seq(model.width), |c| if bool_at(model.white, r * model.width + c) { 46 } else { 35 }))))) },
     { key: "clues", value: RocJson.Array(List.map(model.runs, |run| RocJson.String("${run_name(model, run)} ${U64.to_str(run.sum)}"))) },
     { key: "entries", value: RocJson.Array(List.map(model.entries, num)) },
     { key: "marks", value: RocJson.Array(List.map(model.marks, num)) },
@@ -549,7 +552,7 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "outcome", value: RocJson.String(if model.phase == "solved" { "solved" } else { "in_progress" }) },
         ]),
     },
-]))
+]), "{}")
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
@@ -558,14 +561,14 @@ num = |n| RocJson.Number(U64.to_str(n))
 ## every puzzle is the one the seed dealt. A move list that does not replay
 ## is refused.
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("KAKURO-1") },
     { key: "seed", value: num(model.seed) },
     { key: "moves", value: RocJson.Array(List.map(model.moves, |m| RocJson.String(m))) },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 replay : Model, Str -> Model
 replay = |model, line| if Str.starts_with(model.last_msg, "ERROR") { model } else { act(model, line) }
@@ -574,13 +577,13 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "KAKURO-1" {
+        if RocJson.get_string_or(obj, "v", "") != "KAKURO-1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            viewer = json_str_or(obj, "viewer", "p1")
-            moves = List.map(json_array(obj, "moves"), json_as_str)
-            steps = json_u64_or(obj, "steps", 0)
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
+            moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
+            steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or List.len(moves) > max_moves or !(List.any(viewers, |v| v == viewer)) {
                 init(0)
             } else {
@@ -588,7 +591,7 @@ restore = |raw| match RocJson.decode(raw) {
                 if Str.starts_with(played.last_msg, "ERROR") or List.len(played.moves) != List.len(moves) {
                     init(0)
                 } else {
-                    { ..played, viewer: viewer, steps: steps, last_msg: json_str_or(obj, "last_msg", "") }
+                    { ..played, viewer: viewer, steps: steps, last_msg: RocJson.get_string_or(obj, "last_msg", "") }
                 }
             }
         }
@@ -623,30 +626,10 @@ holds = |list, value| List.any(list, |x| x == value)
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
@@ -675,44 +658,8 @@ parse_u64_or = |text, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
-    Err(_) => fallback
-}
-
 json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
-}
+json_as_str = |v| RocJson.as_string_or(v, "")
 
 
 # --- Tests ---------------------------------------------------------------------

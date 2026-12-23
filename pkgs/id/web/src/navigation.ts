@@ -62,11 +62,7 @@ export function createNavigation(deps: NavigationDeps): Navigation {
    * Fetch a URL and replace the innerHTML of a target element.
    * Used for partial page updates (search, pagination, tags WS refresh, peers auto-refresh).
    */
-  async function fetchPartial(
-    url: string,
-    targetSelector: string,
-    options?: FetchPartialOptions,
-  ): Promise<void> {
+  async function fetchPartial(url: string, targetSelector: string, options?: FetchPartialOptions): Promise<void> {
     if (options?.skipIfInFlight && partialInFlight.has(targetSelector)) return;
 
     const token = (partialTokens.get(targetSelector) ?? 0) + 1;

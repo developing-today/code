@@ -1,6 +1,9 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import rng.Rng
+import lib.RocText
+import lib.RocList
 
 ## oh-hell: Oh Hell for 3 to 5 seats with exact bids, trump from the
 ## up-card, per-viewer hands, a committed shuffle and a post-hand reveal.
@@ -147,9 +150,9 @@ hand_size = |hand_no| if hand_no <= 10 { hand_no } else if hand_no < 20 { 20 - h
 ## The 52 cards in the seeded order for one hand.
 shuffled : U64, U64 -> List(U64)
 shuffled = |seed, hand_no| {
-    start = { left: seq(52), out: [], rng: xorshift(seed * 2654435761 + hand_no * 40503 + 29) }
+    start = { left: seq(52), out: [], rng: Rng.step(seed * 2654435761 + hand_no * 40503 + 29) }
     done_shuffle = List.fold(seq(52), start, |acc, _| {
-        next = xorshift(acc.rng)
+        next = Rng.step(acc.rng)
         n = List.len(acc.left)
         pick = (next / 1024) % n
         card = List.get(acc.left, pick) ?? 0
@@ -524,7 +527,7 @@ stdio_view = |model| {
 ## scores, the open trick, the commitment and the journal, whose reveals
 ## come after the hand ends.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("oh-hell") },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "seats", value: num(model.seats) },
@@ -552,7 +555,7 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "outcome", value: RocJson.String(if model.phase == "over" { Str.join_with(List.map(model.winners, seat_name), " ") } else { "in_progress" }) },
         ]),
     },
-]))
+]), "{}")
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
@@ -564,7 +567,7 @@ plays_text : List(Play) -> Str
 plays_text = |plays| Str.join_with(List.map(plays, |p| "${seat_name(p.seat)}:${card_name(p.card)}"), " ")
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("OHHELL1") },
     { key: "seed", value: num(model.seed) },
     { key: "seats", value: num(model.seats) },
@@ -584,7 +587,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 ## A restore rebuilds the deal from the seed and hand number, so the deck,
 ## the commitment, the up-card and the original hands are always the
@@ -594,28 +597,28 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "OHHELL1" {
+        if RocJson.get_string_or(obj, "v", "") != "OHHELL1" {
             init(0)
         } else {
-            seed = json_u64_or(obj, "seed", 0)
-            seats = json_u64_or(obj, "seats", 0)
-            hand_no = json_u64_or(obj, "hand_no", 0)
-            phase = json_str_or(obj, "phase", "")
-            viewer = json_str_or(obj, "viewer", "p1")
+            seed = RocJson.get_u64_or(obj, "seed", 0)
+            seats = RocJson.get_u64_or(obj, "seats", 0)
+            hand_no = RocJson.get_u64_or(obj, "hand_no", 0)
+            phase = RocJson.get_string_or(obj, "phase", "")
+            viewer = RocJson.get_string_or(obj, "viewer", "p1")
             if seed == 0 or seed >= 1000000007 or seats < 3 or seats > max_seats or hand_no == 0 or hand_no > total_hands or !List.any(["bid", "play", "over"], |p| p == phase) {
                 init(0)
             } else {
                 dealt = deal({ ..new_match(seed, seats, "p1"), hand_no: hand_no - 1 })
                 size = hand_size(hand_no)
-                hands = List.map(json_array(obj, "hands"), |v| parse_cards(json_as_str(v)))
-                bids = List.map(json_array(obj, "bids"), |v| json_num_or(v, no_bid))
-                trick = parse_plays(json_str_or(obj, "trick", ""))
-                last_trick = parse_plays(json_str_or(obj, "last_trick", ""))
-                won = List.map(json_array(obj, "won"), |v| json_num(v))
-                scores = List.map(json_array(obj, "scores"), |v| json_num(v))
-                winners = List.map(json_array(obj, "winners"), |v| json_num_or(v, max_seats))
-                tricks = json_u64_or(obj, "tricks", 0)
-                turn = json_u64_or(obj, "turn", 0)
+                hands = List.map(RocJson.get_array_or(obj, "hands", []), |v| parse_cards(json_as_str(v)))
+                bids = List.map(RocJson.get_array_or(obj, "bids", []), |v| json_num_or(v, no_bid))
+                trick = parse_plays(RocJson.get_string_or(obj, "trick", ""))
+                last_trick = parse_plays(RocJson.get_string_or(obj, "last_trick", ""))
+                won = List.map(RocJson.get_array_or(obj, "won", []), |v| json_num(v))
+                scores = List.map(RocJson.get_array_or(obj, "scores", []), |v| json_num(v))
+                winners = List.map(RocJson.get_array_or(obj, "winners", []), |v| json_num_or(v, max_seats))
+                tricks = RocJson.get_u64_or(obj, "tricks", 0)
+                turn = RocJson.get_u64_or(obj, "turn", 0)
                 held = List.fold(hands, List.map(trick, |p| p.card), |acc, h| List.concat(acc, h))
                 shape_ok = List.len(hands) == seats and List.len(bids) == seats and List.len(won) == seats and List.len(scores) == seats and tricks <= size and turn < seats and List.len(trick) < seats
                 owned_ok = List.all(seq(seats), |s| List.all(list_at(hands, s), |c| holds(list_at(dealt.dealt, s), c))) and List.all(trick, |p| p.seat < seats and holds(list_at(dealt.dealt, p.seat), p.card))
@@ -633,15 +636,15 @@ restore = |raw| match RocJson.decode(raw) {
                         turn: turn,
                         trick: trick,
                         last_trick: last_trick,
-                        last_winner: json_u64_or(obj, "last_winner", 0) % seats,
+                        last_winner: RocJson.get_u64_or(obj, "last_winner", 0) % seats,
                         tricks: tricks,
                         won: won,
                         scores: scores,
                         winners: winners,
                         viewer: if seat_index(viewer) < seats or viewer == "spectator" { viewer } else { "p1" },
-                        journal: List.take_last(List.map(json_array(obj, "journal"), |v| Line.format_line(json_as_str(v))), max_journal),
-                        steps: json_u64_or(obj, "steps", 0),
-                        last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY oh-hell")),
+                        journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
+                        steps: RocJson.get_u64_or(obj, "steps", 0),
+                        last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY oh-hell")),
                     }
                 }
             }
@@ -690,13 +693,13 @@ suit_chars : List(U8)
 suit_chars = Str.to_utf8("CDSH")
 
 rank_name : U64 -> Str
-rank_name = |card| bytes_to_str([List.get(rank_chars, rank(card)) ?? 63])
+rank_name = |card| RocText.text_of([List.get(rank_chars, rank(card)) ?? 63])
 
 suit_name : U64 -> Str
 suit_name = |st| if st == 0 { "clubs" } else if st == 1 { "diamonds" } else if st == 2 { "spades" } else { "hearts" }
 
 card_name : U64 -> Str
-card_name = |card| bytes_to_str([List.get(rank_chars, rank(card)) ?? 63, List.get(suit_chars, suit(card)) ?? 63])
+card_name = |card| RocText.text_of([List.get(rank_chars, rank(card)) ?? 63, List.get(suit_chars, suit(card)) ?? 63])
 
 ## `QS`, `10h`, `th`: a rank then a suit, either case. 52 when it is not one.
 parse_card : Str -> U64
@@ -748,30 +751,10 @@ log = |model, line| { ..model, journal: List.take_last(List.append(model.journal
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
-
-xorshift : U64 -> U64
-xorshift = |s| {
-    x = if s == 0 { 88172645463325252 } else { s }
-    a = U64.bitwise_xor(x, U64.shl_wrap(x, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
@@ -800,49 +783,13 @@ parse_u64_or = |text, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
-    Err(_) => fallback
-}
-
 json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
+json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
     Ok(s) => parse_u64_or(s, 0)
     Err(_) => 0
-}
-
-json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 # --- SHA-256 ---------------------------------------------------------------
@@ -960,7 +907,7 @@ word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digit
 sha256_hex : List(U8) -> Str
 sha256_hex = |bytes| {
     hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    bytes_to_str(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
+    RocText.text_of(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
 }
 
 

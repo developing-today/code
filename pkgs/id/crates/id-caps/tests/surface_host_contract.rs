@@ -25,7 +25,9 @@ fn surface_host_serializes_document_definition_and_retry_edits() {
         roles: BTreeMap::new(),
     };
     let version = host
-        .write(&owner, &doc_id, 100, |s| s.define_document(&owner, def, 100))
+        .write(&owner, &doc_id, 100, |s| {
+            s.define_document(&owner, def, 100)
+        })
         .unwrap();
     assert_eq!(version, 1);
 
@@ -33,7 +35,8 @@ fn surface_host_serializes_document_definition_and_retry_edits() {
         .edit_with_retry(&registry, &owner, "notes", 3, 101, |_view, _stale| {
             Some(EditOp::Append {
                 text: "hello
-".to_owned(),
+"
+                .to_owned(),
             })
         })
         .unwrap();

@@ -108,6 +108,23 @@ RocText := {}.{
 	join_lines : List(Str) -> Str
 	join_lines = |items| Str.join_with(items, "\n")
 
+	## The value of `text` when it is a canonical unsigned decimal: one or more
+	## ASCII digits with no sign, no leading zero except `0` itself, and no more
+	## than U64 can hold. Anything else is `Err(Invalid)`, so a number read
+	## from a save or an argument writes back as exactly the same text.
+	canonical_u64 : Str -> Try(U64, [Invalid])
+	canonical_u64 = |text| {
+		bytes = Str.to_utf8(text)
+		if List.is_empty(bytes) or !List.all(bytes, |b| b >= 48 and b <= 57) {
+			Err(Invalid)
+		} else {
+			match U64.from_str(text) {
+				Ok(n) => if U64.to_str(n) == text { Ok(n) } else { Err(Invalid) }
+				Err(_) => Err(Invalid)
+			}
+		}
+	}
+
 	## The UTF-8 text of `bytes`, or `""` when they are not valid UTF-8.
 	text_of : List(U8) -> Str
 	text_of = |bytes| match Str.from_utf8(bytes) {
@@ -155,3 +172,10 @@ expect RocText.drop_suffix("notes.txt", ".md") == "notes.txt"
 expect RocText.is_blank(" \t\r\n ")
 expect !RocText.is_blank(" x ")
 expect RocText.non_empty_lines("a\n  \n\tb\n") == ["a", "\tb"]
+expect RocText.canonical_u64("0") == Ok(0)
+expect RocText.canonical_u64("18446744073709551615") == Ok(18446744073709551615)
+expect RocText.canonical_u64("18446744073709551616") == Err(Invalid)
+expect RocText.canonical_u64("007") == Err(Invalid)
+expect RocText.canonical_u64("+7") == Err(Invalid)
+expect RocText.canonical_u64(" 7") == Err(Invalid)
+expect RocText.canonical_u64("") == Err(Invalid)

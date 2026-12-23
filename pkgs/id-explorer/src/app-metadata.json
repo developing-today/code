@@ -7629,6 +7629,40 @@
     ],
     "title": "Mirror Lasers"
   },
+  "mirror-market": {
+    "cabinetIcon": "/try/store/cabinet-icons/mirror-market.svg",
+    "category": "game",
+    "era": "modern-indie",
+    "genres": [
+      "indie",
+      "strategy"
+    ],
+    "graphIntegrated": false,
+    "hasProgression": false,
+    "hasReplayOverlay": false,
+    "id": "mirror-market",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "playStyle": "solo",
+    "players": "1",
+    "primaryGenre": "indie",
+    "qualityScore": 70,
+    "qualityTier": "warehouse",
+    "screenshot": "/try/store/screenshots/mirror-market.png",
+    "tags": [
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "strategy",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "title": "Mirror Market"
+  },
   "missile-command": {
     "cabinetIcon": "/try/store/cabinet-icons/missile-command.svg",
     "category": "game",
