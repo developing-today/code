@@ -2241,13 +2241,31 @@ export class UserDO {
           this.state.storage.sql.exec("DELETE FROM blobs WHERE hash = ?", hash);
           this.commit();
           // The reference is gone, so this user can no longer reach
-          // the bytes. The R2 object itself is deliberately NOT
-          // deleted here: identical content may be referenced by
-          // other users' objects, whose references this DO cannot
-          // see, and deleting shared bytes would break their reads.
-          // Byte reclamation is the GC work (#9935 family), never a
-          // side effect of one user's delete.
-          return json({ hash, deleted: true });
+          // the bytes. Plaintext bytes live under the bare hash and are
+          // deduped across users, whose references this DO cannot see,
+          // so their R2 object is NOT deleted here: deleting shared
+          // bytes would break other users' reads, and reclaiming them
+          // is the cross-tenant GC work (#9935 family).
+          //
+          // Client-encrypted bytes are different (#22238): their key is
+          // `cse/<binding>/<hash>`, deduped only within this binding,
+          // so this object's `blobs` table is their only possible
+          // referencer. Uploads and deletes for this binding run
+          // through the same serialized gate, so no upload can race the
+          // delete below, and the reference rows are already gone, so
+          // no later read can find a reference without bytes. A failed
+          // R2 delete leaves an unreachable orphan, never a broken
+          // reference; the route reports it as `reclaimed: false`.
+          if (!clientSideEncryption) return json({ hash, deleted: true, reclaimed: false });
+          let reclaimed = true;
+          try {
+            await blobsBindingFor(this.env, jurisdiction as Jurisdiction).delete(
+              blobObjectKey(bindingId, hash, clientSideEncryption),
+            );
+          } catch {
+            reclaimed = false;
+          }
+          return json({ hash, deleted: true, reclaimed });
         });
       }
       const kvMatch = url.pathname.match(/^\/v1\/kv\/([A-Za-z0-9._-]{1,128})$/);
