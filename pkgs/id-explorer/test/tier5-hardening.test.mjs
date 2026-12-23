@@ -498,6 +498,7 @@ test("SEC-07 oracle: community/panel.mjs roomRequest attaches HTTP error.status 
   const runFlush = async (entries, statusFor) => {
     const map = new Map([["id.launchpad.outbox.v1", JSON.stringify(entries)]]);
     await vm.runInNewContext(flushBlock, {
+      index: null,
       viewer: OWNER_32,
       room: "chat",
       posted: false,
@@ -1381,7 +1382,9 @@ test("Wave 1 #28327 oracle: 409 accountChanged flag and concurrent outbox enqueu
   const initial = [{ kind: "public", room: "chat", viewer: OWNER_32, payload: { nonce: "n-first", text: "first" } }];
   const concurrent = { kind: "public", room: "chat", viewer: OWNER_32, payload: { nonce: "n-concurrent", text: "second" } };
   const map = new Map([["id.launchpad.outbox.v1", JSON.stringify(initial)]]);
+  let directoryReloads = 0;
   await vm.runInNewContext(flushBlock, {
+    index: { reload() { directoryReloads++; } },
     viewer: OWNER_32,
     room: "chat",
     posted: false,
@@ -1399,6 +1402,7 @@ test("Wave 1 #28327 oracle: 409 accountChanged flag and concurrent outbox enqueu
   });
   const remaining = JSON.parse(map.get("id.launchpad.outbox.v1") || "[]");
   assert.deepEqual(remaining.map((x) => x.payload.nonce), ["n-concurrent"]);
+  assert.equal(directoryReloads, 1, "refresh public counts after queued posts are delivered");
 });
 
 test("Wave 1 #28294/#28327 oracle: save-objects 416 sends accept-ranges: bytes, M20 stale If-Range returns 200, and store Bearer requires single ASCII space", async (t) => {
