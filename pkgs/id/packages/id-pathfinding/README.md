@@ -85,6 +85,11 @@ the starting cell's 9.
   reach the cheap fourth cell.
 - With allowance 9, the prefix includes the third cell. This is still
   a preview of the supplied route, not a new search.
+- Use `GridPath.walk_budget` to explain why a prefix ended. On the same
+  walk with allowance 8, it returns 6 unspent points and `NeedMore(1)`:
+  the next entry costs 7. That one point is the shortfall for the next
+  cell, not for the entire route. `Fits` means every step is affordable.
+  The full walk is validated even when the budget would stop early.
 - Use `reachable` to highlight every cell the unit could reach on a
   different walk, or `cheapest` to find a new route to one destination.
   Their separate settlement budget limits search work, not movement
