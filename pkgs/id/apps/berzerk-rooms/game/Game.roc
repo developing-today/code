@@ -2,6 +2,7 @@ import lib.RocCap
 import kit.Tape
 import rng.Rng
 import lib.RocText
+import kit.Record
 
 # Berzerk Rooms: shoot your way through a run of robot rooms.
 #
@@ -441,11 +442,10 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = m.score.to_str()
-    result = "{\"app_id\":\"berzerk-rooms\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Berzerk Rooms ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"kills\":${m.kills.to_str()},\"rooms\":${m.room.to_str()},\"beats\":${m.beats.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "berzerk-rooms", title: "Berzerk Rooms", phase: m.phase, level: level(m), difficulty: m.difficulty, score: m.score,
+    fields: [{ name: "kills", value: m.kills }, { name: "rooms", value: m.room }, { name: "beats", value: m.beats }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
