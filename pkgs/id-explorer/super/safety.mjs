@@ -69,7 +69,7 @@ export function openSafety(sql) {
       const visitor=people().find(p=>p.id===peer)
       const receipt=visitor?null:evidence()
       if(!visitor&&receipt?.row.actor!==peer)return {error:'Visitor absent and message unavailable.'}
-      const alias=visitor?.name??receipt.source.alias??'Visitor'
+      const alias=visitor?.name??receipt?.source?.alias??'Visitor'
       if(first('SELECT 1 FROM room_blocks WHERE owner=? LIMIT 1 OFFSET 47',owner)||
         first('SELECT 1 FROM room_blocks LIMIT 1 OFFSET 4095'))return {error:'Block list full. You can still mute chat.'}
       run('INSERT OR REPLACE INTO room_blocks VALUES(?,?,?,?)',owner,peer,alias,now+30*day)

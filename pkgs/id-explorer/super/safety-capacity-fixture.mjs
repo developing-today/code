@@ -8,7 +8,7 @@ export function capacityFixture(sql){
   const id=i=>'u-'+i.toString(16).padStart(32,'0')
   const visitor=i=>({user:id(i),player:{id:id(i)}})
   const peer=id(10001),proof='11111111-1111-4111-8111-111111111111'
-  const roster=()=>[{id:peer,name:'Test'}]
+  const roster=()=>[{id:peer}]
   const check=(ok,label)=>{if(!ok)throw Error(label)}
   run('CREATE TABLE events(seq INTEGER PRIMARY KEY,actor TEXT,at INTEGER,kind TEXT,payload TEXT)')
   const room=openSafety(sql)
@@ -18,7 +18,8 @@ export function capacityFixture(sql){
     INSERT INTO room_blocks SELECT 'u-'||printf('%032x',1+CAST(x/48 AS INTEGER)),
     'u-'||printf('%032x',x+10001),'Test',? FROM n`,now+30*day)
   const block={op:'block',peer}
-  check(room.handle(visitor(1),block,now,roster).blocks?.length===48,'block #48')
+  const full=room.handle(visitor(1),block,now,roster).blocks
+  check(full?.length===48&&full.some(row=>row.peer===peer&&row.alias==='Visitor'),'unnamed visitor as block #48')
   check(room.handle(visitor(1),{...block,peer:id(9000)},now,()=>[{id:id(9000)}]).error?.includes('full'),'owner cap')
   check(room.handle(visitor(500),block,now,roster).blocks?.length===1,'block #4096')
   check(room.handle(visitor(501),block,now,roster).error?.includes('full'),'room cap')
