@@ -41,7 +41,7 @@ async function asset(path) {
     await asset(new URL(match[1],'http://localhost'+path).pathname)
   }
 }
-for(const file of ['index.html','hotel.css','main.mjs'])await asset('/try/super/'+file)
+for(const file of ['index.html','hotel.css','fixtures.css','main.mjs'])await asset('/try/super/'+file)
 const {outputFiles}=await build({
   stdin:{contents:`
     import {superRequest,SuperWorld} from './world.mjs'
@@ -359,6 +359,10 @@ async function desk(desktop,phone){
   await page.waitForFunction(()=>Array.from(document.querySelectorAll('.br-desk button'))
     .every(el=>!el.matches(':active')&&getComputedStyle(el).transform==='none'))
   assert.equal(await monitor.innerHTML(),dark)
+  await page.locator('[data-prop="cord"]').press('Enter')
+  assert.match(await page.locator('.br-prop-note').innerText(),/Unplugged/)
+  await phone.page.locator('[data-prop="outlet"]').tap()
+  assert.match(await phone.page.locator('.br-prop-note').innerText(),/Empty/)
   await capture(page,'computer')
   await click(phone,'Enlarge keyboard')
   const zoom=button(phone,'Restore keyboard')

@@ -238,3 +238,34 @@ test('a shutter or a new game invalidates a directory selection before departure
   assert.ok(!h.nav.active())
   assert.deepEqual(h.actions,[])
 })
+
+test('#27935 route oracle • 230,400 px online walk refines a single district at a time and stops on disconnect',()=>{
+  const start={x:WAREHOUSE_W*2000000000,y:-WAREHOUSE_H*2000000000-112}
+  const h=hotel(start),goal={x:start.x+230400,y:start.y}
+  let online=true,calls=0
+  h.api.online=()=>online
+  const objects=h.tube.objects
+  h.tube.objects=(...args)=>{calls++;return objects(...args)}
+  assert.equal(h.nav.go({...goal,x:goal.x+1}),false)
+  assert.equal(calls,0)
+  h.messages.length=0
+  assert.ok(h.nav.go(goal))
+  assert.ok(calls<=5)
+  for(let n=0;n<18000&&h.nav.active();n++){
+    const before=calls
+    h.frame(.05,true)
+    assert.ok(calls-before<=7)
+  }
+  assert.equal(h.nav.active(),false)
+  assert.deepEqual(h.messages,[])
+  assert.ok(Math.hypot(goal.x-h.p.x,goal.y-h.p.y)<=1)
+  assert.deepEqual(h.log.map(([,v])=>v.phase),['start','arrive'])
+  assert.ok(h.nav.go({x:h.p.x-200000,y:h.p.y}))
+  h.frame()
+  online=false
+  const still={x:0,y:0}
+  assert.equal(h.nav.steer(.05,still),still)
+  assert.equal(h.nav.active(),false)
+  assert.equal(h.log.at(-1)[1].phase,'cancel')
+  assert.equal(h.actions.length,0)
+})

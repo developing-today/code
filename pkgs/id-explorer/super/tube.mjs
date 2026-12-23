@@ -670,7 +670,8 @@ export function warehouse(api) {
   function map(o,mode) {
     const s=o.station, k=key(s), back=mode==='return', full=mode==='map'
     if(full){taps=0;last=0}
-    const confirmed=registered()
+    let confirmed
+    try{confirmed=registered()}catch{api.say('Maintenance');return true}
     let message='WELCOME'
     if(full&&!confirmed[k]&&!prefs.entries[k]){
       message=Object.keys(prefs.entries).length?'REGISTERED':'INITIALIZED'
@@ -886,12 +887,17 @@ export function warehouse(api) {
       if(hasFreight) {
         let closed=false
         api.onClose(()=>{closed=true})
-        api.registerStation(s,undefined,receipt=>{
+        const receive=receipt=>{
           if(closed)return
           try{registered()}catch{status.textContent='MAINTENANCE';return}
-          if(receipt.error){status.textContent=receipt.error;return}
-          if(status.textContent===message)status.textContent=receipt.greeting
-        })
+          if(receipt?.error){status.textContent=receipt.error;return}
+          if(status.textContent===message)status.textContent=receipt?.greeting||'MAINTENANCE'
+        }
+        // The socket can close between reading the registry and sending.
+        // Keep the map usable, without implying that the host recorded it.
+        try{
+          if(api.registerStation(s,undefined,receive)===false)status.textContent='MAINTENANCE'
+        }catch{status.textContent='MAINTENANCE'}
       }
       const timer=setInterval(paint,500)
       api.onClose(()=>clearInterval(timer))
@@ -903,7 +909,8 @@ export function warehouse(api) {
     if(o.kind==='terminal'){map(o,'map');return true}
     if(!['tube','iris'].includes(o.kind))return false
     if(!api.online()){api.say('Maintenance');return true}
-    const confirmed=registered()
+    let confirmed
+    try{confirmed=registered()}catch{api.say('Maintenance');return true}
     if(o.kind==='iris') {
       if(dist(o,player)>34){api.say('Stand on the circle');return true}
       if(Object.keys(confirmed).length) map(o,'return')
