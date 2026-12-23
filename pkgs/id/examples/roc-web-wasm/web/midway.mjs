@@ -281,6 +281,15 @@ export const midway = new Map([
   ["defender-scroll", game("Defender Scroll",
     "Patrol a wrap-around planetary sector with a live radar minimap. Shoot Landers before they abduct humanoids (H), catch falling humanoids mid-air, fire smart-bombs (Z), and jump via hyperspace (F).",
     [...arrows,["x","Laser"],["z","Smart-bomb"],["f","Hyperspace"],["p","Pause"],["v","Difficulty"]], ["time.tick"])],
+  ["tempest-tunnel", game("Tempest Tunnel",
+    "Ride the rim of cycling geometric tunnel webs (CIRCLE, SQUARE, V-WING). Fire bolts down lanes (X), unleash the per-wave superzapper (Z), and warp forward on wave clear.",
+    [["a","Lane left"],["d","Lane right"],["x","Fire"],["z","Zapper"],["tick","Tick"],["v","Difficulty"]])],
+  ["lunar-lander", game("Lunar Lander",
+    "Tilt the lander (A/D) and burn the main engine (W/thrust) against gravity and gusts to land softly on scored terrain pads across three stages.",
+    [["a","Tilt left"],["d","Tilt right"],["s","Level"],["w","Thrust"],["o","Coast"],["tick","Tick"],["x","Next stage"]])],
+  ["snake-arena", game("Snake Arena",
+    "Outmaneuver a deterministic 2-ply AI rival on a simultaneous-move 8x8 grid with tail-vacation collisions and multi-round match progression.",
+    [["w","North"],["d","East"],["s","South"],["a","West"],["tick","Tick"],["x","Next round"]])],
 ]);
 
 export function gameKey(key) {

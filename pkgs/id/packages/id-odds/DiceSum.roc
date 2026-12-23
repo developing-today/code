@@ -23,6 +23,20 @@ DiceSum := {}.{
         else { List.get(result.counts, target - result.minimum) ?? 0 }
     }
 
+    ModalSums := { ways_per_sum : U64, sums : List(U64) }.{}
+
+    ## All tied most-common sums in ascending order for a generated histogram.
+    ## ways_per_sum belongs to each returned sum, not the total across ties.
+    modal_sums : Distribution -> ModalSums
+    modal_sums = |result| {
+        peak = List.fold(result.counts, 0.U64, |largest, ways|
+            if ways > largest { ways } else { largest })
+        sums = List.fold_with_index(result.counts, [], |found, ways, index|
+            if ways > 0 and ways == peak { List.append(found, result.minimum + index) }
+            else { found })
+        { ways_per_sum: peak, sums }
+    }
+
     RankFailure := [OutsideDistribution].{}
 
     ## Find the sum at a zero-based rank among all sorted outcomes.

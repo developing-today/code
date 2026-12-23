@@ -84,6 +84,13 @@ It checks the total before sampling, and accepts at most the supplied
 budget or 65,536 cells, whichever is smaller. This supports previews
 and brushes, not pathfinding or collision detection.
 
+Call `GridLine.waypoint_budget(bounds, waypoints)` when you only need
+the count, such as before allocating a preview buffer. It applies the
+same path validation and 65,536-cell hard cap without sampling. For
+three waypoints `(0,0) → (3,0) → (3,2)`, the result is 6: the two
+segments share the join cell. Compare the count with your own display
+budget and pass that budget to `trace_waypoints` if you need the cells.
+
 Use `FieldOfView.trace_budget(bounds, origin, radius)` to get the exact
 geometric budget required by `scan` without an opacity callback. It
 validates the same bounds, origin, and radius; walls do not lower the
@@ -122,6 +129,13 @@ up to 16 observers whose individual shape can be `Diamond` or
 overlapping targets. The result is a row-major unique union.
 Existing group APIs remain diamond-only.
 
+For example, on a clear 3 × 3 board, eight square and eight diamond
+observers sharing the center at radius one emit nine unique visible
+cells. Their trace budget is still 208: eight times 17 plus eight
+times 9. Call `trace_budget_many_shapes` before scanning to size this
+work. The budget covers the rays before blockers are applied, not the
+size of the visible set.
+
 For a team view, pass the shaped group's `visible` cells to
 `Fog.observe` on the previous fog state. If an observer leaves, scan the
 remaining authorized group and observe that new union. Tiles still seen
@@ -138,3 +152,24 @@ authorize disclosure independently; this is not a synchronization protocol.
 local row-major order, suitable for an initial redraw before applying
 region changes. It refuses empty or out-of-bounds rectangles and
 contains no terrain data or access decision.
+
+### Keep a viewport redraw tied to its base
+
+1. Fill the viewport with `Fog.view_region(state, viewport)`. Keep its
+   rectangle and the matching map revision with the display buffer.
+2. When observations change but the rectangle stays the same, use
+   `Fog.view_changes(previous, current, viewport, maximum)` for local
+   row-major buffer indices. Each returned offset is paired with the new
+   tile status. If your renderer instead uses map coordinates, keep
+   `Fog.changes_region`. To convert a single cell, use
+   `Fog.view_offset(bounds, viewport, cell)`: in a viewport starting at
+   `(10, 4)` with width 3 and height at least 2, map cell `(11, 5)`
+   maps to offset 4. `Fog.view_cell` reverses that conversion. The
+   coordinate helpers provide no access to tile data.
+3. If the patch exceeds its budget, the base revision is unavailable,
+   or the camera moves, rebuild from `view_region` on the current
+   rectangle. A patch for the old rectangle cannot include tiles the
+   camera has just revealed, even if the two rectangles overlap.
+
+The display buffer stores only visibility statuses. It does not imply
+permission to fetch any corresponding terrain or entity data.

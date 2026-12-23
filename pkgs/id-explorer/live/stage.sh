@@ -14,6 +14,7 @@ cp "$app/web/"{index.html,river.mjs} "$dest/live/"
 # session logic, controls and downloadable edition independent of the hotel.
 cat live/cabinet.mjs "$app/web/live.mjs" >"$dest/live/live.mjs"
 cat "$app/web/live.css" live/cabinet.css >"$dest/live/live.css"
+cp "$runtime/web/run-replay.mjs" "$dest/live/run-replay.mjs"
 cp "$runtime/web/live-session.mjs" "$dest/live/session.mjs"
 cp "$runtime/web/live-controls.mjs" "$dest/live/controls.mjs"
 (

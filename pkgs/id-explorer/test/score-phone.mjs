@@ -54,7 +54,7 @@ try {
       return reply({receipt});
     }
     if (path.endsWith(".mjs") || path.endsWith(".css")) {
-      const file=path==="/live-session.mjs"?"../id/examples/roc-web-wasm/web/live-session.mjs":"."+path;
+      const file=["/live-session.mjs","/run-replay.mjs"].includes(path)?"../id/examples/roc-web-wasm/web"+path:"."+path;
       return route.fulfill({body:await readFile(file),contentType:path.endsWith(".css")?"text/css":"text/javascript"});
     }
     return route.abort();

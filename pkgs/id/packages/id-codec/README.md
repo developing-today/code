@@ -25,9 +25,13 @@ consumed, leaving any suffix for the caller. Use
 `Varint.decode_exact(bytes)` (or `decode_signed_exact` for ZigZag)
 for one standalone field. The exact variants reject trailing bytes
 and wrap malformed-prefix errors without changing the prefix APIs.
-The decoder checks at most ten bytes and distinguishes truncated, out-of-range,
-and noncanonical encodings. It is unsigned only; this is not an existing app
-or replay wire migration.
+The unsigned prefix decoder checks at most ten bytes and distinguishes
+truncated, out-of-range, and noncanonical encodings. For sequential fields,
+advance by the returned byte count only after a successful decode. For an
+isolated field, use an exact decoder so an unexpected suffix is not silently
+accepted. Signed fields must use the matching ZigZag decoder: the bytes do
+not identify which interpretation the writer chose. No existing replay
+format or application changes by using these helpers in a new reader.
 
 FrameDelta.between creates sparse byte replacements between equal-length
 frames. FrameDelta.apply requires strictly increasing in-range offsets
@@ -65,6 +69,14 @@ half-open decoded byte window without expanding the surrounding bytes.
 The complete stream must still be valid and fit the expanded-byte
 budget; corruption after the requested window is not ignored. Empty
 windows at the end are allowed. An out-of-bounds window is not clipped.
+
+Use `Rle.slice_runs(runs, offset, length, max_bytes)` if the consumer
+can keep the window compressed. It returns canonical runs for the
+same half-open range. For example, counts of 3 and 2 for the same
+byte form one run of length 3 when slicing offset 2 for three bytes.
+The source's full expanded length still has to fit `max_bytes`;
+a short window does not exempt the rest of the stream from validation.
+This returns run records, not a new wire format.
 
 `FrameDelta.measure_between(old, next, max_bytes)` reports raw bytes,
 the exact v1 sparse envelope size, and changed-byte count without

@@ -1,3 +1,4 @@
+import {isPoolReference} from './avatars/sprites-25d.mjs'
 import {openRegistration} from './registration.mjs'
 import {openSafety} from './safety.mjs'
 import {openPostcards} from './postcards.mjs'
@@ -46,6 +47,15 @@ const ROOM_PLANS = [
 ]
 const roomName=(x,y)=>ROOM_PLANS.find(([,l,t,r,b])=>x>=l&&x<r&&y>=t&&y<b)?.[0]??(y<220?'Warehouse':'Hall')
 const sessionAge=15*60*1000
+// Every upgrade starts the idle clock, including guests before hello.
+function readAtt(ws){
+  try{
+    const a=ws.deserializeAttachment()
+    if(a&&typeof a==='object'&&!Array.isArray(a)&&Number.isFinite(a.at)&&
+       (a.opened==null||Number.isFinite(a.opened)))return a
+  }catch{}
+  return null
+}
 const expired=(a,now)=>a.user&&now-(a.opened??a.at)>=sessionAge
 const isJsonResponse=res=>String(res?.headers?.get?.('content-type')??'').split(';')[0].trim().toLowerCase()==='application/json'
 const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)
@@ -725,7 +735,7 @@ export class SuperWorld {
   }
   issueAchievement(actor,achievementId,{runId='',worldProof='',now=Date.now(),expiresAt=null}={}){
     if(!address(actor)||!Object.hasOwn(ACHIEVEMENT_CATALOG,achievementId))return null
-    if(/pool/i.test(achievementId)||/pool/i.test(runId)||/pool/i.test(worldProof))return null
+    if(isPoolReference(achievementId)||isPoolReference(runId)||isPoolReference(worldProof))return null
     const [existing]=this.sql.exec('SELECT * FROM achievements WHERE actor=? AND achievement_id=?',actor,achievementId)
     if(existing&&existing.revoked!==0)return null
     if(existing&&(existing.expires_at==null||existing.expires_at>now))return existing
@@ -1078,23 +1088,19 @@ export class SuperWorld {
     this.flushPoses()
     const place=request.headers.get('X-Super-Place'),user=request.headers.get('X-Super-Actor')
     if(place!==null&&(!address(place)||!address(user)))return new Response('Unavailable',{status:403})
-    let sockets=this.ctx.getWebSockets()
-    // Reclaim slots occupied by corrupt attachments before rejecting callers.
-    if(sockets.length>=LIMIT){
-      const alive=[]
-      for(const s of sockets){
-        let att=null
-        try{att=s.deserializeAttachment()}catch{att=null}
-        if(!att){try{s.close(1011,'corrupt')}catch{}}
-        else alive.push(s)
+    const sockets=this.ctx.getWebSockets()
+    // Reclaim corrupt slots at both the visitor pre-hello and total limits.
+    const visitor=place&&place!==user
+    if(sockets.length>=LIMIT||(visitor&&sockets.length>=8)){
+      let total=0,visitors=0,waiting=0
+      for(const socket of sockets){
+        const att=readAtt(socket)
+        if(!att){try{socket.close(1011,'corrupt')}catch{};continue}
+        total++
+        if(att.user!==place)visitors++
+        if(!att.player)waiting++
       }
-      sockets=alive
-    }
-    // Reserve owner access. Keep pre-hello sockets outside all room broadcasts.
-    if(sockets.length>=LIMIT)return new Response('Full',{status:503})
-    if(place&&place!==user){
-      const connected=sockets.map(s=>{try{return s.deserializeAttachment()}catch{return null}}).filter(Boolean)
-      if(connected.filter(a=>a.user!==place).length>=LIMIT-1||connected.filter(a=>!a.player).length>=8)
+      if(total>=LIMIT||(visitor&&(visitors>=LIMIT-1||waiting>=8)))
         return new Response('Full',{status:503})
     }
     const [client,ws]=Object.values(new WebSocketPair())
@@ -1111,9 +1117,8 @@ export class SuperWorld {
       await this._flushPendingTransferCommit({scheduleAlarm:false})
       const now=Date.now()
       for(const ws of this.ctx.getWebSockets()) {
-        let a
-        try{a=ws.deserializeAttachment()}catch{try{ws.close(1011,'corrupt')}catch{};continue}
-        if(!a)continue
+        const a=readAtt(ws)
+        if(!a){try{ws.close(1011,'corrupt')}catch{};continue}
         if(expired(a,now)){try{ws.close(4003,'Renew session')}catch{}}
         else if(now-a.at>(a.player?90000:15000)){try{ws.close(1001,'idle')}catch{}}
       }
@@ -1429,7 +1434,6 @@ export class SuperWorld {
   async _administerSerial(ws,a,m) {
     if(!Number.isSafeInteger(m.request)||m.request<1)return
     const reply=data=>send(ws,{type:'place',request:m.request,...data})
-    const readAtt=s=>{try{return s.deserializeAttachment()}catch{return null}}
     const live=readAtt(ws)
     if(ws.readyState!==1||!live?.player||live.denied)return
     if(expired(live,Date.now()))return ws.close(4003,'Renew session')
@@ -1723,8 +1727,7 @@ export class SuperWorld {
     try { m=JSON.parse(raw) } catch { return ws.close(1007,'json') }
     if(m?.type!=='pose')this.flushPoses()
     else if(this.commits?.moves.has(ws))this.commitPoses()
-    let a
-    try { a=ws.deserializeAttachment() } catch { try{ws.close(1011,'corrupt')}catch{} return }
+    let a=readAtt(ws)
     if(!a) { try{ws.close(1011,'corrupt')}catch{} return }
     const now=Date.now()
     if(a.denied)return ws.close(4004,'Place unavailable')
@@ -1741,7 +1744,6 @@ export class SuperWorld {
     if(!m||!charge(a,now,cost)) return ws.close(1008,'rate')
     ws.serializeAttachment(a)
     if(m.type==='hi'&&!a.player&&typeof m.key==='string'&&/^[a-f0-9-]{36}$/.test(m.key)) {
-      const readAtt=s=>{try{return s.deserializeAttachment()}catch{return null}}
       const id=a.user||'g-'+await digest('guest:'+m.key)
       const invite=a.place&&m.invite!==undefined?await proof(m.invite):null
       const prePolicy=a.place?loadPlace(this.sql,a.place):null
@@ -1808,8 +1810,7 @@ export class SuperWorld {
               const checkedHash=policy.passwordHash
               decision=await evaluateAccessAsync(policy,id,{inviteHash:invite,password:m.password},ent)
               this.flushPoses()
-              let postPw
-              try{postPw=ws.deserializeAttachment()}catch{postPw=null}
+              let postPw=readAtt(ws)
               if(ws.readyState!==1||!postPw||postPw.player||postPw.denied)return
               if(expired(postPw,Date.now()))return ws.close(4003,'Renew session')
               a=postPw
@@ -1822,7 +1823,7 @@ export class SuperWorld {
                 const checkedHash2=latestPolicy.passwordHash
                 decision=await evaluateAccessAsync(latestPolicy,id,{inviteHash:invite,password:m.password},ent)
                 this.flushPoses()
-                try{postPw=ws.deserializeAttachment()}catch{postPw=null}
+                postPw=readAtt(ws)
                 if(ws.readyState!==1||!postPw||postPw.player||postPw.denied)return
                 if(expired(postPw,Date.now()))return ws.close(4003,'Renew session')
                 a=postPw
@@ -1928,7 +1929,9 @@ export class SuperWorld {
             peer:m.peer,cursor:m.cursor,limit:m.limit,pet:m.pet,jsonl:m.jsonl,
           })
         }catch{result={error:'Friends unavailable.'}}
-        if(ws.readyState!==1)return
+        const live=readAtt(ws)
+        if(ws.readyState!==1||!live||live.denied||live.user!==a.user||live.player?.id!==p.id)return
+        if(expired(live,Date.now()))return ws.close(4003,'Renew session')
         return send(ws,{type:'friends',request:m.request,...result})
       }
       try{
@@ -1959,7 +1962,7 @@ export class SuperWorld {
         this.publish({type:'pose',player:presence(a)},ws,undefined,{pos:p,topic:'pose'})
         return send(ws,{type:'achievement-display',badge:null})
       }
-      if(/pool/i.test(id)||!Object.hasOwn(ACHIEVEMENT_CATALOG,id))
+      if(isPoolReference(id)||!Object.hasOwn(ACHIEVEMENT_CATALOG,id))
         return send(ws,{type:'achievement-display',error:'Achievement unavailable.'})
       const [row]=this.sql.exec('SELECT * FROM achievements WHERE actor=? AND achievement_id=?',a.user,id)
       const badge=this._verifyAchievementRow(row,now)

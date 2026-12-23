@@ -554,3 +554,185 @@ fn rich_and_thin_r2_regression_guards() {
     };
     assert!(decode_thin_frame(&f_ok.encode().unwrap()).is_ok());
 }
+
+/// Oracle: `rich_profile` URL validator rejects invalid IPv6 literals, leading-zero
+/// ports, dot-only/leading-dot/empty-label hosts, soft-hyphen (`U+00AD`), word-joiner
+/// (`U+2060`), ZWNJ/ZWJ (`U+200C`/`U+200D`), and single/multi-encoded CR/LF/NUL
+/// (`%250d`, `%250a`, `%2500`, `%25250d`), while accepting valid IPv6 and FQDN URLs.
+#[test]
+fn oracle_rich_url_and_id_r2_residual_hardening() {
+    let base = AssetDescriptor {
+        asset_id: "asset-ok".to_owned(),
+        blake3_digest: [0x55; 32],
+        url: "https://cdn.example.com/assets/ok.png".to_owned(),
+        byte_len: 128,
+        content_type: "image/png".to_owned(),
+        immutable: true,
+    };
+
+    for valid_url in [
+        "https://cdn.example.com/a.png",
+        "https://cdn.example.com:443/a.png",
+        "https://[::1]/a.png",
+        "https://[::1]:8443/a.png",
+        "https://[2001:db8::1]/a.png",
+        "https://[::ffff:192.0.2.1]:443/a.png",
+        "https://cdn.example.com/a%2520b.png",
+    ] {
+        let mut a = base.clone();
+        a.url = valid_url.to_owned();
+        assert!(a.validate().is_ok(), "expected valid URL: {valid_url}");
+    }
+
+    for rejected_url in [
+        // Invalid IPv6 literals
+        "https://[]/a.png",
+        "https://[not-ipv6]/a.png",
+        "https://[1.2.3.4]/a.png",
+        "https://[2001:db8::1::2]/a.png",
+        "https://[::1]extra/a.png",
+        // Leading-zero ports (both non-IPv6 and IPv6)
+        "https://cdn.example.com:0/a.png",
+        "https://cdn.example.com:00/a.png",
+        "https://cdn.example.com:0443/a.png",
+        "https://cdn.example.com:0080/a.png",
+        "https://[::1]:0443/a.png",
+        "https://[::1]:0/a.png",
+        // Dot-only, leading-dot, empty-label hosts
+        "https://./a",
+        "https://../a",
+        "https://.../a",
+        "https://.:443/a",
+        "https://.example.com/a",
+        "https://a..b.example.com/a",
+        // Invisible characters: soft-hyphen, word-joiner, ZWNJ, ZWJ
+        "https://cdn.example.com/a\u{00ad}b.png",
+        "https://cdn.example.com/a\u{2060}b.png",
+        "https://cdn.example.com/a\u{200c}b.png",
+        "https://cdn.example.com/a\u{200d}b.png",
+        // Double and triple percent-encoded CR/LF/NUL (mixed case)
+        "https://cdn.example.com/a%250db",
+        "https://cdn.example.com/a%250Db",
+        "https://cdn.example.com/a%250ab",
+        "https://cdn.example.com/a%250Ab",
+        "https://cdn.example.com/a%2500b",
+        "https://cdn.example.com/a%25250db",
+        "https://cdn.example.com/a%25250ab",
+    ] {
+        let mut a = base.clone();
+        a.url = rejected_url.to_owned();
+        assert!(
+            a.validate().is_err(),
+            "expected URL rejection for {rejected_url:?}"
+        );
+    }
+
+    // Also forbidden in asset_id, PrefetchHint IDs, and thin_codec labels/room_ids.
+    for ch in ['\u{00ad}', '\u{200c}', '\u{200d}', '\u{2060}'] {
+        let bad = format!("id{ch}x");
+        let mut a = base.clone();
+        a.asset_id = bad.clone();
+        assert!(a.validate().is_err(), "asset_id allowed {ch:?}");
+        assert!(
+            PrefetchHint {
+                room_ids: vec![bad.clone()],
+                cabinet_ids: vec![],
+                priority: 1,
+            }
+            .validate()
+            .is_err(),
+            "prefetch room_id allowed {ch:?}"
+        );
+        assert!(
+            encode_thin_frame(
+                [1; 32],
+                1,
+                1,
+                1,
+                QosTier::ControlCritical,
+                SyncState::Live,
+                &ThinMessage::ConfirmAct {
+                    room_id: "lobby".to_owned(),
+                    correlation_seq: 1,
+                    form_id: bad,
+                    action_id: "a".to_owned(),
+                },
+            )
+            .is_err(),
+            "thin_codec label allowed {ch:?}"
+        );
+    }
+}
+
+/// Oracle: `id-sync::thin_codec::decode_thin_frame` matches `id-hw-shell` strictness
+/// by rejecting `minor != 0` and payload/TLV `sync_state` mismatches on `JournalHead`
+/// and `PresenceDelta`.
+#[test]
+fn oracle_thin_codec_matches_hw_shell_strictness() {
+    use id_sync::wire_frame::FrameV1;
+
+    let head = encode_thin_frame(
+        [1; 32],
+        1,
+        1,
+        1,
+        QosTier::StateReliable,
+        SyncState::Live,
+        &ThinMessage::JournalHead {
+            room_id: "lobby".to_owned(),
+            epoch: 1,
+            head_seq: 5,
+            sync_state: SyncState::Live.wire(),
+        },
+    )
+    .unwrap();
+    let mut bad_minor = FrameV1::decode(&head).unwrap();
+    bad_minor.minor = 1;
+    assert!(
+        decode_thin_frame(&bad_minor.encode().unwrap()).is_err(),
+        "thin_codec must reject schema minor != 0"
+    );
+
+    let mismatched_head = encode_thin_frame(
+        [1; 32],
+        1,
+        2,
+        2,
+        QosTier::StateReliable,
+        SyncState::Live,
+        &ThinMessage::JournalHead {
+            room_id: "lobby".to_owned(),
+            epoch: 1,
+            head_seq: 6,
+            sync_state: SyncState::Stale.wire(),
+        },
+    )
+    .unwrap();
+    assert!(
+        decode_thin_frame(&mismatched_head).is_err(),
+        "thin_codec must reject JournalHead sync_state mismatch"
+    );
+
+    let mismatched_delta = encode_thin_frame(
+        [1; 32],
+        1,
+        3,
+        3,
+        QosTier::StateReliable,
+        SyncState::Live,
+        &ThinMessage::PresenceDelta {
+            room_id: "lobby".to_owned(),
+            epoch: 1,
+            seq: 7,
+            joined: vec![],
+            left: vec![],
+            sync_state: SyncState::OfflineAuthored.wire(),
+        },
+    )
+    .unwrap();
+    assert!(
+        decode_thin_frame(&mismatched_delta).is_err(),
+        "thin_codec must reject PresenceDelta sync_state mismatch"
+    );
+}
+

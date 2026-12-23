@@ -501,3 +501,33 @@ expect {
         _ => Bool.False
     }
 }
+
+tempo_preview_partitions : List(TempoMap.Change), U64, U64 -> Bool
+tempo_preview_partitions = |changes, lo, hi| match TempoMap.spans(changes, lo, hi) {
+    Err(_) => Bool.False
+    Ok(rows) => {
+        final = List.fold(rows, { cursor: lo, valid: Bool.True }, |state, row| {
+            if row.stop <= row.start { { ..state, valid: Bool.False } }
+            else {
+                agrees = match (TempoMap.bpm_at(changes, row.start), TempoMap.bpm_at(changes, row.stop - 1)) {
+                    (Ok(first), Ok(last)) => first == row.bpm and last == row.bpm
+                    _ => Bool.False
+                }
+                { cursor: row.stop, valid: state.valid and agrees and row.start == state.cursor }
+            }
+        })
+        final.valid and final.cursor == hi
+    }
+}
+
+expect {
+    partition_maps = [
+        [change(0, 120)],
+        [change(0, 20), change(1, 400)],
+        [change(0, 123), change(4, 240), change(8, 240), change(12, 80)],
+        [change(0, 200), change(12286, 100), change(12287, 20), change(12288, 400)],
+    ]
+    edges = [0.U64, 1, 3, 4, 7, 8, 12, 12286, 12287, 12288]
+    List.all(partition_maps, |changes| List.all(edges, |lo| List.all(edges, |hi|
+        if lo > hi { Bool.True } else { tempo_preview_partitions(changes, lo, hi) })))
+}

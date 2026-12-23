@@ -79,6 +79,28 @@ do not assume it ships in a generated project. Open the package's public
 consumer fixture and test the same import on the pinned Fleet toolchain.
 A catalogue hit tells you what you can look up, not what a host can run.
 
+Use the package inventory when you know the library rather than the
+function name. From `pkgs/id`:
+
+```sh
+python3 scripts/roc-kit.py packages --package id-sim-sdk --json
+python3 scripts/roc-kit.py packages --without-consumers --json
+python3 scripts/roc-kit.py packages --consumer-manifest packages/id-qr/tests/package.roc --json
+python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --json
+```
+
+The first command reports the manifest, exported modules, source import
+classification, and observed consumer manifests. The second shows gaps
+in recognized consumer coverage. The third searches in reverse: it lists
+packages that the specified consumer manifest imports. Use a path relative
+to `pkgs/id` for the consumer manifest, but an exact package name such as
+`id-sim-sdk` for `--require-zero-dependency`, not a directory path.
+
+The standalone audit and package inventory both enforce the required
+pure SDK classification. That check is source evidence, not a successful
+compile or proof of host support. Keep the consumer fixture and its pinned
+Fleet test receipt as separate evidence.
+
 Keep the game or app rules in the pure core. For a score table, let the core
 produce a final score from recorded inputs. Put submission, identity, retry,
 and the service's acceptance result in the host wrapper. Treat chat the same

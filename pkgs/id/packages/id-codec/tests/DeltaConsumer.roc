@@ -286,3 +286,29 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    base : List(U8)
+    base = [7, 3, 9, 1]
+    edits : List(FrameDelta.Edit)
+    edits = [{ index: 0, byte: 8 }, { index: 3, byte: 4 }]
+    match (FrameDelta.apply(base, edits, 4), FrameDelta.reverse_edits(base, edits, 4)) {
+        (Ok(updated), Ok(undo_edits)) => match (undo_edits, FrameDelta.apply(updated, undo_edits, 4)) {
+            ([{ index: 0, byte: 7 }, { index: 3, byte: 1 }], Ok(restored)) => restored == base
+            _ => Bool.False
+        }
+        _ => Bool.False
+    }
+}
+
+expect match (
+    FrameDelta.reverse_edits([1, 2], [], 2),
+    FrameDelta.reverse_edits([1, 2], [{ index: 0, byte: 1 }], 2),
+    FrameDelta.reverse_edits([1, 2], [{ index: 2, byte: 9 }], 2),
+    FrameDelta.reverse_edits([1, 2], [{ index: 1, byte: 9 }, { index: 0, byte: 9 }], 2),
+    FrameDelta.reverse_edits([1, 2], [], 1),
+) {
+    (Ok([]), Err(FrameDelta.Failure.Malformed), Err(FrameDelta.Failure.Malformed),
+        Err(FrameDelta.Failure.Malformed), Err(FrameDelta.Failure.OverBudget)) => Bool.True
+    _ => Bool.False
+}

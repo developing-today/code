@@ -59,6 +59,9 @@ enum Action {
         /// Exact kind:name. Kinds are room, peer, server, board, presence, replay.
         #[arg(long)]
         service: String,
+        /// Include presence, board and replay hints on each responding room peer.
+        #[arg(long)]
+        room_services: bool,
         /// Pin one Iroh identity. Requires --addr or --relay.
         #[arg(long, conflicts_with = "dht", required_unless_present = "dht")]
         peer: Option<EndpointId>,
@@ -111,9 +114,14 @@ async fn seek(
     peer: Option<EndpointId>,
     addr: Option<SocketAddr>,
     watch: bool,
+    room_services: bool,
     transport: Transport,
 ) -> Result<()> {
     directory::validate(service)?;
+    ensure!(
+        !room_services || service.starts_with("room:"),
+        "--room-services requires --service room:name"
+    );
     ensure!(
         transport.dht || addr.is_some() || transport.relay.is_some(),
         "--peer requires --addr or --relay"
@@ -170,10 +178,22 @@ async fn seek(
             let service = service.to_owned();
             let prior = sessions.remove(&id);
             jobs.spawn(async move {
-                (
-                    id,
-                    directory::refresh(&client, target, &service, prior).await,
-                )
+                let result = if room_services {
+                    directory::refresh_room(&client, target, &service, prior).await
+                } else {
+                    directory::refresh(&client, target, &service, prior)
+                        .await
+                        .map(|answer| {
+                            answer.map(|(room, session)| {
+                                let listing = directory::RoomListing {
+                                    room,
+                                    services: Vec::new(),
+                                };
+                                (listing, session)
+                            })
+                        })
+                };
+                (id, result)
             });
         }
         sessions.clear();
@@ -188,8 +208,17 @@ async fn seek(
                 (_, Err(error)) => eprintln!("discovery probe failed: {error}"),
             }
         }
-        hints.sort_by(|a, b| a.endpoint.cmp(&b.endpoint));
-        println!("{}", serde_json::to_string(&hints)?);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs();
+        hints.retain_mut(|item| item.retain_live(now));
+        hints.sort_by(|a, b| a.room.endpoint.cmp(&b.room.endpoint));
+        let snapshot = if room_services {
+            serde_json::to_string(&hints)?
+        } else {
+            serde_json::to_string(&hints.iter().map(|item| &item.room).collect::<Vec<_>>())?
+        };
+        println!("{snapshot}");
         if !watch {
             endpoint.close().await;
             ensure!(!hints.is_empty(), "no live provider answered");
@@ -229,8 +258,9 @@ async fn main() -> Result<()> {
             peer,
             addr,
             watch,
+            room_services,
             transport,
-        } => seek(&service, peer, addr, watch, transport).await,
+        } => seek(&service, peer, addr, watch, room_services, transport).await,
         Action::Announce {
             service,
             listen,
@@ -261,6 +291,19 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn test_public_directory_room_services_requires_room() {
+        // Reject a non-room selector before opening an endpoint or DHT reader.
+        let transport = Transport {
+            dht: true,
+            relay: None,
+        };
+        let error = seek("peer:arcade", None, None, false, true, transport)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("--room-services"));
+    }
 
     #[test]
     fn test_public_directory_requires_one_destination() {

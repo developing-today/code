@@ -55,6 +55,19 @@ item IDs and quantities. Changing display order alone is harmless.
 This is a UI check, not acceptance authority: balance, inventory,
 identity and atomic transaction checks still belong to the host.
 
+### Fictional auction ticker
+
+`AuctionTicker.project(phase, rows)` projects up to 64 host-selected
+fictional inventory offers. Rows stay in the order supplied. The
+highest positive amount is displayed as the lead; ties retain the
+first row in that same order. A closed snapshot can still display its
+lead, and an empty snapshot has no lead.
+
+If the host decides who wins by submission time, pass that order
+explicitly. The projection does not infer time, visibility, or who is
+allowed to act. Use the host's authoritative result for any inventory
+change; displaying a leading bid does not reserve or transfer anything.
+
 ### Equipment slots
 
 `Equipment.project` makes a paper-doll panel from ordered slots, the
@@ -134,3 +147,49 @@ the same pinned-first order as projected pages, without wrapping. Hidden,
 filtered-out, and missing anchors return the same `NotVisible` error.
 `Boundary` means the visible anchor has no adjacent row in the requested
 direction. The helper does not choose which quests a caller may see.
+
+### Preserve quest focus across updates
+
+Store the selected quest ID independently of the page index. After
+changing a filter, refreshing quest data, or reordering pinned rows,
+call `page_containing` with the current list and filter. On success,
+render the returned page and keep focus on that ID, even if its page
+changed. When a key press also needs the destination page, call
+`QuestLog.adjacent_page(entries, filter, anchor, direction, limit)`.
+It validates and orders the visible quests once, then returns the selected
+row, its aligned page offset, and the page to render. Use `adjacent` if
+you only need the new row. In either case, `Boundary` leaves the current
+focus in place, and `NotVisible` means the anchor is no longer selectable.
+
+If the old ID is no longer visible, use `project_index` to clamp the
+requested page. Clear the stale selection and let the host decide
+whether to focus the first visible row or the filter controls. For
+an empty result, keep focus on the controls. A projection error is
+different from a missing selection; do not treat malformed data as
+an empty successful page.
+
+### Character creation draft
+
+`CharacterCard.project(draft)` reports ordered missing fields (name,
+archetype, appearance) for a draft that can still be displayed. Pass
+`CharacterCard.Choice.Unpicked` until a choice exists. A picked label
+cannot be empty or ASCII-space-only. A name may be blank while editing,
+but it does not count toward readiness. Names are limited to 80 UTF-8
+bytes and picked labels to 96; ASCII control characters are refused.
+
+Use the returned `ready` to control the visual state of a create button,
+not to authorize creation. The host still verifies availability, avatar
+and class rules, and confirmation. The card renders no content itself.
+
+### Refresh an equipment preview
+
+Keep the slot ID and selected gear ID in view state, not indices from the
+previous list. After gear or assignments change, call `Equipment.project`
+again and recover the slot with `Equipment.find_row`. Pass only that
+fresh row to `Equipment.preview`. If the row or alternative disappeared,
+discard the preview and ask the player to choose again. An unchanged
+preview needs no equipment command.
+
+On confirmation, use the same stable IDs with the host's equipment
+command and render its result. The preview does not reserve the item or
+check whether the host can still equip it.

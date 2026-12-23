@@ -10,7 +10,7 @@ import { boardGames, boardHints } from "../player/boards.mjs";
 import { classics } from "../player/club/classics.mjs";
 import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, manageIDs, signOut, approveAndroid } from "./account.mjs";
-import { publishForm, putRelease } from "./publish.mjs";
+import { GENRE_CATALOG, publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
 import { getSharedAudio } from "../community/audio.mjs";
 import {
@@ -78,7 +78,7 @@ const key = () => "launchpad/" + data.actor.id + (community ? "/community" : "")
 let pins = new Map(), localSaves = new Set(), shelf = "saved", generation = 0;
 let memoryOnly = false;
 const rooms = new Map();
-let directoryState, publisher = "";
+let directoryState, publisher = "", activeGenre = "";
 function libraryState() {
   pins = new Map((data.library || []).map(row=>[row.id,row]));
   if (!memoryOnly) {
@@ -169,6 +169,75 @@ const symbols = {
   sketch:"M11 37l2-8 19-19 6 6-19 19z M28 14l6 6M24 37h14",
 };
 
+const STORE_GENRE_SET = new Set(GENRE_CATALOG);
+// BEGIN_GENRE_ARTWORK_HELPERS
+const ARTWORK_GENRE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const ARTWORK_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+const DEFAULT_GENRE_ICON_URL = "/try/store/cabinet-icons/genres/default.svg";
+
+function isSafeTryIconUrl(raw) {
+  if (typeof raw !== "string" || !raw.startsWith("/try/") || /[\s?#\0\\]/.test(raw)) return false;
+  return raw.split("/").slice(1).every(seg => seg.length > 0 && seg !== "." && seg !== "..");
+}
+
+function resolvePrimaryGenreSlug(item, genreSet) {
+  const candidate = typeof item?.primaryGenre === "string" && item.primaryGenre.trim()
+    ? item.primaryGenre.trim()
+    : (Array.isArray(item?.genres) && typeof item.genres[0] === "string" ? item.genres[0].trim() : "");
+  if (
+    candidate.length >= 1 &&
+    candidate.length <= 32 &&
+    ARTWORK_GENRE_SLUG_RE.test(candidate) &&
+    !ARTWORK_PROTO_KEYS.has(candidate) &&
+    (!genreSet || genreSet.has(candidate))
+  ) {
+    return candidate;
+  }
+  return "default";
+}
+
+function genreFallbackIconUrl(item, genreSet) {
+  return "/try/store/cabinet-icons/genres/" + resolvePrimaryGenreSlug(item, genreSet) + ".svg";
+}
+
+function artworkIconCandidates(item, genreSet) {
+  if (!item || item.hidden) return [];
+  const urls = [];
+  const pushUnique = candidate => {
+    if (candidate && !urls.includes(candidate)) urls.push(candidate);
+  };
+  if (isSafeTryIconUrl(item.cabinetIcon)) pushUnique(item.cabinetIcon);
+  pushUnique(genreFallbackIconUrl(item, genreSet));
+  pushUnique(DEFAULT_GENRE_ICON_URL);
+  return urls;
+}
+
+function appendArtworkIconChain(art, item, glyph, createEl, genreSet) {
+  const candidates = artworkIconCandidates(item, genreSet);
+  if (!candidates.length) {
+    art.append(createEl("b", glyph));
+    return art;
+  }
+  const icon = createEl("img", null, "cabinet-icon");
+  icon.alt = "";
+  icon.referrerPolicy = "no-referrer";
+  icon.loading = "lazy";
+  let idx = 0;
+  icon.src = candidates[idx];
+  icon.onerror = () => {
+    idx++;
+    if (idx < candidates.length) {
+      icon.src = candidates[idx];
+      return;
+    }
+    icon.remove();
+    art.append(createEl("b", glyph));
+  };
+  art.append(icon);
+  return art;
+}
+// END_GENRE_ARTWORK_HELPERS
+
 function artwork(item, small = false) {
   const art = el("div",null,"art " + (item.namespace === "id" ? item.id : "release"));
   if (item.namespace === "id" && item.id !== "flight") {
@@ -188,21 +257,8 @@ function artwork(item, small = false) {
   }
   if (item.id !== "flight" && !Object.hasOwn(symbols,item.id) && item.id !== "cloud-cobbler") {
     const marks = {"bill-split":"÷","recipe-scaler":"½","savings-goal":"◎","unit-price":"¢","sale-price":"%","trip-cost":"↝","shift-hours":"◷","floor-pack":"▤","drive-time":"↦","power-cost":"ϟ","focus-blocks":"◴","reading-pace":"◫","print-fit":"▣","paint-plan":"◩","table-workshop":"▦",peers:"⇄","web-wasm":"{ }"};
-    if (item.cabinetIcon && !item.hidden) {
-      const icon = el("img",null,"cabinet-icon");
-      icon.alt = "";
-      icon.referrerPolicy = "no-referrer";
-      icon.loading = "lazy";
-      icon.src = item.cabinetIcon;
-      icon.onerror = () => {
-        icon.remove();
-        art.append(el("b",marks[item.id] || Array.from(item.title)[0]?.toUpperCase()));
-      };
-      art.append(icon);
-      return art;
-    }
-    art.append(el("b",marks[item.id] || Array.from(item.title)[0]?.toUpperCase()));
-    return art;
+    const glyph = marks[item.id] || Array.from(item.title)[0]?.toUpperCase();
+    return appendArtworkIconChain(art, item, glyph, el, STORE_GENRE_SET);
   }
   // A deterministic landscape with a curved flight path across the sun.
   const svg = (tag,attrs) => {
@@ -407,7 +463,7 @@ function matches(x, query) {
   const offline = offlineFile(x);
   const game = x.namespace === "id" && (midway.get(x.id) || classics.get(x.id));
   const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
-    x.category,x.playStyle,x.era,x.qualityTier,
+    x.category,x.primaryGenre,x.playStyle,x.era,x.qualityTier,
     ...(x.genres ?? []),...(x.tags ?? []),...(x.mechanics ?? []),
     x.hasReplayOverlay ? "replay overlay ghost" : "",
     x.graphIntegrated ? "id graph" : "",
@@ -425,15 +481,20 @@ const categorySlug = label => label.toLowerCase().replace(/[^a-z0-9]+/g,"-");
 let addressTimer;
 function directoryAddress() {
   const url = new URL(location.href);
-  for (const key of ["apps","category","q","mode"]) url.searchParams.delete(key);
+  for (const key of ["apps","category","q","mode","genre"]) url.searchParams.delete(key);
   if (directory.open) {
     const group = $("#directory-category").value;
     const query = $("#directory-search").value.trim();
+    const rawGenre = $("#directory-genre") ? $("#directory-genre").value : activeGenre;
+    const genre = parseGenreParam("?genre=" + encodeURIComponent(rawGenre || ""));
     url.searchParams.set("apps","1");
     if (group && group !== "copies") url.searchParams.set("category",categorySlug(group));
     if (query) url.searchParams.set("q",query);
     const mode = $("#directory-mode").value;
     if (mode) url.searchParams.set("mode",mode.slice(1));
+    if (genre) url.searchParams.set("genre",genre);
+  } else if (activeGenre) {
+    url.searchParams.set("genre",activeGenre);
   }
   if (url.href !== location.href) history.replaceState(null,"",url);
 }
@@ -776,29 +837,140 @@ export {
   nextFilterIndex,
   syncPressedStates,
 };
-function directoryTagList(x) {
-  const out = new Set([...(x.genres ?? []), ...(x.tags ?? [])]);
-  if (x.hasReplayOverlay) out.add("replay-overlay");
-  if (x.graphIntegrated) out.add("id-graph");
-  if (x.hasProgression) out.add("progression");
-  return out;
+// BEGIN_GENRE_FILTER_HELPERS
+const GENRE_FILTER_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const GENRE_FILTER_PROTO_KEYS = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+  "tostring",
+  "valueof",
+  "hasownproperty",
+]);
+const GENRE_DISPLAY_OVERRIDES = Object.freeze({
+  "bbs-door": "BBS door",
+  "beat-em-up": "Beat 'em up",
+  "dev-tool": "Dev tool",
+  "mmorpg": "MMORPG",
+  "rpg": "RPG",
+});
+
+function isValidGenreFilterSlug(slug) {
+  return (
+    typeof slug === "string" &&
+    slug.length >= 1 &&
+    slug.length <= 32 &&
+    GENRE_FILTER_SLUG_RE.test(slug) &&
+    !GENRE_FILTER_PROTO_KEYS.has(slug)
+  );
 }
+
+function parseGenreParam(search) {
+  if (typeof search !== "string" || !search) return "";
+  let params;
+  try {
+    params = new URLSearchParams(search.startsWith("?") ? search : "?" + search);
+  } catch {
+    return "";
+  }
+  const raw = params.get("genre");
+  if (typeof raw !== "string") return "";
+  const slug = raw.trim().toLowerCase();
+  return isValidGenreFilterSlug(slug) ? slug : "";
+}
+
+function collectGenreCounts(items) {
+  if (!Array.isArray(items)) return [];
+  const counts = new Map();
+  for (const item of items) {
+    if (!item || typeof item !== "object" || item.hidden) continue;
+    const seen = new Set();
+    const candidates = [];
+    if (typeof item.primaryGenre === "string") candidates.push(item.primaryGenre);
+    if (Array.isArray(item.genres)) candidates.push(...item.genres);
+    for (const raw of candidates) {
+      if (typeof raw !== "string") continue;
+      const slug = raw.trim();
+      if (!isValidGenreFilterSlug(slug) || seen.has(slug)) continue;
+      seen.add(slug);
+      counts.set(slug, (counts.get(slug) || 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([slug, count]) => ({ slug, count }));
+}
+
+function matchesGenreFilter(item, genreSlug) {
+  if (genreSlug === "" || genreSlug === null || genreSlug === undefined) return true;
+  if (typeof genreSlug !== "string" || !isValidGenreFilterSlug(genreSlug)) return false;
+  if (!item || typeof item !== "object") return false;
+  if (item.primaryGenre === genreSlug) return true;
+  return Array.isArray(item.genres) && item.genres.includes(genreSlug);
+}
+
+function genreDisplayLabel(slug) {
+  if (typeof slug !== "string") return "";
+  const clean = slug.trim().toLowerCase();
+  if (!isValidGenreFilterSlug(clean)) return "";
+  if (Object.hasOwn(GENRE_DISPLAY_OVERRIDES, clean)) return GENRE_DISPLAY_OVERRIDES[clean];
+  return clean.charAt(0).toUpperCase() + clean.slice(1).replaceAll("-", " ");
+}
+// END_GENRE_FILTER_HELPERS
+
+export {
+  collectGenreCounts,
+  genreDisplayLabel,
+  matchesGenreFilter,
+  parseGenreParam,
+};
+
+function syncGenreUrl(slug) {
+  const url = new URL(location.href);
+  const clean = parseGenreParam("?genre=" + encodeURIComponent(slug ?? ""));
+  if (clean) url.searchParams.set("genre", clean);
+  else url.searchParams.delete("genre");
+  if (url.href !== location.href) history.replaceState(null, "", url);
+}
+
+function populateDirectoryGenres(selectedGenre = activeGenre) {
+  const genreSelect = $("#directory-genre");
+  if (!genreSelect) return;
+  const cleanSelected = parseGenreParam("?genre=" + encodeURIComponent(selectedGenre || ""));
+  const counts = collectGenreCounts(entries());
+  const options = counts.map(({ slug, count }) => new Option(`${genreDisplayLabel(slug)} (${count})`, slug));
+  if (cleanSelected && !counts.some(entry => entry.slug === cleanSelected)) {
+    options.push(new Option(`${genreDisplayLabel(cleanSelected)} (0)`, cleanSelected));
+    options.sort((a, b) => (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
+  }
+  genreSelect.replaceChildren(new Option("All genres", ""), ...options);
+  genreSelect.value = cleanSelected;
+}
+
+function filterByGenre(slug) {
+  const clean = parseGenreParam("?genre=" + encodeURIComponent(slug ?? ""));
+  activeGenre = clean;
+  syncGenreUrl(clean);
+  browse();
+  openDirectory("", "", undefined, "", clean);
+}
+
 function filteredDirectoryRows() {
   const query = $("#directory-search").value.trim().toLowerCase();
   const group = $("#directory-category").value;
-  const genre = $("#directory-genre")?.value || "";
+  const genre = $("#directory-genre") ? $("#directory-genre").value : activeGenre;
   const mode = $("#directory-mode").value;
   const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
   return entries().filter(x=>(!accepts || accepts(x)) &&
     (group === "copies" ? hasCopy(x) : !group || category(x) === group) &&
-    (!genre || directoryTagList(x).has(genre)) &&
+    matchesGenreFilter(x, genre) &&
     matches(x,query))
     .sort((a,b)=>a.title.localeCompare(b.title));
 }
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
   const group = $("#directory-category").value;
-  const genre = $("#directory-genre")?.value || "";
+  const genre = $("#directory-genre") ? $("#directory-genre").value : activeGenre;
   $("#game-gallery").hidden=group!=="Games";
   $("#game-gallery").href=withTarget("/try/player/?app=midway");
   const mode = $("#directory-mode").value;
@@ -815,7 +987,7 @@ function renderDirectory() {
     const row = button("",async ()=>{
       if (direct) directoryState = {
         tab, publisher, id:app.snapshot(), search:$("#search").value, platform:$("#platform").value,
-        scroll:list.scrollTop, selected:x.id
+        genre:activeGenre, scroll:list.scrollTop, selected:x.id
       };
       directory.close();
       publisher = "";
@@ -827,7 +999,8 @@ function renderDirectory() {
     });
     row.dataset.id = x.id;
     const label = el("span");
-    const genreHint = x.genres?.length ? " · "+x.genres.slice(0,2).join(", ") : "";
+    const genreList = x.genres?.length ? x.genres : (x.primaryGenre ? [x.primaryGenre] : []);
+    const genreHint = genreList.length ? " · "+genreList.slice(0,2).join(", ") : "";
     label.append(el("strong",x.title),el("small",category(x)+genreHint+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
     row.append(artwork(x,true),label,el("span",direct ? openLabel(x) : "Details","directory-action"));
     item.append(row);
@@ -858,7 +1031,7 @@ function renderDirectory() {
   clearTimeout(addressTimer);
   addressTimer = setTimeout(directoryAddress,180);
 }
-function openDirectory(slug = "", query = "", state, mode = "") {
+function openDirectory(slug = "", query = "", state, mode = "", genre = undefined) {
   if (state) slug = categorySlug($("#directory-category").value);
   const search = $("#directory-search");
   if (!state) search.value = query.slice(0,search.maxLength);
@@ -874,19 +1047,12 @@ function openDirectory(slug = "", query = "", state, mode = "") {
     ...(count ? [new Option("Saved in this browser ("+count+")","copies")] : []),
     ...options.map(x=>new Option(x,x)));
   $("#directory-category").value = state && count && slug === "copies" ? "copies" : options.find(label=>categorySlug(label)===slug.toLowerCase()) || "";
-  const genreSelect = $("#directory-genre");
-  if (genreSelect) {
-    const prevGenre = state ? genreSelect.value : "";
-    const tagSet = new Set();
-    for (const entry of entries()) {
-      for (const tag of directoryTagList(entry)) tagSet.add(tag);
-    }
-    const sortedTags = [...tagSet].sort();
-    genreSelect.replaceChildren(new Option("All genres & tags",""),...sortedTags.map(t=>new Option(t,t)));
-    if (sortedTags.includes(prevGenre)) genreSelect.value = prevGenre;
-  }
+  activeGenre = state
+    ? parseGenreParam("?genre=" + encodeURIComponent(state.genre ?? activeGenre ?? ""))
+    : (genre !== undefined ? parseGenreParam("?genre=" + encodeURIComponent(genre || "")) : activeGenre);
+  populateDirectoryGenres(activeGenre);
   renderDirectory();
-  directory.showModal();
+  if (!directory.open) directory.showModal();
   if (state) {
     const list = $("#directory-list");
     list.scrollTop = state.scroll;
@@ -920,8 +1086,10 @@ if ($("#directory-random")) {
 $("#directory-reset").onclick = ()=>{
   $("#directory-search").value = "";
   $("#directory-category").value = $("#directory-mode").value = "";
+  activeGenre = "";
   if ($("#directory-genre")) $("#directory-genre").value = "";
   renderDirectory();
+  browse();
   $("#directory-search").focus();
 };
 directory.onclose = ()=>{
@@ -929,13 +1097,22 @@ directory.onclose = ()=>{
   directoryAddress();
 };
 $("#directory-search").oninput = $("#directory-category").onchange = $("#directory-mode").onchange = renderDirectory;
-if ($("#directory-genre")) $("#directory-genre").onchange = renderDirectory;
+if ($("#directory-genre")) {
+  $("#directory-genre").onchange = () => {
+    activeGenre = parseGenreParam("?genre=" + encodeURIComponent($("#directory-genre").value));
+    renderDirectory();
+    browse();
+  };
+}
 $("#directory-close").onclick = ()=>directory.close();
 
 function filterPublisher(namespace) {
   publisher = namespace;
   tab = "all";
+  activeGenre = "";
+  if ($("#directory-genre")) $("#directory-genre").value = "";
   $("#search").value = $("#platform").value = "";
+  syncGenreUrl("");
   browse();
   const target = $(publisher ? "#clear-publisher" : "#search");
   target.focus({preventScroll:true});
@@ -1045,7 +1222,10 @@ function jumpToListing(id) {
   publisher = "";
   tab = "all";
   activeMood = "";
+  activeGenre = "";
+  if ($("#directory-genre")) $("#directory-genre").value = "";
   $("#search").value = $("#platform").value = "";
+  syncGenreUrl("");
   browse(id);
   $("#detail").scrollIntoView({block:"start"});
 }
@@ -1133,7 +1313,8 @@ function renderDiscoveryChrome() {
       for (const item of recs) {
         const card = button("", () => jumpToListing(item.id), "", "because-card");
         const label = el("span");
-        const hint = item.genres?.length ? item.genres.slice(0, 2).join(", ") : category(item);
+        const hintGenres = item.genres?.length ? item.genres : (item.primaryGenre ? [item.primaryGenre] : []);
+        const hint = hintGenres.length ? hintGenres.slice(0, 2).join(", ") : category(item);
         label.append(el("strong", item.title), el("small", hint));
         card.append(artwork(item, true), label);
         row.append(card);
@@ -1428,6 +1609,7 @@ function browse(prefer = app.snapshot()) {
        (tab === "saved" && onShelf(x))) &&
     available(x) &&
     matchesMood(x, activeMood) &&
+    matchesGenreFilter(x, activeGenre) &&
     matches(x,query)
   ).sort((a,b)=>priority(b)-priority(a));
   send("clear");
@@ -1610,10 +1792,13 @@ function show() {
         shelf === "updates" ? "No saved releases have changed." : "Choose + Library on any release to save it here.";
     }
     root.append(el("p",message,"empty"));
-    if ($("#search").value || $("#platform").value || activeMood) {
+    if ($("#search").value || $("#platform").value || activeMood || activeGenre) {
       root.append(button("Clear filters",()=>{
         activeMood = "";
+        activeGenre = "";
+        if ($("#directory-genre")) $("#directory-genre").value = "";
         $("#search").value = $("#platform").value = "";
+        syncGenreUrl("");
         browse();
         $("#search").focus();
       },"clear-filters"));
@@ -1623,6 +1808,7 @@ function show() {
   const url = new URL(location.href);
   url.search = new URLSearchParams({id:x.id});
   if (publisher) url.searchParams.set("publisher",publisher);
+  if (activeGenre) url.searchParams.set("genre",activeGenre);
   if (community) url.searchParams.set("community","1");
   if (!directory.open && !$("#modal").open) history.replaceState(null,"",roomLink(url.href,x.id));
   const title = el("h1",x.title);
@@ -1651,7 +1837,8 @@ function show() {
     body.append(el("small",x.namespace+" / "+x.name,"path"));
   }
   body.append(el("p",x.description,"desc"));
-  if (x.genres?.length || x.playStyle || x.hasReplayOverlay || x.graphIntegrated || x.hasProgression) {
+  const displayGenres = [...new Set([...(x.primaryGenre ? [x.primaryGenre] : []), ...(x.genres ?? [])].filter(g => isValidGenreFilterSlug(g)))];
+  if (displayGenres.length || x.playStyle || x.hasReplayOverlay || x.graphIntegrated || x.hasProgression) {
     const chips = el("div",null,"meta-chips");
     if (x.qualityTier === "featured") chips.append(el("span","Featured","meta-chip warm"));
     if (x.hasReplayOverlay) chips.append(el("span","Replay Overlay","meta-chip accent"));
@@ -1659,7 +1846,13 @@ function show() {
     if (x.hasProgression) chips.append(el("span","Progression","meta-chip"));
     if (x.playStyle && x.playStyle !== "tool") chips.append(el("span",x.playStyle,"meta-chip"));
     if (x.players && x.players !== "1") chips.append(el("span",x.players+"p","meta-chip"));
-    for (const g of (x.genres ?? []).slice(0,4)) chips.append(el("span",g,"meta-chip"));
+    for (const g of displayGenres) {
+      const chip = button(genreDisplayLabel(g), () => filterByGenre(g), "", "meta-chip genre-chip");
+      chip.dataset.genre = g;
+      chip.setAttribute("aria-label", "Filter by genre: " + genreDisplayLabel(g));
+      chip.setAttribute("aria-pressed", String(activeGenre === g));
+      chips.append(chip);
+    }
     for (const m of (x.mechanics ?? []).slice(0,3)) chips.append(el("span",m,"meta-chip"));
     body.append(chips);
   }
@@ -1873,6 +2066,7 @@ async function refresh(id = app.snapshot()) {
   data = latest;
   libraryState();
   platformOptions();
+  if (directory.open) populateDirectoryGenres(activeGenre);
   browse(id);
 }
 async function curate(command) {
@@ -1990,6 +2184,7 @@ function leave(hidden = false) {
   if (previous) {
     tab = previous.tab;
     publisher = previous.publisher;
+    activeGenre = previous.genre || "";
     $("#search").value = previous.search;
     $("#platform").value = previous.platform;
     browse(previous.id);
@@ -2026,6 +2221,8 @@ async function start() {
   // Keep the transport fragment before browse() selects a catalog listing.
   const incomingID = location.hash;
   const params = new URLSearchParams(location.search);
+  const initialGenre = parseGenreParam(location.search);
+  activeGenre = initialGenre;
   [app,data] = await Promise.all([WebWasmApp.load("./launchpad.wasm"),api()]);
   libraryState();
   window.addEventListener("id-saves-restored",({detail})=>{
@@ -2218,8 +2415,8 @@ async function start() {
     accountDialog();
   } else if (accounts && params.get("connected")==="1" && !data.actor.guest) {
     $("#notice").textContent="Signed in to this app · "+short(data.actor.id)+". Return to your game or chat.";
-  } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
-    openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""));
+  } else if (params.get("apps")==="1" || params.has("category") || params.has("q") || (!id && Boolean(initialGenre))) {
+    openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""),initialGenre);
   }
   if (incomingID.startsWith("#collection=")) {
     try {
