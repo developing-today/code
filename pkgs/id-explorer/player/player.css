@@ -2402,6 +2402,43 @@ body[data-embed="cabinet"] #surface {
   margin: 0.5rem auto;
   object-fit: contain;
 }
+
+#controls #keys.abyss-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  width: min(100%, 510px);
+  margin: 0 auto;
+}
+#keys.abyss-controls button {
+  min-width: 0;
+  padding: 4px;
+  touch-action: manipulation;
+  user-select: none;
+  font-size: 0.84rem;
+}
+#controls #keys.abyss-controls :is([data-key="w"], [data-key="a"], [data-key="s"], [data-key="d"]) {
+  background: #19465c;
+  color: #91ffe1;
+  font-size: 1.38rem;
+}
+#surface.abyss-surface .plain-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  font-size: 0.82rem;
+}
+#surface.abyss-surface .grid-footer {
+  color: #ffde85;
+  font: 0.92rem / 1.35 system-ui;
+}
+#surface.abyss-surface button {
+  margin: 3px;
+  min-height: 44px;
+}
+#surface.abyss-surface .grid-canvas-art {
+  touch-action: manipulation;
+}
 #surface .grid-footer,
 #surface .grid-heading {
   display: block;
