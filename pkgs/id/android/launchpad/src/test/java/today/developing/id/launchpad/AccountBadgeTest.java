@@ -35,5 +35,17 @@ public final class AccountBadgeTest {
                 AccountBadge.announcementMode(AppSession.GUEST, second.description));
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE,
                 AccountBadge.announcementMode(AppSession.GUEST, AppSession.GUEST.description));
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE,
+                AccountBadge.announcementMode(null, first.description));
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,
+                AccountBadge.announcementMode(AppSession.GUEST, null));
+    }
+
+    @Test public void contentDescriptionFallsBackToUnverifiedWhenNull() {
+        assertEquals(AppSession.GUEST.description + " Open app account",
+                AccountBadge.contentDescription(AppSession.GUEST));
+        assertEquals(AppSession.UNVERIFIED.description + " Open app account",
+                AccountBadge.contentDescription(null));
+        assertEquals(false, AccountBadge.offerReturning(null, ""));
     }
 }

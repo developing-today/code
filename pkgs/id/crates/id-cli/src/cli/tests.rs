@@ -147,7 +147,12 @@ fn test_cli_parse_compact_retention() {
             let cli = try_parse_on_big_stack(["id", "compact"]).unwrap();
             assert!(matches!(
                 cli.command,
-                Some(Command::Compact { json: false, retain_recent })
+                Some(Command::Compact {
+                    json: false,
+                    retain_recent,
+                    redb: false,
+                    data_dir: None,
+                })
                     if retain_recent == crate::commands::compact::DEFAULT_RETAIN_RECENT
             ));
             let cli = try_parse_on_big_stack([
@@ -165,7 +170,9 @@ fn test_cli_parse_compact_retention() {
                 cli.command,
                 Some(Command::Compact {
                     json: true,
-                    retain_recent: 0
+                    retain_recent: 0,
+                    redb: false,
+                    data_dir: None,
                 })
             ));
             for invalid in ["-1", "not-a-number", "4294967296"] {
@@ -3212,6 +3219,39 @@ fn test_world_client_commands_never_dispatch_serve() {
 }
 
 #[test]
+fn world_announce_accepts_complete_pre_join_facts_inputs() {
+    let node = "ab".repeat(32);
+    let parsed = Cli::try_parse_from([
+        "id",
+        "world",
+        "announce",
+        "--key-file",
+        "world.key",
+        "--node",
+        &node,
+        "--name",
+        "Harbor",
+        "--ruleset",
+        "harbor-rules-v1",
+        "--capability",
+        "chat.say",
+        "--capability",
+        "players.list",
+        "--persistence-policy",
+        "local-durable",
+        "--platform",
+        "roc-world",
+        "--facts-epoch",
+        "2",
+    ]);
+
+    assert!(
+        parsed.is_ok(),
+        "pre-join facts flags should parse: {parsed:?}"
+    );
+}
+
+#[test]
 fn test_cli_parse_world_roles_and_list_json() {
     let node = "a".repeat(64);
     let cli = parse_on_big_stack([
@@ -4402,6 +4442,9 @@ fn test_cli_parse_hosted_actions() {
             HostedCommand::Heads { .. } => 0,
             HostedCommand::Push { .. } => 1,
             HostedCommand::Pull { .. } => 2,
+            HostedCommand::Sync { .. } | HostedCommand::Custody { .. } => {
+                unreachable!("unexpected hosted subcommand: {action}")
+            }
         };
         assert_eq!(index, expect, "{action}");
         let target = command.target();

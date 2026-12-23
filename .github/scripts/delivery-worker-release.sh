@@ -235,7 +235,7 @@ done
 # Strict validation before any subprocess, network request, or file write.
 [[ -n ${SEEN[--unit]:-} ]] || usage_error "missing required --unit"
 [[ -n ${SEEN[--sha]:-} ]] || usage_error "missing required --sha"
-[[ -n ${SEEN[--artifact - digest]:-} ]] || usage_error "missing required --artifact-digest"
+[[ -n ${SEEN["--artifact-digest"]:-} ]] || usage_error "missing required --artifact-digest"
 [[ $UNIT =~ ^[a-z0-9][a-z0-9._-]{0,62}$ ]] || usage_error "invalid --unit: $UNIT"
 [[ $SHA =~ ^[0-9a-f]{40}$ ]] || usage_error "--sha must be a 40-char lowercase hex commit SHA"
 [[ $ARTIFACT_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || usage_error "--artifact-digest must match sha256:<64-lowercase-hex>"

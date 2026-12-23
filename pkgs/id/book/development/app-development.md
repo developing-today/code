@@ -79,6 +79,28 @@ do not assume it ships in a generated project. Open the package's public
 consumer fixture and test the same import on the pinned Fleet toolchain.
 A catalogue hit tells you what you can look up, not what a host can run.
 
+Use the package inventory when you know the library rather than the
+function name. From `pkgs/id`:
+
+```sh
+python3 scripts/roc-kit.py packages --package id-sim-sdk --json
+python3 scripts/roc-kit.py packages --without-consumers --json
+python3 scripts/roc-kit.py packages --consumer-manifest packages/id-qr/tests/package.roc --json
+python3 scripts/roc_package_import_policy.py --require-zero-dependency id-sim-sdk --json
+```
+
+The first command reports the manifest, exported modules, source import
+classification, and observed consumer manifests. The second shows gaps
+in recognized consumer coverage. The third searches in reverse: it lists
+packages that the specified consumer manifest imports. Use a path relative
+to `pkgs/id` for the consumer manifest, but an exact package name such as
+`id-sim-sdk` for `--require-zero-dependency`, not a directory path.
+
+The standalone audit and package inventory both enforce the required
+pure SDK classification. That check is source evidence, not a successful
+compile or proof of host support. Keep the consumer fixture and its pinned
+Fleet test receipt as separate evidence.
+
 Keep the game or app rules in the pure core. For a score table, let the core
 produce a final score from recorded inputs. Put submission, identity, retry,
 and the service's acceptance result in the host wrapper. Treat chat the same
@@ -424,6 +446,26 @@ Further reading for apps that grow beyond a single self-contained model:
 - [Data: store pluralism, graph access patterns, and namespaces](../research/research-data.md) — content-addressed blob objects (`id.blob/v1`), graph-native journals (`id.journal/v1`), and per-namespace store profiles.
 - [Graph access, live query, and OCAP: who may ask the graph what](../research/research-graph-access.md) — live queries, external graph edits, and query capabilities.
 - [Apps: kinds not yet built, a starter library, and fantasy consoles](../research/research-apps.md) — graph-manipulating app kinds, user-supplied assets, and the starter conformance library.
+
+### Verify a line-mode game before listing another host
+
+A turn-based game can have `line_mode = true` without advertising any of the protocol hosts below. The [generated app roster](../reference/app-roster.md) records manifest declarations, not a live test. The five protocol hosts here are also distinct from the five catalog matrix columns (`web`, `world`, `stdio`, `native`, and `android`).
+
+Start with **Go, Shogi, Sokoban, Minesweeper, or Nonogram Picross**: their manifests declare line mode and stdio, which gives you a reference transcript. Reversi and Backgammon declare line mode but not stdio; don't assume that they have the same reference entry point.
+
+1. Choose an explicit seed, one legal move, one rejected move, and a saved position. Record the initial view, the result of each move, and the restored view on a supported reference host. Use the game's documented commands.
+2. Exercise the same sequence against each candidate host on a GitHub-hosted Fleet runner. Compare player-visible board coordinates, next turn, legal actions and restore behavior. Compare semantics rather than HTML, ANSI or protocol framing byte for byte.
+3. Advertise only the hosts that passed. Check the [roster generator](../../scripts/app_roster.py), [catalog tests](../../scripts/test_roc_kit_catalog.py), and [store discovery tests](../../../id-explorer/test/store-discovery.test.mjs) on that revision; keep the protocol receipts separate from those metadata checks.
+
+| Candidate | What the receipt needs to show |
+| --- | --- |
+| [HTML](../../examples/roc-html/README.md) | Read the board and submit one legal move through the semantic HTML page without Wasm. |
+| [Gopher](../../examples/roc-gopher/README.md) | Read the full board as a text item or menu, then exercise a usable selector or input route for the move. A rendered menu alone is not interactive parity. |
+| [Gemini](../../examples/roc-gemini/README.md) | Fetch the Gemtext view over the native protocol and exercise the move using a link or input prompt. |
+| [Telnet](../../examples/roc-telnet/README.md) | Exercise line mode on loopback with an ordinary line command and readable board output. Do not change the plaintext non-loopback policy for a test. |
+| [SSH](../../examples/roc-ssh/README.md) | Verify the per-app text route and complete the command sequence with terminal styling disabled. |
+
+A format-only test or a demo app that passes does not verify a specific game's route. Leave unverified targets off the manifest and say which action or transport is still missing.
 
 ## Minimal-boilerplate run, settings, snapshot, and 5-host discovery contracts
 

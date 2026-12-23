@@ -3,6 +3,8 @@ id = "semver-range"
 name = "SemVer Range Calculator"
 version = "0.1.0"
 description = "Find the highest compatible version, inspect matches, and save repeatable queries."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

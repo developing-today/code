@@ -22,12 +22,27 @@ const solo = new Map([
   ["space-invaders", { player:"player", phase:"lost", outcome:"game_over" }],
   ["trio-drop",      { player:"player", phase:"over", outcome:"finished", max:999999 }],
 ]);
+// Super native JS-reducer games (`super/lanterns.mjs`, `super/rally.mjs`).
+// Kept distinct from `solo` so `scoreGame()` in `src/score-verifier.mjs`
+// continues routing them through `super/sdk.mjs` / `JS_REDUCERS` instead of
+// the WASM `roc-web-wasm` verifier. Pool is explicitly excluded.
+const superBoards = new Map([
+  ["lanterns", { max: 5575, step: 5, metric: "points", order: "desc" }],
+  ["rally",    { max: 9999, step: 1, metric: "points", order: "desc" }],
+]);
 export const hasSoloBoard = id => solo.has(id);
-export const maxPoints = id => solo.get(id)?.max ?? 1e9;
+export const hasSuperBoard = id => superBoards.has(id);
+export const superBoardRule = id => superBoards.get(id) ?? null;
+export const maxPoints = id => solo.get(id)?.max ?? superBoards.get(id)?.max ?? 1e9;
 
 export function validPoints(id, score) {
-  return Number.isSafeInteger(score) && score >= 0 && score <= maxPoints(id) &&
-    (id !== "bricks" || score % 10 === 0);
+  if (typeof score !== "number" || !Number.isSafeInteger(score) || score < 0 || score > maxPoints(id)) {
+    return false;
+  }
+  if (id === "bricks") return score % 10 === 0;
+  const superRule = superBoards.get(id);
+  if (superRule) return score % superRule.step === 0;
+  return true;
 }
 
 export function soloFinished(id, record) {

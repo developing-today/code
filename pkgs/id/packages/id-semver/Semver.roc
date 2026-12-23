@@ -22,6 +22,97 @@ Semver := {}.{
             Ok(b) => Ok(order(a, b))
         }
     }
+
+    ## Render a parsed version back to its canonical SemVer 2.0.0 string.
+    ## Build metadata is not retained on Version and is therefore omitted.
+    format : Version -> Str
+    format = |version| {
+        core = format_core(version)
+        if List.is_empty(version.prerelease) {
+            core
+        } else {
+            Str.concat(Str.concat(core, "-"), Str.join_with(version.prerelease, "."))
+        }
+    }
+
+    ## Return the same validated numeric core, without prerelease or build.
+    ## This is a preview string, not a bump or a release action.
+    release_core : Str -> Try(Str, [InvalidVersion])
+    release_core = |text| match parse_version(text) {
+        Err(reason) => Err(reason)
+        Ok(version) => Ok(format_core(version))
+    }
+
+    ## True when the parsed version includes one or more prerelease identifiers.
+    is_prerelease : Version -> Bool
+    is_prerelease = |version| !List.is_empty(version.prerelease)
+
+    ## True for stable releases (major >= 1 and no prerelease identifiers).
+    is_stable : Version -> Bool
+    is_stable = |version| List.is_empty(version.prerelease) and version.major != "0"
+
+    CorePart := [Major, Minor, Patch].{}
+    BumpFailure := [InvalidVersion, ResultTooLong].{}
+
+    ## Increment the selected core field and zero the fields below it.
+    ## This always bumps the numeric core, even for prerelease input.
+    bump_core : Str, CorePart -> Try(Str, BumpFailure)
+    bump_core = |source, part| match parse_version(source) {
+        Err(_) => Err(BumpFailure.InvalidVersion)
+        Ok(version) => {
+            result = match part {
+                CorePart.Major => Str.join_with([increment_digits(version.major), "0", "0"], ".")
+                CorePart.Minor => Str.join_with([version.major, increment_digits(version.minor), "0"], ".")
+                CorePart.Patch => Str.join_with([version.major, version.minor, increment_digits(version.patch)], ".")
+            }
+            if Str.count_utf8_bytes(result) > 512 { Err(BumpFailure.ResultTooLong) } else { Ok(result) }
+        }
+    }
+
+    ChangeKind := [Major, Minor, Patch, Prerelease, Equivalent].{}
+
+    ## Highest differing precedence field, plus the left operand's
+    ## relation to the right operand. Build metadata is ignored.
+    change : Str, Str -> Try({ kind : ChangeKind, precedence : Precedence }, [InvalidLeft, InvalidRight])
+    change = |left, right| match parse_version(left) {
+        Err(_) => Err(InvalidLeft)
+        Ok(a) => match parse_version(right) {
+            Err(_) => Err(InvalidRight)
+            Ok(b) => {
+                precedence = order(a, b)
+                kind = if a.major != b.major { ChangeKind.Major }
+                else if a.minor != b.minor { ChangeKind.Minor }
+                else if a.patch != b.patch { ChangeKind.Patch }
+                else { match precedence {
+                    Same => ChangeKind.Equivalent
+                    _ => ChangeKind.Prerelease
+                } }
+                Ok({ kind, precedence })
+            }
+        }
+    }
+}
+
+format_core : Version -> Str
+format_core = |version| Str.join_with([version.major, version.minor, version.patch], ".")
+
+increment_digits : Str -> Str
+increment_digits = |text| {
+    bytes = Str.to_utf8(text)
+    Str.from_utf8_lossy(carry_digits(bytes, List.len(bytes), 0))
+}
+
+carry_digits : List(U8), U64, U64 -> List(U8)
+carry_digits = |bytes, prefix_count, zero_count| {
+    if prefix_count == 0 { List.prepend(List.repeat(48.U8, zero_count), 49) }
+    else {
+        next = List.get(bytes, prefix_count - 1) ?? 48
+        if next == 57 { carry_digits(bytes, prefix_count - 1, zero_count + 1) }
+        else {
+            prefix = List.take_first(bytes, prefix_count - 1)
+            List.concat(List.append(prefix, next + 1), List.repeat(48.U8, zero_count))
+        }
+    }
 }
 
 digit : U8 -> Bool

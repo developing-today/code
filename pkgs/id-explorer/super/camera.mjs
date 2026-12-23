@@ -48,6 +48,8 @@ export function watchInsets(doc){
 
 const clamp=(v,low,high)=>low>high?(low+high)/2:Math.max(low,Math.min(v,high))
 const exterior={left:-1460,top:220,right:3072,bottom:5336}
+const BACKROOM_MIN_X=-72,BACKROOM_MAX_X=840
+const isBackroomBounds=b=>Boolean(b&&(b.name==='Backroom'||(b.left===BACKROOM_MIN_X&&b.right===BACKROOM_MAX_X)))
 
 // The center in the previous frame includes a rounded rendering origin.
 // Integrate at full precision to avoid a slow frame-rate-dependent stall.
@@ -77,9 +79,21 @@ export function cameraFrame(previous,player,hotel,{
   const minY=p.y+(H/2-yMax)/z,maxY=p.y+(H/2-yMin)/z
   tx=clamp(tx,p.x-xRange,p.x+xRange)
   ty=clamp(ty,minY,maxY)
-  const roomBounds=p.y>=220&&!riding&&!reduced?hotel.bounds(p.x,p.y):null
+  let rawBounds=p.y>=220&&!riding?hotel.bounds(p.x,p.y):null
+  if(rawBounds?.name==='Arcade'){
+    // The open south aisle continues into the Atrium. Follow across it
+    // without pushing the view a half-screen north. Ease in the eastern
+    // partition only as we approach the Backroom door (y=1250..1370).
+    const aisle=clamp((p.y-1370)/(rawBounds.bottom-1370),0,1)
+    rawBounds={...rawBounds,bottom:exterior.bottom,right:rawBounds.right+w/2*aisle}
+  }
+  const pinBackroomEast=Boolean(rawBounds&&isBackroomBounds(rawBounds)&&w>rawBounds.right-rawBounds.left)
+  const roomBounds=reduced&&!pinBackroomEast?null:rawBounds
   if(roomBounds){
-    tx=clamp(tx,roomBounds.left+w/2,roomBounds.right-w/2)
+    // Pin Backroom east wall flush to the right screen edge on wide viewports (S11.10).
+    tx=pinBackroomEast
+      ?roomBounds.right-w/2
+      :clamp(tx,roomBounds.left+w/2,roomBounds.right-w/2)
     ty=clamp(ty,roomBounds.top+h/2,roomBounds.bottom-h/2)
   }
   const snap=!previous||previous.w!==w||previous.h!==h||riding||reduced||
@@ -96,14 +110,14 @@ export function cameraFrame(previous,player,hotel,{
     const rLeft=roomBounds.left+w/2,rRight=roomBounds.right-w/2
     const rTop=roomBounds.top+h/2,rBottom=roomBounds.bottom-h/2
     if(snap||previous.y<220){
-      cx=clamp(cx,rLeft,rRight)
+      cx=pinBackroomEast?rRight:clamp(cx,rLeft,rRight)
       cy=clamp(cy,rTop,rBottom)
     }else{
       if(rLeft>rRight)cx=clamp(cx,Math.min(previous.cx,tx),Math.max(previous.cx,tx))
       else cx=clamp(cx,Math.min(previous.cx,rLeft),Math.max(previous.cx,rRight))
       if(rTop>rBottom)cy=clamp(cy,Math.min(previous.cy,ty),Math.max(previous.cy,ty))
       else cy=clamp(cy,Math.min(previous.cy,rTop),Math.max(previous.cy,rBottom))
-      if(w<=exterior.right-exterior.left)cx=clamp(cx,exterior.left+w/2,exterior.right-w/2)
+      if(!pinBackroomEast&&w<=exterior.right-exterior.left)cx=clamp(cx,exterior.left+w/2,exterior.right-w/2)
       if(h<=exterior.bottom-exterior.top)cy=clamp(cy,exterior.top+h/2,exterior.bottom-h/2)
     }
   }else if(!snap){
@@ -119,6 +133,8 @@ export function cameraFrame(previous,player,hotel,{
     const canClampX=(snap||previous.y<220||
       (previous.cx>=roomBounds.left+w/2-.5&&previous.cx<=roomBounds.right-w/2+.5))&&
       roomBounds.right-roomBounds.left>=w
+    const canPinEast=pinBackroomEast&&(snap||previous.y<220||
+      previous.cx<=roomBounds.right-w/2+.5)
     const canClampY=(snap||previous.y<220||
       (previous.cy>=roomBounds.top+h/2-.5&&previous.cy<=roomBounds.bottom-h/2+.5))&&
       roomBounds.bottom-roomBounds.top>=h
@@ -126,7 +142,10 @@ export function cameraFrame(previous,player,hotel,{
       const minDx=Math.ceil((w-roomBounds.right)*scale)
       const maxDx=Math.floor(-roomBounds.left*scale)
       if(minDx<=maxDx)dx=clamp(dx,minDx,maxDx)
-    }else if(exterior.right-exterior.left>=w&&previous&&previous.y>=220){
+    }else if(canPinEast){
+      const minDx=Math.ceil((w-roomBounds.right)*scale)
+      if(dx<minDx)dx=minDx
+    }else if(!pinBackroomEast&&exterior.right-exterior.left>=w&&previous&&previous.y>=220){
       const minDx=Math.ceil((w-exterior.right)*scale)
       const maxDx=Math.floor(-exterior.left*scale)
       if(minDx<=maxDx)dx=clamp(dx,minDx,maxDx)

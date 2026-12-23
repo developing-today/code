@@ -113,6 +113,101 @@ else
   echo "ok - decoy repo untouched"
 fi
 
+# Dual-file matrix sync: non-aliased w1 and aliased mcpx -> mcpx-worker
+# (including null -> SHA), keeping formatting intact in one commit.
+mkdir -p "$TMP/sync/pm-stack/platform" "$TMP/sync/deploy"
+cat >"$TMP/sync/pm-stack/platform/workers.json" <<'JSON'
+{
+  "workers": [
+    {"name": "w1", "deploy": "old", "workflow": "x.yml", "lastDeployedCommit": "0000000000000000000000000000000000000000"},
+    {"name": "mcpx", "deploy": "old", "workflow": "m.yml", "lastDeployedCommit": null}
+  ]
+}
+JSON
+cat >"$TMP/sync/deploy/workers-migration-matrix.json" <<'JSON'
+{
+  "schema": "workers-migration-matrix/v1",
+  "units": [
+    {
+      "unit_id": "mcpx-worker",
+      "last_deployed_commit": null
+    },
+    {
+      "unit_id": "w1",
+      "last_deployed_commit": "0000000000000000000000000000000000000000"
+    }
+  ]
+}
+JSON
+git -C "$TMP/sync" init -q -b main
+git -C "$TMP/sync" config user.email test@example.invalid
+git -C "$TMP/sync" config user.name test
+git -C "$TMP/sync" add -A
+git -C "$TMP/sync" commit -qm init
+git init -q --bare -b main "$TMP/sync-bare.git"
+git -C "$TMP/sync" remote add origin "$TMP/sync-bare.git"
+git -C "$TMP/sync" push -q origin main
+
+if (cd "$TMP/sync" && env WORKER=w1 DEPLOYED_COMMIT=1111111111111111111111111111111111111111 \
+  bash "$SCRIPT_DIR/record-worker-deploy.sh" >/dev/null 2>&1); then
+  echo "ok - dual-file sync succeeded for w1"
+else
+  note_fail "dual-file sync should succeed for w1"
+fi
+if grep -q '"1111111111111111111111111111111111111111"' "$TMP/sync/deploy/workers-migration-matrix.json"; then
+  echo "ok - matrix updated for w1"
+else
+  note_fail "matrix should be updated for w1"
+fi
+if (cd "$TMP/sync" && env WORKER=mcpx DEPLOYED_COMMIT=2222222222222222222222222222222222222222 \
+  bash "$SCRIPT_DIR/record-worker-deploy.sh" >/dev/null 2>&1); then
+  echo "ok - dual-file sync succeeded for aliased mcpx"
+else
+  note_fail "dual-file sync should succeed for aliased mcpx"
+fi
+if grep -q '"2222222222222222222222222222222222222222"' "$TMP/sync/deploy/workers-migration-matrix.json"; then
+  echo "ok - matrix updated null->SHA for mcpx-worker"
+else
+  note_fail "matrix should update null->SHA for mcpx-worker"
+fi
+if [ "$(git -C "$TMP/sync" show --stat --pretty='' HEAD | grep -cE 'workers\.json|workers-migration-matrix\.json')" -eq 2 ]; then
+  echo "ok - both files updated atomically in one commit"
+else
+  note_fail "both registry files should land in the same commit"
+fi
+
+# WORKERS_MATRIX_JSON traversal and symlink refusals (#24042).
+printf '{"units":[]}\n' >"$TMP/outside/matrix.json"
+ln -s "$TMP/outside/matrix.json" "$TMP/sync/deploy/link-matrix.json"
+if (cd "$TMP/sync" && env WORKER=w1 DEPLOYED_COMMIT=3333333333333333333333333333333333333333 \
+  WORKERS_MATRIX_JSON=deploy/link-matrix.json \
+  bash "$SCRIPT_DIR/record-worker-deploy.sh" >/dev/null 2>&1); then
+  note_fail "symlinked WORKERS_MATRIX_JSON should be refused"
+else
+  echo "ok - symlinked WORKERS_MATRIX_JSON refused"
+fi
+if (cd "$TMP/sync" && env WORKER=w1 DEPLOYED_COMMIT=3333333333333333333333333333333333333333 \
+  WORKERS_MATRIX_JSON=../outside/matrix.json \
+  bash "$SCRIPT_DIR/record-worker-deploy.sh" >/dev/null 2>&1); then
+  note_fail ".. WORKERS_MATRIX_JSON should be refused"
+else
+  echo "ok - .. WORKERS_MATRIX_JSON refused"
+fi
+if (cd "$TMP/sync" && env WORKER=w1 DEPLOYED_COMMIT=3333333333333333333333333333333333333333 \
+  WORKERS_MATRIX_JSON="$TMP/outside/matrix.json" \
+  bash "$SCRIPT_DIR/record-worker-deploy.sh" >/dev/null 2>&1); then
+  note_fail "absolute WORKERS_MATRIX_JSON should be refused"
+else
+  echo "ok - absolute WORKERS_MATRIX_JSON refused"
+fi
+if (cd "$TMP/sync" && env WORKER=w1 DEPLOYED_COMMIT=3333333333333333333333333333333333333333 \
+  WORKERS_MATRIX_JSON=deploy/does-not-exist.json \
+  bash "$SCRIPT_DIR/record-worker-deploy.sh" >/dev/null 2>&1); then
+  note_fail "explicit missing WORKERS_MATRIX_JSON should be refused"
+else
+  echo "ok - explicit missing WORKERS_MATRIX_JSON refused"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "record-worker-deploy.test: $failures failure(s)" >&2
   exit 1

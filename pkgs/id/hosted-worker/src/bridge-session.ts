@@ -286,8 +286,27 @@ function frame(tag: number, payload: Uint8Array): Uint8Array {
   return out;
 }
 
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+const HELD_EVENT_CONCURRENCY = 32;
+
+async function fetchHeldEventsInChunks(
+  events: SyncEventStore,
+  ids: readonly string[],
+): Promise<(HeldEvent | null)[]> {
+  const out: (HeldEvent | null)[] = new Array(ids.length);
+  for (let i = 0; i < ids.length; i += HELD_EVENT_CONCURRENCY) {
+    const slice = ids.slice(i, i + HELD_EVENT_CONCURRENCY);
+    const results = await Promise.all(slice.map((id) => events.heldEvent(id)));
+    for (let j = 0; j < results.length; j++) {
+      out[i + j] = results[j];
+    }
+  }
+  return out;
+}
+
 function jsonFrame(tag: number, value: unknown): Uint8Array {
-  return frame(tag, new TextEncoder().encode(JSON.stringify(value)));
+  return frame(tag, TEXT_ENCODER.encode(JSON.stringify(value)));
 }
 
 /**
@@ -298,7 +317,7 @@ function jsonFrame(tag: number, value: unknown): Uint8Array {
  * refusal names the repeated key, in the native gate's vocabulary.
  */
 export function parseJson(payload: Uint8Array): unknown {
-  const text = new TextDecoder().decode(payload);
+  const text = TEXT_DECODER.decode(payload);
   const value: unknown = JSON.parse(text);
   assertNoDuplicateKeys(text);
   return value;
@@ -580,7 +599,7 @@ export class BridgeSessionServer {
       return;
     }
     const { nonce } = issueNonce(this.opts.store, this.now());
-    this.send(frame(TAG.challenge, new TextEncoder().encode(nonce)));
+    this.send(frame(TAG.challenge, TEXT_ENCODER.encode(nonce)));
   }
 
   /** The session's state between messages (#15484). */
@@ -737,13 +756,17 @@ export class BridgeSessionServer {
   }
 
   private async onWant(payload: Uint8Array): Promise<void> {
-    const ids = parseJson(payload) as string[];
-    if (!Array.isArray(ids) || ids.length > this.limits.maxWantIds) {
+    const rawIds = parseJson(payload);
+    if (!Array.isArray(rawIds) || rawIds.length > this.limits.maxWantIds) {
       return this.fail("want_too_large", `a want may name at most ${this.limits.maxWantIds} ids`);
     }
+    if (!rawIds.every((id): id is string => typeof id === "string")) {
+      return this.fail("want_invalid", "every want entry must be a string event id");
+    }
+    const uniqueIds = [...new Set(rawIds)];
+    const lookedUp = await fetchHeldEventsInChunks(this.events, uniqueIds);
     const held: Uint8Array[] = [];
-    for (const id of ids) {
-      const event = await this.events.heldEvent(id);
+    for (const event of lookedUp) {
       if (event) held.push(event.bytes);
     }
     this.sendBatches(held);
@@ -751,11 +774,16 @@ export class BridgeSessionServer {
     // Answering done: now the store asks for what it learned it is
     // missing (bounded like any want). The client answers with
     // batches and its own WANT_END, then closes with DONE.
+    const learnedIds = [...this.learned];
     const missing: string[] = [];
-    for (const id of this.learned) {
-      if (!(await this.events.heldEvent(id))) missing.push(id);
+    for (let i = 0; i < learnedIds.length && missing.length < this.limits.maxWantIds; i += HELD_EVENT_CONCURRENCY) {
+      const chunk = learnedIds.slice(i, i + HELD_EVENT_CONCURRENCY);
+      const results = await Promise.all(chunk.map((id) => this.events.heldEvent(id)));
+      for (let j = 0; j < results.length && missing.length < this.limits.maxWantIds; j++) {
+        if (!results[j]) missing.push(chunk[j]);
+      }
     }
-    this.send(jsonFrame(TAG.want, missing.slice(0, this.limits.maxWantIds)));
+    this.send(jsonFrame(TAG.want, missing));
   }
 
   private sendBatches(events: Uint8Array[]): void {
@@ -792,9 +820,21 @@ export class BridgeSessionServer {
       outboxHooks: this.opts.outboxHooks,
       preflight: async (events) => {
         if (!this.opts.guardBatch) return;
-        let newBytes = 0;
+        const uniqueEvents: SignedEvent[] = [];
+        const seenIds = new Set<string>();
         for (const event of events) {
-          if (!(await this.events.heldEvent(event.id))) newBytes += event.bytes.length;
+          if (!seenIds.has(event.id)) {
+            seenIds.add(event.id);
+            uniqueEvents.push(event);
+          }
+        }
+        const existing = await fetchHeldEventsInChunks(
+          this.events,
+          uniqueEvents.map((event) => event.id),
+        );
+        let newBytes = 0;
+        for (let i = 0; i < uniqueEvents.length; i++) {
+          if (!existing[i]) newBytes += uniqueEvents[i].bytes.length;
         }
         const verdict = await this.opts.guardBatch(newBytes);
         if (verdict === false) {
@@ -911,7 +951,7 @@ export class BridgeClient {
     const store = this.opts.store;
     // AUTH: answer the server's challenge with the ID-key proof.
     const challenge = await this.nextTag(TAG.challenge);
-    const nonce = new TextDecoder().decode(challenge);
+    const nonce = TEXT_DECODER.decode(challenge);
     const transcriptBytes = authTranscript(this.opts.bindingId, nonce, "ws", bodyHashHex(new Uint8Array(0)));
     const signature = await this.opts.key.sign(transcriptBytes);
     this.transport.send(jsonFrame(TAG.auth, { nonce, signature: bytesToHex(signature) }));
@@ -932,7 +972,7 @@ export class BridgeClient {
     const learned = new Set<string>();
     const authored: { author: string; id: string }[] = [];
     let spent = 0;
-    let myParty = new RangeParty(store.syncEntries());
+    const myParty = new RangeParty(store.syncEntries());
     let msg: RangeEntry[] = [myParty.fullRange()];
     let sentSkip = false;
     let receivedSkip = false;
@@ -957,7 +997,6 @@ export class BridgeClient {
         msg = [{ upper: null, mode: { t: "skip" } }];
         continue;
       }
-      myParty = new RangeParty(store.syncEntries());
       msg = myParty.respond(flight, this.params, learned);
     }
 

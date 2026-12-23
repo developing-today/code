@@ -265,6 +265,29 @@ pub fn blob_events_with_blocks_and_range_budgets<A: WorldAccess>(
     local_readers: BTreeSet<EndpointId>,
     range_budget_policy: BudgetPolicy,
 ) -> EventSender {
+    blob_events_with_blocks_and_range_budgets_and_activity(
+        access,
+        policy,
+        writes,
+        blocks,
+        local_readers,
+        range_budget_policy,
+        None,
+    )
+}
+
+/// [`blob_events_with_blocks_and_range_budgets`], with an optional observer
+/// called when an authorized transfer begins sending a blob. The observer is
+/// intended for local cache-recency bookkeeping and must not affect the verdict.
+pub fn blob_events_with_blocks_and_range_budgets_and_activity<A: WorldAccess>(
+    access: Arc<A>,
+    policy: BlobPolicy,
+    writes: AccessPolicy,
+    blocks: Option<Arc<dyn BlockList>>,
+    local_readers: BTreeSet<EndpointId>,
+    range_budget_policy: BudgetPolicy,
+    activity: Option<Arc<dyn Fn(Hash) + Send + Sync>>,
+) -> EventSender {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<ProviderMessage>(64);
     let mask = EventMask {
         connected: ConnectMode::Notify,
@@ -325,7 +348,12 @@ pub fn blob_events_with_blocks_and_range_budgets<A: WorldAccess>(
                             track_updates = insert_range_budget_context(
                                 &range_requests,
                                 key,
-                                RangeBudgetContext::new(id, worlds_by_hash, local),
+                                RangeBudgetContext::new(
+                                    id,
+                                    worlds_by_hash,
+                                    local,
+                                    activity.clone(),
+                                ),
                             );
                             if !track_updates {
                                 verdict = Err(AbortReason::RateLimited);
@@ -386,7 +414,12 @@ pub fn blob_events_with_blocks_and_range_budgets<A: WorldAccess>(
                             track_updates = insert_range_budget_context(
                                 &range_requests,
                                 key,
-                                RangeBudgetContext::new(id, worlds_by_hash, local),
+                                RangeBudgetContext::new(
+                                    id,
+                                    worlds_by_hash,
+                                    local,
+                                    activity.clone(),
+                                ),
                             );
                             if !track_updates {
                                 verdict = Err(AbortReason::RateLimited);
@@ -491,18 +524,23 @@ enum RangeTransferState {
     Between,
 }
 
-#[derive(Debug)]
 struct RangeBudgetContext {
     endpoint: EndpointId,
     worlds_by_hash: HashMap<Hash, Vec<String>>,
     fallback_worlds: Vec<String>,
     local: bool,
+    activity: Option<Arc<dyn Fn(Hash) + Send + Sync>>,
     transfer_state: tokio::sync::watch::Receiver<RangeTransferState>,
     transfer_state_tx: tokio::sync::watch::Sender<RangeTransferState>,
 }
 
 impl RangeBudgetContext {
-    fn new(endpoint: EndpointId, worlds_by_hash: HashMap<Hash, Vec<String>>, local: bool) -> Self {
+    fn new(
+        endpoint: EndpointId,
+        worlds_by_hash: HashMap<Hash, Vec<String>>,
+        local: bool,
+        activity: Option<Arc<dyn Fn(Hash) + Send + Sync>>,
+    ) -> Self {
         let fallback_worlds = worlds_by_hash
             .values()
             .flat_map(|worlds| worlds.iter().cloned())
@@ -516,6 +554,7 @@ impl RangeBudgetContext {
             worlds_by_hash,
             fallback_worlds,
             local,
+            activity,
             transfer_state,
             transfer_state_tx,
         }
@@ -556,6 +595,9 @@ fn update_range_transfer_state(
                 .get(&started.hash)
                 .unwrap_or(&context.fallback_worlds)
                 .clone();
+            if let Some(activity) = &context.activity {
+                activity(started.hash);
+            }
             context
                 .transfer_state_tx
                 .send_replace(RangeTransferState::Active(worlds));
@@ -615,6 +657,44 @@ mod tests {
 
     fn blob(n: u8) -> Hash {
         Hash::from_bytes([n; 32])
+    }
+
+    #[test]
+    fn test_started_authorized_transfer_notifies_blob_activity_observer() {
+        let hash = blob(9);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let observer_seen = Arc::clone(&seen);
+        let activity: Arc<dyn Fn(Hash) + Send + Sync> = Arc::new(move |hash| {
+            observer_seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(hash);
+        });
+        let context = RangeBudgetContext::new(
+            id(1),
+            HashMap::from([(hash, vec!["alpha".to_owned()])]),
+            false,
+            Some(activity),
+        );
+        let requests = Arc::new(Mutex::new(HashMap::new()));
+        assert!(insert_range_budget_context(&requests, (1, 2), context));
+
+        update_range_transfer_state(
+            &requests,
+            (1, 2),
+            RequestUpdate::Started(iroh_blobs::provider::events::TransferStarted {
+                index: 0,
+                hash,
+                size: 1024,
+            }),
+        );
+
+        assert_eq!(
+            *seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            [hash]
+        );
     }
 
     /// Membership and references as plain lists, read by both `decide` and [`spec`].

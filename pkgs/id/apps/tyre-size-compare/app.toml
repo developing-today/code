@@ -3,6 +3,8 @@ id = "tyre-size-compare"
 name = "Tyre Size Comparator"
 version = "0.1.0"
 description = "Overall diameter, circumference, sidewall and speedometer error comparisons between two tyre sizes."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

@@ -5,7 +5,8 @@ validated strictly with ``allow_abbrev=False`` before reading any files or
 performing package checks; unaccounted or malformed options exit with status 2.
 
 This is a source guard for the shipped syntax and package roster, not a Roc
-parser, an effects analyzer, or a runtime capability grant.
+parser, an effects analyzer, or a runtime capability grant. The default audit
+requires the designated pure SDKs; callers can require additional packages.
 """
 import argparse
 import json
@@ -17,6 +18,7 @@ import sys
 # no external imports. Additional packages opt in through their header prose.
 ZERO_DEPENDENCY_KIT = frozenset({
     "id-foundation", "id-interaction", "id-runtime", "id-scene", "id-sync", "id-live",
+    "id-rpg-core", "id-economy", "id-social", "id-roguelike", "id-replay-overlay", "id-utility-kit",
 })
 REQUIRED_ZERO_DEPENDENCY = frozenset({"id-sim-sdk"})
 ZERO_DEPENDENCY = re.compile(r"\bzero[- ]dependenc(?:y|ies)\b", re.I)
@@ -97,23 +99,28 @@ def parse_args(argv=None):
                         metavar="PACKAGE", help="require a clean documented package; repeat as needed")
     args = parser.parse_args(argv)
     for name in args.require_zero_dependency:
-        if not name.strip() or "\x00" in name:
-            parser.error("--require-zero-dependency must be a non-empty package name")
+        if re.fullmatch(r"id-[a-z0-9]+(?:-[a-z0-9]+)*", name) is None:
+            parser.error("--require-zero-dependency expects a lower-kebab-case id-* package name")
     return args
+
+
+def required_package_findings(rows, additional=()):
+    """List missing or unclassified required packages in deterministic order."""
+    by_name = {name: label for name, label, _ in rows}
+    findings = []
+    for name in dict.fromkeys([*sorted(REQUIRED_ZERO_DEPENDENCY), *additional]):
+        if name not in by_name:
+            findings.append(f"{name}: required zero-dependency package is missing")
+        elif by_name[name] != "zero-dependency":
+            findings.append(f"{name}: expected zero-dependency classification, found {by_name[name]}")
+    return findings
 
 
 def main(argv=None):
     args = parse_args(argv)
     root = Path(__file__).resolve().parents[1] / "packages"
-    rows, violations = inspect_packages(root)
-    by_name = {name: label for name, label, _ in rows}
-    for name in dict.fromkeys(args.require_zero_dependency):
-        if name not in by_name:
-            violations.append(f"{name}: required zero-dependency package is missing")
-            continue
-        label = by_name[name]
-        if label != "zero-dependency":
-            violations.append(f"{name}: expected zero-dependency classification, found {label}")
+    rows, scan_findings = inspect_packages(root)
+    violations = [*scan_findings, *required_package_findings(rows, args.require_zero_dependency)]
     if args.json:
         report = {
             "format": "id.roc-package-import-policy.v1",

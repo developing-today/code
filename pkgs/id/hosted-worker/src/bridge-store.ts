@@ -184,10 +184,28 @@ export class BridgeStore {
    * knows) — the HELLO announcement and the pull frontier source. */
   heads(authors?: string[]): { author: string; next_seq: number; head: string | null }[] {
     const list = authors ?? this.knownAuthors();
+    if (list.length === 0) return [];
+    if (list.length === 1) {
+      const chain = this.chainOf(list[0]);
+      return [{ author: list[0], next_seq: chain.next_seq, head: chain.head }];
+    }
+    const byAuthor = this.allChains();
     return list.map((author) => {
-      const chain = this.chainOf(author);
-      return { author, next_seq: chain.next_seq, head: chain.head };
+      const chain = byAuthor.get(author);
+      return { author, next_seq: chain?.next_seq ?? 0, head: chain?.head ?? null };
     });
+  }
+
+  private allChains(): Map<string, ChainState> {
+    const map = new Map<string, ChainState>();
+    for (const row of this.sql.exec("SELECT author, next_seq, head, frozen FROM bridge_chains").toArray()) {
+      map.set(row.author as string, {
+        next_seq: Number(row.next_seq),
+        head: (row.head as string | null) ?? null,
+        frozen: Number(row.frozen) !== 0,
+      });
+    }
+    return map;
   }
 
   /** Open fork reports, reconstructed from the tenant DB's fork proof rows.
@@ -251,8 +269,18 @@ export class BridgeStore {
   /** present(native): stored, or a fork proof header. A waiting
    * event is not present. */
   isPresent(id: string): boolean {
-    if (this.isStored(id)) return true;
-    return this.sql.exec("SELECT 1 AS x FROM bridge_proof_ids WHERE id = ?", id).toArray().length > 0;
+    return (
+      this.sql
+        .exec(
+          `SELECT 1 AS x FROM bridge_events WHERE id = ?
+           UNION ALL
+           SELECT 1 AS x FROM bridge_proof_ids WHERE id = ?
+           LIMIT 1`,
+          id,
+          id,
+        )
+        .toArray().length > 0
+    );
   }
 
   storedAt(author: string, seq: number): { id: string; bytes: Uint8Array } | null {
@@ -351,15 +379,18 @@ export class BridgeStore {
   } {
     const chains: Record<string, ChainState> = {};
     const applied: Record<string, string[]> = {};
+    const chainMap = this.allChains();
     for (const author of this.knownAuthors()) {
-      const chain = this.chainOf(author);
+      const chain = chainMap.get(author) ?? { next_seq: 0, head: null, frozen: false };
       chains[author] = chain;
-      const ids: string[] = [];
-      for (let seq = 0; seq < chain.next_seq; seq++) {
-        const at = this.storedAt(author, seq);
-        if (at) ids.push(at.id);
+      if (chain.next_seq <= 0) {
+        applied[author] = [];
+        continue;
       }
-      applied[author] = ids;
+      applied[author] = this.sql
+        .exec("SELECT id FROM bridge_events WHERE author = ? AND seq < ? ORDER BY seq ASC", author, chain.next_seq)
+        .toArray()
+        .map((r) => r.id as string);
     }
     const waiting = this.sql
       .exec("SELECT id FROM bridge_waiting ORDER BY id")
@@ -703,14 +734,17 @@ export class BridgeStore {
   /** The applied prefix is a pure function of stored events and the
    * lowest fork proof; recompute the author's chain row from them. */
   private refreshAuthor(author: string): ChainState {
+    const rows = this.sql
+      .exec("SELECT seq, id FROM bridge_events WHERE author = ? ORDER BY seq ASC", author)
+      .toArray();
     let run = 0;
-    for (;;) {
-      if (!this.storedAt(author, run)) break;
+    for (const row of rows) {
+      if (Number(row.seq) !== run) break;
       run += 1;
     }
     const proof = this.lowestProof(author);
     const next = proof ? Math.min(run, proof.seq) : run;
-    const head = next > 0 ? (this.storedAt(author, next - 1)?.id ?? null) : null;
+    const head = next > 0 ? (rows[next - 1].id as string) : null;
     const chain: ChainState = { next_seq: next, head, frozen: proof !== null };
     this.sql.exec(
       `INSERT OR REPLACE INTO bridge_chains (author, next_seq, head, frozen)
@@ -725,9 +759,15 @@ export class BridgeStore {
 
   private expire(nowMs: number): void {
     const rows = this.sql
-      .exec("SELECT id FROM bridge_waiting WHERE arrived_at + ? <= ?", this.limits.maxAgeMs, nowMs)
+      .exec("SELECT 1 AS x FROM bridge_waiting WHERE arrived_at + ? <= ? LIMIT 1", this.limits.maxAgeMs, nowMs)
       .toArray();
-    for (const r of rows) this.deleteWaiting(r.id as string);
+    if (rows.length === 0) return;
+    this.sql.exec(
+      "DELETE FROM bridge_waiting_by_dep WHERE id IN (SELECT id FROM bridge_waiting WHERE arrived_at + ? <= ?)",
+      this.limits.maxAgeMs,
+      nowMs,
+    );
+    this.sql.exec("DELETE FROM bridge_waiting WHERE arrived_at + ? <= ?", this.limits.maxAgeMs, nowMs);
   }
 
   // ----- helpers ---------------------------------------------------

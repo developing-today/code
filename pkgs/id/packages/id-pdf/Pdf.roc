@@ -161,7 +161,15 @@ Pdf := {}.{
     ## Refuse a document before layout when structure or UTF-8 text is
     ## oversized. This bounds source effort, not the final PDF byte size.
     render_with_budget : Document, Budget -> Try(Str, BudgetError)
-    render_with_budget = |source, limit| match charge_text(limit, source.title) {
+    render_with_budget = |source, limit| match source_usage(source, limit) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(render_str(source))
+    }
+
+    ## Count charged source nodes and UTF-8 input bytes under the same
+    ## admission limits as rendering, without laying out or emitting pages.
+    source_usage : Document, Budget -> Try(Budget, BudgetError)
+    source_usage = |source, limit| match charge_text(limit, source.title) {
         Err(reason) => Err(reason)
         Ok(after_title) => match List.fold_until(source.blocks, Ok(after_title), |progress, block| {
             match progress {
@@ -173,21 +181,147 @@ Pdf := {}.{
             }
         }) {
             Err(reason) => Err(reason)
-            Ok(_) => Ok(render_str(source))
+            Ok(remaining) => Ok({
+                nodes: limit.nodes - remaining.nodes,
+                source_bytes: limit.source_bytes - remaining.source_bytes,
+            })
         }
     }
 
     ## Render a `Document` into a standards-conformant ASCII PDF 1.4 `Str`.
     render_str : Document -> Str
     render_str = |document| {
-        raw_w = if document.page_size.width < 72.U32 { 72.U32 } else { document.page_size.width }
-        raw_h = if document.page_size.height < 72.U32 { 72.U32 } else { document.page_size.height }
-        max_m = (if raw_w < raw_h { raw_w } else { raw_h }) / 3.U32
-        margin_u32 = if document.margin > max_m { max_m } else { document.margin }
+        layout = layout_document(document)
+        assemble_pdf(layout.width, layout.height, finalize_pages(layout.flow))
+    }
 
+    ## Count final pages after applying the same source admission and layout
+    ## as the renderer. This does not assemble PDF objects or streams.
+    page_count_with_budget : Document, Budget -> Try(U64, BudgetError)
+    page_count_with_budget = |source, limit| match source_usage(source, limit) {
+        Err(reason) => Err(reason)
+        Ok(_) => Ok(List.len(finalize_page_ops(layout_document(source).flow)))
+    }
+
+    RenderLimitFailure := [SourceBudgetExceeded(BudgetError), PageLimitExceeded(U64)].{}
+
+    ## Apply source limits first, then refuse a PDF above the page ceiling
+    ## before assembling streams and objects. Layout itself is still performed.
+    render_with_page_limit : Document, Budget, U64 -> Try(Str, RenderLimitFailure)
+    render_with_page_limit = |source, limit, maximum_pages| match source_usage(source, limit) {
+        Err(reason) => Err(RenderLimitFailure.SourceBudgetExceeded(reason))
+        Ok(_) => {
+            layout = layout_document(source)
+            pages = finalize_page_ops(layout.flow)
+            page_count = List.len(pages)
+            if page_count > maximum_pages { Err(RenderLimitFailure.PageLimitExceeded(page_count)) }
+            else { Ok(assemble_pdf(layout.width, layout.height, List.map(pages, |ops| Str.join_with(ops, "\n")))) }
+        }
+    }
+
+    PageWindowFailure := [SourceBudgetExceeded(BudgetError), InvalidWindow, Outside(U64)].{}
+
+    ## Render a nonempty zero-based page interval [start, stop) after
+    ## source admission and full layout. Rebuild object IDs for the slice.
+    render_page_window : Document, Budget, U64, U64 -> Try(Str, PageWindowFailure)
+    render_page_window = |source, limit, start, stop| match source_usage(source, limit) {
+        Err(reason) => Err(PageWindowFailure.SourceBudgetExceeded(reason))
+        Ok(_) => if start >= stop { Err(PageWindowFailure.InvalidWindow) }
+            else {
+                layout = layout_document(source)
+                all_pages = finalize_page_ops(layout.flow)
+                count = List.len(all_pages)
+                if stop > count { Err(PageWindowFailure.Outside(count)) }
+                else {
+                    selected = List.take_first(List.drop_first(all_pages, start), stop - start)
+                    Ok(assemble_pdf(layout.width, layout.height, List.map(selected, |ops| Str.join_with(ops, "\n"))))
+                }
+            }
+    }
+
+    PageRange := { first : U64, last : U64 }.{}
+    PageRangesFailure := [InvalidRange, TooManyPages, Outside(U64)].{}
+
+    ## Validate ordered one-based inclusive ranges from a picker and convert
+    ## them into zero-based indices for render_pages. Overlaps are refused.
+    indices_from_ranges : U64, List(PageRange) -> Try(List(U64), PageRangesFailure)
+    indices_from_ranges = |page_count, ranges| {
+        if List.is_empty(ranges) { Err(PageRangesFailure.InvalidRange) }
+        else if List.len(ranges) > 64 { Err(PageRangesFailure.TooManyPages) }
+        else {
+            initial : Try({ last : U64, indices : List(U64) }, PageRangesFailure)
+            initial = Ok({ last: 0, indices: [] })
+            match List.fold_until(ranges, initial, |progress, selection| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(prior) => if selection.first <= prior.last or selection.last < selection.first {
+                    Break(Err(PageRangesFailure.InvalidRange))
+                } else if selection.last > page_count {
+                    Break(Err(PageRangesFailure.Outside(page_count)))
+                } else {
+                    count = selection.last - selection.first + 1
+                    if count > 64 - List.len(prior.indices) { Break(Err(PageRangesFailure.TooManyPages)) }
+                    else {
+                        indices = List.map_with_index(List.repeat(Bool.True, count), |_, i| selection.first - 1 + i)
+                        Continue(Ok({ last: selection.last, indices: List.concat(prior.indices, indices) }))
+                    }
+                }
+            }) {
+                Err(reason) => Err(reason)
+                Ok(result) => Ok(result.indices)
+            }
+        }
+    }
+
+    PageSelectionFailure := [SourceBudgetExceeded(BudgetError), InvalidSelection, Outside(U64)].{}
+
+    ## Render 1–64 distinct, strictly increasing zero-based page indices.
+    ## Validate the full source and reuse its page layout before emission.
+    render_pages : Document, Budget, List(U64) -> Try(Str, PageSelectionFailure)
+    render_pages = |source, limit, page_indices| match source_usage(source, limit) {
+        Err(reason) => Err(PageSelectionFailure.SourceBudgetExceeded(reason))
+        Ok(_) => if List.is_empty(page_indices) or List.len(page_indices) > 64 {
+            Err(PageSelectionFailure.InvalidSelection)
+        } else {
+            increasing = List.map_with_index(page_indices, |page_index, index|
+                if index == 0 { Bool.True }
+                else { match List.get(page_indices, index - 1) {
+                    Ok(previous) => previous < page_index
+                    Err(_) => Bool.False
+                } })
+            if !List.all(increasing, |valid| valid) {
+                Err(PageSelectionFailure.InvalidSelection)
+            } else {
+                layout = layout_document(source)
+                all_pages = finalize_page_ops(layout.flow)
+                count = List.len(all_pages)
+                if List.any(page_indices, |page_index| page_index >= count) {
+                    Err(PageSelectionFailure.Outside(count))
+                } else {
+                    selected_ops = List.map(page_indices, |page_index| List.get(all_pages, page_index) ?? [])
+                    Ok(assemble_pdf(layout.width, layout.height, List.map(selected_ops, |ops| Str.join_with(ops, "\n"))))
+                }
+            }
+        }
+    }
+
+    ## Report effective dimensions and margins without flowing any content.
+    page_geometry : Document -> { width : U32, height : U32, margin : U32 }
+    page_geometry = |document| {
+        width = if document.page_size.width < 72.U32 { 72.U32 } else { document.page_size.width }
+        height = if document.page_size.height < 72.U32 { 72.U32 } else { document.page_size.height }
+        max_m = (if width < height { width } else { height }) / 3.U32
+        margin = if document.margin > max_m { max_m } else { document.margin }
+        { width, height, margin }
+    }
+
+    layout_document : Document -> { width : U32, height : U32, flow : FlowState }
+    layout_document = |document| {
+        geometry = page_geometry(document)
+        raw_w = geometry.width
+        raw_h = geometry.height
         page_w = U32.to_i64(raw_w)
         page_h = U32.to_i64(raw_h)
-        margin = U32.to_i64(margin_u32)
+        margin = U32.to_i64(geometry.margin)
 
         init_flow : FlowState
         init_flow = {
@@ -206,9 +340,7 @@ Pdf := {}.{
         }
 
         flow_done = List.fold(document.blocks, flow_after_title, layout_block)
-        page_streams = finalize_pages(flow_done)
-
-        assemble_pdf(raw_w, raw_h, page_streams)
+        { width: raw_w, height: raw_h, flow: flow_done }
     }
 
     ## Render a `Document` directly as raw PDF 1.4 bytes (`List(U8)`).
@@ -220,15 +352,17 @@ Pdf := {}.{
     # =========================================================================
 
     finalize_pages : FlowState -> List(Str)
-    finalize_pages = |st| {
-        all_pages = if List.is_empty(st.pages) {
+    finalize_pages = |st| List.map(finalize_page_ops(st), |ops| Str.join_with(ops, "\n"))
+
+    finalize_page_ops : FlowState -> List(List(Str))
+    finalize_page_ops = |st| {
+        if List.is_empty(st.pages) {
             [st.current]
         } else if List.is_empty(st.current) {
             st.pages
         } else {
             List.append(st.pages, st.current)
         }
-        List.map(all_pages, |ops| Str.join_with(ops, "\n"))
     }
 
     flush_page : FlowState -> FlowState
@@ -431,7 +565,7 @@ Pdf := {}.{
                 st
             }
             raw_cell = List.get(cells, idx) ?? ""
-            clipped = truncate_ascii(raw_cell, max_chars)
+            clipped = truncate_text(raw_cell, max_chars)
             text_y = bot_y + 6.I64
             st2 = add_op(st1, text_op(font, font_size, cell_x + 4.I64, text_y, clipped))
             draw_table_cells(st2, cells, idx + 1, col_count, col_w, top_y, bot_y, font, font_size, max_chars)
@@ -526,7 +660,9 @@ Pdf := {}.{
     ## Escape a string for PDF literal text `(...)`:
     ## - `\` -> `\\`, `(` -> `\(`, `)` -> `\)`
     ## - printable ASCII 0x20..0x7E kept verbatim
-    ## - tabs normalized to spaces, control bytes stripped, non-ASCII UTF-8 safely mapped to `?`
+    ## - tabs normalized to spaces and control bytes stripped
+    ## - supported extended WinAnsi glyphs emitted as three-digit octal
+    ## - other non-ASCII UTF-8 safely mapped to `?`
     pdf_escape : Str -> Str
     pdf_escape = |text| {
         bytes = Str.to_utf8(text)
@@ -552,15 +688,18 @@ Pdf := {}.{
                 pdf_escape_loop(bytes, idx + 1, len, List.append(acc, b))
             } else if b < 32 or b == 127 {
                 pdf_escape_loop(bytes, idx + 1, len, acc)
-            } else if b >= 192 and b <= 223 {
-                pdf_escape_loop(bytes, idx + 2, len, List.append(acc, 63.U8))
-            } else if b >= 224 and b <= 239 {
-                pdf_escape_loop(bytes, idx + 3, len, List.append(acc, 63.U8))
-            } else if b >= 240 and b <= 247 {
-                pdf_escape_loop(bytes, idx + 4, len, List.append(acc, 63.U8))
-            } else {
-                pdf_escape_loop(bytes, idx + 1, len, acc)
-            }
+            } else { match extended_winansi(bytes, idx) {
+                Ok(glyph) => {
+                    value = glyph.code
+                    literal = [92, 48 + value / 64, 48 + value / 8 % 8, 48 + value % 8]
+                    pdf_escape_loop(bytes, idx + glyph.width, len, List.concat(acc, literal))
+                }
+                Err(_) => {
+                    width = fallback_width(b)
+                    next = if width > 1 { List.append(acc, 63.U8) } else { acc }
+                    pdf_escape_loop(bytes, idx + width, len, next)
+                }
+            } }
         }
     }
 
@@ -578,7 +717,7 @@ Pdf := {}.{
     wrap_text : Str, U64 -> List(Str)
     wrap_text = |text, max_chars| {
         limit = if max_chars == 0 { 1 } else { max_chars }
-        bytes = normalize_ascii_bytes(Str.to_utf8(text))
+        bytes = normalize_text_bytes(Str.to_utf8(text))
         words = split_words(bytes, 0, List.len(bytes), [])
         if List.is_empty(words) {
             [""]
@@ -587,8 +726,8 @@ Pdf := {}.{
         }
     }
 
-    normalize_ascii_bytes : List(U8) -> List(U8)
-    normalize_ascii_bytes = |bytes| norm_loop(bytes, 0, List.len(bytes), [])
+    normalize_text_bytes : List(U8) -> List(U8)
+    normalize_text_bytes = |bytes| norm_loop(bytes, 0, List.len(bytes), [])
 
     norm_loop : List(U8), U64, U64, List(U8) -> List(U8)
     norm_loop = |bytes, idx, len, acc| {
@@ -602,15 +741,15 @@ Pdf := {}.{
                 norm_loop(bytes, idx + 1, len, List.append(acc, b))
             } else if b < 32 or b == 127 {
                 norm_loop(bytes, idx + 1, len, acc)
-            } else if b >= 192 and b <= 223 {
-                norm_loop(bytes, idx + 2, len, List.append(acc, 63.U8))
-            } else if b >= 224 and b <= 239 {
-                norm_loop(bytes, idx + 3, len, List.append(acc, 63.U8))
-            } else if b >= 240 and b <= 247 {
-                norm_loop(bytes, idx + 4, len, List.append(acc, 63.U8))
-            } else {
-                norm_loop(bytes, idx + 1, len, acc)
-            }
+            } else { match extended_winansi(bytes, idx) {
+                Ok(glyph) => norm_loop(bytes, idx + glyph.width, len,
+                    List.concat(acc, List.sublist(bytes, { start: idx, len: glyph.width })))
+                Err(_) => {
+                    width = fallback_width(b)
+                    next = if width > 1 { List.append(acc, 63.U8) } else { acc }
+                    norm_loop(bytes, idx + width, len, next)
+                }
+            } }
         }
     }
 
@@ -646,11 +785,11 @@ Pdf := {}.{
             }
         } else {
             w = List.get(words, idx) ?? []
-            wlen = List.len(w)
-            clen = List.len(cur)
+            wlen = normalized_glyph_count(w)
+            clen = normalized_glyph_count(cur)
             if wlen > limit {
                 flushed = if clen > 0 { List.append(acc, bytes_to_str(cur)) } else { acc }
-                parts = chunk_bytes(w, 0, wlen, limit, [])
+                parts = chunk_bytes(w, 0, List.len(w), limit, [])
                 pcount = List.len(parts)
                 last_part = List.get(parts, pcount - 1) ?? []
                 init_parts = List.map(List.sublist(parts, { start: 0, len: pcount - 1 }), bytes_to_str)
@@ -671,21 +810,60 @@ Pdf := {}.{
         if start >= len {
             acc
         } else {
-            rem = len - start
-            take = if rem < limit { rem } else { limit }
-            chunk_bytes(bytes, start + take, len, limit, List.append(acc, List.sublist(bytes, { start: start, len: take })))
+            end = normalized_prefix_end(bytes, start, len, limit)
+            chunk_bytes(bytes, end, len, limit, List.append(acc, List.sublist(bytes, { start: start, len: end - start })))
         }
     }
 
-    truncate_ascii : Str, U64 -> Str
-    truncate_ascii = |text, max_chars| {
-        bytes = normalize_ascii_bytes(Str.to_utf8(text))
-        if List.len(bytes) <= max_chars {
-            bytes_to_str(bytes)
-        } else {
-            bytes_to_str(List.sublist(bytes, { start: 0, len: max_chars }))
+    truncate_text : Str, U64 -> Str
+    truncate_text = |text, max_chars| {
+        bytes = normalize_text_bytes(Str.to_utf8(text))
+        end = normalized_prefix_end(bytes, 0, List.len(bytes), max_chars)
+        bytes_to_str(List.take_first(bytes, end))
+    }
+
+    ## Normalize to ASCII and recognized two- or three-byte WinAnsi glyphs.
+    normalized_glyph_count : List(U8) -> U64
+    normalized_glyph_count = |bytes| List.fold(bytes, 0.U64, |count, byte|
+        if byte < 128 or byte == 195 or byte == 226 { count + 1 } else { count })
+
+    normalized_prefix_end : List(U8), U64, U64, U64 -> U64
+    normalized_prefix_end = |bytes, start, len, glyphs| {
+        if start >= len or glyphs == 0 { start }
+        else {
+            size = match byte_at(bytes, start) {
+                195 => 2
+                226 => 3
+                _ => 1
+            }
+            normalized_prefix_end(bytes, start + size, len, glyphs - 1)
         }
     }
+
+    ## PDF Reference 1.7, Appendix D: WinAnsi (Windows code page 1252).
+    extended_winansi : List(U8), U64 -> Try({ code : U8, width : U64 }, [Unsupported])
+    extended_winansi = |bytes, index| match (byte_at(bytes, index), byte_at(bytes, index + 1)) {
+        (195, last) => if last >= 128 and last <= 191 { Ok({ code: last + 64, width: 2 }) }
+            else { Err(Unsupported) }
+        (226, 128) => match byte_at(bytes, index + 2) {
+            147 => Ok({ code: 150, width: 3 }) # en dash
+            148 => Ok({ code: 151, width: 3 }) # em dash
+            152 => Ok({ code: 145, width: 3 }) # left single quote
+            153 => Ok({ code: 146, width: 3 }) # right single quote
+            156 => Ok({ code: 147, width: 3 }) # left double quote
+            157 => Ok({ code: 148, width: 3 }) # right double quote
+            162 => Ok({ code: 149, width: 3 }) # bullet
+            166 => Ok({ code: 133, width: 3 }) # ellipsis
+            _ => Err(Unsupported)
+        }
+        _ => Err(Unsupported)
+    }
+
+    fallback_width : U8 -> U64
+    fallback_width = |byte| if byte >= 192 and byte <= 223 { 2 }
+        else if byte >= 224 and byte <= 239 { 3 }
+        else if byte >= 240 and byte <= 247 { 4 }
+        else { 1 }
 
     byte_at : List(U8), U64 -> U8
     byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
@@ -816,3 +994,9 @@ expect {
     s = Pdf.render_str(empty)
     List.len(raw) == Str.count_utf8_bytes(s) and Str.contains(s, "/Count 1 >>")
 }
+
+expect Pdf.wrap_text("ééé", 2) == ["éé", "é"]
+expect Pdf.truncate_text("éÿ", 1) == "é"
+
+expect Pdf.wrap_text("“…”", 2) == ["“…", "”"]
+expect Pdf.truncate_text("“é", 1) == "“"

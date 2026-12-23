@@ -16,6 +16,7 @@
 import type { AsyncSqlDb } from "../tenant-store/libsql-http.ts";
 import { deriveGenealogy } from "./genealogy.ts";
 import { eventsProjectionJson } from "./events-projection.ts";
+import { conflictsProjectionJson, discussProjectionJson, sessionsProjectionJson } from "./heavy-projections.ts";
 import { searchItemsAsync } from "./search.ts";
 import {
   loadBoardSummariesAsync,
@@ -218,13 +219,16 @@ export async function quotaJsonAsync(deps: AsyncReadApiDeps): Promise<{ status: 
 }
 
 const ITEM_PATH = /^\/api\/item\/(.+)\.json$/;
+const DISCUSS_PATH = /^\/api\/discuss\/(.+)\.json$/;
 
 /** The fetch handler the Worker entry mounts. Only the read API's
  * GET routes exist (the §6 routes plus the CF-5d overview, queue,
- * program and quota wave routes); anything else is a JSON 404. */
+ * program, quota, and CF-7 heavy-surface projection routes); anything
+ * else is a JSON 404. */
 export function createAsyncReadApiHandler(deps: AsyncReadApiDeps): (req: Request) => Promise<Response> {
   return async (req) => {
-    const path = new URL(req.url).pathname;
+    const url = new URL(req.url);
+    const path = url.pathname;
     if (req.method === "GET" && path === "/api/projects.json") return json(await projectsJsonAsync(deps));
     const itemMatch = ITEM_PATH.exec(path);
     if (req.method === "GET" && itemMatch) {
@@ -238,7 +242,39 @@ export function createAsyncReadApiHandler(deps: AsyncReadApiDeps): (req: Request
       return json(body, status);
     }
     if (req.method === "GET" && path === "/api/search.json") {
-      const { status, body } = await searchJsonAsync(deps, new URL(req.url).searchParams);
+      const { status, body } = await searchJsonAsync(deps, url.searchParams);
+      return json(body, status);
+    }
+    if (req.method === "GET" && path === "/api/sessions.json") {
+      const { status, body } = await sessionsProjectionJson(
+        deps.db,
+        url.searchParams,
+        deps.now ?? (() => new Date().toISOString()),
+      );
+      return json(body, status);
+    }
+    const discussMatch = DISCUSS_PATH.exec(path);
+    if (req.method === "GET" && discussMatch) {
+      let ref: string;
+      try {
+        ref = decodeURIComponent(discussMatch[1] as string);
+      } catch {
+        return json({ error: `malformed percent-encoding in path segment: ${discussMatch[1]}` }, 400);
+      }
+      const { status, body } = await discussProjectionJson(
+        deps.db,
+        ref,
+        url.searchParams,
+        deps.now ?? (() => new Date().toISOString()),
+      );
+      return json(body, status);
+    }
+    if (req.method === "GET" && path === "/api/conflicts.json") {
+      const { status, body } = await conflictsProjectionJson(
+        deps.db,
+        url.searchParams,
+        deps.now ?? (() => new Date().toISOString()),
+      );
       return json(body, status);
     }
     if (req.method === "GET" && path === "/api/roadmap.json") return json(await roadmapJsonAsync(deps));
@@ -246,7 +282,7 @@ export function createAsyncReadApiHandler(deps: AsyncReadApiDeps): (req: Request
     if (req.method === "GET" && path === "/api/events.json") {
       const { status, body } = await eventsProjectionJson(
         deps.db,
-        new URL(req.url).searchParams,
+        url.searchParams,
         deps.now ?? (() => new Date().toISOString()),
       );
       return json(body, status);

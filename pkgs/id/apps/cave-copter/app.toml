@@ -3,6 +3,8 @@ id = "cave-copter"
 name = "Cave Copter"
 version = "0.1.0"
 description = "Fly a one-button copter through a narrowing seeded cave. X toggles the engine: climb while it runs, fall while it is off. Touch rock and the flight ends; reach 240 columns to win."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"
@@ -18,4 +20,4 @@ default_surface = "text"
 line_mode = true
 wasm_bundle = "web/cave-copter-web.wasm"
 purity = "impure"
-permissions = ["time.tick"]
+permissions = ["time.tick", "graph", "graph.read"]

@@ -225,20 +225,23 @@ test("R2ObjectPlaneAdapter.readStream enforces maxBytes on non-ranged fallback d
   const digest = await sha256Hex(payload);
   const contentId = contentIdFor(digest);
   const bucket: R2ListableBucket = {
-    head: async () => ({ size: payload.length }),
+    head: async (key: string) => (key.endsWith(".outboard") ? null : { size: payload.length }),
     put: async () => ({ size: payload.length }),
     delete: async () => {},
     list: async () => ({ objects: [], truncated: false }),
     // Simulate backing store ignoring range option (returns full object with range: undefined)
-    get: async () => ({
-      size: payload.length,
-      body: new ReadableStream({
-        start(ctrl) {
-          ctrl.enqueue(payload);
-          ctrl.close();
-        },
-      }),
-    }),
+    get: async (key: string) =>
+      key.endsWith(".outboard")
+        ? null
+        : {
+            size: payload.length,
+            body: new ReadableStream({
+              start(ctrl) {
+                ctrl.enqueue(payload);
+                ctrl.close();
+              },
+            }),
+          },
   };
   const adapter = new R2ObjectPlaneAdapter({
     bucket,

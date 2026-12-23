@@ -3,6 +3,8 @@ id = "lantern-karts"
 name = "Lantern Karts"
 version = "0.1.0"
 description = "Race two karts on one track. Steer through hazards and time your boosts to beat a friend."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

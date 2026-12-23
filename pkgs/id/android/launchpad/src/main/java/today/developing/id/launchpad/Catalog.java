@@ -26,8 +26,8 @@ import javax.net.ssl.HttpsURLConnection;
 
 /** Public metadata only. Identity, saves and discussions stay in their respective players. */
 final class Catalog {
-    static final String ORIGIN = "https://id-launchpad.developing-today.workers.dev";
-    static final String STORE = ORIGIN + "/try/store/";
+    static final String ORIGIN = CatalogRouting.ORIGIN;
+    static final String STORE = CatalogRouting.STORE;
     private static final int LIMIT = 8 * 1024 * 1024;
 
     private Catalog() {}
@@ -149,16 +149,15 @@ final class Catalog {
     }
 
     static boolean validId(String id) {
-        return id != null && id.matches("[a-z0-9][a-z0-9_-]{0,255}");
+        return CatalogRouting.validId(id);
     }
 
     static String listingUrl(String id) {
-        if (!validId(id)) throw new IllegalArgumentException("Invalid listing ID");
-        return STORE + "?id=" + id;
+        return CatalogRouting.listingUrl(id);
     }
 
     static boolean validRoom(String room) {
-        return room != null && room.matches("[a-z0-9][a-z0-9_-]{0,47}");
+        return CatalogRouting.validRoom(room);
     }
 
     static String discussion(JSONObject x) {
@@ -182,9 +181,8 @@ final class Catalog {
             primaryUrl = destination(item, room);
             boolean review = primaryUrl.equals(listingUrl(id));
             // Keep rooms hosted and never execute publisher code from the network.
-            boolean local = installed && room == null && !review && "app".equals(item.optString("kind"))
-                    && id.matches("[a-z0-9-]+") && item.optInt("shards", 1) == 1
-                    && (path.equals("/try/player/?app=" + id) || path.equals("/try/#" + id));
+            boolean local = CatalogRouting.isOfflineEligible(installed, id, item.optString("kind"),
+                    item.optInt("shards", 1), path, room, review);
             offlineId = local ? id : null;
             primaryLabel = review ? "View in store" : room != null ? "Join room" : local ? "Live" : "Launch";
             hint = review ? "Review this release in the store before opening it."
@@ -232,29 +230,13 @@ final class Catalog {
 
     /** Publisher uploads and multi-shard releases must be reviewed in the store. */
     static String destination(JSONObject x, String room) {
-        String id = x.optString("id"), path = x.optString("launch");
-        boolean flagship = ("super".equals(id) && path.equals("/try/super/"))
-                || path.equals("/try/live/") || path.equals("/try/reach/")
-                || path.equals("/try/haven/") || path.equals("/try/sprites/")
-                || path.equals("/try/realms/") || path.equals("/try/realms/hollow.html")
-                || path.equals("/try/realms/expedition.html") || path.equals("/try/tables/")
-                || path.equals("/try/signal/") || path.equals("/try/crew/")
-                || path.equals("/try/pages/") || path.equals("/try/community/")
-                || (validId(id) && (path.equals("/try/reach/" + id + "/")
-                || path.equals("/try/realms/" + id + ".html")));
-        if (!"id".equals(x.optString("namespace")) || x.optInt("shards", 1) > 1
-                || !(flagship || path.equals("/try/") || path.equals("/try/#" + id)
-                || path.equals("/try/player/?app=" + id)
-                || path.equals("/try/services/" + id + "/")
-                || path.equals("/try/platforms/?id=" + id)
-                || path.equals("/try/flight/") || path.equals("/try/peers/")
-                || path.equals("/try/graph/") || path.equals("/try/platforms/flight/flock-view/live.html"))) {
-            return listingUrl(id);
-        }
-        if (!validId(id)) throw new IllegalArgumentException("Invalid listing ID");
-        if (validRoom(room) && (id.equals("irc") || id.equals("phpbb"))
-                && path.equals("/try/player/?app=" + id)) path += "&room=" + room;
-        return ORIGIN + path;
+        if (x == null) return null;
+        return CatalogRouting.resolveDestination(
+                x.optString("id"),
+                x.optString("namespace"),
+                x.optInt("shards", 1),
+                x.optString("launch"),
+                room);
     }
 
     static String values(JSONObject row, String key) {

@@ -46,3 +46,38 @@ Use `Kinematics.box_enclosure` for a dirty region or a coarse box containing two
 For a non-wrapping viewport with a signed origin, DenseGrid.clipped_window_signed returns the visible cells and the number of columns and rows skipped from the requested origin. Its budget counts only copied cells; use wrapped_window_signed when edges should wrap instead.
 
 Use `DenseGrid.fill_rectangle_clipped` for a solid brush with a signed origin. Only cells inside the map are written and charged to the budget; the requested off-map area is not allocated. An empty brush returns `Empty`, and an entirely off-map brush returns `Outside`. Use `fill_rectangle` if the whole rectangle must fit.
+
+`BitBoard.occupied_bounds` returns the smallest *inclusive* rectangle
+around a nonempty 8×8 occupancy mask. Empty masks return `Err(Empty)`.
+A single occupied cell has equal left/right and top/bottom edges. The
+scan checks just eight row/column mask pairs and never allocates a grid.
+
+`BitBoard.shortest_path(start, goals, passable, max_cells)` reconstructs
+one shortest cardinal path on the 8×8 board, including both endpoints.
+At each tie it chooses the lowest row-major slot among optimal next
+moves. The result is a list of slots; horizontal movement never wraps.
+The caller's cell budget includes the starting cell. An unreachable
+or over-budget request yields no partial route.
+
+`DenseGrid.set_cells(grid, edits, max_changed)` applies a sparse batch
+of point replacements. Edits must be in strictly increasing row-major
+order; duplicate, reversed or outside points fail without returning a
+partial grid. Every entry counts toward both the caller's budget and
+the 256-edit cap, even if the new value equals the old one. An empty
+batch returns the original valid grid.
+
+`DenseGrid.changed_cells(before, after, max_changed, same)` builds
+a row-major replacement patch for `set_cells` between matching shapes.
+An over-budget diff is refused rather than truncated; the 256-edit
+absolute limit matches the apply operation. Cells considered equal
+by the supplied predicate are intentionally left untouched.
+
+`MotionBatch.step_idle` checks its per-call and SDK control limits,
+then duration, before allocating any zero-acceleration control list.
+Oversized calls are refused with `OverBudget` even if the duration
+would also be refused.
+
+`MotionBatch.replay_budget(frames, max_frames, max_controls)` reports
+aggregate usage and headroom using the same limits as replay. It does
+not step a world or check per-frame durations, control IDs, or step limits.
+A successful budget report is not a guarantee that replay succeeds.

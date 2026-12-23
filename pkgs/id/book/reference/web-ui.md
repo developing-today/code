@@ -134,6 +134,15 @@ The lock and tag routes (#21488) are the web equivalents of `id world lock` and 
 
 These 8 paths are merged into the main router always. Every one of them answers `404` unless a gallery was wired in with `--gallery-dir` or `ID_GALLERY_DIR`. The operator commands behind them are in [Gallery, match-audit and walk](cli-gallery-walk.md).
 
+| Method | Path                                         | Purpose                                                                                                         |
+| ------ | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/gallery/records`                       | Signed bundle records list. Filters: `?author=` and `?name=`.                                                   |
+| GET    | `/api/gallery/bundles/{content_hash}`        | Bundle bytes as `attachment` with `nosniff`, immutable cache, and a safe ASCII filename derived from the content hash. Answers `410 Gone`, with a transparency entry, when the bundle is unlisted here. |
+| GET    | `/api/gallery/search`                        | Search with `?q=`, `?category=`, `?limit=`. Result order: exact-name, then category, then most-recent-version.  |
+| GET    | `/api/gallery/authors/{author}`              | Author page by key.                                                                                             |
+| GET    | `/api/gallery/collections`                   | Operator-signed featured collections.                                                                           |
+| GET    | `/api/gallery/collections/{operator}/{name}` | One collection.                                                                                                 |
+| GET    | `/api/gallery/transparency`                  | Removals, refusals and reinstatements, plus the admission posture. Paging: `?after=` and `?limit=`.             |
 | Method | Path                                         | Purpose                                                                                                                                                                                                                                                                      |
 | ------ | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/api/gallery/records`                       | Signed bundle records list. Filters: `?author=` and `?name=`.                                                                                                                                                                                                                |

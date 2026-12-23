@@ -36,12 +36,13 @@ import {
 import { closeDownloadMenu, toggleDownloadMenu } from "./download-menu";
 import { closeImageBrowser } from "./image-browser";
 import { createNavigation } from "./navigation";
-import { resolveSaveFilename } from "./save-filename";
+import { captureRenameTarget, resolveSaveFilename } from "./save-filename";
 import { type FileTag, fileOrigin, parseTagsResponse, parseTagWsEvent, shortId, tagProvenance } from "./tags-response";
 import { createEditorTagLoadGuard } from "./editor-tag-load";
 import { isCopyFileResponse, isNewFileResponse, isRenameFileResponse, isSaveFileResponse } from "./file-op-responses";
 import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
+import { checkAssetsAfterReconnect, loadedAssetManifest, swapStylesheet } from "./asset-reload";
 import { cycleTheme, getTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";
 
 /**
@@ -97,6 +98,7 @@ interface IdApp {
   lastFilename: string | null;
   lastFilePath: string | null;
   autoSave: AutoSaveManager | null;
+  renameSaveLocked: boolean;
   persistDraft: (filename: string, baseHash: string, doc: unknown) => void;
   dropDraft: (filename: string) => void;
   syncDraft: (filename: string) => Promise<void>;
@@ -327,6 +329,11 @@ let scrollCleanup: (() => void) | null = null;
 // Track peers auto-refresh interval
 let peersRefreshInterval: ReturnType<typeof setInterval> | null = null;
 
+// Whether the tags socket has ever connected in this page (#26248):
+// every later onopen is a reconnect (or a switch to another server),
+// which is when the served shell assets may have changed.
+let tagsWsHasConnected = false;
+
 let fileBatch: ReturnType<typeof bindFileBatch>;
 let clearFileSearch: (() => void) | undefined;
 
@@ -490,7 +497,9 @@ function initPeersAutoRefresh(): void {
 
   const interval = parseInt(peersContent.getAttribute("data-auto-refresh") || "10", 10) * 1000;
   peersRefreshInterval = setInterval(() => {
-    if (!document.hidden && peersContent.isConnected) fetchPartial("/api/peers", "#peers-content");
+    if (!document.hidden && peersContent.isConnected) {
+      fetchPartial("/api/peers", "#peers-content", { skipIfInFlight: true });
+    }
   }, interval);
 }
 
@@ -631,6 +640,7 @@ async function init(): Promise<void> {
     lastFilename: null,
     lastFilePath: null,
     autoSave: null,
+    renameSaveLocked: false,
     _editorChangeHandler: null,
 
     /**
@@ -649,6 +659,34 @@ async function init(): Promise<void> {
       ws.onopen = () => {
         console.log("[id] Tags WS connected");
         this.tagsWsReconnectAttempts = 0;
+
+        // Rebuilt-server check (#26248): on reconnect, compare the
+        // served asset manifest against the loaded one — swap a
+        // changed stylesheet in place, reload only when the shell
+        // script changed, and warn first when a draft is dirty.
+        const isReconnect = tagsWsHasConnected;
+        tagsWsHasConnected = true;
+        if (isReconnect) {
+          void checkAssetsAfterReconnect({
+            fetchManifest: async () => {
+              const res = await fetch("/assets/manifest.json", { cache: "no-store" });
+              if (!res.ok) throw new Error(`manifest HTTP ${res.status}`);
+              return (await res.json()) as unknown;
+            },
+            loaded: () => loadedAssetManifest(),
+            draftDirty: () => document.getElementById("editor-container")?.dataset.dirty !== undefined,
+            warn: (pending) =>
+              window.confirm(
+                pending === "reload-document"
+                  ? "The server was updated and this page needs to reload, but you have unsaved changes. Reload now?"
+                  : "The server was updated with new styles, but you have unsaved changes. Apply the new styles now?",
+              ),
+            swap: (href) => {
+              swapStylesheet(href);
+            },
+            reload: () => window.location.reload(),
+          });
+        }
 
         // Reconnection cannot replay missed broadcast events. Refresh the
         // visible views after every connection so a server close after lag
@@ -1091,10 +1129,12 @@ async function init(): Promise<void> {
         }
         this.collab = null;
       }
+      this.renameSaveLocked = false;
       updateStatus("disconnected");
     },
 
     async saveFile(): Promise<SaveResult> {
+      if (this.renameSaveLocked) return { ok: false };
       if (!this.collab?.editor) {
         console.warn("[id] No editor to save");
         return { ok: false };
@@ -1420,12 +1460,42 @@ async function init(): Promise<void> {
       const archive = confirm("Archive the original name as a backup?");
 
       const renameBtn = document.getElementById("rename-btn") as HTMLButtonElement | null;
+      const page = editorContainer ?? viewerActions;
+      if (!page) return;
+      const stillHere = captureRenameTarget(page, () => this.collab?.editor?.view);
+      const editorView = this.collab?.editor?.view ?? null;
+      let navigatingAfterRename = false;
+      const showRenameError = (): void => {
+        if (!renameBtn || !stillHere()) return;
+        renameBtn.disabled = false;
+        renameBtn.textContent = "error!";
+        setTimeout(() => {
+          renameBtn.textContent = "rename";
+        }, 2000);
+      };
 
       try {
         if (renameBtn) {
           renameBtn.disabled = true;
           renameBtn.textContent = "renaming...";
         }
+
+        // Freeze edits before waiting for pending saves. The destination move
+        // must not race a save that still targets the old filename.
+        editorView?.setProps({ editable: () => false });
+        const flushResult = this.autoSave
+          ? await this.autoSave.flush()
+          : editorView
+            ? await this.saveFile()
+            : { ok: true as const };
+        // The user may have opened another document while the save drained.
+        if (!stillHere()) return;
+        if (!flushResult.ok) {
+          console.error("[id] Rename cancelled: current edits could not be saved");
+          showRenameError();
+          return;
+        }
+        this.renameSaveLocked = Boolean(editorView);
 
         const response = await fetch("/api/rename", {
           method: "POST",
@@ -1440,20 +1510,16 @@ async function init(): Promise<void> {
         if (!response.ok) {
           const errorText = await response.text();
           console.error("[id] Rename failed:", errorText);
-          if (renameBtn) renameBtn.textContent = "error!";
-          setTimeout(() => {
-            if (renameBtn) renameBtn.textContent = "rename";
-          }, 2000);
+          showRenameError();
           return;
         }
 
         const result: unknown = await response.json();
+        // A completed move must never close a replacement editor.
+        if (!stillHere()) return;
         if (!isRenameFileResponse(result)) {
           console.error("[id] Rename failed: unexpected /api/rename response shape", result);
-          if (renameBtn) renameBtn.textContent = "error!";
-          setTimeout(() => {
-            if (renameBtn) renameBtn.textContent = "rename";
-          }, 2000);
+          showRenameError();
           return;
         }
         console.log("[id] File renamed:", result);
@@ -1464,14 +1530,15 @@ async function init(): Promise<void> {
 
         // Navigate to the new file name
         const fileUrl = `/edit/${encodeURIComponent(result.name)}`;
-        await navigateTo(fileUrl);
+        navigatingAfterRename = true;
+        await navigateTo(fileUrl, true, true);
       } catch (err) {
         console.error("[id] Rename error:", err);
-        if (renameBtn) {
-          renameBtn.textContent = "error!";
-          setTimeout(() => {
-            if (renameBtn) renameBtn.textContent = "rename";
-          }, 2000);
+        showRenameError();
+      } finally {
+        if (!navigatingAfterRename && stillHere()) this.renameSaveLocked = false;
+        if (!navigatingAfterRename && editorView && stillHere()) {
+          editorView.setProps({ editable: () => true });
         }
       }
     },

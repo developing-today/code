@@ -1,7 +1,9 @@
 ## Canonical unsigned base-128 integers for bounded in-memory byte buffers.
 Varint := {}.{
     Decoded := { value : U64, consumed : U64 }.{}
+    SignedDecoded := { value : I64, consumed : U64 }.{}
     Failure := [Truncated, Overflow, NonCanonical].{}
+    ExactFailure := [Prefix(Failure), TrailingBytes].{}
 
     ## Seven low bits per byte, least-significant group first.
     encode : U64 -> List(U8)
@@ -11,6 +13,42 @@ Varint := {}.{
     ## At most ten bytes are inspected; longer encodings of a value fail.
     decode_prefix : List(U8) -> Try(Decoded, Failure)
     decode_prefix = |bytes| decode_next(bytes, 0, 0)
+
+    ## Standard ZigZag interleaves small positive and negative magnitudes.
+    ## Add one before negating negatives so I64's minimum is representable.
+    encode_signed : I64 -> List(U8)
+    encode_signed = |value| {
+        encoded = if value < 0 { I64.to_u64_wrap(-(value + 1)) * 2 + 1 }
+            else { I64.to_u64_wrap(value) * 2 }
+        encode(encoded)
+    }
+
+    decode_signed_prefix : List(U8) -> Try(SignedDecoded, Failure)
+    decode_signed_prefix = |bytes| match decode_prefix(bytes) {
+        Err(reason) => Err(reason)
+        Ok(item) => {
+            half = U64.to_i64_wrap(item.value / 2)
+            value = if item.value % 2 == 0 { half } else { -half - 1 }
+            Ok({ value, consumed: item.consumed })
+        }
+    }
+
+    ## Decode one standalone value, not a prefix of a longer buffer.
+    decode_exact : List(U8) -> Try(U64, ExactFailure)
+    decode_exact = |bytes| match decode_prefix(bytes) {
+        Err(reason) => Err(ExactFailure.Prefix(reason))
+        Ok(item) => if item.consumed == List.len(bytes) { Ok(item.value) }
+            else { Err(ExactFailure.TrailingBytes) }
+    }
+
+    ## Signed ZigZag counterpart with the same standalone contract.
+    decode_signed_exact : List(U8) -> Try(I64, ExactFailure)
+    decode_signed_exact = |bytes| match decode_signed_prefix(bytes) {
+        Err(reason) => Err(ExactFailure.Prefix(reason))
+        Ok(item) => if item.consumed == List.len(bytes) { Ok(item.value) }
+            else { Err(ExactFailure.TrailingBytes) }
+    }
+
 }
 
 encode_next : U64, List(U8) -> List(U8)

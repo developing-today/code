@@ -2463,7 +2463,8 @@ test('R10 alarm socket-throw resilience, fail-closed peer eviction, strict isJso
   assert.equal(ownerDo.alarms.length,1)
   assert.equal(ownerDo.alarms[0],clock.now+2000)
   assert.equal(ownerDo.sql.exec('SELECT attempts FROM pending_transfer_commit')[0].attempts,2)
-  assert.equal(nullSock.readyState,1)
+  assert.equal(nullSock.readyState,3)
+  assert.equal(nullSock.code,1011)
   assert.equal(throwDeserSock.readyState,3)
   assert.equal(throwDeserSock.code,1011)
   assert.equal(throwExpiredClose.readyState,1)
@@ -2953,4 +2954,20 @@ test('R11 transfer rollback on flushPoses/loadPlace throw and alarm try/finally 
   ownerDo.alarms.length=0
   await ownerDo.world.alarm()
   assert.equal(ownerDo.alarms.length,0)
+})
+
+test('#27688 policy oracle • admission and continued access require identical authoritative evidence',async()=>{
+  const {evaluateAccess,permits}=await import('./places-server.mjs')
+  const place={owner,public:true,allow:[],block:[],hash:null,minCoins:5,
+    requiredAchievements:['reception_greeter'],requiredTitles:['Patron']}
+  const full={coinBalance:()=>5,hasAchievement:()=>true,hasTitle:()=>true}
+  for(const [context,allowed] of [
+    [full,true],[{},false],[{...full,roleDenied:true},false],
+    ...Object.keys(full).map(key=>[{...full,[key]:undefined},false]),
+    ...[4,5.5,'5',Infinity,NaN].map(balance=>[{...full,coinBalance:()=>balance},false])
+  ]){
+    assert.equal(evaluateAccess(place,friend,{},context).allowed,allowed)
+    assert.equal(permits(place,friend,0,context),allowed)
+  }
+  assert.equal(permits(place,owner,0,{}),true)
 })

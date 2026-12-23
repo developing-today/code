@@ -80,10 +80,15 @@ storage port:
 
 The [abort and snapshot run](https://github.com/developing-today/fleet/actions/runs/50465695487/job/155715272554)
 and [writer interruption run](https://github.com/developing-today/fleet/actions/runs/50468307134/job/155723387465)
-pin each receipt to its tested commit. The second test stops only its own
-fixture child after the intended boundary. Neither receipt proves power-loss
-durability, torn-write behavior, hosted backup recovery, or parity with
-other backends or deployed stores.
+pin each receipt to its tested commit. The
+[mixed-delete follow-up](https://github.com/developing-today/fleet/actions/runs/50531254091/job/155918164149)
+adds a deletion of binary key `a\0` to the same transaction as an update
+and an insert. If the fixture stops its writer before commit, the old
+rows still include that key. After commit returns, reopen shows the
+deletion, update and insertion together on both backends. The fixture
+stops only its own scratch writer process. These receipts do not prove
+power-loss durability, torn-write behavior, hosted backup recovery, or
+parity with other backends or deployed stores.
 
 ## Reproducing the ledger
 

@@ -4,6 +4,10 @@ const bends = Array.from({length:32}, (_, i) =>
   (i < 4 || i >= 28 ? "d" : i >= 12 && i < 20 ? "a" : i % 16 === 9 ? "x" : "") + "."
 ).join("");
 export const routes = [
+  // ~ is an explicit player tick for games without a time.tick subscription.
+  ["tempest-tunnel", "x~~dx~~ax~~z~~", "in_progress", {tick:8}],
+  ["lunar-lander", "a~~~sw~~~~o~~~", "in_progress", {ticks:10}],
+  ["snake-arena", "w~~d~~s~", "in_progress", {ticks:5}],
   ["orbit-sweep","aawddwddwaaw".repeat(2),"won",{p1:1132}],
   ["artillery-wind","xxddddddx","won",{p1:640,volley:3}],
   ["binairo","xxdxxdxddxxasxxaaaxsxxdxddddxxasxxaxxaxaaxsxxdxdxxdxdxxdsxxaxaxxaxaxxax","won",{p1:600,marks:38,blanks:24}],
@@ -14,7 +18,11 @@ export const routes = [
   ["elevator-dispatch","sddsdddddg","won",{p1:1500,wait:64,baseline:114}],
   ["minesweeper","xwwxwxwxaxwxwxwwxaxaxssxaxsxaxaxwxwxwxaxaxdsxsxaxsxssssxdxdxdwxwxdwxdwxdxsxsxaxsxaxddxassxaxaxsxaxaxwxaxdddssxdxdxdxwxassxddxdxdxdxsxaxddxdsxdxsxaxaxsxaxdddxdxdxwxwxwwwwwwwwwwwxwxwxaaxdsxsxaaaaaaaaaaawxssssssssssssssxaxaax","won",{p1:616,opened:216,turns:81}],
   ["reef-rush","ddddddsssxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxxxdddddddddddddwwwwwwwxxxxxxxxxxxxxxxxxxaaaaaaaaaaaaaxxxxxxxx","won",{p1:480,beds:4,swims:48}],
+  ["centipede-trail","d.d.d.x.x.x.w.x....x.a.a.a.x.d.d.x.w.a.x.d.d.d.x.x.x.x.a.a.x.d.x..x.w.x..x.","won",{p1:1622,kills:11,beats:40}],
+  ["berzerk-rooms","w.w.w.d.x..w.d.d.x.d.d.d.d.w.w..a.w.x..w.w.w.w.w.w.d.w..a.a.a.w.a.a.w.w.w.a.a.a.","won",{p1:1400,kills:12,beats:42}],
+  ["lemming-rescue","x.......u....u.........g.....df..ddg..af................................","won",{p1:1040,saved:10,lost:0,beats:61}],
   ["cave-copter","xx....x.............x................x.............x.............x............x..........x..........x......x.........x............x.......x.......x.......x..........x.........x.........x.........x.........x................x.........x......x.......x.......x..........","won",{p1:2900,distance:240}],
+  ["bomber-arena","d.x..a.s.w.d.d.s.s.d.d.x.d.d.w.s.x.a.a.s.w.d..x.d.d.w.","won",{p1:580,cleared:8,beats:28}],
   ["particle-playground","waaaaqp..................................................................","filled",{p1:2670,caught:25,supply:67,ticks:66}],
   ["domino-topple","sffffdfffsfffdfffffaaawfffwfffffwwffffafffffddfffffdddffwfffffwwwwfffafffffx................................","won",{p1:1220,flags:3,pieces:13,ticks:33}],
   ["fish-tank-sim","aaaagddddddddgp....................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa....................","ended",{p1:1196,fish:7,born:4,lost:3,dirt:4,ticks:240}],
@@ -82,12 +90,16 @@ export const routes = [
   ["prism-quay", "xwwx"+"xssdddddxwwwx"+"xwwxdddxssssxaaaaaxwwwx"+"xssxddddddwwwwxaaaasssxdddddwwx", "won", {flips:16}],
   ["cairn", "zsxwxsxwdxsaxwdxsxwxsxwdxsax", "X", {x_score:11, o_score:8}],
   ["tide-lines", "xsxwddxsxwxsxwddx", "X", {plays:7}],
+  ["rogue-fov-dungeon", "afddddddddddddsxwaaaaaaaaaadddsssssaaaaaaddddaazaaaaxdddddddddwdsdsssswwwddddwwwwwwxaaaaaaaaaawwwwwaaaaaassswwwwwddddwwwaaaaaxwaaassaaaaawsddddddddsssdzwawwdddddssssssdd", "won", {floor:5, kills:12, score:2896}],
+  ["sonar-hunt", "xddddssf", "won", {score:1540, tick:2, charges:13, solo_hp:0}],
+  ["defender-scroll", "wax.sx.wx.wx.sx.wx.d.d.d.d.d.d.d.d.d.d.ssssssssx.wx.ssx.x.x.d.d.d.wwx.sx.wwx.sx.wwx.sx.wx.ssx.x.wx.x.wx.x.wx.x.d.x.x.sx.wx.d.d.d.d.ssssx.x.x.x.x.z.d.wwwwwwx.sx.wx.ssx.wx.d.d.d.d.d.d.ssssssx.x.wx.sx.z.z.d.d.wwwwwwx.sx.z.d.x.x.x.sx.x.z.z.d.d.wwx.x.x.sx.z.x.x.x.wwwx.sx.wx.ssssx.wx.ssx.x.ssx.x.", "won", {wave:5, kills:46, humanoids:7, score:18200}],
 ];
 
 // The practice tables choose a legal move from the current public
 // turn. Stop immediately on a result, just as the cross-host oracle does.
 export function* replayKeys(guest, tape) {
   for (const key of tape) {
+    if (key==="~") { yield "tick"; continue; }
     if (key!=="?") { yield key; continue; }
     const frame=guest.records();
     if (frame.app_result.outcome!=="in_progress") return;

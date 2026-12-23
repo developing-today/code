@@ -4,9 +4,11 @@ Enter `plan` followed by the latitude in degrees and the offset in degrees east 
 
 Latitude 1 to 70 degrees, offset 0 to 60 degrees east. Invalid entries leave the previous plan intact. Keep panels clear of shade between 09:00 and 15:00 solar time for the best yield.
 
+Workspace commands (powered by `id-utility-kit`): `seasons`, `ascii` (escape-free `<= 78`-column view), `preset save <name>`, `preset load <name>`, `preset del <name>`, `preset defaults` (featured presets: `tropical`, `temperate`, `northern`), `presets`, `history`, `history clear`, `pin a [seq]`, `pin b [seq]`, `pins clear`, `compare`, `undo`, `redo`, and `export csv|md|json|graph`.
+
 ## Hosts and checks
 
-Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which contains the original inputs in plain text.
+Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the canonical snapshot string (`plan <lat> <offset>`); malformed snapshots fall back cleanly to the initial state.
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 

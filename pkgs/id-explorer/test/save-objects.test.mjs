@@ -55,6 +55,10 @@ test("private save ingress requires the active account and never adds public obj
   assert.equal(item.deleted,false);
   assert.ok(Number.isSafeInteger(item.updated));
   assert.deepEqual(await send(list),{items:[item],cursor:null});
+  const timed=await send({...list,includeServerTime:true});
+  assert.deepEqual(timed.items,[item]);
+  assert.ok(Number.isSafeInteger(timed.serverTime)&&timed.serverTime>=item.updated);
+  await send({...list,includeServerTime:true,owner:b.actor},403);
   assert.deepEqual(await send(write,200,payload),{item});
   assert.deepEqual(await send(list,200,undefined,b),empty);
   const read = {op:"read",name,rev:item.rev};
