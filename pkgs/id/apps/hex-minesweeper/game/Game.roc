@@ -1,4 +1,6 @@
 import lib.RocJson
+import lib.RocList
+import lib.RocText
 
 ## Hex Minesweeper: clear a hexagonal board of side `radius + 1` without
 ## revealing a mine. Every cell has up to six neighbours, and a revealed
@@ -73,7 +75,7 @@ init = |seed| board(seed, List.get(radii, seed % List.len(radii)) ?? 3)
 board : U64, U64 -> Model
 board = |seed, radius| {
     span = 2 * radius + 1
-    cells = List.fold(range(0, span), [], |acc, b| List.concat(acc, List.map(List.keep_if(range(0, span), |a| in_board(radius, a, b)), |a| { a, b })))
+    cells = List.fold(RocList.range(0, span), [], |acc, b| List.concat(acc, List.map(List.keep_if(RocList.range(0, span), |a| in_board(radius, a, b)), |a| { a, b })))
     n = List.len(cells)
     adj = List.map(cells, |cell| neighbour_indices(cells, radius, cell))
     {
@@ -101,7 +103,7 @@ index_of = |cells, radius, a, b| {
     if !(in_board(radius, a, b)) {
         List.len(cells)
     } else {
-        before = List.fold(range(0, b), 0, |sum, row| sum + row_len(radius, row))
+        before = List.fold(RocList.range(0, b), 0, |sum, row| sum + row_len(radius, row))
         before + a - row_start(radius, b)
     }
 }
@@ -144,7 +146,7 @@ rng_next = |state| {
 shuffle : List(U64), U64 -> List(U64)
 shuffle = |items, state| {
     n = List.len(items)
-    List.fold(range(0, n), { items, state }, |acc, k| {
+    List.fold(RocList.range(0, n), { items, state }, |acc, k| {
         i = n - 1 - k
         if i == 0 {
             acc
@@ -164,10 +166,10 @@ place_mines : Model, U64 -> Model
 place_mines = |model, first| {
     n = List.len(model.cells)
     keep_clear = List.append(List.get(model.adj, first) ?? [], first)
-    allowed = List.keep_if(range(0, n), |i| !(List.contains(keep_clear, i)))
+    allowed = List.keep_if(RocList.range(0, n), |i| !(List.contains(keep_clear, i)))
     order = shuffle(allowed, rng_next(U64.bitwise_xor(U64.bitwise_xor(model.seed, 11400714819323198485), first + 1)))
     chosen = List.take_first(order, mine_count(model.radius))
-    mines = List.map(range(0, n), |i| List.contains(chosen, i))
+    mines = List.map(RocList.range(0, n), |i| List.contains(chosen, i))
     counts = List.map(model.adj, |near| List.len(List.keep_if(near, |j| List.get(mines, j) ?? Bool.False)))
     { ..model, mines, counts }
 }
@@ -187,7 +189,7 @@ open_cells = |model, starts| {
         { ..model, revealed: seeded, hit, status: "lost" }
     } else {
         n = List.len(model.cells)
-        revealed = List.fold(range(0, n), seeded, |shown, _step| {
+        revealed = List.fold(RocList.range(0, n), seeded, |shown, _step| {
             List.map_with_index(shown, |was, i| {
                 was
                 or (
@@ -197,7 +199,7 @@ open_cells = |model, starts| {
                 )
             })
         })
-        safe_left = List.len(List.keep_if(range(0, n), |i| !(is_mine(model, i)) and !(List.get(revealed, i) ?? Bool.False)))
+        safe_left = List.len(List.keep_if(RocList.range(0, n), |i| !(is_mine(model, i)) and !(List.get(revealed, i) ?? Bool.False)))
         { ..model, revealed, status: if safe_left == 0 { "won" } else { "playing" } }
     }
 }
@@ -207,7 +209,7 @@ open_cells = |model, starts| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = lower(List.get(args, 0) ?? "")
+    command = RocText.lowercase(List.get(args, 0) ?? "")
     if command == "reset" and List.len(args) == 1 {
         if List.is_empty(model.history) { model } else { board(model.seed, model.radius) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
@@ -217,7 +219,7 @@ update = |model, _player, raw| {
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
     } else {
-        apply_move(model, Str.join_with(List.map(args, lower), " "))
+        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
     }
 }
 
@@ -349,9 +351,9 @@ cell_char = |model, i| {
 row_chars : Model -> List(List(Str))
 row_chars = |model| {
     span = 2 * model.radius + 1
-    List.map(range(0, span), |b| {
-        start = List.fold(range(0, b), 0, |sum, row| sum + row_len(model.radius, row))
-        List.map(range(start, start + row_len(model.radius, b)), |i| cell_char(model, i))
+    List.map(RocList.range(0, span), |b| {
+        start = List.fold(RocList.range(0, b), 0, |sum, row| sum + row_len(model.radius, row))
+        List.map(RocList.range(start, start + row_len(model.radius, b)), |i| cell_char(model, i))
     })
 }
 
@@ -454,15 +456,6 @@ restore = |text| match RocJson.decode(text) {
 
 ## ---- helpers -------------------------------------------------------------------
 
-range : U64, U64 -> List(U64)
-range = |a, b| if b <= a { [] } else { List.map_with_index(List.repeat(0, b - a), |_z, i| a + i) }
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
-}
-
 pad_left : Str, U64 -> Str
 pad_left = |text, width| {
     len = List.len(Str.to_utf8(text))
@@ -510,7 +503,7 @@ play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 ## Reveal every safe cell still hidden, in reading order, using the mines.
 clearing_moves : Model -> List(Str)
 clearing_moves = |model| {
-    safe = List.keep_if(range(0, List.len(model.cells)), |i| !(is_mine(model, i)) and !(List.get(model.revealed, i) ?? Bool.False))
+    safe = List.keep_if(RocList.range(0, List.len(model.cells)), |i| !(is_mine(model, i)) and !(List.get(model.revealed, i) ?? Bool.False))
     List.map(safe, |i| "reveal ${spot(model, i)}")
 }
 
@@ -529,7 +522,7 @@ first_where = |items, fallback, pass| List.fold(items, { found: Bool.False, valu
 expect List.len(init(0).cells) == 37 and List.len(init(1).cells) == 61 and List.len(init(2).cells) == 91
 expect List.all(radii, |r| {
     g = board(1, r)
-    symmetric = List.all(range(0, List.len(g.cells)), |i| List.all(List.get(g.adj, i) ?? [], |j| List.contains(List.get(g.adj, j) ?? [], i)))
+    symmetric = List.all(RocList.range(0, List.len(g.cells)), |i| List.all(List.get(g.adj, i) ?? [], |j| List.contains(List.get(g.adj, j) ?? [], i)))
     corners = List.len(List.keep_if(g.adj, |near| List.len(near) == 3))
     symmetric and List.len(List.get(g.adj, centre(g)) ?? []) == 6 and corners == 6 and spot(g, 0) == "1 1" and spot(g, centre(g)) == "${(r + 1).to_str()} ${(r + 1).to_str()}"
 })
@@ -538,7 +531,7 @@ expect List.all(radii, |r| {
 ## the seed and the first cell, and there are the right number of them.
 expect {
     g = board(5, 3)
-    List.all(range(0, 37), |i| {
+    List.all(RocList.range(0, 37), |i| {
         after = update(g, 0, "reveal ${spot(g, i)}")
         after.status != "lost" and List.len(List.keep_if(after.mines, |m| m)) == 6 and List.len(List.keep_if(after.revealed, |r| r)) > List.len(List.get(g.adj, i) ?? [])
     })
@@ -551,7 +544,7 @@ expect {
 ## Illegal moves leave the state unchanged.
 expect {
     g = update(board(3, 3), 0, "reveal 4 4")
-    shown = first_where(range(0, 37), 0, |i| List.get(g.revealed, i) ?? Bool.False)
+    shown = first_where(RocList.range(0, 37), 0, |i| List.get(g.revealed, i) ?? Bool.False)
     List.all(
         ["reveal 0 1", "reveal 8 1", "reveal 1 5", "reveal 4 8", "reveal 1", "reveal ${spot(g, shown)}", "flag ${spot(g, shown)}", "chord 4 4", "dig 1 1", "new x", "new 1 9", click("middle", 0, 0), click("primary", 4, 0), "{\"type\":\"pointer\"}"],
         |bad| update(g, 0, bad) == g,
@@ -562,7 +555,7 @@ expect update(board(3, 3), 0, "reset") == board(3, 3)
 ## Flags block reveals and toggle off; a pointer secondary click flags.
 expect {
     g = update(board(3, 3), 0, "reveal 4 4")
-    hidden = first_where(range(0, 37), 0, |i| !(List.get(g.revealed, i) ?? Bool.False))
+    hidden = first_where(RocList.range(0, 37), 0, |i| !(List.get(g.revealed, i) ?? Bool.False))
     a = update(g, 0, "flag ${spot(g, hidden)}")
     b = update(a, 0, "flag ${spot(g, hidden)}")
     cell = List.get(g.cells, hidden) ?? { a: 0, b: 0 }
@@ -574,7 +567,7 @@ expect {
 ## neighbours; with too few flags it is illegal.
 expect {
     g = update(board(11, 4), 0, "reveal 5 5")
-    target = first_where(range(0, 61), 61, |i| {
+    target = first_where(RocList.range(0, 61), 61, |i| {
         near = List.get(g.adj, i) ?? []
         (List.get(g.revealed, i) ?? Bool.False) and (List.get(g.counts, i) ?? 0) > 0 and List.any(near, |j| !(is_mine(g, j)) and !(List.get(g.revealed, j) ?? Bool.False))
     })
@@ -587,7 +580,7 @@ expect {
 ## Revealing a mine loses and shows the mines; nothing moves after.
 expect {
     g = update(board(2, 3), 0, "reveal 4 4")
-    mine = first_where(range(0, 37), 0, |i| is_mine(g, i))
+    mine = first_where(RocList.range(0, 37), 0, |i| is_mine(g, i))
     lost = update(g, 0, "reveal ${spot(g, mine)}")
     lost.status == "lost" and Str.contains(view(lost), "BOOM") and Str.contains(records(lost), "X") and Str.contains(records(lost), "*") and update(lost, 0, "reveal 1 1") == lost and Str.contains(records(lost), "\"outcome\":\"lost\"")
 }
@@ -605,7 +598,7 @@ expect List.all(radii, |r| {
 expect {
     g0 = board(13, 4)
     g = update(g0, 0, "reveal 5 5")
-    flag_spot = spot(g, first_where(range(0, 61), 0, |i| !(List.get(g.revealed, i) ?? Bool.False)))
+    flag_spot = spot(g, first_where(RocList.range(0, 61), 0, |i| !(List.get(g.revealed, i) ?? Bool.False)))
     moves = List.concat(["reveal 5 5", "flag ${flag_spot}", "flag ${flag_spot}"], clearing_moves(g))
     steps = List.fold(moves, [g0], |acc, move| List.append(acc, update(List.last(acc) ?? g0, 0, move)))
     List.all(steps, |s| restore(snapshot(s)) == s) and (List.last(steps) ?? g0).status == "won"

@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.RocList
+import lib.RocText
 
 ## Doubling Cube Drills: money-play cube decisions in short bear-offs.
 ##
@@ -162,10 +163,10 @@ current_spot = |model| spot_at(List.get(model.order, List.len(model.answers)) ??
 update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
-    command = Str.join_with(List.map(args, lower), " ")
+    command = Str.join_with(List.map(args, RocText.lowercase), " ")
     if command == "restart" {
         if List.is_empty(model.answers) { model } else { init(model.seed) }
-    } else if List.len(args) == 2 and lower(List.get(args, 0) ?? "") == "new" {
+    } else if List.len(args) == 2 and RocText.lowercase(List.get(args, 0) ?? "") == "new" {
         match U64.from_str(List.get(args, 1) ?? "") {
             Ok(seed) => init(seed)
             Err(_) => model
@@ -426,12 +427,6 @@ pad_left : Str, U64 -> Str
 pad_left = |text, width| {
     len = Str.count_utf8_bytes(text)
     if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
 }
 
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }

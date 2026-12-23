@@ -1,6 +1,7 @@
 import lib.RocJson
 import graph.Graph
 import lib.RocList
+import lib.RocText
 
 ## Falling Sand Lab: an element sandbox on a 40x20 grid.
 ##
@@ -367,7 +368,7 @@ update = |model, _player, raw| {
         update_event(model, text)
     } else {
         args = List.keep_if(Str.split_on(text, " "), |part| part != "")
-        command = lower(List.get(args, 0) ?? "")
+        command = RocText.lowercase(List.get(args, 0) ?? "")
         nums = List.map(List.drop_first(args, 1), |a| match U64.from_str(a) { Ok(v) => v Err(_) => 1000000 })
         arg = |k| List.get(nums, k) ?? 1000000
         count = List.len(args)
@@ -376,7 +377,7 @@ update = |model, _player, raw| {
         } else if command == "tick" and count == 2 and arg(0) >= 1 and arg(0) <= 500 {
             { ..advance(model, arg(0)), inspect: "" }
         } else if command == "pick" and count == 2 {
-            k = element_index(lower(List.get(args, 1) ?? ""))
+            k = element_index(RocText.lowercase(List.get(args, 1) ?? ""))
             if k < 8 and k != model.element { { ..model, element: k, inspect: "" } } else { model }
         } else if command == "brush" and count == 2 and arg(0) >= 1 and arg(0) <= 3 and arg(0) != model.brush {
             { ..model, brush: arg(0), inspect: "" }
@@ -406,7 +407,7 @@ max_blueprints = 16
 
 handle_blueprint : Model, List(Str) -> Model
 handle_blueprint = |model, args| {
-    sub = lower(List.get(args, 0) ?? "")
+    sub = RocText.lowercase(List.get(args, 0) ?? "")
     name = Str.trim(Str.join_with(List.drop_first(args, 1), " "))
     if sub == "list" and List.len(args) == 1 {
         { ..model, inspect: "blueprints" }
@@ -732,12 +733,6 @@ set_flag : List(Bool), U64 -> List(Bool)
 set_flag = |list, i| match List.set(list, i, Bool.True) {
     Ok(next) => next
     Err(_) => list
-}
-
-lower : Str -> Str
-lower = |s| match Str.from_utf8(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
-    Ok(t) => t
-    Err(_) => ""
 }
 
 json_strings : List(Str) -> RocJson
