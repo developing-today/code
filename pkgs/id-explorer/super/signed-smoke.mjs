@@ -336,6 +336,8 @@ async function privateRoom(a,b){
   await press(owner,'Create invite')
   const input=owner.getByLabel('Invite link',{exact:true})
   await input.waitFor()
+  assert.equal(await input.inputValue(),'••••••••')
+  await press(owner,'Show invite link')
   const link=new URL(await input.inputValue())
   const hash=new URLSearchParams(link.hash.slice(1))
   assert.equal(link.origin,origin)

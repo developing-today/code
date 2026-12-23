@@ -236,7 +236,11 @@ try{
   }))
   assert.ok(validateTrace(anchor,points,3000),'Fixture must pass the speed and timing checks')
   assert.equal(validateTrace(anchor,points,3000,obstacleMap((k,f)=>f)),null)
-  await page.evaluate(({key,points})=>{
+  // Inject after pagehide has committed the final checkpoint and before boot
+  // reads it. Otherwise the old page can legitimately overwrite this fixture.
+  await page.addInitScript(({key,points})=>{
+    if(window.top!==window||sessionStorage.getItem("motion-fixture"))return
+    sessionStorage.setItem("motion-fixture","1")
     if(navigator.onLine||!['127.0.0.1','localhost','[::1]'].includes(location.hostname))
       throw Error('Only an isolated offline guest may edit this snapshot')
     const data=JSON.parse(localStorage.getItem(key))
