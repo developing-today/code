@@ -3,6 +3,10 @@
 ## Compiles pure Roc programs against the `roc-gemini` platform contract while
 ## sharing the pure `roc-world/package.roc` libraries (`Ui`, `Screen`, `Key`,
 ## `Line`, `RocJson`, `Term`, etc.).
+##
+## Implements the Plaza guest ABI v1 contract in `../roc-world/ABI.md` via the
+## shared host shim in `../roc-world/host/src/host.zig` (8 `roc_*` callbacks
+## and all 16 `plaza_*` Wasm32 exports, including the paired profile getters).
 platform ""
     requires {
         [Model : model] for program : {
