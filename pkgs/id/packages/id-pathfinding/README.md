@@ -62,6 +62,20 @@ with an independent cell budget for each route. An individual outside,
 unreachable, malformed route chain or over-budget start does not discard
 the others. Invalid shared bounds or field indexing fail the whole batch.
 
+### Refresh a cached flow field
+
+Reuse a field while bounds, entry costs and destination set are unchanged,
+even when a unit's starting cell changes. On a three-cell corridor with
+the goal at the far end, a unit starting at the near end needs a route
+budget of three cells; a unit starting at the middle needs two.
+
+If the middle cell becomes blocked, the old field can still describe
+a structurally valid route through it. Recompute on that map change:
+the near end is now unreachable. Route reconstruction only checks the
+supplied field; it does not read fresh terrain costs. If you validate a
+reconstructed walk against current costs instead, a passing validation
+still does not prove that the walk remains cheapest.
+
 `GridPath.route_cost(bounds, route, costs)` validates and prices a supplied
 walk on the current weighted grid without searching. The starting cell
 must be passable but costs nothing. Each later cardinal entry is charged,

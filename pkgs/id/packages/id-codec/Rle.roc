@@ -140,6 +140,20 @@ Rle := {}.{
             }
     }
 
+    ## Read a single expanded byte without allocating an output list.
+    ## A malformed suffix is still refused even for the first byte.
+    byte_at : List(Run), U64, U64 -> Try(U8, WindowFailure)
+    byte_at = |runs, offset, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(WindowFailure.Malformed(reason))
+        Ok(total) => if offset >= total { Err(WindowFailure.Outside) }
+            else {
+                found = List.fold_until(runs, { remaining: offset, byte: Err(WindowFailure.Outside) }, |prior, run|
+                    if prior.remaining < run.count { Break({ ..prior, byte: Ok(run.value) }) }
+                    else { Continue({ ..prior, remaining: prior.remaining - run.count }) })
+                found.byte
+            }
+    }
+
     budget : U64 -> U64
     budget = |requested| if requested < 65536 { requested } else { 65536 }
 }

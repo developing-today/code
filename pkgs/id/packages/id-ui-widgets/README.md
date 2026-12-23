@@ -63,6 +63,11 @@ highest positive amount is displayed as the lead; ties retain the
 first row in that same order. A closed snapshot can still display its
 lead, and an empty snapshot has no lead.
 
+Use `AuctionTicker.leading_rows(panel)` to show every visible row tied
+for the highest amount, still in host order. An empty panel returns an
+empty list; a closed panel still shows its tied rows. Use this list to
+label a tie, not to infer winners or change inventory.
+
 If the host decides who wins by submission time, pass that order
 explicitly. The projection does not infer time, visibility, or who is
 allowed to act. Use the host's authoritative result for any inventory
@@ -94,6 +99,21 @@ in projected order starting after the active row and wrapping once.
 It omits the active, Waiting and Out rows. An idle panel keeps its
 existing Ready order. Use this for display only; it does not advance
 the turn or decide who can act.
+
+### Announce turn-order changes
+
+After a new encounter snapshot validates, compare it with the last
+displayed panel using `TurnOrder.transition(previous, current)`.
+Announce the current round or active participant when their change
+flags are set. Resolve a newly active participant from the current
+panel; an empty active entry means nobody has the turn.
+
+Join additions and status changes to rows in the current snapshot.
+For removals, use labels from the previous snapshot, since they no
+longer exist in the current one. A label edit or reorder alone does
+not produce these events: redraw the rows without announcing a turn
+or status change. This is a comparison of two snapshots, not a log
+of any intervening actions.
 
 `TradeReview.difference(review, current)` explains a revised fictional
 inventory offer. It reports revision changes and per-side item quantity
