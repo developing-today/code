@@ -12,7 +12,6 @@ export const SPRINT_HOLD_SEC = 1.1
 export const SPRINT_ACCEL = 220
 export const SPRINT_DECEL = 420
 export const SPRINT_TURN_RATE = 2.6
-export const WALL_STUN_SPEED = 290
 
 export function avatarRadiusPx(scaleClass = 'medium') {
   const ratio = Object.hasOwn(AVATAR_RADIUS_RATIO, scaleClass)
@@ -276,8 +275,6 @@ export function movement(p, api = {}) {
         vx = stepVx; vy = stepVy
       }
     }
-    const moveSpeed = Math.hypot(stepVx, stepVy)
-    const impactStun = moveSpeed > WALL_STUN_SPEED
     air = Math.max(0, air - safeDt)
     p.jump = air ? Math.sin(air / .54 * Math.PI) * 58 : 0
     const oldX = p.x, oldY = p.y
@@ -301,11 +298,11 @@ export function movement(p, api = {}) {
             (q.x >= 1888 && q.y <= 1312 && readState('den', false) && !(p.x < 1900 && q.x < p.x))
           )) ||
           (q.y >= 220 && (q.x < -1440 || q.x > 3052 || q.y > 5316))
+        // Cancel only the blocked component so a held stick slides along
+        // walls and furniture without storing momentum or disabling controls.
         if (hitBounds) {
-          if (impactStun) {
-            p.x = stepStartX; p.y = stepStartY
-            trip(); tripped = true; break
-          }
+          if (axis === 'x') vx = 0
+          else vy = 0
           continue
         }
         let blocked = false
@@ -325,19 +322,14 @@ export function movement(p, api = {}) {
             }
           }
           if (!inside || gap(q, o) <= gap(p, o)) {
-            if (impactStun && !inside) {
-              p.x = stepStartX
-              p.y = stepStartY
-              trip()
-              tripped = true
-              break
-            }
             blocked = true
             break
           }
         }
         if (tripped) break
         if (!blocked) p[axis] = q[axis]
+        else if (axis === 'x') vx = 0
+        else vy = 0
       }
       if (tripped) break
     }

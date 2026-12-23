@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {art,seatedActor} from './art.mjs'
 import {floor} from './floor.mjs'
-import {avatarRadiusPx,canSitFrom,createTapWalk,gap,movement,near,RUN_SPEED,SOCCER_GATE_SPEED_FACTOR,SPRINT_HOLD_SEC,SPRINT_SPEED,WALL_STUN_SPEED} from './play.mjs'
+import {avatarRadiusPx,canSitFrom,createTapWalk,gap,movement,near,RUN_SPEED,SOCCER_GATE_SPEED_FACTOR,SPRINT_HOLD_SEC,SPRINT_SPEED} from './play.mjs'
 import {bindPointerControl,computeStick,createKeyOwners,gatherNearby,isButtonLike,isEditableElement,screenToWorld} from './main.mjs'
 
 // Exercise the game's actual footprint sizes and live gate getters, isolating
@@ -576,7 +576,7 @@ test('Tap-to-walk oracle • reaches floor spots, stops at fixture edges, cancel
   assert.equal(walkManual.target(),null)
 })
 
-test('oracle: tier-3 sprint accelerates past run, coasts on release, veers on turn, and stuns on solid wall impact',()=>{
+test('oracle: tier-3 sprint accelerates past run, coasts on release, and veers on turn',()=>{
   // 1. Explicit sprint accelerates from RUN_SPEED (278) up to SPRINT_SPEED (380);
   //    plain fast:true stays capped at RUN_SPEED so tap-to-walk pathfinding stays exact.
   const runner=driver(1100,2700,[])
@@ -585,7 +585,7 @@ test('oracle: tier-3 sprint accelerates past run, coasts on release, veers on tu
   assert.ok(Math.abs(runner.speed()-RUN_SPEED)<1e-6)
   runner.step(10,{x:1,y:0,sprint:true})
   assert.equal(runner.sprinting(),true)
-  assert.ok(runner.speed()>WALL_STUN_SPEED)
+  assert.ok(runner.speed()>RUN_SPEED)
   runner.step(40,{x:1,y:0,sprint:true})
   assert.ok(Math.abs(runner.speed()-SPRINT_SPEED)<1e-6)
 
@@ -609,15 +609,28 @@ test('oracle: tier-3 sprint accelerates past run, coasts on release, veers on tu
   nimble.step(1,{x:-1,y:0,fast:true})
   assert.ok(nimble.p.x<xSnap,'normal run must turn on a dime')
 
-  // 5. Hitting a solid wall while moving faster than WALL_STUN_SPEED triggers trip() stun.
-  const wall={kind:'wall',x:1350,y:2700,w:40,h:200,solid:true}
-  const sprinter=driver(1100,2700,[wall])
-  sprinter.step(15,{x:1,y:0,sprint:true})
-  assert.ok(sprinter.speed()>WALL_STUN_SPEED)
-  for(let i=0;i<60&&sprinter.p.emote!=='fall';i++)sprinter.step(1,{x:1,y:0,sprint:true})
-  assert.equal(sprinter.p.emote,'fall')
-  assert.equal(sprinter.speed(),0)
-  assert.ok(sprinter.p.x<wall.x-wall.w/2)
+})
+
+test('Ground contact oracle • stop at solids, slide diagonally and reverse immediately without a fall',()=>{
+  for(const hz of [30,60,120])for(const input of [{},{fast:true},{sprint:true}]){
+    for(const kind of ['wall','chair','table','cabinet','gate','rail','boundary']){
+      const wall={kind,x:1350,y:2700,w:40,h:200,solid:true}
+      const boundary=kind==='boundary'
+      const actor=driver(boundary?2800:1100,2700,boundary?[]:[wall],hz)
+      actor.step(hz*2,{...input,x:1,y:0})
+      const x=actor.p.x
+      const limit=boundary?3052:wall.x-wall.w/2-avatarRadiusPx()
+      assert.ok(x<=limit&&x>=limit-8,kind+' contact at '+x)
+      assert.equal(actor.speed(),0)
+      assert.equal(actor.p.emote,'')
+      assert.deepEqual(actor.sounds,[])
+      actor.step(1,{...input,x:-1,y:0})
+      assert.ok(actor.p.x<x)
+      actor.step(5,{...input,x:1,y:1})
+      assert.ok(actor.p.y>2700&&actor.p.x<=limit)
+      assert.equal(actor.p.emote,'')
+    }
+  }
 })
 
 test('oracle: backrest sit guard blocks approaching from behind and propagates chair.facing onto p.seat',()=>{
