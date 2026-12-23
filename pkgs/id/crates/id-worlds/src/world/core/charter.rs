@@ -141,7 +141,11 @@ impl WorldCore {
         );
         Ok(JournalEntry::CharterAdopted {
             charter,
-            version: self.charters.version() + 1,
+            version: self
+                .charters
+                .version()
+                .checked_add(1)
+                .context("charter version overflow")?,
             effective_at_ms,
             by,
             at_ms: Some(now_ms),
@@ -209,5 +213,114 @@ impl WorldCore {
                 at_ms: None,
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn charter_with_delay(delay_ms: u64) -> Charter {
+        let mut charter = Charter::default();
+        charter.amendment_delay_ms = delay_ms % (id_caps::constitution::MAX_PERIOD_MS + 1);
+        charter
+    }
+
+    proptest! {
+        #[test]
+        fn charters_insert_preserves_strict_effective_time_order(
+            ops in prop::collection::vec((0u64..=10_000u64, 0u64..=1_000_000u64), 1..=20),
+        ) {
+            let mut charters = Charters::default();
+            for (idx, (effective_at_ms, delay_ms)) in ops.into_iter().enumerate() {
+                let version = (idx as u64).saturating_add(1);
+                let charter = charter_with_delay(delay_ms);
+                charters.insert(Adoption {
+                    charter: charter.clone(),
+                    version,
+                    effective_at_ms,
+                });
+                prop_assert!(
+                    charters
+                        .adoptions
+                        .windows(2)
+                        .all(|pair| pair[0].effective_at_ms < pair[1].effective_at_ms)
+                );
+                prop_assert_eq!(charters.version(), version);
+                prop_assert_eq!(charters.at(effective_at_ms), charter);
+            }
+        }
+
+        #[test]
+        fn charters_settle_preserves_present_and_future_queries(
+            ops in prop::collection::vec((0u64..=10_000u64, 0u64..=1_000_000u64), 0..=20),
+            settle_ms in 0u64..=12_000u64,
+            probes in prop::collection::vec(0u64..=15_000u64, 1..=16),
+        ) {
+            let mut charters = Charters::default();
+            for (idx, (effective_at_ms, delay_ms)) in ops.into_iter().enumerate() {
+                charters.insert(Adoption {
+                    charter: charter_with_delay(delay_ms),
+                    version: (idx as u64).saturating_add(1),
+                    effective_at_ms,
+                });
+            }
+            let before = charters.clone();
+            charters.settle(settle_ms);
+            prop_assert_eq!(charters.pending(settle_ms), before.pending(settle_ms));
+            for probe in probes {
+                if probe >= settle_ms {
+                    prop_assert_eq!(charters.at(probe), before.at(probe));
+                }
+            }
+        }
+
+        #[test]
+        fn checkpoint_entries_roundtrip_and_reject_non_monotonic_versions(
+            ops in prop::collection::vec((1u64..=5u64, 0u64..=10_000u64, 0u64..=1_000_000u64), 1..=12),
+            probes in prop::collection::vec(0u64..=12_000u64, 1..=12),
+        ) {
+            let mut core = WorldCore::new("charter-prop-world", WorldLimits::default()).unwrap();
+            let mut version = 0u64;
+            for (step, effective_at_ms, delay_ms) in ops {
+                version = version.saturating_add(step);
+                let charter = charter_with_delay(delay_ms);
+                prop_assert!(
+                    core.restore_charter_adopted(charter.clone(), version, effective_at_ms)
+                        .is_ok()
+                );
+                // Replaying the same or an older version must fail.
+                prop_assert!(
+                    core.restore_charter_adopted(charter, version, effective_at_ms)
+                        .is_err()
+                );
+            }
+            let entries = core.charter_entries();
+            let mut replayed =
+                WorldCore::new("charter-prop-world", WorldLimits::default()).unwrap();
+            for entry in entries {
+                if let JournalEntry::CharterAdopted {
+                    charter,
+                    version,
+                    effective_at_ms,
+                    ..
+                } = entry
+                {
+                    prop_assert!(
+                        replayed
+                            .restore_charter_adopted(charter, version, effective_at_ms)
+                            .is_ok()
+                    );
+                } else {
+                    prop_assert!(false, "expected CharterAdopted entry");
+                }
+            }
+            for probe in probes {
+                prop_assert_eq!(replayed.charter_at(probe), core.charter_at(probe));
+            }
+        }
     }
 }
