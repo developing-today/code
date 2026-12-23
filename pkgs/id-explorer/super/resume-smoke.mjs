@@ -47,7 +47,7 @@ async function asset(path) {
     await asset(new URL(match[1],'http://localhost'+path).pathname)
   }
 }
-for(const file of ['index.html','hotel.css','main.mjs','sw.mjs'])await asset('/try/super/'+file)
+for(const file of ['index.html','hotel.css','fixtures.css','main.mjs','sw.mjs'])await asset('/try/super/'+file)
 const {outputFiles}=await build({
   stdin:{contents:`
     import {superRequest,SuperWorld} from './world.mjs'
@@ -163,7 +163,7 @@ try{
   const service=new URL(await mf.ready)
   if(service.hostname==='0.0.0.0')service.hostname='127.0.0.1'
   assert.ok(['127.0.0.1','localhost','[::1]'].includes(service.hostname),'Expected local workerd')
-  browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true})
+  browser=await chromium.launch({executablePath:process.env.CHROME_BIN||undefined,headless:true})
   context=await browser.newContext({viewport:{width:1152,height:760},serviceWorkers:'allow'})
   page=await context.newPage()
   page.setDefaultTimeout(18000)
@@ -269,6 +269,16 @@ try{
   await offline()
   await showRecovery()
   assert.deepEqual(await position(),rounded(disputed))
+  // A replacement socket must stay local even after welcome. Check both
+  // the live hold and the device snapshot before allowing local edits.
+  const previous=welcomeCount()
+  await disconnect()
+  await context.setOffline(false)
+  await until('new welcome while recovery is held',()=>welcomeCount()>previous)
+  await offline()
+  await showRecovery()
+  assert.equal((await read()).motion.hold,true)
+  assert.deepEqual(await position(),rounded(disputed))
   await openDeck()
   await press('Shuffle')
   await page.waitForFunction(()=>document.querySelector('#content .card')?.textContent.length>1)
@@ -303,7 +313,7 @@ try{
   assert.deepEqual(final.motion.points,[])
   assert.equal(writes().length,0,'Do not upload the discarded local edit')
   assert.equal(traces().length,before+1,'Do not replay a disputed route')
-  assert.equal(welcomeCount(),3)
+  assert.equal(welcomeCount(),4)
   assert.ok(received.filter(m=>m.type==='welcome').every(m=>m.id===actor))
   await openDeck()
   await press('Shuffle')
