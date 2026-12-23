@@ -249,6 +249,7 @@ public final class LaunchpadActivity extends Activity {
             loaded = true;
             refresh.setText("Refresh");
             refresh.setEnabled(true);
+            if (live) PlayerActivity.refreshInstalledOnReconnect(this);
             if (pending != null) {
                 pending = null;
                 notice("Could not find this Launchpad link. Check the address or refresh the catalog.");
