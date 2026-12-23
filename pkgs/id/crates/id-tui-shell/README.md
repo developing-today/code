@@ -85,10 +85,13 @@ cargo test -p id-tui-shell   # full TUI shell, default-view, and world-mux test 
   ["world-mux"]`) exercises the multiplexer.
 - **Full integration test suite — landed**: `tests/app.rs`,
   `tests/behavioral.rs`, `tests/blob_path.rs`,
-  `tests/capability_statement.rs`, `tests/form.rs`,
-  `tests/frames_and_session.rs`, `tests/keys.rs`, `tests/present.rs`,
-  `tests/release_preflight.rs`, `tests/render.rs`, `tests/suite_session.rs`,
-  `tests/term.rs`, and `tests/world_mux.rs`.
+  `tests/capability_statement.rs`, `tests/default_view_contract.rs`,
+  `tests/form.rs`, `tests/frames_and_session.rs`,
+  `tests/frames_contract.rs`, `tests/keys.rs`, `tests/present.rs`,
+  `tests/present_contract.rs`, `tests/release_preflight.rs`,
+  `tests/render.rs`, `tests/render_contract.rs`,
+  `tests/session_contract.rs`, `tests/suite_session.rs`,
+  `tests/term.rs`, `tests/term_contract.rs`, and `tests/world_mux.rs`.
 
 ## Join a shared world
 
@@ -111,7 +114,8 @@ flags cannot be mixed with a ticket.
 
 ```sh
 cargo run -p id-tui-shell -- --node <node-id> --capability <cap> [--world <name>] \
-  [--module-hash <hash> [--release-identity <id>]]
+  [--module-hash <hash> [--release-identity <id>]] \
+  [--addr <ip:port>]... [--no-relay]
 ```
 
 ## Capability statement
