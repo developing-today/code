@@ -252,6 +252,8 @@ function reservations(flocks) {
     grid = {
       head: new Int32Array(size), next: new Int32Array(n + 1),
       x: new Float32Array(n + 1), y: new Float32Array(n + 1),
+      vx: new Float32Array(n + 1), vy: new Float32Array(n + 1),
+      ax: new Float32Array(n + 1), ay: new Float32Array(n + 1),
     };
   } else grid.head.fill(0, 0, size);
   const {head, next, x, y} = grid;
@@ -301,7 +303,7 @@ function reservations(flocks) {
     }
     return 0;
   }
-  return {d, x, y, place, move, blocker};
+  return {d, x, y, place, move, blocker, cell, stride};
 }
 
 // Repair overlaps once on spawn, population edits and legacy imports. Keep
@@ -343,18 +345,99 @@ export function settleScene(flocks, edited = null) {
   }
 }
 
+// A shared velocity snapshot keeps the response reciprocal across flocks.
+// Look ahead several body lengths, with a shorter horizon in very dense
+// point clouds. A pair contributes once, before either position moves.
+function anticipate(flocks, n, d, cell, stride) {
+  if (n < 2) return;
+  const {x,y,head,next,vx,vy,ax,ay} = grid;
+  const reach = d * (n <= 4096 ? 5.5 : n <= 22000 ? 3.5 : 2.1);
+  const radius2 = reach * reach, comfort = 1.65 * d;
+  const columns = Math.floor(WIDTH / cell), rows = Math.floor(HEIGHT / cell);
+  ax.fill(0,0,n+1);
+  ay.fill(0,0,n+1);
+  let i = 0;
+  for (const f of flocks) {
+    const a = f.data;
+    for (let k=0; k<a.length; k+=4) {
+      vx[++i] = a[k+2];
+      vy[i] = a[k+3];
+    }
+  }
+  for (i=1; i<=n; i++) {
+    const left = Math.max(0,Math.floor((x[i]-reach)/cell));
+    const right = Math.min(columns,Math.floor((x[i]+reach)/cell));
+    const bottom = Math.min(rows,Math.floor((y[i]+reach)/cell));
+    for (let row=Math.max(0,Math.floor((y[i]-reach)/cell)); row<=bottom; row++) {
+      const base = 1 + (row+1)*stride;
+      for (let b=base+left; b<=base+right; b++) {
+        for (let j=head[b]; j; j=next[j]) {
+          if (j <= i) continue;
+          const dx = x[j]-x[i], dy = y[j]-y[i];
+          const r2 = dx*dx + dy*dy;
+          if (r2 >= radius2 || r2 === 0) continue;
+          const ux = vx[i]-vx[j], uy = vy[i]-vy[j];
+          const closing = dx*ux+dy*uy;
+          let tx=0, ty=0;
+          if (closing > 0) {
+            const vv = ux*ux + uy*uy;
+            const t = closing/vv;
+            if (t < .42) {
+              const speed = Math.sqrt(vv);
+              // Signed miss distance at closest approach. Keep the side
+              // already opening up, yielding right for an exact head-on.
+              const miss = (ux*dy-uy*dx)/speed;
+              if (Math.abs(miss) < comfort) {
+                const urgency = (1-t/.42)*(1-Math.abs(miss)/comfort);
+                const bank = (miss > 0 ? -1 : 1)*urgency*.084;
+                tx -= uy*bank;
+                ty += ux*bank;
+              }
+            }
+          }
+          if (r2 < comfort*comfort) {
+            // Make breathing room even for parallel neighbors. Damp only
+            // inward relative speed so a separating pair can coast away.
+            const r = Math.sqrt(r2);
+            const push = (1-r/comfort)*(15 + .21*Math.max(0,closing/r))/r;
+            tx -= dx*push;
+            ty -= dy*push;
+          }
+          ax[i]+=tx; ay[i]+=ty;
+          ax[j]-=tx; ay[j]-=ty;
+        }
+      }
+    }
+  }
+  i=0;
+  for (const f of flocks) {
+    const a=f.data, limit=f.config.speed*.11, max=f.config.speed*1.35;
+    for (let k=0; k<a.length; k+=4) {
+      i++;
+      if (!ax[i] && !ay[i]) continue;
+      const gain = Math.min(1,limit/Math.sqrt(ax[i]*ax[i]+ay[i]*ay[i]));
+      const u=vx[i]+gain*ax[i], v=vy[i]+gain*ay[i];
+      const cap=Math.min(1,max/Math.sqrt(u*u+v*v));
+      const px=x[i]+u*cap*DT, py=y[i]+v*cap*DT;
+      if (px<0 || px>WIDTH || py<0 || py>HEIGHT) continue;
+      a[k]=px; a[k+1]=py; a[k+2]=u*cap; a[k+3]=v*cap;
+    }
+  }
+}
+
 // Reserve every old position before integrating. A bird may use its ideal
 // step, slide along a neighbor, or keep its own protected position. Every
 // accepted point is checked at Float32 precision. Even an entirely jammed
 // bird therefore has a legal fallback. No history outside a save is needed.
 export function stepScene(flocks) {
-  const {d, x, y, place, move, blocker} = reservations(flocks);
+  const {d, x, y, place, move, blocker, cell, stride} = reservations(flocks);
   let i = 0;
   for (const f of flocks) {
     const a = f.data;
     for (let k = 0; k < a.length; k += 4) place(++i,a[k],a[k+1]);
     stepFlock(f);
   }
+  anticipate(flocks,i,d,cell,stride);
   i = 0;
   for (const f of flocks) {
     const a = f.data;
