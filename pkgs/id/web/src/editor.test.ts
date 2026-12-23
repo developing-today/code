@@ -431,7 +431,7 @@ describe("ordered_list start parsing (#2005)", () => {
     }
     const el = document.createElement("ol");
     el.setAttribute("start", raw);
-    expect(rule.getAttrs(el)).toEqual({ order: expected });
+    expect(rule.getAttrs(el)).toEqual({ order: expected, tight: true });
   });
 
   it("parseDOM getAttrs defaults order to 1 without a start attribute", () => {
@@ -439,7 +439,7 @@ describe("ordered_list start parsing (#2005)", () => {
     if (!rule || !("getAttrs" in rule) || typeof rule.getAttrs !== "function") {
       throw new Error("ordered_list parseDOM rule has no getAttrs");
     }
-    expect(rule.getAttrs(document.createElement("ol"))).toEqual({ order: 1 });
+    expect(rule.getAttrs(document.createElement("ol"))).toEqual({ order: 1, tight: true });
   });
 });
 
