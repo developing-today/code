@@ -41,6 +41,53 @@ Base64 := {}.{
         full + rem
     }
 
+    ## Encode a UTF-8 string directly as padded standard Base64.
+    encode_str : Str -> Str
+    encode_str = |text| encode(Str.to_utf8(text))
+
+    ## Encode a UTF-8 string directly as unpadded standard Base64.
+    encode_unpadded_str : Str -> Str
+    encode_unpadded_str = |text| encode_unpadded(Str.to_utf8(text))
+
+    ## Encode a UTF-8 string directly as unpadded URL-safe Base64.
+    encode_url_str : Str -> Str
+    encode_url_str = |text| encode_url(Str.to_utf8(text))
+
+    ## Encode a UTF-8 string directly as padded URL-safe Base64.
+    encode_url_padded_str : Str -> Str
+    encode_url_padded_str = |text| encode_url_padded(Str.to_utf8(text))
+
+    ## Decode standard Base64 into a UTF-8 string, rejecting invalid UTF-8 bytes.
+    decode_str : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits, BadUtf8])
+    decode_str = |text| match decode(text) {
+        Err(InvalidChar(pos)) => Err(InvalidChar(pos))
+        Err(BadLength) => Err(BadLength)
+        Err(BadPadding) => Err(BadPadding)
+        Err(TrailingBits) => Err(TrailingBits)
+        Ok(bytes) => match Str.from_utf8(bytes) {
+            Ok(decoded) => Ok(decoded)
+            Err(_) => Err(BadUtf8)
+        }
+    }
+
+    ## Decode URL-safe Base64 into a UTF-8 string, rejecting invalid UTF-8 bytes.
+    decode_url_str : Str -> Try(Str, [InvalidChar(U64), BadLength, BadPadding, TrailingBits, BadUtf8])
+    decode_url_str = |text| match decode_url(text) {
+        Err(InvalidChar(pos)) => Err(InvalidChar(pos))
+        Err(BadLength) => Err(BadLength)
+        Err(BadPadding) => Err(BadPadding)
+        Err(TrailingBits) => Err(TrailingBits)
+        Ok(bytes) => match Str.from_utf8(bytes) {
+            Ok(decoded) => Ok(decoded)
+            Err(_) => Err(BadUtf8)
+        }
+    }
+
+    ## Upper bound on decoded byte length for a Base64 string of `encoded_bytes`
+    ## ASCII bytes (exact for unpadded inputs and full 4-char blocks).
+    decoded_max_len : U64 -> U64
+    decoded_max_len = |encoded_bytes| (encoded_bytes / 4) * 3 + (encoded_bytes % 4) * 3 / 4
+
     ## True when `text` is valid standard Base64 (padded or unpadded).
     is_valid : Str -> Bool
     is_valid = |text| {
@@ -111,3 +158,15 @@ expect Base64.is_valid("aGVsbG8") == Bool.True
 expect Base64.is_valid("-_9mbw==") == Bool.False
 expect Base64.is_valid_url("-_9mbw") == Bool.True
 expect Base64.is_valid_url("+/9mbw==") == Bool.False
+expect Base64.encode_str("hello") == "aGVsbG8="
+expect Base64.encode_unpadded_str("hello") == "aGVsbG8"
+expect Base64.encode_url_str("hello?") == "aGVsbG8_"
+expect Base64.encode_url_padded_str("hello?") == "aGVsbG8_"
+expect Base64.decode_str("aGVsbG8=") == Ok("hello")
+expect Base64.decode_str("aGVsbG8") == Ok("hello")
+expect Base64.decode_str("-_9mbw==") == Err(InvalidChar(0))
+expect Base64.decode_str("/w==") == Err(BadUtf8)
+expect Base64.decode_url_str("aGVsbG8_") == Ok("hello?")
+expect Base64.decode_url_str("+/9mbw==") == Err(InvalidChar(0))
+expect Base64.decode_url_str("_w") == Err(BadUtf8)
+expect List.map([0, 2, 3, 4, 6, 7, 8], Base64.decoded_max_len) == [0, 1, 2, 3, 4, 5, 6]
