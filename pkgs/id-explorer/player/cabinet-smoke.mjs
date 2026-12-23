@@ -36,7 +36,7 @@ const server=createServer(async(req,res)=>{
     if(broken){res.end("incomplete bundle");return}
   }
   const relative=key==="/try/player/"?"player/index.html":key.slice(5);
-  if(!types[extname(relative)]||!/^(?:player\/|community\/|midway\.download$)/.test(relative)){
+  if(relative!=="store/device-id.mjs"&&(!types[extname(relative)]||!/^(?:player\/|community\/|midway\.download$)/.test(relative))){
     res.writeHead(404);res.end();return;
   }
   try {
@@ -176,6 +176,10 @@ try {
   assert.equal(await frame.locator("body").evaluate(()=>{
     try{localStorage.getItem("sentinel");return "readable"}catch(e){return e.name}
   }),"SecurityError");
+  assert.equal(await frame.locator("body").evaluate(async()=>{
+    try{await indexedDB.databases();return "readable"}catch(e){return e.name}
+  }),"SecurityError");
+  console.log("PASS: two account scopes, anonymous cartridge, denied host local storage and IndexedDB");
   const tick=()=>frame.locator("#surface").evaluate(el=>Number(el.textContent.match(/T=(\d+)/)?.[1]));
   const before=await tick();
   await frame.locator("#step").click();
