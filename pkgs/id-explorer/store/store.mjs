@@ -567,6 +567,7 @@ function pickRandomApp(list, currentId = "") {
 function isSuperHosted(x) {
   if (!x || typeof x !== "object" || x.hidden) return false;
   if (x.namespace !== "id" || x.kind === "platform" || x.id === "super") return false;
+  if (["tool", "utility"].includes(x.category) || x.playStyle === "tool") return false;
   if (x.id === "rally" || x.id === "lanterns") return true;
   return SUPER_LAUNCH_RE.test(typeof x.launch === "string" ? x.launch : "");
 }
