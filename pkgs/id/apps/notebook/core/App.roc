@@ -389,9 +389,9 @@ parse_ipynb_cells = |arr, idx, len, acc| {
         match List.get(arr, idx) {
             Err(_) => acc
             Ok(item) => {
-                raw_id = json_str_or(item, "id", "")
+                raw_id = RocJson.get_string_or(item, "id", "")
                 cid = if raw_id == "" { "cell_${U64.to_str(idx + 1)}" } else { raw_id }
-                raw_ct = lower_ascii(json_str_or(item, "cell_type", "code"))
+                raw_ct = lower_ascii(RocJson.get_string_or(item, "cell_type", "code"))
                 ct = if raw_ct == "markdown" { "markdown" } else { "code" }
                 src = parse_ipynb_source(item)
                 deps = List.fold(json_arr_or(item, "deps"), [], |ds, d| match RocJson.as_string(d) {
@@ -1418,7 +1418,7 @@ nb_val_to_str = |v| match v {
 export_ipynb : Model -> Str
 export_ipynb = |model| {
     cells_j = List.map(model.cells, encode_ipynb_cell)
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "nbformat", value: RocJson.Number("4") },
             { key: "nbformat_minor", value: RocJson.Number("5") },
@@ -1438,7 +1438,7 @@ export_ipynb = |model| {
             },
             { key: "cells", value: RocJson.Array(cells_j) },
         ]),
-    )
+    , "{}")
 }
 
 encode_ipynb_cell : NbCell -> RocJson
@@ -1625,7 +1625,7 @@ records = |model| {
             { key: "outputs", value: RocJson.Array(List.map(c.outputs, encode_output_json)) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("notebook") },
             { key: "nbformat", value: RocJson.Number("4") },
@@ -1639,7 +1639,7 @@ records = |model| {
             { key: "last_reply", value: RocJson.String(model.last_reply) },
             { key: "graph_records", value: RocJson.String(graph_records_of(model)) },
         ]),
-    )
+    , "{}")
 }
 
 ## Emit newline-delimited ID-graph triples (subject<TAB>predicate<TAB>json_object)
@@ -1696,7 +1696,7 @@ snapshot = |model| {
             { key: "deps", value: RocJson.Array(List.map(c.deps, |s| RocJson.String(s))) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.String("NB1") },
             { key: "mode", value: RocJson.String(model.mode) },
@@ -1705,7 +1705,7 @@ snapshot = |model| {
             { key: "last_reply", value: RocJson.String(model.last_reply) },
             { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
         ]),
-    )
+    , "{}")
 }
 
 restore : Str -> Model
@@ -1713,14 +1713,14 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(doc) =>
-            if json_str_or(doc, "v", "") != "NB1" {
+            if RocJson.get_string_or(doc, "v", "") != "NB1" {
                 init(0)
             } else {
-                mode_raw = lower_ascii(json_str_or(doc, "mode", "roclet"))
+                mode_raw = lower_ascii(RocJson.get_string_or(doc, "mode", "roclet"))
                 mode = if mode_raw == "ipynb" { "ipynb" } else { "roclet" }
                 raws = parse_ipynb_cells(json_arr_or(doc, "cells"), 0, List.len(json_arr_or(doc, "cells")), [])
                 executed = run_notebook(mode, raws)
-                reply = json_str_or(doc, "last_reply", "RESTORED")
+                reply = RocJson.get_string_or(doc, "last_reply", "RESTORED")
                 lines = List.map(json_arr_or(doc, "stdio_lines"), |it| match RocJson.as_string(it) {
                     Ok(s) => s
                     Err(_) => ""
@@ -1741,21 +1741,6 @@ restore = |raw| {
 }
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {

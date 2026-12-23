@@ -1244,7 +1244,7 @@ records = |model| {
         ])
     })
     codes_json = List.map(model.validation.codes, |c| RocJson.String(c))
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("html-viewer") },
             { key: "path", value: RocJson.String(model.current_path) },
@@ -1264,14 +1264,14 @@ records = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    , "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
     hist_json = List.map(model.history, |h| RocJson.String(h))
     codes_json = List.map(model.validation.codes, |c| RocJson.String(c))
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "app", value: RocJson.String("html-viewer") },
@@ -1288,7 +1288,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    , "{}")
 }
 
 restore : Str -> Model
@@ -1296,28 +1296,28 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(obj) => {
-            app_tag = json_str_or(obj, "app", "")
-            path = json_str_or(obj, "current_path", "")
+            app_tag = RocJson.get_string_or(obj, "app", "")
+            path = RocJson.get_string_or(obj, "current_path", "")
             if app_tag != "html-viewer" or path == "" {
                 init(0)
             } else {
-                raw_html = json_str_or(obj, "raw_html", sample_html_for_path(path))
+                raw_html = RocJson.get_string_or(obj, "raw_html", sample_html_for_path(path))
                 {
                     current_path: path,
                     raw_html: raw_html,
                     doc: sanitize_html(raw_html),
                     history: json_str_list_or(obj, "history"),
-                    show_links_only: json_bool_or(obj, "show_links_only", Bool.False),
+                    show_links_only: RocJson.get_bool_or(obj, "show_links_only", Bool.False),
                     validation: {
-                        ok: json_bool_or(obj, "val_ok", Bool.True),
+                        ok: RocJson.get_bool_or(obj, "val_ok", Bool.True),
                         codes: json_str_list_or(obj, "val_codes"),
-                        contrast_clamped: json_bool_or(obj, "val_clamped", Bool.False),
-                        contrast_requested: json_str_or(obj, "val_requested", ""),
-                        contrast_effective: json_str_or(obj, "val_effective", ""),
+                        contrast_clamped: RocJson.get_bool_or(obj, "val_clamped", Bool.False),
+                        contrast_requested: RocJson.get_string_or(obj, "val_requested", ""),
+                        contrast_effective: RocJson.get_string_or(obj, "val_effective", ""),
                     },
-                    has_validation: json_bool_or(obj, "has_validation", Bool.False),
+                    has_validation: RocJson.get_bool_or(obj, "has_validation", Bool.False),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: json_str_or(obj, "last_msg", "READY"),
+                    last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                 }
             }
         }
@@ -1516,30 +1516,6 @@ lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } 
 
 bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {

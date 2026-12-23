@@ -540,7 +540,7 @@ records = |model| {
         { key: "orientation", value: RocJson.String(model.orientation) },
     ])
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("image-viewer") },
             { key: "title", value: RocJson.String(model.title) },
@@ -559,12 +559,12 @@ records = |model| {
             { key: "inspect_error", value: RocJson.String(model.inspect_error) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    , "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "title", value: RocJson.String(model.title) },
@@ -586,7 +586,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    , "{}")
 }
 
 restore : Str -> Model
@@ -595,34 +595,34 @@ restore = |raw| {
         Err(_) => init(0)
         Ok(obj) => {
             ver = json_u64_or(obj, "v", 0)
-            fmt = json_str_or(obj, "format", "")
+            fmt = RocJson.get_string_or(obj, "format", "")
             if ver != 1 or fmt == "" {
                 init(0)
             } else {
                 z_raw = json_u64_or(obj, "zoom_pct", 100)
                 z = if z_raw < 25 { 25 } else if z_raw > 800 { 800 } else { z_raw }
-                mode = json_str_or(obj, "display_mode", "auto")
-                requested = json_str_or(obj, "ladder", "ascii")
+                mode = RocJson.get_string_or(obj, "display_mode", "auto")
+                requested = RocJson.get_string_or(obj, "ladder", "ascii")
                 clamped = mode == "text" and requested != "ascii"
                 {
-                    title: json_str_or(obj, "title", "sample.png"),
+                    title: RocJson.get_string_or(obj, "title", "sample.png"),
                     format: fmt,
-                    declared_mime: json_str_or(obj, "declared_mime", "image/png"),
+                    declared_mime: RocJson.get_string_or(obj, "declared_mime", "image/png"),
                     width: json_u64_or(obj, "width", 1920),
                     height: json_u64_or(obj, "height", 1080),
-                    color_space: json_str_or(obj, "color_space", "sRGB"),
-                    camera: json_str_or(obj, "camera", "ID Synthetic Camera v1"),
-                    orientation: json_str_or(obj, "orientation", "1 (Horizontal)"),
-                    blake3: json_str_or(obj, "blake3", default_blake3),
+                    color_space: RocJson.get_string_or(obj, "color_space", "sRGB"),
+                    camera: RocJson.get_string_or(obj, "camera", "ID Synthetic Camera v1"),
+                    orientation: RocJson.get_string_or(obj, "orientation", "1 (Horizontal)"),
+                    blake3: RocJson.get_string_or(obj, "blake3", default_blake3),
                     zoom_pct: z,
                     pan_x: json_i64_or(obj, "pan_x", 0.I64),
                     pan_y: json_i64_or(obj, "pan_y", 0.I64),
                     ladder: if clamped { "ascii" } else { requested },
                     display_mode: mode,
-                    inspect_ok: json_bool_or(obj, "inspect_ok", Bool.True),
-                    inspect_error: json_str_or(obj, "inspect_error", ""),
+                    inspect_ok: RocJson.get_bool_or(obj, "inspect_ok", Bool.True),
+                    inspect_error: RocJson.get_string_or(obj, "inspect_error", ""),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: if clamped { "LADDER: ascii (forced by ID_DISPLAY=text)" } else { json_str_or(obj, "last_msg", "RESTORED") },
+                    last_msg: if clamped { "LADDER: ascii (forced by ID_DISPLAY=text)" } else { RocJson.get_string_or(obj, "last_msg", "RESTORED") },
                 }
             }
         }
@@ -803,21 +803,6 @@ parse_i64_digits = |bytes, idx, len, acc, neg, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
@@ -831,15 +816,6 @@ json_i64_or : RocJson, Str, I64 -> I64
 json_i64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
         Ok(s) => parse_i64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
         Err(_) => fallback
     }
     Err(_) => fallback

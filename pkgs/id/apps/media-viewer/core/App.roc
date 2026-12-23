@@ -910,7 +910,7 @@ records = |model| {
         { key: "error", value: RocJson.String(model.stream_error) },
     ])
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("media-viewer") },
             { key: "title", value: RocJson.String(model.title) },
@@ -929,7 +929,7 @@ records = |model| {
             { key: "artifacts", value: RocJson.Array(arts_json) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
         ]),
-    )
+    , "{}")
 }
 
 snapshot : Model -> Str
@@ -942,7 +942,7 @@ snapshot = |model| {
         ])
     })
 
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "title", value: RocJson.String(model.title) },
@@ -964,7 +964,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    , "{}")
 }
 
 restore : Str -> Model
@@ -973,7 +973,7 @@ restore = |raw| {
         Err(_) => init(0)
         Ok(obj) => {
             ver = json_u64_or(obj, "v", 0)
-            vtt = json_str_or(obj, "webvtt", "")
+            vtt = RocJson.get_string_or(obj, "webvtt", "")
             if ver != 1 or vtt == "" {
                 init(0)
             } else {
@@ -983,24 +983,24 @@ restore = |raw| {
                 raw_ceil = json_u64_or(obj, "stream_ceiling", max_media_bytes)
                 ceil = if raw_ceil == 0 or raw_ceil > max_media_bytes { max_media_bytes } else { raw_ceil }
                 {
-                    title: json_str_or(obj, "title", "demo-clip.webm"),
-                    playing: json_bool_or(obj, "playing", Bool.False),
+                    title: RocJson.get_string_or(obj, "title", "demo-clip.webm"),
+                    playing: RocJson.get_bool_or(obj, "playing", Bool.False),
                     position_ms: pos,
                     duration_ms: dur,
-                    muted: json_bool_or(obj, "muted", Bool.False),
-                    audio_available: json_bool_or(obj, "audio_available", Bool.True),
-                    degraded_to_captions: json_bool_or(obj, "degraded_to_captions", Bool.False),
+                    muted: RocJson.get_bool_or(obj, "muted", Bool.False),
+                    audio_available: RocJson.get_bool_or(obj, "audio_available", Bool.True),
+                    degraded_to_captions: RocJson.get_bool_or(obj, "degraded_to_captions", Bool.False),
                     webvtt: vtt,
                     stream_id: json_u64_or(obj, "stream_id", 0),
-                    stream_state: json_str_or(obj, "stream_state", "idle"),
+                    stream_state: RocJson.get_string_or(obj, "stream_state", "idle"),
                     stream_ceiling: ceil,
                     stream_credit: json_u64_or(obj, "stream_credit", 5000),
                     stream_buffered: json_u64_or(obj, "stream_buffered", 0),
                     stream_frames: json_u64_or(obj, "stream_frames", 0),
-                    stream_error: json_str_or(obj, "stream_error", ""),
+                    stream_error: RocJson.get_string_or(obj, "stream_error", ""),
                     artifacts: decode_artifacts(obj),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: json_str_or(obj, "last_msg", "RESTORED"),
+                    last_msg: RocJson.get_string_or(obj, "last_msg", "RESTORED"),
                 }
             }
         }
@@ -1011,7 +1011,7 @@ decode_artifacts : RocJson -> List(Artifact)
 decode_artifacts = |obj| match RocJson.get(obj, "artifacts") {
     Ok(v) => match RocJson.as_array(v) {
         Ok(items) => List.map(items, |it| {
-            id: json_str_or(it, "id", "artifact_0"),
+            id: RocJson.get_string_or(it, "id", "artifact_0"),
             size: json_u64_or(it, "size", 0),
             frames: json_u64_or(it, "frames", 0),
         })
@@ -1263,34 +1263,10 @@ parse_u64_or = |s, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
         Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
         Err(_) => fallback
     }
     Err(_) => fallback

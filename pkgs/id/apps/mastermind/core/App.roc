@@ -326,7 +326,7 @@ stdio_view = |model| {
 ## Records show the guesses and their scores; the secret only once the game
 ## has ended.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("mastermind") },
     { key: "code", value: num(model.seed) },
     { key: "secret", value: RocJson.String(secret_shown(model)) },
@@ -346,13 +346,13 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "summary", value: RocJson.String("${U64.to_str(List.len(model.guesses))} of 10 guesses used") },
         ]),
     },
-]))
+]), "{}")
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("MASTERMIND1") },
     { key: "seed", value: num(model.seed) },
     { key: "guesses", value: RocJson.Array(List.map(model.guesses, |g| RocJson.String(code_text(g)))) },
@@ -360,7 +360,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 ## A restore deals the seed again and replays the guesses, so the scores are
 ## recomputed, never read. It refuses a snapshot whose guesses are not four
@@ -374,8 +374,8 @@ restore = |raw| match RocJson.decode(raw) {
             init(0)
         } else {
             seed = json_u64_or(obj, "seed", 0)
-            guesses = List.map(json_array(obj, "guesses"), |g| parse_code(json_as_str(g)))
-            resigned = json_bool_or(obj, "resigned", Bool.False)
+            guesses = List.map(RocJson.get_array_or(obj, "guesses", []), |g| parse_code(json_as_str(g)))
+            resigned = RocJson.get_bool_or(obj, "resigned", Bool.False)
             shape_ok = seed >= 1 and seed <= max_seed and List.len(guesses) <= max_rows and List.all(guesses, |g| List.len(g) == pegs and !List.any(g, |c| c == 0))
             if !shape_ok {
                 init(0)
@@ -389,22 +389,13 @@ restore = |raw| match RocJson.decode(raw) {
                     {
                         ..replayed.model,
                         resigned: resigned,
-                        journal: List.take_last(List.map(json_array(obj, "journal"), |v| Line.format_line(json_as_str(v))), max_journal),
+                        journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
                         steps: json_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY mastermind")),
                     }
                 }
             }
         }
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 # --- Small helpers -------------------------------------------------------------
@@ -458,26 +449,14 @@ parse_u64_or = |text, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
 json_str_or : RocJson, Str, Str -> Str
 json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
+    Ok(v) => RocJson.as_string_or(v, fallback)
     Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
+json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
@@ -492,15 +471,6 @@ json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
         Err(_) => fallback
     }
     Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 

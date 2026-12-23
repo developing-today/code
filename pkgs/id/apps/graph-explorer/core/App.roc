@@ -1318,7 +1318,7 @@ encode_frame_json = |f| {
 
 records : Model -> Str
 records = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("graph-explorer") },
             { key: "purity", value: RocJson.String("pure") },
@@ -1346,12 +1346,12 @@ records = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
         ]),
-    )
+    , "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.String("GE1") },
             { key: "viewer", value: RocJson.String(model.viewer) },
@@ -1373,7 +1373,7 @@ snapshot = |model| {
             { key: "last_reply", value: RocJson.String(model.last_reply) },
             { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
         ]),
-    )
+    , "{}")
 }
 
 restore : Str -> Model
@@ -1381,23 +1381,23 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(doc) =>
-            if json_str_or(doc, "v", "") != "GE1" {
+            if RocJson.get_string_or(doc, "v", "") != "GE1" {
                 init(0)
             } else {
-                viewer = json_str_or(doc, "viewer", "bob")
-                focus = json_str_or(doc, "focus", "obj-root")
+                viewer = RocJson.get_string_or(doc, "viewer", "bob")
+                focus = RocJson.get_string_or(doc, "focus", "obj-root")
                 r_raw = json_u64_or(doc, "radius", 2)
                 radius = if r_raw >= 1 and r_raw <= 4 { r_raw } else { 2 }
                 b_raw = json_u64_or(doc, "budget", 50)
                 budget = if b_raw >= 1 and b_raw <= 2000 { b_raw } else { 50 }
-                vf = json_str_or(doc, "verb_filter", "")
-                since = json_str_or(doc, "since", "")
+                vf = RocJson.get_string_or(doc, "verb_filter", "")
+                since = RocJson.get_string_or(doc, "since", "")
                 hist = List.fold(json_arr_or(doc, "history"), [], |acc, it| match RocJson.as_string(it) {
                     Ok(s) => List.append(acc, s)
                     Err(_) => acc
                 })
                 f = build_d5_frame(default_objects, default_links, viewer, focus, radius, budget, vf, since)
-                reply = json_str_or(doc, "last_reply", "RESTORED")
+                reply = RocJson.get_string_or(doc, "last_reply", "RESTORED")
                 lines = List.map(json_arr_or(doc, "stdio_lines"), |it| match RocJson.as_string(it) {
                     Ok(s) => s
                     Err(_) => ""
@@ -1412,15 +1412,15 @@ restore = |raw| {
                     history: hist,
                     frame: f,
                     last_intent: {
-                        intent: json_str_or(doc, "li_intent", ""),
-                        target_id: json_str_or(doc, "li_target", ""),
-                        ok: json_bool_or(doc, "li_ok", Bool.True),
-                        error: json_str_or(doc, "li_error", ""),
-                        frame_changes: json_bool_or(doc, "li_fc", Bool.False),
-                        claim_untrusted: json_bool_or(doc, "li_cu", Bool.False),
-                        uri_shape: json_str_or(doc, "li_uri", ""),
+                        intent: RocJson.get_string_or(doc, "li_intent", ""),
+                        target_id: RocJson.get_string_or(doc, "li_target", ""),
+                        ok: RocJson.get_bool_or(doc, "li_ok", Bool.True),
+                        error: RocJson.get_string_or(doc, "li_error", ""),
+                        frame_changes: RocJson.get_bool_or(doc, "li_fc", Bool.False),
+                        claim_untrusted: RocJson.get_bool_or(doc, "li_cu", Bool.False),
+                        uri_shape: RocJson.get_string_or(doc, "li_uri", ""),
                     },
-                    last_error: json_str_or(doc, "last_error", ""),
+                    last_error: RocJson.get_string_or(doc, "last_error", ""),
                     steps: json_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: if List.is_empty(lines) { split_lines_str(f.tree_floor) } else { lines },
@@ -1543,21 +1543,6 @@ bytes_lt = |a, b, idx| {
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
@@ -1565,15 +1550,6 @@ json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
             Ok(n) => n
             Err(_) => fallback
         }
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
         Err(_) => fallback
     }
     Err(_) => fallback
@@ -1715,8 +1691,8 @@ expect {
     # No existence oracle: private focus vs nonexistent focus MUST return byte-identical focus_unavailable
     f_priv = build_d5_frame(default_objects, default_links, "bob", "obj-private", 2, 50, "", "")
     f_miss = build_d5_frame(default_objects, default_links, "bob", "obj-does-not-exist-999", 2, 50, "", "")
-    j_priv = encode_json_safe(encode_frame_json(f_priv))
-    j_miss = encode_json_safe(encode_frame_json(f_miss))
+    j_priv = RocJson.encode_or(encode_frame_json(f_priv), "{}")
+    j_miss = RocJson.encode_or(encode_frame_json(f_miss), "{}")
     m_priv = update(init(0), 1, "focus obj-private")
     m_miss = update(init(0), 1, "focus obj-does-not-exist-999")
     !f_priv.ok
@@ -1732,7 +1708,7 @@ expect {
     # Permutation invariance: reversed input objects and links yield byte-identical polar frame
     f1 = build_d5_frame(default_objects, default_links, "bob", "obj-root", 2, 50, "", "")
     f2 = build_d5_frame(rev_list(default_objects), rev_list(default_links), "bob", "obj-root", 2, 50, "", "")
-    encode_json_safe(encode_frame_json(f1)) == encode_json_safe(encode_frame_json(f2))
+    RocJson.encode_or(encode_frame_json(f1), "{}") == RocJson.encode_or(encode_frame_json(f2), "{}")
 }
 
 expect {
