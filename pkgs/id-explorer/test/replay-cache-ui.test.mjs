@@ -856,6 +856,32 @@ test("Oracle: Iteration 5 replay-viewer regressions (openBundle, loadBtn, export
   panel.exitReplay();
 });
 
+test("a standalone run page hides private server verification unless it can sync", () => {
+  for (const [sync, hidden] of [[false, true], [true, false]]) {
+    const doc = createStrictMockDocument();
+    const standaloneRoot = doc.createElement("main");
+    doc.body.append(standaloneRoot);
+    mountReplayPanel({
+      doc,
+      standaloneRoot,
+      appId: "synth-wasm",
+      hosted: true,
+      canSync: () => sync,
+      deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
+      runStore: createLocalRunStore({ idb: null }),
+    });
+    assert.equal(doc.getElementById("replay-server-verify").hidden, hidden);
+  }
+  const doc = createStrictMockDocument();
+  const controlsRoot = doc.createElement("div");
+  doc.body.append(controlsRoot);
+  mountReplayPanel({ doc, controlsRoot, surface: doc.createElement("div"), bannerParent: doc.body,
+    appId: "synth-wasm", hosted: true, canSync: () => false, getActiveBundle: () => null,
+    deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi }, runStore: createLocalRunStore({ idb: null }) });
+  // Inside the player the button stays, so a signed-out player learns why it is unavailable.
+  assert.equal(doc.getElementById("replay-server-verify").hidden, false);
+});
+
 test("an open still checking its run cannot reopen replay after exit or a newer open", async () => {
   const doc = createStrictMockDocument();
   const controlsRoot = doc.createElement("div");

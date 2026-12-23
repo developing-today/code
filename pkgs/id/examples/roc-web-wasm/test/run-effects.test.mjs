@@ -255,3 +255,22 @@ test("offline codecs reject matching nonnumeric scores in both summary record pa
     }
   }
 });
+
+test("a null nowMs uses the recorder clock exactly like an omitted one", () => {
+  // Oracle: the same calls with nowMs omitted. A lagging clock after an
+  // explicit later timestamp clamps rather than failing as non-monotonic.
+  const recorded = [];
+  for (const nowMs of [undefined, null]) {
+    let now = 100;
+    const run = new RunSession({ appId: "lounge", guest: lounge(), clock: () => now });
+    run.start({ nowMs });
+    run.input("hello", { nowMs: 5000 });
+    now = 200;
+    run.input("again", { nowMs });
+    const { header, frames } = run.exportBundle();
+    recorded.push({ startedAt: header.startedAt, frames });
+  }
+  assert.equal(recorded[0].startedAt, 100);
+  assert.deepEqual(recorded[1], recorded[0]);
+  assert.deepEqual(recorded[1].frames.slice(-1).map(f => [f.nowMs, f.dtMs]), [[5000, 0]]);
+});
