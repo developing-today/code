@@ -156,6 +156,50 @@ summary,
   gap: 8px;
   margin-top: 10px;
 }
+/* Directional control positions stay fixed across all three grid games. */
+#controls #keys.grid-direction-pad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(46px, auto));
+  width: min(100%, 450px);
+  margin: auto;
+  gap: 5px;
+}
+#keys.grid-direction-pad [data-key="w"] {
+  grid-area: 1 / 2;
+}
+#keys.grid-direction-pad [data-key="a"] {
+  grid-area: 2 / 1;
+}
+#keys.grid-direction-pad [data-key="d"] {
+  grid-area: 2 / 3;
+}
+#keys.grid-direction-pad [data-key="s"] {
+  grid-area: 3 / 2;
+}
+#keys.grid-direction-pad :is([data-key="pump"], [data-key="wait"], [data-key="v"]) {
+  grid-area: 2 / 2;
+  color: #ffde85;
+}
+#keys.grid-direction-pad:has([data-key="pump"]) [data-key="wait"] {
+  grid-area: 1 / 1;
+}
+#keys.grid-direction-pad :is([data-key="restart"], [data-key="reset"], [data-key="retry"]) {
+  grid-area: 3 / 3;
+}
+#controls #keys.grid-direction-pad button {
+  min-width: 0;
+  touch-action: manipulation;
+  user-select: none;
+  font-size: 0.86rem;
+}
+#controls #keys.grid-direction-pad :is([data-key="w"], [data-key="a"], [data-key="s"], [data-key="d"]) {
+  background: #18394d;
+  color: #92f4db;
+  border-color: #378276;
+  font-size: 1.1rem;
+}
+
 #keys:empty,
 #hint:empty {
   display: none;

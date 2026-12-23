@@ -21,6 +21,83 @@ const SKIP_APPS = new Set([
   "rhythm-lanes", "metronome-tap-tempo",
 ]);
 
+// Use exact guest dimensions: river rows contain no wall markers and
+// tunnel rows can consist entirely of open spaces. Preserve every cell.
+export function arcadeGrid(id,text) {
+  const spec=new Map([
+    ["river-crossing",[1,11,9,"Y"]],
+    ["tunnel-digger",[1,16,12,"@"]],
+    ["chomper-maze",[2,7,7,"@"]],
+  ]).get(id);
+  if(!spec)return null;
+  const [startLine,w,h,hero]=spec;
+  const rows=String(text).replaceAll("\r","").split("\n").slice(startLine,startLine+h).map(line=>[...line]);
+  if(rows.length!==h || !rows.every(row=>row.length===w))return null;
+  const py=rows.findIndex(row=>row.includes(hero));
+  if(py<0 && !rows.some(row=>row.includes("X")))return null;
+  return {rows,startLine,endLine:startLine+h-1,hero:[rows[py]?.indexOf(hero)??-1,py]};
+}
+
+export function arcadeTap(id,[px,py],x,y) {
+  if(px<0 || py<0)return "";
+  const dx=x-px,dy=y-py;
+  if(!dx && !dy)return id==="tunnel-digger"?"pump":id==="chomper-maze"?"wait":"";
+  if(Math.abs(dx)>=Math.abs(dy))return dx>0?"d":"a";
+  return dy>0?"s":"w";
+}
+
+function drawArcade(ctx,id,grid,zones,records) {
+  const {rows,hero}=grid;
+  const cell=Math.floor(Math.min(464/rows[0].length,280/rows.length));
+  const left=(480-cell*rows[0].length)/2,top=(288-cell*rows.length)/2;
+  ctx.fillStyle=INK;
+  ctx.fillRect(0,0,480,288);
+  rows.forEach((row,r)=>row.forEach((token,c)=>{
+    const x=left+cell*c,y=top+cell*r;
+    const box=(color,u,v,w,h)=>{
+      ctx.fillStyle=color;
+      ctx.fillRect(x+u*cell/10,y+v*cell/10,w*cell/10,h*cell/10);
+    };
+    const eye=(color,accent)=>{
+      box(color,2,2,6,6); box(color,1,4,8,3);
+      box(INK,2,4,6,2); box(accent,3,4,1,1); box(accent,6,4,1,1);
+      box(color,2,8,2,1); box(color,6,8,2,1);
+    };
+    if(id==="river-crossing"){
+      const bank=r===0||r===4||r===8;
+      box(bank?"#265339":r<4?"#125282":"#263245",0,0,10,10);
+      if (token==="~") {box("#2677a5",1,r+2,4,.5);box("#3c9ec1",6,7,2,.5);}
+      if (token===".") box("#d5c895",1,0,4,.45);
+      if (token==="C") {
+        box(INK,1,1,7,8);box(r===6?GOLD:CORAL,0,2,10,6);
+        box(SURFACE,2,3,6,4);box(SKY,r===6?6:2,3,2,4);
+      }
+      if (token==="=") {box("#874232",0,2,10,6);box("#d78749",0,2,10,2);box("#bd6739",2,5,6,1);}
+      if (token==="o") {box(MINT,1,2,8,6);box("#147957",2,1,6,8);box("#65b871",3,3,4,4);}
+      if (token==="#") {box("#387241",0,2,10,7);box("#67a554",2,1,5,2);}
+      if (token==="_"||token==="!") {box(GOLD,0,0,10,9);box("#18363f",1,1,8,8);}
+      if (token==="!") {box(IVORY,2,3,6,2);box(GOLD,4,2,2,5);}
+      if (token==="Y"||token==="@") {eye(token==="Y"?MINT:"#80b259",IVORY);box(IVORY,3,1,1,2);box(IVORY,6,1,1,2);}
+    } else if (id==="tunnel-digger"){
+      if(token==="#") {box(r%2?"#824735":"#73412e",0,0,10,10);box("#ac6642",c%4,2,3,1);box("#542d27",5,7,2,1);}
+      if(token==="a"||token==="A"){box(token==="A"?GOLD:CORAL,1,3,8,5);box("#c74b4a",2,8,6,1);box(MINT,5,1,3,2);box(IVORY,2,4,2,1);}
+      if(token==="@"){
+        eye(SKY,IVORY);box(GOLD,1,2,8,2);box(GOLD,3,1,4,1);
+        const [u,v]=[[4,0],[0,4],[4,8],[8,4]][records?.digger?.[2]??2];
+        box(IVORY,u,v,2,2);
+      }
+      if("e123".includes(token)){eye(LILAC,IVORY);for(let i=0;i<Number(token);i++)box(GOLD,1+i*3,0,2,1);}
+    } else {
+      if(token==="#"){box("#314875",.3,.3,9.4,9.4);box("#658fbe",.3,.3,9.4,1);box("#1c2d56",2,3,6,5);}
+      if(token===".")box(IVORY,4.25,4.25,1.5,1.5);
+      if(token==="O"){box(LILAC,2,2,6,6);box(IVORY,4,4,2,2);}
+      if(token==="@"){eye(MINT,IVORY);box(GOLD,4,0,2,3);}
+      if("GgX".includes(token)){eye(token==="g"?SKY:CORAL,IVORY);box(IVORY,1,1,2,2);box(IVORY,7,1,2,2);}
+    }
+    zones.push([x,y,cell,cell,()=>arcadeTap(id,hero,c,r)]);
+  }));
+}
+
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   if (typeof ctx.roundRect === "function") {
@@ -410,7 +487,8 @@ export function createGridCanvas(id, send) {
   return function draw(pre, text, records, enabled = true) {
     if (!pre || !canvas) return false;
     const isSlipstream = id === "slipstream-sleds";
-    const grid = isSlipstream ? null : extractTextGrid(text, records);
+    const arcade=arcadeGrid(id,text);
+    const grid = isSlipstream ? null : arcade ?? extractTextGrid(text, records);
     if (!isSlipstream && !grid) return false;
     if (!enabled) return true;
 
@@ -428,7 +506,9 @@ export function createGridCanvas(id, send) {
     ctx.save();
     try {
       ctx.setTransform(canvas.width / 480, 0, 0, canvas.height / 288, 0, 0);
-      if (isSlipstream) {
+      if (arcade) {
+        drawArcade(ctx,id,arcade,zones,records);
+      } else if (isSlipstream) {
         drawSlipstreamSleds(ctx, parseSlipstreamState(text, records), zones);
       } else {
         drawExtractedGrid(ctx, id, grid, zones);
@@ -440,6 +520,12 @@ export function createGridCanvas(id, send) {
     }
 
     const lines = String(text || "").replace(/\r/g, "").split("\n");
+    if(arcade){
+      if(id!=="tunnel-digger" && lines.at(-1)?.startsWith("WASD"))lines.pop();
+      if(id==="river-crossing")lines.push("Ride logs and turtles to the gold bays. Avoid cars and water.");
+      if(id==="tunnel-digger")lines.push("Face a burrower and pump four times. Watch for falling apples.");
+      if(id==="chomper-maze")lines.push("Collect crystals. Violet blocks let you chase the sentry.");
+    }
     const start = isSlipstream ? 1 : grid.startLine;
     const end = isSlipstream ? Math.max(1, lines.length - 1) : grid.endLine;
     const title = document.createElement("span");
