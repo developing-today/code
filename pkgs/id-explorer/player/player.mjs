@@ -816,6 +816,7 @@ function controls(kind) {
     };
     return b;
   }));
+  pilot?.mount();
   if (id==="cave-copter") {
     caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,()=>
       !replayActive && !paused && !restoring && !browsing && document.body.dataset.state==="ready",
@@ -1523,11 +1524,13 @@ function paint(preserve = false, steering = false) {
     $("records").textContent=app.recordsRaw();
     return "semantic";
   }
+  if (pilot && !illustrated) pilot.report(app.records());
   if ((id==="asteroids" || id==="pacifism") && illustrated) {
     // These games expose sub-cell positions in records. Reuse the canvas
     // through every input, including when a finger is being dragged.
     const raw=app.recordsRaw();
     const state=JSON.parse(raw);
+    pilot?.report(state);
     if (id==="pacifism") {
       // Only the 100 ms guest clock and pilot changes affect the portrait.
       // Steering at 40 Hz never needs the expensive 68 × 22 terminal view.
@@ -2608,7 +2611,7 @@ async function start() {
         seated.clear();
         join();
         const freshIntervals = parseTickIntervals(app.wants());
-        awaitingStart = paused = Boolean(classic && id !== "asteroids" && freshIntervals.length > 0);
+        awaitingStart = paused = Boolean(classic && (immersive || id !== "asteroids") && freshIntervals.length > 0);
         startFreshRunSession({
           seed: currentSeed,
           paused,
@@ -2738,15 +2741,23 @@ async function start() {
     boroughTools($("keys"),app.records());
   }
   if (id==="asteroids") {
+    const flightReady=()=>!replayActive && !browsing && !restoring && !document.hidden &&
+      document.body.dataset.state==="ready" && document.body.dataset.cabinet!=="tools";
     pilot=installFlight({
       surface,pad:$("keys"),pause:$("pause"),
-      running:()=>!replayActive && !paused && !browsing && !restoring && document.body.dataset.state==="ready",
+      running:()=>flightReady() && !paused,
+      begin:()=>{
+        if (!flightReady()) return false;
+        if (awaitingStart) $("pause").click();
+        return !paused;
+      },
       send:key=>{
         if (replayActive) return;
         if (key==="restart") paused=awaitingStart=false;
         input(key);
       },
     });
+    pilot.report(app.records());
     cancelHold=pilot.cancel;
   } else if ((game || id === "sokoban") && id !== "cave-copter") {
     cancelHold = installHold($("keys"),id,input,()=>

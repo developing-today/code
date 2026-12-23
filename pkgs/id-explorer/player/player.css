@@ -2546,3 +2546,80 @@ body[data-own-header="1"][data-embed="cabinet"] header #title {
   align-items: center;
   gap: 8px;
 }
+
+/* Keep the arena undistorted and the two thumb zones within reach. */
+body[data-midway="asteroids"] #controls #keys.flight-controls {
+  grid-template-areas: "meter meter meter" "stick fire fire" "stick thrust jump" "left right right" "guide guide guide";
+  grid-template-columns: minmax(0, 1.9fr) repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto repeat(2, clamp(48px, 11dvh, 96px)) auto auto;
+  gap: 6px;
+  margin: auto;
+  width: min(100%, 600px);
+  padding-bottom: env(safe-area-inset-bottom);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.flight-stick {
+  grid-area: stick;
+  place-self: center;
+  width: min(100%, 22dvh, 186px);
+}
+.flight-meter,
+.flight-guide {
+  text-align: center;
+  font: 600 clamp(12px, 3.2vw, 15px) / 1.4 system-ui;
+}
+.flight-meter {
+  grid-area: meter;
+  color: #91ffe1;
+  font-variant-numeric: tabular-nums;
+}
+.flight-guide {
+  grid-area: guide;
+  color: #b4c9e7;
+}
+.flight-controls [data-key="ArrowLeft"] {
+  grid-area: left;
+}
+.flight-controls [data-key="ArrowRight"] {
+  grid-area: right;
+}
+.flight-controls [data-key="ArrowUp"] {
+  grid-area: thrust;
+}
+.flight-controls [data-key="h"] {
+  grid-area: jump;
+}
+.flight-controls [data-key=" "] {
+  grid-area: fire;
+}
+body[data-midway="asteroids"] #controls #keys.flight-controls [data-key=" "] {
+  border-radius: 24px;
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+body[data-cabinet="play"][data-midway="asteroids"] #step {
+  display: none;
+}
+body[data-cabinet="tools"][data-midway="asteroids"] #step:not([hidden]) {
+  display: inline-block;
+}
+body[data-cabinet="play"][data-midway="asteroids"] main > #controls {
+  max-height: 52dvh;
+}
+body[data-cabinet="play"][data-midway="asteroids"] #surface > .atlas-art {
+  object-fit: contain;
+  margin: auto;
+}
+@media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
+  body[data-midway="asteroids"] #controls #keys.flight-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "meter meter" "stick fire" "stick jump" "thrust thrust" "left right" "guide guide";
+    grid-template-rows: auto repeat(2, clamp(46px, 14dvh, 76px)) auto auto auto;
+  }
+  body[data-cabinet="play"][data-midway="asteroids"] main > #controls {
+    max-height: none;
+  }
+}
