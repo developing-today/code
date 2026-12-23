@@ -14,3 +14,20 @@ Invalid input is named by its first bad character and its position, counted from
 The encodings come from the pure Roc package [id-encoding](../../packages/id-encoding/README.md), checked against the RFC 4648 and Bitcoin Core test vectors; `test-web.mjs` checks the app against Node's own hex and base64 and independent base32 and base58 encoders. It makes no network requests.
 
 The issue's fixture lists `StV1DL6CwTryKyV` as base58 for `hello`; that string is the base58 of `hello world`, and `base58 StV1DL6CwTryKyV` decodes to it.
+
+## Manifest & Adapters (`app.toml`)
+
+- **App ID / Version**: `base-encoding-inspect` (`0.1.0`)
+- **Web Interface**: `mode = "adapter"`, `route = "/base-encoding-inspect"`, `wasm_bundle = "web/base-encoding-inspect-web.wasm"`
+- **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & Input**: `default_surface = "semantic"`, `line_mode = true`
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []`
+
+The `program/`, `web/`, and `stdio/` adapters wrap `core/App.roc` (`core/main.roc`). From `pkgs/id`, inside `nix develop`:
+
+```sh
+roc test apps/base-encoding-inspect/core/main.roc
+bash apps/base-encoding-inspect/program/build.sh
+bash apps/base-encoding-inspect/web/build.sh
+bash apps/base-encoding-inspect/stdio/build.sh
+```
