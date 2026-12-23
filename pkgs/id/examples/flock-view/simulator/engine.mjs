@@ -417,7 +417,11 @@ function anticipate(flocks, n, d, cell, stride) {
       if (!ax[i] && !ay[i]) continue;
       const gain = Math.min(1,limit/Math.sqrt(ax[i]*ax[i]+ay[i]*ay[i]));
       const u=vx[i]+gain*ax[i], v=vy[i]+gain*ay[i];
-      const cap=Math.min(1,max/Math.sqrt(u*u+v*v));
+      // Prefer changing heading to losing lift in a crossing. Preserve
+      // part of the requested speed while retaining room to brake.
+      const wanted=Math.sqrt(vx[i]*vx[i]+vy[i]*vy[i]);
+      const steered=Math.sqrt(u*u+v*v);
+      const cap=steered>0 ? Math.min(max,steered+.72*(wanted-steered))/steered : 1;
       const px=x[i]+u*cap*DT, py=y[i]+v*cap*DT;
       if (px<0 || px>WIDTH || py<0 || py>HEIGHT) continue;
       a[k]=px; a[k+1]=py; a[k+2]=u*cap; a[k+3]=v*cap;

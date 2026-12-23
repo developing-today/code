@@ -300,6 +300,7 @@ test("encounter oracle: head-on and crossing birds bank before contact within an
       separated(birds)
     }
     assert.ok(closest>bodyDiameter(2)*1.22,"preserve air gap: "+closest)
+    console.log({together,crossing,closest,ax:a[0],bx:b[0],by:b[1]})
     assert.ok(a[0]>620 && (crossing?b[1]>395:b[0]<580),"pass without stopping or reversing")
   }
 })
