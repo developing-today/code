@@ -747,7 +747,7 @@ function mount(room,embed) {
     if (!drafts) return;
     const live=extra.snapshot();
     const note=drafts.write(replyTo,input.value,title.value,pending?.nonce,{
-      category:!replyTo&&section&&section!=="-"?section:live.category,needsImage:!!(needsImage || live.file || live.image),imageHash,
+      category:pending?.category??live.category,needsImage:!!(needsImage || live.file || live.image),imageHash,
       live:live.file || live.image ? live : undefined,
     });
     describeDraft(note);

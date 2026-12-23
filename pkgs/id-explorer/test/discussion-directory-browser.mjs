@@ -7,7 +7,7 @@ try {
   const page=await browser.newPage({viewport:{width:360,height:740},hasTouch:true,isMobile:true});
   page.setDefaultTimeout(7000);
   const errors=[],posts=[],reads=[];
-  page.on("pageerror",e=>errors.push(e.message));
+  page.on("pageerror",e=>{console.error(e.message);errors.push(e.message);});
   await page.route("**/*",async route=>{
     const request=route.request(),url=new URL(request.url());
     if(url.origin!=="https://id.test")return route.abort();
@@ -26,8 +26,8 @@ try {
       reads.push(Object.fromEntries(query));
       return route.fulfill({json:{viewer:"u-"+"1".repeat(64),items:[],next:null}});
     }
-    if(/^\/try\/community\/[a-z0-9-]+\.(css|mjs)$/.test(url.pathname)){
-      const body=await readFile("community/"+url.pathname.split("/").at(-1));
+    if(/^\/try\/(community|graph|player\/club)\/[a-z0-9-]+\.(css|mjs)$/.test(url.pathname)){
+      const body=await readFile(url.pathname.slice(5));
       return route.fulfill({body,contentType:url.pathname.endsWith(".css")?"text/css":"text/javascript"});
     }
     return route.fulfill({status:404,body:""});
