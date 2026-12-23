@@ -21,7 +21,7 @@ The five supplied drawings control the route, orientation and proportions. Imple
 
 #27657 has 100 direct children. Use `node doc/super/issue-tree.mjs audit` with an authenticated GitHub CLI to read native descendants, per-parent counts and open items. This inventory excludes issues linked only in text. Refresh before changing a link.
 
-Use `node doc/super/issue-tree.mjs route graph 28171` to inspect the path for #28171. For new work, replace the area and issue number. The available areas are controls, presence, warehouse, backroom, atmosphere, cabinets, replay, offline, graph, rooms and delivery. Choose the closest matching area. Add `--apply` to attach a reviewed, unparented issue. The command checks the native path after writing, including after an ambiguous response. It never replaces a parent or changes dependency edges. An existing assignment to the selected area is a successful no-op. A full area or a conflicting assignment requires review.
+Use `node doc/super/issue-tree.mjs route graph 28171` to inspect the path for #28171. For new work, replace the area and issue number. The available areas are controls, presence, warehouse, backroom, atmosphere, cabinets, replay, offline, graph, rooms, delivery and profiles. Choose the closest matching area. Add `--apply` to attach a reviewed, unparented issue. The command checks the native path after writing, including after an ambiguous response. It never replaces a parent or changes dependency edges. An existing assignment to the selected area is a successful no-op. A full area or a conflicting assignment requires review.
 
 ## Walkthrough and release checks
 

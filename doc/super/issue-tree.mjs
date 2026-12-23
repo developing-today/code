@@ -7,7 +7,7 @@ const repo='developing-today/code'
 const root=27657
 const areas=new Map(Object.entries({
   controls:27658,presence:27659,warehouse:27660,backroom:27661,atmosphere:27662,
-  cabinets:27663,replay:27664,offline:27665,graph:27667,rooms:27668,delivery:27685
+  cabinets:27663,replay:27664,offline:27665,graph:27667,rooms:27668,delivery:27685,profiles:27689
 }))
 const issueNumber=n=>Number.isSafeInteger(n)&&n>0
 export function parse(args){
