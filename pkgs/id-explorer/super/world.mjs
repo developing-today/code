@@ -357,7 +357,7 @@ function matchesInterest(interest,kind,meta={}){
 
 // A time budget based on the server clock constrains the entire trace.
 // Each sample also spends its own tick budget. Never grant a free jump per packet.
-export function validateTrace(start,points,elapsed,blocked=()=>false) {
+export function validateTrace(start,points,elapsed,blocked=()=>false,continuing=false) {
   if(!Array.isArray(points)||points.length>256||!bounds(start)) return null
   let remaining=Math.min(120000,Math.max(0,elapsed))*SPEED/1000
   let p=start
@@ -379,7 +379,7 @@ export function validateTrace(start,points,elapsed,blocked=()=>false) {
     remaining-=d
     p=q
   }
-  return {x:p.x,y:p.y,n:p.n,credit:Math.min(500,remaining*1000/SPEED)}
+  return {x:p.x,y:p.y,n:p.n,credit:Math.min(continuing?120000:500,remaining*1000/SPEED)}
 }
 
 async function digest(s) {
@@ -1893,6 +1893,7 @@ export class SuperWorld {
       a.n=n
       a.time=updated
       a.credit=500
+      a.replayUntil=now+15000
       const stops=this.registry.restore(id,anchor,now)
       if(stops.rescue)a.rescue=true
       if(m.registry===1)a.registry=1
@@ -2199,7 +2200,13 @@ export class SuperWorld {
       return
     }
     if(m.type!=='pose'||a.trip) return reject()
-    const result=validateTrace({...p,n:a.n},m.points,now-a.time+a.credit,this.blocked)
+    // Only a contiguous reconnect sequence can spend the remaining original
+    // server-clock budget. Ordinary poses never inherit that extra credit.
+    const replay=m.catchUp===true&&now<=a.replayUntil&&Array.isArray(m.points)&&m.points.length>0
+    const continuing=replay&&m.more===true&&m.points.length===128
+    const credit=replay?a.credit:Math.min(500,a.credit)
+    const result=validateTrace({...p,n:a.n},m.points,now-a.time+credit,this.blocked,continuing)
+    if(!continuing)delete a.replayUntil
     if(!result) return reject()
     a.time=now
     a.credit=result.credit

@@ -1842,3 +1842,46 @@ test('#27665 fixture status oracle • an old live snapshot stays stale until re
   assert.equal(sync.syncState('fridge'),'live')
   assert.equal(sync.read('fridge').open,true)
 })
+
+test('offline walk oracle: 450 samples reconnect in order, no correction or early writes',async t=>{
+  const {browser,sockets,player,sync,events}=await browserRoom(t)
+  await sockets[0].join()
+  navigator.onLine=false
+  browser.dispatchEvent(new Event('offline'))
+  for(let i=0;i<450;i++){
+    player.x+=i%20<10?1:-1
+    sync.pose()
+  }
+  navigator.onLine=true
+  browser.dispatchEvent(new Event('online'))
+  const ws=sockets[1]
+  await ws.join()
+  let n=0
+  for(const count of [128,128,128,66]){
+    assert.equal(sync.online(),false)
+    const batch=ws.sent.at(-1)
+    assert.equal(batch.points.length,count)
+    assert.equal(batch.points[0].n,n+1)
+    assert.ok(JSON.stringify(batch).length<=24576)
+    n+=count
+    assert.equal(batch.more,n<450)
+    ws.receive({type:'ack',...batch.points.at(-1)})
+  }
+  assert.equal(events.corrected,undefined)
+  assert.equal(sync.online(),true)
+  assert.equal(player.x,spawn.x+10)
+})
+
+test('replay budget oracle: remaining distance carries across batches but cannot be spent twice',()=>{
+  let start={...spawn,n:0},credit=45000
+  for(let i=0;i<3;i++){
+    const points=Array.from({length:128},(_,j)=>({x:spawn.x+((j%2)?0:40),y:spawn.y,n:i*128+j+1,ms:150}))
+    start=validateTrace(start,points,credit,()=>false,true)
+    credit=start.credit
+    assert.equal(credit,45000-12800*(i+1))
+  }
+  const next=Array.from({length:128},(_,j)=>({x:spawn.x+((j%2)?0:40),y:spawn.y,n:385+j,ms:150}))
+  assert.equal(validateTrace(start,next,credit),null)
+  assert.equal(validateTrace(start,next.slice(0,1),credit).credit,500)
+  assert.equal(validateTrace(start,next.slice(0,1),credit,()=>true,true),null)
+})
