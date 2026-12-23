@@ -530,18 +530,21 @@ export class BridgeStore {
       const from = Math.max(0, positions.get(author) ?? 0);
       if (top < from) continue;
       const remaining = maxEvents - events.length;
-      // The union dedupes by (author, seq, id): an event that is both
-      // stored and a fork proof is one key, as in syncEntries.
-      const ids = this.sql
+      // Each id once, with its bytes from the table heldEvent would
+      // read it from first: stored, then proof header, then waiting.
+      const rows = this.sql
         .exec(
-          `SELECT seq, id FROM (
-             SELECT seq, id FROM bridge_events WHERE author = ? AND seq >= ?
-             UNION SELECT seq, first_id AS id FROM bridge_forks WHERE author = ? AND seq >= ?
-             UNION SELECT seq, second_id AS id FROM bridge_forks WHERE author = ? AND seq >= ?
-             UNION SELECT seq, id FROM bridge_waiting WHERE author = ? AND seq >= ?)
+          `SELECT seq, id, bytes FROM bridge_events WHERE author = ? AND seq >= ?
+           UNION ALL
+           SELECT f.seq AS seq, h.id AS id, h.bytes AS bytes
+             FROM bridge_forks f JOIN bridge_proof_headers h ON h.id IN (f.first_id, f.second_id)
+            WHERE f.author = ? AND f.seq >= ? AND h.id NOT IN (SELECT id FROM bridge_events)
+           UNION ALL
+           SELECT seq, id, bytes FROM bridge_waiting
+            WHERE author = ? AND seq >= ?
+              AND id NOT IN (SELECT id FROM bridge_events)
+              AND id NOT IN (SELECT id FROM bridge_proof_headers)
            ORDER BY seq, id LIMIT ?`,
-          author,
-          from,
           author,
           from,
           author,
@@ -551,10 +554,9 @@ export class BridgeStore {
           remaining + 1,
         )
         .toArray();
-      for (const row of ids) {
+      for (const row of rows) {
         if (events.length === maxEvents) return { events, more: true };
-        const held = this.heldEvent(String(row.id));
-        if (held) events.push(held);
+        events.push({ author, seq: Number(row.seq), id: String(row.id), bytes: blobBytes(row.bytes) });
       }
       if (events.length === maxEvents) {
         const later = tops.slice(i + 1).some((t) => t.top >= Math.max(0, positions.get(t.author) ?? 0));
