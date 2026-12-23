@@ -190,6 +190,7 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       await local.locator("#frame").press("End");
       const last = Number(await local.locator("#frame").getAttribute("max")) + 1;
       assert.equal(await local.locator("#position").textContent(), `Frame ${last} of ${last}`);
+      await local.getByText("Run details", {exact:true}).click();
       assert.match(await local.locator("#identity").innerText(), new RegExp(revision));
       const original = readFileSync(saved,"utf8");
       for (const part of ["worker","guest","evidence"]) {
