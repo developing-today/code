@@ -9,6 +9,7 @@
 # The computer answers each of your shots in the same wind, aiming wide at
 # first and closer every volley. Win within 20 volleys.
 import kit.Tape
+import rng.Rng
 
 Model : {
     seed : U64, difficulty : U64, heights : List(U64), rng : U64, wind : U64,
@@ -138,11 +139,8 @@ near = |a, b| gap(a, b) <= 1
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
 sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
+    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 ## Two seeded hills on a flat plain, each a stepped tent.

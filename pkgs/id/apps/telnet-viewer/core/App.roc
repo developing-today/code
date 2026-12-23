@@ -457,7 +457,7 @@ stdio_view = |model| {
 
 records : Model -> Str
 records = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("telnet-viewer") },
             { key: "connected", value: RocJson.Bool(model.connected) },
@@ -484,12 +484,12 @@ records = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.String("TELNET1") },
             { key: "connected", value: RocJson.Bool(model.connected) },
@@ -511,38 +511,38 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "TELNET1" {
+        if RocJson.get_string_or(obj, "v", "") != "TELNET1" {
             init(0)
         } else {
             cols = json_u64_or(obj, "cols", 80)
             rows = json_u64_or(obj, "rows", 24)
             port = json_u64_or(obj, "port", 23)
             {
-                connected: json_bool_or(obj, "connected", Bool.False),
-                host: json_str_or(obj, "host", ""),
+                connected: RocJson.get_bool_or(obj, "connected", Bool.False),
+                host: RocJson.get_string_or(obj, "host", ""),
                 port: if port == 0 or port > 65535 { 23 } else { port },
-                overlay: json_bool_or(obj, "overlay", Bool.False),
-                gate_allowed: json_bool_or(obj, "gate_allowed", Bool.True),
-                gate_error: json_str_or(obj, "gate_error", ""),
-                gate_reason: json_str_or(obj, "gate_reason", ""),
-                echo: json_bool_or(obj, "echo", Bool.False),
-                sga: json_bool_or(obj, "sga", Bool.False),
-                naws: json_bool_or(obj, "naws", Bool.False),
-                ttype: json_bool_or(obj, "ttype", Bool.False),
+                overlay: RocJson.get_bool_or(obj, "overlay", Bool.False),
+                gate_allowed: RocJson.get_bool_or(obj, "gate_allowed", Bool.True),
+                gate_error: RocJson.get_string_or(obj, "gate_error", ""),
+                gate_reason: RocJson.get_string_or(obj, "gate_reason", ""),
+                echo: RocJson.get_bool_or(obj, "echo", Bool.False),
+                sga: RocJson.get_bool_or(obj, "sga", Bool.False),
+                naws: RocJson.get_bool_or(obj, "naws", Bool.False),
+                ttype: RocJson.get_bool_or(obj, "ttype", Bool.False),
                 cols: if cols == 0 { 80 } else { cols },
                 rows: if rows == 0 { 24 } else { rows },
-                term_type: json_str_or(obj, "term_type", "xterm-256color"),
+                term_type: RocJson.get_string_or(obj, "term_type", "xterm-256color"),
                 iac_log: json_str_list_or(obj, "iac_log"),
                 echo_log: json_str_list_or(obj, "echo_log"),
                 steps: json_u64_or(obj, "steps", 0),
-                last_msg: json_str_or(obj, "last_msg", "READY telnet-viewer NAWS=80x24 TTYPE=xterm-256color"),
+                last_msg: RocJson.get_string_or(obj, "last_msg", "READY telnet-viewer NAWS=80x24 TTYPE=xterm-256color"),
             }
         }
 }
@@ -561,30 +561,6 @@ append_capped = |xs, item, cap| {
     } else {
         appended
     }
-}
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
 }
 
 json_u64_or : RocJson, Str, U64 -> U64

@@ -507,7 +507,7 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| {
     q = active_quote(model)
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("qotd") },
             { key: "ok", value: RocJson.Bool(Bool.True) },
@@ -523,7 +523,7 @@ records = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -534,7 +534,7 @@ snapshot = |model| {
             { key: "text", value: RocJson.String(item.text) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.String("QOTD1") },
             { key: "corpus", value: RocJson.Array(corpus_j) },
@@ -544,24 +544,24 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if json_str_or(obj, "v", "") != "QOTD1" {
+        if RocJson.get_string_or(obj, "v", "") != "QOTD1" {
             init(0)
         } else {
-            date_seed = json_str_or(obj, "date_seed", "2026-11-30")
+            date_seed = RocJson.get_string_or(obj, "date_seed", "2026-11-30")
             {
                 corpus: decode_corpus(obj),
                 date_seed: if date_seed == "" { "2026-11-30" } else { date_seed },
                 offset: json_u64_or(obj, "offset", 0),
-                oversize_mode: json_bool_or(obj, "oversize_mode", Bool.False),
+                oversize_mode: RocJson.get_bool_or(obj, "oversize_mode", Bool.False),
                 steps: json_u64_or(obj, "steps", 0),
-                last_msg: json_str_or(obj, "last_msg", "READY qotd"),
+                last_msg: RocJson.get_string_or(obj, "last_msg", "READY qotd"),
             }
         }
 }
@@ -570,8 +570,8 @@ decode_corpus : RocJson -> List(Quote)
 decode_corpus = |obj| match RocJson.get(obj, "corpus") {
     Ok(v) => match RocJson.as_array(v) {
         Ok(items) => List.fold(items, [], |acc, it| {
-            t = json_str_or(it, "text", "")
-            a = json_str_or(it, "author", "Anonymous")
+            t = RocJson.get_string_or(it, "text", "")
+            a = RocJson.get_string_or(it, "author", "Anonymous")
             if t != "" {
                 List.append(acc, { author: a, text: t })
             } else {
@@ -587,30 +587,6 @@ decode_corpus = |obj| match RocJson.get(obj, "corpus") {
 
 bool_str : Bool -> Str
 bool_str = |b| if b { "true" } else { "false" }
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {

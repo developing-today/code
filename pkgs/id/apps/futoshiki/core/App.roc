@@ -538,7 +538,7 @@ stdio_view = |model| {
 
 ## Records show the grid, the marks and the conflicts, never the solution.
 records : Model -> Str
-records = |model| encode_json_safe(RocJson.Object([
+records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("futoshiki") },
     { key: "puzzle", value: num(model.puzzle + 1) },
     { key: "view", value: num(model.transform + 1) },
@@ -563,7 +563,7 @@ records = |model| encode_json_safe(RocJson.Object([
             { key: "summary", value: RocJson.String("${U64.to_str(cell_count - empty_count(model))} of 25 cells filled in ${U64.to_str(model.moves)} moves with ${U64.to_str(model.hints)} hints") },
         ]),
     },
-]))
+]), "{}")
 
 cells_text : List(U64) -> Str
 cells_text = |cells| Str.join_with(List.map(cells, |d| if d == 0 { "." } else { U64.to_str(d) }), "")
@@ -572,7 +572,7 @@ num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
 
 snapshot : Model -> Str
-snapshot = |model| encode_json_safe(RocJson.Object([
+snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("FUTOSHIKI1") },
     { key: "seed", value: num(model.seed) },
     { key: "puzzle", value: num(model.puzzle) },
@@ -584,7 +584,7 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]))
+]), "{}")
 
 ## A restore rebuilds the puzzle from the bank and refuses cells that are
 ## not digits 1 to 5 or "." or that change a given, and pencil marks
@@ -601,7 +601,7 @@ restore = |raw| match RocJson.decode(raw) {
             transform = json_u64_or(obj, "transform", 999)
             cell_bytes = Str.to_utf8(json_str_or(obj, "cells", ""))
             cells = List.map(cell_bytes, digit_value)
-            pencils = List.map(json_array(obj, "pencils"), json_num)
+            pencils = List.map(RocJson.get_array_or(obj, "pencils", []), json_num)
             header_ok = seed >= 1 and seed <= max_seed and puzzle < List.len(bank) and transform < 16
             if !header_ok {
                 init(0)
@@ -619,7 +619,7 @@ restore = |raw| match RocJson.decode(raw) {
                         pencils: pencils,
                         moves: json_u64_or(obj, "moves", 0),
                         hints: json_u64_or(obj, "hints", 0),
-                        journal: List.take_last(List.map(json_array(obj, "journal"), |v| Line.format_line(json_as_str(v))), max_journal),
+                        journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
                         steps: json_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY futoshiki")),
                     }
@@ -679,26 +679,14 @@ parse_u64_or = |text, fallback| {
     }
 }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
 json_str_or : RocJson, Str, Str -> Str
 json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => json_as_str_or(v, fallback)
+    Ok(v) => RocJson.as_string_or(v, fallback)
     Err(_) => fallback
 }
 
 json_as_str : RocJson -> Str
-json_as_str = |v| json_as_str_or(v, "")
-
-json_as_str_or : RocJson, Str -> Str
-json_as_str_or = |v, fallback| match RocJson.as_string(v) {
-    Ok(s) => s
-    Err(_) => fallback
-}
+json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
@@ -713,15 +701,6 @@ json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
         Err(_) => fallback
     }
     Err(_) => fallback
-}
-
-json_array : RocJson, Str -> List(RocJson)
-json_array = |obj, key| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 

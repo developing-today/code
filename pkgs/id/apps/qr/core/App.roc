@@ -1041,7 +1041,7 @@ stdio_view = |model| {
 
 records : Model -> Str
 records = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("qr") },
             { key: "purity", value: RocJson.String("pure") },
@@ -1064,12 +1064,12 @@ records = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "app", value: RocJson.String("qr") },
@@ -1087,7 +1087,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -1095,13 +1095,13 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(obj) => {
-            app_tag = json_str_or(obj, "app", "")
-            payload = json_str_or(obj, "payload", "")
+            app_tag = RocJson.get_string_or(obj, "app", "")
+            payload = RocJson.get_string_or(obj, "payload", "")
             if app_tag != "qr" or payload == "" {
                 init(0)
             } else {
-                is_d1 = json_bool_or(obj, "is_d1", Bool.False)
-                fmt = json_str_or(obj, "format", "halfblock")
+                is_d1 = RocJson.get_bool_or(obj, "is_d1", Bool.False)
+                fmt = RocJson.get_string_or(obj, "format", "halfblock")
                 norm_fmt = if fmt == "svg" or fmt == "ascii" or fmt == "halfblock" { fmt } else { "halfblock" }
                 rebuilt = apply_encode_payload(empty_model, payload, is_d1)
                 if rebuilt.qr_size == 0 {
@@ -1120,16 +1120,16 @@ restore = |raw| {
                         qr_halfblock: rebuilt.qr_halfblock,
                         qr_ascii: rebuilt.qr_ascii,
                         qr_modules: rebuilt.qr_modules,
-                        d1_valid: json_bool_or(obj, "d1_valid", Bool.False),
-                        d1_portable: json_bool_or(obj, "d1_portable", Bool.False),
-                        d1_error: json_str_or(obj, "d1_error", ""),
-                        last_decoded: json_str_or(obj, "last_decoded", ""),
-                        last_canonical_uri: json_str_or(obj, "last_canonical_uri", ""),
-                        last_error: json_str_or(obj, "last_error", ""),
-                        resolve_status: json_str_or(obj, "resolve_status", "idle"),
-                        resolve_uri: json_str_or(obj, "resolve_uri", ""),
+                        d1_valid: RocJson.get_bool_or(obj, "d1_valid", Bool.False),
+                        d1_portable: RocJson.get_bool_or(obj, "d1_portable", Bool.False),
+                        d1_error: RocJson.get_string_or(obj, "d1_error", ""),
+                        last_decoded: RocJson.get_string_or(obj, "last_decoded", ""),
+                        last_canonical_uri: RocJson.get_string_or(obj, "last_canonical_uri", ""),
+                        last_error: RocJson.get_string_or(obj, "last_error", ""),
+                        resolve_status: RocJson.get_string_or(obj, "resolve_status", "idle"),
+                        resolve_uri: RocJson.get_string_or(obj, "resolve_uri", ""),
                         steps: json_u64_or(obj, "steps", 0),
-                        last_msg: json_str_or(obj, "last_msg", "READY"),
+                        last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                     }
                 }
             }
@@ -1309,30 +1309,6 @@ is_true_word = |s| s == "true" or s == "1" or s == "yes"
 
 bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {

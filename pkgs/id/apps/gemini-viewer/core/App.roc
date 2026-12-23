@@ -1014,7 +1014,7 @@ records = |model| {
             { key: "fingerprint", value: RocJson.String(p.fingerprint) },
         ])
     })
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("gemini-viewer") },
             { key: "url", value: RocJson.String(model.current_url) },
@@ -1034,7 +1034,7 @@ records = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
@@ -1046,7 +1046,7 @@ snapshot = |model| {
         ])
     })
     hist_json = List.map(model.history, |h| RocJson.String(h))
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "app", value: RocJson.String("gemini-viewer") },
@@ -1067,7 +1067,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -1075,33 +1075,33 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(obj) => {
-            app_tag = json_str_or(obj, "app", "")
-            url = json_str_or(obj, "current_url", "")
+            app_tag = RocJson.get_string_or(obj, "app", "")
+            url = RocJson.get_string_or(obj, "current_url", "")
             if app_tag != "gemini-viewer" or url == "" {
                 init(0)
             } else {
-                has_empty = json_bool_or(obj, "has_empty_body", Bool.False)
-                raw_body = json_str_or(obj, "raw_body", "")
+                has_empty = RocJson.get_bool_or(obj, "has_empty_body", Bool.False)
+                raw_body = RocJson.get_string_or(obj, "raw_body", "")
                 parsed = if has_empty { { blocks: [], links: [] } } else { parse_gemtext(raw_body) }
                 {
                     current_url: url,
                     status_code: json_u64_or(obj, "status_code", 20),
-                    status_category: json_str_or(obj, "status_category", "success"),
-                    status_meta: json_str_or(obj, "status_meta", "text/gemini"),
+                    status_category: RocJson.get_string_or(obj, "status_category", "success"),
+                    status_meta: RocJson.get_string_or(obj, "status_meta", "text/gemini"),
                     raw_body: raw_body,
                     has_empty_body: has_empty,
                     blocks: parsed.blocks,
                     links: parsed.links,
                     tofu_pins: decode_tofu_pins(obj),
-                    tofu_status: json_str_or(obj, "tofu_status", "first_use"),
-                    halted: json_bool_or(obj, "halted", Bool.False),
-                    last_error: json_str_or(obj, "last_error", ""),
+                    tofu_status: RocJson.get_string_or(obj, "tofu_status", "first_use"),
+                    halted: RocJson.get_bool_or(obj, "halted", Bool.False),
+                    last_error: RocJson.get_string_or(obj, "last_error", ""),
                     redirect_hops: json_u64_or(obj, "redirect_hops", 0),
-                    input_masked: json_bool_or(obj, "input_masked", Bool.False),
-                    display_echo: json_str_or(obj, "display_echo", ""),
+                    input_masked: RocJson.get_bool_or(obj, "input_masked", Bool.False),
+                    display_echo: RocJson.get_string_or(obj, "display_echo", ""),
                     history: json_str_list_or(obj, "history"),
                     steps: json_u64_or(obj, "steps", 0),
-                    last_msg: json_str_or(obj, "last_msg", "READY"),
+                    last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                 }
             }
         }
@@ -1112,8 +1112,8 @@ decode_tofu_pins : RocJson -> List(TofuPin)
 decode_tofu_pins = |obj| match RocJson.get(obj, "tofu_pins") {
     Ok(arr) => match RocJson.as_array(arr) {
         Ok(items) => List.fold(items, [], |acc, it| {
-            hp = json_str_or(it, "host_port", "")
-            fp = json_str_or(it, "fingerprint", "")
+            hp = RocJson.get_string_or(it, "host_port", "")
+            fp = RocJson.get_string_or(it, "fingerprint", "")
             if hp == "" or fp == "" { acc } else { List.append(acc, { host_port: hp, fingerprint: fp }) }
         })
         Err(_) => []
@@ -1283,30 +1283,6 @@ utf8_char_count = |bytes| List.count_if(bytes, |b| b < 128 or b >= 192)
 
 bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
-
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
