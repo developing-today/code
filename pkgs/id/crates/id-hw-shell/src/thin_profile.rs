@@ -249,11 +249,15 @@ fn is_forbidden_id_char(ch: char) -> bool {
     ch.is_control()
         || matches!(
             ch,
-            '\u{061c}'
+            '\u{00ad}'
+                | '\u{061c}'
                 | '\u{200b}'
+                | '\u{200c}'
+                | '\u{200d}'
                 | '\u{200e}'
                 | '\u{200f}'
                 | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'
                 | '\u{2066}'..='\u{2069}'
                 | '\u{feff}'
         )
@@ -317,7 +321,7 @@ fn validate_message(msg: &ThinMessage) -> Result<(), ThinError> {
             if ThinSyncState::from_wire(*sync_state).is_none() {
                 return Err(ThinError::Invalid("unknown sync_state"));
             }
-            if joined.len() + left.len() > THIN_MAX_PRESENCE_ITEMS {
+            if joined.len().saturating_add(left.len()) > THIN_MAX_PRESENCE_ITEMS {
                 return Err(ThinError::PresenceFull);
             }
             for name in joined.iter().chain(left.iter()) {
@@ -808,6 +812,19 @@ pub fn decode_thin_frame(bytes: &[u8]) -> Result<ThinFrame, ThinError> {
     let message = decode_thin_message(payload)?;
     if message.room_id() != interest_room {
         return Err(ThinError::Invalid("InterestScope room mismatches payload room"));
+    }
+    match &message {
+        ThinMessage::PresenceDelta {
+            sync_state: msg_sync,
+            ..
+        }
+        | ThinMessage::JournalHead {
+            sync_state: msg_sync,
+            ..
+        } if ThinSyncState::from_wire(*msg_sync) != Some(sync_state) => {
+            return Err(ThinError::Invalid("sync_state mismatch"));
+        }
+        _ => {}
     }
 
     let frame = ThinFrame {
@@ -1644,5 +1661,61 @@ mod tests {
         client.next_correlation_seq = u64::MAX;
         assert!(client.unsubscribe([1; 32], "lobby", 20).is_ok());
         assert!(client.subscribe([1; 32], "lobby", 21).is_ok());
+    }
+
+    /// Oracle: `is_forbidden_id_char` matches `id-sync` by rejecting soft-hyphen,
+    /// ZWNJ, ZWJ, and word-joiner, and `decode_thin_frame` rejects `sync_state`
+    /// mismatch directly (not only inside `ThinClient::apply_frame`).
+    #[test]
+    fn oracle_hw_shell_r2_residual_hardening() {
+        for ch in ['\u{00ad}', '\u{200c}', '\u{200d}', '\u{2060}'] {
+            let bad = format!("a{ch}b");
+            assert!(validate_room_id(&bad).is_err(), "room_id allowed {ch:?}");
+            assert!(validate_label(&bad).is_err(), "label allowed {ch:?}");
+        }
+
+        let bad_head = encode_thin_frame(&ThinFrame {
+            sender: [2; 32],
+            recipient: None,
+            stream_id: 1,
+            sequence: 1,
+            timestamp_ms: 1,
+            qos: ThinQos::StateReliable,
+            sync_state: ThinSyncState::Live,
+            message: ThinMessage::JournalHead {
+                room_id: "lobby".to_owned(),
+                epoch: 1,
+                head_seq: 1,
+                sync_state: ThinSyncState::Stale as u8,
+            },
+        })
+        .unwrap();
+        assert_eq!(
+            decode_thin_frame(&bad_head),
+            Err(ThinError::Invalid("sync_state mismatch"))
+        );
+
+        let bad_delta = encode_thin_frame(&ThinFrame {
+            sender: [2; 32],
+            recipient: None,
+            stream_id: 1,
+            sequence: 2,
+            timestamp_ms: 2,
+            qos: ThinQos::StateReliable,
+            sync_state: ThinSyncState::Live,
+            message: ThinMessage::PresenceDelta {
+                room_id: "lobby".to_owned(),
+                epoch: 1,
+                seq: 2,
+                joined: vec![],
+                left: vec![],
+                sync_state: ThinSyncState::OfflineAuthored as u8,
+            },
+        })
+        .unwrap();
+        assert_eq!(
+            decode_thin_frame(&bad_delta),
+            Err(ThinError::Invalid("sync_state mismatch"))
+        );
     }
 }
