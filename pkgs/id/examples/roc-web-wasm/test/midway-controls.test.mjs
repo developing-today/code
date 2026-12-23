@@ -14,7 +14,7 @@ test("oracle: every labeled touch control is also a legal keyboard command",()=>
     for (const [key,label] of game.keys) {
       assert.ok(label);
       assert.equal(gameKey(key),key);
-      assert.equal(gameKey(key.toUpperCase()),key);
+      if (key.length === 1) assert.equal(gameKey(key.toUpperCase()),key);
     }
   }
   assert.deepEqual(["ArrowLeft","ArrowUp","ArrowDown","ArrowRight","Enter"," ","Tab"].map(gameKey),
