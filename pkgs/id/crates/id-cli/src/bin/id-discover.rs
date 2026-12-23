@@ -288,7 +288,18 @@ async fn main() -> Result<()> {
             watch,
             room_services,
             transport,
-        } => seek(&service, peer, seed_peer, addr, watch, room_services, transport).await,
+        } => {
+            seek(
+                &service,
+                peer,
+                seed_peer,
+                addr,
+                watch,
+                room_services,
+                transport,
+            )
+            .await
+        }
         Action::Announce {
             service,
             listen,

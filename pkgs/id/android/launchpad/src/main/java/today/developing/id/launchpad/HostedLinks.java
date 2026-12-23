@@ -743,6 +743,7 @@ final class HostedLinks {
         "usw1-1.relay.n0.iroh.link",
         "euc1-1.relay.n0.iroh.link",
         "aps1-1.relay.n0.iroh.link",
+        "relay.security.cab",
     };
 
     /** Exact public Iroh relay latency ping endpoints allowed from hosted Launchpad pages. */

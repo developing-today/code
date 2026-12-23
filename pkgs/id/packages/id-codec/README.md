@@ -87,6 +87,12 @@ The source's full expanded length still has to fit `max_bytes`;
 a short window does not exempt the rest of the stream from validation.
 This returns run records, not a new wire format.
 
+Use `Rle.byte_at(runs, offset, max_bytes)` for an occasional single-cell
+inspection. It returns one byte, not a one-element list, and rejects
+the end offset rather than returning an empty value. It validates the
+whole stream on each call. For a contiguous viewport row or repeated
+reads, decode or slice one window instead of revalidating for each cell.
+
 `FrameDelta.measure_between(old, next, max_bytes)` reports raw bytes,
 the exact v1 sparse envelope size, and changed-byte count without
 allocating a delta. Its recommendation prefers raw on ties; raw

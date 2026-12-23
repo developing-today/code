@@ -41,7 +41,7 @@ async function asset(path) {
     await asset(new URL(match[1],'http://localhost'+path).pathname)
   }
 }
-for(const file of ['index.html','hotel.css','main.mjs'])await asset('/try/super/'+file)
+for(const file of ['index.html','hotel.css','fixtures.css','main.mjs'])await asset('/try/super/'+file)
 const {outputFiles}=await build({
   stdin:{contents:`
     import {superRequest,SuperWorld} from './world.mjs'
@@ -136,25 +136,22 @@ async function enter(u,label,title) {
   console.log(u.name,title,stop)
 }
 async function walk(u,axis,target,tolerance=9) {
-  // Stop in two stages. Keep the sprint away from doors and the final
-  // handful of pixels to tolerate both 60 Hz and busy software rendering.
+  // Walk without sprint momentum to stop reliably near seats and props.
   const {page}=u
   for(let attempt=0;attempt<6;attempt++){
     const delta=target-(await position(page))[axis]
     if(Math.abs(delta)<=tolerance)return
-    const d=Math.sign(delta),sprint=Math.abs(delta)>200
+    const d=Math.sign(delta)
     const key=axis==='x'?(d<0?'ArrowLeft':'ArrowRight'):(d<0?'ArrowUp':'ArrowDown')
-    const stop=target-d*(sprint?85:Math.floor(tolerance/2))
-    if(sprint)await page.keyboard.down('Shift')
+    const stop=target-d*Math.floor(tolerance/2)
     await page.keyboard.down(key)
     try{
       await page.waitForFunction(([field,d,stop])=>{
         if(!document.querySelector('#recover').hidden)throw Error('Server rejected movement')
         return d*(Number(document.querySelector('#world').dataset[field])-stop)>=0
-      },[axis,d,stop],{timeout:20000})
+      },[axis,d,stop],{timeout:30000})
     }finally{
       await page.keyboard.up(key)
-      if(sprint)await page.keyboard.up('Shift')
     }
   }
   throw Error(u.name+' missed '+axis+'='+target+' at '+JSON.stringify(await position(page)))
@@ -198,8 +195,8 @@ async function ballVisible(u,[x,y]){
 }
 async function pool(desktop,phone){
   await both(async u=>{
-    // Stay west of the desk lamp and east of the planter at the atrium gap.
-    await route(u,[['x',-788,6],['y',1310,14],['x',426,10]])
+    // Clear the card chairs, then use Hall east of the reception partition.
+    await route(u,[['x',-788,6],['y',3250],['x',928],['y',2230],['x',-788,6],['y',1310,14],['x',426,10]])
     await enter(u,'Pool','Pool')
     await ballVisible(u,[190,190])
   })
@@ -359,6 +356,10 @@ async function desk(desktop,phone){
   await page.waitForFunction(()=>Array.from(document.querySelectorAll('.br-desk button'))
     .every(el=>!el.matches(':active')&&getComputedStyle(el).transform==='none'))
   assert.equal(await monitor.innerHTML(),dark)
+  await page.locator('[data-prop="cord"]').press('Enter')
+  assert.match(await page.locator('.br-prop-note').innerText(),/Unplugged/)
+  await phone.page.locator('[data-prop="outlet"]').tap()
+  assert.match(await phone.page.locator('.br-prop-note').innerText(),/Empty/)
   await capture(page,'computer')
   await click(phone,'Enlarge keyboard')
   const zoom=button(phone,'Restore keyboard')

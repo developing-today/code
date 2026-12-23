@@ -122,20 +122,26 @@ test("only the most recent visible Google button can finish a challenge once",as
   const configs = [], calls = [], errors = [];
   const id = {
     initialize:config=>configs.push(config),
-    renderButton:(_,options)=>assert.equal(options.type,"standard"),
+    renderButton:(slot,options)=>{
+      assert.equal(options.type,slot.clientWidth < 200 ? "icon" : "standard");
+      assert.equal(options.width,slot.clientWidth < 200 ? undefined : String(Math.min(240,slot.clientWidth)));
+      assert.equal(options.text,slot.clientWidth < 200 ? undefined : slot.clientWidth < 240 ? "signin_with" : "continue_with");
+    },
   };
   const previous = globalThis.window;
   t.after(()=>{ if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
   globalThis.window = {google:{accounts:{id}}};
-  const box = {isConnected:true,closest:()=>null,replaceChildren(){}};
+  const box = {clientWidth:650,isConnected:true,closest:()=>null,replaceChildren(){}};
   const open = nonce=>renderGoogle(box,{clientId,nonce},credential=>calls.push(credential),e=>errors.push(e));
   await open(nonce);
+  box.clientWidth = 220;
   await open(nonce+"2");
   assert.equal(configs[1].nonce,nonce+"2");
   assert.equal(configs[1].auto_select,false);
   await configs[0].callback({credential:"stale"});
   await configs[1].callback({credential:"current"});
   await configs[1].callback({credential:"duplicate"});
+  box.clientWidth = 180;
   await open(nonce+"3");
   box.isConnected = false;
   await configs[2].callback({credential:"dismissed"});
