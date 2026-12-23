@@ -3,6 +3,8 @@ id = "prism-match"
 name = "Prism Match"
 version = "0.1.0"
 description = "Deterministic 6x6 match-3 cascade puzzle with combo multipliers, hints, deadlock auto-shuffle, escalating stages, and replayable checkpoints."
+primary_genre = "puzzle"
+genres = ["puzzle", "match-3", "casual"]
 
 [program]
 kind = "roc-world"

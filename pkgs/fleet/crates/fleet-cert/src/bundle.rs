@@ -12,6 +12,7 @@
 use crate::error::{CertError, Result};
 use crate::model::{BundleManifest, BundleType, FileRecord, MANIFEST_SCHEMA};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
 /// SHA-256 of `bytes`, lowercase hex.
@@ -137,15 +138,19 @@ pub struct Artifact {
 fn validate_artifact_path(rel_path: &str) -> Result<&Path> {
     let path = Path::new(rel_path);
     if path.as_os_str().is_empty()
+        || path == Path::new("manifest.json")
         || path.components().any(|component| {
             matches!(
                 component,
-                Component::Prefix(_) | Component::RootDir | Component::ParentDir
+                Component::Prefix(_)
+                    | Component::RootDir
+                    | Component::ParentDir
+                    | Component::CurDir
             )
         })
     {
         return Err(CertError::usage(format!(
-            "artifact path '{rel_path}' must be bundle-relative and cannot contain root or parent components"
+            "artifact path '{rel_path}' must be canonical bundle-relative and cannot contain root, parent, current-dir, or manifest.json components"
         )));
     }
     Ok(path)
@@ -168,8 +173,15 @@ pub fn write_bundle(
     }
     std::fs::create_dir_all(dir)?;
     let mut records = Vec::new();
+    let mut seen_paths = HashSet::new();
     for art in artifacts {
         let relative_path = validate_artifact_path(&art.rel_path)?;
+        if !seen_paths.insert(art.rel_path.as_str()) {
+            return Err(CertError::policy(format!(
+                "duplicate artifact path '{}' in bundle write",
+                art.rel_path
+            )));
+        }
         let path = dir.join(relative_path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -217,8 +229,14 @@ pub fn append_artifacts(
         let path = dir.join(relative_path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
+            if art.visibility == "private" {
+                set_dir_private(parent);
+            }
         }
         std::fs::write(&path, &art.bytes)?;
+        if art.visibility == "private" {
+            set_file_private(&path);
+        }
         manifest.files.push(FileRecord {
             path: art.rel_path.clone(),
             kind: art.kind.clone(),
@@ -276,8 +294,20 @@ pub fn load_bundle(dir: &Path) -> Result<Bundle> {
         )));
     }
     let mut failures = Vec::new();
+    let mut seen_paths = HashSet::new();
     for file in &manifest.files {
-        let path = dir.join(&file.path);
+        let relative_path = match validate_artifact_path(&file.path) {
+            Ok(path) => path,
+            Err(e) => {
+                failures.push(format!("{}: invalid path ({e})", file.path));
+                continue;
+            }
+        };
+        if !seen_paths.insert(file.path.as_str()) {
+            failures.push(format!("{}: duplicate manifest path", file.path));
+            continue;
+        }
+        let path = dir.join(relative_path);
         match std::fs::read(&path) {
             Ok(bytes) => {
                 if sha256_hex(&bytes) != file.sha256 {
@@ -337,9 +367,35 @@ pub fn list_bundles(parent: &Path, want: Option<BundleType>) -> Vec<(PathBuf, Bu
     out
 }
 
-/// Read one indexed artifact's bytes from a loaded bundle.
+/// Read one indexed artifact's bytes from a loaded bundle after verifying
+/// bundle-relative containment and re-checking its manifest checksum and size.
 pub fn read_artifact(bundle: &Bundle, rel_path: &str) -> Result<Vec<u8>> {
-    Ok(std::fs::read(bundle.dir.join(rel_path))?)
+    let relative_path = validate_artifact_path(rel_path)?;
+    let record = bundle
+        .manifest
+        .files
+        .iter()
+        .find(|file| file.path == rel_path)
+        .ok_or_else(|| {
+            CertError::manifest(format!(
+                "artifact '{rel_path}' is not indexed in bundle {}",
+                bundle.dir.display()
+            ))
+        })?;
+    let bytes = std::fs::read(bundle.dir.join(relative_path))?;
+    if sha256_hex(&bytes) != record.sha256 {
+        return Err(CertError::manifest(format!(
+            "artifact '{rel_path}' in {} failed checksum verification on read",
+            bundle.dir.display()
+        )));
+    }
+    if bytes.len() as u64 != record.bytes {
+        return Err(CertError::manifest(format!(
+            "artifact '{rel_path}' in {} failed size verification on read",
+            bundle.dir.display()
+        )));
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -365,5 +421,145 @@ mod tests {
         assert_eq!(base64_decode("TWFu").unwrap(), b"Man");
         assert_eq!(base64_decode("TW\nE=").unwrap(), b"Ma");
         assert!(base64_decode("T!Fu").is_err());
+    }
+
+    struct TestTempDir(PathBuf);
+
+    impl TestTempDir {
+        fn new(tag: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "fleet-cert-bundle-hardening-{tag}-{}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestTempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn sample_manifest() -> BundleManifest {
+        serde_json::from_value(serde_json::json!({
+            "schema": MANIFEST_SCHEMA,
+            "bundle_id": "test-bundle",
+            "bundle_type": "root-set",
+            "bundle_version": 1,
+            "name": "Test Bundle",
+            "slug": "test-bundle",
+            "organization": "Test Org",
+            "country": "US",
+            "purpose": null,
+            "generation": 1,
+            "created_at": "2026-01-01T00:00:00Z",
+            "engine_version": "test",
+            "parent": null,
+            "key_location": "bundle-private",
+            "cross_signing": null,
+            "certificates": [],
+            "revocations": [],
+            "files": [],
+            "warnings": []
+        }))
+        .unwrap()
+    }
+
+    fn sample_artifact(rel_path: &str, bytes: &[u8]) -> Artifact {
+        Artifact {
+            rel_path: rel_path.to_owned(),
+            kind: "certificate-pem".to_owned(),
+            visibility: "public".to_owned(),
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    #[test]
+    fn load_bundle_rejects_parent_and_absolute_manifest_paths() {
+        let tmp = TestTempDir::new("load-traversal");
+        let outside = tmp.path().join("outside.pem");
+        std::fs::write(&outside, b"outside secret").unwrap();
+        let bundle_dir = tmp.path().join("bundle");
+        std::fs::create_dir_all(&bundle_dir).unwrap();
+
+        for bad_path in [
+            "../outside.pem",
+            outside.to_str().unwrap(),
+            "./public/cert.pem",
+            "manifest.json",
+        ] {
+            let mut manifest = sample_manifest();
+            manifest.files.push(FileRecord {
+                path: bad_path.to_owned(),
+                kind: "certificate-pem".to_owned(),
+                sha256: sha256_hex(b"outside secret"),
+                bytes: b"outside secret".len() as u64,
+                visibility: "public".to_owned(),
+            });
+            std::fs::write(
+                bundle_dir.join("manifest.json"),
+                serde_json::to_string_pretty(&manifest).unwrap(),
+            )
+            .unwrap();
+            assert!(
+                load_bundle(&bundle_dir).is_err(),
+                "load_bundle must reject invalid manifest path '{bad_path}'"
+            );
+        }
+    }
+
+    #[test]
+    fn load_bundle_rejects_duplicate_manifest_paths() {
+        let tmp = TestTempDir::new("dup-manifest");
+        let bundle_dir = tmp.path().join("bundle");
+        let mut manifest = write_bundle(
+            &bundle_dir,
+            sample_manifest(),
+            &[sample_artifact("public/cert.pem", b"cert-bytes")],
+        )
+        .unwrap();
+        let dup = manifest.files[0].clone();
+        manifest.files.push(dup);
+        std::fs::write(
+            bundle_dir.join("manifest.json"),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        assert!(load_bundle(&bundle_dir).is_err());
+    }
+
+    #[test]
+    fn read_artifact_enforces_containment_index_and_post_load_integrity() {
+        let tmp = TestTempDir::new("read-artifact");
+        let outside = tmp.path().join("outside.pem");
+        std::fs::write(&outside, b"outside").unwrap();
+        let bundle_dir = tmp.path().join("bundle");
+        write_bundle(
+            &bundle_dir,
+            sample_manifest(),
+            &[sample_artifact("public/cert.pem", b"cert-bytes")],
+        )
+        .unwrap();
+        std::fs::write(bundle_dir.join("public/unindexed.pem"), b"extra").unwrap();
+
+        let bundle = load_bundle(&bundle_dir).unwrap();
+        assert!(read_artifact(&bundle, "../outside.pem").is_err());
+        assert!(read_artifact(&bundle, outside.to_str().unwrap()).is_err());
+        assert!(read_artifact(&bundle, "public/unindexed.pem").is_err());
+        assert_eq!(read_artifact(&bundle, "public/cert.pem").unwrap(), b"cert-bytes");
+
+        // Post-load tampering on disk must be caught on read_artifact.
+        std::fs::write(bundle_dir.join("public/cert.pem"), b"tampered!!").unwrap();
+        assert!(read_artifact(&bundle, "public/cert.pem").is_err());
     }
 }
