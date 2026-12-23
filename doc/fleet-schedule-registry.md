@@ -920,7 +920,14 @@ Fleet-owned trial automations on the local OpenClaw gateway. Prompt bodies
 are stored inline by the gateway; UUIDs are the stable references. Other
 personal OpenClaw automations are outside this fleet-trial section.
 
-| name/id                                                                     | repo/scope            | cadence                        | state   | owner / scope                  | prompt/brief pointer                                           | budget | kill criteria                                  | created      | last review |
-| --------------------------------------------------------------------------- | --------------------- | ------------------------------ | ------- | ------------------------------ | -------------------------------------------------------------- | ------ | ---------------------------------------------- | ------------ | ----------- |
-| `trial-2177-queue-health-digest` (`8f3bdee3-e366-4461-a56c-b4149c9e930f`)   | developing-today/code | `interval@6h`                  | enabled | trial #2177; code queue health | inline OpenClaw job message; `fleet queue health --queue code` | 10m    | read-only; report first error line; retry once | not recorded | 2026-11-26  |
-| `trial-2177-laptop-health-monitor` (`675459d0-542a-42a6-ab48-84badde477d7`) | developing-today/code | `0 7 * * *` (gateway timezone) | enabled | trial #2177; laptop health     | inline OpenClaw job message                                    | 10m    | not recorded                                   | not recorded | 2026-11-26  |
+| name/id                                                                     | repo/scope            | cadence                        | state                                                | owner / scope                  | prompt/brief pointer                                           | budget | kill criteria                                  | created      | last review |
+| --------------------------------------------------------------------------- | --------------------- | ------------------------------ | ---------------------------------------------------- | ------------------------------ | -------------------------------------------------------------- | ------ | ---------------------------------------------- | ------------ | ----------- |
+| `trial-2177-queue-health-digest` (`8f3bdee3-e366-4461-a56c-b4149c9e930f`)   | developing-today/code | `interval@6h`                  | disabled (auto-disabled after 10 consecutive errors) | trial #2177; code queue health | inline OpenClaw job message; `fleet queue health --queue code` | 10m    | read-only; report first error line; retry once | not recorded | 2026-12-23  |
+| `trial-2177-laptop-health-monitor` (`675459d0-542a-42a6-ab48-84badde477d7`) | developing-today/code | `0 7 * * *` (gateway timezone) | disabled (auto-disabled after 10 consecutive errors) | trial #2177; laptop health     | inline OpenClaw job message                                    | 10m    | not recorded                                   | not recorded | 2026-12-23  |
+
+Surface 9 rechecked 2026-12-23 against the local OpenClaw ledger. Both
+jobs have `enabled=0`; their latest receipts are errors (Dec 2 for the
+queue-health digest, Dec 16 for the laptop-health monitor), and both
+record ten consecutive errors with the session-transcript turn mismatch
+diagnostic. The registry state reflects the live scheduler state, not
+the jobs' original trial configuration.
