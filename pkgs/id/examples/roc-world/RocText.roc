@@ -140,6 +140,74 @@ RocText := {}.{
 		}
 	}
 
+	## `text` with `%`, tab, CR, LF and every other control byte written as
+	## `%` and two upper-case hex digits, so any text fits on one line of a saved
+	## record. `unescape_line` turns it back.
+	escape_line : Str -> Str
+	escape_line = |text| {
+		bytes = List.fold(Str.to_utf8(text), [], |out, b| {
+			if b == 37 or b < 32 {
+				List.concat(out, [37, hex_upper_digit(b / 16), hex_upper_digit(b % 16)])
+			} else {
+				List.append(out, b)
+			}
+		})
+		Str.from_utf8_lossy(bytes)
+	}
+
+	## Undo `escape_line`: each `%` must be followed by two hex digits (either
+	## case), and the result must be valid UTF-8, or the answer is
+	## `Err(BadEncoding)`.
+	unescape_line : Str -> Try(Str, [BadEncoding])
+	unescape_line = |text| {
+		bytes = Str.to_utf8(text)
+		unescape_from(bytes, 0, List.len(bytes), [])
+	}
+
+	unescape_from : List(U8), U64, U64, List(U8) -> Try(Str, [BadEncoding])
+	unescape_from = |bytes, pos, len, out| {
+		if pos >= len {
+			match Str.from_utf8(out) {
+				Ok(s) => Ok(s)
+				Err(_) => Err(BadEncoding)
+			}
+		} else {
+			b = byte_at(bytes, pos)
+			if b == 37 {
+				if pos + 2 >= len {
+					Err(BadEncoding)
+				} else {
+					hi = hex_nibble(byte_at(bytes, pos + 1))
+					lo = hex_nibble(byte_at(bytes, pos + 2))
+					if hi > 15 or lo > 15 {
+						Err(BadEncoding)
+					} else {
+						unescape_from(bytes, pos + 3, len, List.append(out, hi * 16 + lo))
+					}
+				}
+			} else {
+				unescape_from(bytes, pos + 1, len, List.append(out, b))
+			}
+		}
+	}
+
+	hex_upper_digit : U8 -> U8
+	hex_upper_digit = |n| if n < 10 { 48 + n } else { 55 + n }
+
+	## The value of one hex digit, or 16 when `b` is not one.
+	hex_nibble : U8 -> U8
+	hex_nibble = |b| {
+		if b >= 48 and b <= 57 {
+			b - 48
+		} else if b >= 65 and b <= 70 {
+			b - 55
+		} else if b >= 97 and b <= 102 {
+			b - 87
+		} else {
+			16
+		}
+	}
+
 	## The UTF-8 text of `bytes`, or `""` when they are not valid UTF-8.
 	text_of : List(U8) -> Str
 	text_of = |bytes| match Str.from_utf8(bytes) {
@@ -201,3 +269,9 @@ expect RocText.digits_u64_or("9999999999999999999", 40, 9) == 999999999999999999
 expect RocText.digits_u64_or("18446744073709551615", 40, 9) == 9
 expect RocText.digits_u64_or("-1", 12, 9) == 9
 expect RocText.digits_u64_or("", 12, 9) == 9
+expect RocText.escape_line("50% off\tnow\n") == "50%25 off%09now%0A"
+expect RocText.unescape_line("50%25 off%09now%0a") == Ok("50% off\tnow\n")
+expect RocText.unescape_line(RocText.escape_line("a\u(1F)b%c")) == Ok("a\u(1F)b%c")
+expect RocText.unescape_line("bad%4") == Err(BadEncoding)
+expect RocText.unescape_line("bad%zz") == Err(BadEncoding)
+expect RocText.unescape_line("%FF") == Err(BadEncoding)

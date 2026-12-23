@@ -19,6 +19,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "pct_encode": (
+        "pct_encode : Str -> Str\npct_encode = |text| {\n    bytes = List.fold(Str.to_utf8(text), [], |out, b| {\n        if b == 37 or b == 9 or b == 10 or b == 13 or b < 32 {\n            List.concat(out, [37, hex_upper(b / 16), hex_upper(b % 16)])\n        } else {\n            List.append(out, b)\n        }\n    })\n    Str.from_utf8_lossy(bytes)\n}\n",
+        "RocText.escape_line",
+    ),
+    "pct_decode": (
+        "pct_decode : Str -> Try(Str, [BadEncoding])\npct_decode = |text| {\n    bytes = Str.to_utf8(text)\n    decode_pct_loop(bytes, 0, List.len(bytes), [])\n}\n",
+        "RocText.unescape_line",
+    ),
+    "decode_pct_loop": (
+        "decode_pct_loop : List(U8), U64, U64, List(U8) -> Try(Str, [BadEncoding])\ndecode_pct_loop = |bytes, pos, len, out| {\n    if pos >= len {\n        match Str.from_utf8(out) {\n            Ok(s) => Ok(s)\n            Err(_) => Err(BadEncoding)\n        }\n    } else {\n        b = List.get(bytes, pos) ?? 0\n        if b == 37 {\n            if pos + 2 >= len {\n                Err(BadEncoding)\n            } else {\n                hi_b = List.get(bytes, pos + 1) ?? 0\n                lo_b = List.get(bytes, pos + 2) ?? 0\n                match (hex_val(hi_b), hex_val(lo_b)) {\n                    (Ok(hi), Ok(lo)) => decode_pct_loop(bytes, pos + 3, len, List.append(out, hi * 16 + lo))\n                    _ => Err(BadEncoding)\n                }\n            }\n        } else {\n            decode_pct_loop(bytes, pos + 1, len, List.append(out, b))\n        }\n    }\n}\n",
+        "RocText.unescape_line",
+    ),
     "parse_u64_or": (
         "parse_u64_or : Str, U64 -> U64\nparse_u64_or = |text, fallback| {\n    bytes = Str.to_utf8(text)\n    len = List.len(bytes)\n    if len == 0 or len > 12 {\n        fallback\n    } else {\n        parsed = digits(bytes, 0, len)\n        if parsed.ok { parsed.value } else { fallback }\n    }\n}\n",
         "RocText.digits_u64_or(text, 12, fallback)",
