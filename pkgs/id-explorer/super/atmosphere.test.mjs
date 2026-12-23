@@ -670,3 +670,60 @@ test('sound timing oracle (#28327) • stepAutoClose and act defer gate cue unti
 })
 
 
+
+test('kick echo oracle • server restamping never replays the start and converges to a spectator',t=>{
+  let now=10000
+  t.mock.method(Date,'now',()=>now)
+  const {x,y}=pitches[0]
+  const position=env=>Number(env.ballSignature().split(':')[1].split(',')[0])
+  for(const lob of [false,true])for(const latency of [35,110,240]){
+    let live
+    const api={player:{x:x-25,y},objects:[],local:(k,d)=>d,
+      read:(k,d)=>k==='ball0'?live:d,write:(_,shot)=>{live=shot;return true}}
+    const local=atmosphere(api)
+    assert.ok(local.kick(lob))
+    now+=latency*2
+    local.step()
+    const predicted=position(local)
+    assert.ok(predicted>x)
+    live={...live,t:live.t+latency}
+    local.step()
+    assert.equal(position(local),predicted,'receipt must not rewind a moving shot')
+    const spectator=atmosphere(api)
+    spectator.step()
+    assert.ok(position(spectator)<predicted)
+    let previous=predicted
+    for(let elapsed=0;elapsed<latency*4;elapsed+=20){
+      now+=20
+      local.step()
+      assert.ok(position(local)>previous,'catch-up must not freeze or reverse the ball')
+      previous=position(local)
+    }
+    spectator.step()
+    assert.equal(local.ballSignature(),spectator.ballSignature())
+  }
+})
+
+test('kick correction oracle • remote changes and rejected predictions take effect immediately',t=>{
+  let now=10000,live
+  t.mock.method(Date,'now',()=>now)
+  const {x,y}=pitches[0]
+  const api={player:{x:x-25,y},objects:[],local:(k,d)=>d,
+    read:(k,d)=>k==='ball0'?live:d,write:(_,shot)=>{live=shot;return true}}
+  const env=atmosphere(api)
+  const home=env.ballSignature()
+  assert.ok(env.kick())
+  now+=160
+  env.step()
+  live={...live,t:now,vx:-620}
+  env.step()
+  const peer=atmosphere(api)
+  peer.step()
+  assert.equal(env.ballSignature(),peer.ballSignature())
+  assert.ok(env.kick())
+  now+=100
+  env.step()
+  live=null
+  env.step()
+  assert.equal(env.ballSignature(),home)
+})
