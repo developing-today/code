@@ -163,9 +163,10 @@ describe("fetchPartial supersession (per target)", () => {
     const slow = nav.fetchPartial("/api/peers", "#peers-content", { skipIfInFlight: true });
     // This second tick represents the 10-second interval firing before
     // the first successful response arrives.
-    await nav.fetchPartial("/api/peers", "#peers-content", { skipIfInFlight: true });
+    const overlapping = nav.fetchPartial("/api/peers", "#peers-content", { skipIfInFlight: true });
 
     expect(fetchCalls).toEqual(["/api/peers"]);
+    await overlapping;
     pending.get("/api/peers")!.resolve("<li>slow peers response</li>");
     await slow;
     expect(document.querySelector("#peers-content")!.innerHTML).toBe("<li>slow peers response</li>");
