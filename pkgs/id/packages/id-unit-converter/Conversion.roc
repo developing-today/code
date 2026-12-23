@@ -189,6 +189,54 @@ Conversion := {}.{
             Ok(reduce_ratio(delta_ninths, denominator))
         }
     }
+
+    ## Whether `unit` measures length rather than mass.
+    is_length_unit : Unit -> Bool
+    is_length_unit = |unit| unit_info(unit).is_length
+
+    ## Whether `unit` measures mass rather than length.
+    is_mass_unit : Unit -> Bool
+    is_mass_unit = |unit| !unit_info(unit).is_length
+
+    ## Whether two `Unit` values share the same physical dimension (both length or both mass).
+    same_dimension : Unit, Unit -> Bool
+    same_dimension = |a, b| unit_info(a).is_length == unit_info(b).is_length
+
+    ## Whether a capacity unit uses IEC binary prefixes (KiB/MiB/GiB) rather than SI decimal.
+    is_binary_capacity : CapacityUnit -> Bool
+    is_binary_capacity = |unit| match unit {
+        CapacityUnit.Kibibyte | CapacityUnit.Mebibyte | CapacityUnit.Gibibyte => Bool.True
+        CapacityUnit.Byte | CapacityUnit.Kilobyte | CapacityUnit.Megabyte | CapacityUnit.Gigabyte => Bool.False
+    }
+
+    ## Whether a data-rate unit uses IEC binary prefixes (KiB/s, MiB/s) rather than SI decimal.
+    is_binary_data_rate : DataRateUnit -> Bool
+    is_binary_data_rate = |unit| match unit {
+        DataRateUnit.KibibytePerSecond | DataRateUnit.MebibytePerSecond => Bool.True
+        DataRateUnit.BitPerSecond
+        | DataRateUnit.KilobitPerSecond
+        | DataRateUnit.MegabitPerSecond
+        | DataRateUnit.GigabitPerSecond
+        | DataRateUnit.BytePerSecond
+        | DataRateUnit.KilobytePerSecond
+        | DataRateUnit.MegabytePerSecond => Bool.False
+    }
+
+    ## Whether a reduced rational represents an exact integer (`denominator == 1`).
+    is_exact_integer : Rational -> Bool
+    is_exact_integer = |value| value.denominator == 1
+
+    ## Whether a rational equals zero.
+    is_zero_rational : Rational -> Bool
+    is_zero_rational = |value| value.numerator == 0
+
+    ## Whether a rational is strictly negative.
+    is_negative_rational : Rational -> Bool
+    is_negative_rational = |value| value.numerator < 0
+
+    ## Whole-unit quotient truncated toward zero (returns 0 if denominator is 0).
+    truncate_whole : Rational -> I64
+    truncate_whole = |value| if value.denominator == 0 { 0 } else { value.numerator / value.denominator }
 }
 
 duration_factor : Conversion.DurationUnit -> I64
@@ -394,3 +442,19 @@ expect match Conversion.convert_temperature(0 - 1000000001, Conversion.Temperatu
     Err(Conversion.TemperatureFailure.TemperatureOutOfRange) => Bool.True
     _ => Bool.False
 }
+
+expect Conversion.is_length_unit(Conversion.Unit.Meter) == Bool.True
+expect Conversion.is_mass_unit(Conversion.Unit.Meter) == Bool.False
+expect Conversion.is_mass_unit(Conversion.Unit.Kilogram) == Bool.True
+expect Conversion.same_dimension(Conversion.Unit.Inch, Conversion.Unit.Kilometer) == Bool.True
+expect Conversion.same_dimension(Conversion.Unit.Inch, Conversion.Unit.Gram) == Bool.False
+expect Conversion.is_binary_capacity(Conversion.CapacityUnit.Mebibyte) == Bool.True
+expect Conversion.is_binary_capacity(Conversion.CapacityUnit.Megabyte) == Bool.False
+expect Conversion.is_binary_data_rate(Conversion.DataRateUnit.KibibytePerSecond) == Bool.True
+expect Conversion.is_binary_data_rate(Conversion.DataRateUnit.MegabitPerSecond) == Bool.False
+expect Conversion.is_exact_integer({ numerator: 16, denominator: 1 }) == Bool.True
+expect Conversion.is_exact_integer({ numerator: 3, denominator: 2 }) == Bool.False
+expect Conversion.is_zero_rational({ numerator: 0, denominator: 1 }) == Bool.True
+expect Conversion.is_negative_rational({ numerator: 0 - 3, denominator: 2 }) == Bool.True
+expect Conversion.truncate_whole({ numerator: 7, denominator: 2 }) == 3
+expect Conversion.truncate_whole({ numerator: 0 - 7, denominator: 2 }) == 0 - 3
