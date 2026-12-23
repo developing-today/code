@@ -3,7 +3,7 @@
 import {PairingStartGate, pairingErrorKind, pairingErrorMessage, recoverPairingApproval} from "./pairing-recovery.mjs";
 
 const android=typeof navigator!=="undefined" && /IDLaunchpadAndroid\//.test(navigator.userAgent);
-const picker=android && /\bIDGoogle\/1\b/.test(navigator.userAgent) && typeof location!=="undefined" && location.pathname==="/try/store/";
+const picker=android && document.documentElement.dataset.androidGoogle==="ready" && /\bIDGoogle\/1\b/.test(navigator.userAgent) && typeof location!=="undefined" && location.pathname==="/try/store/";
 const pairingStartGate=new PairingStartGate();
 
 function waitBeforePairingStart(button,error) {
