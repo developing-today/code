@@ -1988,7 +1988,7 @@ function show() {
   const names = el("div",null,"tags");
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
   for (const name of aliases(x)) {
-    if (builtIn && starters.includes(x.id) && name === x.id && name !== x.title.toLowerCase()) continue;
+    if (builtIn && ["irc","phpbb","obsidian","checklist"].includes(x.id) && name === x.id && name !== x.title.toLowerCase()) continue;
     names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
   }
   for (const a of names.querySelectorAll("a")) a.href = roomLink(a.href,x.id);
