@@ -381,8 +381,6 @@ restore = |raw| match RocJson.decode(raw) {
 # --- Small helpers -------------------------------------------------------------
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, item| List.map_with_index(list, |x, i| if i == idx { item } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0

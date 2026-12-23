@@ -119,7 +119,7 @@ dealt = |deal_no| {
         pick = (state / 65536) % remaining
         card = at(acc.left, pick)
         last = at(acc.left, remaining - 1)
-        { left: put_at(acc.left, pick, last), out: List.append(acc.out, card), state: state }
+        { left: RocList.replace_at(acc.left, pick, last), out: List.append(acc.out, card), state: state }
     })
     List.map(seq(8), |col| List.map(List.keep_if(seq(52), |i| i % 8 == col), |i| from_generator(at(mixed.out, i))))
 }
@@ -323,19 +323,19 @@ place = |model, from, to, n| {
         }
     lifted =
         if from >= 8 {
-            { ..model, cells: put_at(model.cells, from - 8, no_card) }
+            { ..model, cells: RocList.replace_at(model.cells, from - 8, no_card) }
         } else {
             src = list_at(model.columns, from)
-            { ..model, columns: put_at(model.columns, from, List.take_first(src, List.len(src) - n)) }
+            { ..model, columns: RocList.replace_at(model.columns, from, List.take_first(src, List.len(src) - n)) }
         }
     card = List.first(moving) ?? no_card
     dropped =
         if to == home_place {
-            { ..lifted, home: put_at(lifted.home, suit(card), rank(card) + 1) }
+            { ..lifted, home: RocList.replace_at(lifted.home, suit(card), rank(card) + 1) }
         } else if to >= 8 {
-            { ..lifted, cells: put_at(lifted.cells, to - 8, card) }
+            { ..lifted, cells: RocList.replace_at(lifted.cells, to - 8, card) }
         } else {
-            { ..lifted, columns: put_at(lifted.columns, to, List.concat(list_at(lifted.columns, to), moving)) }
+            { ..lifted, columns: RocList.replace_at(lifted.columns, to, List.concat(list_at(lifted.columns, to), moving)) }
         }
     counted = { ..dropped, moves: dropped.moves + 1 }
     logged = log(counted, "${U64.to_str(counted.moves)}. ${deck_text(moving)} from ${place_name(from)} to ${place_name(to)}")
@@ -664,8 +664,6 @@ list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, item| List.map_with_index(list, |x, i| if i == idx { item } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -863,7 +861,7 @@ expect {
 
 expect {
     m = run(init(5), ["move 1 a", "move 2 b"])
-    doubled = { ..m, cells: put_at(m.cells, 2, at(m.cells, 0)) }
+    doubled = { ..m, cells: RocList.replace_at(m.cells, 2, at(m.cells, 0)) }
     List.all([init(5), m, run(m, ["restart"]), run(m, ["auto"])], |s| restore(snapshot(s)) == s)
     and restore(snapshot(doubled)) == init(0)
     and restore(snapshot({ ..m, home: [1, 0, 0, 0] })) == init(0)

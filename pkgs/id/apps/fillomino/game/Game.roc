@@ -261,7 +261,7 @@ next_cells = |model, move| {
         if r >= n or c >= n or v > 9 or value_at(model.clues, r * n + c) > 0 {
             Err(Illegal)
         } else {
-            Ok(set_at(model.cells, r * n + c, v))
+            Ok(RocList.replace_at(model.cells, r * n + c, v))
         }
     } else if List.len(args) == 3 and command == "row" {
         r = coord(List.get(args, 1) ?? "", n)
@@ -382,8 +382,8 @@ records = |model| encode(
         { key: "app_id", value: RocJson.String("fillomino") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size", value: RocJson.Number(model.size.to_str()) },
-        { key: "clues", value: json_strings(grid_text(model.clues, model.size)) },
-        { key: "cells", value: json_strings(grid_text(model.cells, model.size)) },
+        { key: "clues", value: RocJson.from_strings(grid_text(model.clues, model.size)) },
+        { key: "cells", value: RocJson.from_strings(grid_text(model.cells, model.size)) },
         { key: "settled", value: RocJson.Number(settled(model).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
@@ -410,8 +410,8 @@ snapshot = |model| encode(
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size_pref", value: RocJson.Number(model.size_pref.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "cells", value: json_strings(grid_text(model.cells, model.size)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "cells", value: RocJson.from_strings(grid_text(model.cells, model.size)) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
 )
@@ -446,15 +446,6 @@ pad_left = |text, width| {
     len = List.len(Str.to_utf8(text))
     if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
 }
-
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
@@ -524,7 +515,7 @@ expect {
 }
 
 ## Moves, the row command and pointer counting.
-expect update(deal(0, 5), 0, "set 1 2 4").cells == set_at(List.repeat(0, 25), 1, 4)
+expect update(deal(0, 5), 0, "set 1 2 4").cells == RocList.replace_at(List.repeat(0, 25), 1, 4)
 expect update(deal(0, 5), 0, "row 1 14455").cells == List.concat([0, 4, 4, 5, 5], List.repeat(0, 20))
 expect update(deal(0, 5), 0, "row 1 .4.5.").cells == List.concat([0, 4, 0, 5, 0], List.repeat(0, 20))
 expect {
@@ -582,7 +573,7 @@ expect update(deal(2, 5), 0, "new 7 7") == deal(7, 7)
 expect {
     g = deal(8, 6)
     steps = List.fold(List.drop_last(set_moves(g), 1), [g], |acc, move| List.append(acc, update(List.last(acc) ?? g, 0, move)))
-    List.all(steps, |s| !(Str.contains(records(s), "solution")) and Str.contains(records(s), encode(json_strings(grid_text(s.cells, 6)))) and Str.contains(records(s), "\"won\":false"))
+    List.all(steps, |s| !(Str.contains(records(s), "solution")) and Str.contains(records(s), encode(RocJson.from_strings(grid_text(s.cells, 6)))) and Str.contains(records(s), "\"won\":false"))
 }
 expect Str.contains(records(play(deal(8, 6), solving_moves(deal(8, 6)))), "\"outcome\":\"won\"")
 expect Str.contains(view(play(deal(8, 6), solving_moves(deal(8, 6)))), "SOLVED: every region")

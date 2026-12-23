@@ -375,7 +375,7 @@ do_draw = |model, seat| {
             next = {
                 ..model,
                 stock: List.drop_first(model.stock, 1),
-                hands: put_at(model.hands, seat, sort_cards(List.append(hand_of(model, seat), card))),
+                hands: RocList.replace_at(model.hands, seat, sort_cards(List.append(hand_of(model, seat), card))),
                 phase: "play",
                 must: none,
                 took: none,
@@ -406,7 +406,7 @@ do_take = |model, seat, text| {
             next = {
                 ..model,
                 pile: List.take_first(model.pile, idx),
-                hands: put_at(model.hands, seat, hand),
+                hands: RocList.replace_at(model.hands, seat, hand),
                 phase: "play",
                 must: if dug { card } else { none },
                 took: if dug { none } else { card },
@@ -435,7 +435,7 @@ do_meld = |model, seat, texts| {
             ..model,
             melds: List.append(model.melds, meld),
             owner: List.map_with_index(model.owner, |o, c| if holds(cards, c) { seat } else { o }),
-            hands: put_at(model.hands, seat, List.keep_if(hand, |c| !(holds(cards, c)))),
+            hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |c| !(holds(cards, c)))),
             must: if holds(cards, model.must) { none } else { model.must },
         }
         points = List.fold(meld, 0.I64, |acc, c| acc + table_value(c, meld))
@@ -462,9 +462,9 @@ do_lay = |model, seat, card_text, target_text| {
         meld = arrange(List.append(list_at(model.melds, target), card))
         next = {
             ..model,
-            melds: put_at(model.melds, target, meld),
-            owner: put_at(model.owner, card, seat),
-            hands: put_at(model.hands, seat, List.keep_if(hand, |c| c != card)),
+            melds: RocList.replace_at(model.melds, target, meld),
+            owner: RocList.replace_at(model.owner, card, seat),
+            hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |c| c != card)),
             must: if card == model.must { none } else { model.must },
         }
         logged = { ..log(next, "${seat_name(seat)} lays ${card_name(card)} on meld ${U64.to_str(target + 1)}"), last_msg: "LAID ${card_name(card)} ON ${U64.to_str(target + 1)}" }
@@ -491,7 +491,7 @@ do_discard = |model, seat, text| {
         next = {
             ..model,
             pile: List.append(model.pile, card),
-            hands: put_at(model.hands, seat, List.keep_if(hand, |c| c != card)),
+            hands: RocList.replace_at(model.hands, seat, List.keep_if(hand, |c| c != card)),
             phase: "draw",
             turn: other,
             took: none,
@@ -780,8 +780,6 @@ list_at : List(List(U64)), U64 -> List(U64)
 list_at = |lists, idx| List.get(lists, idx) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -1052,7 +1050,7 @@ expect {
 # Restore refuses a move list that does not replay and anything else.
 expect {
     m = bot_steps(init(42), 6)
-    forged = snapshot({ ..m, moves: put_at(m.moves, 0, "p2 discard AS") })
+    forged = snapshot({ ..m, moves: RocList.replace_at(m.moves, 0, "p2 discard AS") })
     snapshot(restore(forged)) == snapshot(init(0))
     and snapshot(restore("nope")) == snapshot(init(0))
     and snapshot(restore(snapshot(m))) == snapshot(m)

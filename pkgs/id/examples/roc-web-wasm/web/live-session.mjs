@@ -2133,6 +2133,9 @@ export function validateRawInputPayload(payload) {
   if (tag === "value" || tag === "object") {
     checkRun(keys.every((k) => RAW_VALUE_ALLOWED_KEYS.has(k)) && Object.hasOwn(payload, "value"), "Invalid __idRunRaw input wrapper");
     if (tag === "object") checkRun(isPlainObj(payload.value), "Invalid __idRunRaw object value");
+    // The standalone check holds the value to the same plain-JSON rule as the
+    // wire codecs, so a bigint, function or symbol fails here too.
+    canonicalRunJson(payload.value);
   } else if (tag === "string") {
     checkRun(keys.every((k) => RAW_STRING_ALLOWED_KEYS.has(k)) && typeof payload.text === "string", "Invalid __idRunRaw string wrapper");
   } else {

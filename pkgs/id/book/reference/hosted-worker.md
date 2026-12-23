@@ -141,6 +141,18 @@ The object's SQLite schema is `SCHEMA_VERSION = 3`, with tables `meta`, `kv` and
 | POST   | `/v1/log/groups/{group}/commit` | `{member, lease_id, to}`. Advances the cursor within the lease and frees it. `409 lease_lost` after the lease expired.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | POST   | `/v1/log/groups/{group}/seek`   | `{offset}`. Moves the cursor (up to the head) and drops any lease, to rebuild a projection.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
+### Per-request cost of the data-plane routes
+
+The routes above are sized to cost the same whatever the size of the tenant's log:
+
+- Storage meters are kept by SQLite triggers, not summed per request. The UserDO's `usage_meter` holds one row per plane (KV, blobs, bridge log) (#29614), and a D1-resident log keeps `stored_bytes` in its `bridge_meta` (#29613). `/v1/usage`, `/v1/storage` and the ceiling check that runs before every write read those rows.
+- `POST /v1/bridge/pull` reads one page per call. It seeks each author's highest entry by index, skips authors the caller already holds, and reads the rest in `(author, seq, id)` order with their bytes (#29629, #29635). The D1 store does the same (#29604).
+- Heads and HELLO list authors from the chain table, the waiting pool and fork proofs, never from the full event table (#29619, #29632).
+- Refreshing a chain head after an append reads only past the stored run (#29620).
+- A WebSocket session builds its range-reconciliation set once per session, and rebuilds it only after it ingests a batch (#29605).
+
+The front door still reads the central tenancy registry on every request. #29625 tracks that.
+
 ### Migration-control routes
 
 The remaining 11 routes are the migration control family (#3404). They are dispatched ahead of every other route and are exempt from the request cap — a capped tenant must still be able to move — and a staged migration target serves nothing else until it is activated. Only the migration principal reaches them: the handler refuses any call without the migration-principal header with `403 migration_principal_required`, and the front door strips that header from client requests (only the migration coordinator sets it, on its own stub calls). All routes are POST except the two reads.

@@ -3,6 +3,7 @@ import lib.Line
 import lib.RocJson
 import lib.RocText
 import lib.RocList
+import hash.Sha256
 
 ## liars-dice: Liar's Dice for 2 to 6 seats with per-viewer views and
 ## committed dice.
@@ -343,7 +344,7 @@ dice_from = |bytes, count, acc, idx| {
 }
 
 commitment : Str, U64, List(U64) -> Str
-commitment = |salt, round, dice| sha256_hex(Str.to_utf8("${salt}|${U64.to_str(round)}|${dice_text(dice)}"))
+commitment = |salt, round, dice| Sha256.hash_bytes(Str.to_utf8("${salt}|${U64.to_str(round)}|${dice_text(dice)}"))
 
 dice_text : List(U64) -> Str
 dice_text = |dice| Str.join_with(List.map(dice, |d| U64.to_str(d)), ",")
@@ -699,18 +700,6 @@ sha_blocks = |hs, padded, offset| {
     }
 }
 
-hex_digits : List(U8)
-hex_digits = Str.to_utf8("0123456789abcdef")
-
-word_hex : U64 -> List(U8)
-word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digits, U64.bitwise_and(U64.shr_zf_wrap(word, s), 15)) ?? 48)
-
-sha256_hex : List(U8) -> Str
-sha256_hex = |bytes| {
-    hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    RocText.text_of(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
-}
-
 ## The 32 digest bytes of SHA-256.
 sha256_bytes : List(U8) -> List(U8)
 sha256_bytes = |bytes| {
@@ -787,8 +776,8 @@ play_out = |model, fuel| {
 }
 
 # SHA-256 matches the FIPS 180-2 vectors.
-expect sha256_hex(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-expect sha256_hex([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+expect Sha256.hash_bytes([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 expect List.len(sha256_bytes(Str.to_utf8("abc"))) == 32 and List.first(sha256_bytes(Str.to_utf8("abc"))) == Ok(186)
 
 # Rolling needs a valid salt, a seat, and happens once per round.
@@ -809,7 +798,7 @@ expect {
     and List.len(p1.dice) == 5
     and List.all(List.concat(p1.dice, p2.dice), |d| d >= 1 and d <= 6)
     and p1.dice == roll_dice(0, 1, "p1", "salt-one-11", 5)
-    and p1.commit == sha256_hex(Str.to_utf8("salt-one-11|1|${dice_text(p1.dice)}"))
+    and p1.commit == Sha256.hash_bytes(Str.to_utf8("salt-one-11|1|${dice_text(p1.dice)}"))
     and p2.commit == commitment("salt-two-22", 1, p2.dice)
     and Str.ends_with(rolled.last_msg, " BID p1 opens")
     and List.any(rolled.journal, |e| e == "p1 committed ${p1.commit}")

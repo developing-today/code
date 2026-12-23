@@ -155,7 +155,7 @@ shuffle = |items, state| {
             j = s % (i + 1)
             x = List.get(acc.items, i) ?? 0
             y = List.get(acc.items, j) ?? 0
-            { items: set_at(set_at(acc.items, i, y), j, x), state: s }
+            { items: RocList.replace_at(RocList.replace_at(acc.items, i, y), j, x), state: s }
         }
     }).items
 }
@@ -399,7 +399,7 @@ records = |model| encode(
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "radius", value: RocJson.Number(model.radius.to_str()) },
         { key: "mines", value: RocJson.Number(mine_count(model.radius).to_str()) },
-        { key: "board", value: json_strings(board_rows(model)) },
+        { key: "board", value: RocJson.from_strings(board_rows(model)) },
         { key: "revealed", value: RocJson.Number(List.len(List.keep_if(model.revealed, |r| r)).to_str()) },
         { key: "moves", value: RocJson.Number(List.len(model.history).to_str()) },
         { key: "status", value: RocJson.String(model.status) },
@@ -427,8 +427,8 @@ snapshot = |model| encode(
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "radius", value: RocJson.Number(model.radius.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "board", value: json_strings(board_rows(model)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "board", value: RocJson.from_strings(board_rows(model)) },
         { key: "status", value: RocJson.String(model.status) },
     ]),
 )
@@ -462,20 +462,11 @@ pad_left = |text, width| {
     if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
 }
 
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
 set_bool : List(Bool), U64, Bool -> List(Bool)
 set_bool = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }

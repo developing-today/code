@@ -189,8 +189,8 @@ apply_line_cmd = |model, raw_line| {
         }
         "block" => {
             rest = tail_after_first_space(cmd.raw)
-            sp1 = split_first_word(rest)
-            sp2 = split_first_word(sp1.rest)
+            sp1 = RocText.split_first_word(rest)
+            sp2 = RocText.split_first_word(sp1.rest)
             if sp1.first == "" or sp2.first == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage block <page_id> <kind> <text>" }
             } else {
@@ -204,8 +204,8 @@ apply_line_cmd = |model, raw_line| {
         }
         "row" => {
             rest = tail_after_first_space(cmd.raw)
-            sp1 = split_first_word(rest)
-            sp2 = split_first_word(sp1.rest)
+            sp1 = RocText.split_first_word(rest)
+            sp2 = RocText.split_first_word(sp1.rest)
             pts = match U64.from_str(first_word_of(sp2.rest)) {
                 Ok(n) => n
                 Err(_) => 0
@@ -227,7 +227,7 @@ apply_line_cmd = |model, raw_line| {
         }
         "import" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             if sp.first == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage import <external_id> <markdown>" }
             } else {
@@ -438,17 +438,17 @@ restore = |text| match RocJson.decode(text) {
         if str_field(doc, "v") != "NOT1" {
             init(0)
         } else {
-            pages = List.map(arr_field(doc, "pages"), |item| {
+            pages = List.map(RocJson.get_array_or(doc, "pages", []), |item| {
                 id: str_field(item, "id"),
                 external_id: str_field(item, "external_id"),
                 title: str_field(item, "title"),
                 policy: str_field(item, "policy"),
-                blocks: List.map(arr_field(item, "blocks"), |b| {
+                blocks: List.map(RocJson.get_array_or(item, "blocks", []), |b| {
                     kind: str_field(b, "kind"),
                     text: str_field(b, "text"),
                 }),
             })
-            rows = List.map(arr_field(doc, "rows"), |item| {
+            rows = List.map(RocJson.get_array_or(doc, "rows", []), |item| {
                 id: str_field(item, "id"),
                 title: str_field(item, "title"),
                 status: str_field(item, "status"),
@@ -470,31 +470,19 @@ restore = |text| match RocJson.decode(text) {
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
+str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
     Ok(s) => s
     Err(_) => ""
 }
 
 u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(field(val, key)) {
+u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
     Ok(s) => match U64.from_str(s) {
         Ok(n) => n
         Err(_) => 0
     }
     Err(_) => 0
-}
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
 }
 
 tail_after_first_space : Str -> Str
@@ -512,19 +500,7 @@ tail_after_first_space = |s| {
 }
 
 first_word_of : Str -> Str
-first_word_of = |s| split_first_word(s).first
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
-}
+first_word_of = |s| RocText.split_first_word(s).first
 
 skip_spaces : List(U8), U64, U64 -> U64
 skip_spaces = |bytes, idx, len|

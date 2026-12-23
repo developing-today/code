@@ -96,7 +96,7 @@ swap : List(U64), U64, U64 -> List(U64)
 swap = |list, i, j| {
     a = List.get(list, i) ?? 0
     b = List.get(list, j) ?? 0
-    set_at(set_at(list, i, b), j, a)
+    RocList.replace_at(RocList.replace_at(list, i, b), j, a)
 }
 
 ## ---- deal ------------------------------------------------------------------------
@@ -135,7 +135,7 @@ deal = |seed, n| {
             donors = List.keep_if(line, |j| j != i and !(List.get(answer, j) ?? Bool.False))
             count = List.len(donors)
             donor = if count == 0 { i } else { List.get(donors, (s / 2) % count) ?? i }
-            { digits: set_at(acc.digits, i, List.get(latin, donor) ?? 1), state: s }
+            { digits: RocList.replace_at(acc.digits, i, List.get(latin, donor) ?? 1), state: s }
         }
     }).digits
     {
@@ -299,7 +299,7 @@ next_state = |model, move| {
     } else if target == 99 or target == current {
         Err(Illegal)
     } else {
-        Ok({ ..model, marks: set_at(model.marks, i, target) })
+        Ok({ ..model, marks: RocList.replace_at(model.marks, i, target) })
     }
 }
 
@@ -408,8 +408,8 @@ records = |model| encode(
         { key: "app_id", value: RocJson.String("hitori") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size", value: RocJson.Number(model.size.to_str()) },
-        { key: "digits", value: json_strings(digit_rows(model)) },
-        { key: "marks", value: json_strings(mark_rows(model)) },
+        { key: "digits", value: RocJson.from_strings(digit_rows(model)) },
+        { key: "marks", value: RocJson.from_strings(mark_rows(model)) },
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "duplicates", value: json_numbers(duplicates(model)) },
         { key: "touching", value: json_numbers(touching(model)) },
@@ -439,8 +439,8 @@ snapshot = |model| encode(
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "size", value: RocJson.Number(model.size.to_str()) },
-        { key: "history", value: json_strings(model.history) },
-        { key: "marks", value: json_strings(mark_rows(model)) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "marks", value: RocJson.from_strings(mark_rows(model)) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
 )
@@ -476,20 +476,11 @@ pad_left = |text, width| {
     if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
 }
 
-set_at : List(U64), U64, U64 -> List(U64)
-set_at = |list, i, v| match List.set(list, i, v) {
-    Ok(next) => next
-    Err(_) => list
-}
-
 set_bool : List(Bool), U64, Bool -> List(Bool)
 set_bool = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
 }
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 json_numbers : List(U64) -> RocJson
 json_numbers = |items| RocJson.Array(List.map(items, |v| RocJson.Number(v.to_str())))
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }

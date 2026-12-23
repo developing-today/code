@@ -439,7 +439,7 @@ do_pass = |model, seat| {
     if model.phase != "bid" {
         fail(model, "not_bidding")
     } else {
-        out = log({ ..model, passed: put_at(model.passed, seat, Bool.True) }, "${seat_name(seat)} passes")
+        out = log({ ..model, passed: RocList.replace_at(model.passed, seat, Bool.True) }, "${seat_name(seat)} passes")
         settle_auction(out, seat, "PASS ${seat_name(seat)}")
     }
 }
@@ -537,7 +537,7 @@ do_play = |model, seat, text| {
     } else if !(holds(legal_cards(model, seat), c)) {
         fail(model, "must_follow_or_beat")
     } else {
-        placed = { ..model, hands: put_at(model.hands, seat, remove_one(hand, c)), trick: List.append(model.trick, { seat: seat, card: c }), played: List.append(model.played, c) }
+        placed = { ..model, hands: RocList.replace_at(model.hands, seat, remove_one(hand, c)), trick: List.append(model.trick, { seat: seat, card: c }), played: List.append(model.played, c) }
         if List.len(placed.trick) == seats {
             finish_trick(placed, "PLAY ${seat_name(seat)} ${card_name(c)}")
         } else {
@@ -560,8 +560,8 @@ finish_trick = |model, said| {
             ..model,
             trick: [],
             last_trick: model.trick,
-            tricks_won: put_at(model.tricks_won, winner, at(model.tricks_won, winner) + 1),
-            counters: put_at(model.counters, team, at(model.counters, team) + taken),
+            tricks_won: RocList.replace_at(model.tricks_won, winner, at(model.tricks_won, winner) + 1),
+            counters: RocList.replace_at(model.counters, team, at(model.counters, team) + taken),
             turn: winner,
         },
         "trick ${U64.to_str(number)} to ${seat_name(winner)}, ${U64.to_str(taken)} counters",
@@ -806,8 +806,6 @@ hand_of : Model, U64 -> List(U64)
 hand_of = |model, seat| List.get(model.hands, seat) ?? []
 
 ## The list with the item at `idx` replaced.
-put_at : List(a), U64, a -> List(a)
-put_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -1026,7 +1024,7 @@ expect {
 # Restore refuses a move list that does not replay and anything else.
 expect {
     m = bot_steps(init(42), 6)
-    forged = snapshot({ ..m, moves: put_at(m.moves, 0, "p1 bid 50") })
+    forged = snapshot({ ..m, moves: RocList.replace_at(m.moves, 0, "p1 bid 50") })
     snapshot(restore(forged)) == snapshot(init(0))
     and snapshot(restore("nope")) == snapshot(init(0))
     and snapshot(restore(snapshot(m))) == snapshot(m)

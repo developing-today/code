@@ -1,5 +1,6 @@
 import lib.RocJson
 import rng.Rng
+import lib.RocList
 
 # Tangram: fit the seven tans (two large triangles, a medium triangle, two
 # small triangles, a square and a parallelogram) into a seeded silhouette.
@@ -408,7 +409,7 @@ relocate = |poses, i, rng0| {
     r4 = roll(r3.rng, span_y)
     x = ux - 2 + r3.value.to_i64_wrap()
     y = uy - 2 + r4.value.to_i64_wrap()
-    next = set_at(poses, i, pose(rot, r2.value, at(x, y)))
+    next = RocList.replace_at(poses, i, pose(rot, r2.value, at(x, y)))
     polys = shapes_of(next)
     nb = bounds(polys)
     moved = poly_at(polys, i)
@@ -519,7 +520,7 @@ play = |model, command| match command {
         match List.first(wrong) {
             Ok(i) => {
                 hinted = { ..model, hints: model.hints + 1 }
-                settle(hinted, set_at(model.poses, i, pose_at(model.target, i)), "Hint: ${name_at(names, i)} is in place.")
+                settle(hinted, RocList.replace_at(model.poses, i, pose_at(model.target, i)), "Hint: ${name_at(names, i)} is in place.")
             }
             Err(_) => model
         }
@@ -544,7 +545,7 @@ play = |model, command| match command {
 }
 
 shift : Model, U64, Pose, Str -> Model
-shift = |model, i, next, verb| if fits(corners(i, next)) { settle(model, set_at(model.poses, i, next), "${name_at(names, i)} ${verb}.") } else { model }
+shift = |model, i, next, verb| if fits(corners(i, next)) { settle(model, RocList.replace_at(model.poses, i, next), "${name_at(names, i)} ${verb}.") } else { model }
 
 name_at : List(Str), U64 -> Str
 name_at = |list, i| List.get(list, i) ?? ""
@@ -694,9 +695,6 @@ q_text = |x| {
 pose_text : U64, Pose -> Str
 pose_text = |i, p| "${name_at(names, i)} turn ${p.rot.to_str()} flip ${p.flip.to_str()} at ${q_text(p.at.x)},${q_text(p.at.y)}"
 
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
-
 ## Public records: every piece's position, how many fit, the board and a hash.
 records : Model -> Str
 records = |model| {
@@ -706,7 +704,7 @@ records = |model| {
         { key: "app_id", value: RocJson.String("tangram") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "puzzle", value: RocJson.String(model.puzzle.to_str()) },
-        { key: "pieces", value: json_strings(List.map_with_index(model.poses, |x, i| pose_text(i, x))) },
+        { key: "pieces", value: RocJson.from_strings(List.map_with_index(model.poses, |x, i| pose_text(i, x))) },
         { key: "inside", value: RocJson.Number(p.inside.to_str()) },
         { key: "overlaps", value: RocJson.Number(p.overlaps.to_str()) },
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
@@ -732,7 +730,7 @@ snapshot : Model -> Str
 snapshot = |model| encode(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: json_strings(model.history) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "hash", value: RocJson.String(hash(model).to_str()) },
 ]))
 
@@ -788,8 +786,6 @@ hints_all = List.repeat("hint", 7)
 
 
 ## List.set reports an index out of range; every index here is in range.
-set_at : List(a), U64, a -> List(a)
-set_at = |items, index, item| List.set(items, index, item) ?? items
 
 expect hash(init(0)) == 5890363579250891761
 

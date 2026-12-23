@@ -230,8 +230,9 @@ Contrast := {}.{
     is_dark = |c| !is_light(c)
 
     ## Check whether an evaluated report satisfies a named WCAG `Target`.
-    meets_target : Report, Target -> Bool
-    meets_target = |report, target| match target {
+    ## (`meets_target` takes the two colours instead.)
+    report_meets_target : Report, Target -> Bool
+    report_meets_target = |report, target| match target {
         Target.AaNormal => report.aa_normal
         Target.AaLarge => report.aa_large
         Target.AaaNormal => report.aaa_normal
@@ -324,10 +325,11 @@ expect Contrast.to_hex(Contrast.black) == "#000000"
 expect Contrast.to_hex(Contrast.white) == "#ffffff"
 expect Contrast.is_dark(Contrast.black) == Bool.True
 expect Contrast.is_dark(Contrast.white) == Bool.False
-expect Contrast.meets_target(Contrast.evaluate(Contrast.black, Contrast.white), Contrast.Target.AaaNormal) == Bool.True
+expect Contrast.report_meets_target(Contrast.evaluate(Contrast.black, Contrast.white), Contrast.Target.AaaNormal) == Bool.True
+expect Contrast.meets_target(Contrast.black, Contrast.white, Contrast.Target.AaaNormal) == Bool.True
 expect Contrast.ratio_str(Contrast.evaluate(Contrast.black, Contrast.white)) == "21.00:1"
 expect match Contrast.best_contrast(Contrast.white, [Contrast.rgb(128, 128, 128), Contrast.black, Contrast.white]) {
-    Ok(Contrast.Selection.Chosen(c)) => c == Contrast.black
+    Ok(Contrast.Selection.Chosen(c)) => Contrast.to_hex(c) == "#000000"
     _ => Bool.False
 }
 expect match Contrast.best_contrast(Contrast.white, []) {

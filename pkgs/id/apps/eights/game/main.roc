@@ -5,6 +5,7 @@
 ## `roc-world`) compiles against this implementation, and other platform
 ## entrypoints can share it the way tic-tac-toe's do.
 package [Game] {
+    hash: "../../../packages/id-hash/package.roc",
     lib: "../../../examples/roc-world/package.roc",
     rng: "../../../packages/id-rng/package.roc",
 }

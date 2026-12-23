@@ -19,6 +19,54 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "ascii_lower": (
+        "ascii_lower : Str -> Str\nascii_lower = |s|\n    RocText.text_of(List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))\n",
+        "RocText.lowercase",
+    ),
+    "ascii_lower_2": (
+        "ascii_lower : Str -> Str\nascii_lower = |s| {\n    bytes = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })\n    match Str.from_utf8(bytes) {\n        Ok(out) => out\n        Err(_) => s\n    }\n}\n",
+        "RocText.lowercase",
+    ),
+    "ascii_lower_3": (
+        "ascii_lower : Str -> Str\nascii_lower = |s| {\n    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })\n    match Str.from_utf8(lowered) {\n        Ok(out) => out\n        Err(_) => s\n    }\n}\n",
+        "RocText.lowercase",
+    ),
+    "split_first_word": (
+        'split_first_word : Str -> { first : Str, rest : Str }\nsplit_first_word = |s| {\n    bytes = Str.to_utf8(s)\n    len = List.len(bytes)\n    i0 = skip_spaces(bytes, 0, len)\n    i1 = skip_non_spaces(bytes, i0, len)\n    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }\n    i2 = skip_spaces(bytes, i1, len)\n    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }\n    { first: first, rest: rest }\n}\n',
+        "RocText.split_first_word",
+    ),
+    "set_at": (
+        "set_at : List(U64), U64, U64 -> List(U64)\nset_at = |counts, index, value|\n    match List.set(counts, index, value) {\n        Ok(updated) => updated\n        Err(_) => counts\n    }\n",
+        "RocList.replace_at",
+    ),
+    "set_at_2": (
+        "set_at : List(U64), U64, U64 -> List(U64)\nset_at = |list, i, v| match List.set(list, i, v) {\n    Ok(next) => next\n    Err(_) => list\n}\n",
+        "RocList.replace_at",
+    ),
+    "set_at_3": (
+        "set_at : List(a), U64, a -> List(a)\nset_at = |items, index, item| List.set(items, index, item) ?? items\n",
+        "RocList.replace_at",
+    ),
+    "put_at": (
+        "put_at : List(a), U64, a -> List(a)\nput_at = |list, idx, item| List.map_with_index(list, |x, i| if i == idx { item } else { x })\n",
+        "RocList.replace_at",
+    ),
+    "put_at_2": (
+        "put_at : List(a), U64, a -> List(a)\nput_at = |list, idx, value| List.map_with_index(list, |x, i| if i == idx { value } else { x })\n",
+        "RocList.replace_at",
+    ),
+    "pct_encode": (
+        "pct_encode : Str -> Str\npct_encode = |text| {\n    bytes = List.fold(Str.to_utf8(text), [], |out, b| {\n        if b == 37 or b == 9 or b == 10 or b == 13 or b < 32 {\n            List.concat(out, [37, hex_upper(b / 16), hex_upper(b % 16)])\n        } else {\n            List.append(out, b)\n        }\n    })\n    Str.from_utf8_lossy(bytes)\n}\n",
+        "RocText.escape_line",
+    ),
+    "pct_decode": (
+        "pct_decode : Str -> Try(Str, [BadEncoding])\npct_decode = |text| {\n    bytes = Str.to_utf8(text)\n    decode_pct_loop(bytes, 0, List.len(bytes), [])\n}\n",
+        "RocText.unescape_line",
+    ),
+    "decode_pct_loop": (
+        "decode_pct_loop : List(U8), U64, U64, List(U8) -> Try(Str, [BadEncoding])\ndecode_pct_loop = |bytes, pos, len, out| {\n    if pos >= len {\n        match Str.from_utf8(out) {\n            Ok(s) => Ok(s)\n            Err(_) => Err(BadEncoding)\n        }\n    } else {\n        b = List.get(bytes, pos) ?? 0\n        if b == 37 {\n            if pos + 2 >= len {\n                Err(BadEncoding)\n            } else {\n                hi_b = List.get(bytes, pos + 1) ?? 0\n                lo_b = List.get(bytes, pos + 2) ?? 0\n                match (hex_val(hi_b), hex_val(lo_b)) {\n                    (Ok(hi), Ok(lo)) => decode_pct_loop(bytes, pos + 3, len, List.append(out, hi * 16 + lo))\n                    _ => Err(BadEncoding)\n                }\n            }\n        } else {\n            decode_pct_loop(bytes, pos + 1, len, List.append(out, b))\n        }\n    }\n}\n",
+        "RocText.unescape_line",
+    ),
     "parse_u64_or": (
         "parse_u64_or : Str, U64 -> U64\nparse_u64_or = |text, fallback| {\n    bytes = Str.to_utf8(text)\n    len = List.len(bytes)\n    if len == 0 or len > 12 {\n        fallback\n    } else {\n        parsed = digits(bytes, 0, len)\n        if parsed.ok { parsed.value } else { fallback }\n    }\n}\n",
         "RocText.digits_u64_or(text, 12, fallback)",
