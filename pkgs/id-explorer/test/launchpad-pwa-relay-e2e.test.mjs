@@ -306,9 +306,9 @@ test("E2E: store/sw.js warms offline shell cache, serves cached shell offline, a
             page,
             `(async () => {
               const keys = await caches.keys();
-              const hasShell = keys.includes('id-launchpad-shell-v4');
-              const cached = hasShell ? Boolean(await (await caches.open('id-launchpad-shell-v4')).match('/try/store/')) : false;
-              return hasShell && cached && Boolean(navigator.serviceWorker.controller);
+              const shellKey = keys.find((k) => /^id-launchpad-shell-v\\d+$/.test(k));
+              const cached = shellKey ? Boolean(await (await caches.open(shellKey)).match('/try/store/')) : false;
+              return Boolean(shellKey) && cached && Boolean(navigator.serviceWorker.controller);
             })()`,
           );
           return info;
