@@ -2071,13 +2071,13 @@ issues = [22208]
 [[idea]]
 id = "IDEA-0145"
 title = "Per-world memory budget and many-world scale accounting"
-statement = "Each world gets a memory budget with an accounting contract and defined refusal/recovery behaviour so many worlds can share one host."
+statement = "Each world gets a memory budget with an accounting contract and defined refusal/recovery behaviour so many worlds can share one host. The restore seam charges and refuses today (`WorldMemoryBudget` in id-caps, charged in `WorldCore` restore); runtime growth, program reservations and host-wide accounting are still open."
 area = "identity"
 kind = "half-design"
 size = "M"
 tier = 3
-status = "open-issue"
-sources = ["doc/2026-11-01_design_id557.md"]
+status = "partially-landed"
+sources = ["doc/2026-11-01_design_id557.md", "pkgs/id/crates/id-caps/src/world_limits.rs", "pkgs/id/crates/id-worlds/src/world/core.rs"]
 depends_on = "World hub ceilings"
 unblocks = "Hosted density; DoS resistance; IDEA-0546"
 issues = [22209]
