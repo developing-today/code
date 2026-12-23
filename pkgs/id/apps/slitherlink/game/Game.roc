@@ -535,7 +535,7 @@ clue_char = |k| if k == no_clue { " " } else { k.to_str() }
 view : Model -> Str
 view = |model| {
     n = model.size
-    numbers = "   ${Str.join_with(List.map(range(0, n), |c| "${pad_left((c + 1).to_str(), 3)} "), "")}"
+    numbers = "   ${Str.join_with(List.map(RocList.range(0, n), |c| "${pad_left((c + 1).to_str(), 3)} "), "")}"
     point_line = |r| {
         spans = Str.join_with(List.map(RocList.range(0, n), |c| "+${h_text(state_of(model.edges, h_edge(n, r, c)))}"), "")
         "${pad_left((r + 1).to_str(), 2)} ${spans}+"

@@ -354,9 +354,9 @@ view = |model| {
         v = value_at(model.cells, i)
         if clue > 0 { "(${clue.to_str()})" } else if v > 0 { " ${v.to_str()} " } else { " . " }
     }
-    numbers = "   ${Str.join_with(List.map(range(0, n), |c| "  ${(c + 1).to_str()} "), "")}"
-    border = |r| "   ${Str.join_with(List.map(range(0, n), |c| "+${edge_h(r, c)}"), "")}+"
-    row_line = |r| "${pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(range(0, n), |c| "${edge_v(r, c)}${face(r * n + c)}"), "")}${edge_v(r, n)}"
+    numbers = "   ${Str.join_with(List.map(RocList.range(0, n), |c| "  ${(c + 1).to_str()} "), "")}"
+    border = |r| "   ${Str.join_with(List.map(RocList.range(0, n), |c| "+${edge_h(r, c)}"), "")}+"
+    row_line = |r| "${pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(RocList.range(0, n), |c| "${edge_v(r, c)}${face(r * n + c)}"), "")}${edge_v(r, n)}"
     lines = List.fold(RocList.range(0, n), [], |acc, r| List.concat(acc, [border(r), row_line(r)]))
     filled = List.len(List.keep_if(grid, |v| v > 0))
     title = "FILLOMINO ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()}"

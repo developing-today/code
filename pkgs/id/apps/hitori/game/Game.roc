@@ -381,8 +381,8 @@ view = |model| {
             }
         "${body}${flag}"
     }
-    lines = List.map(RocList.range(0, n), |r| "${pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(range(0, n), |c| cell_text(r * n + c)), "")}")
-    header = "   ${Str.join_with(List.map(range(1, n + 1), |c| pad_left(c.to_str(), 2)), " ")}"
+    lines = List.map(RocList.range(0, n), |r| "${pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(RocList.range(0, n), |c| cell_text(r * n + c)), "")}")
+    header = "   ${Str.join_with(List.map(RocList.range(1, n + 1), |c| pad_left(c.to_str(), 2)), " ")}"
     status =
         if model.won {
             "SOLVED in ${List.len(model.history).to_str()} moves"

@@ -546,7 +546,7 @@ view = |model| {
         })
         "${gutter}${Str.join_with(cells, "")}"
     })
-    numbers = "${gutter}${Str.join_with(List.map(range(0, n), |c| pad_left((c + 1).to_str(), 3)), "")}"
+    numbers = "${gutter}${Str.join_with(List.map(RocList.range(0, n), |c| pad_left((c + 1).to_str(), 3)), "")}"
     grid_lines = List.map(RocList.range(0, n), |r| {
         line = List.sublist(model.cells, { start: r * n, len: n })
         clue = List.get(model.row_clues, r) ?? []

@@ -894,7 +894,7 @@ extract_host_port = |url| {
         if colon < List.len(auth) {
             RocText.text_of(auth)
         } else {
-            "${bytes_to_str(auth)}:1965"
+            "${RocText.text_of(auth)}:1965"
         }
     }
 }
