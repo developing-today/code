@@ -3,6 +3,8 @@ id = "password-entropy"
 name = "Password Entropy & Passphrase Estimator"
 version = "0.1.0"
 description = "Estimate a password's entropy from its length and character classes, draw seeded passphrases from the 7,776-word EFF list, and show how long guessing takes at stated rates, offline on web, stdio and roc-world."
+primary_genre = "dev-tool"
+genres = ["dev-tool", "productivity"]
 
 [program]
 kind = "roc-world"

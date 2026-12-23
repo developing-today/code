@@ -3,6 +3,8 @@ id = "launchpad"
 name = "ID Launchpad"
 version = "0.1.0"
 description = "Browse an ID catalog and request a launch by listing ID."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "epoch-time-convert"
 name = "Epoch & Duration Converter"
 version = "0.1.0"
 description = "Convert Unix epoch seconds and milliseconds, RFC 3339 times and durations, with a chosen UTC offset."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

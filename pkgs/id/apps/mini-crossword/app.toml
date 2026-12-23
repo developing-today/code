@@ -3,6 +3,8 @@ id = "mini-crossword"
 name = "Mini Crossword"
 version = "0.1.0"
 description = "Five-by-five crossword with across and down clues. Type answers or letters, check or reveal letters as you go, and solve eight seeded grids."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

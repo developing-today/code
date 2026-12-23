@@ -3,6 +3,8 @@ id = "twin-banco"
 name = "Twin Banco"
 version = "0.1.0"
 description = "A six-hand baccarat table with third-card draws and a visible deal history."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

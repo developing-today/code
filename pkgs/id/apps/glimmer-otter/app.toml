@@ -3,6 +3,8 @@ id = "glimmer-otter"
 name = "Glimmer Otter"
 version = "0.1.0"
 description = "Scout mossy banks and ride the river to gather three pearls before dusk."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

@@ -3,6 +3,8 @@ id = "eights"
 name = "Crazy Eights"
 version = "0.1.0"
 description = "A two-to-four seat Roc world Crazy Eights shedding game with per-viewer hands, a committed shuffle and a reveal journal."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

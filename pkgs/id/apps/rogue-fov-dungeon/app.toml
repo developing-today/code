@@ -3,6 +3,8 @@ id = "rogue-fov-dungeon"
 name = "Rogue FOV Dungeon"
 version = "0.1.0"
 description = "Turn-based 5-floor roguelike with seeded rooms and corridors, integer symmetric shadowcast FOV, initiative-ordered monsters, shrines, traps, and permadeath scoring."
+primary_genre = "roguelike"
+genres = ["roguelike", "adventure"]
 
 [program]
 kind = "roc-world"

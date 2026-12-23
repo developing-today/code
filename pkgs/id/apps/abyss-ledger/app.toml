@@ -3,6 +3,8 @@ id = "abyss-ledger"
 name = "Abyss Ledger"
 version = "0.1.0"
 description = "Persistent roguelike with run history ledger, death ghosts, classes, inventory/equipment, NPCs, quests, multi-phase bosses, and ascension meta-progression."
+primary_genre = "roguelike"
+genres = ["roguelike", "rpg", "dungeon-crawler"]
 
 [program]
 kind = "roc-world"
