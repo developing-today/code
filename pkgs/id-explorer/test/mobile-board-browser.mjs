@@ -10,7 +10,7 @@ try {
     const errors=[];
     page.on("pageerror",e=>errors.push(e.message));
     await page.route("**/*",route=>route.request().method()==="GET" ? route.continue() : route.abort());
-    for(const path of ["player.mjs","player.css","boards.mjs","board-bot.mjs","club/board-engine.mjs","graph-sync.mjs","club/flight.mjs","commands.mjs","replay-viewer.mjs"]){
+    for(const path of ["player.mjs","player.css","progress.mjs","boards.mjs","board-bot.mjs","club/board-engine.mjs","graph-sync.mjs","club/flight.mjs","commands.mjs","replay-viewer.mjs"]){
       await page.route(origin+"/try/player/"+path,route=>route.fulfill({
         path:"player/"+path,contentType:path.endsWith(".css")?"text/css":"text/javascript"}));
     }
@@ -49,6 +49,15 @@ try {
       } else {
         const deck=await page.locator(app==="pacifism"?".flight-deck":".flight-stick").boundingBox();
         assert.ok(deck && deck.y>=0 && deck.y+deck.height<=681,app+" controls fit");
+      }
+      if(app==="chess"){
+        await page.route(origin+"/try/store/",r=>r.fulfill({contentType:"text/html",
+          body:'<body style="margin:0"><div id="player" class="immersive"><iframe id="session" style="width:100%;height:100%;border:0" src="/try/player/?app=chess"></iframe></div></body>'}));
+        await page.goto(origin+"/try/store/",{waitUntil:"domcontentloaded"});
+        const frame=page.frameLocator("#session");
+        await frame.locator('body[data-direct-game="store"][data-cabinet="play"][data-state="ready"]').waitFor({timeout:20000});
+        assert.equal(await frame.locator("#leave-game").count(),0);
+        assert.ok((await frame.locator(".tabletop").boundingBox()).x>=32);
       }
       assert.deepEqual(errors,[]);
       console.log("PASS",app);

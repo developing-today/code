@@ -2788,3 +2788,6 @@ body[data-cabinet="play"][data-state="ready"]:is([data-table="chess"], [data-tab
     text-align: center;
   }
 }
+body[data-direct-game="store"][data-cabinet="play"][data-state="ready"] main:not(.bc) {
+  padding-left: max(34px, env(safe-area-inset-left));
+}

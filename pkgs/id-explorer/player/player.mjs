@@ -29,7 +29,7 @@ import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
 import { installSaves, portable, stageCopy } from "./saves.mjs";
-import { installProgress, progressOwner, deviceOwner } from "./progress.mjs";
+import { installProgress, progressOwner, deviceOwner, gameBackupEnabled, signedInDevice } from "./progress.mjs";
 import * as runtimeApi from "./runtime.mjs";
 import * as rendererApi from "./renderer.mjs";
 import * as liveSessionApi from "./live-session.mjs";
@@ -339,6 +339,11 @@ function syncRetryEmphasis() {
 // A cabinet is a presentation choice, separate from the offline edition.
 // Keep normal links, invitations and explicit peer destinations untouched.
 const presentation = new URL(location.href).searchParams;
+function storePlayer() {
+  try {
+    return window.frameElement?.id==="session" && !!parent.document.querySelector("#player.immersive");
+  } catch { return false; }
+}
 let immersive = window.parent !== window && presentation.get("cabinet")==="1" &&
   presentation.getAll("cabinet").length===1 && !hasOverride(presentation) &&
   id===queryId && !["irc","phpbb","midway","launchpad"].includes(id);
@@ -414,9 +419,15 @@ function collectRunSettings() {
   return s;
 }
 
+function automaticGameArchive() {
+  return Boolean(isRunHosted() && (playable || boardGames.has(id) || meta?.category==="game") &&
+    !isNonGameUtility && document.body.hasAttribute("data-private-saves") && gameBackupEnabled());
+}
 function activeRunConsent() {
-  if (!isRunHosted()) return { privateArchive: false, publicGraph: false };
-  return replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix });
+  if (!isRunHosted() || document.body.hasAttribute("data-private-saves") && !gameBackupEnabled()) {
+    return { privateArchive: false, publicGraph: false };
+  }
+  return replayPanel?.getConsent?.() ?? readRunConsent({ prefix: manualPrefix, defaultPrivate: automaticGameArchive() });
 }
 
 async function persistLocalRun(finalized = false) {
@@ -439,12 +450,15 @@ async function persistLocalRun(finalized = false) {
   void replayPanel?.refreshCacheMeter?.();
 }
 
+// A private backup key alone cannot authorize replay writes. A device
+// that also holds a matching authenticated player session may sync.
+let deviceSession=false;
 function verifiedRunSyncOwner() {
-  return !device && typeof recoveryOwner === "string" && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null;
+  return !locked && (!device || deviceSession) && typeof recoveryOwner === "string" && /^u-[a-f0-9]{64}$/.test(recoveryOwner) ? recoveryOwner : null;
 }
 
 function flushRunToServer({ keepalive = false } = {}) {
-  if (!runSync || !runSession || pair?.live || !isRunHosted() || device) return Promise.resolve();
+  if (!runSync || !runSession || pair?.live || !isRunHosted() || !verifiedRunSyncOwner()) return Promise.resolve();
   const consent = activeRunConsent();
   if (!consent.privateArchive) return Promise.resolve();
   runSyncPromise = runSyncPromise.then(async () => {
@@ -528,7 +542,7 @@ function archiveDetachedSession(prevSession, reason) {
       void replayPanel?.refreshCacheMeter?.();
     }).catch(() => null);
   }
-  if (runSync && isRunHosted() && !device && bundle.frames.length) {
+  if (runSync && isRunHosted() && verifiedRunSyncOwner() && bundle.frames.length) {
     const consent = activeRunConsent();
     if (consent.privateArchive) {
       runSyncPromise = runSyncPromise.then(async () => {
@@ -2153,6 +2167,7 @@ async function chooseStorage() {
       !document.body.hasAttribute("data-launchpad") || id==="launchpad") return;
   recoveryOwner=await progressOwner();
   device=await deviceOwner(recoveryOwner);
+  if (device) deviceSession=await signedInDevice(recoveryOwner);
   scope=device || recoveryOwner===null ? "local" : recoveryOwner || "unverified";
   if (document.body.hasAttribute("data-private-saves") && !device) {
     manualPrefix="id-owner/v1/"+scope+"/";
@@ -2208,8 +2223,16 @@ function watchOwner() {
   let checking;
   const check = ()=>{
     if (locked || document.hidden || checking) return;
-    checking = progressOwner(true).then(owner=>{
-      if (owner!==undefined && owner!==recoveryOwner) lockSession();
+    checking = progressOwner(true).then(async owner=>{
+      if (owner!==undefined && owner!==recoveryOwner) { lockSession(); return; }
+      if (device) {
+        const previous=deviceSession;
+        deviceSession=owner===recoveryOwner && await signedInDevice(recoveryOwner);
+        if (deviceSession && !previous && !locked) {
+          void flushRunToServer();
+          void replayPanel?.refreshRunList?.();
+        }
+      }
     }).finally(()=>{ checking=null; });
   };
   document.addEventListener("visibilitychange",check);
@@ -2416,7 +2439,7 @@ function cabinetTools() {
   tools.setAttribute("aria-controls","controls midway status autosave");
   const header=$("title").parentElement;
   header.prepend(tools);
-  if (document.body.hasAttribute("data-direct-game")) {
+  if (document.body.dataset.directGame==="page") {
     if (!edition) {
       const back=document.createElement("a");
       back.id="leave-game";
@@ -2502,14 +2525,14 @@ async function start() {
   }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
-  const directGame=window===window.top && !hasOverride(presentation) &&
+  const directGame=(window===window.top || storePlayer()) && !hasOverride(presentation) &&
     !presentation.has("cabinet") && !presentation.has("replay") && !location.hash.startsWith("#peer=") &&
     (document.body.hasAttribute("data-launchpad") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) &&
     (playable || boardGames.has(id) || meta.category==="game") &&
     !["irc","phpbb","launchpad"].includes(id) && !isNonGameUtility;
   if (directGame) {
     immersive=true;
-    document.body.dataset.directGame="";
+    document.body.dataset.directGame=window===window.top ? "page" : "store";
     document.body.dataset.cabinet="play";
   }
   if ($("command")) {
@@ -2905,6 +2928,7 @@ async function start() {
   runSync = createRunSyncClient({
     enabled: () => isRunHosted(),
     ownerId: () => verifiedRunSyncOwner(),
+    requireOwner: true,
   });
   replayPanel = mountReplayPanel({
     doc: document,
@@ -2917,6 +2941,7 @@ async function start() {
     runStore,
     syncClient: runSync,
     consentPrefix: manualPrefix,
+    defaultPrivate: automaticGameArchive(),
     hosted: isRunHosted(),
     canSync: () => isRunHosted() && Boolean(verifiedRunSyncOwner()),
     getActiveBundle: () => runSession?.exportBundle() ?? null,
@@ -2981,6 +3006,15 @@ async function start() {
     })();
   }
   document.body.dataset.state = "ready";
+  if (isRunHosted() && (playable || boardGames.has(id) || meta.category==="game")) {
+    // Keep ongoing games backed up before a WebView is evicted. The
+    // existing owner, consent and sequence checks also cover this timer.
+    setInterval(()=>{
+      if (!document.hidden && !locked && !replayActive && !pair?.live && runSession && !restoring) {
+        void flushRunToServer();
+      }
+    },30000);
+  }
   if (playable) {
     trail=mountTrail({
       id,after:$("hint"),illustrate:atlas,
