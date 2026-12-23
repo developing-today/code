@@ -174,7 +174,7 @@ impl OriginQuery {
         if self.binding.initial_max_hops == 0 || self.binding.initial_max_hops > HOP_CEILING {
             return Err(QueryError::HopBound);
         }
-        if now >= self.binding.expires_at {
+        if self.binding.expires_at <= self.binding.issued_at || now >= self.binding.expires_at {
             return Err(QueryError::Expired);
         }
         Ok(())
@@ -635,4 +635,109 @@ pub fn verify_response(
         relays: path.relays,
         response_digest,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ChainError, Completeness, ForwardingReceipt, OriginQuery, QueryBinding, QueryError,
+        RelayGrant, RelayedResponse, ResponseError, SignedResponse, SigningKey, verify_chain,
+        verify_response,
+    };
+
+    fn test_binding(issued_at: u64, expires_at: u64, initial_max_hops: u32) -> QueryBinding {
+        QueryBinding {
+            query_digest: [7u8; 32],
+            scope: b"world:alpha".to_vec(),
+            issued_at,
+            expires_at,
+            initial_max_hops,
+        }
+    }
+
+    #[test]
+    fn origin_query_rejects_inverted_and_zero_duration_windows() {
+        let origin = SigningKey::from_bytes(&[1u8; 32]);
+        let inverted = OriginQuery::sign(&origin, [2u8; 32], test_binding(500, 400, 2));
+        assert_eq!(inverted.verify(300), Err(QueryError::Expired));
+
+        let zero_span = OriginQuery::sign(&origin, [3u8; 32], test_binding(500, 500, 2));
+        assert_eq!(zero_span.verify(499), Err(QueryError::Expired));
+
+        let valid = OriginQuery::sign(&origin, [4u8; 32], test_binding(500, 600, 2));
+        assert_eq!(valid.verify(500), Ok(()));
+        assert_eq!(valid.verify(600), Err(QueryError::Expired));
+    }
+
+    #[test]
+    fn relay_chain_rejects_expiry_widening_and_scope_or_responder_mismatch() {
+        let origin = SigningKey::from_bytes(&[10u8; 32]);
+        let relay = SigningKey::from_bytes(&[11u8; 32]);
+        let responder = SigningKey::from_bytes(&[12u8; 32]);
+        let imposter = SigningKey::from_bytes(&[13u8; 32]);
+
+        let query = OriginQuery::sign(&origin, [5u8; 32], test_binding(100, 1_000, 3));
+        let widened = RelayGrant::issue(
+            &relay,
+            &query,
+            None,
+            responder.verifying_key().to_bytes(),
+            1_001,
+        );
+        assert_eq!(
+            verify_chain(&query, &[widened], 200),
+            Err(ChainError::ExpiryWidened { index: 0 })
+        );
+
+        let grant = RelayGrant::issue(
+            &relay,
+            &query,
+            None,
+            responder.verifying_key().to_bytes(),
+            900,
+        );
+        let mut wrong_scope = SignedResponse {
+            request_id: query.request_id,
+            responder_id: responder.verifying_key().to_bytes(),
+            scope: b"world:other".to_vec(),
+            policy_digest: [9u8; 32],
+            completeness: Completeness::Complete,
+            results: vec![],
+            generated_at: 250,
+            signature: [0u8; 64],
+        };
+        wrong_scope.sign(&responder);
+        let receipt = ForwardingReceipt::issue(&relay, &grant, &wrong_scope, 260);
+        let relayed = RelayedResponse {
+            response: wrong_scope,
+            grants: vec![grant.clone()],
+            receipts: vec![receipt],
+        };
+        assert_eq!(
+            verify_response(&query, &relay.verifying_key().to_bytes(), &relayed, 300),
+            Err(ResponseError::ScopeMismatch)
+        );
+
+        let mut wrong_responder = SignedResponse {
+            request_id: query.request_id,
+            responder_id: imposter.verifying_key().to_bytes(),
+            scope: query.binding.scope.clone(),
+            policy_digest: [9u8; 32],
+            completeness: Completeness::Complete,
+            results: vec![],
+            generated_at: 250,
+            signature: [0u8; 64],
+        };
+        wrong_responder.sign(&imposter);
+        let receipt2 = ForwardingReceipt::issue(&relay, &grant, &wrong_responder, 260);
+        let relayed2 = RelayedResponse {
+            response: wrong_responder,
+            grants: vec![grant],
+            receipts: vec![receipt2],
+        };
+        assert_eq!(
+            verify_response(&query, &relay.verifying_key().to_bytes(), &relayed2, 300),
+            Err(ResponseError::ResponderMismatch)
+        );
+    }
 }
