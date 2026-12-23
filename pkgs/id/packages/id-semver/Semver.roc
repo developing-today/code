@@ -91,6 +91,41 @@ Semver := {}.{
             }
         }
     }
+
+    ## True when the string is a valid SemVer 2.0.0 version (including optional build metadata).
+    is_valid : Str -> Bool
+    is_valid = |text| match parse_version(text) {
+        Ok(_) => Bool.True
+        Err(_) => Bool.False
+    }
+
+    ## True when two valid versions have identical SemVer 2.0.0 precedence.
+    is_equal : Str, Str -> Try(Bool, [InvalidLeft, InvalidRight])
+    is_equal = |left, right| match compare(left, right) {
+        Ok(Same) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+        Err(reason) => Err(reason)
+    }
+
+    ## True when the left version has strictly higher precedence than the right version.
+    is_newer : Str, Str -> Try(Bool, [InvalidLeft, InvalidRight])
+    is_newer = |left, right| match compare(left, right) {
+        Ok(Newer) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+        Err(reason) => Err(reason)
+    }
+
+    ## True when the left version has strictly lower precedence than the right version.
+    is_older : Str, Str -> Try(Bool, [InvalidLeft, InvalidRight])
+    is_older = |left, right| match compare(left, right) {
+        Ok(Older) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+        Err(reason) => Err(reason)
+    }
+
+    ## Return a copy of a parsed version with prerelease identifiers cleared.
+    strip_prerelease : Version -> Version
+    strip_prerelease = |version| { ..version, prerelease: [] }
 }
 
 format_core : Version -> Str
@@ -233,4 +268,14 @@ order = |a, b| match number_order(a.major, b.major) {
         minor => minor
     }
     major => major
+}
+
+expect Semver.is_valid("1.2.3-alpha.1+build.42") == Bool.True
+expect Semver.is_valid("01.2.3") == Bool.False
+expect Semver.is_equal("1.2.3+a", "1.2.3+b") == Ok(Bool.True)
+expect Semver.is_newer("1.2.3", "1.2.3-rc.1") == Ok(Bool.True)
+expect Semver.is_older("1.2.3-alpha.1", "1.2.3-alpha.2") == Ok(Bool.True)
+expect match Semver.parse("2.4.6-beta.1") {
+    Ok(v) => Semver.format(Semver.strip_prerelease(v)) == "2.4.6"
+    Err(_) => Bool.False
 }
