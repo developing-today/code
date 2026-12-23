@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocList
 
 ## fifteen-puzzle: the classic sliding puzzle of fifteen tiles in a 4x4 frame.
 ##
@@ -390,13 +391,7 @@ log = |model, line| { ..model, journal: List.take_last(List.append(model.journal
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""

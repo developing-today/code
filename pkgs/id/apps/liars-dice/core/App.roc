@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocText
+import lib.RocList
 
 ## liars-dice: Liar's Dice for 2 to 6 seats with per-viewer views and
 ## committed dice.
@@ -721,13 +722,7 @@ sha256_bytes = |bytes| {
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 short_commit : Str -> Str
 short_commit = |commit| RocText.text_of(List.take_first(Str.to_utf8(commit), 16))

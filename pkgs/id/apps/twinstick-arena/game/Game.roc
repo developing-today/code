@@ -1,6 +1,7 @@
 import lib.RocJson
 import lib.RocText
 import lib.RocList
+import rng.Rng
 
 # Twin-Stick Arena: move and fire independently in a closed room.
 #
@@ -158,13 +159,8 @@ finished = |model| model.phase == "won" or model.phase == "over"
 ## Park-Miller MINSTD with rejection, so every index is equally likely.
 sample : U64, U64 -> { rng : U64, index : U64 }
 sample = |rng, range| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % range) {
-        sample(next, range)
-    } else {
-        { rng: next, index: raw % range }
-    }
+    drawn = Rng.park_miller_draw(rng, range) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 ## A seeded interior cell at least four cells from the player, off the

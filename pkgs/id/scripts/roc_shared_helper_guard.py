@@ -19,6 +19,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "seq_into": (
+        "seq_into : List(U64), U64 -> List(U64)\nseq_into = |acc, n| {\n    i = List.len(acc)\n    if i >= n { acc } else { seq_into(List.append(acc, i), n) }\n}\n",
+        "RocList.indices",
+    ),
+    "trim_ascii_bytes": (
+        'trim_ascii : Str -> Str\ntrim_ascii = |text| {\n    bytes = Str.to_utf8(text)\n    trimmed = trim_end(trim_start(bytes))\n    bytes_to_str(trimmed, "")\n}\n',
+        "RocText.trim",
+    ),
     "as_text": (
         'as_text : List(U8) -> Str\nas_text = |bytes| match Str.from_utf8(bytes) {\n    Ok(s) => s\n    Err(_) => ""\n}\n',
         "RocText.text_of",

@@ -1,6 +1,7 @@
 import lib.RocJson
 import lib.RocText
 import lib.RocList
+import rng.Rng
 
 # Rhythm Lanes: notes fall down four lanes on a fixed beat grid.
 #
@@ -75,13 +76,8 @@ lane_keys = ["d", "f", "j", "k"]
 ## Park-Miller MINSTD with rejection, so every index is equally likely.
 sample : U64, U64 -> { rng : U64, index : U64 }
 sample = |rng, range| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % range) {
-        sample(next, range)
-    } else {
-        { rng: next, index: raw % range }
-    }
+    drawn = Rng.park_miller_draw(rng, range) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 ## Each beat is a note in lane 0 to 3, or a rest (two chances in six).
