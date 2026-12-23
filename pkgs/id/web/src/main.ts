@@ -496,7 +496,9 @@ function initPeersAutoRefresh(): void {
 
   const interval = parseInt(peersContent.getAttribute("data-auto-refresh") || "10", 10) * 1000;
   peersRefreshInterval = setInterval(() => {
-    if (!document.hidden && peersContent.isConnected) fetchPartial("/api/peers", "#peers-content");
+    if (!document.hidden && peersContent.isConnected) {
+      fetchPartial("/api/peers", "#peers-content", { skipIfInFlight: true });
+    }
   }, interval);
 }
 
