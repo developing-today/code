@@ -2,7 +2,7 @@
 // worker, which has a narrower set of destinations than a generic URL dialer.
 import { Endpoint, EndpointAddr } from "./iroh-web.mjs";
 import { relayHosts } from "./iroh-relays.mjs";
-import { peerMode } from "./peers.mjs";
+import { peerMode, publicSeat } from "./peers.mjs";
 
 const relayUrls = relayHosts.map(name => "https://"+name+"/");
 const encoder = new TextEncoder();
@@ -52,11 +52,12 @@ async function* frames(stream) {
   }
 }
 
-async function run({game,invite,nonce}) {
+async function run({game,invite,nonce,listed}) {
   // The random invite label selects this single game session. Endpoints
   // are ephemeral and the ticket only names a fixed relay and a public ID.
-  const alpn = "id/midway/1/"+game+"/"+nonce;
-  if (invite && peerMode(invite) !== "iroh") return finish("Invalid invite.");
+  // Distinct protocol prevents relabeling an existing private seat as public.
+  const alpn = (listed ? "id/midway/public/1/" : "id/midway/1/")+game+"/"+nonce;
+  if (invite && (listed ? !publicSeat(invite,game) : peerMode(invite) !== "iroh")) return finish("Invalid invite.");
   const slot = invite ? Number(invite.split(".")[4]) : 4;
   const ep = await Endpoint.bind({alpns:invite ? [] : [alpn],relayUrls:[relayUrls[slot]]});
   if (closed) return ep.close();
@@ -71,7 +72,7 @@ async function run({game,invite,nonce}) {
     if (closed) return;
     const relay = relayUrls.findIndex(url => ep.addr.relayUrls.includes(url));
     if (relay < 0) return finish("Iroh has not found a home relay. Try again.");
-    self.postMessage({type:"invite",code:["i1",game,nonce,ep.id,relay].join(".")});
+    self.postMessage({type:"invite",code:[listed ? "p1" : "i1",game,nonce,ep.id,relay].join(".")});
     connection = await ep.accept();
   }
   if (closed || !connection) return finish("The Iroh connection closed.");
