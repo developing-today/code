@@ -132,6 +132,7 @@ async function enter(u,label,title) {
   const {page}=u,stop=await position(page)
   await until(u.name+' authoritative stop near '+title,()=>u.ack&&
     Math.round(u.ack.x)===stop.x&&Math.round(u.ack.y)===stop.y)
+  // Exercise the pool keyboard entry on both displays before editing by touch.
   if(u.mobile&&title!=='Pool')await page.locator('#act').tap()
   else await page.keyboard.press('x')
   await page.locator('#panel[open]').waitFor()
@@ -341,13 +342,15 @@ async function kitchen(desktop,phone) {
 }
 async function desk(desktop,phone){
   const before=clients.map(u=>u.edits.length)
-  await both(async u=>{
-    // Approach the north-facing seat from the side, clear of its backrest.
-    await route(u,[['y',994],['x',668],['y',936]])
-    await seated(u,u.mobile?desktop:phone,'Computer')
+  // Approach the north-facing seat from the side, clear of its backrest.
+  await both(u=>route(u,[['y',994],['x',688,4],['y',946,4]]))
+  // The desk has one chair. Wait for the peer to see it vacated between turns.
+  async function takeSeat(u,other){
+    await seated(u,other,'Computer')
     await u.page.getByRole('img',{name:/Dark CRT.*loose plug.*wall socket.*steel wastebasket/}).waitFor()
     assert.equal(await u.page.locator('.br-keys button').count(),71)
-  })
+  }
+  await takeSeat(desktop,phone)
   const page=desktop.page,monitor=page.locator('.br-monitor svg')
   const dark=await monitor.innerHTML()
   const controls=await page.locator('.br-desk button').evaluateAll(all=>all.map(el=>{
@@ -374,9 +377,12 @@ async function desk(desktop,phone){
   assert.equal(await monitor.innerHTML(),dark)
   await page.locator('[data-prop="cord"]').press('Enter')
   assert.match(await page.locator('.br-prop-note').innerText(),/Unplugged/)
+  await capture(page,'computer')
+  await stand(desktop)
+  await until('computer seat released',()=>phone.positions.get(desktop.id)?.emote!=='sit')
+  await takeSeat(phone,desktop)
   await phone.page.locator('[data-prop="outlet"]').tap()
   assert.match(await phone.page.locator('.br-prop-note').innerText(),/Empty/)
-  await capture(page,'computer')
   await click(phone,'Enlarge keyboard')
   const zoom=button(phone,'Restore keyboard')
   assert.equal(await zoom.getAttribute('aria-pressed'),'true')
@@ -387,7 +393,7 @@ async function desk(desktop,phone){
   await zoom.tap()
   await click(phone,'Ball mouse')
   assert.equal(await phone.page.locator('.br-monitor svg').innerHTML(),dark)
-  await both(stand)
+  await stand(phone)
   assert.deepEqual(clients.map(u=>u.edits.length),before,'Unplugged desk wrote a fixture')
 }
 try {
