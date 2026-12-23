@@ -36,21 +36,26 @@ function errorResponse(status: number): Response {
 function deferredFetch(): {
   fetchFn: typeof fetch;
   pending: Map<string, DeferredResponse>;
+  calls: string[];
 } {
   const pending = new Map<string, DeferredResponse>();
-  const fetchFn = ((url: string) =>
-    new Promise<Response>((resolvePromise, rejectPromise) => {
+  const calls: string[] = [];
+  const fetchFn = ((url: string) => {
+    calls.push(url);
+    return new Promise<Response>((resolvePromise, rejectPromise) => {
       pending.set(url, {
         resolve: (html: string) => resolvePromise(okResponse(html)),
         resolveStatus: (status: number) => resolvePromise(errorResponse(status)),
         reject: (err: unknown) => rejectPromise(err),
       });
-    })) as typeof fetch;
-  return { fetchFn, pending };
+    });
+  }) as typeof fetch;
+  return { fetchFn, pending, calls };
 }
 
 let nav: Navigation;
 let pending: Map<string, DeferredResponse>;
+let fetchCalls: string[];
 let onMainSwapped: Mock<() => void>;
 let onPartialSwapped: Mock<(targetSelector: string) => void>;
 let closeEditor: Mock<() => void>;
@@ -60,6 +65,7 @@ beforeEach(() => {
   window.history.pushState(null, "", "/");
   const stub = deferredFetch();
   pending = stub.pending;
+  fetchCalls = stub.calls;
   vi.stubGlobal("fetch", stub.fetchFn);
   onMainSwapped = vi.fn();
   onPartialSwapped = vi.fn();
@@ -153,6 +159,27 @@ describe("navigateTo supersession", () => {
 });
 
 describe("fetchPartial supersession (per target)", () => {
+  it("keeps a slow peers refresh in flight and allows a later poll to update", async () => {
+    const slow = nav.fetchPartial("/api/peers", "#peers-content", { skipIfInFlight: true });
+    // This second tick represents the 10-second interval firing before
+    // the first successful response arrives.
+    const overlapping = nav.fetchPartial("/api/peers", "#peers-content", { skipIfInFlight: true });
+
+    expect(fetchCalls).toEqual(["/api/peers"]);
+    await overlapping;
+    pending.get("/api/peers")!.resolve("<li>slow peers response</li>");
+    await slow;
+    expect(document.querySelector("#peers-content")!.innerHTML).toBe("<li>slow peers response</li>");
+
+    const later = nav.fetchPartial("/api/peers", "#peers-content", { skipIfInFlight: true });
+    expect(fetchCalls).toEqual(["/api/peers", "/api/peers"]);
+    pending.get("/api/peers")!.resolve("<li>later peers response</li>");
+    await later;
+
+    expect(document.querySelector("#peers-content")!.innerHTML).toBe("<li>later peers response</li>");
+    expect(onPartialSwapped).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps the newer list content when the stale search response resolves last", async () => {
     const stale = nav.fetchPartial("/api/files?search=ab", "#file-list-content");
     const fresh = nav.fetchPartial("/api/files?search=abc", "#file-list-content");
@@ -258,4 +285,19 @@ describe("fetchPartial x navigateTo (page generation, #1578)", () => {
     await navigation;
     expect(listContent()).toBe("new page list");
   });
+});
+
+// Oracle: the URL and the rendered content describe the same latest committed page.
+it("retains the latest page and query for Back without adding a search history entry", async () => {
+  window.history.replaceState(null, "", "/files");
+  const size = window.history.length;
+  const old = nav.fetchPartial("/api/files?page=2", "#file-list-content");
+  const latest = nav.fetchPartial("/api/files?page=3&show_deleted=true", "#file-list-content");
+  pending.get("/api/files?page=3&show_deleted=true")!.resolve("third");
+  await latest;
+  pending.get("/api/files?page=2")!.resolve("second");
+  await old;
+  expect(window.location.search).toBe("?page=3&show_deleted=true");
+  expect(window.history.length).toBe(size);
+  expect(document.getElementById("file-list-content")?.textContent).toBe("third");
 });

@@ -230,9 +230,39 @@ def test_validator_cli() -> None:
         assert proc.returncode == 2
 
 
+def test_strict_numeric_types_and_percentile_monotonicity() -> None:
+    bool_cpu = fixture_result()
+    bool_cpu["runs"][0]["environment"]["cpu_count"] = True
+    require_rejected(lambda: VALIDATOR.validate_result(bool_cpu), "boolean cpu_count")
+
+    bool_shards = fixture_result()
+    bool_shards["runs"][0]["environment"]["storage_shard_count"] = True
+    require_rejected(lambda: VALIDATOR.validate_result(bool_shards), "boolean storage_shard_count")
+
+    bool_calls = fixture_result()
+    bool_calls["runs"][0]["correctness"]["provider_calls"] = True
+    require_rejected(lambda: VALIDATOR.validate_result(bool_calls), "boolean provider_calls")
+
+    bool_storage = fixture_result()
+    bool_storage["engine_state"]["d1"]["storage_samples_bytes"] = [True, 3, 3]
+    require_rejected(lambda: VALIDATOR.validate_result(bool_storage), "boolean storage_samples_bytes")
+
+    bool_sample = fixture_result()
+    bool_sample["raw_operation_samples"]["d1"][0]["samples_ms"] = [True, 1.0, 1.0, 1.0, 1.0]
+    bool_sample["runs"][0]["raw_samples"] = [True, 1.0, 1.0, 1.0, 1.0]
+    require_rejected(lambda: VALIDATOR.validate_result(bool_sample), "boolean raw sample")
+
+    inverted = fixture_result()
+    inverted["runs"][0]["metrics"]["p50_ms"] = 12.0
+    inverted["runs"][0]["metrics"]["p95_ms"] = 8.0
+    inverted["runs"][0]["metrics"]["p99_ms"] = 5.0
+    require_rejected(lambda: VALIDATOR.validate_result(inverted), "inverted latency percentiles")
+
+
 if __name__ == "__main__":
     test_valid_fixture_accepted()
     test_rejections()
+    test_strict_numeric_types_and_percentile_monotonicity()
     test_preflight()
     test_runner_cli_fixture_mode()
     test_validator_cli()

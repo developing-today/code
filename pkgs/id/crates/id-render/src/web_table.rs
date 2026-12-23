@@ -152,6 +152,52 @@ pub const ELEMENT_ROWS: &[ElementRow] = &[
         tag: "section",
         role_attr: None,
     },
+    ElementRow {
+        kind: "note",
+        tag: "div",
+        role_attr: Some("note"),
+    },
+    // #21535 slice 4: the wire elements, with the tags the semantic/1
+    // HTML lowering already emits for them. `embed-slot` has no row:
+    // what fills it is decided at runtime, so source lowering keeps the
+    // layer default and reports it.
+    ElementRow {
+        kind: "code",
+        tag: "code",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "pre",
+        tag: "pre",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "divider",
+        tag: "hr",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "panel",
+        tag: "section",
+        role_attr: None,
+    },
+    ElementRow {
+        kind: "split",
+        tag: "div",
+        role_attr: Some("group"),
+    },
+    ElementRow {
+        kind: "status-bar",
+        tag: "footer",
+        role_attr: Some("status"),
+    },
+    // This source artifact exposes a fallback only. Live embeds are resolved
+    // by the semantic host renderer, not by this table.
+    ElementRow {
+        kind: "embed-slot",
+        tag: "section",
+        role_attr: Some("region"),
+    },
 ];
 
 /// The DOM tag for a variant-driven kind (#5851 §2): `heading`
@@ -178,7 +224,8 @@ pub fn variant_tag(kind: &str, variant: Option<&str>) -> Option<&'static str> {
         ("field", Some("text" | "password" | "number" | "date" | "checkbox" | "file")) => {
             Some("input")
         }
-        ("field", Some("choice")) => Some("select"),
+        ("preference", Some("toggle" | "text" | "number")) => Some("input"),
+        ("field" | "preference", Some("choice")) => Some("select"),
         ("alert", Some(_)) => Some("div"),
         ("cell", Some("header")) => Some("th"),
         ("cell", Some("data")) => Some("td"),

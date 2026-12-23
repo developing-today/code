@@ -83,12 +83,14 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use id::admission::{OutboxEvent, OutboxHook};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -113,7 +115,18 @@ fn backup_admission_retry_outbox_after_clean_delivery_is_noop() {
     let blob = valid_blob(62);
     let sig = sign_upload(&alice, &blob, 1).unwrap();
     let env = carrier(BACKUP_UPLOAD_DOMAIN, "alice", 11, TENANT_A, blob);
-    let _ = admission.admit_upload(&mut store, op("bk-rn-1"), &env, &alice_pub, 1, &sig, &ctx("alice", TENANT_A), 1000).unwrap();
+    let _ = admission
+        .admit_upload(
+            &mut store,
+            op("bk-rn-1"),
+            &env,
+            &alice_pub,
+            1,
+            &sig,
+            &ctx("alice", TENANT_A),
+            1000,
+        )
+        .unwrap();
     assert_eq!(cnt.load(Ordering::SeqCst), 1);
 
     let remaining = admission.pipeline().retry_outbox().unwrap();

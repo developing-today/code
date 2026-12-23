@@ -17,7 +17,13 @@ fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_string(),
         context: tenant.to_string(),
@@ -43,7 +49,11 @@ fn gate_policy_admits_all_listed_domains_and_refuses_unlisted() {
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", k.verifying_key().to_bytes());
     let gate = AdmissionGate::new(
-        GatePolicy::admitting(["id/alpha".to_string(), "id/beta".to_string(), "id/gamma".to_string()]),
+        GatePolicy::admitting([
+            "id/alpha".to_string(),
+            "id/beta".to_string(),
+            "id/gamma".to_string(),
+        ]),
         dir,
         ScopeBindingAuthorizer,
     );

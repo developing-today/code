@@ -6,7 +6,8 @@
  * while existing data is copied and the binding is rolled out.
  *
  * This module also carries the writer-of-record lease store (component A
- * design §5, #12831 slice 1): the one write surface in the tenant store.
+ * design §5, #12831 slice 1), plus the separate atomic snapshot-write
+ * capability (CF-5c, #14969). Read-only callers need no batch support.
  * Every lease operation is a single statement with a RETURNING clause
  * issued through the same AsyncSqlDb `all` surface, so each one is atomic
  * on D1 and on the libSQL HTTP adapter alike — a flip can never be
@@ -14,6 +15,7 @@
  * the same epoch.
  */
 import type { AsyncSqlDb, AsyncSqlValue } from "./libsql-http.ts";
+import type { AsyncAtomicSqlDb, SqlStatement } from "./atomic.ts";
 import { validateWriterLease, type WriterKind, type WriterLease } from "./schema.ts";
 
 export interface D1PreparedStatementLike {
@@ -23,6 +25,13 @@ export interface D1PreparedStatementLike {
 
 export interface D1DatabaseLike {
   prepare(sql: string): D1PreparedStatementLike;
+}
+
+/** Separate capability: existing read-only binding doubles need no batch.
+ * D1 executes the statements in order in one transaction, rolling back the
+ * whole batch on failure; its promise resolves only after commit. */
+export interface D1AtomicDatabaseLike extends D1DatabaseLike {
+  batch(statements: D1PreparedStatementLike[]): Promise<{ success: boolean }[]>;
 }
 
 interface WriterLeaseRow {
@@ -127,4 +136,29 @@ export function d1AsyncDb(database: D1DatabaseLike): AsyncSqlDb {
       return result.results;
     },
   };
+}
+
+/** Read + atomic batch over one D1 binding. Snapshot writes use D1's
+ * transaction primitive, never a loop of independently committed queries.
+ * Existing read-only users and binding doubles continue using d1AsyncDb.
+ */
+export function d1AtomicDb(database: D1AtomicDatabaseLike): AsyncAtomicSqlDb {
+  return {
+    ...d1AsyncDb(database),
+    async batch(statements: readonly SqlStatement[]): Promise<void> {
+      if (statements.length === 0) return;
+      const results = await database.batch(statements.map((statement) => prepareWith(database, statement)));
+      if (!Array.isArray(results) || results.length !== statements.length) {
+        throw new Error("D1 atomic batch failed or returned a malformed result");
+      }
+      if (results.some((result) => result?.success !== true)) {
+        throw new Error("D1 atomic batch failed or returned a malformed result");
+      }
+    },
+  };
+}
+
+function prepareWith(database: D1DatabaseLike, statement: SqlStatement): D1PreparedStatementLike {
+  const prepared = database.prepare(statement.sql);
+  return statement.params.length > 0 ? prepared.bind(...statement.params) : prepared;
 }

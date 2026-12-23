@@ -1,0 +1,18 @@
+{
+  "created_on": "2026-11-29T15:45:38.200841Z",
+  "modified_on": "2026-11-29T16:01:09.70668Z",
+  "id": "fleet-gh-cache",
+  "tag": "504088a880d149a7b63fe2c4e22afc50",
+  "tags": [],
+  "deployment_id": "",
+  "tail_consumers": null,
+  "logpush": false,
+  "has_assets": false,
+  "has_modules": true,
+  "etag": "d8e9a4c097b59d849948045e6e3ef396bd328e7e03526c3da662d0db84e4ca2e",
+  "handlers": ["fetch"],
+  "last_deployed_from": "cf_cli",
+  "compatibility_date": "2025-09-15",
+  "usage_model": "standard",
+  "routes": null
+}

@@ -84,7 +84,11 @@ fn reusing_operation_id_under_second_valid_signer_is_refused_as_rebind() {
     let mut dir = StaticSignerDirectory::new();
     dir.register("alice", key(31).verifying_key().to_bytes());
     dir.register("bob", key(32).verifying_key().to_bytes());
-    let gate = AdmissionGate::new(GatePolicy::admitting([DOMAIN.to_string()]), dir, ScopeBindingAuthorizer);
+    let gate = AdmissionGate::new(
+        GatePolicy::admitting([DOMAIN.to_string()]),
+        dir,
+        ScopeBindingAuthorizer,
+    );
     let pipeline = AdmissionPipeline::new(
         gate,
         AllowReauth::new(1),
@@ -96,8 +100,14 @@ fn reusing_operation_id_under_second_valid_signer_is_refused_as_rebind() {
     let eb = signed_env("bob", &key(32), b"shared-payload".to_vec());
 
     assert!(matches!(
-        pipeline.run(op("cross-signer-op"), &ea, &ctx("alice"), |_| Ok(())).unwrap(),
+        pipeline
+            .run(op("cross-signer-op"), &ea, &ctx("alice"), |_| Ok(()))
+            .unwrap(),
         PipelineOutcome::Committed { .. }
     ));
-    assert!(pipeline.run(op("cross-signer-op"), &eb, &ctx("bob"), |_| Ok(())).is_err());
+    assert!(
+        pipeline
+            .run(op("cross-signer-op"), &eb, &ctx("bob"), |_| Ok(()))
+            .is_err()
+    );
 }
