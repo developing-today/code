@@ -22,7 +22,7 @@ import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-
 import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import { encodeBatch } from "../src/bridge-session.ts";
-import { produceExportSets } from "../src/export.ts";
+import { ExportProductionError, produceExportSets, produceTwoSourceExport } from "../src/export.ts";
 import type { CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
 import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
@@ -583,4 +583,54 @@ test("produceExportSets deduplicates blobRefs and bounds concurrent R2 fetches",
   for (const [hash, count] of fetchCounts) {
     assert.equal(count, 1, `expected blob ${hash} to be fetched once, got ${count}`);
   }
+});
+
+test("produceExportSets stops remaining R2 workers after first missing blob", async () => {
+  const refs = Array.from({ length: 12 }, (_, i) => ({
+    hash: i.toString(16).padStart(64, "0"),
+  }));
+  let fetched = 0;
+  await assert.rejects(
+    produceExportSets(
+      [],
+      refs,
+      async (hash) => {
+        fetched++;
+        if (hash === refs[0]!.hash) return null;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return null;
+      },
+      { concurrency: 2 },
+    ),
+    (error: unknown) => error instanceof ExportProductionError && error.hash === refs[0]!.hash,
+  );
+  assert.ok(fetched <= 3, `expected workers to abort early, fetched ${fetched} blobs`);
+});
+
+test("produceTwoSourceExport forwards concurrency options to produceExportSets", async () => {
+  const payloads = [BLOB_ALPHA, BLOB_BETA, new TextEncoder().encode("two-source blob gamma")];
+  const byHash = new Map<string, Uint8Array>();
+  const refs: { hash: string }[] = [];
+  for (const bytes of payloads) {
+    const hash = bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+    byHash.set(hash, bytes);
+    refs.push({ hash });
+  }
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const result = await produceTwoSourceExport(
+    { residency: "d1", appliedEvents: () => [] },
+    7,
+    refs,
+    async (hash) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight--;
+      return byHash.get(hash) ?? null;
+    },
+    { concurrency: 1 },
+  );
+  assert.equal(maxInFlight, 1);
+  assert.deepEqual(result.watermarks, { events: { residency: "d1", watermark: 0 }, state: 7 });
 });

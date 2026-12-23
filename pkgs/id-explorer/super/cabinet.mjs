@@ -152,6 +152,51 @@ export function resolveCabinetImageChain(game,origin){
   return out
 }
 
+const GENERATED_CABINET_SVG_RE=/^\/try\/store\/cabinet-icons\/(?:genres\/)?[^/]+\.svg$/i
+
+export function cabinetScreenSourceRect(url,naturalWidth,naturalHeight,destWidth=40,destHeight=29){
+  if(
+    !Number.isFinite(naturalWidth)||naturalWidth<=0||
+    !Number.isFinite(naturalHeight)||naturalHeight<=0||
+    !Number.isFinite(destWidth)||destWidth<=0||
+    !Number.isFinite(destHeight)||destHeight<=0
+  )return null
+  let pathname=''
+  if(typeof url==='string'&&url){
+    if(url.startsWith('/')){
+      pathname=url.split(/[?#]/,1)[0]
+    }else{
+      try{pathname=new URL(url).pathname}catch{pathname=url.split(/[?#]/,1)[0]}
+    }
+  }
+  if(GENERATED_CABINET_SVG_RE.test(pathname)&&!pathname.includes('..')){
+    return {
+      sx:naturalWidth*(12/64),
+      sy:naturalHeight*(21/80),
+      sw:naturalWidth*(40/64),
+      sh:naturalHeight*(26/80),
+    }
+  }
+  const srcAspect=naturalWidth/naturalHeight
+  const dstAspect=destWidth/destHeight
+  if(srcAspect>dstAspect){
+    const sw=(naturalHeight*destWidth)/destHeight
+    return {
+      sx:(naturalWidth-sw)/2,
+      sy:0,
+      sw,
+      sh:naturalHeight,
+    }
+  }
+  const sh=(naturalWidth*destHeight)/destWidth
+  return {
+    sx:0,
+    sy:(naturalHeight-sh)/2,
+    sw:naturalWidth,
+    sh,
+  }
+}
+
 const GUI_IDS=new Set(['rally','driftline','aurora-reach','sky-courier','asteroids','comet-rally','lanterns','bricks','pong','snake','tetris','breakout'])
 const GUI_LAUNCH=/^\/try\/(?:reach|haven|realms|flight|sprites|tables)\//
 const FORM_HINTS=/(?:form|quiz|notes|survey|checklist|poll|vote|board|tracker|journal|ledger|planner|calc)/i
@@ -285,7 +330,28 @@ export function replayOverlayURL(game){
   return '/try/player/replays/?app='+encodeURIComponent(id)+'&overlay=1'
 }
 
+// Keep WebView Back inside this document. The cabinet owns exactly one
+// history entry. Closing via X releases it without reloading the hotel.
+export function cabinetBack(api,host=globalThis.window){
+  const history=host?.history
+  if(!history?.pushState||!host.addEventListener)return
+  const key=crypto.randomUUID()
+  try{history.pushState({...history.state,superCabinet:key},'')}catch{return}
+  let popped=false
+  const back=()=>{
+    if(history.state?.superCabinet===key)return
+    popped=true
+    api.close()
+  }
+  host.addEventListener('popstate',back)
+  api.onClose(()=>{
+    host.removeEventListener('popstate',back)
+    if(!popped&&history.state?.superCabinet===key&&!host.document?.hidden)history.back()
+  })
+}
+
 export function cabinetView(api,dialog,frame,prefs,game=null){
+  cabinetBack(api)
   const activeGame=game??api?.currentGame??null
   const header=dialog.querySelector('header'),exit=header.querySelector('#exit')
   let disposed=false,owned=false

@@ -1,0 +1,23 @@
+[app]
+id = "vaultbreak"
+name = "Vaultbreak"
+version = "0.1.0"
+description = "Dual-phase cyber-heist and vault architect game over deterministic security graphs with pathfinding solvability checks, radial FOV pulsing, and multi-replay ghost overlays."
+primary_genre = "stealth-puzzle"
+genres = ["stealth-puzzle", "strategy", "cyberpunk"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/vaultbreak"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/vaultbreak-web.wasm"
+purity = "pure"
+permissions = ["graph", "graph.read"]

@@ -20,6 +20,8 @@ import {
   R2ObjectPlaneAdapter,
   R2_MAX_PART_BYTES,
   R2_MAX_PARTS,
+  R2_OUTBOARD_CHUNK_BYTES,
+  R2_OUTBOARD_HEADER_BYTES,
   Sha256,
   type R2GetOptionsLike,
   type R2ListableBucket,
@@ -583,7 +585,8 @@ test("regression: H1 tmpReceipt cleanup, H2 promote bounds, H3 tiny alloc, M1 tr
     const r2M5 = new RichMemoryR2({ omitServerRange: omitRange });
     const bM5 = r2M5.asBucket();
     let errStream!: ReadableStream<Uint8Array>;
-    bM5.get = async () => {
+    bM5.get = async (key) => {
+      if (key.endsWith(".outboard")) return null;
       errStream = new ReadableStream<Uint8Array>({ pull() { return Promise.reject(new Error("boom_read")); } });
       return omitRange
         ? { body: errStream, size: payload.length }
@@ -1015,6 +1018,242 @@ test("workerd WebIDL R2Range prototype (suffix: undefined) passes matchesExactRa
   const cap = await plane.mintCapability({ contentId: sha, expiresAt: FUTURE, rangeStart: 500, rangeEnd: 532 });
   assert.deepEqual((await plane.read(sha, cap, { now: NOW })).bytes, payload.subarray(500, 532));
   assert.deepEqual(await readStreamAll((await plane.readStream(sha, cap, { now: NOW })).body), payload.subarray(500, 532));
+});
+
+test("outboard sidecars: >16 KiB creation across publish paths (<0.4% overhead at 1 MiB), <=16 KiB skipped, and resumeMultipartUpload rejects .outboard (#27932)", async () => {
+  // Exact 16 KiB threshold produces NO .outboard sidecar.
+  const exact16k = Uint8Array.from({ length: R2_OUTBOARD_CHUNK_BYTES }, (_, i) => (i * 31 + 11) & 0xff);
+  const sha16k = await sha256Hex(exact16k);
+  const r2Small = new RichMemoryR2();
+  const planeSmall = new R2ObjectPlaneAdapter({ bucket: r2Small.asBucket(), partition: US_PRIVATE, capabilityKey: KEY });
+  await planeSmall.putPublishedStream(streamOf(exact16k, 4096), { expectedSha256: sha16k, now: NOW });
+  assert.deepEqual([...r2Small.backend.objects.keys()], [`objects/us/tenant-private/${sha16k}`]);
+
+  // 1 MiB object via putPublishedStream produces .outboard with <0.4% storage overhead.
+  const oneMiB = Uint8Array.from({ length: 1024 * 1024 }, (_, i) => (i * 29 + (i >> 8)) & 0xff);
+  const sha1m = await sha256Hex(oneMiB);
+  const r2Pub = new RichMemoryR2();
+  const planePub = new R2ObjectPlaneAdapter({ bucket: r2Pub.asBucket(), partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 256 * 1024 });
+  await planePub.putPublishedStream(streamOf(oneMiB, 64 * 1024), { expectedSha256: sha1m, expectedSizeBytes: oneMiB.length, now: NOW });
+  const pubObKey = `objects/us/tenant-private/${sha1m}.outboard`;
+  const obBytes = r2Pub.backend.objects.get(pubObKey);
+  assert.ok(obBytes, "expected .outboard sidecar for >16 KiB object");
+  assert.ok(obBytes.length < oneMiB.length * 0.004, `expected <0.4% overhead, got ${obBytes.length} / ${oneMiB.length}`);
+
+  // >16 KiB via putStaged + publish (streaming path) creates and cleans up staging .outboard.
+  const payload = Uint8Array.from({ length: 100 * 1024 + 137 }, (_, i) => (i * 43 + (i >> 7)) & 0xff);
+  const sha = await sha256Hex(payload);
+  const r2Stg = new RichMemoryR2();
+  const planeStg = new R2ObjectPlaneAdapter({ bucket: r2Stg.asBucket(), partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 32 * 1024 });
+  const staged = await planeStg.putStaged(payload, { now: NOW });
+  assert.ok(r2Stg.backend.objects.has(`staging/us/tenant-private/${staged.stagingId}.outboard`));
+  await planeStg.publish(staged.stagingId, staged.contentId, { now: NOW });
+  assert.ok(r2Stg.backend.objects.has(`objects/us/tenant-private/${sha}.outboard`));
+  assert.equal(r2Stg.backend.objects.has(`staging/us/tenant-private/${staged.stagingId}.outboard`), false);
+
+  // >16 KiB via putStagedStream + copyObject fast-path promotes .outboard with zero data GETs.
+  const r2Copy = new RichMemoryR2();
+  const etags = new Map<string, string>();
+  let etagSeq = 0;
+  let copyCalls = 0;
+  const baseBucket = r2Copy.asBucket();
+  const origPut = baseBucket.put.bind(baseBucket);
+  const origCreate = baseBucket.createMultipartUpload!.bind(baseBucket);
+  const copyBucket: R2ListableBucket = {
+    ...baseBucket,
+    put: async (k, v) => {
+      await origPut(k, v);
+      const etag = `etag-${++etagSeq}`;
+      etags.set(k, etag);
+      return { key: k, size: v instanceof Uint8Array ? v.length : v.byteLength, etag };
+    },
+    createMultipartUpload: async (k, o) => {
+      const mp = await origCreate(k, o);
+      const origComplete = mp.complete.bind(mp);
+      return {
+        ...mp,
+        complete: async (parts) => {
+          const res = await origComplete(parts) as { key: string; size: number };
+          const etag = `etag-${++etagSeq}`;
+          etags.set(k, etag);
+          return { ...res, etag };
+        },
+      };
+    },
+    copyObject: async (src, dst, opts) => {
+      copyCalls++;
+      const found = await r2Copy.backend.get(src);
+      if (!found) return null;
+      if (opts?.ifMatch !== undefined && etags.get(src) !== opts.ifMatch) return null;
+      await r2Copy.backend.put(dst, found.bytes);
+      const etag = `etag-${++etagSeq}`;
+      etags.set(dst, etag);
+      return { etag, size: found.size };
+    },
+  };
+  const planeCopy = new R2ObjectPlaneAdapter({ bucket: copyBucket, partition: US_PRIVATE, capabilityKey: KEY, partSizeBytes: 32 * 1024, newId: () => "obcp1" });
+  const cpStaged = await planeCopy.putStagedStream(streamOf(payload, 10_000), { now: NOW });
+  assert.ok(r2Copy.backend.objects.has(`staging/us/tenant-private/${cpStaged.stagingId}.outboard`));
+  await planeCopy.publish(cpStaged.stagingId, cpStaged.contentId, { now: NOW });
+  assert.ok(copyCalls >= 2);
+  assert.equal(r2Copy.getCalls.filter((c) => !c.key.endsWith(".receipt.json")).length, 0);
+  assert.ok(r2Copy.backend.objects.has(`objects/us/tenant-private/${sha}.outboard`));
+  assert.equal(r2Copy.backend.objects.has(`staging/us/tenant-private/${cpStaged.stagingId}.outboard`), false);
+
+  // resumeMultipartUpload rejects .outboard keys with 403.
+  for (const badKey of [
+    `objects/us/tenant-private/${sha}.outboard`,
+    `staging/us/tenant-private/stg_${sha}.outboard`,
+    `staging/us/tenant-private/tmp_abc.outboard`,
+  ]) {
+    assert.throws(
+      () => planeCopy.resumeMultipartUpload(badKey, "u_1"),
+      (e: unknown) => e instanceof FailClosed && e.status === 403,
+      badKey,
+    );
+  }
+});
+
+test("outboard verified byte-range reads: exact slices, minimal R2 I/O, tamper/swap rejection, replica fallback, delete, reap, and legacy fallback (#27932)", async () => {
+  const payload = Uint8Array.from({ length: 100 * 1024 + 523 }, (_, i) => (i * 53 + (i >> 6)) & 0xff);
+  const sha = await sha256Hex(payload);
+  const pubKey = `objects/us/tenant-private/${sha}`;
+  const pubObKey = `${pubKey}.outboard`;
+
+  const primary = new RichMemoryR2();
+  const replica = new RichMemoryR2();
+  const plane = new R2ObjectPlaneAdapter({
+    bucket: primary.asBucket(),
+    replicas: [{ bucket: replica.asBucket() }],
+    partition: US_PRIVATE,
+    capabilityKey: KEY,
+    partSizeBytes: 32 * 1024,
+  });
+  await plane.putPublishedStream(streamOf(payload, 12 * 1024), { expectedSha256: sha, now: NOW });
+  // Seed healthy replica with both object and .outboard.
+  replica.backend.objects.set(pubKey, primary.backend.objects.get(pubKey)!.slice());
+  replica.backend.objects.set(pubObKey, primary.backend.objects.get(pubObKey)!.slice());
+
+  // Verify start, exact boundary, cross-boundary, 40-byte middle, and tail ranges via read(), readBounded(), and readStream().
+  const ranges: [number, number][] = [
+    [0, 40],
+    [0, R2_OUTBOARD_CHUNK_BYTES],
+    [R2_OUTBOARD_CHUNK_BYTES - 17, R2_OUTBOARD_CHUNK_BYTES + 29],
+    [40_000, 40_040],
+    [payload.length - 200, payload.length],
+  ];
+  for (const [start, end] of ranges) {
+    primary.getCalls.length = 0;
+    const cap = await plane.mintCapability({ contentId: sha, expiresAt: FUTURE, rangeStart: start, rangeEnd: end });
+    const expected = payload.subarray(start, end);
+    const r = await plane.read(sha, cap, { now: NOW });
+    assert.deepEqual(r.bytes, expected, `read [${start}, ${end})`);
+    assert.equal(r.head.servedFromReplica, 0);
+    // Confirm data GET was aligned to 16 KiB chunks, NOT the full 100 KiB object.
+    const dataGets = primary.getCalls.filter((c) => c.key === pubKey);
+    assert.equal(dataGets.length, 1);
+    const gRange = dataGets[0].range as { offset: number; length: number };
+    assert.ok(gRange && gRange.length <= 2 * R2_OUTBOARD_CHUNK_BYTES && gRange.length < payload.length);
+
+    const rb = await plane.readBounded(sha, cap, end - start);
+    assert.deepEqual(rb.bytes, expected, `readBounded [${start}, ${end})`);
+
+    const rs = await plane.readStream(sha, cap, { now: NOW });
+    assert.deepEqual(await readStreamAll(rs.body), expected, `readStream [${start}, ${end})`);
+  }
+
+  // Data bit-flip tamper on primary: read() skips corrupt primary and falls back to healthy replica.
+  const midCap = await plane.mintCapability({ contentId: sha, expiresAt: FUTURE, rangeStart: 40_000, rangeEnd: 40_040 });
+  const origPrimaryBytes = primary.backend.objects.get(pubKey)!.slice();
+  const corruptPrimaryBytes = origPrimaryBytes.slice();
+  corruptPrimaryBytes[40_010] ^= 0x01;
+  primary.backend.objects.set(pubKey, corruptPrimaryBytes);
+  const fallbackRead = await plane.read(sha, midCap, { now: NOW });
+  assert.deepEqual(fallbackRead.bytes, payload.subarray(40_000, 40_040));
+  assert.equal(fallbackRead.head.servedFromReplica, 1);
+
+  // readStream() without healthy replica fails closed with 502 corrupt_object_stream and emits ZERO bytes.
+  const soloPlane = new R2ObjectPlaneAdapter({ bucket: primary.asBucket(), partition: US_PRIVATE, capabilityKey: KEY });
+  await assert.rejects(
+    soloPlane.read(sha, midCap, { now: NOW }),
+    (e: unknown) => e instanceof FailClosed && e.status === 404,
+  );
+  const corruptRs = await soloPlane.readStream(sha, midCap, { now: NOW });
+  const reader = corruptRs.body.getReader();
+  const emitted: Uint8Array[] = [];
+  await assert.rejects(async () => {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      emitted.push(value);
+    }
+  }, (e: unknown) => e instanceof FailClosed && e.status === 502 && e.code === "corrupt_object_stream");
+  assert.equal(emitted.reduce((s, c) => s + c.length, 0), 0, "zero corrupt bytes may be emitted");
+  primary.backend.objects.set(pubKey, origPrimaryBytes);
+
+  // Outboard tamper: magic, reserved bytes, merkleRoot, headerMac, leaf hash, and internal sibling node.
+  const origOb = primary.backend.objects.get(pubObKey)!.slice();
+  const tamperPositions = [
+    0, // magic
+    24, // reserved zero byte
+    32, // merkleRoot
+    64, // headerMac
+    R2_OUTBOARD_HEADER_BYTES + 2 * 32, // covered leaf hash (leaf 2 covers byte 40_000)
+    R2_OUTBOARD_HEADER_BYTES + 3 * 32, // sibling leaf hash (leaf 3 pairs with leaf 2)
+  ];
+  for (const pos of tamperPositions) {
+    const badOb = origOb.slice();
+    badOb[pos] ^= 0x80;
+    primary.backend.objects.set(pubObKey, badOb);
+    await assert.rejects(
+      soloPlane.read(sha, midCap, { now: NOW }),
+      (e: unknown) => e instanceof FailClosed && e.status === 404,
+      `outboard tamper at offset ${pos} must reject`,
+    );
+    const rFallback = await plane.read(sha, midCap, { now: NOW });
+    assert.equal(rFallback.head.servedFromReplica, 1, `outboard tamper at offset ${pos} must skip primary`);
+  }
+  primary.backend.objects.set(pubObKey, origOb);
+
+  // Cross-object & cross-partition .outboard swap attacks rejected by headerMac.
+  const otherPayload = Uint8Array.from({ length: 100 * 1024 + 523 }, (_, i) => (i * 59 + 3) & 0xff);
+  const otherSha = await sha256Hex(otherPayload);
+  const otherR2 = new RichMemoryR2();
+  const otherPlane = new R2ObjectPlaneAdapter({ bucket: otherR2.asBucket(), partition: US_PRIVATE, capabilityKey: KEY });
+  await otherPlane.putPublishedStream(streamOf(otherPayload, 16 * 1024), { expectedSha256: otherSha, now: NOW });
+  primary.backend.objects.set(pubObKey, otherR2.backend.objects.get(`objects/us/tenant-private/${otherSha}.outboard`)!);
+  await assert.rejects(soloPlane.read(sha, midCap, { now: NOW }), (e: unknown) => e instanceof FailClosed && e.status === 404);
+
+  const euR2 = new RichMemoryR2();
+  const euPlane = new R2ObjectPlaneAdapter({ bucket: euR2.asBucket(), partition: EU_PRIVATE, capabilityKey: KEY });
+  await euPlane.putPublishedStream(streamOf(payload, 16 * 1024), { expectedSha256: sha, now: NOW });
+  primary.backend.objects.set(pubObKey, euR2.backend.objects.get(`objects/eu/tenant-private/${sha}.outboard`)!);
+  await assert.rejects(soloPlane.read(sha, midCap, { now: NOW }), (e: unknown) => e instanceof FailClosed && e.status === 404);
+  primary.backend.objects.set(pubObKey, origOb);
+
+  // deleteReplica removes both object and .outboard across primary & replica.
+  const del = await plane.deleteReplica(sha, { epoch: "ep-ob-1", reverifiedAt: NOW }, { now: NOW });
+  assert.equal(del.deleted, true);
+  assert.equal(primary.backend.objects.has(pubKey), false);
+  assert.equal(primary.backend.objects.has(pubObKey), false);
+  assert.equal(replica.backend.objects.has(pubKey), false);
+  assert.equal(replica.backend.objects.has(pubObKey), false);
+
+  // reapStaging deletes expired staging .outboard alongside data without double-counting.
+  const reapR2 = new RichMemoryR2();
+  const reapPlane = new R2ObjectPlaneAdapter({ bucket: reapR2.asBucket(), partition: US_PRIVATE, capabilityKey: KEY });
+  const expStaged = await reapPlane.putStaged(payload, { now: NOW });
+  assert.ok(reapR2.backend.objects.has(`staging/us/tenant-private/${expStaged.stagingId}.outboard`));
+  assert.deepEqual(await reapPlane.reapStaging(FUTURE), { reaped: 1 });
+  assert.deepEqual([...reapR2.backend.objects.keys()], []);
+
+  // Legacy pre-seeded >16 KiB object WITHOUT .outboard still serves ranged reads.
+  const legacyR2 = new RichMemoryR2();
+  legacyR2.backend.objects.set(pubKey, payload.slice());
+  const legacyPlane = new R2ObjectPlaneAdapter({ bucket: legacyR2.asBucket(), partition: US_PRIVATE, capabilityKey: KEY });
+  const legacyCap = await legacyPlane.mintCapability({ contentId: sha, expiresAt: FUTURE, rangeStart: 1000, rangeEnd: 1040 });
+  assert.deepEqual((await legacyPlane.read(sha, legacyCap, { now: NOW })).bytes, payload.subarray(1000, 1040));
+  assert.deepEqual(await readStreamAll((await legacyPlane.readStream(sha, legacyCap, { now: NOW })).body), payload.subarray(1000, 1040));
 });
 
 

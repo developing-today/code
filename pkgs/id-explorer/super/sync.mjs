@@ -117,7 +117,7 @@ export function connect(api,route=null) {
   // Legacy snapshots contain no pending movement. New snapshots are bound
   // to the same digest as the first hello, including the random guest key.
   if(!restoring)restore()
-  identity.then(id=>{
+  const positionReady=identity.then(id=>{
     if(closed)return
     actor=id
     if(restoring){
@@ -188,8 +188,10 @@ export function connect(api,route=null) {
     if(k===undefined)return online()?'live':frozen||!ready?'stale':'offline-authored*'
     if(optimistic.has(k))return 'offline-authored*'
     const entry=(frozen?.state??state)[k]
-    if(!entry)return online()?'live':'stale'
-    return normSync(entry.syncState,online()?'live':'stale')
+    // A saved authority frame describes the previous connection. Local
+    // authorship survives disconnection, but liveness must be re-established.
+    const status=normSync(entry?.syncState,'live')
+    return status==='live'&&!online()?'stale':status
   }
   function fixtureStates(){
     const src=frozen?.state??state,out={}
@@ -244,6 +246,7 @@ export function connect(api,route=null) {
   const safety=safetyLink(online,send,api.say,api.clearSpeaker)
   const link=roomLink(route,scope,online,send)
   const shop=privateLink('shop',online,send,'Connection lost. Check your shop receipts before retrying.')
+  const stationPages=privateLink('freight-page',online,send,'Reconnect to load older stops.')
   const friendsClient=privateLink('friends',online,send,'Connection lost. Reconnect to manage friends.')
   let admitted=!route,finishAdmission
   const admission=new Promise(resolve=>{finishAdmission=resolve;if(!route)resolve(true)})
@@ -299,6 +302,7 @@ export function connect(api,route=null) {
     link.clear()
     shop.clear()
     friendsClient.clear()
+    stationPages.clear()
     api.contacts?.lock?.()
     socket?.close()
     api.concealPrivate?.()
@@ -465,6 +469,10 @@ export function connect(api,route=null) {
       if(m.actor!==undefined&&m.actor!==attached)return
       return shop.receive(m)
     }
+    if(m.type==='freight-page'){
+      if(m.actor===attached&&m.actor===p.id&&privateStops)stationPages.receive(m)
+      return
+    }
     if(m.type==='friends'){
       if(m.actor!==undefined&&m.actor!==attached)return
       return friendsClient.receive(m)
@@ -570,6 +578,7 @@ export function connect(api,route=null) {
     safety.clear()
     shop.clear()
     friendsClient.clear()
+    stationPages.clear()
     privateStops=reply=null
     mail.clear()
     ready=false
@@ -649,7 +658,7 @@ export function connect(api,route=null) {
         // Renew before the 15-minute server cutoff at an idle boundary.
         if(signed&&performance.now()-leaseStart>=12*60000&&online()&&
           !riding&&!p.moving&&!p.game&&!pending.length&&!optimistic.size&&
-          !inFlightPrivate&&!shop.pending()&&!friendsClient.pending()&&
+          !inFlightPrivate&&!shop.pending()&&!friendsClient.pending()&&!stationPages.pending()&&
           !globalThis.document?.querySelector?.('dialog[open]')){
           ready=false
           ws.close(4003,'Renew session')
@@ -666,6 +675,7 @@ export function connect(api,route=null) {
     link.clear()
     shop.clear()
     friendsClient.clear()
+    stationPages.clear()
     checkpoint()
     safety.clear()
     privateStops=reply=null
@@ -701,8 +711,9 @@ export function connect(api,route=null) {
   const achievements=()=>online()&&send({type:'achievements-list'})
   const displayAchievement=id=>online()&&send({type:'achievement-display',achievementId:id})
   return {
+    stationPage:guarded(cursor=>stationPages.request({actor:attached,cursor})),
     rooms,safety:privateSafety,freight,registerStation,postcard:guarded(mail.postcard),
-    withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop,
+    positionReady,withdrawScore,rallyInput,rallyScores,online,validating,people,read,write,writable,watch,chat,pose,transit,stop,
     // Additive Batch B3 APIs (never break main.mjs or existing 19 keys):
     shop:guarded(shop.request),friends:guarded(friendsClient.request),
     subscribe,syncState,fixtureStates,achievements,displayAchievement,confirmed:readConfirmed,

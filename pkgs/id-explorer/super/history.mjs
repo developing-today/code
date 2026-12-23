@@ -1024,12 +1024,26 @@ export function createIdentityWatcher({
         })
         return pendingFollowUp
       }
+      // If connectivity returns during a failing focus/visibility probe,
+      // wait for its result. Count the trigger only once, when we know
+      // whether it reused this result or needs a fresh check.
+      if (safeReason === 'online' && lastReason !== 'online') {
+        return inFlight.then(result => {
+          if (result.transient) return check('online')
+          coalesced += 1
+          return result
+        })
+      }
       coalesced += 1
       return inFlight
     }
 
     const elapsed = lastProbeAt === null ? Infinity : now() - lastProbeAt
-    if (!force && elapsed >= 0 && elapsed < intervalMs) {
+    // A brief offline foreground visit can lock the private controls. One
+    // reconnect probe can recover before cooldown, but repeated online events
+    // after a failed reconnect must still be throttled.
+    const reconnect = safeReason === 'online' && status === 'transient' && lastReason !== 'online'
+    if (!force && !reconnect && elapsed >= 0 && elapsed < intervalMs) {
       coalesced += 1
       return Promise.resolve({
         scope: currentScope,
