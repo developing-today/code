@@ -277,7 +277,7 @@ handle_as = |model, who| {
 
 handle_new : Model, Str -> Model
 handle_new = |model, seed_text| {
-    seed = parse_u64_or(seed_text, 0)
+    seed = RocText.digits_u64_or(seed_text, 12, 0)
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else {
@@ -319,8 +319,8 @@ act = |model, text| {
 ## The white cell at a row and column, or none.
 cell_at : Model, Str, Str -> U64
 cell_at = |model, row_text, col_text| {
-    r = parse_u64_or(row_text, 999)
-    c = parse_u64_or(col_text, 999)
+    r = RocText.digits_u64_or(row_text, 12, 999)
+    c = RocText.digits_u64_or(col_text, 12, 999)
     i = r * model.width + c
     if r < model.height and c < model.width and bool_at(model.white, i) { i } else { 9999 }
 }
@@ -331,7 +331,7 @@ spot = |model, i| "row ${U64.to_str(i / model.width)} col ${U64.to_str(i % model
 do_set : Model, Str, Str, Str -> Model
 do_set = |model, row_text, col_text, digit_text| {
     i = cell_at(model, row_text, col_text)
-    d = parse_u64_or(digit_text, 99)
+    d = RocText.digits_u64_or(digit_text, 12, 99)
     if model.phase != "solve" {
         fail(model, "solved_say_next")
     } else if i == 9999 {
@@ -643,18 +643,6 @@ digits = |bytes, start, count| {
                 { ok: Bool.False, value: 0 }
             }
         })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
     }
 }
 

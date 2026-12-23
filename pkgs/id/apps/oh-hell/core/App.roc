@@ -249,7 +249,7 @@ untouched = |model| model.hand_no == 1 and model.phase == "bid" and List.all(mod
 
 handle_seats : Model, Str -> Model
 handle_seats = |model, text| {
-    n = parse_u64_or(text, 0)
+    n = RocText.digits_u64_or(text, 12, 0)
     if !(untouched(model)) {
         { ..model, last_msg: "ERROR: seats_fixed_once_bidding_starts" }
     } else if n < 3 or n > max_seats {
@@ -263,7 +263,7 @@ handle_seats = |model, text| {
 
 handle_new : Model, Str -> Model
 handle_new = |model, text| {
-    seed = parse_u64_or(text, 0)
+    seed = RocText.digits_u64_or(text, 12, 0)
     if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else {
@@ -283,7 +283,7 @@ handle_bid : Model, Str -> Model
 handle_bid = |model, text| {
     seat = acting_seat(model)
     size = hand_size(model.hand_no)
-    bid = parse_u64_or(text, no_bid)
+    bid = RocText.digits_u64_or(text, 12, no_bid)
     if seat >= model.seats {
         { ..model, last_msg: "ERROR: spectator_cannot_act" }
     } else if model.phase != "bid" {
@@ -670,7 +670,7 @@ parse_cards = |text| {
 
 json_num_or : RocJson, U64 -> U64
 json_num_or = |v, fallback| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, fallback)
+    Ok(s) => RocText.digits_u64_or(s, 12, fallback)
     Err(_) => fallback
 }
 
@@ -756,39 +756,12 @@ seq = |n| RocList.indices(n)
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 0)
+    Ok(s) => RocText.digits_u64_or(s, 12, 0)
     Err(_) => 0
 }
 

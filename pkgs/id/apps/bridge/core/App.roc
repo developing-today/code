@@ -495,7 +495,7 @@ snapshot = |m| {
 
 restore : Str -> Model
 restore = |raw| {
-    legacy_seed = parse_u64_or(raw, 0)
+    legacy_seed = RocText.digits_u64_or(raw, 12, 0)
     if legacy_seed > 0 {
         init(legacy_seed)
     } else {
@@ -574,7 +574,7 @@ seq : U64 -> List(U64)
 seq = |n| RocList.indices(n)
 
 parse_u64 : Str -> U64
-parse_u64 = |s| parse_u64_or(s, 0)
+parse_u64 = |s| RocText.digits_u64_or(s, 12, 0)
 
 expect {
     # The oracle is the 52-card deck permutation: each seat has 13 cards,
@@ -642,39 +642,12 @@ expect {
     and view(unknown) == view(legacy)
 }
 
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 0)
+    Ok(s) => RocText.digits_u64_or(s, 12, 0)
     Err(_) => 0
 }
 

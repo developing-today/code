@@ -208,7 +208,7 @@ handle_auto : Model, List(Str) -> Model
 handle_auto = |model, args| match setup_seat(model) {
     Err(reason) => { ..model, last_msg: "ERROR: ${reason}" }
     Ok(seat) => {
-        seed = parse_u64_or(arg(args, 0), 1) % 1000000007
+        seed = RocText.digits_u64_or(arg(args, 0), 19, 1) % 1000000007
         offset = if seat.name == "p1" { 1 } else { 2 }
         start = { seat: { ..seat, ships: [] }, rng: seed * 2654435761 + offset }
         result = List.fold(fleet, start, |acc, spec| auto_place(acc.seat, spec, acc.rng, 0))
@@ -383,7 +383,7 @@ parse_layout = |text| {
         pieces = Str.split_on(part, ":")
         code = List.get(pieces, 0) ?? ""
         cell_text = List.get(pieces, 1) ?? ""
-        cells = if cell_text == "" { [] } else { List.map(Str.split_on(cell_text, ","), |c| parse_u64_or(c, cell_count)) }
+        cells = if cell_text == "" { [] } else { List.map(Str.split_on(cell_text, ","), |c| RocText.digits_u64_or(c, 19, cell_count)) }
         known = List.any(fleet, |s| s.code == code)
         if known and !(List.is_empty(cells)) and List.all(cells, |c| c < cell_count) { Ok({ code: code, cells: cells }) } else { Err(Invalid) }
     })
@@ -616,7 +616,7 @@ restore = |raw| match RocJson.decode(raw) {
 restore_seat : RocJson -> Seat
 restore_seat = |item| {
     shots_text = RocJson.get_string_or(item, "shots", "")
-    shots = if shots_text == "" { [] } else { List.keep_if(List.map(Str.split_on(shots_text, ","), |c| parse_u64_or(c, cell_count)), |c| c < cell_count) }
+    shots = if shots_text == "" { [] } else { List.keep_if(List.map(Str.split_on(shots_text, ","), |c| RocText.digits_u64_or(c, 19, cell_count)), |c| c < cell_count) }
     {
         name: RocJson.get_string_or(item, "name", ""),
         ships: parse_layout(RocJson.get_string_or(item, "layout", "")),
@@ -823,22 +823,10 @@ digits = |bytes, start, count| {
     }
 }
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 19 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
 json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
     Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
+        Ok(s) => RocText.digits_u64_or(s, 19, fallback)
         Err(_) => fallback
     }
     Err(_) => fallback

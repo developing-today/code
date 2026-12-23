@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocList
+import lib.RocText
 
 ## futoshiki: 5x5 Futoshiki with seeded deals that each have one solution.
 ##
@@ -265,7 +266,7 @@ help_text = "COMMANDS: set <row> <col> <digit> | clear <row> <col> | pencil <row
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
-    seed = if List.is_empty(args) { model.seed % max_seed + 1 } else { parse_u64_or(arg(args, 0), 0) }
+    seed = if List.is_empty(args) { model.seed % max_seed + 1 } else { RocText.digits_u64_or(arg(args, 0), 12, 0) }
     if seed == 0 or seed > max_seed {
         { ..model, last_msg: "ERROR: invalid_seed 1 to 1000000" }
     } else {
@@ -282,8 +283,8 @@ restarted = |model| {
 ## The cell named by 1-based row and column arguments, or 99.
 cell_arg : List(Str) -> U64
 cell_arg = |args| {
-    r = parse_u64_or(arg(args, 0), 0)
-    c = parse_u64_or(arg(args, 1), 0)
+    r = RocText.digits_u64_or(arg(args, 0), 12, 0)
+    c = RocText.digits_u64_or(arg(args, 1), 12, 0)
     if r >= 1 and r <= size and c >= 1 and c <= size { (r - 1) * size + c - 1 } else { 99 }
 }
 
@@ -306,7 +307,7 @@ change_refusal = |model, args, i| {
 handle_set : Model, List(Str) -> Model
 handle_set = |model, args| {
     i = cell_arg(args)
-    d = parse_u64_or(arg(args, 2), 0)
+    d = RocText.digits_u64_or(arg(args, 2), 12, 0)
     refusal = change_refusal(model, args, i)
     if refusal != "" {
         { ..model, last_msg: "ERROR: ${refusal}" }
@@ -340,7 +341,7 @@ handle_clear = |model, args| {
 handle_pencil : Model, List(Str) -> Model
 handle_pencil = |model, args| {
     i = cell_arg(args)
-    d = parse_u64_or(arg(args, 2), 0)
+    d = RocText.digits_u64_or(arg(args, 2), 12, 0)
     refusal = change_refusal(model, args, i)
     if refusal != "" {
         { ..model, last_msg: "ERROR: ${refusal}" }
@@ -647,39 +648,13 @@ seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
 
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 99)
+    Ok(s) => RocText.digits_u64_or(s, 12, 99)
     Err(_) => 99
 }
 

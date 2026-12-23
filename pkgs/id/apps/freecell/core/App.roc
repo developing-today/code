@@ -152,7 +152,7 @@ help_text = "COMMANDS: move <from> <to> [count] | move <from><to> | auto | new [
 
 handle_new : Model, List(Str) -> Model
 handle_new = |model, args| {
-    deal_no = if List.is_empty(args) { model.deal_no % max_deal + 1 } else { parse_u64_or(arg(args, 0), 0) }
+    deal_no = if List.is_empty(args) { model.deal_no % max_deal + 1 } else { RocText.digits_u64_or(arg(args, 0), 12, 0) }
     if deal_no == 0 or deal_no > max_deal {
         { ..model, last_msg: "ERROR: invalid_deal 1 to 1000000" }
     } else {
@@ -177,7 +177,7 @@ handle_move = |model, args| {
     count_text = if compact { arg(args, 1) } else { arg(args, 2) }
     from = parse_place(from_text)
     to = parse_place(to_text)
-    count = if count_text == "" { 0 } else { parse_u64_or(count_text, no_place) }
+    count = if count_text == "" { 0 } else { RocText.digits_u64_or(count_text, 12, no_place) }
     if from_text == "" or to_text == "" {
         { ..model, last_msg: "ERROR: usage move <from> <to> [count]" }
     } else if from == no_place {
@@ -683,39 +683,12 @@ seq = |n| RocList.indices(n)
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 18 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
 json_as_str : RocJson -> Str
 json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
-    Ok(s) => parse_u64_or(s, 99)
+    Ok(s) => RocText.digits_u64_or(s, 12, 99)
     Err(_) => 99
 }
 
