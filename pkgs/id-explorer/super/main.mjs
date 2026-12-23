@@ -1898,6 +1898,9 @@ if (HAS_DOM) {
   async function boot(){
     // Match the HTML preload's CORS and same-origin credentials defaults.
     // Never put the personalized response in the service worker's shell cache.
+    if(location.protocol==='https:'&&window===window.top){
+      await import('/try/store/device-id.mjs').then(m=>m.openDeviceSession()).catch(()=>false)
+    }
     const store=await fetch('/try/store/api',{signal:AbortSignal.timeout(3000)}).then(r=>r.json()).catch(()=>null)
     scope=hotelScope(store?.actor)
     if(destination&&(destination.invalid||!account(scope)||!navigator.onLine))return roomDenied()

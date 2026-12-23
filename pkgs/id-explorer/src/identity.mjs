@@ -108,6 +108,9 @@ export class PublisherAccounts {
         return true;
       };
       const who = this.links.identity(session);
+      // Background device sign-in must never replace an active account.
+      if (body.automatic===true && who && (op==="key" || op==="finish"))
+        return reply({error:"An ID is already signed in."},409);
       const changed = ()=>reply({error:"Sign in again with your original ID to continue."},409);
       const original = ()=>who && who.root===who.id && who.root===owner;
       const take = (key,kind)=>typeof key==="string" && this.sql(
