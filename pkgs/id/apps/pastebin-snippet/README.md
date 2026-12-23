@@ -14,3 +14,17 @@ Commands work the same on every host:
 - `example`, `reset` and `help`.
 
 The snapshot is the list of accepted commands, so a restored session replays to the same snippets, clock and view. The app makes no network requests.
+## Input & Capacity Limits
+
+`core/App.roc` enforces these bounds:
+
+- Single-line commands up to `200` UTF-8 bytes (`Commands.read(raw, 200)`)
+- Up to `50` lines per draft (`draft_max = 50`) and `20` live snippets at once (`live_max = 20`)
+- Optional `lang <name>` defaults to `text` and accepts 1–16 characters from letters, digits, `+`, `#`, `.`, or `-`
+- Optional `ttl <minutes>` accepts `1–10080` minutes (`ttl_max = 10080`, 1 week); `wait <minutes>` accepts up to `1000000` minutes (`wait_max = 1000000`)
+
+## Manifest & Adapters
+
+`app.toml` declares app ID `pastebin-snippet` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/pastebin-snippet` (`mode = "adapter"`, `wasm_bundle = "web/pastebin-snippet-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and supported platforms `roc-world`, `roc-web-wasm`, and `roc-stdio`.
+
+Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), `web/` (`main.roc`, `build.sh`), and `test-web.mjs`.
