@@ -274,3 +274,30 @@ test("meterTick validates bindings, maxBindings, and concurrency options", async
   await assert.rejects(() => meterTick(w.env, w.stubFor, { now, concurrency: 1.5 }), RangeError);
   await assert.rejects(() => meterTick(w.env, w.stubFor, { now, concurrency: Number.NaN }), RangeError);
 });
+
+test("the hourly trigger runs the rollup and not the publication sweep", async () => {
+  const { default: worker } = await import("../src/worker.ts");
+  const w = await world([{ id: A, jurisdiction: "us" }]);
+  let sweeps = 0;
+  const publicPlane = {
+    jurisdiction() {
+      return publicPlane;
+    },
+    idFromName(name: string) {
+      return name;
+    },
+    get() {
+      return {
+        fetch: async () => {
+          sweeps++;
+          return new Response("{}");
+        },
+      };
+    },
+  };
+  await worker.scheduled({ cron: "41 * * * *" }, { ...w.env, USERS: w.users, PUBLIC_PLANE: publicPlane } as never);
+  assert.equal(sweeps, 0);
+  assert.equal(rollupOf(w.db, "acct-0")?.binding_id, A);
+  await worker.scheduled({ cron: "23 */6 * * *" }, { ...w.env, USERS: w.users, PUBLIC_PLANE: publicPlane } as never);
+  assert.ok(sweeps > 0);
+});

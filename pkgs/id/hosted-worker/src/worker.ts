@@ -80,6 +80,9 @@ export { PublicPlaneDO } from "./public-plane-do.ts";
 // (jurisdiction, hash shard), called only by UserDO and the scheduled
 // handler with an internal header the front door never forwards.
 export { BlobHolderDO } from "./blob-holder-do.ts";
+/** The hourly trigger that runs only the holder and meter steps;
+ * `23 *\/6 * * *` also runs the publication sweep (wrangler.toml). */
+const BACKGROUND_CRON = "41 * * * *";
 import { HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
 import { holderTick, type HolderDriverEnv } from "./blob-holder-backfill.ts";
 import { HDR_METER_ROLLUP, meterTick, type MeterDriverEnv } from "./meter-rollup.ts";
@@ -632,7 +635,7 @@ export default {
    * calls, the one place the sweep header is ever set. An
    * unconfigured public plane skips the tick; a configured plane
    * whose sweep fails fails the invocation loudly. */
-  async scheduled(_event: { cron: string }, env: Env): Promise<void> {
+  async scheduled(event: { cron: string }, env: Env): Promise<void> {
     // #29536: one bounded step of the plaintext blob holder backfill
     // and sweeps. Its failures are its own and never stop the
     // publication sweep below.
@@ -648,6 +651,13 @@ export default {
       console.error("meter rollup tick failed", e instanceof Error ? e.message : String(e));
     });
     const background = Promise.all([holders, meters]);
+    // The holder and meter steps run on every trigger (hourly, so a
+    // pass reaches 4,800 bindings a day); the publication sweep keeps
+    // its own six-hourly trigger.
+    if (event.cron === BACKGROUND_CRON) {
+      await background;
+      return;
+    }
     if (!env.PUBLIC_PLANE || typeof env.PUBLIC_PLANE.get !== "function") {
       await background;
       return;
