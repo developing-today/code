@@ -32,9 +32,16 @@ node bin/run-e2e.mjs --tier 1,2 --suite platforms,permissions --timeout 30000
 node bin/run-e2e.mjs --test renderer --json -
 ```
 
+### Live Endpoint Override & Environment Options
+
+- `--branch-name <name>`: Explicit git branch name for Drive parity lookups.
+- `--timeout <ms>`: Per-test timeout in milliseconds (defaults: `180000` live, `30000` `--self-test`).
+- `E2E_TARGET_REPO` / `E2E_FLEET_REPO`: Environment overrides for `--target-repo` / `--fleet-repo` defaults.
+- Live endpoint overrides (supplying any endpoint flag disables automatic `id serve` boot): `--http-url <url>`, `--html-url <url>`, `--gopher-addr <host:port>`, `--gemini-addr <host:port>`, `--gemini-alt-addr <host:port>`, `--gemini-fingerprint <64-hex>`, `--gemini-alt-fingerprint <hex>`, `--telnet-addr <host:port>`, `--ssh-addr <host:port>`, `--ssh-host-key <SHA256:...>`, and `--no-auto-serve`.
+
 ### Exit Codes
 
-- `0`: Selected test count `> 0` and `failed === 0 && errored === 0`, or `--list`/`--help`, or 100% `--self-test` pass.
+- `0`: Selected test count `> 0` and `failed === 0 && errored === 0`, or `--list`/`--help`/`-h`, or 100% `--self-test` pass.
 - `1`: One or more tests failed/errored, or a self-test check / negative mutation escaped.
 - `2`: Invalid CLI flags, suite schema validation error, or filter matched `0` tests (outside `--list`).
 
@@ -44,8 +51,11 @@ node bin/run-e2e.mjs --test renderer --json -
 
 | Module                     | Purpose                                                                                                                                                                                                                                                                                                                                                                             |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bin/run-e2e.mjs`          | Executable CLI entrypoint (`--tier`, `--suite`, `--all`, `--test`, `--target-repo`, `--fleet-repo`, `--base-ref`, `--head-ref`, `--drive-mode`, `--drive-path`, `--json <path\|->`, `--list`, `--self-test`, `--timeout`, `--help`).                                                                                                                                                |
-| `lib/runner.mjs`           | Uniform test execution engine (`createTestContext`, `runTests`, `formatHumanSummary`).                                                                                                                                                                                                                                                                                              |
+| `bin/run-e2e.mjs`          | Executable CLI entrypoint (`--tier`, `--suite`, `--all`, `--test`, `--target-repo`, `--fleet-repo`, `--base-ref`, `--head-ref`, `--branch-name`, `--drive-mode`, `--drive-path`, `--json <path\|->`, `--list`, `--self-test`, `--timeout`, `--http-url`, `--html-url`, `--gopher-addr`, `--gemini-addr`, `--gemini-alt-addr`, `--gemini-fingerprint`, `--gemini-alt-fingerprint`, `--telnet-addr`, `--ssh-addr`, `--ssh-host-key`, `--no-auto-serve`, `--help`, `-h`). |
+| `lib/runner.mjs`           | Uniform test execution engine (`createTestContext`, `runTests`, `formatHumanSummary`, `cleanupActiveTestTempDirsSync`).                                                                                                                                                                                                                                                             |
+| `lib/live_bootstrap.mjs`   | Mode-3 live multi-protocol `id serve` bootstrapper and spec-compliant test input staging (`bootstrapLiveIdServers`, `buildLiveTestInputArtifacts`, `blake3Bytes`); spawns only the real compiled `id` binary and is never called from `runTests()` or `--self-test`.                                                                                                              |
+| `suites/registry.mjs`      | Suite discovery, filtering, and feature-coverage accounting (`discoverSuites`, `filterTests`, `computeFeatureCoverage`).                                                                                                                                                                                                                                                            |
+| `self-test/harness.mjs`    | 4-phase self-test oracle runner and summary formatter (`runSelfTest`, `formatSelfTestSummary`).                                                                                                                                                                                                                                                                                     |
 | `lib/assertions.mjs`       | Structured error classes (`MissingArtifactError`, `E2EAssertionError`, `TimeoutError`, `ProtocolViolationError`) and assertion helpers (`assertZeroEscBytes`, `assertNoViolations`, `assertHasViolation`, etc.).                                                                                                                                                                    |
 | `lib/targets.mjs`          | Toolchain PATH bootstrap, canonical suite/tier constants, read-only target discovery (`discoverTargets`, `requireAppTarget`, `requireWasmTarget`, `requireCratePath`, `requireEndpoint`).                                                                                                                                                                                           |
 | `lib/probes/wasm.mjs`      | `wasm-tools validate` + `print` zero-import verification, all 15 `web_*` (and `plaza_*`) ABI v1 export checks, `WasmAppSession`, `runWebWasmLifecycle`, Screen/Semantic JSON v1 validation (`length` vs `len`), and pure-JS synthetic WASM encoder (`buildSyntheticWasm`).                                                                                                          |
