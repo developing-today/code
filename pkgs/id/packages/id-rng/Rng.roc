@@ -227,6 +227,37 @@ Rng := {}.{
         }
     }
 
+    ## Opt-in balanced inclusive range draw in `[min, max]` for deterministic games.
+    ## Rejects `min > max` with `InvertedRange` and the full U64 range (`0..U64 max`)
+    ## with `RangeTooLarge` to avoid span overflow. Not for cryptographic use.
+    draw_balanced_range : U64, U64, U64 -> Try({ state : U64, value : U64 }, [InvertedRange, RangeTooLarge, RejectionLimit])
+    draw_balanced_range = |state, min, max| {
+        if min > max {
+            Err(InvertedRange)
+        } else if min == 0 and max == 18446744073709551615.U64 {
+            Err(RangeTooLarge)
+        } else {
+            span = (max - min) + 1
+            match draw_balanced_index(state, span) {
+                Err(EmptyRange) => Err(InvertedRange)
+                Err(RejectionLimit) => Err(RejectionLimit)
+                Ok(draw) => Ok({ state: draw.state, value: min + draw.index })
+            }
+        }
+    }
+
+    ## Pick one element uniformly using balanced rejection sampling without removing
+    ## it from the list. Returns `EmptyList` when empty without advancing state.
+    pick_balanced : U64, List(a) -> Try({ state : U64, item : a }, [EmptyList, RejectionLimit])
+    pick_balanced = |state, items| match List.first(items) {
+        Err(_) => Err(EmptyList)
+        Ok(fallback) => match draw_balanced_index(state, List.len(items)) {
+            Err(EmptyRange) => Err(EmptyList)
+            Err(RejectionLimit) => Err(RejectionLimit)
+            Ok(draw) => Ok({ state: draw.state, item: List.get(items, draw.index) ?? fallback })
+        }
+    }
+
     draw_legacy_prefix : U64, List(a), U64 -> { state : U64, cards : List(a), left : List(a) }
     draw_legacy_prefix = |state, deck, count| {
         List.fold(List.take_first(deck, count), { state, left: deck, cards: List.with_capacity(count) }, |acc, fallback| {

@@ -277,3 +277,27 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    seed = Rng.initialize(42)
+    match (
+        Rng.draw_balanced_range(seed, 10, 20),
+        Rng.draw_balanced_range(seed, 7, 7),
+        Rng.draw_balanced_range(seed, 9, 4),
+        Rng.draw_balanced_range(seed, 0, 18446744073709551615.U64),
+        Rng.pick_balanced(seed, ["north", "east", "south", "west"]),
+        Rng.pick_balanced(seed, []),
+    ) {
+        (
+            Ok(ranged),
+            Ok(singleton),
+            Err(InvertedRange),
+            Err(RangeTooLarge),
+            Ok(picked),
+            Err(EmptyList),
+        ) => ranged.value >= 10 and ranged.value <= 20
+            and singleton.value == 7
+            and (picked.item == "north" or picked.item == "east" or picked.item == "south" or picked.item == "west")
+        _ => Bool.False
+    }
+}
