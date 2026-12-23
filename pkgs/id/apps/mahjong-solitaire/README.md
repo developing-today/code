@@ -69,7 +69,7 @@ set to `"??"` while covered), `left`, `selected` (`0` when none), `has_pair`,
 ## Manifest and capabilities
 
 In `app.toml`, `mahjong-solitaire` declares `route = "/mahjong-solitaire"`,
-`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface =
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface =
 "text"`, `line_mode = true`, `wasm_bundle = "web/mahjong-solitaire-web.wasm"`,
 `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
 
