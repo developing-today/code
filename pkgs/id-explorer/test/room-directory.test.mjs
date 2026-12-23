@@ -5,12 +5,12 @@ import {roomPath,roomResponse} from "../src/room-directory.mjs";
 const origin="https://games.example", remote="https://other.example";
 const key="u-"+"1".repeat(64);
 const code="p1.cairn."+"b".repeat(32)+"."+"c".repeat(64)+".4";
-function fixture() {
+function fixture(admit=()=>true) {
   const seats=new Map();
   const request=(method,body,params="",actor={id:key},upstream,from=origin)=>
     roomResponse(new Request(origin+roomPath+"?game=cairn&version=1"+params,
       {method,headers:{origin:from,"content-type":"application/json"},body:JSON.stringify(body)}),
-      seats,actor,()=>true,remote,upstream);
+      seats,actor,admit,remote,upstream);
   return {seats,request};
 }
 const offer={code,action:"publish",public:true};
@@ -98,4 +98,18 @@ test("Two independent Workers retrieve public seats without audience credentials
   const page=await response.json();
   assert.equal(page.rooms[0].code,code);
   assert.equal(page.source,site);
+});
+
+test("posting quota cannot strand a public seat or let others withdraw it",async()=>{
+  let budget=1;
+  const {request,seats}=fixture(()=>budget-->0);
+  const close={action:"withdraw",code};
+  assert.equal((await request("POST",offer)).status,200);
+  assert.equal((await request("POST",offer)).status,429);
+  assert.equal((await request("POST",close,"",{id:"u-"+"2".repeat(64)})).status,429);
+  assert.equal((await request("POST",{...close,code:code.replace("bbb","aaa")})).status,429);
+  assert.equal(seats.size,1);
+  assert.equal((await request("POST",close)).status,200);
+  assert.equal(seats.size,0);
+  assert.equal((await request("POST",offer)).status,429);
 });
