@@ -44,6 +44,23 @@ Rle := {}.{
         }
     }
 
+    Summary := { expanded_bytes : U64, input_runs : U64, canonical_runs : U64 }.{}
+
+    ## Inspect validated run counts without expanding or normalizing data.
+    summarize : List(Run), U64 -> Try(Summary, Failure)
+    summarize = |runs, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(reason)
+        Ok(expanded_bytes) => match List.first(runs) {
+            Err(_) => Ok({ expanded_bytes, input_runs: 0, canonical_runs: 0 })
+            Ok(first) => {
+                counted = List.fold(List.drop_first(runs, 1), { value: first.value, count: 1.U64 }, |state, next|
+                    if state.value == next.value { state }
+                    else { value: next.value, count: state.count + 1 })
+                Ok({ expanded_bytes, input_runs: List.len(runs), canonical_runs: counted.count })
+            }
+        }
+    }
+
     ## Canonicalize repeated runs without constructing the expanded bytes.
     normalize : List(Run), U64 -> Try(List(Run), Failure)
     normalize = |runs, max_bytes| match decoded_len(runs, max_bytes) {
@@ -93,6 +110,47 @@ Rle := {}.{
                     if end >= stop { Break(next) } else { Continue(next) }
                 })
                 Ok(result.bytes)
+            }
+    }
+
+    ## Return a canonical run window without expanding bytes. Validate
+    ## the entire source, including any suffix outside the window.
+    slice_runs : List(Run), U64, U64, U64 -> Try(List(Run), WindowFailure)
+    slice_runs = |runs, offset, length, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(WindowFailure.Malformed(reason))
+        Ok(total) => if offset > total { Err(WindowFailure.Outside) }
+            else if length > total - offset { Err(WindowFailure.Outside) }
+            else if length == 0 { Ok([]) }
+            else {
+                stop = offset + length
+                result = List.fold_until(runs, { at: 0.U64, clipped: [] }, |prior, run| {
+                    end = prior.at + run.count
+                    take_start = if prior.at > offset { prior.at } else { offset }
+                    take_end = if end < stop { end } else { stop }
+                    clipped = if take_end > take_start {
+                        List.append(prior.clipped, { value: run.value, count: take_end - take_start })
+                    } else { prior.clipped }
+                    next = { at: end, clipped }
+                    if end >= stop { Break(next) } else { Continue(next) }
+                })
+                match normalize(result.clipped, length) {
+                    Ok(canonical) => Ok(canonical)
+                    Err(reason) => Err(WindowFailure.Malformed(reason))
+                }
+            }
+    }
+
+    ## Read a single expanded byte without allocating an output list.
+    ## A malformed suffix is still refused even for the first byte.
+    byte_at : List(Run), U64, U64 -> Try(U8, WindowFailure)
+    byte_at = |runs, offset, max_bytes| match decoded_len(runs, max_bytes) {
+        Err(reason) => Err(WindowFailure.Malformed(reason))
+        Ok(total) => if offset >= total { Err(WindowFailure.Outside) }
+            else {
+                found = List.fold_until(runs, { remaining: offset, byte: Err(WindowFailure.Outside) }, |prior, run|
+                    if prior.remaining < run.count { Break({ ..prior, byte: Ok(run.value) }) }
+                    else { Continue({ ..prior, remaining: prior.remaining - run.count }) })
+                found.byte
             }
     }
 

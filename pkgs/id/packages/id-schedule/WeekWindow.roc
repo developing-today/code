@@ -108,7 +108,66 @@ WeekWindow := {}.{
             Ok(final.ranges)
         }
     }
+
+    ## Closed intervals in one Monday-origin week, as the complement of
+    ## open_ranges. Full week coverage has no closed intervals.
+    closed_ranges : List(Window) -> Try(List(Range), ManyFailure)
+    closed_ranges = |windows| match open_ranges(windows) {
+        Err(reason) => Err(reason)
+        Ok(open_intervals) => {
+            initial : { cursor : U64, gaps : List(Range) }
+            initial = { cursor: 0, gaps: [] }
+            final = List.fold(open_intervals, initial, |state, interval| {
+                gaps = if state.cursor < interval.start {
+                    List.append(state.gaps, { start: state.cursor, stop: interval.start })
+                } else { state.gaps }
+                { cursor: interval.stop, gaps }
+            })
+            if final.cursor < 10_080 {
+                Ok(List.append(final.gaps, { start: final.cursor, stop: 10_080 }))
+            } else { Ok(final.gaps) }
+        }
+    }
+
+    Span := { start : U64, length : U64 }.{}
+
+    ## Return the longest repeating open span, joining across Sunday
+    ## midnight. Equal lengths choose the earliest start in the week.
+    longest_span : List(Window) -> Try(Span, ManyFailure)
+    longest_span = |windows| match open_ranges(windows) {
+        Err(reason) => Err(reason)
+        Ok(ranges) => Ok(longest_in_ranges(ranges))
+    }
+
+    Gap := [NoGap, ClosedSpan(Span)].{}
+
+    ## Return the longest continuous closed span over the repeating week.
+    ## Join the week boundary and choose the earliest start on ties.
+    longest_gap : List(Window) -> Try(Gap, ManyFailure)
+    longest_gap = |windows| match closed_ranges(windows) {
+        Err(reason) => Err(reason)
+        Ok(ranges) => if List.is_empty(ranges) { Ok(Gap.NoGap) }
+            else { Ok(Gap.ClosedSpan(longest_in_ranges(ranges))) }
+    }
 }
+
+longest_in_ranges : List(WeekWindow.Range) -> WeekWindow.Span
+longest_in_ranges = |ranges| {
+    best = List.fold(ranges, { start: 0.U64, length: 0.U64 }, |current, range|
+        longer_span(current, { start: range.start, length: range.stop - range.start }))
+    count = List.len(ranges)
+    if count < 2 { best }
+    else match (List.first(ranges), List.get(ranges, count - 1)) {
+        (Ok(first), Ok(last)) => if first.start == 0 and last.stop == 10_080 {
+            longer_span(best, { start: last.start, length: 10_080 - last.start + first.stop })
+        } else { best }
+        _ => best
+    }
+}
+
+longer_span : WeekWindow.Span, WeekWindow.Span -> WeekWindow.Span
+longer_span = |left, right|
+    if right.length > left.length or (right.length == left.length and right.start < left.start) { right } else { left }
 
 covered_between : List(WeekWindow.Window), U64, U64 -> U64
 covered_between = |windows, start, stop| {

@@ -267,7 +267,11 @@ function list(sql, c) {
   const rows = sql.exec("SELECT * FROM save_heads WHERE kind=? AND name>? ORDER BY name LIMIT ?",
     c.kind, c.cursor ?? "", page + 1).toArray();
   const cursor = rows.length > page ? rows[page - 1].name : null;
-  return json({ items: rows.slice(0, page).map(item), cursor });
+  // Lease age must use the same clock that stamped save_heads.updated.
+  // Ordinary list responses keep their original shape.
+  const result = { items: rows.slice(0, page).map(item), cursor };
+  if (c.includeServerTime === true) result.serverTime = Date.now();
+  return json(result);
 }
 
 function compactTombstones(sql, now, { graceMs = DEFAULT_TOMBSTONE_GRACE_MS, limit = 256, minGraceMs = MIN_REPLAY_GRACE_MS } = {}) {
@@ -327,7 +331,7 @@ async function read(state, bucket, row, c, request) {
   if (rangeSpec != null) {
     const res = parseRangeHeader(rangeSpec, row.size);
     if (res.error === 416) {
-      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}` });
+      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}`, "accept-ranges": "bytes" });
     }
     if (res.error) return fail(400, "Invalid Range header.");
     parsedRange = res.range;
@@ -335,7 +339,7 @@ async function read(state, bucket, row, c, request) {
     const off = c.offset ?? 0;
     const len = c.length ?? (row.size - off);
     if (row.size === 0 || off >= row.size || len === 0) {
-      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}` });
+      return fail(416, "Requested range not satisfiable.", { "content-range": `bytes */${row.size}`, "accept-ranges": "bytes" });
     }
     parsedRange = { start: off, end: Math.min(off + len - 1, row.size - 1) };
   }

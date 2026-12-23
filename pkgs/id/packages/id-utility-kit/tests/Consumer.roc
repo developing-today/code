@@ -2,6 +2,26 @@ import util.Workspace
 
 Consumer := {}.{}
 
+# Stable sequence selections do not move to a new result after eviction.
+expect {
+    first = Workspace.record_entry(Workspace.initial(2), "first", "1", "one")
+    second = Workspace.record_entry(first, "second", "2", "two")
+    match Workspace.pin_recent(second, SlotA, 1) {
+        Ok(left) => {
+            latest = Workspace.record_entry(left, "third", "3", "three")
+            match Workspace.pin_recent(latest, SlotB, 2) {
+                Ok(both) =>
+                    both.slot_a == Pinned({ seq: 1, label: "first", input: "1", summary: "one" })
+                        and both.slot_b == Pinned({ seq: 2, label: "second", input: "2", summary: "two" })
+                        and Workspace.pin_recent(both, SlotB, 1) == Err(HistoryEntryNotFound)
+                        and Workspace.pin_recent(Workspace.clear_history(both), SlotA, 3) == Err(HistoryEntryNotFound)
+                Err(_) => Bool.False
+            }
+        }
+        Err(_) => Bool.False
+    }
+}
+
 # Oracle: initial workspace starts empty, with no presets, history, slots, or undo/redo entries.
 expect {
     ws = Workspace.initial(4)
@@ -312,5 +332,105 @@ split_lines = |text| {
             Err(_) => ""
         }
         List.append(acc.lines, tail)
+    }
+}
+
+# Independently enumerate the visible sequence window after repeated writes.
+# Clearing history must preserve the sequence even if no entries are retained.
+expect {
+    List.all([0, 1, 2, 3, 4, 5], |cap|
+        List.all([0, 1, 2, 3, 4, 5, 6, 7, 8], |count| {
+            timeline : List(U64)
+            timeline = [1, 2, 3, 4, 5, 6, 7, 8]
+            written = List.fold(List.keep_if(timeline, |seq| seq <= count), Workspace.initial(cap), |ws, seq|
+                Workspace.record_entry(ws, U64.to_str(seq), "in", "out"))
+            newest_first : List(U64)
+            newest_first = [8, 7, 6, 5, 4, 3, 2, 1]
+            expected = List.keep_if(newest_first, |seq| if seq <= count { count - seq < cap } else { Bool.False })
+            actual = List.map(Workspace.recent_entries(written), |entry| entry.seq)
+            cleared = Workspace.clear_history(written)
+            resumed = Workspace.record_entry(cleared, "after", "in", "out")
+            expected_resumed = if cap == 0 { [] } else { [count + 1] }
+            actual == expected and
+                cleared.next_seq == count + 1 and
+                Workspace.recent_entries(cleared) == [] and
+                List.map(Workspace.recent_entries(resumed), |entry| entry.seq) == expected_resumed and
+                resumed.next_seq == count + 2
+        }))
+}
+
+# Loading a preset branches the active timeline but must not rewind
+# the preset list, run history, comparison slots or sequence counter.
+expect {
+    initial = Workspace.with_caps({ input: "base", summary: "0" }, 2, 2)
+    entered = Workspace.commit(initial, { input: "later", summary: "1" })
+    recorded = Workspace.record_entry(entered, "run", "later", "1")
+    recent = Workspace.recent_entries(recorded)
+    match (Workspace.undo(recorded), List.get(recent, 0)) {
+        (Ok(before), Ok(entry)) => {
+            pinned = Workspace.pin_slot_a(before, entry)
+            match Workspace.save_preset(pinned, "picked", "choice", "2") {
+                Ok(with_preset) => match Workspace.load_preset(with_preset, "picked") {
+                    Ok(loaded) => match Workspace.undo(loaded) {
+                        Ok(back) =>
+                            Workspace.can_redo(with_preset)
+                                and !Workspace.can_redo(loaded)
+                                and loaded.active == { input: "choice", summary: "2" }
+                                and back.active == initial.active
+                                and Workspace.list_presets(back) == Workspace.list_presets(with_preset)
+                                and Workspace.recent_entries(back) == recent
+                                and back.slot_a == Pinned(entry)
+                                and back.slot_b == Empty
+                                and back.next_seq == recorded.next_seq
+                        Err(_) => Bool.False
+                    }
+                    Err(_) => Bool.False
+                }
+                Err(_) => Bool.False
+            }
+        }
+        _ => Bool.False
+    }
+}
+
+# Calculator adapters need one successful action to update the active snapshot
+# and record the exact same result, even when history retention is disabled.
+expect {
+    initial : Workspace.Snapshot
+    initial = { input: "before", summary: "1" }
+    result : Workspace.Snapshot
+    result = { input: "2 + 3", summary: "5" }
+    List.all([0.U64, 1, 4], |cap| {
+        ws = Workspace.with_caps(initial, cap, 1)
+        finished = Workspace.finish_calculation(ws, "addition", result)
+        expected = if cap == 0 { [] } else { [{ seq: 1.U64, label: "addition", input: "2 + 3", summary: "5" }] }
+        finished.active == result and finished.next_seq == 2
+            and Workspace.recent_entries(finished) == expected
+            and match Workspace.undo(finished) {
+                Ok(back) => back.active == initial and Workspace.recent_entries(back) == expected
+                Err(_) => Bool.False
+            }
+    })
+}
+
+# Percent escapes written by a caller stay distinct from actual separators
+# and UTF-8 labels, with the human-facing names preserved as JSON values.
+expect {
+    ws = Workspace.initial(1)
+    match Workspace.save_preset(ws, "café", "2", "ok") {
+        Ok(first) => match Workspace.save_preset(first, "caf%C3%A9", "3", "also ok") {
+            Ok(both) => {
+                plain = Workspace.to_graph_records(both, "app:a")
+                escaped = Workspace.to_graph_records(both, "app%3Aa")
+                Str.contains(plain, "id.utility/v1:app%3Aa:preset:caf%C3%A9\tname\t\"café\"")
+                    and Str.contains(plain, "id.utility/v1:app%3Aa:preset:caf%25C3%25A9\tname\t\"caf%C3%A9\"")
+                    and Str.contains(escaped, "id.utility/v1:app%253Aa:preset:caf%C3%A9\tapp_id\t\"app%3Aa\"")
+                    and !Str.contains(escaped, "id.utility/v1:app%3Aa:")
+                    and List.len(split_lines(plain)) == 10
+                    and List.len(split_lines(escaped)) == 10
+            }
+            Err(_) => Bool.False
+        }
+        Err(_) => Bool.False
     }
 }

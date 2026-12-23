@@ -893,6 +893,7 @@ window.__idWasmHost = Object.freeze({
         <a href="/apps/decks">Decks</a>
         <a href="/obsidian/editor">Notes</a>
         <a href="/phpbb/board/general">Forum</a>
+        <a href="/hosting-console" id="link-hosting-console">LAN &amp; Persistence</a>
       </nav>
       <ul id="open-tabs-list">
 {open_tabs_html}      </ul>

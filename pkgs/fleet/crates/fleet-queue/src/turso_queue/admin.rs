@@ -9,14 +9,8 @@ use super::*;
 
 mod health_lease_recovery;
 pub(crate) use health_lease_recovery::*;
-
-fn blocked_deps_snapshot(row: &Value) -> Arg {
-    match row.get("blocked_deps") {
-        None | Some(Value::Null) => Arg::Null,
-        Some(Value::String(raw)) => Arg::Text(raw.clone()),
-        Some(value) => Arg::Text(value.to_string()),
-    }
-}
+mod small_helpers;
+pub(crate) use small_helpers::{blocked_deps_snapshot, follow_on_key};
 
 pub(crate) fn verb_block(t: &TursoBackend, req: &Value) -> Value {
     let task_id = req_i64(req, "task_id").unwrap_or(0);
@@ -1574,17 +1568,6 @@ pub(crate) fn task_issue(payload: &Value, dedupe_key: &str) -> Option<i64> {
             let repo = payload.get("repo").and_then(|r| r.as_str())?;
             issue_number_for_repo(dedupe_key, repo)
         })
-}
-
-/// The follow-on fix key for a triage key: same family shape with
-/// the family swapped triage -> fix. None for keys with no fix
-/// counterpart (maintenance, pr families).
-pub(crate) fn follow_on_key(triage_key: &str) -> Option<String> {
-    if triage_key.contains(":triage:") && triage_key.contains(":issue:") {
-        Some(triage_key.replacen(":triage:", ":fix:", 1))
-    } else {
-        None
-    }
 }
 
 pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {

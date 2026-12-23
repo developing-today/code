@@ -76,19 +76,92 @@ EditSpan := {}.{
         replacement_bytes = Str.to_utf8(replacement)
         size = List.len(original_bytes)
         replacement_size = List.len(replacement_bytes)
-        if size > 4096 or replacement_size > 4096 { Err(ReplaceFailure.TooManyBytes) }
-        else if lo > hi or hi > size { Err(ReplaceFailure.InvalidRange) }
-        else if is_continuation(original_bytes, lo) or is_continuation(original_bytes, hi) {
-            Err(ReplaceFailure.SplitScalar)
-        } else if size - (hi - lo) + replacement_size > 4096 { Err(ReplaceFailure.TooManyBytes) }
-        else {
-            prefix = List.take_first(original_bytes, lo)
-            suffix = List.drop_first(original_bytes, hi)
-            # All three portions are complete valid UTF-8 scalar sequences.
-            Ok(Str.from_utf8_lossy(List.concat(List.concat(prefix, replacement_bytes), suffix)))
+        if replacement_size > 4096 { Err(ReplaceFailure.TooManyBytes) }
+        else { match checked_range(original_bytes, lo, hi) {
+            Err(reason) => Err(reason)
+            Ok(_) => if size - (hi - lo) + replacement_size > 4096 { Err(ReplaceFailure.TooManyBytes) }
+                else {
+                    prefix = List.take_first(original_bytes, lo)
+                    suffix = List.drop_first(original_bytes, hi)
+                    # All three portions are complete valid UTF-8 scalar sequences.
+                    Ok(Str.from_utf8_lossy(List.concat(List.concat(prefix, replacement_bytes), suffix)))
+                }
+        } }
+    }
+
+    ## Read a half-open slice without rounding either endpoint.
+    slice_exact : Str, U64, U64 -> Try(Str, ReplaceFailure)
+    slice_exact = |text, lo, hi| {
+        bytes = Str.to_utf8(text)
+        match checked_range(bytes, lo, hi) {
+            Err(reason) => Err(reason)
+            Ok(_) => Ok(Str.from_utf8_lossy(List.take_first(List.drop_first(bytes, lo), hi - lo)))
         }
     }
 
+
+    ## Translate a scalar-aligned UTF-8 byte offset into UTF-16 code units.
+    byte_to_utf16 : Str, U64 -> Try(U64, ReplaceFailure)
+    byte_to_utf16 = |text, offset| {
+        bytes = Str.to_utf8(text)
+        match checked_range(bytes, offset, offset) {
+            Err(reason) => Err(reason)
+            Ok(_) => Ok(List.fold(List.take_first(bytes, offset), 0.U64, |units, byte|
+                if byte >= 240 { units + 2 }
+                else if byte < 128 or byte >= 192 { units + 1 }
+                else { units }))
+        }
+    }
+
+    ## Convert a browser UTF-16 position to bytes without splitting a surrogate pair.
+    utf16_to_byte : Str, U64 -> Try(U64, ReplaceFailure)
+    utf16_to_byte = |text, offset| {
+        if Str.count_utf8_bytes(text) > 4096 { Err(ReplaceFailure.TooManyBytes) }
+        else { seek_utf16(Str.to_utf8(text), 0, offset) }
+    }
+
+
+    ## Translate both endpoints of a half-open browser selection in one scan.
+    ## Reject reversed ranges and selections inside surrogate pairs.
+    utf16_range_to_bytes : Str, U64, U64 -> Try(ByteRange, ReplaceFailure)
+    utf16_range_to_bytes = |text, lo, hi| {
+        if Str.count_utf8_bytes(text) > 4096 { Err(ReplaceFailure.TooManyBytes) }
+        else if lo > hi { Err(ReplaceFailure.InvalidRange) }
+        else {
+            bytes = Str.to_utf8(text)
+            match seek_utf16(bytes, 0, lo) {
+                Err(reason) => Err(reason)
+                Ok(start) => match seek_utf16(bytes, start, hi - lo) {
+                    Err(reason) => Err(reason)
+                    Ok(stop) => Ok({ start, stop })
+                }
+            }
+        }
+    }
+
+}
+
+seek_utf16 : List(U8), U64, U64 -> Try(U64, EditSpan.ReplaceFailure)
+seek_utf16 = |bytes, cursor_byte, left| {
+    if left == 0 { Ok(cursor_byte) }
+    else match List.get(bytes, cursor_byte) {
+        Err(_) => Err(EditSpan.ReplaceFailure.InvalidRange)
+        Ok(byte) => {
+            width = if byte < 128 { 1 } else if byte < 224 { 2 } else if byte < 240 { 3 } else { 4 }
+            units = if width == 4 { 2 } else { 1 }
+            if left < units { Err(EditSpan.ReplaceFailure.SplitScalar) }
+            else { seek_utf16(bytes, cursor_byte + width, left - units) }
+        }
+    }
+}
+
+checked_range : List(U8), U64, U64 -> Try({}, EditSpan.ReplaceFailure)
+checked_range = |bytes, lo, hi| {
+    size = List.len(bytes)
+    if size > 4096 { Err(EditSpan.ReplaceFailure.TooManyBytes) }
+    else if lo > hi or hi > size { Err(EditSpan.ReplaceFailure.InvalidRange) }
+    else if is_continuation(bytes, lo) or is_continuation(bytes, hi) { Err(EditSpan.ReplaceFailure.SplitScalar) }
+    else { Ok({}) }
 }
 
 is_continuation : List(U8), U64 -> Bool

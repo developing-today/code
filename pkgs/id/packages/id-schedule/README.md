@@ -64,3 +64,71 @@ that can fit the requested positive number of civil minutes in continuous
 weekly coverage. `Wait(0)` means it fits now; `NoSlot` means no start in the
 repeating week can fit. The calculation can retain coverage across Sunday
 midnight. It schedules nothing and does not account for clock changes.
+
+`Focus.remaining_timeline(plan, elapsed)` projects the remaining
+segments relative to the supplied elapsed time. It removes completed
+segments, clips an active segment at the current position, and keeps the
+original block numbers. A completed plan has no remaining segments.
+This is a resume preview; it neither starts a timer nor reads a clock.
+
+`WeekWindow.closed_ranges(windows)` reports sorted half-open gaps in
+weekly availability, with the same Monday-origin coordinates and
+validation as `open_ranges`. A fully covered week has no gaps. The
+preview does not read a clock or schedule anything.
+
+`WeekWindow.longest_span(windows)` returns the longest continuous open
+span, joining coverage across Sunday midnight where appropriate.
+`start` is a minute since Monday midnight and `length` is in civil
+minutes; an equal-length tie keeps the earliest start, and a fully
+covered week is reported from minute zero. This schedules nothing.
+
+`Focus.elapsed_for_work(plan, target)` returns the earliest elapsed time
+needed to complete a target number of work seconds, including completed
+intervening breaks. At the end of a block it returns the instant before
+the following break. An impossible target is refused. This reads no
+clock and does not start a timer.
+
+### Worked example: availability across midnight
+
+A window starting at Sunday 23:00 (day 6, minute 1380) with length
+120 covers Sunday 23:00 through Monday 01:00, excluding 01:00 itself.
+
+- `open_ranges` shows two pieces: `[0, 60)` and `[10020, 10080)`.
+  `closed_ranges` shows the remaining gap, `[60, 10020)`.
+- `covered_by_day` counts 60 minutes on Monday and 60 on Sunday.
+  `longest_span` still reports one continuous span starting at minute
+  10020 with length 120.
+- At Sunday 23:30, `next_slot` for 90 minutes returns `Wait(0)`:
+  the slot ends exactly at Monday 01:00. For 91 minutes it returns
+  `Wait(10050)`, because fitting it requires waiting for Sunday 23:00
+  in the next weekly cycle.
+
+These values are for a civil-week preview. The host is responsible for
+mapping the selected slot to real instants if it wants to set a timer.
+
+### Resume a focus timer during a break
+
+A two-block plan with ten seconds of work and a four-second break runs
+for 24 seconds: work at `[0, 10)`, break at `[10, 14)`, and work
+at `[14, 24)`. There is no break after the last block.
+
+At elapsed second 11:
+
+- `Focus.position` reports three seconds left in the break after block 1.
+- `Focus.progress` reports ten seconds of work, one second of break, one
+  completed block, and thirteen seconds left in the plan.
+- `Focus.remaining_timeline` reports the break at `[0, 3)` and block
+  2 at `[3, 13)`, relative to the resume point. Do not use these
+  offsets as absolute elapsed values.
+
+Save the plan and its elapsed seconds together. While paused, retain the
+saved elapsed value. On resume, add only the time the host has chosen to
+count since that resume, and derive all three views from that same value.
+If the host wants laptop sleep to advance the timer, it must record and
+apply that policy itself.
+
+`WeekWindow.longest_gap(windows)` reports the longest continuous
+closed span in the repeating civil week, joining Sunday to Monday
+when needed. The start is a minute since Monday midnight; equal
+lengths choose the earliest start. Fully covered weeks return
+`NoGap`. This is a preview and does not schedule anything.

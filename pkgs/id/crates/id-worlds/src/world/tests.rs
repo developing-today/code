@@ -13192,9 +13192,11 @@ mod schedule_tests {
         assert!(results[2].is_ok(), "{:?}", results[2]);
         assert!(actor.program_healthy);
         assert_eq!(journal.committed().len(), 2);
-        // The staged prefix commits as one batch: its append stamp
-        // plus the one staged event (#13938 item 1).
-        assert_eq!(*journal.batches.lock().unwrap(), vec![2]);
+        // The staged prefix commits as one batch (stamp + event1), and the
+        // trailing single-command `persist()` also commits as one batch
+        // (stamp + event2, #28258 item 1) with zero plain `append` calls.
+        assert_eq!(*journal.batches.lock().unwrap(), vec![2, 2]);
+        assert_eq!(*journal.appends.lock().unwrap(), 0);
     }
 
     /// A program that refuses host (system) events at the account's

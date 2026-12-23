@@ -57,14 +57,52 @@ Fog := {}.{
         if !valid(bounds) { Err(RegionFailure.State(Failure.InvalidBounds)) }
         else if List.len(state.tiles) != bounds.columns * bounds.rows {
             Err(RegionFailure.State(Failure.InvalidState))
-        } else if region.width == 0 or region.height == 0
-            or region.x >= bounds.columns or region.y >= bounds.rows {
-            Err(RegionFailure.InvalidRegion)
-        } else if region.width > bounds.columns - region.x or region.height > bounds.rows - region.y {
-            Err(RegionFailure.InvalidRegion)
-        } else {
-            Ok(tally_region(state, region, 0, 0, zero_summary))
+        } else if !valid_viewport(bounds, region) { Err(RegionFailure.InvalidRegion) }
+        else { Ok(tally_region(state, region, 0, 0, zero_summary)) }
+    }
+
+    ## Project only the viewport's statuses in local row-major order.
+    ## No terrain payload, map identity, or access decision is included.
+    view_region : State, Region -> Try(List(Tile), RegionFailure)
+    view_region = |state, region| {
+        bounds = state.bounds
+        if !valid(bounds) { Err(RegionFailure.State(Failure.InvalidBounds)) }
+        else if List.len(state.tiles) != bounds.columns * bounds.rows {
+            Err(RegionFailure.State(Failure.InvalidState))
+        } else if !valid_viewport(bounds, region) { Err(RegionFailure.InvalidRegion) }
+        else {
+            Ok(List.map_with_index(List.repeat(Bool.True, region.width * region.height), |_, index| {
+                row = region.y + index / region.width
+                column = region.x + index % region.width
+                List.get(state.tiles, row * bounds.columns + column) ?? Tile.Unseen
+            }))
         }
+    }
+
+    ViewAddressFailure := [InvalidBounds, InvalidRegion, OutsideViewport].{}
+
+    ## Convert a map cell to the local row-major offset used by view_region.
+    ## Geometry only: this does not load tile data or make an access decision.
+    view_offset : GridLine.Bounds, Region, GridLine.Cell -> Try(U64, ViewAddressFailure)
+    view_offset = |bounds, region, map_cell| {
+        if !valid(bounds) { Err(ViewAddressFailure.InvalidBounds) }
+        else if !valid_viewport(bounds, region) { Err(ViewAddressFailure.InvalidRegion) }
+        else if map_cell.x < region.x or map_cell.y < region.y { Err(ViewAddressFailure.OutsideViewport) }
+        else {
+            dx = map_cell.x - region.x
+            dy = map_cell.y - region.y
+            if dx >= region.width or dy >= region.height { Err(ViewAddressFailure.OutsideViewport) }
+            else { Ok(dy * region.width + dx) }
+        }
+    }
+
+    ## Convert a local row-major offset to its map cell.
+    view_cell : GridLine.Bounds, Region, U64 -> Try(GridLine.Cell, ViewAddressFailure)
+    view_cell = |bounds, region, offset| {
+        if !valid(bounds) { Err(ViewAddressFailure.InvalidBounds) }
+        else if !valid_viewport(bounds, region) { Err(ViewAddressFailure.InvalidRegion) }
+        else if offset >= region.width * region.height { Err(ViewAddressFailure.OutsideViewport) }
+        else { Ok({ x: region.x + offset % region.width, y: region.y + offset / region.width }) }
     }
 
     Change := { cell : GridLine.Cell, tile : Tile }.{}
@@ -132,6 +170,19 @@ Fog := {}.{
                 }
             })
         }
+    }
+
+    ViewChange := { offset : U64, tile : Tile }.{}
+
+    ## Dirty cells as local row-major indices, ready for a view_region buffer.
+    ## Keep the same map base and viewport; this is not a synchronization delta.
+    view_changes : State, State, Region, U64 -> Try(List(ViewChange), RegionDeltaFailure)
+    view_changes = |before, after, viewport, maximum| match changes_region(before, after, viewport, maximum) {
+        Err(reason) => Err(reason)
+        Ok(found) => Ok(List.map(found, |entry| {
+            offset: (entry.cell.y - viewport.y) * viewport.width + (entry.cell.x - viewport.x),
+            tile: entry.tile,
+        }))
     }
 
     ApplyFailure := [InvalidBounds, InvalidState, ChangeLimit, Outside, Unordered, Unchanged].{}
@@ -295,6 +346,12 @@ valid = |bounds| bounds.columns > 0 and bounds.rows > 0 and bounds.rows <= 4096 
 inside : GridLine.Bounds, GridLine.Cell -> Bool
 inside = |bounds, cell| cell.x < bounds.columns and cell.y < bounds.rows
 
+
+valid_viewport : GridLine.Bounds, Fog.Region -> Bool
+valid_viewport = |bounds, region|
+    region.width > 0 and region.height > 0
+    and region.x < bounds.columns and region.y < bounds.rows
+    and region.width <= bounds.columns - region.x and region.height <= bounds.rows - region.y
 
 same_tile : Fog.Tile, Fog.Tile -> Bool
 same_tile = |left, right| match (left, right) {

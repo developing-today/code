@@ -12,6 +12,7 @@ Model : {
     cells : List(Cell),
     turn : Str,
     ply_count : U64,
+    moves : List(Str),
     result : Str,
 }
 
@@ -59,6 +60,7 @@ initial = {
     cells: List.map(coordinates, |pt| { q: pt.q, r: pt.r, owner: "", axis: "" }),
     turn: "X",
     ply_count: 0,
+    moves: [],
     result: "",
 }
 
@@ -66,25 +68,72 @@ init : U64 -> Model
 init = |_seed| initial
 
 update : Model, U64, Str -> Model
-update = |model, _player, _event| model
+update = |model, _player, event| {
+    cmd = Str.trim(event)
+    if cmd == "reset" { initial } else { apply_token(model, cmd) }
+}
+
+apply_token : Model, Str -> Model
+apply_token = |model, cmd|
+    match Str.split_on(cmd, " ") {
+        [number, axis] => match U64.from_str(number) {
+            Ok(n) if n >= 1 and n <= 19 => {
+                cell = cell_at_index(model.cells, n - 1)
+                move(model, cell.q, cell.r, axis)
+            }
+            _ => model
+        }
+        _ => model
+    }
+
+draw_row : Model, I64 -> Str
+draw_row = |model, row| {
+    cells = List.fold(model.cells, [], |acc, c| if c.r == row { List.append(acc, c) } else { acc })
+    Str.join_with(List.map(cells, |c| {
+        n = cell_index(c) + 1
+        if c.owner != "" { "${c.owner}${c.axis}" }
+        else if n < 10 { "0${n.to_str()}" }
+        else { n.to_str() }
+    }), "  ")
+}
 
 view : Model -> Str
-view = |model| "Harbor Hex turn=${model.turn} ply=${model.ply_count.to_str()} result=${model.result}"
+view = |model| {
+    status = if model.result == "" { "Turn ${model.turn}" }
+        else if model.result == "draw" { "Draw" } else { "${model.result} wins!" }
+    Str.join_with([
+        "Harbor Hex  •  ${status}  •  ${model.ply_count.to_str()}/19",
+        "    ${draw_row(model, -2)}",
+        "  ${draw_row(model, -1)}",
+        draw_row(model, 0),
+        "  ${draw_row(model, 1)}",
+        "    ${draw_row(model, 2)}",
+        "X links west–east. O links north–south.",
+        "Enter cell and axis, e.g. 10 q",
+        "q ─   r ╲   s ╱    reset starts over",
+    ], "\n")
+}
 
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 records : Model -> Str
-records = |_model| ""
+records = |model| "{\"app_id\":\"harbor-hex\",\"moves\":${model.ply_count.to_str()},\"turn\":\"${model.turn}\",\"result\":\"${model.result}\"}"
 
 wants : Model -> Str
-wants = |_model| ""
+wants = |_model| "{}"
 
 snapshot : Model -> Str
-snapshot = |_model| ""
+snapshot = |model| Str.join_with(List.concat(["HH1"], model.moves), ";")
 
 restore : Str -> Model
-restore = |_snapshot| initial
+restore = |raw|
+    if List.len(Str.to_utf8(raw)) > 98 { initial }
+    else {
+        steps = List.drop_first(Str.split_on(raw, ";"), 1)
+        restored = List.fold(steps, initial, apply_token)
+        if snapshot(restored) == raw { restored } else { initial }
+    }
 
 ## Apply one placement. Invalid coordinates, axes, occupied cells, or a finished
 ## game are no-ops, which makes retries deterministic.
@@ -97,7 +146,8 @@ move = |model, q, r, axis|
         next_cells = List.map(model.cells, |cell|
             if cell.q == q and cell.r == r { { ..cell, owner: owner, axis: axis } } else { cell },
         )
-        placed = { ..model, cells: next_cells, turn: other(owner), ply_count: model.ply_count + 1 }
+        token = "${(index_of(coordinates, q, r, 0) + 1).to_str()} ${axis}"
+        placed = { ..model, moves: List.append(model.moves, token), cells: next_cells, turn: other(owner), ply_count: model.ply_count + 1 }
         if has_route(placed, owner) {
             { ..placed, result: owner }
         } else if List.all(placed.cells, |cell| cell.owner != "") {
@@ -368,4 +418,11 @@ expect {
     replay = List.fold(moves, initial, |model, item| move(model, item.q, item.r, item.axis))
     replay == List.fold(moves, initial, |model, item| move(model, item.q, item.r, item.axis))
         and replay.ply_count == 4
+}
+
+expect {
+    won = restore("HH1;1 q;2 s;5 q;3 s;10 q;4 s;15 q;6 s;19 q")
+    won.result == "X" and won.ply_count == 9 and restore(snapshot(won)) == won and
+        update(won, 1, "12 r") == won and update(won, 1, "reset") == initial and
+        restore("HH1;1 q;1 q") == initial
 }

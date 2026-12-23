@@ -70,16 +70,40 @@ Contrast := {}.{
             Ok(List.fold(candidates, Selection.NoMatch, |selected, front| match selected {
                 Selection.Chosen(_) => selected
                 Selection.NoMatch => {
-                    report = evaluate(front, background)
-                    allowed = match target {
-                        Target.AaNormal => report.aa_normal
-                        Target.AaLarge => report.aa_large
-                        Target.AaaNormal => report.aaa_normal
-                        Target.AaaLarge => report.aaa_large
-                    }
-                    if allowed { Selection.Chosen(front) } else { Selection.NoMatch }
+                    if meets_target(front, background, target) { Selection.Chosen(front) } else { Selection.NoMatch }
                 }
             }))
+        }
+    }
+
+    SurfacePaletteFailure := [EmptyBackgrounds, TooManyBackgrounds, TooManyCandidates].{}
+
+    ## Pick the first preferred foreground that passes on every background.
+    ## Accept 1–16 backgrounds and up to 64 preferred foregrounds.
+    first_meeting_all : List(Color), List(Color), Target -> Try(Selection, SurfacePaletteFailure)
+    first_meeting_all = |backgrounds, candidates, target| {
+        if List.is_empty(backgrounds) { Err(SurfacePaletteFailure.EmptyBackgrounds) }
+        else if List.len(backgrounds) > 16 { Err(SurfacePaletteFailure.TooManyBackgrounds) }
+        else if List.len(candidates) > 64 { Err(SurfacePaletteFailure.TooManyCandidates) }
+        else {
+            Ok(List.fold(candidates, Selection.NoMatch, |selected, front| match selected {
+                Selection.Chosen(_) => selected
+                Selection.NoMatch =>
+                    if List.all(backgrounds, |back| meets_target(front, back, target)) {
+                        Selection.Chosen(front)
+                    } else { Selection.NoMatch }
+            }))
+        }
+    }
+
+    meets_target : Color, Color, Target -> Bool
+    meets_target = |foreground, background, target| {
+        report = evaluate(foreground, background)
+        match target {
+            Target.AaNormal => report.aa_normal
+            Target.AaLarge => report.aa_large
+            Target.AaaNormal => report.aaa_normal
+            Target.AaaLarge => report.aaa_large
         }
     }
 

@@ -46,6 +46,23 @@ pub enum HostedCommand {
         #[command(flatten)]
         target: HostedTarget,
     },
+    /// Synchronize local-first graph events and offline outbox with the
+    /// central hosted store, advancing verbatim custody states.
+    Sync {
+        /// The hosted store.
+        #[command(flatten)]
+        target: HostedTarget,
+        /// Sync direction (`push`, `pull`, or `both`).
+        #[arg(long, default_value = "both")]
+        direction: String,
+    },
+    /// Inspect local-first and hosted verbatim custody states
+    /// (`saved`, `pending`, `accepted`, `retained-until`).
+    Custody {
+        /// The hosted store.
+        #[command(flatten)]
+        target: HostedTarget,
+    },
 }
 
 impl HostedCommand {
@@ -53,7 +70,11 @@ impl HostedCommand {
     #[must_use]
     pub const fn target(&self) -> &HostedTarget {
         match self {
-            Self::Heads { target } | Self::Push { target } | Self::Pull { target } => target,
+            Self::Heads { target }
+            | Self::Push { target }
+            | Self::Pull { target }
+            | Self::Sync { target, .. }
+            | Self::Custody { target } => target,
         }
     }
 }

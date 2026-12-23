@@ -20,14 +20,9 @@ use crate::wire_frame::{
     ErrorCode, FLAG_FRAGMENTED, FrameError, FrameKind, FrameV1, MAX_FRAME_BYTES, SCHEMA_MAJOR,
 };
 
-/// TLV key carrying the 1-byte [`WireProfile`] discriminant.
-pub const EXT_WIRE_PROFILE: u16 = 0x0020;
-/// TLV key carrying the 1-byte [`QosTier`] discriminant (`S3.21`).
-pub const EXT_QOS_TIER: u16 = 0x0021;
-/// TLV key carrying the 1-byte [`SyncState`] discriminant (`S3.22`).
-pub const EXT_SYNC_STATE: u16 = 0x0022;
-/// TLV key carrying a canonical postcard-encoded [`InterestScope`] (`S3.20`).
-pub const EXT_INTEREST_SCOPE: u16 = 0x0023;
+pub use id_wire::{
+    EXT_INTEREST_SCOPE, EXT_QOS_TIER, EXT_SYNC_STATE, EXT_WIRE_PROFILE,
+};
 /// TLV key reserved for [`crate::server_profile::ChunkHeader`] (`S3.19`).
 pub const EXT_CHUNK_META: u16 = 0x0024;
 
@@ -36,7 +31,7 @@ pub const EXT_CHUNK_META: u16 = 0x0024;
 pub const MAX_NEGOTIATION_PAYLOAD_BYTES: usize = 1024;
 
 /// Maximum byte length of a room identifier inside [`InterestScope`].
-pub const MAX_ROOM_ID_LEN: usize = 128;
+pub const MAX_ROOM_ID_LEN: usize = id_wire::THIN_MAX_ROOM_ID_BYTES;
 
 /// Maximum UTF-8 byte length of a rejection reason string.
 pub const MAX_REJECT_REASON_LEN: usize = 256;
@@ -354,44 +349,12 @@ impl InterestScope {
     }
 }
 
-/// Returns true if `ch` is an ASCII/Unicode control, BiDi override/isolate,
-/// zero-width space, or BOM character forbidden in wire identifiers.
-pub(crate) fn is_forbidden_id_char(ch: char) -> bool {
-    ch.is_control()
-        || matches!(
-            ch,
-            '\u{061c}'
-                | '\u{200b}'
-                | '\u{200e}'
-                | '\u{200f}'
-                | '\u{202a}'..='\u{202e}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{feff}'
-        )
-}
+pub(crate) use id_wire::is_forbidden_id_char;
 
 /// Validates a room identifier for bounded length and safe characters.
 pub fn validate_room_id(room_id: &str) -> Result<(), NegotiationError> {
-    if room_id.is_empty() {
-        return Err(NegotiationError::InterestViolation(
-            "room_id must not be empty".to_owned(),
-        ));
-    }
-    if room_id.len() > MAX_ROOM_ID_LEN {
-        return Err(NegotiationError::InterestViolation(format!(
-            "room_id length {} exceeds {MAX_ROOM_ID_LEN}",
-            room_id.len()
-        )));
-    }
-    if room_id
-        .chars()
-        .any(|ch| is_forbidden_id_char(ch) || ch.is_whitespace())
-    {
-        return Err(NegotiationError::InterestViolation(
-            "room_id must not contain control, BiDi, or whitespace characters".to_owned(),
-        ));
-    }
-    Ok(())
+    id_wire::validate_room_id(room_id)
+        .map_err(|err| NegotiationError::InterestViolation(err.to_string()))
 }
 
 /// Per-frame profile, QoS, sync-state, and interest metadata stored in TLVs `0x0020..=0x0023`.
@@ -634,6 +597,8 @@ pub struct CapabilityAccept {
 /// Rejection payload carried in `FrameKind::CapabilityNegotiation` (`kind = 0`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapabilityReject {
+    /// Selected/responded schema minor matching `FrameV1.minor`.
+    pub schema_minor: u16,
     /// Wire error code byte (`ErrorCode as u8`).
     pub code: u8,
     /// Human-readable bounded rejection reason.
@@ -971,6 +936,12 @@ impl NegotiatedSession {
                 feature: "fragmentation",
             });
         }
+        if self.profile == WireProfile::Thin && frame.flags != 0 {
+            return Err(NegotiationError::FeatureDisallowed {
+                profile: WireProfile::Thin,
+                feature: "nonzero_flags",
+            });
+        }
         if frame.extensions.len() > limits.max_extensions {
             return Err(NegotiationError::ExtensionLimit(format!(
                 "extension count {} exceeds limit {}",
@@ -979,6 +950,7 @@ impl NegotiatedSession {
             )));
         }
         let mut total_tlv_bytes = 0_usize;
+        let mut prev_key: Option<u16> = None;
         for (i, (key, value)) in frame.extensions.iter().enumerate() {
             if *key == 0 {
                 return Err(NegotiationError::Frame(FrameError::ReservedExtension));
@@ -988,6 +960,12 @@ impl NegotiatedSession {
                     "extension {key:#06x} appears more than once"
                 ))));
             }
+            if self.profile == WireProfile::Thin && prev_key.is_some_and(|prev| *key < prev) {
+                return Err(NegotiationError::InvalidMetadata(
+                    "Thin extension TLVs must be strictly sorted and unique".to_owned(),
+                ));
+            }
+            prev_key = Some(*key);
             if self.profile == WireProfile::Thin
                 && !matches!(*key, EXT_WIRE_PROFILE..=EXT_INTEREST_SCOPE)
             {
@@ -1423,6 +1401,11 @@ impl ProfileSession {
                 if reject.nonce != expected_nonce {
                     return Err(NegotiationError::NonceMismatch);
                 }
+                if frame.minor != reject.schema_minor {
+                    return Err(NegotiationError::Malformed(
+                        "frame minor disagrees with CapabilityReject schema_minor".to_owned(),
+                    ));
+                }
                 let bounded_reason = if reject.reason.len() > MAX_REJECT_REASON_LEN {
                     return Err(NegotiationError::Malformed(
                         "reject reason exceeds bound".to_owned(),
@@ -1491,9 +1474,22 @@ impl ProfileSession {
         }
     }
 
-    /// Build a canonical rejection frame for a failed negotiation attempt.
+    /// Build a canonical rejection frame for a failed negotiation attempt (`minor = 0`).
     pub fn build_reject_frame(
         err: &NegotiationError,
+        nonce: [u8; 16],
+        sender: [u8; 32],
+        recipient: Option<[u8; 32]>,
+        timestamp_ms: u64,
+    ) -> Result<FrameV1, NegotiationError> {
+        Self::build_reject_frame_with_minor(err, 0, nonce, sender, recipient, timestamp_ms)
+    }
+
+    /// Build a canonical rejection frame preserving `schema_minor` on both the
+    /// outer [`FrameV1`] header and [`CapabilityReject`] payload.
+    pub fn build_reject_frame_with_minor(
+        err: &NegotiationError,
+        schema_minor: u16,
         nonce: [u8; 16],
         sender: [u8; 32],
         recipient: Option<[u8; 32]>,
@@ -1508,10 +1504,11 @@ impl ProfileSession {
             reason.truncate(end);
         }
         NegotiationMessage::Reject(CapabilityReject {
+            schema_minor,
             code: err.error_code() as u8,
             reason,
             nonce,
         })
-        .to_frame(0, sender, recipient, timestamp_ms)
+        .to_frame(schema_minor, sender, recipient, timestamp_ms)
     }
 }

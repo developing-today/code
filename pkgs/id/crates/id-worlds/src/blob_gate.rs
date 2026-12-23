@@ -249,6 +249,11 @@ impl RefreshingWorlds {
     /// must not replace it: the error goes back to the caller to log, and
     /// every later decision keeps reading the previous fold until a rebuild
     /// succeeds.
+    ///
+    /// # Errors
+    ///
+    /// Returns the `Err` carried by `rebuilt` unchanged without replacing the
+    /// currently installed fold.
     pub fn try_refresh<E>(&self, rebuilt: Result<FoldedWorlds, E>) -> Result<(), E> {
         match rebuilt {
             Ok(next) => {
@@ -633,5 +638,136 @@ mod tests {
             !decide(&gate, &policy, &member, &blob(7), Request::Fetch),
             "a removed member loses fetch once a rebuild succeeds"
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptest_invariants {
+    use std::collections::{BTreeSet, HashMap, VecDeque};
+
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::groups::worlds::Worlds;
+
+    fn node_hash(id: u8) -> Hash {
+        Hash::from_bytes([id; 32])
+    }
+
+    proptest! {
+        #[test]
+        fn hashseq_children_parses_exact_32_byte_chunks_and_rejects_ragged_or_empty(
+            bytes in proptest::collection::vec(any::<u8>(), 0..=160),
+        ) {
+            let parsed = hashseq_children(&bytes);
+            if bytes.is_empty() || bytes.len() % 32 != 0 {
+                prop_assert!(parsed.is_empty());
+            } else {
+                let expected: Vec<Hash> = bytes
+                    .chunks_exact(32)
+                    .map(|chunk| {
+                        let mut arr = [0u8; 32];
+                        arr.copy_from_slice(chunk);
+                        Hash::from_bytes(arr)
+                    })
+                    .collect();
+                prop_assert_eq!(parsed, expected);
+            }
+        }
+
+        #[test]
+        fn build_reference_index_matches_transitive_closure_with_cycles_and_isolation(
+            edges in proptest::collection::vec((0u8..8, 0u8..8), 0..=24),
+            roots in proptest::collection::vec((0u8..8, 0u8..3), 0..=12),
+        ) {
+            let mut adj: HashMap<Hash, Vec<Hash>> = HashMap::new();
+            for (src, dst) in &edges {
+                adj.entry(node_hash(*src)).or_default().push(node_hash(*dst));
+            }
+            let root_pairs: Vec<(Hash, String)> = roots
+                .iter()
+                .map(|(node, world)| (node_hash(*node), format!("world-{world}")))
+                .collect();
+
+            let actual = build_reference_index(root_pairs.clone(), |h| {
+                adj.get(h).cloned().unwrap_or_default()
+            });
+
+            // Independent BFS reference closure per (root, world).
+            let mut expected: HashMap<Hash, BTreeSet<String>> = HashMap::new();
+            for (root_hash, world) in &root_pairs {
+                let mut seen: BTreeSet<Hash> = BTreeSet::new();
+                let mut queue: VecDeque<Hash> = VecDeque::new();
+                seen.insert(*root_hash);
+                queue.push_back(*root_hash);
+                while let Some(cur) = queue.pop_front() {
+                    expected.entry(cur).or_default().insert(world.clone());
+                    if let Some(children) = adj.get(&cur) {
+                        for child in children {
+                            if seen.insert(*child) {
+                                queue.push_back(*child);
+                            }
+                        }
+                    }
+                }
+            }
+
+            prop_assert_eq!(&actual, &expected);
+
+            // Idempotence: feeding the closure back into build_reference_index is a fixed point.
+            let flattened: Vec<(Hash, String)> = actual
+                .iter()
+                .flat_map(|(h, worlds)| worlds.iter().map(move |w| (*h, w.clone())))
+                .collect();
+            let reindexed = build_reference_index(flattened, |h| {
+                adj.get(h).cloned().unwrap_or_default()
+            });
+            prop_assert_eq!(reindexed, expected);
+        }
+
+        #[test]
+        fn refreshing_worlds_preserves_snapshots_and_ignores_failed_rebuilds(
+            initial_nodes in proptest::collection::btree_set(0u8..10, 0..=6),
+            next_nodes in proptest::collection::btree_set(0u8..10, 0..=6),
+            probe in 0u8..10,
+        ) {
+            let initial_refs: HashMap<Hash, BTreeSet<String>> = initial_nodes
+                .iter()
+                .map(|n| (node_hash(*n), BTreeSet::from(["world-a".to_owned()])))
+                .collect();
+            let next_refs: HashMap<Hash, BTreeSet<String>> = next_nodes
+                .iter()
+                .map(|n| (node_hash(*n), BTreeSet::from(["world-b".to_owned()])))
+                .collect();
+
+            let gate = RefreshingWorlds::new(FoldedWorlds::new(Worlds::empty(), initial_refs));
+            let snap = gate.snapshot().expect("unpoisoned lock returns snapshot");
+            let probe_hash = node_hash(probe);
+
+            let failed: Result<FoldedWorlds, &str> = Err("transient rebuild failure");
+            prop_assert_eq!(gate.try_refresh(failed), Err("transient rebuild failure"));
+            prop_assert_eq!(
+                gate.worlds_referencing(&probe_hash),
+                snap.worlds_referencing(&probe_hash)
+            );
+
+            let ok_rebuild: Result<FoldedWorlds, &str> =
+                Ok(FoldedWorlds::new(Worlds::empty(), next_refs));
+            prop_assert_eq!(gate.try_refresh(ok_rebuild), Ok(()));
+
+            let expected_initial = if initial_nodes.contains(&probe) {
+                vec!["world-a".to_owned()]
+            } else {
+                Vec::new()
+            };
+            let expected_next = if next_nodes.contains(&probe) {
+                vec!["world-b".to_owned()]
+            } else {
+                Vec::new()
+            };
+            prop_assert_eq!(snap.worlds_referencing(&probe_hash), expected_initial);
+            prop_assert_eq!(gate.worlds_referencing(&probe_hash), expected_next);
+        }
     }
 }

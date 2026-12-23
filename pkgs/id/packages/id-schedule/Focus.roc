@@ -16,6 +16,18 @@ Focus := {}.{
         Ok(_) => Ok(plan.work_seconds * plan.blocks)
     }
 
+    WorkTargetFailure := [InvalidPlan(Failure), BeyondWorkTotal].{}
+
+    ## Earliest elapsed second at which the plan reaches the work target.
+    ## At a block boundary, stop before the following break.
+    elapsed_for_work : Plan, U64 -> Try(U64, WorkTargetFailure)
+    elapsed_for_work = |plan, target| match work_total_seconds(plan) {
+        Err(reason) => Err(WorkTargetFailure.InvalidPlan(reason))
+        Ok(total) => if target > total { Err(WorkTargetFailure.BeyondWorkTotal) }
+            else if target == 0 { Ok(0) }
+            else { Ok(target + ((target - 1) / plan.work_seconds) * plan.break_seconds) }
+    }
+
     ## Seconds remaining until Finished, or zero once elapsed reaches the end.
     remaining_seconds : Plan, U64 -> Try(U64, Failure)
     remaining_seconds = |plan, elapsed| match validate_total(plan) {
@@ -66,6 +78,20 @@ Focus := {}.{
                 }
             })
             Ok(List.fold(per_block, [], |segments, next| List.concat(segments, next)))
+        }
+    }
+
+    ## Clip finished segments and make the supplied elapsed time zero.
+    ## Retain the original block numbers and kinds for a resume preview.
+    remaining_timeline : Plan, U64 -> Try(List(Segment), Failure)
+    remaining_timeline = |plan, elapsed| match timeline(plan) {
+        Err(reason) => Err(reason)
+        Ok(segments) => {
+            remaining = List.keep_if(segments, |segment| segment.end_seconds > elapsed)
+            Ok(List.map(remaining, |segment| {
+                start = if segment.start_seconds < elapsed { elapsed } else { segment.start_seconds }
+                { ..segment, start_seconds: start - elapsed, end_seconds: segment.end_seconds - elapsed }
+            }))
         }
     }
 

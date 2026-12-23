@@ -117,3 +117,26 @@ expect {
         _ => Bool.False
     }
 }
+
+prefix_cost_oracle : U64 -> U64
+prefix_cost_oracle = |steps| (steps / 2) * 5 + (steps % 2) * 2
+
+expect {
+    oracle_grid : GridPath.Bounds
+    oracle_grid = { columns: 2, rows: 1 }
+    List.all([1.U64, 2, 3, 64, 256], |walk_length| {
+        slots = List.repeat(Bool.True, walk_length)
+        alternating_walk = List.map_with_index(slots, |_, i| p(i % 2, 0))
+        List.all([0.U64, 1, 2, 3, 4, 5, 125, 127, 636, 637, 638], |budget| {
+            maximum_steps = List.fold_with_index(slots, 0.U64, |largest, _, steps|
+                if prefix_cost_oracle(steps) <= budget { steps } else { largest })
+            match GridPath.route_prefix(oracle_grid, alternating_walk, [3, 2], budget) {
+                Err(_) => Bool.False
+                Ok(estimated) =>
+                    estimated.cost == prefix_cost_oracle(maximum_steps)
+                    and List.map(estimated.cells, |cell| (cell.x, cell.y))
+                        == List.map(List.take_first(alternating_walk, maximum_steps + 1), |cell| (cell.x, cell.y))
+            }
+        })
+    })
+}
