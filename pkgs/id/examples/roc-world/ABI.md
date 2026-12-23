@@ -46,6 +46,25 @@ execution or replay, and a bundle that states no profile is a legacy
 bundle, admitted under the same legacy rule as a guest without the
 version getter.
 
+## Viewer projection contract (pre-v2)
+
+`id-worlds::program_bundle::Viewer` defines the tagged JSON value reserved for
+future viewer-scoped projection calls:
+
+```json
+{"kind":"seat","pid":7}
+{"kind":"role","pid":7,"role":"dealer"}
+{"kind":"spectator"}
+{"kind":"public_archive"}
+```
+
+The variants are distinct: a public archive is not a live spectator, and role
+identity includes both the participant id and the case-sensitive role string.
+Unknown fields and variants are rejected. This value only selects a projection;
+it does not prove who the viewer is. A host must select it from authenticated
+session state. ABI v1 has no viewer-scoped projection exports, and defining this
+wire value does not enable or negotiate ABI v2.
+
 ## Module and value conventions
 
 - The guest is an import-free Wasm32 module. It exports its linear memory as
@@ -133,24 +152,34 @@ subscriptions and outstanding one-shot requests. Version 1 uses this shape:
 ```
 
 The `v` field is optional for compatibility; when present it must be `1`.
+Duplicate JSON keys anywhere in the document are rejected at parse time
+(`id_core::json_unique::parse_json_without_duplicate_keys`), preventing
+last-wins collapsing of `v`, `subscribe`, `requests`, or request `args`.
 `subscribe` and `requests` may be omitted when empty. The complete document is
-limited to 64 KiB, with at most 64 subscriptions and 64 requests. Subscription
-specs and capability names are 1–64 bytes. A request has a unique
-program-chosen `id` (1–64 bytes, no control characters), a `cap` name, and
-optional `args` (at most 8 KiB of serialized JSON; absent means `null`). At
-most four distinct tick intervals may be requested. A malformed or over-limit
-document is a guest-program failure. The host answers a request with a
-participant-0 event such as
+limited to `MAX_WANTS_BYTES` (64 KiB), with at most `MAX_WANTS_ENTRIES` (64)
+subscriptions and 64 requests. Subscription specs and capability names are
+1–`MAX_NAME_BYTES` (64) bytes. A request has a unique program-chosen `id`
+(1–64 bytes, no control characters), a `cap` name, and optional `args` (when
+present, `args` must be a JSON object or `null` — numbers, strings, arrays,
+and booleans are rejected — and at most `MAX_ARGS_BYTES` / 8 KiB serialized;
+absent means `null`). At most `MAX_TICK_INTERVALS` (4) distinct `time.tick`
+intervals and at most `MAX_LOC_WATCHES` (4) concurrent `loc.watch`
+subscriptions (each enforcing `MIN_LOC_WATCH_INTERVAL_MS = 5000` ms) may be
+requested. A malformed or over-limit document is a guest-program failure. The
+host answers a request with a participant-0 event (capped at `MAX_EVENT_BYTES`
+/ 64 KiB; oversized results are replaced with `result_too_large`) such as
 `{"cap":"result","id":"r1","ok":true,"value":{"now":123}}`;
-failures use `"ok":false` and a stable `"error"` code. Refusal codes include
-`cap_denied`, `unknown_cap`, `bad_args`, `failed`, `actor_denied`,
-`outside_ceiling`, and `result_too_large`. Subscription events include
-`{"cap":"time.tick","interval":5000,"now":123}` and player joined/left
+failures use `"ok":false`, a stable `"error"` code, and an optional advisory
+`"reason"` string when the refusal provides one. The seven stable `CapErrorCode`
+wire values are `cap_denied`, `unknown_cap`, `bad_args`, `failed`,
+`actor_denied`, `outside_ceiling`, and `result_too_large`. Subscription events
+include `{"cap":"time.tick","interval":5000,"now":123}` and player joined/left
 events; refused subscriptions use a `cap: "subscription"` event with `spec`,
-`ok: false`, and an error code. Host events are journaled when the program
-accepts them, so replay feeds the same events back through `plaza_update`.
+`ok: false`, a stable `"error"` code, and an optional advisory `"reason"`
+string. Host events are journaled when the program accepts them, so replay
+feeds the same events back through `plaza_update`.
 
-The runtime provider catalog is:
+Core runtime providers in the v1 capability protocol include (see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../crates/id-caps/src/world_caps/catalog.rs`](../../crates/id-caps/src/world_caps/catalog.rs) for the full catalog, including additional host-dispatched providers such as `kv.{get,set,delete}`, `blob.{put,get,delete}`, `http.{fetch,request}`, `ws.{connect,send,close}`, `net.{connect,send,close}`, `notify`, `device.info`, `form.{present,result,cancel}`, `loc.position`, and the `loc.watch` subscription):
 
 | Capability        | Behavior                                                                                                                                                                                                                |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -162,12 +191,17 @@ The runtime provider catalog is:
 | `chat.say`        | Commit a chat line from `args.text`; result contains its sequence.                                                                                                                                                      |
 | `chat.history`    | Read recent chat lines; `args.count` defaults to 16 and is capped at 64.                                                                                                                                                |
 | `records.read`    | Read a byte-bounded, key-ordered page of published records. `args.prefix` filters keys and `args.after` is an exclusive cursor; continue with `next_after`.                                                             |
-| `schedule.at`     | Schedule one event using printable-ASCII `args.id` (1–64 bytes) and Unix-millisecond `args.at`; at most 64 schedules may be pending, past times fire on the next wakeup, and times more than 30 days ahead are refused. |
+| `schedule.at`     | Schedule an event using printable-ASCII `args.id` (1–64 bytes) and Unix-millisecond `args.at`, with optional `args.interval_ms`, `args.count`, and `args.world`; at most 64 schedules may be pending, past times fire on the next wakeup, and times more than 30 days ahead are refused. |
 | `schedule.cancel` | Cancel a pending schedule by printable-ASCII `args.id`; result reports `{"cancelled": bool}`.                                                                                                                           |
 | `world.info`      | Read the world ID and current sequence.                                                                                                                                                                                 |
 
-The `Key`, `Screen`, `RocJson`, `RocGrid`, `RocCap`, and `RocText` names are
-platform modules exposed to Roc source, not runtime request providers. The
+The `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`,
+and `Line` names are the nine platform modules exposed to Roc source by
+`platform.roc`, not runtime request providers. The full `id-caps` production
+catalog (`PRODUCTION_CATALOG_ENTRIES`, 63 entries) registers 50 runtime
+providers and 13 `PlatformModule`s (also including `AudioOut`, `LayoutPure`,
+`Qr`, and `Pdf`), plus 2 client-side entries in `CLIENT_CATALOG_ENTRIES`
+(`client.file.read` and `client.notify`). The
 server's grant/ceiling policy still applies to runtime capabilities; a known
 but ungranted request is returned as a refusal event, not silently executed.
 `wants` is a pure projection of the model: the program stores pending request
@@ -180,7 +214,11 @@ outstanding requests after replay.
 - Wasm export list and Roc-to-host declarations: [`platform.roc`](platform.roc).
 - Required/optional export checks, memory marshalling, and result handling:
   [`../../crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+- Full capability protocol specification:
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - Capability schema, limits, and catalog:
-  [`../../crates/id-caps/src/world_caps.rs`](../../crates/id-caps/src/world_caps.rs).
+  [`../../crates/id-caps/src/world_caps.rs`](../../crates/id-caps/src/world_caps.rs) and
+  [`../../crates/id-caps/src/world_caps/catalog.rs`](../../crates/id-caps/src/world_caps/catalog.rs).
 - Capability execution and result values:
-  [`../../crates/id-worlds/src/world/actor.rs`](../../crates/id-worlds/src/world/actor.rs).
+  [`../../crates/id-worlds/src/world/actor.rs`](../../crates/id-worlds/src/world/actor.rs) and
+  [`../../crates/id-worlds/src/world/actor/execution/requests.rs`](../../crates/id-worlds/src/world/actor/execution/requests.rs).

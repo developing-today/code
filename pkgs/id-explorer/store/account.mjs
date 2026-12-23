@@ -1,7 +1,47 @@
 // A device key survives sign-in changes. Private save access never grants
 // a posting session. Linking always requires both proofs and user review.
-const android=/IDLaunchpadAndroid\//.test(navigator.userAgent);
-const picker=android && /\bIDGoogle\/1\b/.test(navigator.userAgent) && location.pathname==="/try/store/";
+import { rememberSignOut } from "./device-id.mjs";
+import {PairingStartGate, pairingErrorKind, pairingErrorMessage, recoverPairingApproval} from "./pairing-recovery.mjs";
+
+const android=typeof navigator!=="undefined" && /IDLaunchpadAndroid\//.test(navigator.userAgent);
+const picker=android && document.documentElement.dataset.androidGoogle==="ready" && /\bIDGoogle\/1\b/.test(navigator.userAgent) && typeof location!=="undefined" && location.pathname==="/try/store/";
+const pairingStartGate=new PairingStartGate();
+
+function waitBeforePairingStart(button,error) {
+  const delay=pairingStartGate.remainingMs();
+  button.disabled=true;
+  error.textContent="Too many active Launchpad requests. Wait a few minutes before trying again.";
+  setTimeout(()=>{
+    if (button.isConnected && pairingStartGate.canStart()) button.disabled=false;
+  },delay);
+}
+
+export const STREAMER_MODE_KEY="id.streamerMode";
+export function isStreamerMode() {
+  try {
+    const raw=localStorage.getItem(STREAMER_MODE_KEY);
+    return raw==="1" || raw==="true";
+  } catch { return false; }
+}
+export function setStreamerMode(on) {
+  const enabled=!!on;
+  try { localStorage.setItem(STREAMER_MODE_KEY,enabled?"1":"0"); } catch {}
+  try {
+    if (typeof window!=="undefined" && typeof window.dispatchEvent==="function" && typeof CustomEvent==="function") {
+      window.dispatchEvent(new CustomEvent("id-streamer-mode",{detail:{enabled}}));
+    }
+  } catch {}
+  return enabled;
+}
+export function maskId(id) {
+  if (typeof id!=="string" || !id) return "••••";
+  return "••••"+id.slice(-4);
+}
+export function maskName(_name,id="") {
+  return id ? "Streamer · "+maskId(id) : "Streamer";
+}
+const shownId=id=>isStreamerMode() ? maskId(id) : id;
+
 function googleButton() {
   const link=document.createElement("a");
   link.id="android-google";
@@ -16,12 +56,27 @@ function googleButton() {
   return link;
 }
 
+// A hint to other tabs to recheck their cookies. Never publish an account,
+// session identifier, credential or authentication result.
+function changed() {
+  try { localStorage.setItem("id.launchpad.auth-changed",crypto.randomUUID()); } catch {}
+}
+async function clearShellCache() {
+  if (typeof caches === "undefined" || typeof caches.keys !== "function") return;
+  try {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => /^id-launchpad-shell-v\d+$/.test(k)).map((k) => caches.delete(k)));
+  } catch {}
+}
 async function signedIn(id,ticket) {
   // Verify the session in the same cookie jar the player will use. A
   // successful credential exchange alone does not prove cookie acceptance.
   const who=await fetch("/try/player/profile",{cache:"no-store"});
   if (!who.ok || (await who.json()).id!==id)
     throw new Error("Launchpad couldn’t confirm the signed-in ID. Check that cookies are enabled and try again.");
+  rememberSignOut(false);
+  changed();
+  await clearShellCache();
   if (ticket) location.replace("/try/store/?android="+ticket);
   else if (android && location.pathname==="/try/store/") location.replace("/try/store/?connected=1");
   else location.reload();
@@ -31,7 +86,16 @@ async function auth(command) {
   const res = await fetch("./auth",{method:"POST",referrerPolicy:"same-origin",
     headers:{"content-type":"application/json"},body:JSON.stringify(command)});
   const value = await res.json();
-  if (!res.ok) throw new Error(value.error || "Could not sign in.");
+  if (!res.ok) {
+    const failure=new Error(value.error || "Could not sign in.");
+    failure.code=value.code;
+    failure.retryAfterSeconds=value.retryAfterSeconds;
+    throw failure;
+  }
+  if (["logout","switch","unlink"].includes(command.op)) {
+    changed();
+    await clearShellCache();
+  }
   return value;
 }
 export function accountDialog({androidApproval="",browser=false,switchFrom}={}) {
@@ -61,7 +125,7 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
   if (step) {
     $("h2").textContent = step==="verify" ? "1 · Confirm your signed-in ID" : "2 · Prove your other ID";
     $("p").textContent = step==="verify"
-      ? "Use the same sign-in method for "+owner+". This prevents accidental links on shared devices."
+      ? "Use the same sign-in method for "+shownId(owner)+". This prevents accidental links on shared devices."
       : "Choose a different account that you own. You’ll review both IDs before they can access each other.";
     $("p").style.overflowWrap = "anywhere";
     $("#register").hidden = step==="verify";
@@ -73,12 +137,19 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
     const error = $("#form-error");
     pending = button.disabled = true;
     error.textContent = "";
+    let keepDisabled=false;
     try { await fn(); }
     catch (err) {
-      error.textContent = err instanceof TypeError ? "Could not reach Launchpad. Check your connection and try again."
-        : err.message || "Please try again.";
+      if (pairingErrorKind(err)==="rate-limited") {
+        pairingStartGate.blockFor(err.retryAfterSeconds);
+        waitBeforePairingStart(button,error);
+        keepDisabled=true;
+      } else {
+        error.textContent = err instanceof TypeError ? "Could not reach Launchpad. Check your connection and try again."
+          : err.message || "Please try again.";
+      }
     }
-    finally { pending = button.disabled = false; }
+    finally { pending=false; button.disabled=keepDisabled || (button.id==="android-begin" && !pairingStartGate.canStart()); }
   };
   async function finish(ticket,response) {
     const result = await auth({op:"finish",ticket,response});
@@ -114,13 +185,17 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
     choices.replaceChildren();
     if (!step) {
       $("h2").textContent = "Sign in to Launchpad";
-      $("p").textContent = "Sign in to chat and sync your account. Your device ID and its saves stay here.";
+      $("p").textContent = "Choose an account. Your device ID keeps its saves.";
       choices.classList.add("account-choices");
       if (picker) choices.append(googleButton());
       begin.textContent = picker ? "Use Google or a passkey in your browser" : "Sign in with Google or a passkey";
       begin.className = picker ? "" : "primary";
       begin.id = "android-begin";
       begin.onclick = run(async ()=>{
+        if (!pairingStartGate.canStart()) {
+          waitBeforePairingStart(begin,$("#form-error"));
+          return;
+        }
         const request = await auth({op:"android-start",owner:switchFrom});
         if (begin.isConnected && modal.open) pair(request,undefined,switchFrom);
       });
@@ -150,8 +225,9 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
         else note.remove();
         return;
       }
-      device.textContent=androidApproval ? "Use this browser’s ID · "+id.slice(-8)
-        : (step ? "Confirm" : "Sign in")+" with device ID · "+id.slice(-8);
+      const deviceTag=isStreamerMode() ? maskId(id) : id.slice(-8);
+      device.textContent=androidApproval ? "Use this browser’s ID · "+deviceTag
+        : (step ? "Confirm" : "Sign in")+" with device ID · "+deviceTag;
       note.textContent=androidApproval ? "This browser has its own ID, separate from your Android device ID." :
         "Your device ID keeps private saves while signed out. Anyone using this profile can use it. "+
         "Clearing the app or browser data can permanently remove access. Link a second ID for recovery.";
@@ -201,7 +277,12 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
   if (!modal.open) modal.showModal();
 }
 export async function signOut() {
-  await auth({op:"logout"});
+  try {
+    rememberSignOut(true);
+    await auth({op:"logout"});
+  } finally {
+    await clearShellCache();
+  }
   location.reload();
 }
 
@@ -222,14 +303,25 @@ function panel(title) {
   const error = add("p","");
   error.id = "form-error";
   error.role = "alert";
-  const button = (id,title,action)=>{
+  const button = (id,title,action,onError)=>{
     const b = add("button",title);
     b.id = id;
     b.onclick = async ()=>{
       b.disabled = true;
+      let keepDisabled=false;
       try { await action(); }
-      catch (e) { error.textContent = e.message; }
-      finally { b.disabled = false; }
+      catch (e) {
+        if (onError) keepDisabled=onError(e,b)===true;
+        else {
+          error.textContent=pairingErrorMessage(e);
+          if (pairingErrorKind(e)==="rate-limited") {
+            pairingStartGate.blockFor(e.retryAfterSeconds);
+            waitBeforePairingStart(b,error);
+            keepDisabled=true;
+          }
+        }
+      }
+      finally { b.disabled = keepDisabled || (id==="link-device" && !pairingStartGate.canStart()); }
     };
     return b;
   };
@@ -240,9 +332,9 @@ function panel(title) {
 function review(owner,{peer,approval}) {
   const {add,button} = panel("3 · Review access");
   add("p","Either sign-in can access both IDs, including private saves, libraries, publishing and posting. Link only IDs that belong to you.");
-  add("code",owner);
+  add("code",shownId(owner));
   add("p","and");
-  add("code",peer);
+  add("code",shownId(peer));
   add("p","Your saves, releases and libraries stay with their original IDs. Switch IDs to open them. You can disconnect later.");
   button("confirm-link","Link these IDs",async()=>{
     await auth({op:"connect",owner,peer,approval});
@@ -252,9 +344,43 @@ function review(owner,{peer,approval}) {
 }
 
 export async function manageIDs(owner,connected=false) {
-  const {add,button,error} = panel(connected ? "Signed in to Launchpad" : "Linked IDs");
+  const {add,button,error} = panel(connected ? "Signed in to Launchpad" : "Your account");
   add("p",connected ? "Use Close to return to your app. Your active ID is" : android ? "Signed in to this app" : "Active ID");
-  add("code",owner);
+  const ownerCode=add("code",shownId(owner));
+  const maskedCodes=[[ownerCode,owner]];
+  const streamerLabel=document.createElement("label");
+  streamerLabel.className="id-check";
+  const streamerToggle=document.createElement("input");
+  streamerToggle.type="checkbox";
+  streamerToggle.id="streamer-mode-toggle";
+  streamerToggle.checked=isStreamerMode();
+  streamerToggle.onchange=()=>{
+    setStreamerMode(streamerToggle.checked);
+    for (const [el,raw] of maskedCodes) el.textContent=shownId(raw);
+    if (deviceNoteEl && deviceIdRaw) {
+      deviceNoteEl.textContent="Device ID · "+(isStreamerMode()?maskId(deviceIdRaw):deviceIdRaw.slice(-8))+" keeps its own saves. "+
+        (android ? "Use the browser link above to connect it." : "Choose Link another ID, then confirm with your device ID as the second method.");
+    }
+  };
+  streamerLabel.append(streamerToggle," Streamer mode (hide true names and IDs)");
+  const identity=add("details","");
+  identity.className="account-details";
+  const identityTitle=document.createElement("summary");
+  identityTitle.textContent="ID and privacy";
+  identity.append(identityTitle,ownerCode,streamerLabel);
+  const methods=add("div","");
+  methods.className="account-choices";
+  identity.before(methods);
+  // A plain sign-in changes the active ID. Sharing access is always
+  // a separate operation requiring both proofs and an explicit review.
+  if (picker) methods.append(googleButton());
+  const other=button("other-signin",picker ? "Other sign-in options" : "Sign in with Google or a passkey",
+    ()=>accountDialog({switchFrom:owner,browser:android && !picker}));
+  if (!picker) other.className="primary";
+  methods.append(other);
+  const help=add("p","Signing in switches accounts. Choose Link to keep access to both IDs.");
+  methods.after(help);
+  let deviceNoteEl=null,deviceIdRaw="";
   if (document.body.hasAttribute("data-people"))
     button("edit-profile","Edit profile and colors",async()=>{
       const people=await import("../community/people.mjs");
@@ -263,20 +389,19 @@ export async function manageIDs(owner,connected=false) {
   try {
     const {root,peers} = await auth({op:"ids",owner});
     if (!error.isConnected) return;
-    if (android) {
-      if (picker) add("div","").append(googleButton());
-      button("other-signin",picker ? "More sign-in options" : "Sign in with Google or another ID",()=>accountDialog({switchFrom:owner}));
-      add("p","Signing in changes the active account. Link IDs to access both sets of saves from either account.");
-    } else add("p","Switch IDs to open each ID’s private saves and library. Switching changes who you post as across tabs. Signing out keeps your device ID.");
     if (owner===root) {
       if (android) {
         const link=button("link-device","Link device ID with Google or a passkey",async()=>{
+          if (!pairingStartGate.canStart()) {
+            waitBeforePairingStart(link,error);
+            return;
+          }
           const provider=await import("/try/store/device-id.mjs");
           const device=await provider.ensureDeviceID();
           const request=await auth({op:"android-link-start",owner,peer:"u-"+device});
           if (link.isConnected && link.closest("dialog")?.open) pair(request,{owner,device,provider});
         });
-        link.className="primary";
+        link.className="link-action";
       }
       button("link-id",android ? "Link an external Ed25519 ID" : "Link another ID",()=>proof("verify",owner))
         .className=android ? "" : "primary";
@@ -290,15 +415,17 @@ export async function manageIDs(owner,connected=false) {
       device="u-"+await provider.ensureDeviceID();
     } catch { /* Existing links also work without local key storage. */ }
     if (!error.isConnected) return;
-    if (device===owner) add("p","This is your device ID. Link another ID to recover these saves on other devices.");
+    if (device===owner) identity.append(add("p","Link another ID to recover these saves on other devices."));
     else if (device && !peers.includes(device) && device!==root && owner===root) {
-      add("p","Device ID · "+device.slice(-8)+" keeps its own saves. "+
+      deviceIdRaw=device;
+      deviceNoteEl=add("p","Device ID · "+(isStreamerMode()?maskId(device):device.slice(-8))+" keeps its own saves. "+
         (android ? "Use the browser link above to connect it." : "Choose Link another ID, then confirm with your device ID as the second method."));
     }
+    if (deviceNoteEl) identity.append(deviceNoteEl);
     for (const [i,peer] of [root,...peers].entries()) {
       if (peer===owner) continue;
       add("h3",peer===device ? "Device ID" : peer===root ? "Signed in with" : "Linked ID");
-      add("code",peer);
+      maskedCodes.push([add("code",shownId(peer)),peer]);
       button("switch-"+i,"Switch to this ID",async()=>{
         await auth({op:"switch",peer,owner});
         location.reload();
@@ -359,11 +486,14 @@ function pair({ticket,verifier,code},linking,switchFrom) {
     modal.removeEventListener("close",stop);
   }
   const done=button("android-finish",linking ? "Review link" : "I approved this app",()=>check(true));
-  const back=button("android-back",linking ? "Back to Linked IDs" : "Back to sign-in options",()=>{
+  const back=button("android-back",linking ? "Back to Linked IDs" : "Back to sign-in options",async()=>{
     if (busy) return;
     stop();
     if (linking) return manageIDs(linking.owner);
-    if (connected) return location.replace("/try/store/?account=1");
+    if (connected) {
+      await clearShellCache();
+      return location.replace("/try/store/?account=1");
+    }
     accountDialog({switchFrom});
   });
   document.addEventListener("visibilitychange",resume);
@@ -373,9 +503,9 @@ function pair({ticket,verifier,code},linking,switchFrom) {
 
 function accessNotice(add,device,peer) {
   add("p","Android device ID");
-  add("code",device);
+  add("code",shownId(device));
   add("p","Browser account");
-  add("code",peer);
+  add("code",shownId(peer));
   add("p","Either ID can open both sets of private saves and libraries, publish and post. Anyone with access to the app can use these IDs. Link only accounts and devices you own.");
 }
 
@@ -419,7 +549,7 @@ export async function approveAndroid(ticket,owner) {
   const {add,button,error}=panel(link ? "Link an Android ID" : "Sign in on Android");
   add("p",link ? "Check the browser ID below. You’ll review both IDs before approving." :
     "Approve only the ID Launchpad app on your own phone. It will have full access to this ID, linked IDs, private saves and publishing.");
-  add("code",owner);
+  add("code",shownId(owner));
   change(button);
   add("p","Enter the six digits shown in your app. Never use a code someone sends you.");
   const field=add("input","");
@@ -437,6 +567,20 @@ export async function approveAndroid(ticket,owner) {
     }
     history.replaceState(null,"",location.pathname);
     panel("Android connected").add("p","Close this tab and return to ID Launchpad.");
+  },(failure,submit)=>{
+    const kind=pairingErrorKind(failure);
+    if (kind==="wrong" || kind==="expired") {
+      field.focus();
+      error.textContent=recoverPairingApproval(failure,field,submit);
+      return true;
+    }
+    if (kind==="rate-limited") {
+      pairingStartGate.blockFor(failure.retryAfterSeconds);
+      waitBeforePairingStart(submit,error);
+      return true;
+    }
+    error.textContent=failure.message || "Could not approve this request.";
+    return false;
   });
   button("android-decline","Cancel",()=>location.replace(location.pathname));
 }

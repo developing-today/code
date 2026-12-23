@@ -189,6 +189,30 @@ Conversion := {}.{
             Ok(reduce_ratio(delta_ninths, denominator))
         }
     }
+
+    ## Return Bool.True iff the unit measures length (otherwise it measures mass).
+    is_length_unit : Unit -> Bool
+    is_length_unit = |unit| unit_info(unit).is_length
+
+    ## Return Bool.True iff two length/mass units share the same physical dimension.
+    same_dimension : Unit, Unit -> Bool
+    same_dimension = |a, b| unit_info(a).is_length == unit_info(b).is_length
+
+    ## Return Bool.True iff a reduced rational equals zero.
+    is_zero : Rational -> Bool
+    is_zero = |r| r.numerator == 0
+
+    ## Return Bool.True iff a reduced rational is strictly negative.
+    is_negative : Rational -> Bool
+    is_negative = |r| r.numerator < 0
+
+    ## Return Bool.True iff a reduced rational represents an exact integer.
+    is_whole : Rational -> Bool
+    is_whole = |r| r.denominator == 1
+
+    ## Whole-unit integer part of a rational, truncated toward zero.
+    trunc_whole : Rational -> I64
+    trunc_whole = |r| if r.denominator == 0 { 0 } else { r.numerator / r.denominator }
 }
 
 duration_factor : Conversion.DurationUnit -> I64
@@ -394,3 +418,33 @@ expect match Conversion.convert_temperature(0 - 1000000001, Conversion.Temperatu
     Err(Conversion.TemperatureFailure.TemperatureOutOfRange) => Bool.True
     _ => Bool.False
 }
+
+expect Conversion.is_length_unit(Conversion.Unit.Meter)
+expect !Conversion.is_length_unit(Conversion.Unit.Kilogram)
+expect Conversion.same_dimension(Conversion.Unit.Inch, Conversion.Unit.Kilometer)
+expect Conversion.same_dimension(Conversion.Unit.Ounce, Conversion.Unit.Gram)
+expect !Conversion.same_dimension(Conversion.Unit.Meter, Conversion.Unit.Pound)
+
+expect {
+    zero_r : Conversion.Rational
+    zero_r = { numerator: 0, denominator: 1 }
+    neg_r : Conversion.Rational
+    neg_r = { numerator: 0 - 7, denominator: 2 }
+    whole_r : Conversion.Rational
+    whole_r = { numerator: 16, denominator: 1 }
+    Conversion.is_zero(zero_r)
+        and !Conversion.is_negative(zero_r)
+        and Conversion.is_whole(zero_r)
+        and Conversion.trunc_whole(zero_r) == 0
+        and !Conversion.is_zero(neg_r)
+        and Conversion.is_negative(neg_r)
+        and !Conversion.is_whole(neg_r)
+        and Conversion.trunc_whole(neg_r) == (0 - 3)
+        and Conversion.is_whole(whole_r)
+        and Conversion.trunc_whole(whole_r) == 16
+}
+
+expect is_rational(Conversion.convert_speed(1000, Conversion.SpeedUnit.MetersPerSecond, Conversion.SpeedUnit.KilometersPerHour), 18, 5)
+expect is_rational(Conversion.convert_duration(1000, Conversion.DurationUnit.Hour, Conversion.DurationUnit.Minute), 60, 1)
+expect is_rational(Conversion.convert_capacity(1000, Conversion.CapacityUnit.Kibibyte, Conversion.CapacityUnit.Byte), 1024, 1)
+expect temperature_is(Conversion.convert_temperature_delta(10000, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Fahrenheit), 18, 1)

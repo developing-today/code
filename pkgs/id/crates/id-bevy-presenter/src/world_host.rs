@@ -29,7 +29,7 @@ use id_bevy_bridge::{
 };
 
 use crate::host::{ARENA_HALF_EXTENT, OUTSIDE_ARENA, arena_genesis, outside_arena};
-use crate::journal_store::{JournalStore, StoreError};
+use crate::journal_store::{DEFAULT_COMPACTION_THRESHOLD, JournalStore, StoreError};
 use crate::remote::HostedWorld;
 
 /// The gate's reason once the world is closed.
@@ -70,6 +70,9 @@ pub struct HostSettings {
     pub granted: Vec<String>,
     /// Most presenters admitted at once, the host's own not counted.
     pub capacity: usize,
+    /// Number of durable journal positions retained before snapshot compaction.
+    /// Zero disables automatic compaction.
+    pub journal_compaction_threshold: usize,
 }
 
 impl HostSettings {
@@ -80,6 +83,7 @@ impl HostSettings {
             rules: WorldRules::arena(),
             granted,
             capacity: DEFAULT_CAPACITY,
+            journal_compaction_threshold: DEFAULT_COMPACTION_THRESHOLD,
         }
     }
 }
@@ -144,9 +148,13 @@ impl EmbeddedHost {
         genesis: Vec<Vec<JournalDelta>>,
         settings: HostSettings,
     ) -> Result<Self, StoreError> {
-        let mut store = JournalStore::create(path)?;
+        let mut store =
+            JournalStore::create_with_threshold(path, settings.journal_compaction_threshold)?;
         for position in genesis {
             store.append(position)?;
+            if let Some(error) = store.take_compaction_error() {
+                eprintln!("id-bevy-presenter journal compaction deferred: {error}");
+            }
         }
         Ok(Self::with_store(store, settings))
     }
@@ -158,7 +166,12 @@ impl EmbeddedHost {
     ///
     /// The journal could not be read or is not whole and ordered.
     pub fn open(path: &Path, settings: HostSettings) -> Result<Self, StoreError> {
-        Ok(Self::with_store(JournalStore::open(path)?, settings))
+        let mut store =
+            JournalStore::open_with_threshold(path, settings.journal_compaction_threshold)?;
+        if let Err(error) = store.compact_if_needed() {
+            eprintln!("id-bevy-presenter journal compaction deferred: {error}");
+        }
+        Ok(Self::with_store(store, settings))
     }
 
     /// The demo arena stored at `path`: opened if it exists, otherwise
@@ -302,7 +315,7 @@ impl EmbeddedHost {
                 };
             }
             if store.durable_head().is_some_and(|head| head >= position) {
-                // An earlier sync already covered it.
+                // An earlier sync or compaction already covered this write.
                 return GateVerdict::Accepted { position };
             }
             (store.written_mark(), store.sync_handle())
@@ -322,6 +335,12 @@ impl EmbeddedHost {
         };
         if synced {
             store.mark_synced(mark);
+            if let Err(error) = store.compact_if_needed() {
+                // Compaction is maintenance after the append is durable. A
+                // failed replacement must not turn an accepted write into
+                // a refusal and invite the presenter to retry it.
+                eprintln!("id-bevy-presenter journal compaction deferred: {error}");
+            }
             GateVerdict::Accepted { position }
         } else {
             store.roll_back_unsynced(mark);
@@ -391,6 +410,7 @@ mod tests {
             rules: WorldRules::default(),
             granted: Vec::new(),
             capacity: DEFAULT_CAPACITY,
+            journal_compaction_threshold: DEFAULT_COMPACTION_THRESHOLD,
         };
         (
             EmbeddedHost::create(&path, Vec::new(), settings).unwrap(),

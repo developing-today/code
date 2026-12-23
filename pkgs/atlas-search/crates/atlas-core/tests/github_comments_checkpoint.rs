@@ -11,7 +11,6 @@ fn atlas_github_comments_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_atlas-github-comments")))
 }
 
-
 #[test]
 fn github_comments_checkpoint_preserves_eligible_records() {
     let fixture = concat!(

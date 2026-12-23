@@ -122,9 +122,11 @@ class MainActivity : Activity() {
                 return@setOnTouchListener false
             }
             fun cellOf(index: Int): Pair<Int, Int> {
-                val line = layout.getLineForVertical(event.getY(index).toInt())
+                val lineCount = layout.lineCount
+                if (lineCount <= 0) return Pair(0, 0)
+                val line = layout.getLineForVertical(event.getY(index).toInt()).coerceIn(0, lineCount - 1)
                 val offset = layout.getOffsetForHorizontal(line, event.getX(index))
-                return Pair(offset - layout.getLineStart(line), line)
+                return Pair((offset - layout.getLineStart(line)).coerceAtLeast(0), line)
             }
             fun send(action: Int, index: Int) {
                 val (col, line) = cellOf(index)
@@ -151,6 +153,7 @@ class MainActivity : Activity() {
                 }
                 MotionEvent.ACTION_POINTER_UP -> send(NativeBridge.TOUCH_UP, event.actionIndex)
                 MotionEvent.ACTION_UP -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
                     send(NativeBridge.TOUCH_UP, 0)
                     val (col, line) = cellOf(0)
                     val heldMs = (SystemClock.uptimeMillis() - downAtMs).coerceAtLeast(0)
@@ -159,6 +162,7 @@ class MainActivity : Activity() {
                     Log.i(LOG_TAG, "tap relayed col=$col line=$line heldMs=$heldMs uptimeMs=${SystemClock.uptimeMillis()}")
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
                     for (index in 0 until event.pointerCount) {
                         native.nativeTouch(sessionId, NativeBridge.TOUCH_CANCEL, event.getPointerId(index), 0, 0)
                     }
@@ -174,7 +178,11 @@ class MainActivity : Activity() {
                     val (col, line) = cellOf(0)
                     val cellWidth = surface.paint.measureText("M").coerceAtLeast(1f)
                     val cellHeight = surface.lineHeight.coerceAtLeast(1)
-                    native.nativeFling(sessionId, col, line, -vx.toDouble() / cellWidth, -vy.toDouble() / cellHeight)
+                    val vxCells = pixelsPerSecondToCells(vx, cellWidth)
+                    val vyCells = pixelsPerSecondToCells(vy, cellHeight.toFloat())
+                    if (shouldRelayFling(vxCells, vyCells)) {
+                        native.nativeFling(sessionId, col, line, vxCells!!, vyCells!!)
+                    }
                 }
             }
             flingVelocity = null
@@ -195,7 +203,7 @@ class MainActivity : Activity() {
             setText(savedInstanceState?.getString(STATE_WORLD).orEmpty())
         }.also { worldInput = it }
         val capability = EditText(this).apply {
-            hint = if (capabilityNeedsReentry) "Re-enter join capability" else CAPABILITY_HINT
+            hint = capabilityHintText(capabilityNeedsReentry)
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             isSaveEnabled = false
@@ -288,7 +296,11 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         if (foregroundDispatchEnabled) {
-            nfcAdapter?.disableForegroundDispatch(this)
+            try {
+                nfcAdapter?.disableForegroundDispatch(this)
+            } catch (_: IllegalStateException) {
+                // Activity already paused or NFC service detached.
+            }
             foregroundDispatchEnabled = false
             if (ndefOutcome == NdefReadOutcome.Ready) showNdefOutcome(NdefReadOutcome.Canceled)
         }
@@ -368,8 +380,9 @@ class MainActivity : Activity() {
             NdefReadOutcome.Ready -> "Ready to scan one NDEF ID record"
         }
         ndefPreviewView?.apply {
-            text = candidate?.let { "Tag text: ${NdefUriDecoder.previewText(it)}" }.orEmpty()
-            visibility = if (candidate == null) View.GONE else View.VISIBLE
+            val preview = formatNdefPreview(candidate)
+            text = preview.orEmpty()
+            visibility = if (preview == null) View.GONE else View.VISIBLE
         }
         ndefDetailsButton?.apply {
             visibility = if (outcome is NdefReadOutcome.Validated) View.VISIBLE else View.GONE
@@ -395,7 +408,7 @@ class MainActivity : Activity() {
             status.text = "Native transport is not loaded."
             return
         }
-        if (address.isBlank() || capability.isBlank()) {
+        if (!canStartConnection(address, capability)) {
             status.text = "Enter a host address and join capability."
             return
         }
@@ -419,6 +432,7 @@ class MainActivity : Activity() {
                 if (activeSession != sessionId) return
                 val snapshotText = native.nativeSnapshot(sessionId)
                 if (snapshotText == null) {
+                    stopSession()
                     status.text = "Could not read session status."
                     return
                 }
@@ -427,15 +441,10 @@ class MainActivity : Activity() {
                     val state = snapshot.optString("status", "error")
                     when (state) {
                         "connected" -> {
-                            val notice = snapshot.optString("notice", "")
-                            status.text = if (notice.isBlank() || snapshot.isNull("notice")) {
-                                "Connected to live app"
-                            } else {
-                                "Connected to live app ($notice)"
-                            }
+                            val notice = if (snapshot.isNull("notice")) null else snapshot.optString("notice", "")
+                            status.text = formatConnectedStatus(notice)
                             val view = snapshot.optJSONObject("view")
-                            val text = view?.optString("data").orEmpty()
-                            val shown = if (text.isBlank()) "Remote app returned an empty view." else text
+                            val shown = formatSurfaceViewText(view?.optString("data"))
                             if (shown != surface.text.toString()) {
                                 surface.text = shown
                                 Log.i(LOG_TAG, "view shown uptimeMs=${SystemClock.uptimeMillis()} text=$shown")
@@ -443,15 +452,18 @@ class MainActivity : Activity() {
                         }
                         "connecting" -> status.text = "Connecting to world host…"
                         "error" -> {
-                            status.text = "Connection failed: ${snapshot.optString("error", "unknown error")}"
+                            stopSession()
+                            status.text = formatErrorStatus(snapshot.optString("error", ""))
                             return
                         }
                         else -> {
+                            stopSession()
                             status.text = "Not connected"
                             return
                         }
                     }
                 } catch (error: Exception) {
+                    stopSession()
                     status.text = "Invalid native session status: ${error.message.orEmpty()}"
                     return
                 }
@@ -487,11 +499,57 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private companion object {
-        const val LOG_TAG = "IdRemote"
-        const val STATE_ADDRESS = "remoteDraftAddress"
-        const val STATE_WORLD = "remoteDraftWorld"
-        const val STATE_CAPABILITY_REQUIRED = "remoteDraftCapabilityRequired"
-        const val CAPABILITY_HINT = "Join capability"
+    internal companion object {
+        private const val LOG_TAG = "IdRemote"
+        private const val STATE_ADDRESS = "remoteDraftAddress"
+        private const val STATE_WORLD = "remoteDraftWorld"
+        private const val STATE_CAPABILITY_REQUIRED = "remoteDraftCapabilityRequired"
+        private const val CAPABILITY_HINT = "Join capability"
+
+        internal fun canStartConnection(address: String, capability: String): Boolean =
+            address.isNotBlank() && capability.isNotBlank()
+
+        internal fun formatConnectedStatus(notice: String?): String =
+            if (notice.isNullOrBlank()) {
+                "Connected to live app"
+            } else {
+                "Connected to live app ($notice)"
+            }
+
+        internal fun formatSurfaceViewText(rawText: String?): String =
+            if (rawText.isNullOrBlank()) {
+                "Remote app returned an empty view."
+            } else {
+                rawText
+            }
+
+        internal fun pixelsPerSecondToCells(velocityPx: Float, cellSizePx: Float): Double? {
+            if (!velocityPx.isFinite() || !cellSizePx.isFinite() || cellSizePx <= 0f) {
+                return null
+            }
+            val cells = -velocityPx.toDouble() / cellSizePx.toDouble()
+            return cells.takeIf { it.isFinite() }
+        }
+
+        internal fun shouldRelayFling(vxCells: Double?, vyCells: Double?): Boolean =
+            vxCells != null &&
+                vyCells != null &&
+                NativeBridge.isFiniteFlingVelocity(vxCells, vyCells) &&
+                (vxCells != 0.0 || vyCells != 0.0)
+
+        internal fun capabilityHintText(needsReentry: Boolean): String =
+            if (needsReentry) "Re-enter join capability" else CAPABILITY_HINT
+
+        internal fun formatErrorStatus(rawError: String?): String {
+            val detail = rawError?.trim().orEmpty()
+            return if (detail.isEmpty()) {
+                "Connection failed: unknown error"
+            } else {
+                "Connection failed: $detail"
+            }
+        }
+
+        internal fun formatNdefPreview(candidate: String?): String? =
+            candidate?.let { "Tag text: ${NdefUriDecoder.previewText(it)}" }
     }
 }

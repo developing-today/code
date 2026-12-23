@@ -25,6 +25,7 @@ final class LaunchGraph {
     private static final Pattern ID = Pattern.compile("content/raw-blake3-256\\.[0-9a-f]{64}");
     private static final String API = "/try/graph/api?";
     private static final String PACK = "id.graph-pack/v1\n";
+    private static final char[] HEX_CHARS = "0123456789abcdef".toCharArray();
     final Map<String, Node> nodes = new LinkedHashMap<>();
 
     static final class Node {
@@ -91,7 +92,7 @@ final class LaunchGraph {
     }
 
     Node room(String name) {
-        if (!ROOM.matcher(name).matches()) throw new IllegalArgumentException("Invalid room");
+        if (name == null || !ROOM.matcher(name).matches()) throw new IllegalArgumentException("Invalid room");
         Node room = node("room:" + name, "Public room", "#" + name);
         room.path = roomPath(name);
         room.request = API + "room=" + name;
@@ -112,7 +113,8 @@ final class LaunchGraph {
             rooms.link("Browse", room(name));
 
         // Index listings first so a host can precede or follow its guests.
-        for (int i = 0; i < listings.length(); i++) {
+        int listingCount = listings == null ? 0 : listings.length();
+        for (int i = 0; i < listingCount; i++) {
             JSONObject item = listings.optJSONObject(i);
             if (item == null || item.optBoolean("hidden") || item.optString("id").isEmpty()) continue;
             String id = item.optString("id");
@@ -126,7 +128,7 @@ final class LaunchGraph {
             app.detail = item.optString("description");
             (platform ? platforms : apps).link(item.optString("namespace"), app);
         }
-        for (int i = 0; i < listings.length(); i++) {
+        for (int i = 0; i < listingCount; i++) {
             JSONObject item = listings.optJSONObject(i);
             if (item == null || item.optBoolean("hidden")) continue;
             Node app = nodes.get("listing:" + item.optString("id"));
@@ -162,7 +164,7 @@ final class LaunchGraph {
     }
 
     List<Edge> search(String input) {
-        String query = input.trim().toLowerCase(Locale.ROOT);
+        String query = input == null ? "" : input.trim().toLowerCase(Locale.ROOT);
         List<Edge> results = new ArrayList<>();
         if (query.startsWith("#") && ROOM.matcher(query.substring(1)).matches()) {
             String key = "room:" + query.substring(1);
@@ -180,7 +182,10 @@ final class LaunchGraph {
     }
 
     Node resolve(Node n) {
-        return nodes.containsKey(n.key) ? nodes.get(n.key) : room(n.key.substring("room:".length()));
+        if (n == null || n.key == null) throw new IllegalArgumentException("Invalid node");
+        if (nodes.containsKey(n.key)) return nodes.get(n.key);
+        if (!n.key.startsWith("room:")) throw new IllegalArgumentException("Unknown node");
+        return room(n.key.substring("room:".length()));
     }
 
     /** Return a native graph key, never a URL or executable app action. */
@@ -275,7 +280,7 @@ final class LaunchGraph {
 
     /** The API checks the canonical digest. Only parse references, never blobs. */
     static JSONObject readPack(byte[] bytes) throws IOException, JSONException {
-        if (bytes.length < PACK.length() + 4 || bytes.length > (8 << 20) + PACK.length() + 4)
+        if (bytes == null || bytes.length < PACK.length() + 4 || bytes.length > (8 << 20) + PACK.length() + 4)
             throw new IOException("Invalid collection length");
         String header = new String(bytes, 0, PACK.length(), StandardCharsets.US_ASCII);
         ByteBuffer buf = ByteBuffer.wrap(bytes);
@@ -336,5 +341,54 @@ final class LaunchGraph {
             }
         }
         pack.loaded = true;
+    }
+
+    private static java.io.File pageCacheFile(java.io.File cacheRoot, String key) {
+        if (cacheRoot == null || key == null || key.isEmpty()) return null;
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(("launch-graph/v1\n" + key).getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(32);
+            for (int i = 0; i < 16; i++) {
+                int b = digest[i] & 0xff;
+                hex.append(HEX_CHARS[b >>> 4]).append(HEX_CHARS[b & 0x0f]);
+            }
+            java.io.File dir = new java.io.File(cacheRoot, "graph_cache");
+            return new java.io.File(dir, hex + ".json");
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            return null;
+        }
+    }
+
+    static void savePageCache(java.io.File cacheRoot, String key, JSONObject page) {
+        if (page == null) return;
+        java.io.File target = pageCacheFile(cacheRoot, key);
+        if (target == null) return;
+        java.io.File dir = target.getParentFile();
+        if (dir != null && !dir.exists() && !dir.mkdirs()) return;
+        java.io.File tmp = new java.io.File(dir, target.getName() + ".tmp");
+        try {
+            byte[] bytes = page.toString().getBytes(StandardCharsets.UTF_8);
+            if (bytes.length > (2 << 20)) return;
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                out.write(bytes);
+            }
+            if (!tmp.renameTo(target) && (!target.delete() || !tmp.renameTo(target))) {
+                tmp.delete();
+            }
+        } catch (IOException | RuntimeException ignored) {
+            tmp.delete();
+        }
+    }
+
+    static JSONObject loadPageCache(java.io.File cacheRoot, String key) {
+        java.io.File target = pageCacheFile(cacheRoot, key);
+        if (target == null || !target.isFile() || target.length() > (2 << 20)) return null;
+        try {
+            byte[] bytes = java.nio.file.Files.readAllBytes(target.toPath());
+            return new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+        } catch (IOException | JSONException | RuntimeException invalid) {
+            return null;
+        }
     }
 }

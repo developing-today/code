@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Usage: bash build.sh (no arguments). Input is the existing flock-roc build.
+# Composes the flock.wasm built from ../flock-roc/web/main.roc (../roc-web-wasm/ABI.md `web_*` ABI v1)
+# with adapter.zig (verifies `web_abi_version() == 1` and bridges `roc` memory)
+# and flight.wat into a Wasm Component exporting wit/world.wit (`id:flock`).
 set -euo pipefail
 if (( $# )); then echo 'usage: bash build.sh' >&2; exit 2; fi
 cd "$(dirname "${BASH_SOURCE[0]}")"

@@ -3,6 +3,8 @@ id = "bridge"
 name = "Bridge"
 version = "0.1.0"
 description = "Deterministic four-seat Bridge deal with private hand projections and a committed deck."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"
@@ -14,7 +16,7 @@ route = "/bridge"
 
 [platforms]
 supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
-default_surface = "semantic"
+default_surface = "text"
 line_mode = true
 wasm_bundle = "web/bridge-web.wasm"
 purity = "pure"

@@ -1,6 +1,26 @@
 // A signed-in profile has a separate directory and a private, account-bound
 // composer. Its drafts and messages never enter public rooms or share links.
 import {personID,shortID} from "../player/club/identity.mjs";
+import {getSharedAudio} from "./audio.mjs";
+import {subscribePrivateStream} from "./private-stream.mjs";
+
+const OUTBOX_KEY="id.launchpad.outbox.v1";
+
+function readOutbox(){
+  try{
+    const list=JSON.parse(localStorage.getItem(OUTBOX_KEY)||"[]");
+    return Array.isArray(list)?list:null;
+  }catch{return null;}
+}
+function writeOutbox(items){
+  try{localStorage.setItem(OUTBOX_KEY,JSON.stringify(items));return true;}catch{return false;}
+}
+function enqueueDM(entry){
+  const items=readOutbox()?.filter(x=>!(x?.kind==="dm" && x.viewer===entry.viewer && x.subject===entry.subject && x.nonce===entry.nonce));
+  if(!items || items.length>=20)return false;
+  items.push(entry);
+  return writeOutbox(items);
+}
 
 function node(tag,text,cls){
   const el=document.createElement(tag);
@@ -21,16 +41,64 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
   const tools=node("div",null,"id-social-tools"),body=node("div"),status=node("small");
   status.setAttribute("role","status");
   root.append(tools,body,status);
-  let generation=0,timer,current=null,showDirectory=expanded,showThread=false;
+  let generation=0,timer,current=null,showDirectory=expanded,showThread=false,activeUpdater=null,flushRunning=false;
   const valid=token=>token===generation && active() && root.isConnected && !document.hidden;
   const request=async(action,params={})=>{
     const data=await command({op:"social",owner:viewer,action,...(action==="directory"?{}:{subject}),...params});
     if(data.viewer!==viewer || (action!=="directory" && data.subject!==subject))throw Error("Refresh your profile.");
     return data;
   };
+  async function flushQueuedDMs(){
+    if(flushRunning || (typeof navigator!=="undefined" && navigator.onLine===false))return false;
+    const all=readOutbox();
+    if(!all)return false;
+    const mine=all.filter(x=>x?.kind==="dm" && x.viewer===viewer && (!own ? x.subject===subject : true));
+    if(!mine.length)return false;
+    flushRunning=true;
+    let flushed=0;
+    const completed=new Set();
+    try{
+      for(const item of mine){
+        try{
+          const ack=await command({
+            op:"social",owner:viewer,action:"send",subject:item.subject,
+            ticket:item.ticket,text:item.text,nonce:item.nonce,
+          });
+          if(ack?.viewer!==viewer || ack.subject!==item.subject || ack.ticket!==item.ticket)break;
+          completed.add(JSON.stringify(item));
+          flushed++;
+        }catch(err){
+          // Only discard permanent rejections from the social endpoint.
+          if(!err?.accountChanged && [400,403,422].includes(err?.status))completed.add(JSON.stringify(item));
+          else break;
+        }
+      }
+    }finally{
+      flushRunning=false;
+      if(completed.size){
+        const latest=readOutbox();
+        if(latest)writeOutbox(latest.filter(x=>!completed.has(JSON.stringify(x))));
+      }
+    }
+    return flushed>0;
+  }
+  const unsubscribe=subscribePrivateStream(msg=>{
+    if(!root.isConnected || !active() || document.hidden)return;
+    if(msg?.type==="ready"){
+      flushQueuedDMs().then(sent=>{if(sent && activeUpdater)activeUpdater();});
+      return;
+    }
+    if(msg?.type!=="social")return;
+    if(!own && msg.from!==subject && msg.subject!==subject)return;
+    if(activeUpdater && msg.action==="send")activeUpdater();
+    else refresh();
+  });
+  const onOnline=()=>{flushQueuedDMs().then(sent=>{if(sent && activeUpdater)activeUpdater();});};
+  if(typeof window!=="undefined")window.addEventListener("online",onOnline);
   function clear(){
     ++generation;
     clearTimeout(timer);
+    activeUpdater=null;
     tools.replaceChildren();
     body.replaceChildren();
     status.textContent="";
@@ -41,6 +109,7 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
     const token=generation;
     status.textContent="Checking connections…";
     try{
+      await flushQueuedDMs();
       const data=await request(action,params);
       if(!valid(token))return;
       status.textContent="";
@@ -178,16 +247,20 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
       const sending=action==="send";
       if(sending)input.disabled=send.disabled=refresh.disabled=earlier.disabled=true;
       try{
+        if(!sending)await flushQueuedDMs();
         const data=await request(action,{ticket,...params});
         if(!isCurrent() || seq!==sequence)return;
         if(data.ticket!==ticket)throw Error("Reopen the conversation.");
-        if(sending){input.value="";pending=null;}
+        const sharedAudio=getSharedAudio();
+        if(sending){input.value="";pending=null;sharedAudio.play("send");}
         feedback.textContent="";
-        if(poll && latest===data.messages.at(-1)?.id)return;
+        const newest=data.messages.at(-1);
+        if(poll && latest===newest?.id)return;
+        if(poll && latest!=null && newest && newest.sender!==viewer)sharedAudio.play("message");
         const end=history.scrollTop+history.clientHeight>=history.scrollHeight-12;
         if(poll && !end){feedback.textContent="New messages · tap Latest";return;}
         history.replaceChildren();
-        latest=data.messages.at(-1)?.id;
+        latest=newest?.id;
         readingOld=Boolean(params.before);
         before=data.before;
         earlier.hidden=!before;
@@ -203,6 +276,16 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
       }catch(error){
         if(!isCurrent() || seq!==sequence)return;
         if([401,403,409].includes(error.status)){showThread=false;refreshProfile();return;}
+        if(sending && (!error.status || (typeof navigator!=="undefined" && navigator.onLine===false))){
+          if(!enqueueDM({kind:"dm",viewer,subject,ticket,nonce:params.nonce,text:params.text,created:Date.now()})){
+            feedback.textContent="Could not queue this message. Keep this draft and retry when online.";
+            return;
+          }
+          input.value="";
+          pending=null;
+          feedback.textContent="Queued offline — will send when reconnected.";
+          return;
+        }
         feedback.textContent=error.message;
       }finally{
         if(isCurrent() && seq===sequence){
@@ -211,9 +294,11 @@ export function socialPanel({viewer,subject,command,personBadge,openProfile,expa
         }
       }
     }
+    activeUpdater=()=>update("read",{},true);
     update("read");
   }
   const refreshProfile=()=>refresh();
+  const destroy=()=>{clear();unsubscribe();if(typeof window!=="undefined")window.removeEventListener("online",onOnline);};
   if(!own)showThread=expanded;
-  return {root,clear,refresh:refreshProfile};
+  return {root,clear,refresh:refreshProfile,destroy};
 }

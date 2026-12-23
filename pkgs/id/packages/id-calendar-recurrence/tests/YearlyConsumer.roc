@@ -1,4 +1,5 @@
 import cal.Anniversary
+import cal.DateSet
 import cal.Recurrence
 import cal.Yearly
 
@@ -135,3 +136,97 @@ expect List.all([1.U64, 2, 3, 4], |interval| {
         })
     })
 })
+
+## Civil table independent from production anniversary projection: each year
+## lists the only candidate for a March 1 fallback from the 2096 leap day.
+mar1_table : List(U64)
+mar1_table = [
+    20960229, 20970301, 20980301, 20990301, 21000301, 21010301,
+    21020301, 21030301, 21040229, 21050301, 21060301, 21070301,
+]
+
+mar1_until_case : U64, U64, Recurrence.Date, U64, U64 -> Bool
+mar1_until_case = |interval, start_year, until, skip_year, limit| {
+    excluded = { year: skip_year, month: 3, day: 1 }
+    rule : Yearly.Rule
+    rule = { start: anchor, interval, feb29: Anniversary.Feb29Policy.Mar1,
+        ending: Yearly.Ending.Until(until), excluded: [excluded] }
+    start = { year: start_year, month: 1, day: 1 }
+    through = { year: 2107, month: 12, day: 31 }
+    expected = List.keep_if(mar1_table, |candidate|
+        (candidate / 10000 - 2096) % interval == 0 and
+            candidate >= key(start) and candidate <= key(until) and candidate != key(excluded)
+    )
+    matches(Yearly.preview(rule, start, through, limit),
+        List.take_first(expected, limit), List.len(expected) > limit)
+}
+
+mar1_until_corpus : List(Recurrence.Date) -> Bool
+mar1_until_corpus = |endings| {
+    List.all([1.U64, 2, 3, 4], |interval|
+        List.all([2096.U64, 2099, 2101], |start_year|
+            List.all(endings, |until|
+                List.all([2099.U64, 2100, 2103], |skip_year|
+                    List.all([1.U64, 2, 12], |limit|
+                        mar1_until_case(interval, start_year, until, skip_year, limit))))))
+}
+
+expect mar1_until_corpus([
+    { year: 2100, month: 2, day: 28 },
+    { year: 2100, month: 3, day: 1 },
+    { year: 2104, month: 2, day: 29 },
+    { year: 2107, month: 3, day: 1 },
+])
+
+## RFC 5545 §§3.3.10 and 3.8.5.3: invalid instances do not consume
+## COUNT; explicit additions are deduplicated and exclusions take precedence.
+expect {
+    leap_rule : Yearly.Rule
+    leap_rule = { start: anchor, interval: 1, feb29: Anniversary.Feb29Policy.LeapDayOnly,
+        ending: Yearly.Ending.Count(3), excluded: [] }
+    year_end = { year: 2112, month: 12, day: 31 }
+    match Yearly.preview(leap_rule, anchor, year_end, 12) {
+        Err(_) => Bool.False
+        Ok(generated) => {
+            adds = [
+                { year: 2100, month: 3, day: 1 },
+                { year: 2100, month: 2, day: 28 },
+                { year: 2104, month: 2, day: 29 },
+                { year: 2108, month: 2, day: 29 },
+            ]
+            excludes = [
+                { year: 2100, month: 3, day: 1 },
+                { year: 2104, month: 2, day: 29 },
+            ]
+            List.map(generated.dates, key) == [20960229, 21040229, 21080229]
+                and !generated.truncated
+                and match DateSet.compose(generated.dates, adds, excludes) {
+                    Ok(final_dates) => List.map(final_dates, key) == [20960229, 21000228, 21080229]
+                    Err(_) => Bool.False
+                }
+        }
+    }
+}
+
+expect {
+    leap_only = {
+        start: { year: 2096, month: 2, day: 29 },
+        interval: 4,
+        feb29: Anniversary.Feb29Policy.LeapDayOnly,
+        ending: Yearly.Ending.Count(2),
+        excluded: [],
+    }
+    skips_2100 = match Yearly.next_on_or_after(leap_only, { year: 2097, month: 1, day: 1 }, { year: 2110, month: 12, day: 31 }) {
+        Ok(Yearly.Next.On(date)) => date.year == 2104 and date.month == 2 and date.day == 29
+        _ => Bool.False
+    }
+    hits_2104 = match Yearly.occurs_on(leap_only, { year: 2104, month: 2, day: 29 }) {
+        Ok(hit) => hit
+        Err(_) => Bool.False
+    }
+    exhausted_2108 = match Yearly.next_on_or_after(leap_only, { year: 2105, month: 1, day: 1 }, { year: 2112, month: 12, day: 31 }) {
+        Ok(Yearly.Next.None) => Bool.True
+        _ => Bool.False
+    }
+    skips_2100 and hits_2104 and exhausted_2108
+}

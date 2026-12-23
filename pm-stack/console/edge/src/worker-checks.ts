@@ -75,6 +75,8 @@ export interface WorkerBinding {
 export interface WorkerBindingSpec {
   name: string;
   binding: string;
+  /** Cloudflare Worker script name when it differs from `name` (e.g. id-mail -> mail). */
+  service?: string;
 }
 
 /** The roster: every Worker pm-stack/platform/workers.json says is
@@ -95,7 +97,12 @@ export const WORKER_BINDINGS: WorkerBindingSpec[] = [
   { name: "desktop-commander", binding: "DESKTOP_COMMANDER" },
   { name: "fleet-hosted", binding: "FLEET_HOSTED" },
   { name: "fleet-conductor-hosted", binding: "FLEET_CONDUCTOR_HOSTED" },
+  { name: "agent-inbox", binding: "AGENT_INBOX" },
+  { name: "webhook-gateway", binding: "WEBHOOK_GATEWAY" },
+  { name: "webhook-gateway-sink", binding: "WEBHOOK_GATEWAY_SINK" },
   { name: "drive-door", binding: "DRIVE_DOOR" },
+  { name: "id-hosted-worker", binding: "ID_HOSTED_WORKER" },
+  { name: "id-mail", binding: "ID_MAIL", service: "mail" },
   { name: "id-explorer", binding: "ID_EXPLORER" },
   { name: "id-launchpad", binding: "ID_LAUNCHPAD" },
   { name: "atlas-search", binding: "ATLAS_SEARCH" },
@@ -106,7 +113,15 @@ export const WORKER_BINDINGS: WorkerBindingSpec[] = [
   { name: "pkarr", binding: "PKARR" },
   { name: "lab-ops-hub", binding: "LAB_OPS_HUB" },
   { name: "cf-container-hello", binding: "CF_CONTAINER_HELLO" },
+  { name: "bedside-and-away-backend", binding: "BEDSIDE_AND_AWAY_BACKEND" },
 ];
+
+/** In-service Workers that are internal-only RPC services (no default
+ * `fetch` handler, only `WorkerEntrypoint` exports, `workers_dev = false`,
+ * and `address: null` in `workers.json`). The HTTP probe round cannot call
+ * `binding.fetch(...)` on them, so they have no entry in `WORKER_BINDINGS`
+ * or `wrangler.jsonc`'s `services`. */
+export const RPC_ONLY_WORKERS: readonly string[] = ["ledger-svc"];
 
 /** The round's targets: every roster Worker whose binding the
  * environment actually has, in roster order. A binding that is not

@@ -1,5 +1,6 @@
 import { LinkedIDs } from "./linked-ids.mjs";
-import { GoogleSignInError, validClientId, verifyGoogle } from "./google.mjs";
+import { androidPresenters, GoogleSignInError, validClientId, verifyGoogle } from "./google.mjs";
+import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
 import {
   generateRegistrationOptions, verifyRegistrationResponse,
   generateAuthenticationOptions, verifyAuthenticationResponse,
@@ -25,9 +26,10 @@ async function verifyDevice(response,challenge) {
 }
 
 export class PublisherAccounts {
-  constructor(storage,googleClientId,androidClientId) {
+  constructor(storage,googleClientId,androidClientId,onRevoke=null) {
     this.androidClientId = androidClientId; // Validated against the signed azp in verifyGoogle.
     this.clientId = validClientId(googleClientId) ? googleClientId : null;
+    this.onRevoke = typeof onRevoke === "function" ? onRevoke : null;
     this.links = new LinkedIDs(storage);
     this.sql = (query,...params)=>storage.sql.exec(query,...params).toArray();
     this.sql("CREATE TABLE IF NOT EXISTS login_nonce (ticket TEXT PRIMARY KEY, challenge TEXT, flow TEXT, expires INTEGER)");
@@ -37,8 +39,15 @@ export class PublisherAccounts {
     this.sql(`CREATE TABLE IF NOT EXISTS android_id_links (
       ticket TEXT PRIMARY KEY, code TEXT, expires INTEGER, app_hash TEXT, app_id TEXT,
       device TEXT, browser_hash TEXT, browser_id TEXT, challenge TEXT)`);
-    for (const table of ["login_nonce","web_sessions","android_grants","android_id_links"]) {
+    this.sql("CREATE TABLE IF NOT EXISTS auth_buckets (bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)");
+    for (const table of ["login_nonce","web_sessions","android_grants","android_id_links","auth_buckets"]) {
       this.sql("CREATE INDEX IF NOT EXISTS "+table+"_expiry ON "+table+"(expires)");
+    }
+  }
+  capSessions(publisher, max = 16) {
+    const rows = this.sql("SELECT hash FROM web_sessions WHERE publisher=? ORDER BY expires DESC", publisher);
+    for (const stale of rows.slice(max - 1)) {
+      this.sql("DELETE FROM web_sessions WHERE hash=?", stale.hash);
     }
   }
   async session(request) {
@@ -49,24 +58,59 @@ export class PublisherAccounts {
     const hash = await this.session(request);
     if (!hash) return guest;
     const row = this.links.identity(hash);
-    return row ? {id:row.id,admin:false,guest:false} : guest;
+    return row ? {id:row.id,root:row.root,switched:row.id!==row.root,admin:false,guest:false} : guest;
   }
-  async handle(request) {
+  async sessionInfo(request) {
+    const hash = await this.session(request);
+    if (!hash) return null;
+    const row = this.sql(`SELECT s.publisher AS root, coalesce(l.peer,s.publisher) AS id, s.expires
+      FROM web_sessions s LEFT JOIN active_ids a ON a.hash=s.hash
+      LEFT JOIN id_links l ON l.owner=s.publisher AND l.peer=a.chosen
+      WHERE s.hash=? AND s.expires>?`,hash,Date.now())[0];
+    return row ? {id:row.id,root:row.root,sessionHash:hash,expires:row.expires} : null;
+  }
+  async handle(request, admit = null, bucket = "") {
     const {origin,hostname:rpID} = new URL(request.url);
     if (request.method !== "POST" || request.headers.get("origin") !== origin ||
         request.headers.get("content-type")?.split(";")[0] !== "application/json") return reply({error:"Same-origin POST required"},403);
-    const size = Number(request.headers.get("content-length"));
-    if (!(size > 0 && size <= 32768)) return reply({error:"Invalid sign-in request size"},413);
+    let body;
     try {
-      const {op,ticket,response,step,owner,peer,approval} = await request.json();
+      body = await readBoundedJson(request, 32768);
+    } catch (err) {
+      if (err instanceof BoundedBodyError && err.status === 413) {
+        return reply({error:"Invalid sign-in request size"},413);
+      }
+      return reply({error:"Sign-in could not be verified. Please start again."},401);
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return reply({error:"Invalid sign-in request"},400);
+    }
+    try {
+      const {op,ticket,response,step,owner,peer,approval} = body;
       const session = await this.session(request);
       const now = Date.now();
       this.sql("DELETE FROM login_nonce WHERE expires<=?",now);
       this.sql("DELETE FROM web_sessions WHERE expires<=?",now);
       this.sql("DELETE FROM android_grants WHERE expires<=?",now);
       this.sql("DELETE FROM android_id_links WHERE expires<=?",now);
+      this.sql("DELETE FROM auth_buckets WHERE expires<=?",now);
       this.links.cleanup();
+      const consumeBucket = () => {
+        if (typeof admit === "function" && !admit(24)) return false;
+        if (!bucket) return true;
+        const row = this.sql("SELECT count FROM auth_buckets WHERE bucket=?", bucket)[0];
+        const next = (row?.count ?? 0) + 1;
+        if (next > 8) return false;
+        this.sql(
+          "INSERT INTO auth_buckets(bucket,count,expires) VALUES(?,?,?) ON CONFLICT(bucket) DO UPDATE SET count=excluded.count",
+          bucket, next, now + 180000,
+        );
+        return true;
+      };
       const who = this.links.identity(session);
+      // Background device sign-in must never replace an active account.
+      if (body.automatic===true && who && (op==="key" || op==="finish"))
+        return reply({error:"An ID is already signed in."},409);
       const changed = ()=>reply({error:"Sign in again with your original ID to continue."},409);
       const original = ()=>who && who.root===who.id && who.root===owner;
       const take = (key,kind)=>typeof key==="string" && this.sql(
@@ -88,8 +132,10 @@ export class PublisherAccounts {
       const grantKey = verifier=>digest(who ? verifier+"\n"+session+"\n"+who.id : verifier);
       if (op==="android-start") {
         if (owner!==who?.id) return changed();
-        if (this.sql("SELECT count(*) AS n FROM android_grants")[0].n>=128)
-          return reply({error:"Please try again in a few minutes."},429);
+        if (!consumeBucket() || this.sql("SELECT count(*) AS n FROM android_grants")[0].n>=128)
+          return reply({code:"pairing_rate_limited",retryAfterSeconds:180,
+            error:"Too many active Launchpad requests. Wait a few minutes before trying again."},429,
+            {"retry-after":"180"});
         const verifier = random();
         const requestId = await grantKey(verifier);
         const code = String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
@@ -102,9 +148,14 @@ export class PublisherAccounts {
         // A wrong guess burns this request. Replaying approval cannot
         // replace the selected account once the device has been approved.
         const row=this.sql("SELECT code FROM android_grants WHERE ticket=? AND owner IS NULL",ticket)[0];
-        if (!row || row.code!==response.code) {
+        if (!row) {
+          return reply({code:"pairing_code_expired",
+            error:"This code expired. Return to the Launchpad app and request a new one."},401);
+        }
+        if (row.code!==response.code) {
           this.sql("DELETE FROM android_grants WHERE ticket=? AND owner IS NULL",ticket);
-          return reply({error:"Code incorrect or expired. Start again in the Android app."},401);
+          return reply({code:"pairing_code_wrong",
+            error:"That code is incorrect. Return to the Launchpad app and request a new one."},401);
         }
         this.sql("UPDATE android_grants SET owner=?, session=?, code=NULL WHERE ticket=?",owner,session,ticket);
         return reply({approved:true});
@@ -120,6 +171,7 @@ export class PublisherAccounts {
         this.sql("DELETE FROM android_grants WHERE ticket=?",key);
         const active=this.links.identity(row.session);
         if (active?.root!==row.owner || active.id!==row.owner) return changed();
+        this.capSessions(row.owner);
         this.sql("INSERT INTO web_sessions VALUES(?,?,?)",hash,row.owner,Date.now()+lifetime*1000);
         return reply({id:row.owner},200,{"set-cookie":cookie(token,lifetime)});
       }
@@ -129,8 +181,10 @@ export class PublisherAccounts {
       if (op==="android-link-start") {
         if (!original() || typeof peer!=="string" || !/^u-[0-9a-f]{64}$/.test(peer) || peer===guest.id)
           return changed();
-        if (this.sql("SELECT count(*) AS n FROM android_id_links")[0].n>=128)
-          return reply({error:"Please try again in a few minutes."},429);
+        if (!consumeBucket() || this.sql("SELECT count(*) AS n FROM android_id_links")[0].n>=128)
+          return reply({code:"pairing_rate_limited",retryAfterSeconds:180,
+            error:"Too many active Launchpad requests. Wait a few minutes before trying again."},429,
+            {"retry-after":"180"});
         const verifier=random(), requestId=await digest(verifier);
         const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
         this.sql("INSERT INTO android_id_links(ticket,code,expires,app_hash,app_id,device) VALUES(?,?,?,?,?,?)",
@@ -141,13 +195,15 @@ export class PublisherAccounts {
         if (!original() || typeof ticket!=="string" || !/^[0-9a-f]{64}$/.test(ticket)) return changed();
         const row=this.sql("SELECT * FROM android_id_links WHERE ticket=?",ticket)[0];
         if (op==="android-purpose") return reply({link:!!row});
-        const expired=()=>reply({error:"Code incorrect or expired. Start again in the Android app."},401);
+        const expired=()=>reply({code:"pairing_code_expired",
+          error:"This code expired. Return to the Launchpad app and request a new one."},401);
         if (!row) return expired();
         if (op==="android-link-review") {
           if (!row.code || typeof response?.code!=="string" || !/^[0-9]{6}$/.test(response.code)) return expired();
           if (row.code!==response.code) {
             this.sql("DELETE FROM android_id_links WHERE ticket=?",ticket);
-            return expired();
+            return reply({code:"pairing_code_wrong",
+              error:"That code is incorrect. Return to the Launchpad app and request a new one."},401);
           }
           // If the app is already signed in with a browser ID, that
           // same account must prove itself in the external browser.
@@ -194,10 +250,25 @@ export class PublisherAccounts {
       if (op==="switch") {
         if (!who || who.id!==owner || typeof peer!=="string" || !this.links.choose(session,who.root,peer))
           return changed();
+        if (this.onRevoke && who.id !== peer) {
+          try { this.onRevoke(who.id, [session]); } catch { /* Best-effort stream revocation. */ }
+        }
         return reply({id:peer});
       }
       if (op==="unlink") {
-        if (!original() || typeof peer!=="string" || !this.links.unlink(owner,peer)) return changed();
+        if (!original() || typeof peer!=="string") return changed();
+        const result = this.links.unlinkWithSessions(owner,peer);
+        if (!result.ok) return changed();
+        if (this.onRevoke && result.revoked.length) {
+          const byActor = new Map();
+          for (const row of result.revoked) {
+            if (!byActor.has(row.actor)) byActor.set(row.actor, []);
+            byActor.get(row.actor).push(row.hash);
+          }
+          for (const [actorId, hashes] of byActor) {
+            try { this.onRevoke(actorId, hashes); } catch { /* Best-effort stream revocation. */ }
+          }
+        }
         return reply({id:owner});
       }
       if (op==="connect") {
@@ -206,7 +277,11 @@ export class PublisherAccounts {
         return reply({id:owner});
       }
       if (op === "logout") {
-        this.sql("DELETE FROM web_sessions WHERE hash=?",await this.session(request));
+        const hash = await this.session(request);
+        this.sql("DELETE FROM web_sessions WHERE hash=?",hash);
+        if (this.onRevoke && hash && who?.id) {
+          try { this.onRevoke(who.id, [hash]); } catch { /* Best-effort stream revocation. */ }
+        }
         return reply({ok:true},200,{"set-cookie":cookie("",0)});
       }
       if (["register","login","key","google"].includes(op)) {
@@ -214,7 +289,7 @@ export class PublisherAccounts {
         if (step!==undefined && (!original() || !["verify","second"].includes(step) ||
             (step==="verify" && op==="register") ||
             (step==="second" && take(approval,"verified")!==owner))) return changed();
-        if (this.sql("SELECT count(*) AS n FROM login_nonce")[0].n >= 512)
+        if (!consumeBucket() || this.sql("SELECT count(*) AS n FROM login_nonce")[0].n >= 512)
           return reply({error:"Sign-in is busy. Try again in a few minutes."},429);
         let options;
         if (op === "register") options = await generateRegistrationOptions({
@@ -223,7 +298,14 @@ export class PublisherAccounts {
           attestationType:"none",
         });
         if (op === "login") options = await generateAuthenticationOptions({rpID,userVerification:"required"});
-        if (op==="google") options = {clientId:this.clientId,nonce:random()};
+        if (op==="google") {
+          const androidReady = androidPresenters(this.androidClientId).length > 0;
+          // Legacy Android HttpURLConnection automatically offers returning
+          // accounts and ignores androidReady. Suppress that optional prompt.
+          if (!androidReady && /^Dalvik[/]/.test(request.headers.get("user-agent") || ""))
+            return reply({error:"Use browser pairing for Google sign-in."},403);
+          options = {clientId:this.clientId,nonce:random(),androidReady};
+        }
         if (op==="key") {
           const purpose = step==="second" ? "Link this ID for mutual access with "+owner :
             step==="verify" ? "Confirm ID linking for "+owner : "ID Launchpad sign-in";
@@ -290,6 +372,7 @@ export class PublisherAccounts {
       const hash = await digest(token);
       const previous = await this.session(request);
       this.sql("DELETE FROM web_sessions WHERE hash=?",previous);
+      this.capSessions(publisher);
       this.sql("INSERT INTO web_sessions VALUES(?,?,?)",hash,publisher,Date.now()+lifetime*1000);
       return reply({id:publisher},200,{"set-cookie":cookie(token,lifetime)});
     } catch {

@@ -1,6 +1,8 @@
 package today.developing.id.launchpad;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -11,7 +13,15 @@ final class PlayerHistory {
     private final ArrayList<String> ids = new ArrayList<>();
 
     PlayerHistory(Set<String> installed, String initial, List<String> restored) {
-        this.installed = installed;
+        if (installed == null || installed.isEmpty()) {
+            this.installed = Collections.emptySet();
+        } else {
+            HashSet<String> copy = new HashSet<>();
+            for (String appId : installed) {
+                if (appId != null) copy.add(appId);
+            }
+            this.installed = Collections.unmodifiableSet(copy);
+        }
         if (restored != null) {
             for (String id : restored) if (id != null) visit(OfflineAssets.page(id));
         }
@@ -43,6 +53,22 @@ final class PlayerHistory {
         // Reject a click racing a navigation. Only the ID is public.
         return id != null && id.equals(current()) ? "/try/player/?app=" + id : null;
     }
+
+    String peekPrevious() {
+        return ids.size() < 2 ? null : ids.get(ids.size() - 2);
+    }
+
+    boolean canGoBack() { return ids.size() >= 2; }
+
+    boolean isEmpty() { return ids.isEmpty(); }
+
+    boolean isInstalled(String appId) { return appId != null && installed.contains(appId); }
+
+    boolean contains(String appId) { return appId != null && ids.contains(appId); }
+
+    void clear() { ids.clear(); }
+
+    int size() { return ids.size(); }
 
     ArrayList<String> snapshot() { return new ArrayList<>(ids); }
 }

@@ -14,56 +14,62 @@ Collector with the `hostmetrics` receiver as a Kubernetes DaemonSet.
 ## Checklist
 
 - [ ] **C1 — Exclude `autofs` from the filesystem scraper.**
-  Every `hostmetrics` receiver instance that enables the `filesystem`
-  scraper sets:
+      Every `hostmetrics` receiver instance that enables the `filesystem`
+      scraper sets:
+
   ```yaml
   scrapers:
     filesystem:
       exclude_fs_types:
         - autofs
   ```
-  *Why:* an autofs mount can block the scrape or trigger automounts on every
+
+  _Why:_ an autofs mount can block the scrape or trigger automounts on every
   node when the collector walks it; the failure repeats fleet-wide on the
   collection interval and looks like a collector hang, not a config error.
 
 - [ ] **C2 — One consistent `root_path` across all hostmetrics instances.**
-  When a config defines more than one hostmetrics instance (`hostmetrics`,
-  `hostmetrics/2`, …), every instance sets the *same* `root_path`, and it
-  points at the host root mount — conventionally:
+      When a config defines more than one hostmetrics instance (`hostmetrics`,
+      `hostmetrics/2`, …), every instance sets the _same_ `root_path`, and it
+      points at the host root mount — conventionally:
+
   ```yaml
   root_path: /hostfs
   ```
+
   with the host `/` mounted at that path in the DaemonSet pod.
-  *Why:* scrapers resolve host paths (`/proc`, `/sys`, mount tables) relative
+  _Why:_ scrapers resolve host paths (`/proc`, `/sys`, mount tables) relative
   to `root_path`. Instances that disagree — or one that silently defaults to
   the container's own `/` — report different hosts' worth of data under the
   same node identity, and the discrepancy only shows up as wrong numbers.
 
 - [ ] **C3 — Mount `/sys` whole when temperature scraping is on.**
-  If any scraper reads hardware temperatures (e.g. the `system` scraper's
-  `system.cpu.temperature` metric, or any hwmon-derived metric), the
-  DaemonSet mounts the host's **`/sys`** (at `<root_path>/sys`), not only
-  `/sys/class/hwmon`:
+      If any scraper reads hardware temperatures (e.g. the `system` scraper's
+      `system.cpu.temperature` metric, or any hwmon-derived metric), the
+      DaemonSet mounts the host's **`/sys`** (at `<root_path>/sys`), not only
+      `/sys/class/hwmon`:
+
   ```yaml
   volumes:
     - name: host-sys
       hostPath:
         path: /sys
   ```
-  *Why:* hwmon device entries are symlinks into the wider `/sys` device
+
+  _Why:_ hwmon device entries are symlinks into the wider `/sys` device
   tree; mounting only `/sys/class/hwmon` leaves the links dangling inside
   the container, so temperature series silently disappear while the rest of
   host metrics keep flowing.
 
 - [ ] **C4 — Host mounts are read-only.** The host root and `/sys` volumes
-  are mounted `readOnly: true` in the collector container; the collector
-  never needs to write to them, and a writable host-root mount is a
-  node-escape surface.
+      are mounted `readOnly: true` in the collector container; the collector
+      never needs to write to them, and a writable host-root mount is a
+      node-escape surface.
 
 - [ ] **C5 — The receiver's view matches the mounts.** Each path a scraper
-  needs (`/proc`, `/sys`, the mount table) is reachable under `root_path`;
-  if a needed path is not under the mounted host root, it is mounted
-  explicitly and C2/C3 are re-checked for that path.
+      needs (`/proc`, `/sys`, the mount table) is reachable under `root_path`;
+      if a needed path is not under the mounted host root, it is mounted
+      explicitly and C2/C3 are re-checked for that path.
 
 ## Validation
 

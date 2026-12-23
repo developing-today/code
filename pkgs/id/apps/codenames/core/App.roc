@@ -145,6 +145,7 @@ apply = |m, command, args| match command {
         if m.phase != "clue" { err(m, "not_clue_phase") }
         else if !is_spymaster(m.viewer, m.team) { err(m, "spymaster_only") }
         else if arg(args, 0) == "" or count == 0 or count > 9 { err(m, "invalid_clue") }
+        else if List.any(m.words, |word| ascii_equal_fold(word, arg(args, 0))) { err(m, "clue_word_on_board") }
         else {
             clue = arg(args, 0)
             { ..m, phase: "guess", clue: clue, clue_count: count, guesses_left: count + 1,
@@ -308,6 +309,12 @@ contains_u64 = |xs, x| List.any(xs, |y| y == x)
 contains_str : List(Str), Str -> Bool
 contains_str = |xs, x| List.any(xs, |y| y == x)
 
+ascii_equal_fold : Str, Str -> Bool
+ascii_equal_fold = |a, b| {
+    upper = |s| List.map(Str.to_utf8(s), |byte| if byte >= 97 and byte <= 122 { byte - 32 } else { byte })
+    upper(a) == upper(b)
+}
+
 seq : U64 -> List(U64)
 seq = |n| seq_into([], n)
 
@@ -429,6 +436,22 @@ expect {
 expect {
     m = init(12)
     !Str.contains(records(m), "\"key\"") and !Str.contains(records(m), "\"words\"")
+}
+# Oracle: Codenames clues cannot repeat a board word, regardless of case.
+expect {
+    m = init(12)
+    board_word = List.get(m.words, 0) ?? ""
+    lower_word = match Str.from_utf8(List.map(Str.to_utf8(board_word), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+    master = { ..m, viewer: "red-spymaster" }
+    apply(master, "clue", [lower_word, "1"]).last_msg == "ERROR: clue_word_on_board"
+}
+expect {
+    master = { ..init(12), viewer: "red-spymaster" }
+    next = apply(master, "clue", ["MOONBASE", "1"])
+    next.phase == "guess" and next.clue == "MOONBASE"
 }
 mask32 : U64
 mask32 = 4294967295

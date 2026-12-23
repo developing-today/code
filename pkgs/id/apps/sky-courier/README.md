@@ -14,14 +14,14 @@ Each port offers its own export at the lowest price. Only cargo flown to its buy
 
 Your companion expands the hold every two flights, from four to seven slots. Switching companions preserves growth. Use `next` after a win for a fresh challenge with a different circuit, changing prices and a growing quota. The companion stays with you and growth starts over. Use `reset` to restart the current voyage. The score is 1,000 plus 10,000 divided by one plus the flight count, rounded down. Contracts and credit goals plateau, and voyage 99,999 loops back to the first route.
 
-The program is pure and keeps no account or online leaderboard. SC1 checkpoints are bounded local game state, with integer and inventory consistency checks. They are editable and unsuitable as evidence of a public score.
+The program is pure (`purity = "pure"`, `permissions = []`) across the three platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`), using `default_surface = "semantic"`, `line_mode = true`, and `wasm_bundle = "web/sky-courier-web.wasm"`, and keeps no account or online leaderboard. SC1 checkpoints are bounded local game state, with integer and inventory consistency checks. They are editable and unsuitable as evidence of a public score.
 
 ## Verify on Fleet
 
 In the ID starter toolchain, run the following from `pkgs/id/apps/sky-courier`.
 
 ```sh
-roc test program/main.roc
+roc test game/main.roc
 for target in web program stdio; do bash "$target/build.sh"; done
 node test-hosts.mjs
 ```

@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end smoke test for `pkgs/id/examples/roc-stdio/`.
+# Verifies the native x64musl stdio boundary in ../platform.roc and
+# ../host/src/stdio_host.zig (`roc_init`, `roc_update`, `roc_view`),
+# distinct from ../../roc-world/ABI.md and ../../roc-web-wasm/ABI.md.
 #
 # 1. Stages static musl link pieces & builds `targets/x64musl/libhost.a`.
 # 2. Compiles a pure Roc stdio app in `mktemp -d` importing `Line`, `Layout`,

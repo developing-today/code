@@ -1,4 +1,5 @@
 import graph.Graph
+import graph.RunGraph
 
 Consumer := {}.{}
 
@@ -425,4 +426,197 @@ expect match Graph.decode_batch_with_limits(query, [RowAdded([]), Reset], { fram
 expect match Graph.decode_batch_with_limits(query, [RowAdded([1, 2])], { frames: 1, payload_bytes: 1 }) {
     Err(PayloadBudgetExceeded) => Bool.True
     _ => Bool.False
+}
+
+expect {
+    ## Eight visible additions and removals collected across sixteen cursor
+    ## intervals. Alternating filtered intervals consume a page but no bytes.
+    pages = List.map_with_index(List.repeat(0.U64, 16), |_, i| {
+        prior = 10 + i * 3
+        frames = if i % 2 == 0 { [Graph.GraphFrame.RowAdded([7]), Graph.GraphFrame.RowRemoved("é")] } else { [] }
+        { prior, through: prior + 3, frames }
+    })
+    accepted = match Graph.decode_to_expected_cursor(query, 10, 58, pages,
+            { pages: 16, frames: 16, payload_bytes: 24 }) {
+        Ok(PageDeltas(result)) => {
+            visible = List.map(result.deltas, |delta| match delta {
+                Added(row) => row.score.to_str()
+                Removed(id) => id
+                ResetRequired => "unexpected reset"
+            })
+            expected = List.fold(List.repeat(["7", "é"], 8), [], |all, pair| List.concat(all, pair))
+            result.next == 58 and visible == expected
+        }
+        _ => Bool.False
+    }
+    narrow = match Graph.decode_pages_with_page_limit(never_decode, 10, pages,
+            { pages: 16, frames: 16, payload_bytes: 23 }) {
+        Err(PayloadBudgetExceeded) => Bool.True
+        _ => Bool.False
+    }
+    accepted and narrow
+}
+
+# Oracle: RunGraph builds id.run/v1 plans, excludes pool/super-backroom-pool while keeping
+# pool-chemistry eligible, and refuses next_tick_assisted or invalid provenance claims.
+expect RunGraph.is_leaderboard_excluded("pool") and
+    RunGraph.is_leaderboard_excluded("super-backroom-pool") and
+    !RunGraph.is_leaderboard_excluded("pool-chemistry")
+
+expect match RunGraph.plan_run_header({
+    run_id: "run-1",
+    app_id: "driftline",
+    build_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    seed: 42,
+    cohort: "mode=standard",
+    offline: Bool.False,
+    started_at: 1734500000000,
+}) {
+    Ok(plan_json) => Str.contains(plan_json, "id.run/v1") and Str.contains(plan_json, "\"driftline\"")
+    Err(_) => Bool.False
+}
+
+expect match RunGraph.plan_run_frames("content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", [
+    { seq: 1, kind: "tick", mode: "play", dt_ms: 40, seat: 1, state_hash: "0123456789abcdef" },
+]) {
+    Ok(plan_json) => Str.contains(plan_json, "id.run-frame/v1") and Str.contains(plan_json, "\"frame_mode_1\"")
+    Err(_) => Bool.False
+}
+
+expect match (
+    RunGraph.plan_leaderboard_entry({
+        app_id: "pool", run_id: "r1", player_id: "p1", cohort: "default",
+        score: 100, metric: "points", provenance: "audited", next_tick_assisted: Bool.False,
+    }),
+    RunGraph.plan_leaderboard_entry({
+        app_id: "super-backroom-pool", run_id: "r1", player_id: "p1", cohort: "default",
+        score: 100, metric: "points", provenance: "audited", next_tick_assisted: Bool.False,
+    }),
+    RunGraph.plan_leaderboard_entry({
+        app_id: "driftline", run_id: "r1", player_id: "p1", cohort: "default",
+        score: 100, metric: "points", provenance: "audited", next_tick_assisted: Bool.True,
+    }),
+    RunGraph.plan_leaderboard_entry({
+        app_id: "driftline", run_id: "r1", player_id: "p1", cohort: "default",
+        score: 100, metric: "points", provenance: "bogus", next_tick_assisted: Bool.False,
+    }),
+    RunGraph.plan_leaderboard_entry({
+        app_id: "pool-chemistry", run_id: "r2", player_id: "p1", cohort: "default",
+        score: 95, metric: "accuracy", provenance: "verified", next_tick_assisted: Bool.False,
+    }),
+) {
+    (Err(LeaderboardExcluded), Err(LeaderboardExcluded), Err(AssistedRun), Err(InvalidProvenance), Ok(ok_json)) =>
+        Str.contains(ok_json, "id.leaderboard/v1") and Str.contains(ok_json, "pool-chemistry")
+    _ => Bool.False
+}
+
+prng_next : U64 -> U64
+prng_next = |state| {
+    s = if state == 0 { 88172645463325252 } else { state }
+    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
+    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
+    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
+}
+
+# Oracle (PBT): 100 seeded iterations verify RunGraph leaderboard gating, header/frame planning,
+# and bounded frame capacity enforcement against the reference specification.
+run_graph_pbt_loop : U64, U64 -> Bool
+run_graph_pbt_loop = |rng, remaining| {
+    if remaining == 0 {
+        Bool.True
+    } else {
+        next = prng_next(rng)
+        app_id = match next % 4 {
+            0 => "pool"
+            1 => "super-backroom-pool"
+            2 => "pool-chemistry"
+            _ => "driftline"
+        }
+        provenance = match (next / 4) % 5 {
+            0 => "audited"
+            1 => "verified"
+            2 => "self_reported"
+            3 => "offline"
+            _ => "bogus"
+        }
+        assisted = (next / 20) % 2 == 1
+        claim = {
+            app_id,
+            run_id: "run-${U64.to_str(remaining)}",
+            player_id: "player-${U64.to_str(next % 99)}",
+            cohort: "default",
+            score: next % 10000,
+            metric: "points",
+            provenance,
+            next_tick_assisted: assisted,
+        }
+        claim_ok = match RunGraph.plan_leaderboard_entry(claim) {
+            Err(LeaderboardExcluded) => app_id == "pool" or app_id == "super-backroom-pool"
+            Err(AssistedRun) => app_id != "pool" and app_id != "super-backroom-pool" and assisted
+            Err(InvalidProvenance) => app_id != "pool" and app_id != "super-backroom-pool" and !assisted and provenance == "bogus"
+            Ok(json) => app_id != "pool" and app_id != "super-backroom-pool" and !assisted and provenance != "bogus" and
+                Str.contains(json, "id.leaderboard/v1") and Str.contains(json, app_id)
+            _ => Bool.False
+        }
+        header_ok = match RunGraph.plan_run_header({
+            run_id: "run-${U64.to_str(remaining)}",
+            app_id,
+            build_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            seed: next % 65536,
+            cohort: "mode=standard",
+            offline: assisted,
+            started_at: 1734500000000 + remaining,
+        }) {
+            Ok(json) => Str.contains(json, "id.run/v1") and Str.contains(json, app_id)
+            Err(_) => Bool.False
+        }
+        frame_count = (next % 6) + 1
+        frames = List.repeat({ seq: remaining, kind: "tick", mode: "play", dt_ms: 40, seat: 1, state_hash: "0123456789abcdef" }, frame_count)
+        frames_ok = match RunGraph.plan_run_frames("content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", frames) {
+            Ok(json) => Str.contains(json, "id.run-frame/v1")
+            Err(_) => Bool.False
+        }
+        if claim_ok and header_ok and frames_ok {
+            run_graph_pbt_loop(next, remaining - 1)
+        } else {
+            Bool.False
+        }
+    }
+}
+
+expect run_graph_pbt_loop(987654321, 100)
+expect RunGraph.plan_run_frames("content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    List.repeat({ seq: 1, kind: "tick", mode: "play", dt_ms: 40, seat: 1, state_hash: "0123456789abcdef" }, 257)) == Err(TooManyOperations)
+
+# Keep the bounded catch-up example in README.md executable.
+expect {
+    pages = [{ prior: 10, through: 14, frames: [] }]
+    limits = { pages: 1, frames: 0, payload_bytes: 0 }
+    match (
+        Graph.decode_to_expected_cursor(query, 10, 14, pages, limits),
+        Graph.decode_to_expected_cursor(query, 10, 15, pages, limits),
+    ) {
+        (Ok(PageDeltas(result)), Err(UnexpectedFinalCursor)) => result.next == 14 and List.is_empty(result.deltas)
+        _ => Bool.False
+    }
+}
+
+# Oracle: pure budget and reset inspection helpers match decode_batch_with_limits accounting.
+expect {
+    frames = [RowAdded([1, 2, 3]), RowRemoved("é"), Reset]
+    Graph.frame_payload_bytes(RowAdded([1, 2, 3])) == 3 and
+        Graph.frame_payload_bytes(RowRemoved("é")) == 2 and
+        Graph.frame_payload_bytes(Reset) == 0 and
+        Graph.batch_payload_bytes(frames) == 5 and
+        Graph.batch_has_reset(frames) and
+        !Graph.batch_has_reset([RowAdded([1]), RowRemoved("ok")])
+}
+
+expect {
+    pages = [
+        { prior: 0, through: 2, frames: [RowAdded([1]), RowRemoved("a")] },
+        { prior: 2, through: 3, frames: [] },
+        { prior: 3, through: 5, frames: [Reset] },
+    ]
+    Graph.pages_frame_count(pages) == 3 and Graph.pages_frame_count([]) == 0
 }

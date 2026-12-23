@@ -1,26 +1,25 @@
 # The hosted Worker API
 
-Source: https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/worker.ts, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/user-do.ts, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/tenant-ops.ts, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/wrangler.toml, https://github.com/developing-today/code/blob/main/pkgs/id/worker-poc/README.md
+Source: https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/worker.ts, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/user-do.ts, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/src/tenant-ops.ts, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/wrangler.toml, https://github.com/developing-today/code/blob/main/pkgs/id/hosted-worker/wrangler.deploy.toml, https://github.com/developing-today/code/blob/main/.github/workflows/id-hosted-worker-deploy.yml, https://github.com/developing-today/code/blob/main/pkgs/id/worker-poc/README.md
 
-This chapter documents the hosted Worker **as it stands**. Two packages exist, and neither is a live service:
+This chapter documents the hosted Worker **as it stands**. Two packages exist:
 
-| Package                 | Status                                               |
-| ----------------------- | ---------------------------------------------------- |
-| `pkgs/id/hosted-worker` | A local-only scaffold. Not deployed.                 |
-| `pkgs/id/worker-poc`    | A completed proof of concept. Not a production path. |
+| Package                 | Status                                                                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `pkgs/id/hosted-worker` | Declaratively deployed via `wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml` (#27686); `wrangler.toml` remains the local dev/test scaffold. |
+| `pkgs/id/worker-poc`    | A completed proof of concept. Not a production path.                                                                                 |
 
-## Disposition: local-only scaffold, not deployed
+## Disposition: split local test scaffold and declarative production deploy (#27686)
 
-The header of `hosted-worker/wrangler.toml` states the position in full:
+`pkgs/id/hosted-worker` now splits its Wrangler configuration into two files:
 
-> LOCAL ONLY: this config is for wrangler dev / tests. No account-level deployment, production binding, or billable resource is authorized by this package — deployment and the real-account jurisdiction canary are gated on #2285 / #3403.
+- **`wrangler.toml`** — local dev & test scaffold: keeps all three jurisdiction R2 bindings (`us`/`eu`/`fedramp`) and `TENANT_WORKERS` required by `test/routing.test.ts`, and binds the provisioned `id-hosted-tenancy` D1 `database_id` for `TENANCY_DB`.
+- **`wrangler.deploy.toml`** — production deployment config deployed by `.github/workflows/id-hosted-worker-deploy.yml` (`wrangler@4 deploy -c wrangler.deploy.toml`, `workers_dev = true`). It binds the provisioned `TENANCY_DB` (`id-hosted-tenancy`) and US/EU R2 buckets (`BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_US`, `WORLD_BLOBS_EU`) while intentionally omitting bindings blocked by current Cloudflare account entitlements (`TENANT_WORKERS` returns HTTP 403 code `10121` because Workers for Platforms is not enabled; `BLOBS_FEDRAMP` / `WORLD_BLOBS_FEDRAMP` return HTTP 403 code `10003` Access Denied). `src/routing.ts` fails closed when omitted bindings are requested.
 
-Two consequences follow from that gate:
+Two operational consequences follow:
 
-1. There is no production deployment, no production binding, and no billable resource for this package.
-2. Local `workerd` does not implement jurisdiction restrictions. The app worker therefore **fails closed**: every fully-valid request run locally is answered `503` with the error `jurisdiction_unavailable`, by design. A local `503 jurisdiction_unavailable` is the expected result of a correct request, not a bug.
-
-Deployment stays gated on issues #2285 and #3403 until both close.
+1. The deploy workflow runs `npm test` on Node 24, deploys when Cloudflare credentials are present, and smoke-checks fail-closed responses on `https://id-hosted-worker.developing-today.workers.dev` (`/v1/objects/smoke` returning `503 front_door_auth_unconfigured` or `401`, and `/v1/internal/migrations/status` returning `503 migration_operator_disabled`).
+2. Local `workerd` does not implement jurisdiction restrictions. The app worker therefore **fails closed** locally: every fully-valid request run under local `wrangler dev` is answered `503` with `jurisdiction_unavailable`, by design. A local `503 jurisdiction_unavailable` is the expected result of a correct local request, not a bug.
 
 ## Verify the storage boundaries without a Cloudflare account
 
@@ -53,7 +52,7 @@ The hosted data plane for bound hosted-edition users. There is one `UserDO` Dura
 
 ## The front door
 
-`src/worker.ts` (401 lines) is the entry point. It authenticates the caller itself (#15479, `src/front-door-auth.ts`): the request's bearer credential is resolved server-side, through the caller directory (`FRONT_DOOR_CALLERS`, below), to the one binding and jurisdiction it may act for, and routing uses only that resolved record. Client-supplied `X-Binding-Id` / `X-Jurisdiction` headers grant nothing on their own and are refused when they disagree with the resolved record. The binding ceremony itself lives upstream, in native code (`pkgs/id/src/hosted_binding.rs`).
+`src/worker.ts` is the entry point. It authenticates the caller itself (#15479, `src/front-door-auth.ts`): the request's bearer credential is resolved server-side, through the caller directory (`FRONT_DOOR_CALLERS`, below), to the one binding and jurisdiction it may act for, and routing uses only that resolved record. Client-supplied `X-Binding-Id` / `X-Jurisdiction` headers grant nothing on their own and are refused when they disagree with the resolved record. The binding ceremony itself lives upstream, in native code (`pkgs/id/src/hosted_binding.rs`).
 
 Request handling, in order:
 
@@ -83,10 +82,12 @@ From `wrangler.toml`: Worker name `id-hosted-worker`, `compatibility_date` `2025
 | `USERS`                                   | Durable Object namespace → `UserDO`                                                | Migration tag `v1`, `new_sqlite_classes = ["UserDO"]`.                                                                                                                                                                                                                                                                                                                |
 | `TENANT_OPS`                              | Durable Object namespace → `TenantOpsDO`                                           | Migration tag `v2`, `new_sqlite_classes = ["TenantOpsDO"]`. One object per tenant, named by `binding_id`. The front door routes owner-scoped `/v1/tenant` calls to it (#15481), minting the owner actor from the authenticated binding; operator and platform roles are not minted at the front door (their auth story is #13710).                                    |
 | `PUBLIC_PLANE`                            | Durable Object namespace → `PublicPlaneDO`                                         | Migration tag `v3`, `new_sqlite_classes = ["PublicPlaneDO"]`. One object per jurisdiction, hosting the public DB, the publication service and the GC sweeper (#12807). The front door routes `/v1/publications` calls to it, and the `scheduled` handler drives its GC sweep. Optional in the `Env` interface; a missing binding fails closed for publication routes. |
-| `TENANCY_DB`                              | D1 database `id-hosted-tenancy`                                                    | The central account/binding registry every front-door request is checked against (see step 3 above). The `database_id` in `wrangler.toml` is a local-only placeholder; deployments create and bind the real database separately. Missing configuration fails closed.                                                                                                  |
+| `TENANCY_DB`                              | D1 database `id-hosted-tenancy`                                                    | The central account/binding registry every front-door request is checked against (see step 3 above). Both `wrangler.toml` and `wrangler.deploy.toml` bind the provisioned `id-hosted-tenancy` D1 database (`migrations_dir = "tenancy/migrations"`). Missing configuration fails closed.                                                                                                  |
+| `TENANT_WORKERS`                          | Dispatch namespace `id-tenant-workers`                                             | Per-tenant User Worker script dispatcher (#15538): each uploaded script is bound strictly to its own `TENANT_DB` D1 database. Declared in `wrangler.toml` for local/test coverage; intentionally omitted in `wrangler.deploy.toml` until Workers for Platforms is enabled on the Cloudflare account (HTTP 403 code `10121`).                                                                                                                                                                                                                                         |
 | `FRONT_DOOR_CALLERS`                      | String var, optional                                                               | The front-door caller directory (#15479): a JSON array of `{ token, bindingId, jurisdiction, irohId?, clientSideEncryption? }` records. Absent means no callers are admitted — the front door fails closed for every non-operator request.                                                                                                                            |
 | `MIGRATION_OPERATOR_TOKEN`                | String var (secret), optional                                                      | The dedicated credential for the `/v1/internal/migrations/*` operator routes. Unset keeps migration control disabled (`503 migration_operator_disabled`).                                                                                                                                                                                                             |
-| `BLOBS_US` / `BLOBS_EU` / `BLOBS_FEDRAMP` | R2 buckets `id-hosted-blobs-us` / `id-hosted-blobs-eu` / `id-hosted-blobs-fedramp` | Content-addressed blob bytes, one immutable bucket per supported jurisdiction; `src/routing.ts` chooses the binding from the authoritative jurisdiction. Local emulation only. In the `UserDO` interface the bindings are optional, and the code that needs one fails closed without it.                                                                              |
+| `BLOBS_US` / `BLOBS_EU` / `BLOBS_FEDRAMP` | R2 buckets `id-hosted-blobs-us` / `id-hosted-blobs-eu` / `id-hosted-blobs-fedramp` | Content-addressed user blob bytes, one immutable bucket per supported jurisdiction; `src/routing.ts` chooses the binding from the authoritative jurisdiction. In `wrangler.deploy.toml`, `BLOBS_US` and `BLOBS_EU` (`jurisdiction = "eu"`) are bound while `BLOBS_FEDRAMP` is intentionally omitted due to account R2 FedRAMP entitlement (HTTP 403 code `10003`); `wrangler.toml` keeps all three for local/test contract coverage. In the `UserDO` interface the bindings are optional, and the code that needs one fails closed without it.                                                                         |
+| `WORLD_BLOBS_US` / `WORLD_BLOBS_EU` / `WORLD_BLOBS_FEDRAMP` | R2 buckets `id-world-blobs-us` / `id-world-blobs-eu` / `id-world-blobs-fedramp` | Content-addressed world-owned blob bytes (#9935), isolated from per-user `BLOBS_*` buckets. In `wrangler.deploy.toml`, `WORLD_BLOBS_US` and `WORLD_BLOBS_EU` (`jurisdiction = "eu"`) are bound while `WORLD_BLOBS_FEDRAMP` is intentionally omitted (HTTP 403 code `10003`); `wrangler.toml` keeps all three for local/test coverage.                                                                                                                                                                                        |
 | `USER_CEILING_BYTES`                      | String var, optional                                                               | Per-user storage ceiling. Absent or empty means no ceiling. A malformed value fails writes closed. Also read by the front door for the body limit: `MAX_BODY_BYTES` is a 100 MiB cap.                                                                                                                                                                                 |
 | `USER_REQUEST_CEILING`                    | String var, optional                                                               | Per-binding request cap (#15485): most requests one binding may make in a window. Absent or empty means no request cap. A malformed value fails every request closed. Only read by the `UserDO`.                                                                                                                                                                      |
 | `USER_REQUEST_WINDOW_SECONDS`             | String var, optional                                                               | Length of the request-cap window in seconds. Absent or empty means 86400 (one day). Only read when `USER_REQUEST_CEILING` is set.                                                                                                                                                                                                                                     |
@@ -97,11 +98,11 @@ From `wrangler.toml`: Worker name `id-hosted-worker`, `compatibility_date` `2025
 | `TENANT_DB_PROVIDER`                      | Optional structural seam                                                           | The `TenantOpsDO`'s tenant-database provider seam in `tenant-ops.ts`. Not a wrangler-provisioned binding: like `HOSTED_DIRECTORY` below, it is an interface the object is constructed over, named here so the chapter's list of read names is complete.                                                                                                               |
 | `HOSTED_DIRECTORY`                        | Optional structural adapter                                                        | Transitional migration metadata and unknown-residency legacy inventory, read only after central account/binding validation. The front door does not consume its copied subject or binding identities; it uses the central tenant jurisdiction when available and a binding-keyed migration gate. Not a raw D1 binding: D1's `.all()` returns `{ results }` and needs an adapting statement. No production binding is provisioned.                                                        |
 
-Test harness: `wrangler.test.toml` defines a separate Worker, name `id-hosted-worker-test`, main `src/test-harness.ts`, with binding `TEST_USERS` → `UserDO`, bucket `id-hosted-blobs-test`, and `USER_CEILING_BYTES = "1073741824"`. It is test-only and is never an application entry point.
+Test harness: `wrangler.test.toml` defines a separate Worker, name `id-hosted-worker-test`, main `src/test-harness.ts`, with binding `TEST_USERS` → `UserDO`, six jurisdiction-split test R2 buckets (`BLOBS_US`/`EU`/`FEDRAMP` → `id-hosted-blobs-test-{us,eu,fedramp}` and `WORLD_BLOBS_US`/`EU`/`FEDRAMP` → `id-world-blobs-test-{us,eu,fedramp}`), and `USER_CEILING_BYTES = "1073741824"`. It is test-only and is never an application entry point.
 
 ## UserDO routes
 
-Implementation: `src/user-do.ts`. There are **23 paths and 26 method routes**: the 17 data-plane routes in the table below (including `GET /v1/storage` and `GET /v1/custody`) and the 9 migration-control routes listed after the table.
+Implementation: `src/user-do.ts`. There are **26 paths and 29 method routes**: the 18 data-plane routes in the table below (across 15 paths, including `GET /v1/storage`, `GET /v1/custody`, and `POST /v1/bridge/b02-snapshot`) and the 11 migration-control routes listed after the table.
 
 Every route first runs a common guard:
 
@@ -109,7 +110,7 @@ Every route first runs a common guard:
 2. The runtime jurisdiction matches the routed jurisdiction.
 3. The persisted `(binding_id, jurisdiction)` pair matches. That pair is bound immutably by the first routed request and cannot be changed by later requests.
 
-The object's SQLite schema is `SCHEMA_VERSION = 3`, with tables `meta`, `kv` and `blobs`, plus the bridge schema listed in [Data stores and schemas](data-stores.md).
+The object's SQLite schema is `SCHEMA_VERSION = 3`, with tables `meta`, `kv` and `blobs`, plus the bridge schema (`bridge_events`, `bridge_chains`, `bridge_forks`, `bridge_proof_ids`, `bridge_proof_headers`, `bridge_waiting`, `bridge_waiting_by_dep`, `bridge_meta`, and `bridge_ws_sessions`) listed in [Data stores and schemas](data-stores.md).
 
 | Method | Path                   | Purpose                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------ | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -134,12 +135,14 @@ The object's SQLite schema is `SCHEMA_VERSION = 3`, with tables `meta`, `kv` and
 
 ### Migration-control routes
 
-The remaining 9 routes are the migration control family (#3404). They are dispatched ahead of every other route and are exempt from the request cap — a capped tenant must still be able to move — and a staged migration target serves nothing else until it is activated. Only the migration principal reaches them: the handler refuses any call without the migration-principal header with `403 migration_principal_required`, and the front door strips that header from client requests (only the migration coordinator sets it, on its own stub calls). All routes are POST except the two reads.
+The remaining 11 routes are the migration control family (#3404). They are dispatched ahead of every other route and are exempt from the request cap — a capped tenant must still be able to move — and a staged migration target serves nothing else until it is activated. Only the migration principal reaches them: the handler refuses any call without the migration-principal header with `403 migration_principal_required`, and the front door strips that header from client requests (only the migration coordinator sets it, on its own stub calls). All routes are POST except the two reads.
 
 | Method | Path                     | Purpose                                                                                                                                                                                                 |
 | ------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/v1/migration/target`   | The staged migration target record for this object, plus its activation record once activated.                                                                                                          |
 | POST   | `/v1/migration/import`   | Import a snapshot as the staged target. The imported data is digest-verified; a mismatch clears the staged tables and fails with `500 snapshot_verify_failed`.                                          |
+| POST   | `/v1/migration/rehome-d1` | Rehome this object's event log into the tenant D1 database; refuses with `409 event_log_serving_d1` if already served from D1.                                                                        |
+| POST   | `/v1/migration/event-log/serve-d1` | Cut over event-log serving to the tenant D1 database.                                                                                                                                      |
 | GET    | `/v1/migration/fence`    | The source fence status: the fence, the epoch floor, and the current mutation sequence.                                                                                                                 |
 | POST   | `/v1/migration/freeze`   | Freeze the source at its last committed mutation watermark for a migration and epoch; live bridge sockets are closed with `source_frozen`.                                                              |
 | POST   | `/v1/migration/unfreeze` | Clear the fence, raising the epoch floor.                                                                                                                                                               |
@@ -211,6 +214,14 @@ Key bindings (secrets, from `PublicPlaneEnv`):
 
 The sweep runs on the Worker's cron schedule (every six hours, per `wrangler.toml`), once per supported jurisdiction. Request bodies are bounded JSON objects: a body over 4096 bytes fails closed with `413 body_too_large` before any route logic reads it. Any other path or method: `404` with `not_found`. With no capability key provisioned, the plane fails closed with `503 publication_unavailable`.
 
+### R2 object-plane multipart & byte-range reads (`src/object-plane-r2.ts`)
+
+`R2_CAPABILITY_MATRIX` configures `rangeReads: "server"` and multipart streaming (`R2_MIN_PART_BYTES = 5 MiB`, `R2_DEFAULT_PART_BYTES = 8 MiB`, `R2_MAX_PART_BYTES = 5 GiB`, `R2_MAX_PARTS = 10_000`, `R2_STAGING_TTL_SECONDS = 86_400`):
+
+- Unknown-hash streaming uploads stage under `tmp_<id>` with `.receipt.json` sidecars (`staging/<jurisdiction>/<tier>/<stagingId>.receipt.json`, optional HMAC+etag binding) and promote after SHA-256 and byte-length verification across all streamed parts (calling `abort()` before `complete()` on mismatch).
+- Out-of-partition keys fail closed with `403 capability_wrong_partition`, oversized part counts fail with `413 object_too_large`, unsatisfiable byte ranges fail with `416 range_not_satisfiable`, and bindings lacking multipart methods fail with `501 multipart_unsupported`.
+- Server-side byte-range reads forward `R2GetOptions { range: { offset, length } }` and verify returned range metadata and exact byte length only (full-object SHA-256 verification on range reads awaits Bao outboard sidecars `#22901` / `#23062`). Separately, head sizes are advisory; full-object reads and legacy non-range fallback reads verify SHA-256 against the content ID on every serve.
+
 ## In-package surfaces that the front door does not route
 
 These modules exist in the package but are not routed by `worker.ts`:
@@ -265,4 +276,4 @@ DELETE /v1/blobs/<64-hex>                           → 200  (reference dropped;
 GET  /v1/nope                                       → 404  {"error":"not_found"}
 ```
 
-The same sequence against the local app worker (not the test harness) stops earlier: each fully-valid request is answered `503 jurisdiction_unavailable`, because local `workerd` has no jurisdiction restriction support and the worker fails closed. That is the designed local behaviour until the #2285 / #3403 gates clear.
+The same sequence against the local app worker (not the test harness) stops earlier: each fully-valid request is answered `503 jurisdiction_unavailable`, because local `workerd` has no jurisdiction restriction support and the worker fails closed. That is the designed local behaviour because local `workerd` does not implement jurisdiction restrictions.

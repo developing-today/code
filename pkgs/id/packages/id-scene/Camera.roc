@@ -34,4 +34,105 @@ Camera := {}.{
         end = if object.end < view.end { object.end } else { view.end }
         if start >= end { Err(Invisible) } else { Ok({ start, end }) }
     }
+
+    ## Length of a half-open span; returns 0 for empty or inverted spans.
+    width : Span -> U64
+    width = |span| if span.end > span.start { span.end - span.start } else { 0 }
+
+    ## True when `point` falls inside the half-open interval `[span.start, span.end)`.
+    contains : Span, U64 -> Bool
+    contains = |span, point| point >= span.start and point < span.end
+
+    ## True when two half-open spans share at least one coordinate.
+    overlaps : Span, Span -> Bool
+    overlaps = |a, b| {
+        start = if a.start > b.start { a.start } else { b.start }
+        end = if a.end < b.end { a.end } else { b.end }
+        start < end
+    }
+
+    ## Convert a world coordinate to a view-relative offset if inside `[view.start, view.end)`.
+    to_local : Span, U64 -> Try(U64, [Invisible])
+    to_local = |view, point| {
+        if contains(view, point) {
+            Ok(point - view.start)
+        } else {
+            Err(Invisible)
+        }
+    }
+
+    ## True when a span covers zero coordinates (empty or inverted).
+    is_empty : Span -> Bool
+    is_empty = |span| span.end <= span.start
+
+    ## Midpoint coordinate of a span, computed without U64 addition overflow.
+    ## Returns `span.start` for empty or inverted spans.
+    center : Span -> U64
+    center = |span| {
+        if span.end <= span.start {
+            span.start
+        } else {
+            span.start + (span.end - span.start) / 2
+        }
+    }
+
+    ## Clamp `point` into the inclusive coordinate range `[span.start, span.end - 1]`.
+    clamp_point : Span, U64 -> Try(U64, [EmptySpan])
+    clamp_point = |span, point| {
+        if span.end <= span.start {
+            Err(EmptySpan)
+        } else if point < span.start {
+            Ok(span.start)
+        } else if point >= span.end {
+            Ok(span.end - 1)
+        } else {
+            Ok(point)
+        }
+    }
+
+    ## Convert a view-relative offset back to a world coordinate if inside `[0, width(view))`.
+    from_local : Span, U64 -> Try(U64, [Invisible])
+    from_local = |view, offset| {
+        if view.end <= view.start or offset >= view.end - view.start {
+            Err(Invisible)
+        } else {
+            Ok(view.start + offset)
+        }
+    }
 }
+
+expect Camera.width({ start: 10, end: 25 }) == 15 and
+    Camera.width({ start: 10, end: 10 }) == 0 and
+    Camera.width({ start: 25, end: 10 }) == 0
+
+expect Camera.contains({ start: 10, end: 20 }, 10) and
+    Camera.contains({ start: 10, end: 20 }, 19) and
+    !Camera.contains({ start: 10, end: 20 }, 9) and
+    !Camera.contains({ start: 10, end: 20 }, 20)
+
+expect Camera.overlaps({ start: 0, end: 10 }, { start: 9, end: 20 }) and
+    !Camera.overlaps({ start: 0, end: 10 }, { start: 10, end: 20 }) and
+    !Camera.overlaps({ start: 5, end: 5 }, { start: 0, end: 10 })
+
+expect Camera.to_local({ start: 71, end: 101 }, 71) == Ok(0) and
+    Camera.to_local({ start: 71, end: 101 }, 100) == Ok(29) and
+    Camera.to_local({ start: 71, end: 101 }, 70) == Err(Invisible) and
+    Camera.to_local({ start: 71, end: 101 }, 101) == Err(Invisible)
+
+expect Camera.is_empty({ start: 10, end: 10 }) and
+    Camera.is_empty({ start: 15, end: 10 }) and
+    !Camera.is_empty({ start: 10, end: 11 })
+
+expect Camera.center({ start: 10, end: 20 }) == 15 and
+    Camera.center({ start: 10, end: 10 }) == 10 and
+    Camera.center({ start: 18446744073709551605, end: 18446744073709551615 }) == 18446744073709551610
+
+expect Camera.clamp_point({ start: 10, end: 20 }, 5) == Ok(10) and
+    Camera.clamp_point({ start: 10, end: 20 }, 15) == Ok(15) and
+    Camera.clamp_point({ start: 10, end: 20 }, 20) == Ok(19) and
+    Camera.clamp_point({ start: 10, end: 10 }, 10) == Err(EmptySpan)
+
+expect Camera.from_local({ start: 71, end: 101 }, 0) == Ok(71) and
+    Camera.from_local({ start: 71, end: 101 }, 29) == Ok(100) and
+    Camera.from_local({ start: 71, end: 101 }, 30) == Err(Invisible) and
+    Camera.from_local({ start: 10, end: 10 }, 0) == Err(Invisible)

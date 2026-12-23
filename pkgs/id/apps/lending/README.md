@@ -19,11 +19,29 @@ available again. The web surface has typed equipment and borrower fields
 with Check out and Return buttons; it calls the same operations as the
 terminal surface.
 
-All records are synthetic and kept in the current app session. A typed code
-identifies a sample record but does not authenticate a borrower or grant
-access. Restart persistence, offline conflict resolution, CSV export, a
-public glance card, QR/NFC readers and physical-hardware checks belong to
-later slices of [issue #22588](https://github.com/developing-today/code/issues/22588).
+## Share availability without borrower codes
+
+The full desk shows the borrower code for a checked-out item. In the web
+app, select **Preview availability** for an equipment-only view and **Back
+to Lending Desk** to return. In the terminal, type `glance` for the same view or
+`csv` for CSV with the columns `equipment_code,name,available`.
+Type `desk` to return to editing. Neither preview changes active loans.
+Use a preview or the CSV to share availability, not the full desk or a saved
+snapshot.
+
+## Continue from a saved desk
+
+A host can save the guest's v1 loan snapshot and hand it to a compatible
+guest. This private snapshot includes borrower codes. The tested handoff
+opens a fresh browser Wasm guest from a Plaza snapshot, and a fresh Plaza
+guest from a browser snapshot. A repeat checkout or return does not
+create a second change. This verifies guest portability, not automatic
+host backups or synchronization between concurrently edited desks.
+
+A typed code identifies a sample record. It does not authenticate a
+borrower or grant access. Offline conflict resolution, QR/NFC readers
+and physical-hardware checks remain separate work under
+[issue #22588](https://github.com/developing-today/code/issues/22588).
 
 ## Hosts and checks
 
@@ -39,3 +57,7 @@ bash stdio/build.sh
 The shared Roc core is used by all three entry points. The web and terminal
 builds are the required surfaces for this slice; `program/` is the packaged
 Plaza world entry point.
+
+## Manifest metadata
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/lending` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/lending-web.wasm"`.

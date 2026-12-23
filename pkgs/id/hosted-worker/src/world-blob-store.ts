@@ -10,6 +10,46 @@ import {
 
 export type WorldBlobOperation = "write" | "read" | "remove" | "gc";
 export interface WorldBlobActor { bindingId: string }
+
+/** Options for bounded, cancellable world blob garbage collection. */
+export interface WorldBlobCollectOptions {
+  now?: string;
+  graceMs?: number;
+  /** Maximum R2 object deletes to execute in one sweep (undefined = unbounded). */
+  maxDeletes?: number;
+  /** Maximum R2 list pages to scan in one sweep (undefined = unbounded). */
+  maxPages?: number;
+  /** Optional abort signal checked between pages and before each R2 delete. */
+  signal?: AbortSignal;
+}
+
+/** Structured telemetry returned by `collectWithReport`. */
+export interface WorldBlobCollectReport {
+  marked: number;
+  deleted: number;
+  scanned: number;
+  live: number;
+  pendingGrace: number;
+  staleCandidatesCleared: number;
+  truncated: boolean;
+  aborted: boolean;
+  pagesListed: number;
+}
+
+/** Cumulative in-memory operational counters for one `WorldBlobStore` instance. */
+export interface WorldBlobStoreStats {
+  puts: number;
+  sameWriterDedupHits: number;
+  crossWriterDedupHits: number;
+  selfHeals: number;
+  reads: number;
+  removals: number;
+  gcRuns: number;
+  gcMarked: number;
+  gcDeleted: number;
+  gcTruncated: number;
+  gcAborted: number;
+}
 export type WorldBlobAuthorize = (
   actor: WorldBlobActor | null,
   world: WorldBlobOwner,
@@ -73,6 +113,19 @@ export class WorldBlobStore {
   private readonly world: WorldBlobOwner;
   private readonly bucket: WorldBlobBucket;
   private readonly authorize: WorldBlobAuthorize;
+  private readonly metrics: WorldBlobStoreStats = {
+    puts: 0,
+    sameWriterDedupHits: 0,
+    crossWriterDedupHits: 0,
+    selfHeals: 0,
+    reads: 0,
+    removals: 0,
+    gcRuns: 0,
+    gcMarked: 0,
+    gcDeleted: 0,
+    gcTruncated: 0,
+    gcAborted: 0,
+  };
 
   constructor(opts: {
     sql: SqlStorage;
@@ -120,16 +173,43 @@ export class WorldBlobStore {
       const contentId = await sha256Hex(bytes);
       const createdBy = await this.requireAuthorized(actor, "write", contentId);
       if (createdBy === null) throw new FailClosed(403, "world_blob_forbidden", "world blob write requires an authenticated actor");
+      this.metrics.puts++;
       const now = opts.now ?? new Date().toISOString();
       const existing = this.sql.exec(
         `SELECT reference_id FROM world_blob_reference
          WHERE jurisdiction = ? AND world_name = ? AND content_id = ? AND created_by = ? AND tombstoned_at IS NULL`,
         this.world.jurisdiction, this.world.name, contentId, createdBy,
       ).toArray()[0];
-      // Same-world content addressing makes repeated puts converge on one key.
-      await this.bucket.put(worldBlobObjectKey(this.world, contentId), bytes);
+      const key = worldBlobObjectKey(this.world, contentId);
       if (existing) {
+        // Avoid re-uploading identical bytes when the object already exists in R2;
+        // still self-heal by writing if the replica is missing.
+        if (await this.bucket.head(key)) {
+          this.metrics.sameWriterDedupHits++;
+          return { contentId, referenceId: String(existing.reference_id), created: false };
+        }
+        await this.bucket.put(key, bytes);
+        this.metrics.selfHeals++;
         return { contentId, referenceId: String(existing.reference_id), created: false };
+      }
+      // Cross-writer deduplication within the same world: if another live
+      // reference already exists and R2 holds the object, skip the redundant PUT
+      // while still self-healing when the replica is missing.
+      const otherLive = this.sql.exec(
+        `SELECT 1 AS live FROM world_blob_reference
+         WHERE jurisdiction = ? AND world_name = ? AND content_id = ? AND tombstoned_at IS NULL LIMIT 1`,
+        this.world.jurisdiction, this.world.name, contentId,
+      ).toArray()[0];
+      if (otherLive) {
+        if (await this.bucket.head(key)) {
+          this.metrics.crossWriterDedupHits++;
+        } else {
+          await this.bucket.put(key, bytes);
+          this.metrics.selfHeals++;
+        }
+      } else {
+        // Same-world content addressing makes repeated puts converge on one key.
+        await this.bucket.put(key, bytes);
       }
       const referenceId = randomId();
       this.sql.exec(
@@ -161,6 +241,7 @@ export class WorldBlobStore {
       if (!object) throw new FailClosed(503, "world_blob_integrity", "referenced world blob is missing from its partition");
       const bytes = new Uint8Array(await new Response(object.body).arrayBuffer());
       if (await sha256Hex(bytes) !== id) throw new FailClosed(503, "world_blob_integrity", "world blob bytes do not match their content id");
+      this.metrics.reads++;
       return bytes;
     });
   }
@@ -178,7 +259,8 @@ export class WorldBlobStore {
       if (!row) throw new FailClosed(404, "world_blob_reference_not_found", "world blob reference not found");
       if (row.tombstoned_at !== null) return false;
       const contentId = parseContentId(String(row.content_id));
-      this.sql.exec("UPDATE world_blob_reference SET tombstoned_at = ? WHERE reference_id = ?", opts.now ?? new Date().toISOString(), referenceId);
+      const now = opts.now ?? new Date().toISOString();
+      this.sql.exec("UPDATE world_blob_reference SET tombstoned_at = ? WHERE reference_id = ?", now, referenceId);
       const live = this.sql.exec(
         `SELECT 1 AS live FROM world_blob_reference
          WHERE jurisdiction = ? AND world_name = ? AND content_id = ? AND tombstoned_at IS NULL LIMIT 1`,
@@ -187,15 +269,21 @@ export class WorldBlobStore {
       if (!live) {
         this.sql.exec(
           `INSERT OR IGNORE INTO world_blob_gc_candidate (jurisdiction, world_name, content_id, candidate_at) VALUES (?, ?, ?, ?)`,
-          this.world.jurisdiction, this.world.name, contentId, opts.now ?? new Date().toISOString(),
+          this.world.jurisdiction, this.world.name, contentId, now,
         );
       }
+      this.metrics.removals++;
       return true;
     });
   }
 
-  /** Two-pass, grace-fenced collection. Re-checks references immediately before delete. */
-  async collect(opts: { now?: string; graceMs?: number } = {}): Promise<{ marked: number; deleted: number }> {
+  /** Snapshot of cumulative in-memory operational counters for this store instance. */
+  stats(): WorldBlobStoreStats {
+    return { ...this.metrics };
+  }
+
+  /** Two-pass, grace-fenced collection with optional delete/page bounds and abort support. */
+  async collectWithReport(opts: WorldBlobCollectOptions = {}): Promise<WorldBlobCollectReport> {
     return this.exclusive(async () => {
       await this.requireAuthorized(null, "gc", null);
       const now = opts.now ?? new Date().toISOString();
@@ -204,54 +292,125 @@ export class WorldBlobStore {
       if (!Number.isFinite(nowMs) || !Number.isSafeInteger(graceMs) || graceMs < 0) {
         throw new FailClosed(400, "invalid_gc_time", "world blob GC time or grace is invalid");
       }
+      if (opts.maxDeletes !== undefined && (!Number.isSafeInteger(opts.maxDeletes) || opts.maxDeletes < 0)) {
+        throw new FailClosed(400, "invalid_gc_budget", "world blob GC maxDeletes must be a non-negative safe integer");
+      }
+      if (opts.maxPages !== undefined && (!Number.isSafeInteger(opts.maxPages) || opts.maxPages < 1)) {
+        throw new FailClosed(400, "invalid_gc_budget", "world blob GC maxPages must be a positive safe integer");
+      }
       let marked = 0;
       let deleted = 0;
+      let live = 0;
+      let pendingGrace = 0;
+      let staleCandidatesCleared = 0;
+      let truncated = false;
+      let aborted = false;
+      let pagesListed = 0;
       const prefix = `worlds/${this.world.jurisdiction}/${this.world.name}/`;
       const keys: string[] = [];
       let cursor: string | undefined;
       do {
+        if (opts.signal?.aborted) {
+          aborted = true;
+          truncated = true;
+          break;
+        }
         const page = await this.bucket.list({ prefix, ...(cursor ? { cursor } : {}) });
+        pagesListed++;
         for (const object of page.objects) keys.push(object.key);
         cursor = page.truncated ? page.cursor : undefined;
         if (page.truncated && !cursor) throw new FailClosed(503, "world_blob_gc_listing_incomplete", "world blob listing did not return a continuation cursor");
+        if (cursor && opts.maxPages !== undefined && pagesListed >= opts.maxPages) {
+          truncated = true;
+          break;
+        }
       } while (cursor);
       const contentIds = [...new Set(keys.flatMap((key) => {
         if (!key.startsWith(prefix)) return [];
         const suffix = key.slice(prefix.length);
         try { return [parseContentId(suffix)]; } catch { return []; }
       }))].sort();
+      // Batch-load live references and existing GC candidates once under the
+      // exclusive lock instead of issuing per-object SQL queries and redundant
+      // candidate deletes for healthy live blobs.
+      const liveIds = new Set(
+        this.sql.exec(
+          `SELECT DISTINCT content_id FROM world_blob_reference
+           WHERE jurisdiction = ? AND world_name = ? AND tombstoned_at IS NULL`,
+          this.world.jurisdiction, this.world.name,
+        ).toArray().map((row) => String(row.content_id)),
+      );
+      const candidates = new Map(
+        this.sql.exec(
+          `SELECT content_id, candidate_at FROM world_blob_gc_candidate
+           WHERE jurisdiction = ? AND world_name = ?`,
+          this.world.jurisdiction, this.world.name,
+        ).toArray().map((row) => [String(row.content_id), String(row.candidate_at)] as const),
+      );
       for (const contentId of contentIds) {
-        const live = this.sql.exec(
-          `SELECT 1 AS live FROM world_blob_reference
-           WHERE jurisdiction = ? AND world_name = ? AND content_id = ? AND tombstoned_at IS NULL LIMIT 1`,
-          this.world.jurisdiction, this.world.name, contentId,
-        ).toArray()[0];
-        if (live) {
-          this.sql.exec("DELETE FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?", this.world.jurisdiction, this.world.name, contentId);
+        if (liveIds.has(contentId)) {
+          live++;
+          if (candidates.has(contentId)) {
+            this.sql.exec("DELETE FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?", this.world.jurisdiction, this.world.name, contentId);
+            candidates.delete(contentId);
+            staleCandidatesCleared++;
+          }
           continue;
         }
-        const candidate = this.sql.exec(
-          `SELECT candidate_at FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?`,
-          this.world.jurisdiction, this.world.name, contentId,
-        ).toArray()[0];
-        if (!candidate) {
+        const candidateAt = candidates.get(contentId);
+        if (candidateAt === undefined) {
           this.sql.exec(
             `INSERT INTO world_blob_gc_candidate (jurisdiction, world_name, content_id, candidate_at) VALUES (?, ?, ?, ?)`,
             this.world.jurisdiction, this.world.name, contentId, now,
           );
+          candidates.set(contentId, now);
           marked++;
           continue;
         }
-        const candidateMs = Date.parse(String(candidate.candidate_at));
+        const candidateMs = Date.parse(candidateAt);
         if (!Number.isFinite(candidateMs)) throw new FailClosed(503, "world_blob_gc_state_invalid", "world blob GC candidate time is invalid");
-        if (nowMs - candidateMs < graceMs) continue;
-        // Lock + a fresh live-reference query above fence adds/removes within
-        // this world's DO. Never delete by content id without its world prefix.
+        if (nowMs - candidateMs < graceMs) {
+          pendingGrace++;
+          continue;
+        }
+        if (opts.signal?.aborted) {
+          aborted = true;
+          truncated = true;
+          break;
+        }
+        if (opts.maxDeletes !== undefined && deleted >= opts.maxDeletes) {
+          truncated = true;
+          break;
+        }
+        // Exclusive lock + fresh live-reference snapshot above fence adds/removes
+        // within this world's DO. Never delete by content id without its world prefix.
         await this.bucket.delete(worldBlobObjectKey(this.world, contentId));
         this.sql.exec("DELETE FROM world_blob_gc_candidate WHERE jurisdiction = ? AND world_name = ? AND content_id = ?", this.world.jurisdiction, this.world.name, contentId);
+        candidates.delete(contentId);
         deleted++;
       }
-      return { marked, deleted };
+      this.metrics.gcRuns++;
+      this.metrics.gcMarked += marked;
+      this.metrics.gcDeleted += deleted;
+      if (truncated) this.metrics.gcTruncated++;
+      if (aborted) this.metrics.gcAborted++;
+      return {
+        marked,
+        deleted,
+        scanned: contentIds.length,
+        live,
+        pendingGrace,
+        staleCandidatesCleared,
+        truncated,
+        aborted,
+        pagesListed,
+      };
     });
+  }
+
+  /** Two-pass, grace-fenced collection. Re-checks references immediately before delete. */
+  async collect(opts: WorldBlobCollectOptions = {}): Promise<{ marked: number; deleted: number }> {
+    const report = await this.collectWithReport(opts);
+    return { marked: report.marked, deleted: report.deleted };
   }
 }

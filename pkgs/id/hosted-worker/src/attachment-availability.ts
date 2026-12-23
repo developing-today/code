@@ -16,12 +16,29 @@ export type AttachmentSource = { partition: Partition } & (
 );
 
 type State = "primary" | "replica" | "missing" | "unknown";
+export type AttachmentState = State;
+
+export const DEFAULT_ATTACHMENT_PAGE_LIMIT = 12;
+export const MAX_ATTACHMENT_PAGE_LIMIT = 20;
+/** Default HEAD probe fanout aligned with Workers simultaneous-subrequest limits. */
+export const DEFAULT_HEAD_CONCURRENCY = 6;
 
 export interface AttachmentPage {
   items: { contentId: string; state: State }[];
   counts: Record<State, number>;
   next: string | null;
 }
+
+export interface AttachmentPageMetrics {
+  listMs: number;
+  headMs: number;
+  totalMs: number;
+  headCount: number;
+  maxConcurrency: number;
+  counts: Record<State, number>;
+}
+
+const CONTENT_ID_RE = /^[0-9a-f]{64}$/;
 
 // Use the live-reference partial index, no OFFSET and no total COUNT.
 // One attachment may have multiple writers or reference classes.
@@ -54,12 +71,15 @@ export async function liveReferencePage(
   if (jurisdiction !== plane.partition.jurisdiction || tier !== plane.partition.tier || tier === "staging") {
     return { ok: false, refusal: unavailable("placement_unknown", "expected a matching published partition") };
   }
-  const limit = opts.limit ?? 12;
-  if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
-    return { ok: false, refusal: verificationRefusal("malformed", "limit must be an integer from 1 to 20") };
+  const limit = opts.limit ?? DEFAULT_ATTACHMENT_PAGE_LIMIT;
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ATTACHMENT_PAGE_LIMIT) {
+    return {
+      ok: false,
+      refusal: verificationRefusal("malformed", `limit must be an integer from 1 to ${MAX_ATTACHMENT_PAGE_LIMIT}`),
+    };
   }
   const after = opts.after ?? "";
-  if (opts.after !== undefined && (typeof opts.after !== "string" || !/^[0-9a-f]{64}$/.test(opts.after))) {
+  if (opts.after !== undefined && (typeof opts.after !== "string" || !CONTENT_ID_RE.test(opts.after))) {
     return { ok: false, refusal: verificationRefusal("malformed", "invalid attachment cursor") };
   }
   const args = [after, jurisdiction, tier, limit + 1];
@@ -93,19 +113,77 @@ export async function liveReferencePage(
   return { ok: true, value: { ids: ids.slice(0, limit), next: ids.length > limit ? ids[limit - 1] : null } };
 }
 
+async function probeWithBoundedConcurrency(
+  plane: Pick<ObjectPlaneAdapter, "head">,
+  ids: readonly string[],
+  concurrency: number,
+): Promise<State[]> {
+  const states = new Array<State>(ids.length);
+  if (ids.length === 0) return states;
+  const workerCount = Math.min(concurrency, ids.length);
+  let nextIndex = 0;
+  async function worker(): Promise<void> {
+    while (true) {
+      const idx = nextIndex++;
+      if (idx >= ids.length) return;
+      states[idx] = await availability(plane, ids[idx]!);
+    }
+  }
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return states;
+}
+
+export async function attachmentPageWithMetrics(
+  source: AttachmentSource,
+  plane: Pick<ObjectPlaneAdapter, "partition" | "head">,
+  opts: { after?: string; limit?: number; concurrency?: number; now?: () => number } = {},
+): Promise<Checked<{ page: AttachmentPage; metrics: AttachmentPageMetrics }>> {
+  const concurrency = opts.concurrency ?? DEFAULT_HEAD_CONCURRENCY;
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > MAX_ATTACHMENT_PAGE_LIMIT) {
+    return {
+      ok: false,
+      refusal: verificationRefusal("malformed", `concurrency must be an integer from 1 to ${MAX_ATTACHMENT_PAGE_LIMIT}`),
+    };
+  }
+  const clock = opts.now ?? Date.now;
+  const startedAt = clock();
+  const page = await liveReferencePage(source, plane, opts);
+  const afterList = clock();
+  if (!page.ok) return page;
+  const states = await probeWithBoundedConcurrency(plane, page.value.ids, concurrency);
+  const finishedAt = clock();
+  const items: AttachmentPage["items"] = [];
+  const counts = { primary: 0, replica: 0, missing: 0, unknown: 0 };
+  for (let i = 0; i < page.value.ids.length; i++) {
+    const state = states[i]!;
+    counts[state]++;
+    items.push({ contentId: page.value.ids[i]!, state });
+  }
+  const listMs = Math.max(0, afterList - startedAt);
+  const headMs = Math.max(0, finishedAt - afterList);
+  const totalMs = Math.max(0, finishedAt - startedAt);
+  return {
+    ok: true,
+    value: {
+      page: { items, counts, next: page.value.next },
+      metrics: {
+        listMs,
+        headMs,
+        totalMs,
+        headCount: page.value.ids.length,
+        maxConcurrency: Math.min(concurrency, page.value.ids.length),
+        counts: { ...counts },
+      },
+    },
+  };
+}
+
 export async function attachmentPage(
   source: AttachmentSource,
   plane: Pick<ObjectPlaneAdapter, "partition" | "head">,
-  opts: { after?: string; limit?: number } = {},
+  opts: { after?: string; limit?: number; concurrency?: number } = {},
 ): Promise<Checked<AttachmentPage>> {
-  const page = await liveReferencePage(source, plane, opts);
-  if (!page.ok) return page;
-  const items: AttachmentPage["items"] = [];
-  const counts = { primary: 0, replica: 0, missing: 0, unknown: 0 };
-  for (const contentId of page.value.ids) {
-    const state = await availability(plane, contentId);
-    counts[state]++;
-    items.push({ contentId, state });
-  }
-  return { ok: true, value: { items, counts, next: page.value.next } };
+  const result = await attachmentPageWithMetrics(source, plane, opts);
+  if (!result.ok) return result;
+  return { ok: true, value: result.value.page };
 }

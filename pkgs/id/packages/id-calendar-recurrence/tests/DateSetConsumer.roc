@@ -76,3 +76,29 @@ expect {
     List.all(masks, |generated_mask| List.all(masks, |addition_mask|
         List.all(masks, |exclusion_mask| bounded_model_case(generated_mask, addition_mask, exclusion_mask))))
 }
+
+expect match (
+    DateSet.union([jan(2028, 3), jan(2028, 1)], [jan(2028, 2), jan(2028, 1)]),
+    DateSet.difference([jan(2028, 1), jan(2028, 2), jan(2028, 3)], [jan(2028, 2)]),
+) {
+    (Ok(u), Ok(d)) => days(u) == days([jan(2028, 1), jan(2028, 2), jan(2028, 3)]) and
+        days(d) == days([jan(2028, 1), jan(2028, 3)])
+    _ => Bool.False
+}
+
+expect match (
+    DateSet.contains([jan(2028, 1), jan(2028, 3)], jan(2028, 3)),
+    DateSet.contains([jan(2028, 1), jan(2028, 3)], jan(2028, 2)),
+    DateSet.contains([jan(2028, 1)], { year: 2027, month: 2, day: 29 }),
+) {
+    (Ok(Bool.True), Ok(Bool.False), Err(InvalidDate)) => Bool.True
+    _ => Bool.False
+}
+
+expect match (
+    DateSet.in_range([jan(2028, 4), jan(2028, 2), jan(2028, 2), jan(2028, 1)], jan(2028, 2), jan(2028, 3)),
+    DateSet.in_range([jan(2028, 1)], jan(2028, 5), jan(2028, 2)),
+) {
+    (Ok(window), Err(InvertedRange)) => days(window) == days([jan(2028, 2)])
+    _ => Bool.False
+}

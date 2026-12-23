@@ -22,7 +22,7 @@ Event replication runs on log sync, in `id-sync::log_sync`: p2panda log-sync ses
 
 Friend traffic runs on envelopes. The envelope ALPN is `/id-envelope/1`. The outbox is an append-only journal (`envelope_outbox::Outbox` in `id-sync`), replayed on open, so an undelivered envelope survives a restart. Signed artifacts travel the same layer: four kinds, `friend_remove`, `home_declared`, `document` and `tag`, each a signed body with author, sequence, previous hash, kind and body. Signed announcements (`announcement::{Announcement, SignedAnnouncement}`) carry peer announcements with signature verification.
 
-Federation is a module family inside `id-sync`: `federation` with record join, record store and exchange networking, plus slices covering key lifecycle and revocation, replay guard, signature suites, signer binding, rejection events, conflict reports, sync scope, anti-entropy, peer priority, fanout budget, query grants and privacy, signed receipts, request identity, result dedup, loop inform, routing state, topology probe, takeover response, peer classes and the ingest gate. The federated query fan-out and peer trust class designs that extend this family are design records, carried in [Design: sync, replication and FileOps](../design/sync-fileops.md). One design/code distinction matters here: the design records describe a single `/id-sync/1` handshake for sync traffic. The shipped ALPNs in the code surveys are `/iroh-meta/3` for the meta protocol, `/id-envelope/1` for envelopes and `/id-program-registry/1` for the program registry. The `/id-sync/1` split is design material, not a shipped wire name.
+Federation is a module family inside `id-sync`: `federation` with record join, record store and exchange networking, plus slices covering key lifecycle and revocation, replay guard, signature suites, signer binding, rejection events, conflict reports, sync scope, anti-entropy, peer priority, fanout budget, query grants and privacy, signed receipts, request identity, result dedup, loop inform, routing state, topology probe, takeover response, peer classes and the ingest gate. The federated query fan-out and peer trust class designs that extend this family are design records, carried in [Design: sync, replication and FileOps](../design/sync-fileops.md). In the shipped codebase, log sync in `id-sync::log_sync` uses `/id-sync/1` (`SYNC_ALPN`) and `/id-sync/2` (`SYNC_ALPN_V2`), while event-store range sync in `id-events::event_store::sync` uses `/id-range-sync/1`. Sibling shipped ALPNs include `/iroh-meta/3` (`META_ALPN`), `/id-envelope/1` (`ENVELOPE_ALPN`), `/id-artifact-push/1` (`PUSH_ALPN`), `/id-artifact-pull/1` (`PULL_ALPN`), `/id-fed-exchange/1` (`EXCHANGE_ALPN`), `/id-chained-relay/1` (`CHAINED_RELAY_ALPN`), `/id/public-services/1` (`dht::directory::ALPN`), `/id/replay/1` (`replay::ALPN`), and in `id-worlds`, `/id-program-registry/1` (`REGISTRY_ALPN`), `/id-world/1` (`WORLD_ALPN`), `/id-world-replication/1` (`REPLICATION_ALPN`), and `/id-ssh-tunnel/1` (`SSH_TUNNEL_ALPN`).
 
 ## FileOps: one implementation, three rules that decide outcomes
 
@@ -60,6 +60,32 @@ World journal replication as a network service — read replicas over a signed s
 - `id walk sync <DIR> --peer <TOKEN>` — sync with the peer named by the token. `--peer` is required.
 
 The walk is the proof of the sync model because it isolates the model's moving parts at demo scale. Two node directories diverge by writing under different demo keys, converge by `walk sync`, and surface their divergence as heads and conflict reports rather than hiding it. Records move only during sync, never during read — the same rule the full system states as ingest outcomes and writer-set gating, reduced to six commands. The full command reference is in [Gallery, match-audit and walk](../reference/cli-gallery-walk.md).
+
+### Read a conflict report on two peers
+
+Compare the report's shared conflict key, common base and two version
+addresses. The report ID itself is local: it includes how each version
+arrived at that node. Two peers can show the same conflict with different
+report IDs. Repeating sync from the other peer before resolution should
+leave both heads and each local report intact.
+
+After a new record names both heads as parents, each node closes its own
+report. The merged record becomes the only head, but both original edits
+remain readable by address in the demo. [The two-node Fleet test](https://github.com/developing-today/fleet/actions/runs/50378098717)
+checks that after reopening both directories. It uses demo identities and
+does not establish production retention, editor conflict handling, or
+automatic resolution on other hosts.
+
+## Recover an offline edit without duplicating its effect
+
+The [local-first sync research](https://github.com/developing-today/code/issues/27735) distinguishes an optimistic edit from a confirmed write. ID has evidence for two pieces of that design, not for the whole flow on every host:
+
+| Evidence | What it does not prove |
+| --- | --- |
+| `id walk` exposes divergent heads and conflict reports after explicit peer sync. | The demo uses local directories and demo writers. It is not a browser's optimistic rebase or an authorization check for a partial subscription. |
+| The `id-store` test `durable_outbox_pending_entry_drains_cleanly_after_restart` commits an operation, makes its delivery hook fail, reopens the file ledger and outbox, then verifies one successful retry after reopen. | This is a recreated pipeline in one test process with a controlled hook. It does not model a server that accepted a submission before its acknowledgment was lost, user-visible conflict resolution, or delivery across devices. |
+
+For an interrupted [field form submission](https://github.com/developing-today/code/issues/22589), test the missing boundary: commit on the receiving host, hold back the acknowledgment, then restart the client and resubmit the **same** operation. Check that the draft was still available before retry, the host returns the original receipt, and there is exactly one durable submission. Repeat on a second host before treating that result as portable. Keep read subscription and write retry evidence separate; seeing a replicated row is not proof that a pending local operation was acknowledged.
 
 ## Membership vs consensus: the SWIM/Raft boundary
 

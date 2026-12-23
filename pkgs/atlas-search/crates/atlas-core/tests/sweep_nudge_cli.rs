@@ -18,7 +18,6 @@ fn atlas_sweep_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_atlas-sweep")))
 }
 
-
 fn sweep(state: &PathBuf, args: &[&str]) -> Output {
     Command::new(atlas_sweep_bin())
         .arg("--state-dir")

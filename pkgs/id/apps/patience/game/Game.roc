@@ -1,8 +1,10 @@
 import lib.RocJson
+import cards.Cards
+import rng.Rng
 
 # Patience: a one-player game of Klondike-style solitaire with a seeded deal.
 #
-# Fifty-two cards are shuffled by a xorshift generator seeded by the host,
+# Fifty-two cards are shuffled by the shared id-cards deal, seeded by the host,
 # so every peer deals the same layout. Seven columns get one to seven cards
 # with only the last card of each face up; the other twenty-four start in
 # the stock. A draw turns the top stock card onto the waste, one at a time,
@@ -60,15 +62,6 @@ none_card = 99
 none_column : U64
 none_column = 99
 
-## The cards 0-51: suit is card / 13 (spades, hearts, diamonds, clubs) and
-## rank is card % 13 + 1.
-fresh_deck : List(U64)
-fresh_deck = List.map_with_index(List.repeat("", 52), |_z, i| i)
-
-## The shuffle swaps each position from 51 down to 1 with an earlier one.
-shuffle_steps : List(U64)
-shuffle_steps = List.map_with_index(List.repeat("", 51), |_z, i| 51 - i)
-
 columns : List(U64)
 columns = [0, 1, 2, 3, 4, 5, 6]
 
@@ -87,17 +80,7 @@ suit_letters = ["S", "H", "D", "C"]
 
 init : U64 -> Model
 init = |seed| {
-    start = if seed == 0 { 2685821657736338717 } else { seed }
-    shuffled = List.fold(
-        shuffle_steps,
-        { rng: start, deck: fresh_deck },
-        |acc, i| {
-            next = xorshift(acc.rng)
-            j = next % (i + 1)
-            { rng: next, deck: swap_at(acc.deck, i, j) }
-        },
-    )
-    dealt = shuffled.deck
+    dealt = Cards.shuffle(Rng.initialize(seed)).deck
     tab = List.map(columns, |c| List.sublist(dealt, { start: c * (c + 1) / 2, len: c + 1 }))
     { seed: seed, stock: List.drop_first(dealt, 28), waste: [], found: [0, 0, 0, 0], tab: tab, down: columns, moves: 0, passes: 0, picked: "" }
 }
@@ -286,14 +269,16 @@ is_won = |model| home_count(model) == 52
 home_count : Model -> U64
 home_count = |model| List.fold(model.found, 0, |acc, n| acc + n)
 
+## The cards 0-51 follow the shared deck: suit is card / 13 (spades, hearts,
+## diamonds, clubs) and rank is card % 13 + 1.
 suit_of : U64 -> U64
-suit_of = |card| card / 13
+suit_of = |card| Cards.suit(card)
 
 rank_of : U64 -> U64
-rank_of = |card| card % 13 + 1
+rank_of = |card| Cards.rank(card)
 
 is_red : U64 -> Bool
-is_red = |card| suit_of(card) == 1 or suit_of(card) == 2
+is_red = |card| Cards.is_red(card)
 
 card_text : U64 -> Str
 card_text = |card| "${letter(rank_letters, card % 13)}${letter(suit_letters, card / 13)}"
@@ -532,7 +517,7 @@ restore = |text| {
     columns_ok = List.all(columns, |c| column_ok(candidate, c))
     homed = List.fold(suits, [], |acc, s| List.concat(acc, List.map_with_index(List.repeat("", at(homes, s)), |_z, r| s * 13 + r)))
     every = List.concat(List.fold(piles, [], |acc, p| List.concat(acc, p)), homed)
-    cards_ok = List.len(every) == 52 and List.all(fresh_deck, |card| List.any(every, |e| e == card))
+    cards_ok = List.len(every) == 52 and List.all(Cards.fresh_deck, |card| List.any(every, |e| e == card))
     sel_ok = sel_code == "-" or source_top(candidate, sel_code) != none_card
     if shape_ok and homes_ok and columns_ok and cards_ok and sel_ok {
         candidate
@@ -623,14 +608,6 @@ u64_field = |value, name|
         Err(_) => 255
     }
 
-xorshift : U64 -> U64
-xorshift = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
-
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
     match List.get(bytes, index) {
@@ -684,13 +661,6 @@ set_at = |counts, index, value|
         Ok(updated) => updated
         Err(_) => counts
     }
-
-swap_at : List(U64), U64, U64 -> List(U64)
-swap_at = |cards, i, j| {
-    a = at(cards, i)
-    b = at(cards, j)
-    set_at(set_at(cards, i, b), j, a)
-}
 
 # --- expects ---------------------------------------------------------------
 run : U64, List(Str) -> Model

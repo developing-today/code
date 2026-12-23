@@ -2085,69 +2085,198 @@ body.surfing {
   }
 }
 
-#surf[data-mode="result"] :is(.wakePad,.wakeKeys,#surfLive) { display:none; }
-#surf[data-mode="result"] #surfBoard { cursor:default; touch-action:auto; }
-#surf[data-practice="true"] #surfBay { color:#ffe795; background:#543e28; }
-#surf #surfResults { min-height:46px; }
+#surf[data-mode="result"] :is(.wakePad, .wakeKeys, #surfLive) {
+  display: none;
+}
+#surf[data-mode="result"] #surfBoard {
+  cursor: default;
+  touch-action: auto;
+}
+#surf[data-practice="true"] #surfBay {
+  color: #ffe795;
+  background: #543e28;
+}
+#surf #surfResults {
+  min-height: 46px;
+}
 #surf #surfBoards {
-  color:var(--ice);
-  padding:5px 10px;
-  font-size:14px;
-  min-height:40px;
+  color: var(--ice);
+  padding: 5px 10px;
+  font-size: 14px;
+  min-height: 40px;
 }
 #surfDialog #surfInspect {
-  width:auto;
-  min-height:44px;
-  margin:0 0 8px;
-  padding:6px 15px;
-  color:var(--ice);
+  width: auto;
+  min-height: 44px;
+  margin: 0 0 8px;
+  padding: 6px 15px;
+  color: var(--ice);
 }
-#surfDialog #surfRetry { min-height:44px; }
-#surfDialog .wakeResultActions { display:flex; gap:8px; }
-#surfDialog .wakeResultActions button { min-width:0; min-height:44px; flex:1; }
-@media (max-width:450px), (max-height:550px) {
-  #surfDialog { padding:15px; }
-  #surfDialog h2 { font-size:24px; margin:6px 0 9px; }
-  #surfDialog .wakePerk { padding:7px 11px; }
-  #surfDialog p { font-size:14px; margin:7px 0; }
-  #surfDialog .wakeSplit { font-size:14px; padding:5px 0; }
-  #surfDialog button { margin-top:9px; }
-  #surfDialog #surfInspect { margin:0; }
-  #surf .wakeFoot { gap:6px; flex-wrap:wrap; }
+#surfDialog #surfRetry {
+  min-height: 44px;
 }
+#surfDialog .wakeResultActions {
+  display: flex;
+  gap: 8px;
+}
+#surfDialog .wakeResultActions button {
+  min-width: 0;
+  min-height: 44px;
+  flex: 1;
+}
+@media (max-width: 450px), (max-height: 550px) {
+  #surfDialog {
+    padding: 15px;
+  }
+  #surfDialog h2 {
+    font-size: 24px;
+    margin: 6px 0 9px;
+  }
+  #surfDialog .wakePerk {
+    padding: 7px 11px;
+  }
+  #surfDialog p {
+    font-size: 14px;
+    margin: 7px 0;
+  }
+  #surfDialog .wakeSplit {
+    font-size: 14px;
+    padding: 5px 0;
+  }
+  #surfDialog button {
+    margin-top: 9px;
+  }
+  #surfDialog #surfInspect {
+    margin: 0;
+  }
+  #surf .wakeFoot {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+}
+#surfReplay,
 #wakeScores {
-  width:min(96vw,520px);
-  max-height:93dvh;
-  overflow:auto;
-  overscroll-behavior:contain;
-  border:1px solid #457393;
-  border-radius:20px;
-  background:#102d46;
-  color:#fff5df;
-  padding:0 16px 16px;
+  width: min(96vw, 520px);
+  max-height: 93dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #457393;
+  border-radius: 20px;
+  background: #102d46;
+  color: #fff5df;
+  padding: 0 16px 16px;
 }
-#wakeScores::backdrop { background:#030e22ac; }
-#wakeScores header { position:sticky; top:0; padding:10px 0; background:#102d46; justify-content:space-between; margin:0; }
-#wakeScores h2 { font:800 21px system-ui; }
-#wakeScores .filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
-#wakeScores :is(select,input,button) {
-  font:600 14px system-ui;
-  color:#f6fafc;
-  background:#1c435e;
-  border:1px solid #46748f;
-  border-radius:10px;
-  min-width:0;
-  max-width:100%;
-  min-height:44px;
-  padding:6px;
+#surfReplay::backdrop,
+#wakeScores::backdrop {
+  background: #030e22ac;
 }
-#wakeScores select { width:100%; }
-#wakeScores :is(p,small) { color:#bfdeec; font-size:14px; line-height:1.4; margin:8px 0; }
-#wakeScores article { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 8px; align-items:center; padding:10px 0; border-top:1px solid #365a71; overflow-wrap:anywhere; }
-#wakeScores b { color:#ffdb88; }
-#wakeScores article small { margin:0; }
-#wakeScores .publish { color:#98f6dd; }
-#wakeScores article small:only-child { grid-column:1/-1; }
+#surfReplay {
+  padding-top: 14px;
+}
+#surfReplay canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+#surfReplay div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#surfReplay div > * {
+  flex: auto;
+}
+#surfReplay details {
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+  color: #98f6dd;
+}
+#surfReplay summary {
+  cursor: pointer;
+}
+#surfReplay > button {
+  width: 100%;
+}
+#wakeScores header {
+  position: sticky;
+  top: 0;
+  padding: 10px 0;
+  background: #102d46;
+  justify-content: space-between;
+  margin: 0;
+}
+#wakeScores h2 {
+  font: 800 21px system-ui;
+}
+#wakeScores .filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+#surfReplay :is(select, button),
+#wakeScores :is(select, input, button) {
+  font: 600 14px system-ui;
+  color: #f6fafc;
+  background: #1c435e;
+  border: 1px solid #46748f;
+  border-radius: 10px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 6px;
+}
+#wakeScores select {
+  width: 100%;
+}
+#surfReplay p,
+#wakeScores :is(p, small) {
+  color: #bfdeec;
+  font-size: 14px;
+  line-height: 1.4;
+  margin: 8px 0;
+}
+#wakeScores article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid #365a71;
+  overflow-wrap: anywhere;
+}
+#wakeScores b {
+  color: #ffdb88;
+}
+#wakeScores article small {
+  margin: 0;
+}
+#wakeScores details {
+  overflow-wrap: anywhere;
+  color: #98f6dd;
+  margin: 12px 0;
+}
+#wakeScores summary {
+  cursor: pointer;
+}
+#wakeScores .consent {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-block: 12px;
+}
+#wakeScores .consent input {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+}
+#wakeScores .publish {
+  color: #98f6dd;
+}
+#wakeScores article small:only-child {
+  grid-column: 1 / -1;
+}
 
 /* Keep the helm reachable on short displays. */
 #sailing .race-bar {
@@ -2196,4 +2325,175 @@ body.surfing {
 }
 #loadRace {
   font-size: 0.8rem;
+}
+
+/* Cabinet dimensions exclude the hotel exit strip. Keep the full water
+   aspect ratio because drag input is mapped against the canvas rectangle. */
+body[data-cabinet="1"].surfing {
+  padding: 4px;
+}
+body[data-cabinet="1"] #surf {
+  width: min(100%, 1260px);
+  max-width: none;
+}
+body[data-cabinet="1"] .wakeHead {
+  margin-bottom: 5px;
+}
+body[data-cabinet="1"] .wakeGame {
+  gap: 6px;
+}
+body[data-cabinet="1"] .wakeSea {
+  justify-content: center;
+}
+body[data-cabinet="1"] .wakeWater {
+  margin-inline: auto;
+  width: min(100%, max(164px, calc(122dvh - 222px)));
+}
+body[data-cabinet="1"] .wakeConsole {
+  gap: 6px;
+  padding: 9px;
+}
+body[data-cabinet="1"] .wakeModes {
+  justify-content: space-evenly;
+  flex-wrap: wrap;
+}
+body[data-cabinet="1"] .wakeModes a {
+  display: grid;
+  align-items: center;
+  min-height: 44px;
+}
+body[data-cabinet="1"] #surf .wakeTools button {
+  width: 44px;
+  min-height: 44px;
+}
+body[data-cabinet="1"] #surfMessage {
+  min-height: 0;
+}
+body[data-cabinet="1"] #surf:is([data-mode="playing"], [data-mode="paused"]) .wakeModes {
+  display: none;
+}
+@media (max-width: 800px) and (orientation: portrait), (max-width: 530px) {
+  body[data-cabinet="1"] #surf {
+    max-width: 580px;
+  }
+  body[data-cabinet="1"] .wakeWater {
+    width: min(100%, max(168px, calc(97dvh - 255px)));
+  }
+  body[data-cabinet="1"] .wakeBrand svg {
+    display: none;
+  }
+  body[data-cabinet="1"] .wakeConsole {
+    padding: 6px;
+  }
+  body[data-cabinet="1"] .wakeHud,
+  body[data-cabinet="1"] .wakeInfo {
+    min-height: 32px;
+    padding: 3px 6px;
+  }
+  body[data-cabinet="1"] #surfLive {
+    min-height: 32px;
+  }
+  body[data-cabinet="1"] #surfMessage {
+    font-size: 13px;
+  }
+  body[data-cabinet="1"] #surf #surfStart {
+    min-height: 44px;
+  }
+  body[data-cabinet="1"] #surf .wakeLevel button {
+    min-height: 40px;
+  }
+}
+@media (orientation: landscape) and (max-height: 625px) and (min-width: 531px) {
+  body[data-cabinet="1"] #surf {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(247px, 41vw, 340px);
+    grid-template-rows: auto auto auto;
+    gap: 5px 9px;
+    align-items: center;
+    max-width: calc(122dvh + 305px);
+  }
+  body[data-cabinet="1"] .wakeGame {
+    display: contents;
+  }
+  body[data-cabinet="1"] .wakeSea {
+    grid-area: 1 / 1 / 3 / 2;
+  }
+  body[data-cabinet="1"] .wakeWater {
+    width: min(100%, max(140px, calc(122dvh - 88px)));
+  }
+  body[data-cabinet="1"] .wakeInfo,
+  body[data-cabinet="1"] .wakeHud {
+    min-height: 29px;
+    padding: 2px 5px;
+    gap: 4px;
+  }
+  body[data-cabinet="1"] #surfName {
+    font-size: 13px;
+  }
+  body[data-cabinet="1"] .wakeHead {
+    margin: 0;
+    grid-area: 1 / 2;
+  }
+  body[data-cabinet="1"] .wakeBrand svg,
+  body[data-cabinet="1"] .wakeBrand span,
+  body[data-cabinet="1"] .wakeKeys {
+    display: none;
+  }
+  body[data-cabinet="1"] #surf h1 {
+    font-size: 16px;
+  }
+  body[data-cabinet="1"] .wakeTools {
+    gap: 6px;
+  }
+  body[data-cabinet="1"] .wakeConsole {
+    grid-area: 2 / 2;
+    gap: 4px;
+    padding: 5px;
+    align-self: stretch;
+  }
+  body[data-cabinet="1"] #surfMessage {
+    font-size: 12px;
+  }
+  body[data-cabinet="1"] #surfChoice,
+  body[data-cabinet="1"] #surfLive {
+    display: grid;
+    grid-template-columns: 1.75fr 1fr;
+    align-items: center;
+    gap: 4px;
+    min-height: 0;
+  }
+  body[data-cabinet="1"] #surfLive {
+    grid-template-columns: 1fr 1fr;
+  }
+  body[data-cabinet="1"] #surfLive .wakeMeter {
+    gap: 4px;
+    padding: 3px;
+    font-size: 12px;
+  }
+  body[data-cabinet="1"] .wakeLevel {
+    padding: 1px;
+  }
+  body[data-cabinet="1"] #surf .wakeLevel button {
+    min-height: 40px;
+    font-size: 12px;
+    padding: 3px 1px;
+  }
+  body[data-cabinet="1"] #surf #surfStart {
+    font-size: 14px;
+    margin: 0 0 3px;
+    padding: 2px;
+    min-height: 44px;
+  }
+  body[data-cabinet="1"] #stick {
+    width: min(42%, 27dvh);
+  }
+  body[data-cabinet="1"] #surf #surfDash {
+    width: min(35%, 25dvh);
+  }
+  body[data-cabinet="1"] .wakeFoot {
+    padding: 0;
+  }
+  body[data-cabinet="1"] .wakeModes {
+    grid-column: 1 / -1;
+  }
 }

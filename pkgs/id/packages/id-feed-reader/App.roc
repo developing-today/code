@@ -97,26 +97,45 @@ parse_feed_impl = |xml| {
     root = document_root(source)
     is_atom = root_matches(source, root, "feed")
     is_rss = root_matches(source, root, "rss")
-    kind = if is_atom { "entry" } else { "item" }
     if is_atom or is_rss {
         # Do not read a second document or trailer as part of this feed.
         # At EOF, keep the historical recovery of fully closed entries.
         root_close = if is_atom { "</feed>" } else { "</rss>" }
         end = find_markup_bytes(source, Str.to_utf8(root_close), root)
         bytes = List.take_first(source, end)
-        # Feed metadata in the supported subset comes before the first
-        # literal entry. An entry title is not a fallback for the feed.
-        open = Str.to_utf8("<${kind}")
-        close = Str.to_utf8("</${kind}>")
-        first_entry = match find_element_open(bytes, open, 0) {
-            Err(NoEntry) => List.len(bytes)
-            Ok(entry) => entry.start
+        if is_rss {
+            match find_element_open(bytes, Str.to_utf8("<channel"), root) {
+                Err(NoEntry) => empty_feed
+                Ok(channel) => {
+                    channel_end = find_markup_bytes(bytes, Str.to_utf8("</channel>"), channel.body)
+                    channel_bytes = List.sublist(bytes, { start: channel.body, len: channel_end - channel.body })
+                    parse_content(channel_bytes, Bool.False)
+                }
+            }
+        } else {
+            parse_content(bytes, Bool.True)
         }
-        header = Str.from_utf8_lossy(List.take_first(bytes, first_entry))
-        { title: element_text(header, "title"), entries: collect_entries(bytes, first_entry, open, close, is_atom, []) }
     } else {
         empty_feed
     }
+}
+
+parse_content : List(U8), Bool -> Feed
+parse_content = |bytes, is_atom| {
+    kind = if is_atom { "entry" } else { "item" }
+    # An entry title is not a fallback for the feed.
+    open = Str.to_utf8("<${kind}")
+    close = Str.to_utf8("</${kind}>")
+    first_entry = match find_element_open(bytes, open, 0) {
+        Err(NoEntry) => List.len(bytes)
+        Ok(entry) => entry.start
+    }
+    header = Str.from_utf8_lossy(List.take_first(bytes, first_entry))
+    # Optional RSS image and text-input metadata each have their own title.
+    feed_header = if is_atom { header } else {
+        without_metadata_element(without_metadata_element(header, "image"), "textInput")
+    }
+    { title: element_text(feed_header, "title"), entries: collect_entries(bytes, first_entry, open, close, is_atom, []) }
 }
 
 ElementOpen : { start : U64, body : U64 }
@@ -174,13 +193,13 @@ collect_entries = |bytes, cursor, open, close, is_atom, acc| {
 # Atom permits one optional source block carrying metadata about a
 # different feed. Its title, ID and links do not describe this entry.
 # Skip that block but leave the original text elsewhere untouched.
-without_atom_source : Str -> Str
-without_atom_source = |xml| {
+without_metadata_element : Str, Str -> Str
+without_metadata_element = |xml, tag| {
     bytes = Str.to_utf8(xml)
-    match find_element_open(bytes, Str.to_utf8("<source"), 0) {
+    match find_element_open(bytes, Str.to_utf8("<${tag}"), 0) {
         Err(NoEntry) => xml
         Ok(source) => {
-            close = Str.to_utf8("</source>")
+            close = Str.to_utf8("</${tag}>")
             end = find_markup_bytes(bytes, close, source.body)
             prefix = List.take_first(bytes, source.start)
             if end >= List.len(bytes) {
@@ -194,7 +213,7 @@ without_atom_source = |xml| {
 
 parse_entry : Str, Bool -> Entry
 parse_entry = |xml, is_atom| {
-    own = if is_atom { without_atom_source(xml) } else { xml }
+    own = if is_atom { without_metadata_element(xml, "source") } else { xml }
     title = element_text(own, "title")
     summary = if is_atom { element_text(own, "summary") } else { element_text(own, "description") }
     raw_link = if is_atom { atom_link(own) } else { element_text(own, "link") }

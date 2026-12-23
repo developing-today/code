@@ -14,7 +14,11 @@ pub(crate) mod apps_knowledge;
 pub(crate) mod apps_knowledge_io;
 pub(crate) mod apps_social_feed;
 pub(crate) mod apps_talk_collab;
+pub(crate) mod caps_preflight;
+pub(crate) mod hosting_console;
+pub(crate) mod hosting_pool;
 pub(crate) mod layout_caps;
+pub(crate) mod persistence_backup;
 pub(crate) mod viewers_docs;
 pub(crate) mod viewers_html;
 pub(crate) mod viewers_image;
@@ -28,6 +32,8 @@ pub(crate) const NS_INTERCHANGE: &str = "interchange";
 pub(crate) const NS_TALK_COLLAB: &str = "talk_collab";
 pub(crate) const NS_LAYOUT_CAPS: &str = "layout_caps";
 pub(crate) const NS_D5_GRAPH: &str = "d5_graph";
+pub(crate) const NS_HOSTING_POOL: &str = "hosting_pool";
+pub(crate) const NS_PERSISTENCE_BACKUP: &str = "persistence_backup";
 
 /// Aggregate per-[`AppState`] mutable state for all modular `default_home_routes`
 /// submodules (strictly isolated per server instance; zero process-wide statics).
@@ -47,6 +53,10 @@ pub(crate) struct DefaultHomeRoutesState {
     pub(crate) talk_collab: apps_talk_collab::TalkCollabState,
     /// Workspace presets, app manifest cache, synced drafts, and cross-app stream replies.
     pub(crate) layout_caps: layout_caps::LayoutCapsState,
+    /// LAN game hosting, multi-instance scaling pool, custody sync, and cross-host sessions.
+    pub(crate) hosting_pool: hosting_pool::HostingPoolState,
+    /// Game/utility instance persistence, auto-saves, deterministic replays, and online backups.
+    pub(crate) persistence_backup: persistence_backup::PersistenceBackupState,
 }
 
 impl DefaultHomeRoutesState {
@@ -113,6 +123,16 @@ impl DefaultHomeRoutesState {
                 NS_LAYOUT_CAPS,
                 layout_caps::LayoutCapsState::from_persisted_bytes,
             ),
+            hosting_pool: hydrate(
+                map,
+                NS_HOSTING_POOL,
+                hosting_pool::HostingPoolState::from_persisted_bytes,
+            ),
+            persistence_backup: hydrate(
+                map,
+                NS_PERSISTENCE_BACKUP,
+                persistence_backup::PersistenceBackupState::from_persisted_bytes,
+            ),
         }
     }
 
@@ -129,6 +149,8 @@ impl DefaultHomeRoutesState {
             NS_INTERCHANGE => self.interchange.snapshot_json_bytes(),
             NS_TALK_COLLAB => self.talk_collab.snapshot_json_bytes(),
             NS_LAYOUT_CAPS => self.layout_caps.snapshot_json_bytes(),
+            NS_HOSTING_POOL => self.hosting_pool.snapshot_json_bytes(),
+            NS_PERSISTENCE_BACKUP => self.persistence_backup.snapshot_json_bytes(),
             _ => Ok(Vec::new()),
         }
     }
@@ -146,5 +168,9 @@ pub(crate) fn router() -> Router<AppState> {
         .merge(apps_knowledge::router())
         .merge(apps_interchange::router())
         .merge(apps_talk_collab::router())
+        .merge(caps_preflight::router())
         .merge(layout_caps::router())
+        .merge(hosting_pool::router())
+        .merge(hosting_console::router())
+        .merge(persistence_backup::router())
 }

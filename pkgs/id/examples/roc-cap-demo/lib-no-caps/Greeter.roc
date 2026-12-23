@@ -6,6 +6,11 @@
 ## fetch them. A platform without that capability cannot host this
 ## library at all — see the negative tests in ../roc-cap-demo-test.sh, which are
 ## wired into scripts/roc-test.sh (#5957).
+##
+## ABI contract: `../../roc-world/ABI.md` (`## Capability protocol`, `records.read`
+## provider and participant-0 `{"cap":"result",...}` envelope). Compiled against
+## `../../roc-world/platform-no-caps.roc` (which omits `pf.RocCap`) to verify
+## compile-time capability refusal.
 import pf.RocCap
 import pf.RocJson
 

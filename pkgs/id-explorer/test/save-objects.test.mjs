@@ -55,6 +55,10 @@ test("private save ingress requires the active account and never adds public obj
   assert.equal(item.deleted,false);
   assert.ok(Number.isSafeInteger(item.updated));
   assert.deepEqual(await send(list),{items:[item],cursor:null});
+  const timed=await send({...list,includeServerTime:true});
+  assert.deepEqual(timed.items,[item]);
+  assert.ok(Number.isSafeInteger(timed.serverTime)&&timed.serverTime>=item.updated);
+  await send({...list,includeServerTime:true,owner:b.actor},403);
   assert.deepEqual(await send(write,200,payload),{item});
   assert.deepEqual(await send(list,200,undefined,b),empty);
   const read = {op:"read",name,rev:item.rev};
@@ -87,16 +91,50 @@ test("private save ingress requires the active account and never adds public obj
   // A large binary goes through R2 with the identical privacy contract.
   const bulk = new Uint8Array(MiB+4096).fill(217);
   const flight = {...write,kind:"flight",hash:digest(bulk)};
-  await send({...flight,hash:undefined},400,bulk);
+  // Keep the signed-in rejection on the HTTP bridge small. Exercise the
+  // large, header-only rejection directly at the router below.
+  await send({...flight,hash:"invalid"},400,payload);
+  assert.deepEqual(await send({...list,kind:"flight"}),empty);
   const large = (await send(flight,200,bulk)).item;
   assert.equal(large.size,bulk.length);
   assert.equal(large.hash,digest(bulk));
   const get = {...read,kind:"flight",rev:large.rev};
   assert.deepEqual(await send(get,409,undefined,b),{item:null});
   assert.equal(digest(await send(get)),flight.hash);
+  assert.deepEqual(await send({...list,kind:"flight"},200,undefined,b),empty);
+  const afterUpload = await mf.dispatchFetch(origin + "/try/graph/api?feed=recent");
+  assert.equal(afterUpload.status,200);
+  assert.deepEqual((await afterUpload.json()).items,[]);
   const replaced = (await send({...write,kind:"flight",base:large.rev},200,payload)).item;
   assert.deepEqual(await send(get,409),{item:replaced});
   assert.deepEqual(await send({...get,rev:replaced.rev}),payload);
+});
+
+test("private save size and identity checks reject before reading a large body or selecting a tenant", async () => {
+  // Miniflare can finish an early response while Undici is still writing
+  // the body. A real Request here lets us also prove it remained unread.
+  const actor = {id:"u-" + "a".repeat(64),guest:false};
+  const store = {idFromName(){ assert.fail("Rejected save reached tenant selection"); }};
+  const write = {owner:actor.id,kind:"flight",op:"write",name:"pilot",base:null};
+  const bulk = new Uint8Array(MiB+4096).fill(217);
+  async function reject(body,fields,status,error,size=body.byteLength) {
+    const request = new Request(origin + savePath, {
+      method:"POST", body, headers:{
+        ...headers, "content-length":String(size), "x-id-save":encoded({...write,...fields}),
+      },
+    });
+    const response = await routeSaves(request,store,actor);
+    assert.equal(request.bodyUsed,false);
+    assert.equal(response.status,status);
+    assert.equal(response.headers.get("cache-control"),"private, no-store");
+    assert.equal(response.headers.has("access-control-allow-origin"),false);
+    assert.deepEqual(await response.json(),{error});
+  }
+  await reject(bulk.subarray(0,MiB+1),{},400,"Invalid save request.");
+  await reject(bulk,{},400,"Invalid save request.");
+  await reject(bulk,{owner:"u-" + "b".repeat(64)},403,"Save ID changed. Reload to continue.");
+  // The declared limit is checked independently of the digest requirement.
+  await reject(bulk,{hash:digest(bulk)},413,"Unexpected save size.",32*MiB+1);
 });
 
 function fixture(t, bucket) {

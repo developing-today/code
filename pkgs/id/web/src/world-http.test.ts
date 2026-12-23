@@ -192,6 +192,27 @@ describe("resolveCurrentWorldRelease request bounds", () => {
     expect(release.moduleHash).toBe("ab".repeat(32));
   });
 
+  it("rejects a whitespace-only capability before issuing any request", async () => {
+    const fetcher = vi.fn() as unknown as typeof fetch;
+    await expect(resolveCurrentWorldRelease(null, "   ", fetcher)).rejects.toThrow(
+      "Release unavailable: a join capability is required",
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("fails closed with Release unavailable when the 200 proof body is not valid JSON", async () => {
+    const fetcher = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError("Unexpected token < in JSON");
+      },
+    })) as unknown as typeof fetch;
+    await expect(resolveCurrentWorldRelease(null, "cap", fetcher, { timeoutMs: 1_000 })).rejects.toThrow(
+      "Release unavailable: current release response is not valid JSON",
+    );
+  });
+
   it("does not retry an HTTP error response", async () => {
     const fetcher = vi.fn(async () =>
       ({ ok: false, status: 503, json: async () => ({}) }) as Response) as unknown as typeof fetch;

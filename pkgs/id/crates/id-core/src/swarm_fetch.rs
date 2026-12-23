@@ -148,8 +148,13 @@ fn sched_group_count(blob_size: u64) -> u64 {
 
 /// Convert a scheduler [`ByteRange`] to bao chunk numbers
 /// `(first_chunk, one_past_last_chunk)` for a range request.
+/// Empty ranges map to an empty chunk interval at the start offset.
 pub fn byte_range_to_chunks(range: ByteRange) -> (u64, u64) {
-    (range.start / CHUNK_BYTES, range.end.div_ceil(CHUNK_BYTES))
+    let first = range.start / CHUNK_BYTES;
+    if range.end == range.start {
+        return (first, first);
+    }
+    (first, range.end.div_ceil(CHUNK_BYTES))
 }
 
 #[cfg(test)]

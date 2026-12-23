@@ -28,8 +28,10 @@ try {
     const root = document.querySelector("#widget");
     window.fixture = {
       actions: [],
-      render(label, action) {
-        renderWidget(root, { controls: [{ kind: "button", id: "current-action", label, action }] }, {
+      render(label, action, duplicate = false) {
+        const controls = [{ kind: "button", id: "current-action", label, action }];
+        if (duplicate) controls.push({ kind: "button", id: "current-action", label: "Other button", action });
+        renderWidget(root, { controls }, {
           onAction: (value) => window.fixture.actions.push(value),
         });
       },
@@ -54,6 +56,24 @@ try {
   await replacement.click();
   assert.deepEqual(await page.evaluate(() => window.fixture.actions), ["keep", "open"]);
   console.log("WIDGET_POINTER_REFRESH_OK: original 1, interrupted 0, replacement 1");
+
+  await page.evaluate(() => window.fixture.render("Open current draft", "open"));
+  const retained = page.getByRole("button", { name: "Open current draft" });
+  assert(await retained.evaluate(el => el === document.activeElement), "stable widget should retain focus");
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await page.evaluate(() => window.fixture.actions), ["keep", "open", "open"]);
+
+  await page.evaluate(() => window.fixture.render("Review draft", "review"));
+  const changed = page.getByRole("button", { name: "Review draft" });
+  assert(!(await changed.evaluate(el => el === document.activeElement)), "changed action must not inherit focus");
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await page.evaluate(() => window.fixture.actions), ["keep", "open", "open"]);
+
+  await changed.focus();
+  await page.evaluate(() => window.fixture.render("Review current draft", "review", true));
+  assert(!(await page.locator("#widget").evaluate(el => el.contains(document.activeElement))),
+    "ambiguous ID must not restore focus");
+  console.log("WIDGET_KEYBOARD_REFRESH_OK: retained stable action, dropped changed and ambiguous actions");
 } finally {
   await browser.close();
 }

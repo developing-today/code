@@ -25,7 +25,7 @@
 - [serve and publications](reference/cli-serve.md)
 - [World commands: joining and playing](reference/cli-worlds.md)
 - [World commands: administering and verifying](reference/cli-worlds-admin.md)
-- [Gallery, match-audit and walk](reference/cli-gallery-walk.md)
+- [Gallery, registry, match-audit and walk](reference/cli-gallery-walk.md)
 - [Groups, documents, claims and keys](reference/cli-groups-identity.md)
 - [Host mode and graph navigation: `id host` and `id nav`](reference/cli-host-nav.md)
 - [The graph family: portable graph collections](reference/cli-graph.md)
@@ -76,6 +76,9 @@
 - [Design: signed platform performance evidence](design/platform-performance-class.md)
 - [Roadmap, issue map and the design-record index](design/roadmap-and-issue-map.md)
 - [High-level roadmap](design/high-level-roadmap.md)
+- [Project plans and execution status](plans/index.md)
+  - [Launchpad web, Android and audio architecture](plans/launchpad-platform.md)
+  - [Flagship apps, game engines and roster quality](plans/flagship-apps-and-games.md)
 
 - [Repository layout](development/layout.md)
 - [Building and testing](development/building.md)
