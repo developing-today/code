@@ -59,6 +59,15 @@ omits bytes restored to their original value and uses the same sorted,
 bounded representation. The caller still chooses the actual base and
 wire encoding; composition does not change either format or identity.
 
+Use `FrameDelta.reverse_edits(old, edits, max_bytes)` to prepare a game
+editor's undo entry before discarding the original frame. It validates
+the forward edits against `old` and returns replacements for just the
+affected bytes, without constructing the new full frame. Apply those
+reverse edits to the immediate result of the forward edit, not to
+`old` or to a later frame of the same length. Keep the editor's revision
+with the undo entry; the codec neither matches revisions nor manages
+history. The existing delta representation is unchanged.
+
 `Rle.normalize(runs, max_bytes)` validates the same expanded length
 as `decode`, then merges adjacent equal runs without expanding
 them. Nonadjacent runs remain in order. The result is the same
