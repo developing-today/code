@@ -26,6 +26,7 @@ import {boards,isPoolGame,resolveBoardSource} from './boards.mjs'
 import {lanterns} from './lanterns.mjs'
 import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
+import {createGraphRecorder} from './graph-sync.mjs'
 
 export {CHAT_CHANNELS,parseChatChannel,canHearMessage}
 
@@ -1156,10 +1157,16 @@ if (HAS_DOM) {
       if(marks)chrome=result.chrome
     }
   }
+  const graphRecorder=createGraphRecorder({
+    canPublish:()=>Boolean(api.online?.()&&account(scope)&&!identityLocked),
+  })
   const api={place,roomDenied,owner:()=>scope,applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,recover,launch,concealPrivate,accountChanged,
     seat:()=>travel?.seat?.()??player.seat??null,
     seatFacing:()=>travel?.seat?.()?.facing??player.seat?.facing??null,
-    recordGraph:entry=>log('fixture',{key:entry?.fixture??'chess',action:entry?.kind,mode:entry?.mode}),
+    recordGraph:entry=>{
+      log('fixture',{key:entry?.fixture??'chess',action:entry?.kind,mode:entry?.mode})
+      graphRecorder.record(entry,{actor:typeof player?.id==='string'?player.id:null})
+    },
     onRoomEmptyReload:room=>{say(room+' reset complete');if(room==='Arcade')refreshArcade?.();wake()},
     sound:name=>atmo?.sound(name),night:()=>atmo?.night()??false,stage:()=>atmo?.stage?.(),log:(...args)=>session?.log(...args),
     get boardSource(){return resolveBoardSource(api.currentGame?.id)}}

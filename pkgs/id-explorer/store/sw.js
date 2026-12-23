@@ -1,6 +1,6 @@
 // Offline shell and stale-while-revalidate asset cache for ID Launchpad.
 // Never intercept APIs, authentication, downloads, WebSockets, or override targets.
-const SHELL_CACHE = "id-launchpad-shell-v4";
+const SHELL_CACHE = "id-launchpad-shell-v5";
 const ASSET_CACHE = "id-launchpad-assets-v3";
 
 const PRECACHE_URLS = [
@@ -17,6 +17,9 @@ const PRECACHE_URLS = [
   "/try/community/target.mjs",
   "/try/store/manifest.webmanifest",
   "/try/store/icon.svg",
+  "/try/store/cabinet-icons/genres/default.svg",
+  "/try/store/publish.mjs",
+  "/try/store/collections.mjs",
 ];
 
 const OVERRIDE_KEYS = ["iroh_id", "iroh", "dns", "peer", "server", "graph"];

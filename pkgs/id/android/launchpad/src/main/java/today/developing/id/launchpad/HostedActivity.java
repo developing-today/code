@@ -61,6 +61,7 @@ public final class HostedActivity extends Activity {
     private GoogleSignIn signIn;
     private LaunchpadAudio audio;
     private AudioBridge audioBridge;
+    private IrohRemoteBridge irohBridge;
     private GamepadBridge gamepad;
     private Object backCallback;
     static final String ACCOUNT = Catalog.STORE + "?account=1";
@@ -159,6 +160,7 @@ public final class HostedActivity extends Activity {
         viewer = new ViewerControls(this, root, bar, web);
         audio = new LaunchpadAudio(this);
         audioBridge = new AudioBridge(this, audio);
+        irohBridge = new IrohRemoteBridge(this);
         gamepad = new GamepadBridge(web);
         WebSettings settings = web.getSettings();
         settings.setAllowContentAccess(false);
@@ -492,6 +494,7 @@ public final class HostedActivity extends Activity {
                 NativeAppearance.read(web);
                 badge.refresh();
                 if (audioBridge != null) audioBridge.attach(web, url);
+                if (irohBridge != null) irohBridge.attach(web, url);
             }
         }
 
@@ -499,6 +502,7 @@ public final class HostedActivity extends Activity {
             cancelExit();
             completePick(null);
             if (audioBridge != null) audioBridge.detach();
+            if (irohBridge != null) irohBridge.detach();
             if (gamepad != null) gamepad.resetMotionCache();
             if (viewer != null && !HostedLinks.player(url)) viewer.exit();
             if (HostedLinks.page(url) && !HostedLinks.handoff(url)) {
@@ -675,6 +679,7 @@ public final class HostedActivity extends Activity {
         dismissHandoffDialog();
         completePick(null);
         if (audioBridge != null) audioBridge.detach();
+        if (irohBridge != null) irohBridge.detach();
         if (gamepad != null) gamepad.setWebView(null);
         if (web == null) return;
         if (viewer != null) viewer.exit();

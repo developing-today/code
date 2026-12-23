@@ -3,6 +3,8 @@ id = "contacts"
 name = "Contacts"
 version = "0.1.0"
 description = "Petname contact book keyed by id keys: your own unique names always win over names others suggest, with clash warnings, fingerprint verification, notes, search, and vCard 4.0 import and export."
+primary_genre = "social"
+genres = ["social", "collaboration"]
 
 [program]
 kind = "roc-world"

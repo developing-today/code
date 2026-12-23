@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {tableStart,move} from './backroom.mjs'
 import {floor,spawn,pitches} from './floor.mjs'
 
 const catalog=Array.from({length:30},(_,id)=>({id,title:'Slot '+id}))
@@ -358,3 +359,33 @@ test('oracle: fireplaces flush to solid walls, NW/NE wall molding trimmed, Recep
   assert.equal(mainGate.solid,true)
 })
 
+
+test('The floor follows the shared game, chess moves, checker colors and crowns, and legacy tables',()=>{
+  const state={},hotel=model(state),fixture=all('chess')[0]
+  const gold='#f8cf65',ink='#120f23'
+  function paint(){
+    const pieces=[],rotations=[]
+    const ctx=new Proxy({
+      ellipse(x,y,r){pieces.push([(y+28)+(x+28)/8,r,this.fillStyle])},
+      rotate(angle){rotations.push(angle)}
+    },{get:(o,k)=>o[k]??(()=>{})})
+    hotel.paint(ctx,fixture)
+    return {pieces,rotations}
+  }
+  assert.equal(paint().pieces.length,32)
+  const initial=tableStart(),chess=move(initial.chess,{from:52,to:36})
+  state.chess={...initial,chess}
+  const moved=paint()
+  assert.ok(moved.pieces.some(([i,r,c])=>i===36&&r===3&&c===gold))
+  assert.ok(!moved.pieces.some(([i])=>i===52))
+  const board=Array(64).fill('.')
+  board[1]='W';board[10]='b';board[49]='B';board[58]='w'
+  state.chess={...state.chess,mode:'checkers',checkers:{...initial.checkers,board:board.join('')}}
+  assert.deepEqual(paint().pieces.sort(([a],[b])=>a-b),[
+    [1,3,gold],[1,1.5,ink],[10,3,ink],[49,3,ink],[49,1.5,gold],[58,3,gold]
+  ])
+  state.chess={...state.chess,mode:'chess'}
+  assert.deepEqual(paint(),moved)
+  state.chess={...chess,flipped:true}
+  assert.deepEqual(paint(),{...moved,rotations:[Math.PI]})
+})
