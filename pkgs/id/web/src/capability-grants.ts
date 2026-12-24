@@ -15,12 +15,25 @@ import type { GrantPageWorld } from "./world-http";
 
 const CAPABILITY_NAME = /^[a-z0-9][a-z0-9._-]*$/i;
 
+function dedupeStrings(items: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    if (seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
+
 function namesFromList(list: string): string[] {
-  return list
-    .replace(/[.\s]+$/, "")
-    .split(",")
-    .map((name) => name.trim())
-    .filter((name) => name.length > 0 && name.length <= 64 && CAPABILITY_NAME.test(name));
+  return dedupeStrings(
+    list
+      .replace(/[.\s]+$/, "")
+      .split(",")
+      .map((name) => name.trim())
+      .filter((name) => name.length > 0 && name.length <= 64 && CAPABILITY_NAME.test(name)),
+  );
 }
 
 function namesFromMessage(message: string): string[] {
@@ -50,9 +63,11 @@ export function parseMissingCapabilities(body: unknown): string[] {
   for (const field of ["missing_capabilities", "missing"] as const) {
     const list = record[field];
     if (Array.isArray(list)) {
-      return list.filter(
-        (name): name is string =>
-          typeof name === "string" && name.length > 0 && name.length <= 64 && CAPABILITY_NAME.test(name),
+      return dedupeStrings(
+        list.filter(
+          (name): name is string =>
+            typeof name === "string" && name.length > 0 && name.length <= 64 && CAPABILITY_NAME.test(name),
+        ),
       );
     }
   }
@@ -67,6 +82,13 @@ export function parseMissingCapabilities(body: unknown): string[] {
 }
 
 /** The refusal line the web shell renders for a capability-gated 403. */
+/** Return true when a 403 refusal body names the given capability. */
+export function hasMissingCapability(body: unknown, capability: string): boolean {
+  const target = capability.trim();
+  if (target.length === 0) return false;
+  return parseMissingCapabilities(body).includes(target);
+}
+
 export function capabilityRefusalMessage(body: unknown): string {
   const missing = parseMissingCapabilities(body);
   if (missing.length === 0) {
@@ -77,6 +99,8 @@ export function capabilityRefusalMessage(body: unknown): string {
   return `Run refused: missing ${noun} ${quoted}. Request a grant for ${quoted} and try again.`;
 }
 
+const UNKNOWN_HISTORY_LABEL = "Permission decision updated";
+
 const HISTORY_LABELS: Record<GrantPageWorld["history"][number]["kind"], string> = {
   accept: "Remembered after connecting",
   narrow: "Narrowed after a permission was removed",
@@ -84,6 +108,13 @@ const HISTORY_LABELS: Record<GrantPageWorld["history"][number]["kind"], string> 
   "grant-page-edit": "Edited from this page",
   "yolo-auto-accept": "Updated while automatic approval was enabled",
 };
+
+/** Resolve a grant transition kind to user-facing copy with a safe fallback. */
+export function formatGrantHistoryLabel(kind: string): string {
+  return Object.hasOwn(HISTORY_LABELS, kind)
+    ? HISTORY_LABELS[kind as GrantPageWorld["history"][number]["kind"]]
+    : UNKNOWN_HISTORY_LABEL;
+}
 
 /** Render only the Rust listing's client-facing messages and transition history. */
 export function renderCapabilityGrants(root: HTMLElement, worlds: GrantPageWorld[]): void {
@@ -128,7 +159,7 @@ export function renderCapabilityGrants(root: HTMLElement, worlds: GrantPageWorld
     for (const entry of world.history) {
       const item = document.createElement("li");
       const count = entry.message_set.length;
-      item.textContent = `${entry.at}: ${HISTORY_LABELS[entry.kind]} (${count} permission${count === 1 ? "" : "s"})`;
+      item.textContent = `${entry.at}: ${formatGrantHistoryLabel(entry.kind)} (${count} permission${count === 1 ? "" : "s"})`;
       entries.append(item);
     }
     history.append(entries);

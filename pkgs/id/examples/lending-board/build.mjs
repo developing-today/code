@@ -1,4 +1,7 @@
 // Usage: bun build.mjs NEW_FILE.html
+// Embeds `lending-web.wasm` (import-free Wasm32 guest on the 14-export
+// `web_*` ABI in `../roc-web-wasm/ABI.md`, `web_abi_version() -> 1`;
+// distinct from the 16-export Plaza `plaza_*` ABI in `../roc-world/ABI.md`).
 import { readFileSync, writeFileSync } from "node:fs";
 const out = process.argv[2];
 if (process.argv.length !== 3 || !out.endsWith(".html")) throw Error("Expected new HTML path");

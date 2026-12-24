@@ -32,11 +32,7 @@ import { ImageNodeView } from "./image-node-view";
 import { createImageUploadPlugin } from "./image-upload";
 import { createIndentPlugin } from "./indent";
 import { createSearchPlugins } from "./search-panel";
-import {
-  EDITOR_PREFERENCES_EVENT,
-  loadEditorPreferences,
-  type EditorPreferences,
-} from "./settings-identity";
+import { EDITOR_PREFERENCES_EVENT, loadEditorPreferences, type EditorPreferences } from "./settings-identity";
 import { createWrapPlugins, toggleWrap, wrapPluginKey } from "./wrap";
 import { MAX_STEPS_MESSAGE_BYTES, stepWireSize } from "./collab-step-budget";
 
@@ -62,6 +58,20 @@ export function parseOrderedListStart(raw: string | null): number {
   if (!/^\d+$/.test(trimmed)) return 1;
   const n = Number(trimmed);
   return Number.isSafeInteger(n) ? n : 1;
+}
+
+/**
+ * Read the Markdown list tightness mirrored by the rich editor schema.
+ * Editor-authored DOM carries an explicit marker. Ordinary HTML has no
+ * such marker, so paragraph-wrapped list items indicate a loose list.
+ */
+function parseListTightness(dom: HTMLElement): boolean {
+  const marker = dom.getAttribute("data-tight");
+  if (marker === "true") return true;
+  if (marker === "false") return false;
+  return !Array.from(dom.children).some(
+    (item) => item.tagName === "LI" && Array.from(item.children).some((child) => child.tagName === "P"),
+  );
 }
 
 /**
@@ -120,9 +130,16 @@ export const richSchema = new Schema({
       // Inherited prosemirror-schema-list fields, preserved unchanged:
       content: "list_item+",
       group: "block",
-      parseDOM: [{ tag: "ul" }],
-      toDOM() {
-        return ["ul", 0];
+      parseDOM: [
+        {
+          tag: "ul",
+          getAttrs(dom) {
+            return { tight: parseListTightness(dom as HTMLElement) };
+          },
+        },
+      ],
+      toDOM(node) {
+        return ["ul", { "data-tight": String(node.attrs.tight) }, 0];
       },
       // #1469: mirror the markdown codec's bullet_list tight attr into
       // the editor schema, following the #1036 task_list mirror. The
@@ -143,12 +160,22 @@ export const richSchema = new Schema({
           tag: "ol",
           getAttrs(dom) {
             const el = dom as HTMLElement;
-            return { order: parseOrderedListStart(el.getAttribute("start")) };
+            return {
+              order: parseOrderedListStart(el.getAttribute("start")),
+              tight: parseListTightness(el),
+            };
           },
         },
       ],
       toDOM(node) {
-        return node.attrs.order === 1 ? ["ol", 0] : ["ol", { start: node.attrs.order }, 0];
+        return [
+          "ol",
+          {
+            ...(node.attrs.order === 1 ? {} : { start: node.attrs.order }),
+            "data-tight": String(node.attrs.tight),
+          },
+          0,
+        ];
       },
       // #1469: mirror the markdown codec's ordered_list tight attr,
       // keeping the inherited order attr (default and validation)

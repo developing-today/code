@@ -1,8 +1,21 @@
 ## Evaluate a finite focus plan against explicit elapsed seconds.
 Focus := {}.{
-    Plan := { work_seconds : U64, break_seconds : U64, blocks : U64 }.{}
+    Plan := { work_seconds : U64, break_seconds : U64, blocks : U64 }.{
+        is_eq : Plan, Plan -> Bool
+        is_eq = |a, b| a.work_seconds == b.work_seconds and a.break_seconds == b.break_seconds and a.blocks == b.blocks
+    }
     Phase := [Working({ block : U64, remaining : U64 }), Resting({ block : U64, remaining : U64 }), Finished].{}
-    Failure := [InvalidWork, InvalidBreak, InvalidBlockCount].{}
+    Failure := [InvalidWork, InvalidBreak, InvalidBlockCount].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : Failure -> U64
+        rank = |value| match value {
+            InvalidWork => 0
+            InvalidBreak => 1
+            InvalidBlockCount => 2
+        }
+    }
 
     ## Total duration of a valid focus plan in seconds, excluding any break
     ## after the final block.
@@ -14,6 +27,13 @@ Focus := {}.{
     work_total_seconds = |plan| match validate_total(plan) {
         Err(err) => Err(err)
         Ok(_) => Ok(plan.work_seconds * plan.blocks)
+    }
+
+    ## Total scheduled break duration across all blocks of a valid focus plan.
+    break_total_seconds : Plan -> Try(U64, Failure)
+    break_total_seconds = |plan| match validate_total(plan) {
+        Err(err) => Err(err)
+        Ok(_) => Ok(plan.break_seconds * (plan.blocks - 1))
     }
 
     WorkTargetFailure := [InvalidPlan(Failure), BeyondWorkTotal].{}
@@ -113,6 +133,29 @@ Focus := {}.{
                 }
             }
     }
+
+    ## True when elapsed time has reached or passed the end of a valid plan.
+    is_finished : Plan, U64 -> Try(Bool, Failure)
+    is_finished = |plan, elapsed| match validate_total(plan) {
+        Err(err) => Err(err)
+        Ok(total) => Ok(elapsed >= total)
+    }
+
+    ## True when the plan is currently in a working block at the given elapsed second.
+    is_working : Plan, U64 -> Try(Bool, Failure)
+    is_working = |plan, elapsed| match position(plan, elapsed) {
+        Err(err) => Err(err)
+        Ok(Phase.Working(_)) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+    }
+
+    ## True when the plan is currently in a break between blocks at the given elapsed second.
+    is_resting : Plan, U64 -> Try(Bool, Failure)
+    is_resting = |plan, elapsed| match position(plan, elapsed) {
+        Err(err) => Err(err)
+        Ok(Phase.Resting(_)) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+    }
 }
 
 validate_total : Focus.Plan -> Try(U64, Focus.Failure)
@@ -124,3 +167,16 @@ validate_total = |plan|
         cycle = plan.work_seconds + plan.break_seconds
         Ok(cycle * (plan.blocks - 1) + plan.work_seconds)
     }
+
+expect (match Focus.break_total_seconds({ work_seconds: 1500, break_seconds: 300, blocks: 4 }) { Ok(got__) => got__ == 900, _ => Bool.False })
+expect (match Focus.break_total_seconds({ work_seconds: 1500, break_seconds: 300, blocks: 1 }) { Ok(got__) => got__ == 0, _ => Bool.False })
+expect (match Focus.break_total_seconds({ work_seconds: 0, break_seconds: 300, blocks: 2 }) { Err(Focus.Failure.InvalidWork) => Bool.True, _ => Bool.False })
+expect (match Focus.is_working({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 0) { Ok(Bool.True) => Bool.True, _ => Bool.False })
+expect (match Focus.is_resting({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 0) { Ok(Bool.False) => Bool.True, _ => Bool.False })
+expect (match Focus.is_working({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 1500) { Ok(Bool.False) => Bool.True, _ => Bool.False })
+expect (match Focus.is_resting({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 1500) { Ok(Bool.True) => Bool.True, _ => Bool.False })
+expect (match Focus.is_finished({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 3299) { Ok(Bool.False) => Bool.True, _ => Bool.False })
+expect (match Focus.is_finished({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 3300) { Ok(Bool.True) => Bool.True, _ => Bool.False })
+expect (match Focus.is_working({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 3300) { Ok(Bool.False) => Bool.True, _ => Bool.False })
+expect (match Focus.is_resting({ work_seconds: 1500, break_seconds: 300, blocks: 2 }, 3300) { Ok(Bool.False) => Bool.True, _ => Bool.False })
+expect (match Focus.is_finished({ work_seconds: 1500, break_seconds: 300, blocks: 0 }, 0) { Err(Focus.Failure.InvalidBlockCount) => Bool.True, _ => Bool.False })

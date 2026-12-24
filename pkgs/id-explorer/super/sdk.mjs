@@ -284,11 +284,12 @@ export function archiveStore(owner,graph,transport) {
   const deletionSlot=game=>'super/d1/'+game.id+'/pending'
   const active=item=>item&&!item.deleted
   const isHead=(start,name)=>name.startsWith(start)&&/^\d{13}\/[a-f0-9]{20}$/.test(name.slice(start.length))
-  async function* list(start) {
+  async function* list(start,withTime=false) {
     let cursor=start
     for(let page=0;page<32;page++) {
-      const result=await send({op:'list',cursor})
-      for(const item of result.items)if(item.name.startsWith(start))yield item
+      const result=await send({op:'list',cursor,...(withTime?{includeServerTime:true}:{})})
+      for(const item of result.items)if(item.name.startsWith(start))
+        yield withTime?{...item,serverTime:result.serverTime}:item
       if(!result.cursor?.startsWith(start))return
       check(result.cursor>cursor,'Repeated page')
       cursor=result.cursor
@@ -350,13 +351,16 @@ export function archiveStore(owner,graph,transport) {
   }
   async function recover(game){
     let count=0
-    for await(const item of list(prefix(game))){
+    for await(const item of list(prefix(game),true)){
       if(!active(item)||!isHead(prefix(game),item.name)||item.size!==markerSize)continue
       const {stage}=await readHead(item)
       if(!stage)continue
-      // Do not steal a live writer. A crashed writer can be reaped once
-      // every possible in-flight 12s request has had time to settle.
-      if(stage.phase==='stage'&&!(Date.now()-item.updated>30*60*1000))continue
+      // A fast device must never collect another device's active upload.
+      // Old services without a clock can still recover explicit aborts.
+      if(stage.phase==='stage'&&(
+        !Number.isSafeInteger(item.serverTime)||!Number.isSafeInteger(item.updated)||
+        item.updated<0||item.serverTime-item.updated<=30*60*1000
+      ))continue
       await rollback(item,stage)
       if(++count===4)break
     }
@@ -388,13 +392,13 @@ export function archiveStore(owner,graph,transport) {
     const nonce=crypto.randomUUID(),parts=[],ids=[]
     await writeSegments([data],id=>ids.push(id.slice(-64)),{graph})
     check(ids.length<=96,'Replay has too many parts')
-    const deadline=Date.now()+25*60*1000
+    const deadline=performance.now()+25*60*1000
     let pending,inFlight
     try {
       pending=await write(name,marker(nonce,'stage',ids),base)
       const root=await writeSegments([data],async(id,bytes)=>{
         const n=parts.length,old=previous.get(n)
-        check(Date.now()<deadline&&id.endsWith(ids[n]),'Backup expired or segment changed')
+        check(performance.now()<deadline&&id.endsWith(ids[n]),'Backup expired or segment changed')
         // Uncommitted pages left by pre-journal clients may be reused only
         // if the bytes match. Do not overwrite another private revision.
         if(active(old)){
