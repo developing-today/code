@@ -8,12 +8,12 @@ Sources: [Phase 11](../../.opencode/plans/phase-11-foundations.md), [Phase 12](.
 
 ## Now — the path to Phase 12
 
-**Update 2026-12-24:** all 18 Phase 12 items are closed, and the #9106 slice runs between two nodes and from the CLI (#12232). What is left of the phase is its exit audit and its tag. #12231 was closed on 2026-12-02 by a closing keyword in a PR that said it did not close it; the audit then stood at 8 of 9 criteria met, and `id/v0.12.0` has never been tagged. It is open again. The full nightly has to be green first.
+**Update 2026-12-24.** All 18 Phase 12 items are closed. The #9106 slice runs between two nodes and from the CLI (#12232). [Audit 9](../../doc/2026-12-24T08-43-39Z_phase_id_phase12_exit_audit_rerun/2026-12-24T08-43-39Z_phase_id_phase12_exit_audit_rerun.md) records nine criteria met, including three earlier measurements. Before tagging `id/v0.12.0` (#12231), check the full `id` run after #30602, the benchmark regression (#30424) and the `mcpx` push on the release commit. Apply the [release policy](../../.github/ci-policy.md#release-gate-1782) to all ten workflows and recheck main before tagging.
 
 | Title                                               | Status      | Intent                                                                                                                               | Links                                                            |
 | --------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
-| `id` is tested before it merges                     | in-progress | A change that breaks `id` is caught before main has it. Done at ten consecutive green batches and two weeks at 3 or fewer breakages. | #12229, #27652                                                   |
-| Phase 12 exit audit and the `id/v0.12.0` tag        | in-progress | The first `id` release, with each of the nine exit criteria recorded as met by a command.                                            | #12231, [exit audit](../plans/2026-11-22_phase-12-exit-audit.md) |
+| `id` is tested before it merges                     | in-progress | A change that breaks `id` is caught before main has it. Done at ten consecutive green batches and two weeks at 3 or fewer breakages. | #12229                                                           |
+| Phase 12 exit audit and the `id/v0.12.0` tag        | in-progress | Verify the release gate on the current main commit and publish the tag with the nine command results.                                | #12231, [audit 9](https://github.com/developing-today/code/pull/30029) |
 | One end-to-end slice of the signed-record substrate | shipped     | Two nodes: a signed record written at an `id://` address, synced, a conflicting write reported, and a CLI command that shows it.     | #12232, #9106                                                    |
 
 ## Next — Phase 12: platform flexibility
