@@ -58,7 +58,7 @@ export interface SqlStorageLike {
 export const RANGE_BUCKET_SHIFT = 8;
 
 /** Eight hex digits of `col` from 1-based `start`, as an integer. */
-function hexWord(col: string, start: number): string {
+export function hexWord(col: string, start: number): string {
   const terms: string[] = [];
   for (let k = 0; k < 8; k++) {
     terms.push(`(instr('0123456789abcdef', substr(${col}, ${start + k}, 1)) - 1) * ${16 ** (7 - k)}`);
@@ -128,6 +128,28 @@ export const RANGE_INDEX_SCHEMA: string[] = [
      WHEN ${notStored("OLD.id")} AND ${notHeader("OLD.id")} BEGIN
      ${rangeBucketUpsert("OLD.author", "OLD.seq", "OLD.id", "-1")}; END`,
 ];
+
+/** XOR of a 32-bit integer column across a group, in SQL, which has
+ * no XOR aggregate: each bit is set where an odd number of rows set
+ * it. */
+export function xorAggregate(col: string): string {
+  const bits: string[] = [];
+  for (let b = 0; b < 32; b++) bits.push(`((SUM((${col} >> ${b}) & 1) % 2) << ${b})`);
+  return `(${bits.join(" + ")})`;
+}
+
+/** Recomputes the range buckets of the authors in `[from, to)` from
+ * the sync set in one statement (#29782 slice 3b), after the caller
+ * deletes theirs. One statement sees one state, so a write cannot land
+ * between the read and the write, as it could for a rebuild that
+ * reads in one call and writes in another. */
+export const RANGE_REBUILD_AUTHORS = `INSERT INTO bridge_range_buckets (author, bucket, count, fa, fb, fc, fd)
+  SELECT author, seq >> ${RANGE_BUCKET_SHIFT}, COUNT(*), ${xorAggregate("fa")}, ${xorAggregate("fb")}, ${xorAggregate("fc")}, ${xorAggregate("fd")}
+    FROM (SELECT author, seq, ${hexWord("id", 1)} AS fa, ${hexWord("id", 9)} AS fb, ${hexWord("id", 17)} AS fc, ${hexWord("id", 25)} AS fd
+            FROM (SELECT author, seq, id FROM bridge_events WHERE author >= ?1 AND author < ?2
+                  UNION SELECT author, seq, id FROM bridge_proof_headers WHERE author >= ?1 AND author < ?2
+                  UNION SELECT author, seq, id FROM bridge_waiting WHERE author >= ?1 AND author < ?2))
+   GROUP BY author, seq >> ${RANGE_BUCKET_SHIFT}`;
 
 /** The range index for the D1 store (#29782 slice 3): its proof
  * header table has author and seq, so headers move the index by

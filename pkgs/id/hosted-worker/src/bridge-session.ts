@@ -433,7 +433,7 @@ export interface SyncEventStore {
   heldIds?(ids: readonly string[]): Awaitable<Set<string>>;
   /** The store's range index, built first if it has none yet; a store
    * without one answers range flights from `syncEntries` (#29782). */
-  rangeIndex?(): Awaitable<RangeIndexSource | AsyncRangeIndexSource | null>;
+  rangeIndex?(): Awaitable<RangeIndexSource | AsyncRangeIndexSource>;
   /** The events among `ids` this store holds, with their bytes, in
    * fewer round trips than one `heldEvent` each. Optional (#29745). */
   heldEventsById?(ids: readonly string[]): Awaitable<Map<string, HeldEvent>>;
