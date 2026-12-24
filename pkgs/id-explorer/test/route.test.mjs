@@ -78,7 +78,7 @@ test("oracle: store links retain the alias and embedded apps are restricted to t
   url.searchParams.set("alias","Chess / 棋");
   const canonical = await starterResponse(new Request(url));
   assert.equal(canonical.headers.get("location"),base + "/" + url.search);
-  for (const path of ["/try/store/","/try/graph/","/try/flight/","/try/peers/","/try/tables/","/try/"]) {
+  for (const path of ["/try/store/","/try/graph/","/try/flight/","/try/live/races/","/try/peers/","/try/tables/","/try/"]) {
     const response = await starterResponse(new Request(new URL(path,base)),{fetch:()=>new Response("app")});
     const csp = response.headers.get("content-security-policy");
     assert.match(csp,path === "/try/store/" ? /frame-ancestors 'none'/ : /frame-ancestors 'self'/);
