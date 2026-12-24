@@ -3,7 +3,7 @@
 Issue #23063. `core_icount.rs` runs five fixed CPU workloads, and
 `scripts/core_icount.py` counts the instructions each one executes
 under Valgrind's cachegrind. Instruction counts barely move between runs
-of the same binary (under 0.4% across three runs on a GitHub-hosted
+of the same binary (about 1% at most across four runs on a GitHub-hosted
 runner, from allocator and hashing noise), so a shared CI runner can
 hold them to a 2% tolerance. Wall time on the same runner varies by far
 more than that.
@@ -16,7 +16,8 @@ more than that.
 | `content_id`             | BLAKE3 content id over a 4 KiB payload                        |
 | `graph_query`            | One page of a subject-bound pattern over 1,024 assertions     |
 
-Each workload runs 64 iterations. The script subtracts a `noop` run,
+Each workload runs enough iterations to reach several million
+instructions (64 to 640). The script subtracts a `noop` run,
 which builds the same inputs and runs nothing, so start-up and input
 construction do not count.
 

@@ -51,7 +51,16 @@ const WORKLOADS: [&str; 5] = [
 ];
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
-const ITERATIONS: usize = 64;
+/// Iterations per workload, sized so each one runs several million
+/// instructions: run-to-run noise (allocator and hash seeding) is a
+/// near-fixed count, so a larger workload keeps it well under the 2% gate.
+fn iterations(name: &str) -> usize {
+    match name {
+        "content_id" | "graph_query" => 640,
+        "cbor_encode" => 128,
+        _ => 64,
+    }
+}
 const GRAPH_ASSERTIONS: usize = 1_024;
 
 struct Inputs {
@@ -173,7 +182,7 @@ fn inputs() -> Inputs {
 
 fn run_workload(name: &str, inputs: &Inputs) {
     let dispatch = ProfileDispatch::default();
-    for _ in 0..ITERATIONS {
+    for _ in 0..iterations(name) {
         match name {
             "cbor_decode" => {
                 black_box(decode_canonical(black_box(&inputs.cbor)).unwrap());
@@ -192,9 +201,7 @@ fn run_workload(name: &str, inputs: &Inputs) {
             "graph_query" => {
                 let page =
                     run(&inputs.query, &inputs.snapshot, &ReadAll, &Profile::INITIAL).unwrap();
-                if page.rows.is_empty() {
-                    panic!("graph_query matched no rows");
-                }
+                black_box(page.rows.first().expect("graph_query matched no rows"));
                 black_box(page);
             }
             other => panic!("unknown workload {other}"),
