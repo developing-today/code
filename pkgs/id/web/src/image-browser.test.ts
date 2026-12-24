@@ -131,7 +131,7 @@ describe("thumbnail scheduling", () => {
     expect(root).toBe(grid);
     expect(observe.mock.calls).toEqual([[first], [second]]);
     expect(first.parentElement?.getAttribute("aria-label")).toBe("Select image cat.png");
-    expect(cat.alt).toBe("cat");
+    expect(cat.alt).toBe("cat.png");
     expect(cat.getAttribute("src")).toBeNull();
     expect(dog.getAttribute("src")).toBeNull();
     intersect(first, false);
