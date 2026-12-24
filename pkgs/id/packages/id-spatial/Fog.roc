@@ -338,6 +338,32 @@ Fog := {}.{
         Ok(Tile.Unseen) => Ok(Bool.False)
         Ok(_) => Ok(Bool.True)
     }
+
+    ## Whether `cell` was previously explored but is not currently visible.
+    is_explored_only : State, GridLine.Cell -> Try(Bool, Failure)
+    is_explored_only = |state, cell| match at(state, cell) {
+        Err(reason) => Err(reason)
+        Ok(Tile.Explored) => Ok(Bool.True)
+        Ok(_) => Ok(Bool.False)
+    }
+
+    ## Demote all currently visible cells to explored while preserving exploration history.
+    clear_sight : State -> Try(State, Failure)
+    clear_sight = |state| observe(state, [])
+
+    ## Return all currently visible cells in row-major order.
+    visible_cells : State -> Try(List(GridLine.Cell), Failure)
+    visible_cells = |state| {
+        bounds = state.bounds
+        if !valid(bounds) { Err(Failure.InvalidBounds) }
+        else if List.len(state.tiles) != bounds.columns * bounds.rows { Err(Failure.InvalidState) }
+        else {
+            Ok(List.fold_with_index(state.tiles, [], |acc, tile, index| match tile {
+                Tile.Visible => List.append(acc, { x: index % bounds.columns, y: index / bounds.columns })
+                _ => acc
+            }))
+        }
+    }
 }
 
 valid : GridLine.Bounds -> Bool
@@ -420,6 +446,36 @@ expect {
                                 _ => Bool.False
                             }
                 }
+            }
+        }
+    }
+}
+
+expect {
+    bounds : GridLine.Bounds
+    bounds = { columns: 2, rows: 1 }
+    c0 : GridLine.Cell
+    c0 = { x: 0, y: 0 }
+    c1 : GridLine.Cell
+    c1 = { x: 1, y: 0 }
+    match Fog.empty(bounds) {
+        Err(_) => Bool.False
+        Ok(blank) => match Fog.observe(blank, [c0]) {
+            Err(_) => Bool.False
+            Ok(seen) => {
+                vis_ok = match Fog.visible_cells(seen) {
+                    Ok(cells) => List.len(cells) == 1
+                    Err(_) => Bool.False
+                }
+                clear_ok = match Fog.clear_sight(seen) {
+                    Err(_) => Bool.False
+                    Ok(cleared) =>
+                        match (Fog.is_explored_only(cleared, c0), Fog.is_explored_only(cleared, c1), Fog.visible_cells(cleared)) {
+                            (Ok(Bool.True), Ok(Bool.False), Ok(cells)) => List.is_empty(cells)
+                            _ => Bool.False
+                        }
+                }
+                vis_ok and clear_ok
             }
         }
     }

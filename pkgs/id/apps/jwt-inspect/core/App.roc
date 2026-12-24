@@ -4,6 +4,7 @@ import encoding.Base64
 import json.JsonText
 import graph.Graph
 import lib.Line
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -602,7 +603,7 @@ days_from = |year, month, day| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 date : U64 -> Str
 date = |seconds| {

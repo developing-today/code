@@ -2,6 +2,7 @@ import kit.Commands
 import kit.Panel
 import util.Workspace
 import util.WorkspaceModes
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -81,14 +82,7 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 4000) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 4000 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Work out a race pace with pace followed by a finish time and distance in kilometres. ${help} ${workspace_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 4000, "Work out a race pace with pace followed by a finish time and distance in kilometres. ${help} ${workspace_help}", { reset: init, example, apply })
 
 init : U64 -> Model
 init = |_seed| {
@@ -336,7 +330,7 @@ fmt = |secs| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 ## Even splits: each kilometre takes secs/km seconds, with the first
 ## (secs % km) splits one second longer, so the cumulative split times

@@ -5,6 +5,7 @@ import kit.Tape
 import rng.Rng
 import lib.RocList
 import json.JsonText
+import kit.Record
 
 # Cave Copter: keep a one-button copter clear of a narrowing seeded cave.
 #
@@ -236,7 +237,7 @@ retry_run = |m| {
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 tick : Model -> Model
 tick = |m| {
@@ -261,7 +262,7 @@ tick = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|

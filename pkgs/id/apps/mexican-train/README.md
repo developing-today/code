@@ -27,14 +27,14 @@ Every view is a projection for one viewer, picked with `as p1` to `as p4` or `as
 
 ## Commands
 
-| Command                            | Effect                                              |
-| ---------------------------------- | --------------------------------------------------- |
-| `as p1\|p2\|p3\|p4\|spectator`     | Choose the viewer                                   |
-| `play <tile> [mine\|mex\|p1..p4]`  | Play a tile on a train (your own by default)        |
-| `draw`                             | Draw from the boneyard when you have no play        |
-| `pass`                             | End a turn with no play and put out your marker     |
-| `new <seed> [players] [rounds]`    | Start a new match for 2 to 4 seats, 1 to 13 rounds  |
-| `help`, `quit`                     | Show the commands, or end the session               |
+| Command                           | Effect                                             |
+| --------------------------------- | -------------------------------------------------- |
+| `as p1\|p2\|p3\|p4\|spectator`    | Choose the viewer                                  |
+| `play <tile> [mine\|mex\|p1..p4]` | Play a tile on a train (your own by default)       |
+| `draw`                            | Draw from the boneyard when you have no play       |
+| `pass`                            | End a turn with no play and put out your marker    |
+| `new <seed> [players] [rounds]`   | Start a new match for 2 to 4 seats, 1 to 13 rounds |
+| `help`, `quit`                    | Show the commands, or end the session              |
 
 Tiles are written as two pips with a dash, either way round: `12-5` or `5-12`.
 

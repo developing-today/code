@@ -49,6 +49,10 @@ Tape := {}.{
         Ok(header) => same_text(text, play(start(header.seed, header.difficulty), header.keys, step), snapshot)
         Err(_) => Err(Refused)
     }
+
+    ## A game still `in_progress` whose key path reached `max_path` keys is
+    ## `lost`, so no tape outgrows its budget. Needs `phase` and `path`.
+    capped = |m, max_path| if is_running(m.phase) and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: lost } } else { m }
 }
 
 same_text : Str, s, (s -> Str) -> Try(s, [Refused])
@@ -59,3 +63,9 @@ as_text = |bytes| match Str.from_utf8(bytes) {
     Ok(s) => s
     Err(_) => ""
 }
+
+is_running : Str -> Bool
+is_running = |phase| phase == "in_progress"
+
+lost : Str
+lost = "lost"

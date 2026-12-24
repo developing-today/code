@@ -12,11 +12,11 @@ Reach three peaks before nightfall while racing an AI rival up the mountain. Eac
 
 ## Forked Alpine Routes
 
-| Key | Route | Stamina | Progress | Slip Risk (Clear / Gusty / Blizzard) | Special |
-|-----|-------|---------|----------|--------------------------------------|---------|
-| `1` | **Sheltered** | 1 | +1 step (+2 doubles) | 0% / 0% / 0% | Safe lower traverse; immune to slips and avalanches |
-| `2` | **Glacier** | 1 (+1 on slip) | +1 step (+2 doubles) | 0% / 20% / 40% | Every 2nd safe pitch finds a gear cache (+1 rope, +2 pts) |
-| `3` | **Ridge** | 2 | +2 steps (+1 spill on rope) | 10% / 40% / 70% | +2 exposure pts per safe pitch; Blizzard without rope risks avalanche |
+| Key | Route         | Stamina        | Progress                    | Slip Risk (Clear / Gusty / Blizzard) | Special                                                               |
+| --- | ------------- | -------------- | --------------------------- | ------------------------------------ | --------------------------------------------------------------------- |
+| `1` | **Sheltered** | 1              | +1 step (+2 doubles)        | 0% / 0% / 0%                         | Safe lower traverse; immune to slips and avalanches                   |
+| `2` | **Glacier**   | 1 (+1 on slip) | +1 step (+2 doubles)        | 0% / 20% / 40%                       | Every 2nd safe pitch finds a gear cache (+1 rope, +2 pts)             |
+| `3` | **Ridge**     | 2              | +2 steps (+1 spill on rope) | 10% / 40% / 70%                      | +2 exposure pts per safe pitch; Blizzard without rope risks avalanche |
 
 ## Weather, Stamina & Falls
 
@@ -29,6 +29,7 @@ Reach three peaks before nightfall while racing an AI rival up the mountain. Eac
 An AI rival climbs deterministically under the same weather front, choosing routes and base camps based on stamina and slip pressure. At `summited`, `nightfall`, or `fallen`, the view prints a side-by-side **score breakdown** (`Steps`, `Peaks ×5`, `Speed`, `Bonus`, `Camps`, `Lost`, and `TOTAL`) plus verdict (`VICTORY`, `TIE`, or `RIVAL LED`).
 
 Scoring:
+
 - **1 pt** per step kept
 - **5 pts** per peak (3 steps on one trail)
 - **2 pts** per unused pitch when `summited`
