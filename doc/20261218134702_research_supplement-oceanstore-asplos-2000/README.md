@@ -33,3 +33,4 @@ Updates are expressed as ordered lists of `(predicate, action)` pairs (inspired 
   2. Verify Merkle-DAG block verification rejects any secondary-tier block whose cryptographic hash does not match its parent `BGUID`/`VGUID`.
   3. Verify predicated update evaluation executes strictly the first satisfied `(predicate, action)` pair and aborts if none match.
   4. Verify `m`-of-`n` erasure coding reconstructs the exact original block from any `m` distinct fragments and fails cleanly with `< m` fragments.
+- **Primary Source**: J. Kubiatowicz et al., *OceanStore: An Architecture for Global-Scale Persistent Storage*, ASPLOS IX, November 2000, pp. 190-201 -- https://doi.org/10.1145/378993.379239

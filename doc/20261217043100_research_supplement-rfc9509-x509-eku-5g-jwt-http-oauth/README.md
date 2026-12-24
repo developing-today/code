@@ -27,3 +27,9 @@ In protocols that transmit certificates in cleartext (such as TLS 1.2) or when c
 ## 4. Verification Boundary
 
 This supplement is docs-only (`compiled_by_producer: false`). It summarizes RFC 9509 EKU assignments and validation rules for PKI profile design without modifying repository code or claiming compiled verification.
+- **Primary Source**: IETF RFC 9509, *X.509 Certificate Extended Key Usage (EKU) for 5G Network Functions*, March 2024 (`https://www.rfc-editor.org/info/rfc9509/`)
+| `KeyPurposeId` Name | OID Arc | Cryptographic Purpose | Required `keyUsage` (KU) |
+| :--- | :--- | :--- | :--- |
+| `id-kp-jwt` | `{ id-kp 37 }` | Using JSON Web Tokens (JWTs) -- JWS signature validation or JWE encryption | `digitalSignature` or `nonRepudiation` (JWS); `keyEncipherment` (JWE) |
+| `id-kp-httpContentEncrypt` | `{ id-kp 38 }` | Encrypting JSON objects in HTTP messages (e.g., RSAES-OAEP CEK wrapping for JWE between SEPPs) | `keyEncipherment` |
+| `id-kp-oauthAccessTokenSigning` | `{ id-kp 39 }` | Signing OAuth 2.0 access tokens | `digitalSignature` or `nonRepudiation` |

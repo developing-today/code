@@ -44,3 +44,4 @@ A user provisions a new `PersistentVolumeClaim` referencing `spec.dataSource` (w
   2. Verify `VolumeSnapshotContent` retains backend snapshot on `VolumeSnapshot` deletion when `deletionPolicy: Retain`, and triggers CSI `DeleteSnapshot` when `deletionPolicy: Delete`.
   3. Verify PVC restore rejects requests where `spec.resources.requests.storage < VolumeSnapshot.status.restoreSize`.
   4. Verify restore blocks until `VolumeSnapshot.status.readyToUse == true`.
+- **Primary Source**: Kubernetes Documentation, *Volume Snapshots* -- https://kubernetes.io/docs/concepts/storage/volume-snapshots/

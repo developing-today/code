@@ -43,3 +43,11 @@ The built-in CSR garbage collector automatically deletes completed or stale requ
 - Scope RBAC separately for `certificatesigningrequests/approval` and `certificatesigningrequests/status`, and constrain signer access with `resourceNames` on `signers` (`approve` / `sign` verbs).
 - Ensure certificate-requesting controllers watch and persist `status.certificate` well within the 1-hour post-approval garbage-collection window.
 - Never assume `spec.expirationSeconds` is honored verbatim by custom or older signers; always compute renewal schedules from the parsed X.509 `notBefore`/`notAfter` timestamps.
+  - Kubernetes API Reference, *CertificateSigningRequest v1* (`https://kubernetes.io/docs/reference/kubernetes-api/certificates/certificate-signing-request-v1/`)
+  - Kubernetes Documentation, *Certificates and Certificate Signing Requests* (`https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/`)
+| CSR State | Automatic Deletion Window |
+| --- | --- |
+| Approved | 1 hour |
+| Denied | 1 hour |
+| Failed | 1 hour |
+| Pending (unapproved) | 24 hours |

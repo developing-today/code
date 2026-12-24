@@ -28,3 +28,7 @@ When paired with a storage extension, `k8sobjectsreceiver` persists the processe
 
 - **Avoid Node-Pinned Storage (`hostPath` / Local PV)**: Ties the Collector Pod to a single node; if that node fails or the Pod reschedules elsewhere, the checkpoint is inaccessible.
 - **Avoid `ReadWriteOnce` Block Volumes with Multi-Node Leader Election**: Volume detach/reattach across nodes after a node failure can take 30--90 seconds, stalling failover; reserve RWO block PVs for single-replica graceful-restart deployments or use shared/replicated checkpoint storage.
+| Mode | Kubernetes API Mechanism | Key Controls |
+| --- | --- | --- |
+| `pull` | Periodic `LIST` calls on a configured cadence (`interval` default `1h`, or per-object `objects[*].interval` override). | Supports `initial_delay` (must be `<` resolved pull interval) to stagger large cluster-wide list bursts across objects. |
+| `watch` | Long-lived `WATCH` stream emitting real-time change events. | Supports `exclude_watch_type` (`ADDED`, `MODIFIED`, `DELETED`, `BOOKMARK`, `ERROR`) and starting `resource_version` (performs an initial list if unset). |
