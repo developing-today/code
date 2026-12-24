@@ -57,6 +57,7 @@ pub const LINK_DEFAULT_USES_CAP: u32 = 25;
 
 /// What an invite joins the redeemer to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum InviteTarget {
     /// The group itself.
     Group([u8; 32]),
@@ -121,6 +122,7 @@ impl InviteSource {
 /// [`InviteBody::pin_redemption`]. A redeemer pin says who may join; a
 /// capability pin says what they were invited to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapabilityPin {
     /// The pinned release's identity: the content address of its registry
     /// record.
@@ -266,6 +268,7 @@ pub struct InviteEvent {
 /// use cap, depth 0, no parent, no pin — and keeps the v1 wire form when
 /// re-serialized, so its signature still verifies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InviteBody {
     /// The signing key: the inviter's account key.
     pub inviter: [u8; 32],
@@ -1154,5 +1157,51 @@ mod tests {
                 .child_terms(target, Role::Write, expiry, 1, Some(6), None, None)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn invite_serde_types_reject_unknown_and_skipped_fields() {
+        let target = InviteTarget::World {
+            world: [1; 32],
+            fronting_group: [2; 32],
+        };
+        let mut target_val = serde_json::to_value(target).unwrap();
+        assert_eq!(
+            serde_json::from_value::<InviteTarget>(target_val.clone()).unwrap(),
+            target
+        );
+        target_val["World"]
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<InviteTarget>(target_val).is_err());
+
+        let pin = CapabilityPin {
+            release_identity: [3; 32],
+            table_version: 2,
+        };
+        let mut pin_val = serde_json::to_value(pin).unwrap();
+        assert_eq!(
+            serde_json::from_value::<CapabilityPin>(pin_val.clone()).unwrap(),
+            pin
+        );
+        pin_val
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!("widened"));
+        assert!(serde_json::from_value::<CapabilityPin>(pin_val).is_err());
+
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let body = body_for(&key);
+        let mut body_val = serde_json::to_value(&body).unwrap();
+        assert_eq!(
+            serde_json::from_value::<InviteBody>(body_val.clone()).unwrap(),
+            body
+        );
+        body_val
+            .as_object_mut()
+            .unwrap()
+            .insert("legacy_v1".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<InviteBody>(body_val).is_err());
     }
 }
