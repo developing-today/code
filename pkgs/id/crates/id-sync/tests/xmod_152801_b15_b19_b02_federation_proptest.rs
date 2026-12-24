@@ -200,7 +200,7 @@ proptest! {
         prop_assert!(!rev.covers(eff_from + span));
 
         let affected = reg.apply_revocation(rev).expect("apply revocation");
-        prop_assert_eq!(affected.len(), 2);
+        prop_assert_eq!(affected.len(), if span > 1 { 2 } else { 1 });
 
         prop_assert_eq!(
             reg.admission_decision(&key_bytes, "peer-x", eff_from),

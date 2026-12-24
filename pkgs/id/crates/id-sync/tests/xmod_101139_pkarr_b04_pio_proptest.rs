@@ -85,7 +85,13 @@ proptest! {
             name,
             description: "pkarr proptest".to_owned(),
             subject: Subject::Endpoint {
-                node_id: world_id,
+                node_id: {
+                    let mut endpoint_seed = world_seed;
+                    endpoint_seed[0] ^= 0xFF;
+                    SigningKey::from_bytes(&endpoint_seed)
+                        .verifying_key()
+                        .to_bytes()
+                },
                 relay: None,
             },
             occupancy,
@@ -225,8 +231,8 @@ proptest! {
         cap_a in prop::collection::vec(any::<u8>(), 1..32),
         cap_b in prop::collection::vec(any::<u8>(), 1..32),
         epoch in 0_u64..10_000_u64,
-        set_a in prop::collection::btree_set((0_u8..16_u8).prop_map(|x| [x; 32]), 0..10),
-        set_b in prop::collection::btree_set((0_u8..16_u8).prop_map(|x| [x; 32]), 0..10),
+        set_a in prop::collection::btree_set(any::<[u8; 32]>(), 0..10),
+        set_b in prop::collection::btree_set(any::<[u8; 32]>(), 0..10),
     ) {
         let cap_hash_a = read_cap_hash(&cap_a);
         let cap_hash_b = read_cap_hash(&cap_b);
