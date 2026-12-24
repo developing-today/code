@@ -196,6 +196,27 @@ class ProcessTests(unittest.TestCase):
                 with patch.object(selector, "PROBE_TIMEOUT_S", 0.08):
                     self.assertFalse(selector.probe(str(self.binary)))
 
+    def test_probe_never_killpg_after_reaping(self):
+        # Once wait() reaps the leader its pid can be recycled as an
+        # unrelated process-group id; the cleanup killpg must not fire.
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, json.dumps(DOCUMENT).encode())
+        os.close(write_fd)
+
+        class FakeProc:
+            pid = 424242
+            stdout = os.fdopen(read_fd, "rb")
+
+            def wait(self, timeout=None):
+                return 0
+
+        with (
+            patch.object(selector.subprocess, "Popen", return_value=FakeProc()),
+            patch.object(selector.os, "killpg") as killpg,
+        ):
+            self.assertTrue(selector.probe("/fake/fleet"))
+            killpg.assert_not_called()
+
     def test_probe_is_fresh_not_cached(self):
         self.fleet("print(" + repr(json.dumps(DOCUMENT)) + ")")
         self.assertTrue(selector.probe(str(self.binary)))
