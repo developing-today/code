@@ -62,6 +62,10 @@ Alias: `kit: "../../../packages/id-app-kit/package.roc"`. A one-calculation
 app's whole `update` is
 `Commands.dispatch(model, raw, limit, help_message, { reset, example, apply })`,
 which answers over-long lines, multi-line pastes and `help` itself.
+`Commands.dispatch_rows` is the same for apps that list results in
+`extra_lines`. A host-driven app's whole `update` is
+`Commands.route_event(model, pid, event, { json, line })`, which counts the
+event, ignores the host and routes JSON and text to the app's handlers.
 
 ## Utility workspaces (`util`)
 
