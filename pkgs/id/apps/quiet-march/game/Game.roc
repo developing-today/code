@@ -13,6 +13,9 @@ import lib.RocText
 #
 # A plan is typed as three numbers: two cells from 0 to 6 and a bid, such as
 # "2 3 4". "reset" starts again. Snapshots replay the sealed plans.
+# Typing "cpu" before the first plan makes caravan B a deterministic
+# CPU rival (escalating bids, match-point surges, save/bluff rounds
+# while ahead) so a solo player gets a real game.
 
 Plan : { moves : List(U64), bid : U64 }
 Resolution : { valid : Bool, first_moves : List(U64), second_moves : List(U64), bridge : Str }
@@ -28,6 +31,7 @@ Model : {
     last : Resolution,
     phase : Str,
     winner : Str,
+    cpu : Bool,
     path : Str,
 }
 
@@ -99,6 +103,7 @@ init = |seed| {
     last: empty,
     phase: "in_progress",
     winner: "",
+    cpu: Bool.False,
     path: "",
 }
 
@@ -169,19 +174,38 @@ settle = |m, first, second| {
 plan_text : List(U64) -> Str
 plan_text = |plan| Str.join_with(List.map(plan, |n| n.to_str()), " ")
 
+# CPU caravan B: contests the bridge with bids that escalate by
+# round and by how far A has scored, surges at match point, and
+# saves its purse with a bluff round while ahead. Deterministic in
+# (seed, round, scores, purses) so snapshot replay is canonical.
+cpu_plan : Model -> List(U64)
+cpu_plan = |m|
+    if m.score_b > m.score_a and m.round % 3 == 0 {
+        [0, 6, 0]
+    } else {
+        surge = if m.score_a + 1 >= target or m.score_b + 1 >= target { 2 } else { 0 }
+        want = 1 + (m.round - 1) / 2 + m.score_a + surge
+        bid = if want < m.purse_b { want } else { m.purse_b }
+        [bridge_cell, (m.round + m.seed) % 7, bid]
+    }
+
 update : Model, U64, Str -> Model
 update = |m, _player, event|
     if event == "reset" {
         init(m.seed)
     } else if m.phase != "in_progress" {
         m
+    } else if event == "cpu" and m.path == "" {
+        { ..m, cpu: !m.cpu }
     } else {
         plan = parse_plan(event)
         if !acceptable(m, plan) {
             m
         } else {
             path = if m.path == "" { plan_text(plan) } else { "${m.path};${plan_text(plan)}" }
-            if List.len(m.sealed) == 0 {
+            if m.cpu and List.len(m.sealed) == 0 {
+                settle({ ..m, path }, plan, cpu_plan(m))
+            } else if List.len(m.sealed) == 0 {
                 { ..m, sealed: plan, path }
             } else {
                 settle({ ..m, path }, m.sealed, plan)
@@ -204,8 +228,10 @@ notice : Model -> Str
 notice = |m|
     if m.phase == "finished" {
         if m.winner == "draw" { "The march ends in a draw." } else { "Caravan ${m.winner} wins the march!" }
+    } else if m.cpu {
+        "Solo vs CPU caravan B: seal two cells and a bid, such as 2 3 4."
     } else if List.len(m.sealed) == 0 {
-        "Caravan A: seal two cells and a bid, such as 2 3 4."
+        "Caravan A: seal two cells and a bid, such as 2 3 4. (type cpu for solo)"
     } else {
         "Caravan A has sealed its plan. Caravan B: seal two cells and a bid."
     }
@@ -230,8 +256,9 @@ records : Model -> Str
 records = |m| {
     outcome = if m.phase == "finished" { m.winner } else { "in_progress" }
     sealed = if List.len(m.sealed) == 0 { "false" } else { "true" }
+    cpu = if m.cpu { "true" } else { "false" }
     result = "{\"app_id\":\"quiet-march\",\"result_kind\":\"completion\",\"players\":[\"A\",\"B\"],\"outcome\":\"${outcome}\",\"summary\":\"Quiet March round ${m.round.to_str()}: A ${m.score_a.to_str()}, B ${m.score_b.to_str()}\"}"
-    "{\"round\":${m.round.to_str()},\"score_a\":${m.score_a.to_str()},\"score_b\":${m.score_b.to_str()},\"purse_a\":${m.purse_a.to_str()},\"purse_b\":${m.purse_b.to_str()},\"sealed\":${sealed},\"bridge\":\"${m.last.bridge}\",\"phase\":\"${m.phase}\",\"winner\":\"${m.winner}\",\"app_result\":${result}}"
+    "{\"round\":${m.round.to_str()},\"score_a\":${m.score_a.to_str()},\"score_b\":${m.score_b.to_str()},\"purse_a\":${m.purse_a.to_str()},\"purse_b\":${m.purse_b.to_str()},\"sealed\":${sealed},\"cpu\":${cpu},\"bridge\":\"${m.last.bridge}\",\"phase\":\"${m.phase}\",\"winner\":\"${m.winner}\",\"app_result\":${result}}"
 }
 
 wants : Model -> Str
@@ -241,7 +268,7 @@ wants = |_m| "{}"
 
 ## Sealed plans in order, separated by semicolons.
 snapshot : Model -> Str
-snapshot = |m| "QM1:${m.seed.to_str()}:${m.path}"
+snapshot = |m| "${if m.cpu { "QM2" } else { "QM1" }}:${m.seed.to_str()}:${m.path}"
 
 split_on : Str, U8 -> List(Str)
 split_on = |text, sep| {
@@ -253,13 +280,15 @@ split_on = |text, sep| {
 restore : Str -> Model
 restore = |text| {
     parts = split_on(text, 58)
-    if List.len(parts) != 3 or List.first(parts) != Ok("QM1") {
+    prefix = List.first(parts) ?? ""
+    if List.len(parts) != 3 or (prefix != "QM1" and prefix != "QM2") {
         init(0)
     } else {
         seed = U64.from_str(List.get(parts, 1) ?? "") ?? 0
         tape = List.get(parts, 2) ?? ""
         plans = if tape == "" { [] } else { split_on(tape, 59) }
-        replay = List.fold(plans, init(seed), |m, p| update(m, 1, p))
+        start = { ..init(seed), cpu: prefix == "QM2" }
+        replay = List.fold(plans, start, |m, p| update(m, 1, p))
         if snapshot(replay) == text { replay } else { init(0) }
     }
 }
@@ -321,6 +350,23 @@ expect {
     tie = play(init(0), List.repeat("3 3 0", 14))
     tie.phase == "finished" and tie.winner == "draw" and tie.round == 7 and tie.score_a == 0 and tie.score_b == 0
     and Str.contains(view(tie), "The march ends in a draw.")
+}
+
+# Solo CPU: B answers immediately, bids escalate, match point surges,
+# and a leading CPU saves its purse on a bluff round.
+expect {
+    solo = update(update(init(0), 1, "cpu"), 1, "2 3 4")
+    solo.cpu and solo.round == 2 and solo.score_a == 1 and solo.purse_b == 9 and solo.sealed == []
+    and update(update(init(0), 1, "cpu"), 1, "cpu") == init(0)
+    and Str.contains(view(update(init(0), 1, "cpu")), "Solo vs CPU")
+}
+expect {
+    surge = update({ ..init(0), cpu: Bool.True, score_a: 2, round: 5, path: "3 3 0" }, 1, "3 3 6")
+    bluff = update({ ..init(0), cpu: Bool.True, score_b: 1, round: 3, path: "3 3 0" }, 1, "3 3 0")
+    solo = play(update(init(4), 1, "cpu"), ["3 3 3", "3 3 3"])
+    surge.score_b == 1 and surge.purse_b == 3
+    and bluff.score_a == 1 and bluff.purse_b == 10
+    and restore(snapshot(solo)) == solo
 }
 
 # Snapshots replay the sealed plans, half-sealed rounds included.

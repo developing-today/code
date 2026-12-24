@@ -1,12 +1,14 @@
 # Single-zero wheel. Choices 0..5 cover halves, 6 covers dozens,
 # 7 is a straight, 8 a vertical split and 9 a three-number street.
+# Z stakes 1-3 chips (capped by the stack): press a hot hand or
+# protect a lead across the six spins instead of forced 1-chip bets.
 import lib.RocText
 import rng.Rng
 import kit.Tape
 
 Model : {
     seed : U64, rng : U64, chips : U64, rounds : U64,
-    choice : U64, pick : U64, pocket : U64, trail : Str,
+    choice : U64, pick : U64, stake : U64, pocket : U64, trail : Str,
     status : Str, logbook : Str,
 }
 
@@ -35,8 +37,8 @@ text_at = |items, i| match List.get(items, i) {
 init : U64 -> Model
 init = |seed| {
     seed: seed % 2147483646, rng: seed % 2147483646 + 1, chips: 6, rounds: 0,
-    choice: 0, pick: 0, pocket: 37, trail: "",
-    status: "Six spins. One chip per spin.", logbook: "",
+    choice: 0, pick: 0, stake: 1, pocket: 37, trail: "",
+    status: "Six spins. Stake 1-3 chips with Z.", logbook: "",
 }
 
 red : U64 -> Bool
@@ -77,27 +79,34 @@ bet = |c, p| {
     else { text_at(["Red", "Black", "Odd", "Even", "Low 1-18", "High 19-36"], c) }
 }
 
+wager : Model -> U64
+wager = |m| if m.stake < m.chips { m.stake } else { m.chips }
+
 spin : Model -> Model
 spin = |m| {
     draw = Rng.park_miller_sample(m.rng, 37)
     n = draw.index
     hit = covers(m.choice, m.pick, n)
-    gain = profit(m.choice)
-    change = if hit { "+${gain.to_str()}" } else { "-1" }
+    stake = wager(m)
+    gain = profit(m.choice) * stake
+    change = if hit { "+${gain.to_str()}" } else { "-${stake.to_str()}" }
     {
         ..m,
         rng: draw.rng, pocket: n, rounds: m.rounds + 1,
-        chips: if hit { m.chips + gain } else { m.chips - 1 },
-        status: "Last bet ${bet(m.choice, m.pick)}  ${change}",
+        chips: if hit { m.chips + gain } else { m.chips - stake },
+        status: "Last bet ${bet(m.choice, m.pick)} for ${stake.to_str()}  ${change}",
         trail: "${m.trail} ${n.to_str()}",
-        logbook: "${m.logbook}${digit(m.choice)}${digit(m.pick)}",
+        logbook: "${m.logbook}${digit(m.choice + 10 * (stake - 1))}${digit(m.pick)}",
     }
 }
 
+select_full : Model, U64, U64, U64 -> Model
+select_full = |m, choice, pick, stake|
+    if choice > 9 or pick >= options(choice) or stake < 1 or stake > 3 or outcome(m) != "in_progress" { m }
+    else { { ..m, choice: choice, pick: pick, stake: stake } }
+
 select_at : Model, U64, U64 -> Model
-select_at = |m, choice, pick|
-    if choice > 9 or pick >= options(choice) or outcome(m) != "in_progress" { m }
-    else { { ..m, choice: choice, pick: pick } }
+select_at = |m, choice, pick| select_full(m, choice, pick, m.stake)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, ev| {
@@ -108,6 +117,7 @@ update = |m, _pid, ev| {
     else if ev == "d" { select_at(m, (m.choice + 1) % 10, 0) }
     else if ev == "w" { select_at(m, m.choice, (m.pick + 1) % span) }
     else if ev == "s" { select_at(m, m.choice, (m.pick + span - 1) % span) }
+    else if ev == "z" { { ..m, stake: m.stake % 3 + 1 } }
     else if ev == "x" { spin(m) }
     else { m }
 }
@@ -116,12 +126,13 @@ view : Model -> Str
 view = |m| {
     head = "MOON WHEEL  ${m.rounds.to_str()}/6  Play chips ${m.chips.to_str()}"
     latest = if m.pocket == 37 { "Ready" } else { "${m.pocket.to_str()} ${colour(m.pocket)}" }
-    table = "Pocket ${latest}\n${bet(m.choice, m.pick)}\nPays ${profit(m.choice).to_str()} to 1\nTrack${m.trail}"
+    table = "Pocket ${latest}\n${bet(m.choice, m.pick)}  Stake ${wager(m).to_str()} chip(s)\nPays ${profit(m.choice).to_str()} to 1\nTrack${m.trail}"
     result = outcome(m)
     hint = if result != "in_progress" { "${result}  reset to replay" }
+        else if m.rounds == 5 { "Final spin - press your luck or protect the lead." }
         else if m.choice < 6 { "Even bets lose on green zero." }
         else { "W/S changes the numbers." }
-    "${head}\n${table}\n${m.status}\n${hint}\nA/D bet  W/S pick  X spin\nGoal >6 chips"
+    "${head}\n${table}\n${m.status}\n${hint}\nA/D bet  W/S pick  Z stake  X spin\nGoal >6 chips"
 }
 
 layout : Model, U64, U64 -> Str
@@ -154,7 +165,8 @@ seed_value = |bytes| match U64.from_str(RocText.text_of(List.sublist(bytes, { st
     Err(_) => 0
 }
 
-# Save the two current selectors plus two digits per committed action.
+# Save the current selectors plus two digits per committed action;
+# the choice digit also carries the stake (choice + 10 * (stake - 1)).
 # Free cursor motion never extends this log. Rebuild chips by replay.
 digit : U64 -> Str
 digit = |n| match List.get(Str.to_utf8("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_"), n) {
@@ -175,7 +187,7 @@ number = |bytes, i| match List.get(bytes, i) {
 snapshot : Model -> Str
 snapshot = |m| {
     seed = m.seed + 10000000000
-    "M1${seed.to_str()}${digit(m.choice)}${digit(m.pick)}${m.logbook}"
+    "M1${seed.to_str()}${digit(m.choice + 10 * (m.stake - 1))}${digit(m.pick)}${m.logbook}"
 }
 
 restore : Str -> Model
@@ -187,10 +199,12 @@ restore = |s| {
     } else {
         ids = List.map_with_index(List.repeat("", (n - 15) / 2), |_v, i| i)
         replay = List.fold(ids, init(seed_value(bytes)), |m, i| {
-            chosen = select_at(m, number(bytes, 15 + i * 2), number(bytes, 16 + i * 2))
+            code = number(bytes, 15 + i * 2)
+            chosen = select_full(m, code % 10, number(bytes, 16 + i * 2), code / 10 + 1)
             update(chosen, 1, "x")
         })
-        candidate = select_at(replay, number(bytes, 13), number(bytes, 14))
+        head_code = number(bytes, 13)
+        candidate = select_full(replay, head_code % 10, number(bytes, 14), head_code / 10 + 1)
         if snapshot(candidate) == s { candidate } else { init(0) }
     }
 }
@@ -207,6 +221,10 @@ expect {
     })
 }
 expect play(init(0), "aaas").pick == 36 and play(init(0), "x").chips == 5
+expect play(init(0), "zx").chips == 4 and play(init(0), "zzx").chips == 3 and play(init(0), "zzzx").chips == 5
+expect spin({ ..init(0), chips: 2, stake: 3 }).chips == 0
+expect restore(snapshot(play(init(0), "zz"))) == play(init(0), "zz")
+expect restore(snapshot(play(init(0), "zzxdx"))) == play(init(0), "zzxdx")
 
 finish = play(init(0), "dxxxaxxax")
 expect finish.rounds == 6 and finish.chips == 22 and outcome(finish) == "won"
