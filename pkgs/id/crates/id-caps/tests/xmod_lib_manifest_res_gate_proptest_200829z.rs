@@ -87,7 +87,7 @@ proptest! {
             source: ImportSource::Registry,
         };
         let record = resolve_import(&registry, &req, None);
-        prop_assert_eq!(record.outcome, ResolutionOutcome::Resolved);
+        prop_assert_eq!(&record.outcome, &ResolutionOutcome::Resolved);
         prop_assert!(record.transitive_requirements.is_empty());
 
         let inputs = GateInputs {
@@ -98,7 +98,7 @@ proptest! {
             require_checked: true,
         };
         let verdict = check_import(&record, &PROVIDER_REGISTRY, &inputs);
-        prop_assert_eq!(verdict.outcome, GateOutcome::Admitted);
+        prop_assert_eq!(verdict.outcome, GateOutcome::Accepted);
     }
 
     #[test]
@@ -153,7 +153,7 @@ proptest! {
             source: ImportSource::Registry,
         };
         let record = resolve_import(&registry, &req, None);
-        prop_assert_eq!(record.outcome, ResolutionOutcome::Resolved);
+        prop_assert_eq!(&record.outcome, &ResolutionOutcome::Resolved);
 
         let inputs = GateInputs {
             platform_surface: BTreeSet::new(),

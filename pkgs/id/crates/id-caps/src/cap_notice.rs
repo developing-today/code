@@ -963,7 +963,7 @@ mod tests {
         let refused = apply_choice(
             NoticeChoice::ConnectOnce,
             &notice,
-            &new,
+            &new.iter().map(|s| (*s).to_string()).collect::<BTreeSet<String>>(),
             &refs(&[CLASS_FS_READ_SELECTED]),
         );
         assert_eq!(
