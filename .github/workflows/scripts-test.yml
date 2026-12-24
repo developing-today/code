@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run usage-collector/pm-url/conversion/registrar tests (#1111 #1182 #5536 #8808 lane-IQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_usage_collector_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_public_url_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_conversion_engine_core.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_registrar_classification.py' -v
+          python3 scripts/usage_collector_policy.py
+          python3 scripts/pm_public_url_guard.py
+          python3 scripts/conversion_engine_core.py
+          python3 scripts/registrar_classification.py
       - name: Run quota-scrape/atlas-frontend/prompt-widget/atlas-query-record tests (#10630 #5773 #10032 #9099 lane-IL)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_quota_scrape_guard.py' -v
