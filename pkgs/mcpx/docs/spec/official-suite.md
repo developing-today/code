@@ -14,8 +14,10 @@ description:  what modelcontextprotocol/conformance says about mcpx as a
 
 ## In CI
 
-`.github/workflows/mcpx-conformance.yml` runs every leg on each pull request and push to `main`
-that touches mcpx -- one job per leg, about a minute each. A leg is one side of the protocol (mcpx
+`.github/workflows/mcpx-conformance.yml` runs every leg on a nightly schedule (`17 7 * * *`,
+07:17 UTC) and on manual `workflow_dispatch` (no pull-request or push trigger; see
+`.github/ci-policy.md` and `doc/fleet-schedule-registry.md` Surface 4) -- one job per leg,
+about a minute each. A leg is one side of the protocol (mcpx
 as a server, or as a client) checked against one spec revision. The suite has frozen requirement
 sets for 2025-11-25 and 2026-07-28; for 2025-03-26 and 2025-06-18 it has only the scenarios tagged
 for each, selected with `--spec-version`, so those legs are smaller (about 3 and 56 checks).
