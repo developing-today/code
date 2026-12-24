@@ -122,7 +122,7 @@ export function extractTextGrid(text, records) {
     const rawGrid = Array.isArray(records.grid) ? records.grid
       : Array.isArray(records.cells) ? records.cells
       : null;
-    if (rawGrid && rawGrid.length >= 4 && Array.isArray(rawGrid[0]) && rawGrid[0].length >= 4) {
+    if (rawGrid && rawGrid.length >= 3 && Array.isArray(rawGrid[0]) && rawGrid[0].length >= 3) {
       const cols = rawGrid[0].length;
       if (rawGrid.every(r => Array.isArray(r) && r.length === cols)) {
         return {
@@ -134,7 +134,7 @@ export function extractTextGrid(text, records) {
       }
     }
     if (Array.isArray(records.rows) && records.rows.length >= 3 &&
-        records.rows.every(r => typeof r === "string" && r.length >= 4)) {
+        records.rows.every(r => typeof r === "string" && r.length >= 3)) {
       const width = records.rows[0].length;
       if (records.rows.every(r => r.length === width)) {
         const startLine = lines.findIndex((line, i) =>
@@ -150,71 +150,119 @@ export function extractTextGrid(text, records) {
     }
   }
 
-  if (lines.length < 4) return null;
+  if (lines.length < 3) return null;
+
+  const isBinairoRow = line => /^(?:\[[01.]\]|\([01.]\)| [01.] )+(?: !)?$/.test(line);
+  const isMinesweeperRow = line => line.length >= 6 && line.length % 2 === 0 && /^(?:[ >][#F?.1-8*@x])+$/.test(line);
 
   // Detect contiguous fixed-width grid blocks (avoid prose or key-value tables with colons).
   let bestStart = -1;
   let bestLen = 0;
+  let bestMode = "generic";
   let curStart = -1;
   let curLen = 0;
   let curWidth = 0;
+  let curMode = "generic";
 
   const isCandidateRow = line => {
     const trimmed = line.trimEnd();
-    if (trimmed.length < 4 || trimmed.length > 64) return false;
+    if (trimmed.length < 3 || trimmed.length > 64) return false;
     // Prose / metadata lines commonly contain ': ' or 3+ letter words.
     if (/^[A-Za-z][A-Za-z0-9 _-]{1,24}:\s/.test(trimmed)) return false;
     if (/[a-z]{3,}/i.test(trimmed)) return false;
     const distinct = new Set(trimmed.replace(/\s+/g, "")).size;
     return distinct >= 1 && (trimmed.includes("#") || trimmed.includes(".") || trimmed.includes("|") ||
-      trimmed.includes("+") || trimmed.includes("@") || /\[.\]/.test(trimmed) ||
-      /^[0-9.*#@XO+\-_|[\] <>^v]+$/i.test(trimmed));
+      trimmed.includes("+") || trimmed.includes("@") || trimmed.includes("-") || trimmed.includes("=") ||
+      /\[.\]|\(.\)/.test(trimmed) ||
+      /^[0-9.*#@XOABor gt+\-_|[\]() <>^v]+$/i.test(trimmed));
   };
 
   for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i].trimEnd();
-    const ok = isCandidateRow(raw);
-    if (ok && (curLen === 0 || Math.abs(raw.length - curWidth) <= 1)) {
+    const untrimmed = lines[i];
+    const raw = untrimmed.trimEnd();
+    let rowMode = null;
+    if (isBinairoRow(untrimmed)) rowMode = "binairo";
+    else if (isMinesweeperRow(raw)) rowMode = "minesweeper";
+    else if (isCandidateRow(raw)) rowMode = "generic";
+    const ok = rowMode !== null;
+    const width = rowMode === "binairo" ? untrimmed.replace(/ !$/, "").length : raw.length;
+    if (ok && (curLen === 0 || (curMode === rowMode && Math.abs(width - curWidth) <= 1))) {
       if (curLen === 0) {
         curStart = i;
-        curWidth = raw.length;
+        curWidth = width;
+        curMode = rowMode;
       }
       curLen += 1;
     } else {
-      if (curLen >= 4 && curLen > bestLen) {
+      if (curLen >= 3 && curLen > bestLen) {
         bestStart = curStart;
         bestLen = curLen;
+        bestMode = curMode;
       }
       curStart = ok ? i : -1;
       curLen = ok ? 1 : 0;
-      curWidth = ok ? raw.length : 0;
+      curWidth = ok ? width : 0;
+      curMode = ok ? rowMode : "generic";
     }
   }
-  if (curLen >= 4 && curLen > bestLen) {
+  if (curLen >= 3 && curLen > bestLen) {
     bestStart = curStart;
     bestLen = curLen;
+    bestMode = curMode;
   }
-  if (bestStart < 0 || bestLen < 4) return null;
+  if (bestStart < 0 || bestLen < 3) return null;
 
   const slice = lines.slice(bestStart, bestStart + bestLen);
   // Strip outer +---+ border frame lines if present.
   const framed = slice.filter(l => !/^\s*[+-]{4,}\s*$/.test(l));
-  if (framed.length < 4) return null;
+  if (framed.length < 3) return null;
 
-  const rows = framed.map(line => {
-    const stripped = line.replace(/^\s*\|/, "").replace(/\|\s*$/, "");
-    if (stripped.includes("|")) {
-      return stripped.split("|").map(c => c.trim() || " ");
+  let cursor = null;
+  let rows;
+  if (bestMode === "binairo") {
+    rows = framed.map((line, r) => {
+      const body = line.replace(/ !$/, "");
+      const cells = [];
+      for (let i = 0; i < body.length; i += 3) {
+        const seg = body.slice(i, i + 3);
+        const col = cells.length;
+        if (seg[0] === "[") cursor = [col, r];
+        const ch = seg[1] ?? " ";
+        cells.push(seg[0] === "(" ? `(${ch})` : seg[0] === "[" ? `[${ch}]` : ch);
+      }
+      return cells;
+    });
+  } else if (bestMode === "minesweeper") {
+    rows = framed.map((line, r) => {
+      const body = line.trimEnd();
+      const cells = [];
+      for (let i = 0; i < body.length; i += 2) {
+        const col = cells.length;
+        if (body[i] === ">") cursor = [col, r];
+        cells.push(body[i + 1] ?? " ");
+      }
+      return cells;
+    });
+  } else {
+    const strippedRows = framed.map(line => line.replace(/^\s*\|/, "").replace(/\|\s*$/, ""));
+    const pipeRows = strippedRows.every(s => s.includes("|"))
+      ? strippedRows.map(s => s.split("|").map(c => c.trim() || " "))
+      : null;
+    const spacedCandidates = strippedRows.map(s => s.trim().split(/\s+/));
+    const useSpaced = !pipeRows &&
+      spacedCandidates.every(t => t.length >= 3 && t.every(tok => tok.length <= 3)) &&
+      spacedCandidates.every(t => t.length === spacedCandidates[0].length);
+    rows = pipeRows ?? (useSpaced ? spacedCandidates : strippedRows.map(s => [...s]));
+    // Allow 1-char ragged right edge (e.g. twelve-bridges island vs N-S bridge rows).
+    const maxCols = Math.max(...rows.map(r => r.length));
+    const minCols = Math.min(...rows.map(r => r.length));
+    if (maxCols - minCols === 1) {
+      rows = rows.map(r => r.length < maxCols ? [...r, " "] : r);
     }
-    const spaced = stripped.trim().split(/\s+/);
-    if (spaced.length >= 4 && spaced.every(t => t.length <= 3)) {
-      return spaced;
-    }
-    return [...stripped];
-  });
+  }
 
   const cols = rows[0]?.length ?? 0;
-  if (cols < 4 || !rows.every(r => r.length === cols)) return null;
+  if (cols < 3 || !rows.every(r => r.length === cols)) return null;
 
   // Reject uniform noise with only one repeated symbol.
   const tokenSet = new Set(rows.flat().map(t => t.trim()));
@@ -224,7 +272,7 @@ export function extractTextGrid(text, records) {
     startLine: bestStart,
     endLine: bestStart + bestLen - 1,
     rows,
-    cursor: null,
+    cursor,
   };
 }
 
@@ -353,7 +401,10 @@ function drawSlipstreamSleds(ctx, state, zones) {
 }
 
 function tilePalette(token, id) {
-  const t = token.trim();
+  const raw = String(token ?? "").trim();
+  const fixed = /^\(.\)$/.test(raw);
+  const selected = /^\[.\]$/.test(raw);
+  const t = (fixed || selected) ? raw[1] : raw;
   if (id === "sokoban") {
     if (!t) return { bg: "#132245", fg: MUTED, glyph: "" };
     if (t === "#") return { bg: "#2b3f6c", fg: MUTED, glyph: "" };
@@ -372,6 +423,11 @@ function tilePalette(token, id) {
   if (t === "X" || t === "x") return { bg: MINT, fg: INK, glyph: t };
   if (/^\d+$/.test(t)) {
     const val = Number(t);
+    if (id === "binairo" || fixed || selected) {
+      return val === 0
+        ? { bg: fixed ? "#284472" : "#1f3258", fg: IVORY, glyph: "0" }
+        : { bg: fixed ? "#49c9ea" : SKY, fg: INK, glyph: t };
+    }
     const bg = val >= 64 ? GOLD : val >= 16 ? LILAC : val >= 4 ? MINT : val >= 1 ? "#24497a" : "#132245";
     const fg = val >= 4 ? INK : IVORY;
     return { bg, fg, glyph: t === "0" ? "" : t };
@@ -411,6 +467,7 @@ function drawExtractedGrid(ctx, id, grid, zones) {
     for (let c = 0; c < colCount; c++) {
       const token = grid.rows[r][c];
       const pal = tilePalette(token, id);
+      const isFixed = /^\(.\)$/.test(String(token ?? "").trim());
       const x = left + c * cell;
       const y = top + r * cell;
       if (id==="abyss-ledger") {
@@ -418,10 +475,15 @@ function drawExtractedGrid(ctx, id, grid, zones) {
         zones.push([x,y,cell,cell,()=>abyssStep(grid.rows,c,r)]);
         continue;
       }
-      const pad = cell >= 16 ? 1.5 : 0.75;
+      const pad = id === "binairo" ? Math.max(1.5, Math.min(3, cell * 0.1)) : (cell >= 16 ? 1.5 : 0.75);
       ctx.fillStyle = pal.bg;
       roundRect(ctx, x + pad, y + pad, cell - pad * 2, cell - pad * 2, Math.min(4, cell * 0.2));
       ctx.fill();
+      if (isFixed) {
+        ctx.strokeStyle = "rgba(255,244,204,0.35)";
+        ctx.lineWidth = Math.max(1, Math.min(1.5, cell * 0.06));
+        ctx.strokeRect(x + pad + 1, y + pad + 1, cell - pad * 2 - 2, cell - pad * 2 - 2);
+      }
       if (id === "sokoban" && (token === "." || token === "*")) {
         ctx.strokeStyle = token === "*" ? GOLD : MINT;
         ctx.lineWidth = Math.max(1, Math.min(2, cell * 0.08));
@@ -445,6 +507,107 @@ function drawExtractedGrid(ctx, id, grid, zones) {
       ]);
     }
   }
+}
+
+const FAMILY_ACCENT = {
+  boards: MINT,
+  cards: CORAL,
+  dice: GOLD,
+  casino: LILAC,
+  arcade: SKY,
+  console: "#ff9b66",
+  sports: "#7cf59a",
+  strategy: "#7ea8ff",
+  puzzles: "#ffd166",
+};
+
+function accentFor(id, family) {
+  if (family && FAMILY_ACCENT[family]) return FAMILY_ACCENT[family];
+  const palette = [SKY, MINT, GOLD, CORAL, LILAC];
+  let hash = 0;
+  for (const ch of String(id || "")) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return palette[hash % palette.length];
+}
+
+export function drawCoverFallback(ctx, width, height, id, game, opening) {
+  const accent = accentFor(id, game?.family);
+  ctx.fillStyle = INK;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle frame & top accent header bar
+  const pad = Math.max(4, Math.round(Math.min(width, height) * 0.04));
+  ctx.fillStyle = SURFACE;
+  roundRect(ctx, pad, pad, width - pad * 2, height - pad * 2, Math.max(6, Math.round(width * 0.03)));
+  ctx.fill();
+  ctx.strokeStyle = BORDER;
+  ctx.lineWidth = Math.max(1, width * 0.006);
+  ctx.stroke();
+
+  const barH = Math.max(5, Math.round(height * 0.07));
+  ctx.fillStyle = accent;
+  roundRect(ctx, pad, pad, width - pad * 2, barH, Math.max(4, Math.round(width * 0.02)));
+  ctx.fill();
+
+  const cx = width / 2;
+  const title = String(game?.name || id || "MIDWAY").slice(0, 26);
+  const pill = String(game?.family || game?.mode || "ARCADE").toUpperCase();
+  const titleSize = Math.max(11, Math.min(24, Math.round(width * 0.085)));
+  const pillSize = Math.max(8, Math.min(13, Math.round(width * 0.042)));
+
+  // Title header
+  ctx.fillStyle = IVORY;
+  ctx.font = `700 ${titleSize}px ui-sans-serif, system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(title, cx, pad + barH + Math.round(height * 0.14), width - pad * 4);
+
+  // Stylized board/HUD preview lines from opening text, or geometric emblem if absent
+  const previewTop = pad + barH + Math.round(height * 0.25);
+  const previewH = height - previewTop - pad - Math.round(height * 0.19);
+  const previewW = width - pad * 4;
+  ctx.fillStyle = "#0e1a36";
+  roundRect(ctx, pad * 2, previewTop, previewW, Math.max(24, previewH), 6);
+  ctx.fill();
+
+  const rawLines = typeof opening === "string"
+    ? opening.replace(/\r/g, "").split("\n").map(l => l.trimEnd()).filter(l => l.trim().length > 0).slice(0, 6)
+    : [];
+  if (rawLines.length > 0) {
+    const lineSize = Math.max(7, Math.min(12, Math.floor((previewH - 8) / Math.max(3, rawLines.length))));
+    ctx.fillStyle = MUTED;
+    ctx.font = `600 ${lineSize}px ui-monospace, monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const step = Math.max(lineSize + 1, (previewH - 8) / rawLines.length);
+    rawLines.forEach((line, idx) => {
+      ctx.fillText(line.slice(0, 32), cx, previewTop + 4 + step * (idx + 0.5), previewW - 10);
+    });
+  } else {
+    // Crisp geometric mini-grid emblem
+    const cols = 5, rows = 3;
+    const tile = Math.max(6, Math.min(Math.floor((previewW - 24) / cols), Math.floor((previewH - 16) / rows)));
+    const gw = cols * tile, gh = rows * tile;
+    const gx = Math.round(cx - gw / 2), gy = Math.round(previewTop + (previewH - gh) / 2);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        ctx.fillStyle = (r + c) % 2 === 0 ? "#1f3460" : accent + "55";
+        roundRect(ctx, gx + c * tile + 1, gy + r * tile + 1, tile - 2, tile - 2, 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Family/mode pill
+  const pillY = height - pad - Math.round(height * 0.095);
+  ctx.fillStyle = accent + "28";
+  const pillW = Math.min(width - pad * 6, Math.max(60, pill.length * pillSize * 0.72 + 16));
+  roundRect(ctx, cx - pillW / 2, pillY - pillSize * 0.75, pillW, pillSize * 1.5, pillSize);
+  ctx.fill();
+  ctx.fillStyle = accent;
+  ctx.font = `700 ${pillSize}px ui-monospace, monospace`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(pill, cx, pillY, pillW - 8);
 }
 
 export function createGridCanvas(id, send) {
