@@ -216,5 +216,13 @@ expect match Outbox.enqueue_all(Outbox.empty(3), ["x", "y"]) {
 expect {
     empty_q : Outbox.Queue(Str)
     empty_q = Outbox.empty(2)
-    Outbox.peek_oldest(empty_q) == Err(Empty) and Outbox.peek_newest(empty_q) == Err(Empty)
+    oldest = match Outbox.peek_oldest(empty_q) {
+        Err(Empty) => Bool.True
+        _ => Bool.False
+    }
+    newest = match Outbox.peek_newest(empty_q) {
+        Err(Empty) => Bool.True
+        _ => Bool.False
+    }
+    oldest and newest
 }
