@@ -140,7 +140,7 @@ export async function queryRunsPublicRank(db, { appId, settingsHash = null, scor
     : "app_id=? AND status='ended' AND score IS NOT NULL";
   const baseArgs = specificCohort ? [appId, settingsHash] : [appId];
   const totalPlayers = await readCount(`SELECT COUNT(*) AS n FROM runs_public WHERE ${baseWhere}`, baseArgs);
-  if (typeof score !== "number" || !Number.isFinite(score)) {
+  if (totalPlayers === 0 || typeof score !== "number" || !Number.isFinite(score)) {
     return { rank: null, totalPlayers };
   }
   const higher = await readCount(
@@ -304,11 +304,17 @@ function validateStartHeader(body) {
   if (raw.consent !== undefined) {
     if (!isPlain(raw.consent)) throw new Error("consent must be a plain object.");
     checkSafeKeys(raw.consent);
+    if (raw.consent.publicGraph !== undefined && typeof raw.consent.publicGraph !== "boolean") {
+      throw new Error("consent.publicGraph must be a boolean.");
+    }
+    if (raw.consent.privateArchive !== undefined && typeof raw.consent.privateArchive !== "boolean") {
+      throw new Error("consent.privateArchive must be a boolean.");
+    }
   }
   const isPool = isPoolApp(raw.appId);
-  const publicGraph = !isPool && raw.consent?.publicGraph !== false;
+  const publicGraph = isPool ? false : (raw.consent?.publicGraph ?? true);
   const consent = {
-    privateArchive: raw.consent?.privateArchive !== false,
+    privateArchive: raw.consent?.privateArchive ?? true,
     publicGraph,
     ...(raw.consent?.replicate === true && publicGraph ? { replicate: true } : {}),
   };
@@ -672,7 +678,7 @@ function parseCursor(cursorStr) {
 }
 
 async function syncPublicD1(env, owner, row, graphActionId = null) {
-  if (!env.GRAPH || !row.public_graph || (scoreGame(row.app_id) && !row.proof_json)) return;
+  if (!env.GRAPH || !row.public_graph || isPoolApp(row.app_id) || (scoreGame(row.app_id) && !row.proof_json)) return;
   await initD1(env.GRAPH);
   const effectiveActionId = graphActionId ?? row.graph_action_id ?? null;
   const result = await env.GRAPH.prepare(`
@@ -752,6 +758,7 @@ async function syncPublicD1(env, owner, row, graphActionId = null) {
 
 async function publishGraphRunAction(requestOrigin, env, actor, row, suffix = "") {
   if (!env.GRAPH || !env.GRAPH_BLOBS || !actor || actor.guest) return null;
+  if (isPoolApp(row.app_id)) return null;
   if (scoreGame(row.app_id) && !row.proof_json) return null;
   const nonceBase = /^[a-zA-Z0-9_-]{12,68}$/.test(row.run_id)
     ? row.run_id
@@ -1627,7 +1634,14 @@ async function safeQueryRunsRank(env, row) {
   }
 }
 
-async function verifyAndPersistRun(url, env, viewer, runId, verifyContext = {}, { includeRank = true } = {}) {
+async function verifyAndPersistRun(
+  url,
+  env,
+  viewer,
+  runId,
+  verifyContext = {},
+  { includeRank = true, bestEffortSync = false } = {},
+) {
   const readRes = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
     method: "POST",
     headers: { "x-runs-owner": viewer },
@@ -1643,10 +1657,19 @@ async function verifyAndPersistRun(url, env, viewer, runId, verifyContext = {}, 
   }
 
   if (stored.row.proof_json) {
+    let syncState = "synced";
     if (stored.row.public_graph) {
-      await syncPublicD1(env, viewer, stored.row);
+      if (bestEffortSync) {
+        try {
+          await syncPublicD1(env, viewer, stored.row);
+        } catch {
+          syncState = "pending";
+        }
+      } else {
+        await syncPublicD1(env, viewer, stored.row);
+      }
     }
-    const { rank, totalPlayers } = includeRank
+    const { rank, totalPlayers } = syncState === "synced" && includeRank
       ? await safeQueryRunsRank(env, stored.row)
       : { rank: null, totalPlayers: null };
     return {
@@ -1664,9 +1687,10 @@ async function verifyAndPersistRun(url, env, viewer, runId, verifyContext = {}, 
         runId,
         rank,
         totalPlayers,
-        syncState: "synced",
+        syncState,
         ...scoreProof(stored.row),
         run: stored.summary,
+        ...(stored.row.graph_action_id ? { graphActionId: stored.row.graph_action_id } : {}),
       },
     };
   }
@@ -1724,10 +1748,19 @@ async function verifyAndPersistRun(url, env, viewer, runId, verifyContext = {}, 
     if (!updRes.ok || !updData?.row) {
       return { statusCode: updRes.ok ? 503 : updRes.status, result: { error: "Could not save verification." } };
     }
+    let syncState = "synced";
     if (stored.row.public_graph) {
-      await syncPublicD1(env, viewer, updData.row, actionId);
+      if (bestEffortSync) {
+        try {
+          await syncPublicD1(env, viewer, updData.row, actionId);
+        } catch {
+          syncState = "pending";
+        }
+      } else {
+        await syncPublicD1(env, viewer, updData.row, actionId);
+      }
     }
-    const { rank, totalPlayers } = includeRank
+    const { rank, totalPlayers } = syncState === "synced" && includeRank
       ? await safeQueryRunsRank(env, updData.row)
       : { rank: null, totalPlayers: null };
     return {
@@ -1738,7 +1771,7 @@ async function verifyAndPersistRun(url, env, viewer, runId, verifyContext = {}, 
         runId,
         rank,
         totalPlayers,
-        syncState: "synced",
+        syncState,
         run: updData.run,
         ...(actionId ? { graphActionId: actionId } : {}),
       },
@@ -1815,19 +1848,55 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       let actionId = data.row?.graph_action_id ?? null;
       const isPool = isPoolApp(data.run.appId);
       if (data.justEnded === true && !isPool) {
+        if (admit && !admit("runs-verify:" + viewer, 30)) {
+          let syncState = "synced";
+          if (data.row?.public_graph && !scoreGame(data.row.app_id)) {
+            try {
+              await syncPublicD1(env, viewer, data.row, actionId);
+            } catch {
+              syncState = "pending";
+            }
+          }
+          return jsonReply({
+            ok: true,
+            ...(data.duplicate ? { duplicate: true } : {}),
+            ...(data.witnessToken ? { witnessToken: data.witnessToken } : {}),
+            nextSeq: data.nextSeq,
+            runId,
+            ended: true,
+            status: data.row?.status ?? data.run.status,
+            verified: false,
+            verificationStatus: "rate_limited",
+            score: null,
+            rank: null,
+            totalPlayers: null,
+            syncState,
+            run: { ...data.run, graphActionId: actionId ?? data.run.graphActionId },
+          });
+        }
         let outcome = null;
         try {
-          outcome = await verifyAndPersistRun(url, env, viewer, runId, verifyContext, { includeRank: true });
+          outcome = await verifyAndPersistRun(url, env, viewer, runId, verifyContext, {
+            includeRank: true,
+            bestEffortSync: true,
+          });
         } catch {
           outcome = null;
         }
         if (outcome && outcome.statusCode === 200) {
           const vr = outcome.result;
+          let syncState = vr.syncState ?? "synced";
           if (vr.graphActionId) actionId = vr.graphActionId;
           // Preserve unverified public graph actions for scoreless apps when not replayed.
           if (data.row?.public_graph && !scoreGame(data.row.app_id) && !vr.replayed && !actionId) {
             try {
-              const unvActionId = await publishGraphRunAction(url.origin, env, { id: viewer, guest: false }, vr.run ? { ...data.row, trust: vr.trust ?? data.row.trust, replayed: 0 } : data.row);
+              const updatedRow = {
+                ...data.row,
+                trust: vr.trust ?? data.row.trust,
+                replayed: 0,
+                updated_at: Math.max(data.row.updated_at ?? 0, Date.now()),
+              };
+              const unvActionId = await publishGraphRunAction(url.origin, env, { id: viewer, guest: false }, updatedRow);
               if (unvActionId) {
                 actionId = unvActionId;
                 await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
@@ -1835,7 +1904,11 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
                   headers: { "x-runs-owner": viewer },
                   body: JSON.stringify({ op: "set_graph_action", runId, graphActionId: actionId }),
                 });
-                await syncPublicD1(env, viewer, data.row, actionId);
+                try {
+                  await syncPublicD1(env, viewer, { ...updatedRow, graph_action_id: actionId }, actionId);
+                } catch {
+                  syncState = "pending";
+                }
               }
             } catch { /* keep frame ingestion 200 even if optional graph action fails */ }
           }
@@ -1848,14 +1921,23 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
             ended: true,
             status: vr.run?.status ?? data.run.status,
             verified: Boolean(vr.verified),
+            ...(!vr.verified && vr.status ? { verificationStatus: vr.status } : {}),
             score: vr.score ?? null,
             rank: vr.rank ?? null,
             totalPlayers: vr.totalPlayers ?? null,
-            syncState: "synced",
+            syncState,
             run: { ...(vr.run ?? data.run), graphActionId: actionId ?? (vr.run?.graphActionId ?? data.run.graphActionId) },
-            ...(vr.graphActionId ? { graphActionId: vr.graphActionId } : {}),
+            ...(actionId ? { graphActionId: actionId } : {}),
             ...(vr.receipt ? { receipt: vr.receipt } : {}),
           });
+        }
+        let syncState = "synced";
+        if (data.row?.public_graph && !scoreGame(data.row.app_id)) {
+          try {
+            await syncPublicD1(env, viewer, data.row, actionId);
+          } catch {
+            syncState = "pending";
+          }
         }
         return jsonReply({
           ok: true,
@@ -1867,21 +1949,11 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
           status: data.run.status,
           verified: false,
           verificationStatus: outcome?.result?.status ?? "error",
-          syncState: "synced",
+          syncState,
           run: { ...data.run, graphActionId: actionId ?? data.run.graphActionId },
         });
       }
       if (data.row?.public_graph && !scoreGame(data.row.app_id) && !isPool) {
-        if (data.justEnded && !actionId) {
-          actionId = await publishGraphRunAction(url.origin, env, { id: viewer, guest: false }, data.row);
-          if (actionId) {
-            await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
-              method: "POST",
-              headers: { "x-runs-owner": viewer },
-              body: JSON.stringify({ op: "set_graph_action", runId, graphActionId: actionId }),
-            });
-          }
-        }
         await syncPublicD1(env, viewer, data.row, actionId);
       }
       return jsonReply({
