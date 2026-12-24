@@ -2876,6 +2876,7 @@ mod regression_tests {
     /// colliding (graph, record, index) rows paginate completely in GraphJoinIR and run_with_source,
     /// and forged non-RawBlake3_256 HashProfile tags are rejected as CursorMismatch.
     #[test]
+    #[expect(clippy::panic)]
     fn colliding_assertion_keys_paginate_completely_and_forged_tag_rejected() {
         let g1 = [1u8; 32];
         let s = Variable::new("s").unwrap();
@@ -3460,6 +3461,7 @@ mod regression_tests {
     ///
     /// Oracle: cursor emitter only sets `next_after = end` when `end < candidates.len()`.
     #[test]
+    #[expect(clippy::panic)]
     fn sorted_cursor_rejects_end_of_stream_after_count_and_allows_empty_unpaged() {
         let g1 = [13u8; 32];
         let path = tmp_path("sorted-eos-cursor");
