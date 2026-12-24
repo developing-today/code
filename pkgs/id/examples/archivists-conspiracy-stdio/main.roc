@@ -10,6 +10,11 @@ import archivist.Notebook
 import archivist.Seal
 import archivist.SealNotebook
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Starts in `FolioCase` (ignoring the host `U64` seed/mode code), caps `ACA1`
+## `load all` lines at 170 UTF-8 bytes (160-byte payload), and emits plain text.
+
 Folio : { rows : List(Case.Assignment), solved : Bool, reply : Str }
 
 Selection : [FolioCase, SealCase, BellCase]

@@ -1,6 +1,6 @@
 # Oh Hell (oh-hell)
 
-Oh Hell for 3 to 5 seats on `roc-world`, `roc-web-wasm` and `roc-stdio`, with exact bids, trump from the up-card and per-viewer hands. Part of the card games in the hidden-information game suite (#21455).
+Oh Hell for 3 to 5 seats on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`), with exact bids, trump from the up-card and per-viewer hands. Part of the card games in the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform. The deal seed is the world seed, or the number given to `new <seed>`.
 
@@ -15,10 +15,10 @@ The app is pure: it reads no clock and no random source. Each hand's deck is shu
 
 ## Scoring
 
-| Result                       | Points          |
-| ---------------------------- | --------------- |
-| Seat takes exactly its bid   | 10 plus the bid |
-| Seat takes more or fewer     | 0               |
+| Result                     | Points          |
+| -------------------------- | --------------- |
+| Seat takes exactly its bid | 10 plus the bid |
+| Seat takes more or fewer   | 0               |
 
 There is no rule against the bids adding up to the hand size.
 
@@ -33,14 +33,14 @@ Every view is a projection for one viewer, picked with `as p1` to `as p5` or `as
 
 ## Commands
 
-| Command                     | Effect                                      |
-| --------------------------- | ------------------------------------------- |
-| `as p1..p5\|spectator`      | Choose the viewer                           |
-| `seats <3-5>`               | Set the number of seats before the first bid |
-| `bid <0-hand size>`         | Bid on your turn during the bidding phase   |
-| `play <card>`               | Play a card on your turn                    |
-| `new <seed>`                | Start a new match with the same seats       |
-| `help`, `quit`              | Show the commands, or end the session       |
+| Command                | Effect                                       |
+| ---------------------- | -------------------------------------------- |
+| `as p1..p5\|spectator` | Choose the viewer                            |
+| `seats <3-5>`          | Set the number of seats before the first bid |
+| `bid <0-hand size>`    | Bid on your turn during the bidding phase    |
+| `play <card>`          | Play a card on your turn                     |
+| `new <seed>`           | Start a new match with the same seats        |
+| `help`, `quit`         | Show the commands, or end the session        |
 
 Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH`.
 

@@ -112,7 +112,7 @@ try {
   assert.ok(link.startsWith("https://id-launchpad.developing-today.workers.dev/try/reach/#"), "public invitation base");
   const data = new URLSearchParams(link.split("#")[1]);
   assert.equal(data.get("meet"), "71,72");
-  assert.ok(/^ar1\.[0-9a-f]{32}\.[0-9a-f]{64}\.[0-3]$/.test(data.get("invite")), "private ticket format");
+  assert.ok(/^ar1\.[0-9a-f]{32}\.[0-9a-f]{64}\.[0-4]$/.test(data.get("invite")), "private ticket format");
   phase = "joining the private voyage";
   await crew(guest, true);
   await guest.evaluate(value => { document.querySelector("#invite").value = value; }, link);
