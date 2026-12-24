@@ -6,6 +6,11 @@ app [program] {
 import input.DirectionInput
 import input.Contacts
 
+## Pure Roc stdio guest for `../roc-stdio/platform.roc` (`roc_init`, `roc_update`,
+## `roc_view` over `x64musl`; see `../roc-stdio/README.md` and `../roc-world/ABI.md`).
+## Ignores the host `U64` seed/mode code in `init`, bounds contact IDs to `u32`
+## (`<= 4294967295`), and emits escape-free newline-delimited state text from `view`.
+
 Model : { held : DirectionInput.State, fingers : Contacts.State, tracked : Bool, reply : Str }
 program = { init, update, view }
 

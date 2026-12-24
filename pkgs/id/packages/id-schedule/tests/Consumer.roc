@@ -139,3 +139,82 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    target_plan : Focus.Plan
+    target_plan = { work_seconds: 10, break_seconds: 4, blocks: 2 }
+    match (
+        Focus.elapsed_for_work(target_plan, 0),
+        Focus.elapsed_for_work(target_plan, 10),
+        Focus.elapsed_for_work(target_plan, 11),
+        Focus.elapsed_for_work(target_plan, 20),
+        Focus.elapsed_for_work(target_plan, 21),
+        Focus.elapsed_for_work({ ..target_plan, work_seconds: 0 }, 0),
+    ) {
+        (Ok(0), Ok(10), Ok(15), Ok(24), Err(Focus.WorkTargetFailure.BeyondWorkTotal),
+            Err(Focus.WorkTargetFailure.InvalidPlan(Focus.Failure.InvalidWork))) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    List.all([0.U64, 1, 4, 9], |pause| {
+        inverse_plan : Focus.Plan
+        inverse_plan = { work_seconds: 5, break_seconds: pause, blocks: 3 }
+        expected_targets = List.map_with_index(List.repeat(Bool.True, 15), |_, i| i + 1)
+        List.all(expected_targets, |target| match Focus.elapsed_for_work(inverse_plan, target) {
+            Ok(elapsed) => match (Focus.progress(inverse_plan, elapsed), Focus.progress(inverse_plan, elapsed - 1)) {
+                (Ok(reached), Ok(before)) => reached.work_elapsed == target and before.work_elapsed == target - 1
+                _ => Bool.False
+            }
+            _ => Bool.False
+        })
+    })
+}
+
+expect {
+    List.all([0.U64, 1, 4, 9], |rest_duration| {
+        replay_plan : Focus.Plan
+        replay_plan = { work_seconds: 5, break_seconds: rest_duration, blocks: 3 }
+        finish_at = 15 + rest_duration * 2
+        clock = List.map_with_index(List.repeat(Bool.True, finish_at + 1), |_, second| second)
+        List.all(clock, |resume_at| match Focus.remaining_timeline(replay_plan, resume_at) {
+            Ok(parts) =>
+                List.all(parts, |part| part.start_seconds < part.end_seconds
+                    and part.end_seconds <= finish_at - resume_at)
+                    and List.all(List.keep_if(clock, |point| point >= resume_at), |point| {
+                        offset = point - resume_at
+                        active = List.keep_if(parts, |part| part.start_seconds <= offset and offset < part.end_seconds)
+                        match (Focus.position(replay_plan, point), active) {
+                            (Ok(Focus.Phase.Working(work)), [{ block, end_seconds, kind: Focus.SegmentKind.Work, .. }]) =>
+                                block == work.block and end_seconds - offset == work.remaining
+                            (Ok(Focus.Phase.Resting(rest)), [{ block, end_seconds, kind: Focus.SegmentKind.Break, .. }]) =>
+                                block == rest.block and end_seconds - offset == rest.remaining
+                            (Ok(Focus.Phase.Finished), []) => Bool.True
+                            _ => Bool.False
+                        }
+                    })
+            _ => Bool.False
+        })
+    })
+}
+
+expect {
+    ceiling_plan : Focus.Plan
+    ceiling_plan = { work_seconds: 86_400, break_seconds: 86_400, blocks: 31 }
+
+    focus_totals(ceiling_plan, 5_097_600) == (2_592_000, 2_505_600, 30, 172_800)
+        and focus_totals(ceiling_plan, 5_184_000) == (2_592_000, 2_592_000, 30, 86_400)
+        and focus_totals(ceiling_plan, 5_270_399) == (2_678_399, 2_592_000, 30, 1)
+        and focus_totals(ceiling_plan, 5_270_400) == (2_678_400, 2_592_000, 31, 0)
+        and focus_totals(ceiling_plan, 18446744073709551615) == (2_678_400, 2_592_000, 31, 0)
+        and match (
+            Focus.elapsed_for_work(ceiling_plan, 2_592_000),
+            Focus.elapsed_for_work(ceiling_plan, 2_592_001),
+            Focus.elapsed_for_work(ceiling_plan, 2_678_400),
+            Focus.elapsed_for_work(ceiling_plan, 2_678_401),
+        ) {
+            (Ok(5_097_600), Ok(5_184_001), Ok(5_270_400), Err(Focus.WorkTargetFailure.BeyondWorkTotal)) => Bool.True
+            _ => Bool.False
+        }
+}

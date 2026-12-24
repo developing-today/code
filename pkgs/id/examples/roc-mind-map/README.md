@@ -26,7 +26,16 @@ outcome and the link list.
 ./build.sh
 ```
 
-Produces `mind-map.wasm`, validated as an import-free Wasm module.
+`main.roc` imports `pf.RocJson` and `pf.Screen` on `../roc-world/platform.roc`
+and ignores host events (participant 0). `build.sh` sources
+`../roc-toolchain.sh` (enforcing `../../nix/roc-version`), builds
+`../roc-world/build-host.sh`, compiles `main.roc` with
+`--target=wasm32 --wasm-memory=8454144`, shrinks with
+`wasm-opt -Os --all-features` and `wasm-tools strip` (keeping the `name`
+section so Wasmtime trap traces resolve), and validates `mind-map.wasm` with
+`wasm-tools validate`. The resulting import-free module exports all 16
+[Plaza ABI v1](../roc-world/ABI.md) `plaza_*` symbols (including
+`plaza_compiler_dialect_version` and `plaza_state_codec_version`) plus `memory`.
 
 ## Run
 

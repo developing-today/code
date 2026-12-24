@@ -3,6 +3,8 @@ id = "epidemic-grid"
 name = "Epidemic Grid"
 version = "0.1.0"
 description = "An SIR outbreak sandbox on a contact grid: set transmission, recovery and mobility, place patient zero, and watch the compartment curves."
+primary_genre = "simulation"
+genres = ["simulation", "sandbox"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/epidemic-grid"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "text"
 line_mode = true
 wasm_bundle = "web/epidemic-grid-web.wasm"

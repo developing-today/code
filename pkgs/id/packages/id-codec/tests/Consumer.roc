@@ -93,3 +93,84 @@ expect List.all(List.map_with_index(List.repeat(Bool.True, 10), |_, index| index
         }
     )
 )
+
+expect {
+    source = [{ value: 1, count: 3 }, { value: 1, count: 2 }, { value: 2, count: 3 }]
+    match (
+        Rle.slice_runs(source, 2, 5, 8),
+        Rle.slice_runs(source, 8, 0, 8),
+        Rle.slice_runs(source, 8, 1, 8),
+        Rle.slice_runs(List.append(source, { value: 4, count: 0 }), 0, 1, 9),
+    ) {
+        (Ok([{ value: 1, count: 3 }, { value: 2, count: 2 }]), Ok([]), Err(Rle.WindowFailure.Outside),
+            Err(Rle.WindowFailure.Malformed(Rle.Failure.EmptyRun))) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect List.all(List.map_with_index(List.repeat(Bool.True, 10), |_, index| index), |offset|
+    List.all(List.map_with_index(List.repeat(Bool.True, 10 - offset), |_, index| index), |length|
+        match (Rle.slice_runs(window_fixture, offset, length, 9), Rle.decode_window(window_fixture, offset, length, 9)) {
+            (Ok(clipped), Ok(bytes)) => match Rle.decode(clipped, length) {
+                Ok(decoded) => decoded == bytes
+                Err(_) => Bool.False
+            }
+            _ => Bool.False
+        }
+    )
+)
+
+# At the expanded-byte cap, adjacent same-value runs still collapse across
+# a clipped boundary, and a tiny window cannot bypass the source budget.
+expect {
+    at_cap = [{ value: 6, count: 32768 }, { value: 6, count: 32768 }]
+    match (
+        Rle.slice_runs(at_cap, 32767, 2, 65536),
+        Rle.slice_runs(at_cap, 65535, 1, 65536),
+        Rle.slice_runs(at_cap, 65536, 0, 65536),
+        Rle.slice_runs(at_cap, 65536, 1, 65536),
+        Rle.slice_runs(at_cap, 0, 1, 65535),
+    ) {
+        (Ok([{ value: 6, count: 2 }]), Ok([{ value: 6, count: 1 }]), Ok([]),
+            Err(Rle.WindowFailure.Outside), Err(Rle.WindowFailure.Malformed(Rle.Failure.OverByteBudget))) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match (
+    Rle.byte_at(window_fixture, 0, 9),
+    Rle.byte_at(window_fixture, 3, 9),
+    Rle.byte_at(window_fixture, 8, 9),
+    Rle.byte_at(window_fixture, 9, 9),
+    Rle.byte_at([], 0, 0),
+    Rle.byte_at(List.append(window_fixture, { value: 4, count: 0 }), 0, 10),
+    Rle.byte_at(window_fixture, 0, 8),
+) {
+    (Ok(1), Ok(2), Ok(3), Err(Rle.WindowFailure.Outside), Err(Rle.WindowFailure.Outside),
+        Err(Rle.WindowFailure.Malformed(Rle.Failure.EmptyRun)),
+        Err(Rle.WindowFailure.Malformed(Rle.Failure.OverByteBudget))) => Bool.True
+    _ => Bool.False
+}
+
+expect List.all(List.map_with_index(List.repeat(Bool.True, 9), |_, index| index), |offset|
+    match (Rle.byte_at(window_fixture, offset, 9), Rle.decode_window(window_fixture, offset, 1, 9)) {
+        (Ok(first), Ok([second])) => first == second
+        _ => Bool.False
+    }
+)
+
+## Summaries count adjacent runs, not distinct byte values, without decoding.
+expect {
+    split_runs : List(Rle.Run)
+    split_runs = [{ value: 7, count: 2 }, { value: 7, count: 1 },
+        { value: 9, count: 2 }, { value: 7, count: 1 }]
+    match (Rle.summarize(split_runs, 6), Rle.normalize(split_runs, 6),
+        Rle.summarize([], 0), Rle.summarize(split_runs, 5),
+        Rle.summarize(List.append(split_runs, { value: 3, count: 0 }), 6)) {
+        (Ok(summary), Ok(canonical), Ok(empty), Err(Rle.Failure.OverByteBudget), Err(Rle.Failure.EmptyRun)) =>
+            summary.expanded_bytes == 6 and summary.input_runs == 4
+            and summary.canonical_runs == 3 and summary.canonical_runs == List.len(canonical)
+            and empty.expanded_bytes == 0 and empty.input_runs == 0 and empty.canonical_runs == 0
+        _ => Bool.False
+    }
+}

@@ -1,6 +1,7 @@
 import kit.Commands
 import kit.Panel
 import shared.Portions
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -51,14 +52,7 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Rates are yearly percentages, like 7 or 4.5. Omit currency signs and commas. The yearly contribution is optional. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Rates are yearly percentages, like 7 or 4.5. Omit currency signs and commas. The yearly contribution is optional. ${help}", { reset: init, example, apply })
 
 ## `balances` holds the balance in cents at the end of each year.
 Model : { principal : U64, rate : U64, years : U64, yearly : U64, balances : List(U64), message : Str, ok : Bool }
@@ -222,7 +216,7 @@ rule_of_72 : U64 -> U64
 rule_of_72 = |rate| (1440000 + rate) / (2 * rate)
 
 two : U64 -> Str
-two = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+two = |n| RocText.zero_pad(n, 2)
 
 three : U64 -> Str
 three = |n| if n < 10 { "00${n.to_str()}" } else if n < 100 { "0${n.to_str()}" } else { n.to_str() }

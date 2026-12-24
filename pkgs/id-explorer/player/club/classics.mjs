@@ -3,7 +3,7 @@
 export const classics = new Map([
   ["asteroids","Asteroids","arcade","Solo",
     "Coast through a wraparound rock field. Break up the largest rocks, then weave between the fragments before they circle back.",
-    "Hold ← or → to steer, ↑ for thrust and Space to fire. Aim along the green dots. H jumps and P pauses."],
+    "Tap or click to fire at a spot. Drag to track it. Fly with the stick or ← ↑ →, hold Space to fire, H to jump and P to pause."],
   ["backgammon","Backgammon","boards","Hotseat",
     "Race fifteen checkers home. Leave a piece exposed to gain ground, or build a blockade before your opponent can slip past.",
     "Roll, tap a checker, then its destination. You can also enter a move like 24/18. Bring a hit piece back with bar/22 and bear off with 3/off."],

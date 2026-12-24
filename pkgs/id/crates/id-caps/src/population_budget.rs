@@ -563,7 +563,7 @@ mod tests {
             meter.charge(&policy, "visitor", 180),
             Charge::Charged { remaining: 1 }
         );
-        assert!(meter.exhausted(&policy, 181).is_empty());
+        assert_eq!(meter.exhausted(&policy, 181), Vec::new());
     }
 
     #[test]
