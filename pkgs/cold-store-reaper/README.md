@@ -161,7 +161,7 @@ CHECK change** (verified 2026-10-26, #984 — D1 already held real
 
 ### Scripts
 
-`scripts/` holds the two operator entry points (bash, `set -euo
+`scripts/` holds the operator entry points (bash, `set -euo
 pipefail`, no secrets stored or echoed — credentials arrive via the
 environment only):
 
@@ -179,6 +179,13 @@ environment only):
   `CLOUDFLARE_API_TOKEN` in the environment
   (materialize from Bitwarden into the cron env);
   `TURSO_PLATFORM_API_TOKEN` is optional (it gates the Turso step).
+- `scripts/nightly-from-main.sh` — the scheduled route (#6581): refreshes
+  a dedicated deployment checkout from the source clone's `origin/main`,
+  checks out the fetched commit detached, and only then executes that
+  tree's `scripts/nightly-backup.sh`. The shared development checkout's
+  branch never decides what the nightly runs; an unfetchable `origin/main`
+  is a loud non-zero exit, never a fallback to a stale script. Env seams:
+  `COLD_STORE_CLONE`, `COLD_STORE_RUN_DIR`, `GIT_BIN`.
 - `scripts/export-d1-gateway.sh` — exports the active `fleet-platform`
   D1 Gateway database with `wrangler d1 export --remote`, rebuilds the
   SQLite dump, requires `PRAGMA integrity_check = ok` and at least one

@@ -174,6 +174,49 @@ Outbox := {}.{
         if new_capacity < List.len(queue.pending) { Err(BelowPending) }
         else { Ok({ ..queue, capacity: new_capacity }) }
     }
+
+    ## Sequence number that will be assigned to the next enqueued item (`tail_sequence + 1`).
+    next_sequence : Queue(payload) -> Try(U64, [Exhausted])
+    next_sequence = |queue| match tail_sequence(queue) {
+        Err(Exhausted) => Err(Exhausted)
+        Ok(tail) => {
+            if tail == 18446744073709551615 { Err(Exhausted) }
+            else { Ok(tail + 1) }
+        }
+    }
+
+    ## Look up a retained pending item by its 1-based sequence number without mutating the queue.
+    get_by_sequence : Queue(payload), U64 -> Try(payload, [AlreadyAcknowledged, BeyondTail])
+    get_by_sequence = |queue, seq| {
+        if seq <= queue.through {
+            Err(AlreadyAcknowledged)
+        } else {
+            index = seq - queue.through - 1
+            match List.get(queue.pending, index) {
+                Ok(item) => Ok(item)
+                Err(_) => Err(BeyondTail)
+            }
+        }
+    }
+
+    ## Count of items sent (`<= sent_through`) but not yet acknowledged (`> queue.through`).
+    in_flight_count : Queue(payload), U64 -> Try(U64, [BeyondTail])
+    in_flight_count = |queue, sent_through| {
+        used = List.len(queue.pending)
+        skipped = if sent_through > queue.through { sent_through - queue.through } else { 0 }
+        if skipped > used { Err(BeyondTail) }
+        else { Ok(skipped) }
+    }
+
+    ## True when `count` additional items fit within both `capacity` and U64 sequence space.
+    can_enqueue : Queue(payload), U64 -> Bool
+    can_enqueue = |queue, count| {
+        used = List.len(queue.pending)
+        used <= queue.capacity
+            and count <= queue.capacity - used
+            and used <= 18446744073709551615 - queue.through
+            and count <= (18446744073709551615 - queue.through) - used
+    }
 }
 
 expect {
@@ -248,4 +291,24 @@ expect {
         _ => Bool.False
     }
     oldest and newest
+}
+expect match Outbox.restore(10, ["a", "b"], 3) {
+    Ok(q) =>
+        Outbox.next_sequence(q) == Ok(13)
+            and Outbox.get_by_sequence(q, 10) == Err(AlreadyAcknowledged)
+            and Outbox.get_by_sequence(q, 11) == Ok("a")
+            and Outbox.get_by_sequence(q, 12) == Ok("b")
+            and Outbox.get_by_sequence(q, 13) == Err(BeyondTail)
+            and Outbox.in_flight_count(q, 9) == Ok(0)
+            and Outbox.in_flight_count(q, 10) == Ok(0)
+            and Outbox.in_flight_count(q, 11) == Ok(1)
+            and Outbox.in_flight_count(q, 12) == Ok(2)
+            and Outbox.in_flight_count(q, 13) == Err(BeyondTail)
+            and Outbox.can_enqueue(q, 1)
+            and !Outbox.can_enqueue(q, 2)
+    Err(_) => Bool.False
+}
+expect match Outbox.restore(18446744073709551615, [], 4) {
+    Ok(q) => Outbox.next_sequence(q) == Err(Exhausted) and !Outbox.can_enqueue(q, 1)
+    Err(_) => Bool.False
 }
