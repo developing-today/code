@@ -146,6 +146,17 @@ jobs:
           python3 scripts/nix_content_store_benchmark_guard.py
           python3 scripts/six_cliff_curve_record_guard.py
           echo LANE-OO-VERIFY-PASS
+      - name: Run credit-balance/quota-producer/keyring-state/conductor-identity tests (#16913 #12200 #10724 #16840 lane-PM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_antigravity_credit_balance_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_meta_quota_producer_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_keyring_unlock_state_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_conductor_identity_enrollment_guard.py' -v
+          python3 scripts/antigravity_credit_balance_guard.py
+          python3 scripts/meta_quota_producer_guard.py
+          python3 scripts/keyring_unlock_state_guard.py
+          python3 scripts/conductor_identity_enrollment_guard.py
+          echo LANE-PM-VERIFY-PASS
       - name: Run fleet-roles/pending-questions/account-connection/id-serve-program-host tests (#8826 #8831 #8836 #22378 lane-PA)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_fleet_roles_minder_guard.py' -v
