@@ -28,4 +28,4 @@ bash stdio/build.sh
 
 ## Manifest metadata
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/lunar-lander` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/lunar-lander-web.wasm"`.
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/lunar-lander` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/lunar-lander-web.wasm"`.

@@ -10,7 +10,7 @@ Enter a starting balance and a yearly contribution from $0 to $999999.99 (at lea
 
 Declared in `app.toml` (`id = "compound-growth"`, `version = "0.1.0"`, web route `/compound-growth`):
 
-- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/compound-growth-web.wasm`), `roc-stdio` (`stdio/main.roc`)
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/compound-growth-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & execution:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
 
 ## Build and test

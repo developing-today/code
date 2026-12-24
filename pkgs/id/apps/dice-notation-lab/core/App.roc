@@ -1,6 +1,7 @@
 import kit.Commands
 import kit.Panel
 import lib.RocList
+import lib.RocText
 
 App := {}.{
     State : Model
@@ -334,7 +335,7 @@ total_text = |dice, sum| {
 }
 
 pad2 : U64 -> Str
-pad2 = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }
+pad2 = |n| RocText.zero_pad(n, 2)
 
 pad3 : U64 -> Str
 pad3 = |n| if n < 10 { "00${n.to_str()}" } else if n < 100 { "0${n.to_str()}" } else { n.to_str() }

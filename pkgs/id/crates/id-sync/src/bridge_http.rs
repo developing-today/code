@@ -262,6 +262,20 @@ fn ensure_success(response: &HttpResponse) -> Result<()> {
     .into())
 }
 
+/// The request header asking a signed leg to hand on the next
+/// leg's nonce, and the answer header carrying it (#29731).
+const WANT_NONCE_HEADER: &str = "x-id-want-nonce";
+const NEXT_NONCE_HEADER: &str = "x-id-next-nonce";
+
+/// Whether an answer is the server refusing a leg's proof (a stale
+/// or replayed nonce, or a bad signature), which it does before the
+/// leg acts.
+fn is_proof_refusal(response: &HttpResponse) -> bool {
+    response.status == 403
+        && serde_json::from_slice::<HttpErrorBody>(&response.body)
+            .is_ok_and(|body| body.error == "bridge_proof_invalid")
+}
+
 /// A minted challenge nonce and its expiry (the server's ISO
 /// timestamp, kept as sent — a caller uses the nonce immediately
 /// and never needs to read the expiry back).
@@ -570,6 +584,10 @@ pub struct BridgeHttpClient {
     limits: BridgeLimits,
     admission: Option<Arc<BridgeBatchAdmission>>,
     log_poll_max: Option<usize>,
+    // The nonce the last signed leg's answer handed on (#29731),
+    // shared by clones: the server keeps one live nonce per
+    // binding, so this is one slot too.
+    handed_nonce: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl std::fmt::Debug for BridgeHttpClient {
@@ -599,6 +617,7 @@ impl BridgeHttpClient {
             limits: BridgeLimits::default(),
             admission: None,
             log_poll_max: None,
+            handed_nonce: Arc::default(),
         }
     }
 
@@ -625,8 +644,9 @@ impl BridgeHttpClient {
     /// The challenge leg: mints the single-use nonce the next
     /// leg's proof signs over. Minting replaces the binding's
     /// previous live nonce, and a nonce is consumed by the first
-    /// leg that presents it — the legs below each fetch their own,
-    /// immediately before signing.
+    /// leg that presents it. The legs below sign with the nonce
+    /// the previous leg's answer handed on, and fetch their own
+    /// only when there is none (#29731).
     pub async fn challenge<H: BridgeHttp>(&self, http: &mut H) -> Result<Challenge> {
         let response = http
             .request(HttpRequest {
@@ -640,40 +660,91 @@ impl BridgeHttpClient {
         serde_json::from_slice(&response.body).context("the bridge challenge is not its JSON")
     }
 
-    /// The proof headers for one leg over `body`: a fresh nonce,
-    /// and the ID key's signature over the bridge-auth transcript
+    /// The proof headers for one leg over `body` with `nonce`:
+    /// the ID key's signature over the bridge-auth transcript
     /// naming this leg.
-    async fn proof_headers<H: BridgeHttp>(
+    fn proof_headers(&self, nonce: String, context: &str, body: &[u8]) -> Vec<(String, String)> {
+        let transcript = auth_transcript(&self.binding_id, &nonce, context, &body_hash_hex(body));
+        let signature = self.key.sign(&transcript);
+        vec![
+            ("x-id-nonce".to_owned(), nonce),
+            ("x-id-proof".to_owned(), hex_encode(&signature.to_bytes())),
+            (WANT_NONCE_HEADER.to_owned(), "1".to_owned()),
+        ]
+    }
+
+    fn take_handed_nonce(&self) -> Option<String> {
+        self.handed_nonce
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+
+    /// Keeps the nonce a successful answer handed on, if it
+    /// carries a well-formed one. Anything else leaves the slot
+    /// empty, so the next leg asks for a challenge.
+    fn keep_handed_nonce(&self, response: &HttpResponse) {
+        let handed = (response.status == 200)
+            .then(|| response.header(NEXT_NONCE_HEADER))
+            .flatten()
+            .filter(|nonce| nonce.len() == 64 && nonce.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(str::to_owned);
+        *self
+            .handed_nonce
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = handed;
+    }
+
+    /// One signed leg. It signs with the nonce the previous leg's
+    /// answer handed on when there is one, and otherwise fetches a
+    /// challenge first, so a run of legs costs one round trip each
+    /// rather than two (#29731). A handed nonce can go stale (it
+    /// expired, or another client of the binding took a challenge
+    /// since), and the server then refuses the proof before acting,
+    /// so that one refusal is retried once with a fresh challenge. A
+    /// server that hands on no nonce simply costs the challenge.
+    async fn signed_leg<H: BridgeHttp>(
         &self,
         http: &mut H,
+        method: &str,
+        path: &str,
         context: &str,
-        body: &[u8],
-    ) -> Result<Vec<(String, String)>> {
-        let challenge = self.challenge(http).await?;
-        let transcript = auth_transcript(
-            &self.binding_id,
-            &challenge.nonce,
-            context,
-            &body_hash_hex(body),
-        );
-        let signature = self.key.sign(&transcript);
-        Ok(vec![
-            ("x-id-nonce".to_owned(), challenge.nonce),
-            ("x-id-proof".to_owned(), hex_encode(&signature.to_bytes())),
-        ])
+        body: Vec<u8>,
+    ) -> Result<HttpResponse> {
+        let handed = self.take_handed_nonce();
+        let reused = handed.is_some();
+        let nonce = match handed {
+            Some(nonce) => nonce,
+            None => self.challenge(http).await?.nonce,
+        };
+        let mut response = http
+            .request(HttpRequest {
+                method: method.to_owned(),
+                url: self.url(path),
+                headers: self.proof_headers(nonce, context, &body),
+                body: body.clone(),
+            })
+            .await?;
+        if reused && is_proof_refusal(&response) {
+            let nonce = self.challenge(http).await?.nonce;
+            response = http
+                .request(HttpRequest {
+                    method: method.to_owned(),
+                    url: self.url(path),
+                    headers: self.proof_headers(nonce, context, &body),
+                    body,
+                })
+                .await?;
+        }
+        self.keep_handed_nonce(&response);
+        Ok(response)
     }
 
     /// The heads leg: the hosted store's chain heads, proven over
     /// an empty body.
     pub async fn heads<H: BridgeHttp>(&self, http: &mut H) -> Result<Vec<Head>> {
-        let headers = self.proof_headers(http, "heads", &[]).await?;
-        let response = http
-            .request(HttpRequest {
-                method: "GET".to_owned(),
-                url: self.url("/v1/bridge/heads"),
-                headers,
-                body: Vec::new(),
-            })
+        let response = self
+            .signed_leg(http, "GET", "/v1/bridge/heads", "heads", Vec::new())
             .await?;
         ensure_success(&response)?;
         let body: HeadsBody = serde_json::from_slice(&response.body)
@@ -711,14 +782,8 @@ impl BridgeHttpClient {
             body.len(),
             self.limits.max_batch_bytes
         );
-        let headers = self.proof_headers(http, "push", &body).await?;
-        let response = http
-            .request(HttpRequest {
-                method: "POST".to_owned(),
-                url: self.url("/v1/bridge/push"),
-                headers,
-                body,
-            })
+        let response = self
+            .signed_leg(http, "POST", "/v1/bridge/push", "push", body)
             .await?;
         ensure_success(&response)?;
         let body: PushBody = serde_json::from_slice(&response.body)
@@ -745,14 +810,8 @@ impl BridgeHttpClient {
             max_events,
         })
         .context("the bridge pull body does not serialize")?;
-        let headers = self.proof_headers(http, "pull", &body).await?;
-        let response = http
-            .request(HttpRequest {
-                method: "POST".to_owned(),
-                url: self.url("/v1/bridge/pull"),
-                headers,
-                body,
-            })
+        let response = self
+            .signed_leg(http, "POST", "/v1/bridge/pull", "pull", body)
             .await?;
         ensure_success(&response)?;
         let heads: Vec<Head> = match response.header("x-bridge-heads") {
@@ -797,14 +856,14 @@ impl BridgeHttpClient {
             issued_at_ms,
             expires_at_ms,
         )?;
-        let headers = self.proof_headers(http, "b02-snapshot", &body).await?;
-        let response = http
-            .request(HttpRequest {
-                method: "POST".to_owned(),
-                url: self.url("/v1/bridge/b02-snapshot"),
-                headers,
+        let response = self
+            .signed_leg(
+                http,
+                "POST",
+                "/v1/bridge/b02-snapshot",
+                "b02-snapshot",
                 body,
-            })
+            )
             .await?;
         ensure_success(&response)?;
         serde_json::from_slice(&response.body)
@@ -1816,6 +1875,9 @@ mod tests {
         groups: BTreeMap<String, MirrorGroup>,
         lease_counter: u64,
         lose_next_commit: bool,
+        // Hand on the next leg's nonce when asked (#29731); off, the
+        // mirror is a server from before nonce chaining.
+        hands_nonces: bool,
         _dir: tempfile::TempDir,
     }
 
@@ -1844,6 +1906,7 @@ mod tests {
                 groups: BTreeMap::new(),
                 lease_counter: 0,
                 lose_next_commit: false,
+                hands_nonces: false,
                 _dir: dir,
             }
         }
@@ -2142,6 +2205,27 @@ mod tests {
 
     impl BridgeHttp for MirrorDo {
         async fn request(&mut self, request: HttpRequest) -> Result<HttpResponse> {
+            let wants = request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "x-id-want-nonce" && value == "1");
+            let leg = request.url.ends_with("/v1/bridge/heads")
+                || request.url.ends_with("/v1/bridge/push")
+                || request.url.ends_with("/v1/bridge/pull")
+                || request.url.ends_with("/v1/bridge/b02-snapshot");
+            let mut response = self.serve(request).await?;
+            if self.hands_nonces && wants && leg && response.status == 200 {
+                self.nonce_counter += 1;
+                let nonce = format!("{:064x}", self.nonce_counter);
+                self.nonce = Some((nonce.clone(), NOW_MS + NONCE_TTL_MS));
+                response.headers.push(("x-id-next-nonce".to_owned(), nonce));
+            }
+            Ok(response)
+        }
+    }
+
+    impl MirrorDo {
+        async fn serve(&mut self, request: HttpRequest) -> Result<HttpResponse> {
             let path = request
                 .url
                 .strip_prefix(BASE)
@@ -2778,6 +2862,89 @@ mod tests {
         // failure — the identical proof cannot be replayed.
         let replay = mirror.request(request).await.unwrap();
         assert_eq!(replay.status, 403);
+    }
+
+    #[tokio::test]
+    async fn chained_legs_take_one_challenge_for_a_whole_transfer() {
+        let mut mirror = MirrorDo::new(1);
+        mirror.hands_nonces = true;
+        mirror.limits.max_batch_events = 2;
+        let client = client(1).with_limits(BridgeLimits {
+            max_batch_events: 2,
+            ..BridgeLimits::default()
+        });
+        let events = make_events(7, 5);
+        let (local, _dir) = local_store(&events);
+        let pushed = push_all(&client, &mut mirror, &local).await.unwrap();
+        assert_eq!((pushed.events, pushed.accepted), (5, 5));
+        let (mut fresh, _fresh_dir) = local_store(&[]);
+        let pulled = pull_all(&client, &mut mirror, &mut fresh, NOW_MS)
+            .await
+            .unwrap();
+        assert_eq!(pulled.events, 5);
+        assert_eq!(fresh.bridge_heads().unwrap(), local.bridge_heads().unwrap());
+        let challenges = mirror
+            .seen
+            .iter()
+            .filter(|call| call.as_str() == "GET /v1/bridge/challenge")
+            .count();
+        assert_eq!(
+            challenges, 1,
+            "only the first leg fetched a challenge: {:?}",
+            mirror.seen
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stale_handed_nonce_is_retried_once_with_a_challenge() {
+        let mut mirror = MirrorDo::new(1);
+        mirror.hands_nonces = true;
+        let client = client(1);
+        client.heads(&mut mirror).await.unwrap();
+        // Another client of the binding took a challenge since, so
+        // the handed nonce is no longer the live one.
+        let other = client.clone();
+        *other.handed_nonce.lock().unwrap() = None;
+        other.challenge(&mut mirror).await.unwrap();
+        *client.handed_nonce.lock().unwrap() = Some(format!("{:064x}", 999));
+        mirror.seen.clear();
+        let heads = client.heads(&mut mirror).await.unwrap();
+        assert_eq!(heads, Vec::new());
+        assert_eq!(
+            mirror.seen,
+            [
+                "GET /v1/bridge/heads",
+                "GET /v1/bridge/challenge",
+                "GET /v1/bridge/heads"
+            ]
+        );
+        // A wrong key is refused after its one retry, by name.
+        let mut wrong = MirrorDo::new(2);
+        wrong.hands_nonces = true;
+        *client.handed_nonce.lock().unwrap() = Some(format!("{:064x}", 1));
+        let err = client.heads(&mut wrong).await.unwrap_err();
+        assert!(
+            format!("{err:#}").contains("bridge_proof_invalid"),
+            "{err:#}"
+        );
+        assert_eq!(wrong.seen.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_hands_on_no_nonce_costs_a_challenge_per_leg() {
+        let mut mirror = MirrorDo::new(1);
+        let client = client(1);
+        client.heads(&mut mirror).await.unwrap();
+        client.heads(&mut mirror).await.unwrap();
+        assert_eq!(
+            mirror.seen,
+            [
+                "GET /v1/bridge/challenge",
+                "GET /v1/bridge/heads",
+                "GET /v1/bridge/challenge",
+                "GET /v1/bridge/heads"
+            ]
+        );
     }
 
     #[tokio::test]

@@ -1,0 +1,60 @@
+# Hosted range index: answer a bridge session's range flights from storage
+
+Issue: #29782
+
+## Intent
+
+A WebSocket bridge session reconciles the hosted store's sync set with a peer's by range: each side sends a flight of ranges, each a key bound and either a fingerprint (the XOR of the first 16 bytes of each id in the range, plus a count), an id list, or a skip. Today the hosted session answers by building a `RangeParty` over the whole sync set: `syncEntries()` reads every `(author, seq, id)` the store holds, sorts them and keeps prefix XORs in memory, once per session (#29605).
+
+That caps how large a hosted tenant can sync:
+
+- **Memory:** about 200 bytes an entry across the key, its encoding and the XOR prefix. A Durable Object has 128 MB, so somewhere under a million events the session cannot start at all, whatever residency the log has.
+- **Read cost:** every session reads the whole set first, even when the two sides already agree and the first fingerprint matches. On a D1-resident log (the residency meant for the largest tenants) that is one result set the size of the log, and D1 bounds result sizes too.
+
+The ask from the id direction is cloud scalability; this is the ceiling a large tenant meets first on the sync path. The per-page pull leg (`/v1/bridge/pull`, the native `pull_all`) and the log offsets (#22870) already scale; the range session does not.
+
+## Design
+
+Keep a persistent, incrementally maintained index of the sync set's fingerprints by bucket, and answer flight entries from it, touching only the buckets a range covers.
+
+**Buckets.** A bucket is one author's run of 256 sequence numbers: `(author, seq >> 8)`. Its key range is `[author ‖ seq_lo, author ‖ seq_lo + 256)` in the 72-byte key order (author, big-endian seq, id), so every bucket is a contiguous key range and buckets sort in key order. A row holds the bucket's `count` and its fingerprint as two signed 64-bit integers `fp_a`, `fp_b` (the id's first 16 bytes, big-endian halves).
+
+**Maintenance.** XOR is its own inverse, so adding and removing an id are the same update. SQLite has `&` and `|` on 64-bit integers, and `a XOR b = (a | b) - (a & b)`, so the update is one statement with no read first:
+
+```sql
+INSERT INTO bridge_range_buckets (author, bucket, count, fp_a, fp_b) VALUES (?, ?, 1, ?, ?)
+ON CONFLICT (author, bucket) DO UPDATE SET
+  count = count + excluded.count,
+  fp_a = (fp_a | excluded.fp_a) - (fp_a & excluded.fp_a),
+  fp_b = (fp_b | excluded.fp_b) - (fp_b & excluded.fp_b)
+```
+
+with `count` `+1` or `-1`. It runs in the same transaction as the change to the sync set (the DO's synchronous SQL; the D1 store's existing write batch), so the index never disagrees with the set it summarizes and costs no extra round trip. Membership is by id across the three tables (stored events, every proof header since #29772, waiting events), so the index changes exactly when an id enters the union or leaves it: an append of an id that was waiting moves it between tables and leaves the index alone; a waiting event that expires or is dropped without being stored leaves it. Each store already knows which case it is at those points.
+
+**Answering a flight entry** for the key range `[lo, hi)`:
+
+- `fp`: the buckets wholly inside the range give their count and fingerprint from one aggregate read (XOR across rows is done in the worker; SQLite has no XOR aggregate). The at most two edge buckets that the range cuts are read row by row (at most 256 positions each, plus rivals) from the sync-set tables. If the result matches, skip. If the count is at most T, reply with the ids (read from the tables). Otherwise split.
+- **Splitting** is local policy: range.ts says K and T never travel and peers with different values still converge. The index splits a range at bucket boundaries into at most K children, grouping consecutive buckets by cumulative count, with separators that are bucket bounds. A range inside one bucket is answered by building today's `RangeParty` over that bucket's keys alone (at most a few hundred), so the existing, tested code does the work at the leaves.
+- `ids`: ranges with ids are small by construction (count at most T on the sender), so they are read from the tables directly.
+
+A session's memory is then the buckets and edge rows the flights touch, not the set. Two sides that already agree finish on the first fingerprint, which is one aggregate over the bucket table.
+
+**D1.** Each flight is answered with a bounded number of queries: one aggregate over the bucket table for all of the flight's full-bucket spans (a `UNION ALL` of per-range sums, as #29765 did for pages), and one read of the edge buckets' rows. Not one per entry.
+
+**Backfill.** Existing stores have no index. A resumable backfill (like the log offset backfill, #22870 slice 1) builds it in bounded steps; until it is complete, sessions use today's whole-set path, so nothing changes for a store mid-backfill. The ready marker and the backfill cursor live in the store's own meta.
+
+**Parity.** The native store (`id-events` `event_store::range`) is the reference for the fingerprint; the index changes how the hosted side computes fingerprints, not what they are. Splitting differently from the native side is allowed by the protocol, and tested.
+
+## Slices
+
+1. Index table and maintenance in the DO store (`bridge-store.ts`), with a check that recomputes every bucket from the tables and compares (used by tests, and by an operator route later). Backfill and ready marker.
+2. Indexed range answering in the session (`bridge-session.ts`) for a DO-resident log, behind the ready marker.
+3. The same for the D1 store, with per-flight batched reads.
+4. Migration snapshot and D1 rehome carry the index, or rebuild it on the target (decide in slice 1; rebuilding avoids a digest change).
+
+## Verified when
+
+- A randomized test drives sessions between an indexed hosted store and today's in-memory `RangeParty` (and the native transcription's simulate loop) over random set pairs, including forks with superseded headers and waiting events, to exact symmetric-difference agreement.
+- The bucket check finds every bucket equal to a recomputation after randomized ingest, release, expiry and fork sequences on both stores.
+- A session over a 200,000-event store runs without calling `syncEntries()`, and a session where both sides agree reads one aggregate.
+- On the D1 store, a flight is answered with a bounded query count independent of its entry count, asserted with the counting fake the D1 tests already use.

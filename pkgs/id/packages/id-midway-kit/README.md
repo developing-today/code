@@ -100,3 +100,32 @@ Model : { state : Game.State, inspect : Bool }
 
 program = Inspect.stdio(Game.program)
 ```
+
+`Inspect.stdio_resettable(game)` does the same, and also shows the records on
+`state` and starts over from seed 0 on `reset`.
+
+## Small rules
+
+- `Record.level_name(difficulty)` is the word a game shows for its level:
+  Easy for 1, Normal for 2 and Hard for anything else.
+- `Tape.capped(model, max_path)` turns a game still `in_progress` into
+  `lost` once its key path reaches `max_path` keys.
+
+## CommandLog
+
+Some games save every command they accepted rather than every key:
+`CommandLog.write(tag, seed, log)` gives `AS1:42:2:fire;wait`, and
+`CommandLog.restore(text, tag, max_count, start, step, snapshot)` replays it
+from the seed. A seed of 1,000,000 or more, a count over `max_count` or not
+matching the commands, an empty command, or a replay that saves back
+differently all give `start(0)`.
+
+## HistorySave
+
+Puzzles that save their seed, every command and a hash use
+`HistorySave.write(seed, history, hash)`, which gives
+`{"version":1,"seed":7,"history":["bulb A2"],"hash":"219"}`, and
+`HistorySave.restore(text, start, step, history_of, hash_of)`. Restoring
+replays the history from the seed and keeps the result only when every
+command changed the game, the replayed history matches and the hash agrees;
+anything else gives `start(0)`.
