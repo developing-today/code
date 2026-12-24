@@ -1,4 +1,7 @@
 //! One reproducible mutation trace with a sorted-map oracle, plus a cross-store replay.
+//!
+//! Pure native Rust ECS benchmark harness over `hosts.rs`; invokes no Wasm
+//! guest ABI exports (see `../../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 use std::collections::BTreeMap;
 use std::time::Instant;
 
