@@ -37,6 +37,19 @@ pub enum NativeEvent {
     Chat(String),
 }
 
+impl NativeEvent {
+    /// Canonical F13.1 contract frame type name for this native event.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::KeyInput(_) => "input",
+            Self::Paste(_) => "paste",
+            Self::Resize { .. } => "resize",
+            Self::Chat(_) => "chat",
+        }
+    }
+}
+
 /// Build the contract frame for one native event.
 ///
 /// # Errors
@@ -157,6 +170,24 @@ impl ResizeTracker {
     pub const fn mark_sent(&mut self, grid: (u16, u16)) {
         self.sent = Some(grid);
     }
+
+    /// The last grid size recorded as sent, if any.
+    #[must_use]
+    pub const fn last_sent(&self) -> Option<(u16, u16)> {
+        self.sent
+    }
+
+    /// True when at least one resize grid has been recorded as sent.
+    #[must_use]
+    pub const fn has_sent(&self) -> bool {
+        self.sent.is_some()
+    }
+
+    /// Reset tracked resize state (for example on session reconnect) so the next
+    /// grid check emits a fresh `resize` frame.
+    pub const fn reset(&mut self) {
+        self.sent = None;
+    }
 }
 
 /// Modifier keys held during one key press, as far as the terminal
@@ -172,6 +203,20 @@ pub struct KeyModifiers {
     pub alt: bool,
     /// A Shift key is held.
     pub shift: bool,
+}
+
+impl KeyModifiers {
+    /// True when no tracked modifier key (`ctrl`, `alt`, or `shift`) is held.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        !(self.ctrl || self.alt || self.shift)
+    }
+
+    /// True when at least one tracked modifier key (`ctrl`, `alt`, or `shift`) is held.
+    #[must_use]
+    pub const fn any(&self) -> bool {
+        self.ctrl || self.alt || self.shift
+    }
 }
 
 /// Whether a key press is the paste chord rather than a key to send.
@@ -640,5 +685,45 @@ mod tests {
             native_event_frame(&NativeEvent::KeyInput(bytes)).unwrap(),
             input_frame(b"\x1b[A")
         );
+    }
+
+    #[test]
+    fn event_kind_resize_tracker_and_modifier_helpers_work_consistently() {
+        assert_eq!(NativeEvent::KeyInput(vec![b'a']).kind(), "input");
+        assert_eq!(NativeEvent::Paste("hi".to_owned()).kind(), "paste");
+        assert_eq!(
+            NativeEvent::Resize {
+                width: 80,
+                height: 24,
+            }
+            .kind(),
+            "resize"
+        );
+        assert_eq!(NativeEvent::Chat("hello".to_owned()).kind(), "chat");
+
+        let mut tracker = ResizeTracker::default();
+        assert!(!tracker.has_sent());
+        assert_eq!(tracker.last_sent(), None);
+        assert_eq!(
+            tracker.pending((80, 24)),
+            Some(NativeEvent::Resize {
+                width: 80,
+                height: 24,
+            })
+        );
+        tracker.mark_sent((80, 24));
+        assert!(tracker.has_sent());
+        assert_eq!(tracker.last_sent(), Some((80, 24)));
+        assert_eq!(tracker.pending((80, 24)), None);
+        tracker.reset();
+        assert!(!tracker.has_sent());
+        assert_eq!(tracker.last_sent(), None);
+        assert!(tracker.pending((80, 24)).is_some());
+
+        assert!(PLAIN.is_empty());
+        assert!(!PLAIN.any());
+        assert!(!CTRL.is_empty());
+        assert!(CTRL.any());
+        assert!(SHIFT.any());
     }
 }

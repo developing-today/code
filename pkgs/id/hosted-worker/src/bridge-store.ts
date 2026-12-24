@@ -206,6 +206,28 @@ export interface RangeBucket {
   fp: [number, number, number, number];
 }
 
+/** #29927: the stored-event count, in a one-row table kept by
+ * triggers and seeded once from the rows already stored, so a paged
+ * export's watermark is one row read, not a count of every stored
+ * event on every page. Its own table, not a metadata row: a migration
+ * target must start with empty metadata, and its triggers count the
+ * events the import writes. Both stores use it. */
+export const EVENT_COUNT_SCHEMA: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS bridge_event_count (k INTEGER PRIMARY KEY CHECK (k = 1), n INTEGER NOT NULL)`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_count_events_ins AFTER INSERT ON bridge_events BEGIN
+     UPDATE bridge_event_count SET n = n + 1 WHERE k = 1; END`,
+  `CREATE TRIGGER IF NOT EXISTS bridge_count_events_del AFTER DELETE ON bridge_events BEGIN
+     UPDATE bridge_event_count SET n = n - 1 WHERE k = 1; END`,
+  // Counts the rows only when the table is new: the schema runs again
+  // on every start.
+  `INSERT INTO bridge_event_count (k, n)
+     SELECT 1, (SELECT COUNT(*) FROM bridge_events) WHERE NOT EXISTS (SELECT 1 FROM bridge_event_count)`,
+];
+
+/** The kept count, or a count of the rows where it is missing. */
+export const EVENT_COUNT_READ = `SELECT COALESCE((SELECT n FROM bridge_event_count WHERE k = 1),
+  (SELECT COUNT(*) FROM bridge_events)) AS n`;
+
 export const BRIDGE_SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS bridge_events (
      author TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL,
@@ -231,10 +253,15 @@ export const BRIDGE_SCHEMA: string[] = [
      deps TEXT NOT NULL, parked INTEGER NOT NULL,
      checkpoint_header BLOB, checkpoint_seq TEXT)`,
   `CREATE INDEX IF NOT EXISTS bridge_waiting_author_seq ON bridge_waiting(author, seq)`,
+  // #29890: the release drain and the expiry read only what they
+  // need, not the whole waiting set (up to 8192 rows) on every append.
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_ready ON bridge_waiting(arrival) WHERE parked = 0 AND deps = '[]'`,
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_by_age ON bridge_waiting(arrived_at)`,
   `CREATE TABLE IF NOT EXISTS bridge_waiting_by_dep (
      dep TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (dep, id))`,
   `CREATE INDEX IF NOT EXISTS bridge_waiting_by_dep_id ON bridge_waiting_by_dep(id)`,
   `CREATE TABLE IF NOT EXISTS bridge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  ...EVENT_COUNT_SCHEMA,
   // #22870 slice 1: a dense tenant-wide commit order over the log, for
   // fan-out readers (design doc/2026-12-23T21-08-00Z_design_hosted_
   // journal_fanout_cursors). Local commit metadata only: never signed,
@@ -906,8 +933,9 @@ export class BridgeStore {
     }));
   }
 
+  /** Stored events, from the trigger-kept count (#29927). */
   appliedCount(): number {
-    return Number(this.sql.exec("SELECT COUNT(*) AS n FROM bridge_events").toArray()[0].n);
+    return Number(this.sql.exec(EVENT_COUNT_READ).toArray()[0].n);
   }
 
   /** Bytes stored by this store, for the storage ceiling. */
@@ -1346,15 +1374,15 @@ export class BridgeStore {
 
   private expire(nowMs: number): void {
     const rows = this.sql
-      .exec("SELECT 1 AS x FROM bridge_waiting WHERE arrived_at + ? <= ? LIMIT 1", this.limits.maxAgeMs, nowMs)
+      .exec("SELECT 1 AS x FROM bridge_waiting WHERE arrived_at <= ? - ? LIMIT 1", nowMs, this.limits.maxAgeMs)
       .toArray();
     if (rows.length === 0) return;
     this.sql.exec(
-      "DELETE FROM bridge_waiting_by_dep WHERE id IN (SELECT id FROM bridge_waiting WHERE arrived_at + ? <= ?)",
-      this.limits.maxAgeMs,
+      "DELETE FROM bridge_waiting_by_dep WHERE id IN (SELECT id FROM bridge_waiting WHERE arrived_at <= ? - ?)",
       nowMs,
+      this.limits.maxAgeMs,
     );
-    this.sql.exec("DELETE FROM bridge_waiting WHERE arrived_at + ? <= ?", this.limits.maxAgeMs, nowMs);
+    this.sql.exec("DELETE FROM bridge_waiting WHERE arrived_at <= ? - ?", nowMs, this.limits.maxAgeMs);
   }
 
   // ----- helpers ---------------------------------------------------

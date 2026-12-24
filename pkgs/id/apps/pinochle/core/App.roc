@@ -5,6 +5,7 @@ import rng.Rng
 import lib.RocText
 import lib.RocList
 import cards.Cards
+import kit.Panel
 
 ## pinochle: four-seat partnership Pinochle with the 48-card pinochle deck,
 ## an auction, meld scoring, twelve tricks with trump and counters, played
@@ -693,10 +694,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model, model.viewer), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 

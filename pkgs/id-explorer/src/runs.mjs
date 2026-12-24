@@ -978,7 +978,12 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
     expectedBuildSha256: expectedBuildSha256 ?? undefined,
     createGuest,
     maxSteps,
-    maxCpuMs: 35,
+    // No wall-clock budget: the verdict must depend on the transcript alone.
+    // workerd freezes performance.now() during synchronous work, so a CPU
+    // budget never trips there, and under Node it tripped only when the host
+    // was busy, turning the same run unverified (#27951 item 8). maxSteps
+    // bounds the work deterministically; the platform's own CPU limit is the
+    // backstop for a guest that stalls inside one step.
     yieldAsync: false,
   });
 
