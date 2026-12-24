@@ -40,3 +40,5 @@ $WASM_TOOLS strip chess-web.wasm -o chess-web.wasm.stripped
 mv chess-web.wasm.stripped chess-web.wasm
 $WASM_TOOLS validate chess-web.wasm
 echo "Built chess-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget chess chess-web.wasm

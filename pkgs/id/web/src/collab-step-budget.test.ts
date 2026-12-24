@@ -92,8 +92,8 @@ describe("planStepBatch", () => {
     for (const badSize of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -1, -0.5]) {
       expect(() => planStepBatch(["a", "b"], () => badSize)).toThrow(RangeError);
     }
-    expect(() =>
-      planStepBatch(["ok", "bad", "later"], (step) => (step === "bad" ? Number.NaN : 10)),
-    ).toThrow(RangeError);
+    expect(() => planStepBatch(["ok", "bad", "later"], (step) => (step === "bad" ? Number.NaN : 10))).toThrow(
+      RangeError,
+    );
   });
 });

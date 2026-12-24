@@ -171,15 +171,15 @@ impl HostLifecycle {
             std::fs::remove_dir_all(&tmp_import)
                 .with_context(|| format!("remove stale {}", tmp_import.display()))?;
         }
-        let manifest = crate::world_export::import_world_from_file(
-            export_path,
-            &tmp_import,
-            pinned_source,
-        )
-        .await?;
+        let manifest =
+            crate::world_export::import_world_from_file(export_path, &tmp_import, pinned_source)
+                .await?;
         if manifest.world == target_world_id {
             let _ = std::fs::remove_dir_all(&tmp_import);
-            bail!("target world ID must differ from source world ID {:?}", manifest.world);
+            bail!(
+                "target world ID must differ from source world ID {:?}",
+                manifest.world
+            );
         }
         if world_dir.exists() {
             let _ = std::fs::remove_dir_all(&world_dir);
@@ -508,8 +508,8 @@ mod tests {
     #[tokio::test]
     async fn migration_candidate_is_verified_unregistered_and_idempotent() {
         let (source_root, source) = source_host().await;
-        let source_journal = std::fs::read(source_root.path().join("alpha").join(JOURNAL_FILE))
-            .unwrap();
+        let source_journal =
+            std::fs::read(source_root.path().join("alpha").join(JOURNAL_FILE)).unwrap();
         let export_root = TempDir::new().unwrap();
         let export_path = export_root.path().join("alpha.idexport");
         let source_manifest = source.export("alpha", &export_path).await.unwrap();
@@ -523,11 +523,19 @@ mod tests {
             .unwrap();
         assert_eq!(candidate.record.source_world_id, "alpha");
         assert_eq!(candidate.record.target_world_id, "alpha-target");
-        assert_eq!(candidate.record.source_journal_digest, source_manifest.journal_digest);
+        assert_eq!(
+            candidate.record.source_journal_digest,
+            source_manifest.journal_digest
+        );
         assert!(candidate.record.membership_reissue_required);
-        assert!(candidate.world_dir.starts_with(
-            target_root.path().join(MIGRATION_STAGING_DIR).join("alpha-target")
-        ));
+        assert!(
+            candidate.world_dir.starts_with(
+                target_root
+                    .path()
+                    .join(MIGRATION_STAGING_DIR)
+                    .join("alpha-target")
+            )
+        );
         assert!(!target_root.path().join("alpha-target").exists());
         assert!(!target.snapshot().worlds.contains_key("alpha-target"));
         assert_eq!(

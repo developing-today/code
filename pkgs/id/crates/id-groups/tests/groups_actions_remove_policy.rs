@@ -34,9 +34,10 @@ fn remove_rejects_mode_disallowed_by_group_policy_without_recording() {
     assert_eq!(pol_rec.outcome, Outcome::Applied);
     let count_before = log.events().len();
 
-    assert!(log
-        .remove(alice, created.group, bob, RemoveMode::KeepPrior)
-        .is_err());
+    assert!(
+        log.remove(alice, created.group, bob, RemoveMode::KeepPrior)
+            .is_err()
+    );
     assert_eq!(log.events().len(), count_before);
 
     let ok = log

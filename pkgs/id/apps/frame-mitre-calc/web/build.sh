@@ -16,3 +16,5 @@ mv frame-mitre-calc-web.wasm.opt frame-mitre-calc-web.wasm
 $WASM_TOOLS strip frame-mitre-calc-web.wasm -o frame-mitre-calc-web.wasm.stripped
 mv frame-mitre-calc-web.wasm.stripped frame-mitre-calc-web.wasm
 $WASM_TOOLS validate frame-mitre-calc-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget frame-mitre-calc frame-mitre-calc-web.wasm

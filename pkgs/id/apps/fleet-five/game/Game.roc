@@ -4,6 +4,8 @@
 # convoy AI, Helm Tack (+1 die nudge), Sonar Scout (peek next 5 draws),
 # Auto-Lock, Undo, Intel Hints, Wind conditions, Streak/Efficiency/Rating
 # scoring, Ship Status Panel, and backward-compatible F1/F2 save snapshots.
+import lib.RocText
+
 
 VoyageLog : {
     num : U64,
@@ -636,7 +638,7 @@ clip_str = |s, max_len| {
     if List.len(bytes) <= max_len {
         s
     } else {
-        as_text(List.sublist(bytes, { start: 0, len: max_len }))
+        RocText.text_of(List.sublist(bytes, { start: 0, len: max_len }))
     }
 }
 
@@ -847,12 +849,6 @@ records = |m| {
 
 # ---- Parsing, playback & canonical F1/F2 snapshots -------------------------
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 all_digits : List(U8), U64, U64 -> Bool
 all_digits = |bytes, start, len| {
     slice = List.sublist(bytes, { start: start, len: len })
@@ -864,7 +860,7 @@ number = |bytes, start, len|
     if !all_digits(bytes, start, len) {
         999999
     } else {
-        match U64.from_str(as_text(List.sublist(bytes, { start: start, len: len }))) {
+        match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
             Ok(n) => n
             Err(_) => 999999
         }
@@ -872,7 +868,7 @@ number = |bytes, start, len|
 
 play : Model, Str -> Model
 play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, as_text([c])))
+    List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, RocText.text_of([c])))
 
 has_extended_code : List(U8), U64, U64 -> Bool
 has_extended_code = |bytes, idx, end|
@@ -919,7 +915,7 @@ restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    prefix = as_text(List.sublist(bytes, { start: 0, len: 2 }))
+    prefix = RocText.text_of(List.sublist(bytes, { start: 0, len: 2 }))
     if prefix == "F1" and n >= 10 and n <= 28 and n % 3 == 1 {
         seed_code = number(bytes, 2, 4)
         if seed_code < 1000 or seed_code >= 7000 {

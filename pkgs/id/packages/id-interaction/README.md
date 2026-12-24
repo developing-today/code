@@ -47,7 +47,8 @@ expect match Form.text(entries, "page") {
 - **Focus** (`reconcile`, `move`, `next`, `previous`, `focus_at`,
   `first_enabled`, `last_enabled`, `is_focused`, `is_at`, `is_valid_cursor`,
   `enabled_count`, `disabled_count`, `has_enabled`, `can_move_next`,
-  `can_move_previous`) takes a list of enabled
+  `can_move_previous`, `enabled_indices`, `nth_enabled`,
+  `position_in_enabled`) takes a list of enabled
   flags, a cursor (`None` or `At(index)`), a movement and a wrap flag. Map Tab and
   Shift+Tab to `Next` and `Previous`, or choose `First` and `Last` directly. With
   wrapping off the cursor stays at an enabled edge. No enabled target and no enabled
@@ -58,9 +59,10 @@ expect match Form.text(entries, "page") {
   deletion and clears the selection on an empty list; `after_remove`,
   `after_remove_range`, and `after_insert_range` adjust selections across edits.
   `bounds` returns a half-open interval, with [0, 0) for an empty selection. Also
-  exposes `select_all`, `is_empty`, `count`, `contains`, `collapse` (`ToStart`,
-  `ToEnd`, `ToAnchor`, `ToCursor`), `collapse_to_cursor`, and
-  `collapse_to_anchor`.
+  exposes `select_all`, `is_empty`, `is_single`, `is_all`, `count`,
+  `contains`, `step` (clamped `Up`/`Down` cursor stepping with an `extend`
+  flag), `collapse` (`ToStart`, `ToEnd`, `ToAnchor`, `ToCursor`),
+  `collapse_to_cursor`, and `collapse_to_anchor`.
 - **Page** returns half-open offsets and zero-based page numbers. `window` clamps
   outdated page numbers, `reveal` finds the page for a row index, and `reflow`
   preserves focus across page-size changes (plus `count`, `has_prev`, `has_next`, `prev`, `next`,

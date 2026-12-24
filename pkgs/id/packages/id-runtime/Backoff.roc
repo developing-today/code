@@ -68,6 +68,36 @@ Backoff := {}.{
     ## Count how many retries from `policy` fit within a total wait `budget`.
     attempts_within : Policy, U64 -> U64
     attempts_within = |policy, budget| count_within(policy.initial, policy.ceiling, policy.retries, 0, budget)
+
+    ## Apply deterministic equal jitter within `[delay / 2, delay]` using `seed`.
+    with_equal_jitter : U64, U64 -> U64
+    with_equal_jitter = |delay, seed| {
+        half = delay / 2
+        span = delay - half
+        if span == 0 {
+            delay
+        } else if span == 18446744073709551615 {
+            seed
+        } else {
+            half + (seed % (span + 1))
+        }
+    }
+
+    ## Sum the retry waits already elapsed across attempts `0..<used`, clamped to
+    ## `policy.retries` and saturating at U64 max on overflow.
+    elapsed_wait : Policy, U64 -> U64
+    elapsed_wait = |policy, used| {
+        done = if used < policy.retries { used } else { policy.retries }
+        sum_waits(policy.initial, policy.ceiling, done, 0, 0)
+    }
+
+    ## Clamp `policy.ceiling` (and `policy.initial` if larger) to `max_ceiling`.
+    cap_policy : Policy, U64 -> Policy
+    cap_policy = |policy, max_ceiling| {
+        ceiling = if policy.ceiling > max_ceiling { max_ceiling } else { policy.ceiling }
+        initial = if policy.initial > ceiling { ceiling } else { policy.initial }
+        { initial, ceiling, retries: policy.retries }
+    }
 }
 
 ## Clamp before doubling, so even the largest policy takes at most 64 doublings.
@@ -81,10 +111,18 @@ grow = |delay, ceiling, steps| {
 
 sum_waits : U64, U64, U64, U64, U64 -> U64
 sum_waits = |initial, ceiling, retries, used, acc| {
-    if used >= retries { acc }
+    if used >= retries or initial == 0 or ceiling == 0 { acc }
     else {
         delay = grow(initial, ceiling, used)
-        if delay > 18446744073709551615 - acc {
+        if delay == ceiling {
+            rem = retries - used
+            headroom = 18446744073709551615 - acc
+            if rem > headroom / ceiling {
+                18446744073709551615
+            } else {
+                acc + rem * ceiling
+            }
+        } else if delay > 18446744073709551615 - acc {
             18446744073709551615
         } else {
             sum_waits(initial, ceiling, retries, used + 1, acc + delay)
@@ -105,10 +143,17 @@ count_within : U64, U64, U64, U64, U64 -> U64
 count_within = |initial, ceiling, retries, used, budget| {
     if used >= retries {
         used
+    } else if initial == 0 or ceiling == 0 {
+        retries
     } else {
         delay = grow(initial, ceiling, used)
         if delay > budget {
             used
+        } else if delay == ceiling {
+            rem = retries - used
+            can_fit = budget / ceiling
+            take = if can_fit < rem { can_fit } else { rem }
+            used + take
         } else {
             count_within(initial, ceiling, retries, used + 1, budget - delay)
         }
@@ -141,3 +186,23 @@ expect Backoff.attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 0) == 0
 expect Backoff.attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 15) == 2
 expect Backoff.attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 53) == 4
 expect Backoff.attempts_within({ initial: 5, ceiling: 19, retries: 4 }, 1000) == 4
+expect Backoff.total_wait({ initial: 0, ceiling: 10, retries: 1000000000 }) == 0
+expect Backoff.total_wait({ initial: 5, ceiling: 0, retries: 1000000000 }) == 0
+expect Backoff.total_wait({ initial: 1, ceiling: 10, retries: 1000000000 }) == 9999999975
+expect Backoff.attempts_within({ initial: 0, ceiling: 10, retries: 1000000000 }, 0) == 1000000000
+expect Backoff.attempts_within({ initial: 1, ceiling: 10, retries: 1000000000 }, 100) == 12
+expect Backoff.with_equal_jitter(0, 7) == 0
+expect Backoff.with_equal_jitter(100, 0) == 50
+expect Backoff.with_equal_jitter(100, 50) == 100
+expect Backoff.with_equal_jitter(101, 51) == 101
+expect Backoff.elapsed_wait({ initial: 5, ceiling: 19, retries: 4 }, 0) == 0
+expect Backoff.elapsed_wait({ initial: 5, ceiling: 19, retries: 4 }, 2) == 15
+expect Backoff.elapsed_wait({ initial: 5, ceiling: 19, retries: 4 }, 99) == 53
+expect {
+    policy = Backoff.cap_policy({ initial: 20, ceiling: 100, retries: 4 }, 15)
+    policy.initial == 15 and policy.ceiling == 15 and policy.retries == 4
+}
+expect {
+    policy = Backoff.cap_policy({ initial: 5, ceiling: 100, retries: 4 }, 30)
+    policy.initial == 5 and policy.ceiling == 30 and policy.retries == 4
+}

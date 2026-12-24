@@ -16,3 +16,5 @@ mv regex-glob-test-web.wasm.opt regex-glob-test-web.wasm
 $WASM_TOOLS strip regex-glob-test-web.wasm -o regex-glob-test-web.wasm.stripped
 mv regex-glob-test-web.wasm.stripped regex-glob-test-web.wasm
 $WASM_TOOLS validate regex-glob-test-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget regex-glob-test regex-glob-test-web.wasm

@@ -15,10 +15,10 @@ A and D pick among the bridges that may be crossed, shown in brackets, and X cro
 
 ## Manifest, capabilities, and protocol
 
-Declared in `app.toml` and implemented in `game/Game.roc`:
+Declared in `app.toml` (`id = "twelve-bridges"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`) and implemented in `game/Game.roc` (20 inline `expect` checks):
 
-- **Web route:** `/twelve-bridges` (`mode = "adapter"`, `wasm_bundle = "web/twelve-bridges-web.wasm"`).
-- **Platforms:** `roc-world`, `roc-web-wasm`, and `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
+- **Web route:** `/twelve-bridges` (`[interfaces.web]` `mode = "adapter"`, `wasm_bundle = "web/twelve-bridges-web.wasm"`).
+- **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`).
 - **Purity & capabilities:** `purity = "pure"`, `permissions = []`; `wants` always returns `{"v":1,"subscribe":[],"requests":[]}`.
 - **Additional commands:** `reset` restarts the current seed; host events (`pid == 0`) are ignored. In `stdio` mode (`stdio/main.roc`), entering `records` prints the JSON records snapshot until the next input.
 - **Records & snapshots:** `records` emits `turns`, `draws`, `bridges`, and `app_result` (`app_id: "twelve-bridges"`, `result_kind: "match"`, `players: ["A", "B"]`, `outcome`, `summary`). Snapshots use the `TB1<seed+10><cursor><tape>` format (one bridge letter `a`–`l` per crossing) and fall back to `init(0)` on any illegal or tampered tape.

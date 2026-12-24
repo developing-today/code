@@ -689,3 +689,12 @@ bun test        # auth (bearer + stubbed-JWKS OIDC + repo binding),
                 # priority mapping, model parsing, validation, packets
 bunx tsc --noEmit
 ```
+
+## Process intervals
+
+While the dispatch server is running (`pm-stack/dispatch/src/server.ts`), it runs an
+in-process worktree cleanup sweep (`sweepWorktrees()`) immediately at startup and on a
+recurring interval configured by `PM_DISPATCH_WORKTREE_SWEEP_SECONDS` in
+`pm-stack/dispatch/src/config.ts` (default `900` seconds; accepts an integer from `1` to
+`2147483`, or `off` to disable the timer). Update `doc/fleet-schedule-registry.md`
+(Surface 6) in the same pass whenever this interval or default changes.

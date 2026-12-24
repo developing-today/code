@@ -13,7 +13,7 @@ rules wins.
 From `app.toml`:
 
 - **App ID / Route:** `hitori` at `/hitori`
-- **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `text`, `line_mode = true`
 - **WASM bundle:** `web/hitori-web.wasm`
 - **Purity / Permissions:** `pure`, `permissions = []` (`wants` returns `"{}"`)

@@ -1,4 +1,8 @@
 //! Prototype wasm32 host: Elm-style init/update/view over Str boundaries.
+//! Implements Plaza guest ABI v1 (`../../ABI.md`) for `../../platform.roc`:
+//! exports all 16 `plaza_*` symbols (`plaza_abi_version() -> 1`, profile
+//! getters, 4 KiB crash buffer, `plaza_{alloc,free}`, lifecycle/projection
+//! entrypoints, and the single shared `plaza_out_len` output slot).
 const std = @import("std");
 const abi = @import("roc_platform_abi.zig");
 

@@ -747,13 +747,18 @@ id hosted push --url https://id.example --binding <HEX>
 
 ### `hosted pull`
 
-Reads everything the hosted store holds past the local heads, page by page, and ingests it into the local event store.
+Reads everything the hosted store holds that the local store lacks and ingests it into the local event store. By default it resumes from this node's consumer group on the hosted log (#29679): one poll reads the entries after the group's last commit, and the group commits each batch only after the local store holds it, so a pull reads only what is new. The first pull, or one the log cannot serve, reads past the local heads author by author instead; the first such pull also creates the group, so the next pull uses the log.
 
 ```
-id hosted pull --url https://id.example --binding <HEX>
+id hosted pull --url https://id.example --binding <HEX> [--log-group <NAME> | --per-author]
 ```
 
-`push` and `pull` print one line, `<push|pull> events=<N> calls=<N> accepted=<N> duplicate=<N> waiting=<N> forks=<N> refused=<N>`, then one `refused <reason>: <message>` line per refused event.
+| Flag           | Argument | Default                                | Meaning                                                                                     |
+| -------------- | -------- | -------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `--log-group`  | name     | `peer:` and the ID key's first 16 hex  | The consumer group to resume from: lowercase letters, digits and `:._-`, 64 characters at most. |
+| `--per-author` | switch   | off                                    | Skip the log and read past the local heads author by author.                                 |
+
+`push` and `pull` print one line, `<push|pull> events=<N> calls=<N> accepted=<N> duplicate=<N> waiting=<N> forks=<N> refused=<N>`, then one `refused <reason>: <message>` line per refused event. `pull` then prints `pull-path log committed=<N>`, or `pull-path per-author reason=<WHY>`, where the reason is `new_group`, `log_not_ready`, `group_busy`, `no_log_routes` or `requested`. With `--json`, `pull` adds `path`, `log_committed` and `fallback` to its object.
 
 ### `hosted sync`
 

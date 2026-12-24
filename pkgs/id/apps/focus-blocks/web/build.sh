@@ -16,3 +16,5 @@ mv focus-blocks-web.wasm.opt focus-blocks-web.wasm
 $WASM_TOOLS strip focus-blocks-web.wasm -o focus-blocks-web.wasm.stripped
 mv focus-blocks-web.wasm.stripped focus-blocks-web.wasm
 $WASM_TOOLS validate focus-blocks-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget focus-blocks focus-blocks-web.wasm

@@ -17,3 +17,5 @@ $WASM_TOOLS strip slitherlink-web.wasm -o slitherlink-web.wasm.stripped
 mv slitherlink-web.wasm.stripped slitherlink-web.wasm
 $WASM_TOOLS validate slitherlink-web.wasm
 echo "Built slitherlink-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget slitherlink slitherlink-web.wasm

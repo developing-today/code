@@ -16,3 +16,5 @@ mv coffee-brew-ratio-web.wasm.opt coffee-brew-ratio-web.wasm
 $WASM_TOOLS strip coffee-brew-ratio-web.wasm -o coffee-brew-ratio-web.wasm.stripped
 mv coffee-brew-ratio-web.wasm.stripped coffee-brew-ratio-web.wasm
 $WASM_TOOLS validate coffee-brew-ratio-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget coffee-brew-ratio coffee-brew-ratio-web.wasm

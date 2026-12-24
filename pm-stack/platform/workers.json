@@ -40,7 +40,7 @@
       "workflow": "pm-dispatch-hosted-deploy.yml",
       "address": "https://pm-dispatch-hosted.developing-today.workers.dev",
       "next": "Wake-decision slice (lane 2137-C, 2026-12-01): the cron claims the dispatch_driver lease as hosted and records dispatch_wake_cycles evaluations; the driver door serves fallback claimants. Serving version + drill evidence on #16850. Remainder: the laptop host process claiming through the door for real (needs the laptop leg back).",
-      "lastDeployedCommit": "6a868fa963c7450927e3bf109bb35705e6589deb"
+      "lastDeployedCommit": "48f47f4b224a7fa4f303da153184121593115bc6"
     },
     {
       "name": "message-bridge",
@@ -79,7 +79,7 @@
       "workflow": "pm-notify-deploy.yml",
       "address": "https://pm-notify.developing-today.workers.dev",
       "next": "Actions deploy uses staged versions; /version must match the merge SHA and /status must be healthy before recording. Heartbeat/mirror are live (GET /status, snapshotSeq advancing). Still needs a real push subscription and the dead-man's-switch drill (#14950).",
-      "lastDeployedCommit": "6a868fa963c7450927e3bf109bb35705e6589deb"
+      "lastDeployedCommit": "eed35733285343062d39842c4fffba93dd5ce952"
     },
     {
       "name": "mcpx",
@@ -401,7 +401,7 @@
       "workflow": "lab-ops-hub-deploy.yml",
       "address": "https://lab-ops-hub.developing-today.workers.dev",
       "next": "Worker source changes deploy through the U6 staged version gate. Container image inputs stay on the separate image publication and rollout path until that gate is verified for the image change.",
-      "lastDeployedCommit": "35735ed3b1a59c15aefafed45d686936a9b8cf91"
+      "lastDeployedCommit": "ef2b3c1bc3cbab7eeccbf3c5deada4f1aad43be2"
     },
     {
       "name": "cf-container-hello",

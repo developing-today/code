@@ -16,3 +16,5 @@ mv mini-crossword-web.wasm.opt mini-crossword-web.wasm
 $WASM_TOOLS strip mini-crossword-web.wasm -o mini-crossword-web.wasm.stripped
 mv mini-crossword-web.wasm.stripped mini-crossword-web.wasm
 $WASM_TOOLS validate mini-crossword-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget mini-crossword mini-crossword-web.wasm

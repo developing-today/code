@@ -1,6 +1,9 @@
 ## Reconcile offline text edits against a saved base and surface divergent drafts.
 Reconcile := {}.{
-    Conflict := { base : Str, local : Str, remote : Str }.{}
+    Conflict := { base : Str, local : Str, remote : Str }.{
+        is_eq : Conflict, Conflict -> Bool
+        is_eq = |a, b| a.base == b.base and a.local == b.local and a.remote == b.remote
+    }
 
     ## Merge one field at a time. An empty string is ordinary content.
     field : Str, Str, Str -> Try(Str, Conflict)
@@ -50,10 +53,9 @@ expect Reconcile.has_conflict("v1", "local", "remote")
 expect match Reconcile.field("v1", "mine", "theirs") {
     Ok(_) => Bool.False
     Err(conflict) =>
-        Reconcile.resolve_local(conflict, "theirs") == Ok("mine")
-            and Reconcile.resolve_remote(conflict, "theirs") == Ok("theirs")
-            and Reconcile.resolve_local(conflict, "newer")
-                == Err({ base: "theirs", local: "mine", remote: "newer" })
+        (match Reconcile.resolve_local(conflict, "theirs") { Ok(got__) => got__ == "mine", _ => Bool.False })
+            and (match Reconcile.resolve_remote(conflict, "theirs") { Ok(got__) => got__ == "theirs", _ => Bool.False })
+            and (match Reconcile.resolve_local(conflict, "newer") { Err(got__) => got__.base == "theirs" and got__.local == "mine" and got__.remote == "newer", _ => Bool.False })
 }
 
 expect {
@@ -63,5 +65,6 @@ expect {
         { key: "tag", base: "x", local: "x", remote: "y" },
     ])
     batch.merged == [{ key: "title", value: "New" }, { key: "tag", value: "y" }]
-        and batch.conflicts == [{ key: "body", conflict: { base: "A", local: "B", remote: "C" } }]
+        and List.map(batch.conflicts, |c| { key: c.key, base: c.conflict.base, local: c.conflict.local, remote: c.conflict.remote })
+        == [{ key: "body", base: "A", local: "B", remote: "C" }]
 }

@@ -1,0 +1,117 @@
+import kit.Tape
+import kit.Record
+import kit.Inspect
+import kit.CommandLog
+
+Consumer := {}.{}
+
+Counter : { seed : U64, difficulty : U64, n : U64, path : Str }
+
+limits : Tape.Limits
+limits = { seeds: 90, levels: 3, budget: 600 }
+
+begin : U64, U64 -> Counter
+begin = |seed, difficulty| { seed, difficulty, n: 0, path: "" }
+
+## Counts X presses and ignores every other key.
+press : Counter, Str -> Counter
+press = |m, key| if key == "x" { { ..m, n: m.n + 1, path: "${m.path}x" } } else { m }
+
+save : Counter -> Str
+save = |m| Tape.write("CT1", m.seed, m.difficulty, m.path)
+
+expect Tape.write("CT1", 0, 2, "") == "CT1102" and Tape.write("CT1", 89, 3, "xx") == "CT1993xx"
+expect Tape.read("CT1993xx", "CT1", limits) == Ok({ seed: 89, difficulty: 3, keys: "xx" })
+expect Tape.read("CT1102", "CT1", limits) == Ok({ seed: 0, difficulty: 2, keys: "" })
+expect Tape.read("CT1102${Str.repeat("x", 600)}", "CT1", limits) == Ok({ seed: 0, difficulty: 2, keys: Str.repeat("x", 600) })
+expect Tape.read("CT1102${Str.repeat("x", 601)}", "CT1", limits) == Err(BadLength) and Tape.read("CT110", "CT1", limits) == Err(BadLength)
+expect Tape.read("XX1102", "CT1", limits) == Err(WrongTag) and Tape.read("CT", "CT1", limits) == Err(BadLength)
+expect Tape.read("CT1002", "CT1", limits) == Err(BadSeed) and Tape.read("CT1a02", "CT1", limits) == Err(BadSeed)
+expect Tape.read("CT1152", "CT1", { ..limits, seeds: 5 }) == Err(BadSeed) and Tape.read("CT1142", "CT1", { ..limits, seeds: 5 }) == Ok({ seed: 4, difficulty: 2, keys: "" })
+expect Tape.read("CT1100", "CT1", limits) == Err(BadLevel) and Tape.read("CT1104", "CT1", limits) == Err(BadLevel)
+expect Tape.read("LONG7102x", "LONG7", limits) == Ok({ seed: 0, difficulty: 2, keys: "x" })
+expect Tape.read("CT1999x", "CT1", { seeds: 18446744073709551615, levels: 99, budget: 18446744073709551615 }) == Ok({ seed: 89, difficulty: 9, keys: "x" })
+expect Tape.read("CT1102", "CT1", { seeds: 0, levels: 3, budget: 600 }) == Err(BadSeed)
+expect Tape.play(begin(4, 1), "xqx", press).n == 2 and Tape.play(begin(4, 1), "", press) == begin(4, 1)
+expect {
+    done = Tape.play(begin(4, 1), "xx", press)
+    Tape.replay(save(done), "CT1", limits, begin, press, save) == Ok(done)
+}
+# A key the game ignores leaves the tape unable to save back to the same text.
+expect Tape.replay("CT1141xqx", "CT1", limits, begin, press, save) == Err(Refused)
+expect Tape.replay("bad", "CT1", limits, begin, press, save) == Err(Refused) and Tape.replay("CT1194", "CT1", limits, begin, press, save) == Err(Refused)
+
+won : Record.Completion
+won = {
+    app_id: "window-tax", title: "Window Tax", phase: "won", level: "Normal", difficulty: 2, score: 700,
+    fields: [{ name: "marks", value: 8 }, { name: "shutters", value: 8 }, { name: "tenants", value: 5 }],
+}
+
+expect Record.completion(won) == "{\"seat\":1,\"humans\":1,\"difficulty\":2,\"cpu\":false,\"score\":700,\"p1\":700,\"marks\":8,\"shutters\":8,\"tenants\":5,\"app_result\":{\"app_id\":\"window-tax\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":700,\"outcome\":\"won\",\"summary\":\"Window Tax won on Normal, 700 points\"}}"
+expect Record.completion({ ..won, fields: [], score: 0, phase: "in_progress" }) == "{\"seat\":1,\"humans\":1,\"difficulty\":2,\"cpu\":false,\"score\":0,\"p1\":0,\"app_result\":{\"app_id\":\"window-tax\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":0,\"outcome\":\"in_progress\",\"summary\":\"Window Tax in_progress on Normal, 0 points\"}}"
+expect Str.contains(Record.completion({ ..won, title: "Say \"hi\"" }), "\"summary\":\"Say \\\"hi\\\" won on Normal, 700 points\"")
+
+Toy : { seed : U64, keys : Str }
+
+toy_init : U64 -> Toy
+toy_init = |seed| { seed, keys: "" }
+
+toy_update : Toy, U64, Str -> Toy
+toy_update = |st, seat, key| { ..st, keys: "${st.keys}${seat.to_str()}${key}" }
+
+toy_view : Toy -> Str
+toy_view = |st| "board ${st.keys}"
+
+toy_records : Toy -> Str
+toy_records = |st| "records ${st.seed.to_str()}"
+
+## The stdio adapter passes lines as player 1's keys and shows records once.
+expect {
+    io = Inspect.stdio({ init: toy_init, update: toy_update, view: toy_view, records: toy_records })
+    a = (io.update)((io.init)(7), "x")
+    b = (io.update)(a, "records")
+    c = (io.update)(b, "y")
+    (io.view)(a) == "board 1x" and (io.view)(b) == "records 7" and (io.view)(c) == "board 1x1y"
+}
+
+## The resettable adapter also shows records on `state` and restarts on `reset`.
+expect {
+    io = Inspect.stdio_resettable({ init: toy_init, update: toy_update, view: toy_view, records: toy_records })
+    a = (io.update)((io.init)(7), "x")
+    b = (io.update)(a, "state")
+    c = (io.update)(b, "reset")
+    (io.view)(b) == "records 7" and (io.view)(c) == "board " and (io.view)((io.update)(c, "records")) == "records 0"
+}
+
+## Difficulty words and the key-path cap.
+expect {
+    run = { phase: "in_progress", path: "xxx", n: 1 }
+    Record.level_name(1) == "Easy" and Record.level_name(2) == "Normal" and Record.level_name(3) == "Hard"
+        and (Tape.capped(run, 3)).phase == "lost" and (Tape.capped(run, 4)).phase == "in_progress"
+        and (Tape.capped({ ..run, phase: "won" }, 1)).phase == "won" and (Tape.capped(run, 3)).n == 1
+}
+
+Logged : { seed : U64, log : List(Str) }
+
+logged_start : U64 -> Logged
+logged_start = |seed| { seed, log: [] }
+
+logged_step : Logged, Str -> Logged
+logged_step = |m, cmd| if cmd == "bad" { m } else { { ..m, log: List.append(m.log, cmd) } }
+
+logged_save : Logged -> Str
+logged_save = |m| CommandLog.write("LG1", m.seed, m.log)
+
+## Command-log saves round-trip and refuse anything that would not save back
+## the same way.
+expect {
+    saved = logged_save({ seed: 42, log: ["fire", "wait"] })
+    back = CommandLog.restore(saved, "LG1", 10, logged_start, logged_step, logged_save)
+    fresh = CommandLog.restore("LG1:9:0:", "LG1", 10, logged_start, logged_step, logged_save)
+    saved == "LG1:42:2:fire;wait" and back.log == ["fire", "wait"] and back.seed == 42 and fresh.seed == 9
+        and (CommandLog.restore("XX1:42:2:fire;wait", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
+        and (CommandLog.restore("LG1:42:2:fire;wait", "LG1", 1, logged_start, logged_step, logged_save)).seed == 0
+        and (CommandLog.restore("LG1:42:2:fire;bad", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
+        and (CommandLog.restore("LG1:1000000:0:", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
+        and (CommandLog.restore("LG1:42:0:x", "LG1", 10, logged_start, logged_step, logged_save)).seed == 0
+}

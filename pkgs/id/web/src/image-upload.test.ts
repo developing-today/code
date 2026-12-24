@@ -903,7 +903,7 @@ describe("upload progress, cancel and retry (#26191)", () => {
     expect(imageAlts(v)).toEqual([]);
     expect(console.warn).toHaveBeenCalledTimes(1);
 
-    placeholder()?.querySelector<HTMLButtonElement>(".image-upload-retry")!.click();
+    placeholder()!.querySelector<HTMLButtonElement>(".image-upload-retry")!.click();
     expect(FakeXMLHttpRequest.instances).toHaveLength(2);
     const second = FakeXMLHttpRequest.instances[1];
     expect(second.fileName()).toBe("retry.png");
@@ -923,7 +923,7 @@ describe("upload progress, cancel and retry (#26191)", () => {
     await vi.waitFor(() => {
       expect(placeholder()?.classList.contains("image-upload-placeholder-failed")).toBe(true);
     });
-    placeholder()?.querySelector<HTMLButtonElement>(".image-upload-remove")!.click();
+    placeholder()!.querySelector<HTMLButtonElement>(".image-upload-remove")!.click();
     expect(placeholder()).toBeNull();
     expect(imageAlts(v)).toEqual([]);
     expect(FakeXMLHttpRequest.instances).toHaveLength(1);

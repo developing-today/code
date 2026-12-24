@@ -16,3 +16,5 @@ mv light-trails-web.wasm.opt light-trails-web.wasm
 $WASM_TOOLS strip light-trails-web.wasm -o light-trails-web.wasm.stripped
 mv light-trails-web.wasm.stripped light-trails-web.wasm
 $WASM_TOOLS validate light-trails-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget light-trails light-trails-web.wasm

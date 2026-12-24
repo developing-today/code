@@ -48,7 +48,11 @@ describe("initTheme Alt+T shortcut", () => {
     const handler = captureThemeKeydownHandler();
     expect(document.documentElement.getAttribute("data-theme")).toBe("sneak");
 
-    for (const [stored, expected] of [["arch", "arch"], ["sneak", "mech"], ["arch", "sneak"]]) {
+    for (const [stored, expected] of [
+      ["arch", "arch"],
+      ["sneak", "mech"],
+      ["arch", "sneak"],
+    ]) {
       localStorage.setItem("id-theme", stored);
       const event = new KeyboardEvent("keydown", { code: "KeyT", altKey: true, cancelable: true });
       handler(event);
