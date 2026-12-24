@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-JP effort/m tranche 13 checks
+        run: |
+          python3 scripts/h2_window_reset_budget.py
+          python3 scripts/channel_rollback_decision.py
+          python3 scripts/standing_approval_policy.py
+          python3 scripts/source_map_sidecar.py
+          python3 scripts/test_h2_window_reset_budget.py -v
+          python3 scripts/test_channel_rollback_decision.py -v
+          python3 scripts/test_standing_approval_policy.py -v
+          python3 scripts/test_source_map_sidecar.py -v
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
