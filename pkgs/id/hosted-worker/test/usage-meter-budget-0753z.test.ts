@@ -50,10 +50,7 @@ test("dominantUsagePlane breaks ties deterministically and handles empty meters"
     dominantUsagePlane({ kvCount: 1, kvBytes: 100, blobCount: 1, blobBytes: 100, bridgeBytes: 100 }),
     "blobs",
   );
-  assert.equal(
-    dominantUsagePlane({ kvCount: 1, kvBytes: 200, blobCount: 1, blobBytes: 50, bridgeBytes: 200 }),
-    "kv",
-  );
+  assert.equal(dominantUsagePlane({ kvCount: 1, kvBytes: 200, blobCount: 1, blobBytes: 50, bridgeBytes: 200 }), "kv");
   assert.equal(
     dominantUsagePlane({ kvCount: 1, kvBytes: 10, blobCount: 1, blobBytes: 20, bridgeBytes: 300 }),
     "bridge",

@@ -252,7 +252,6 @@ export class IndexedRangeParty {
     }
     return out;
   }
-
 }
 
 /** A store whose reads are asynchronous (the D1 store, #29782 slice 3). */

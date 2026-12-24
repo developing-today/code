@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  countPublishedByTenant,
-  publishIndexStatsForTenant,
-  type PublishIndexSql,
-} from "../src/publish-index.ts";
+import { countPublishedByTenant, publishIndexStatsForTenant, type PublishIndexSql } from "../src/publish-index.ts";
 
 function mockSql(
   handler: (query: string, params: (string | number | null)[]) => Record<string, unknown>[],
