@@ -200,6 +200,27 @@ class KeeperTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 k.check_store(db, watermark)
 
+    def test_watermark_parent_symlink_is_refused(self):
+        """Oracle: a symlinked state dir never redirects the write."""
+        with tempfile.TemporaryDirectory() as root:
+            db = pathlib.Path(root) / "db"
+            with sqlite3.connect(db) as conn:
+                conn.execute("create table ValidPaths (id integer)")
+                conn.execute("insert into ValidPaths values (1)")
+            victim = pathlib.Path(root) / "victim"
+            victim.mkdir()
+            (victim / "nix-validpaths.max").write_text("1\n")
+            state = pathlib.Path(root) / "state"
+            state.symlink_to(victim, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                k.check_store(db, state / "nix-validpaths.max")
+            self.assertEqual(
+                (victim / "nix-validpaths.max").read_text(), "1\n"
+            )
+            self.assertEqual(
+                [p.name for p in victim.iterdir()], ["nix-validpaths.max"]
+            )
+
     def test_watermark_write_is_fsynced(self):
         """Oracle: temp file and parent dir are fsynced around the rename."""
         with tempfile.TemporaryDirectory() as root:

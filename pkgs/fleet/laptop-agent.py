@@ -131,6 +131,16 @@ def validate(argv):
             ap.error("exec-batch file must not contain controls")
         if sub == "kill" and not _job_id_ok(opts.job):
             ap.error("job must be a plain job id (letters, digits, ._- )")
+        # Normalize like poll/fetch: argparse accepts a "--"
+        # separator ("kill -- JOB", "exec-batch -- FILE"), but the
+        # legacy transport reads rest[0] verbatim, so forwarding
+        # the original spelling would kill job "--" or read a
+        # file named "--" instead of the validated argument.
+        if sub == "kill":
+            return [sub, opts.job]
+        if sub == "exec-batch":
+            return [sub, opts.file]
+        return [sub]
     return list(argv)
 
 
