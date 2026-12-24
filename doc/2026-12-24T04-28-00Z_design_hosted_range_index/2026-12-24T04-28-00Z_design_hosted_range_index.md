@@ -64,3 +64,13 @@ A session's memory is then the buckets and edge rows the flights touch, not the 
 ## 2026-12-24T04-55-00Z Update: slice 1, the index in the DO store
 
 The DO store now keeps `bridge_range_buckets` (count and the fingerprint as four 32-bit words, `fa` to `fd`, rather than two 64-bit halves, so the triggers can parse an id's hex without overflowing a signed integer) and `bridge_range_index_state` (its `ready` row). Stored and waiting events move the index by trigger, the waiting table's `INSERT OR REPLACE` included (a `BEFORE INSERT` trigger takes the replaced row out first). A proof header has no position column in the DO table, so `recordFork` moves the index for a header that is new to the sync set. Neither table is migrated, so a migrated or pre-index store has no `ready` row and is rebuilt by `rebuildRangeIndex()` before slice 2 uses it. `checkRangeIndex()` compares every bucket with a recomputation; `test/range-index.test.ts` drives appends across a bucket boundary, waiting and release, a fork with a superseded header, and expiry. Nothing reads the index yet.
+
+---
+
+## 2026-12-24T05-30-00Z Update: slice 2, DO sessions answer from the index
+
+`IndexedRangeParty` (`src/range-index.ts`) answers range flights from a store's bucket index: per flight it reads the bucket list once, takes the buckets wholly inside a range from their counts and fingerprints, and reads only the keys of buckets a bound cuts. A mismatched range of more than 4,096 keys spanning two or more buckets is split at bucket boundaries into at most K children of about equal count, with the bucket's 40-byte `(author, seq)` prefix as each separator; anything smaller, and every `ids` entry, is answered by a `RangeParty` over that range's keys alone. The session uses it whenever its event store offers `rangeIndex()`, which the DO store does (building the index first if it has none, once); a D1-resident log still answers from `syncEntries` until slice 3.
+
+Deviation: the first session on a store that predates the index builds it from `syncEntries`, so that one session still reads the whole set. Every later session does not. Streaming the rebuild author by author is left for when a store large enough to need it exists.
+
+Verified: `test/range-index.test.ts` reconciles an indexed party against an in-memory one over sets of about 6,000 keys, each side missing a different scatter and holding its own extras, at load limits of 64, 512 and 4,096 and with either side opening, to the exact symmetric difference on both sides; equal sets finish within two flights; a DO store of 700 events answers a whole exchange without calling `syncEntries`. The existing session suites (`bridge-session`, `d1-bridge-session`, `bridge-do`) now run DO sessions through the index and pass.

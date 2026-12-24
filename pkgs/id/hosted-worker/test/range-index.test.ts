@@ -7,8 +7,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { BRIDGE_SCHEMA, BridgeStore, computeRangeBuckets, idWords } from "../src/bridge-store.ts";
-import { importIdKey, type IdKey } from "../src/ed25519.ts";
+import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
+import { IndexedRangeParty, type RangeIndexSource } from "../src/range-index.ts";
+import { DEFAULT_RANGE_PARAMS, RangeParty, simulateExchange, type SyncKey } from "../src/range.ts";
+import { blake3 } from "../../../hosted-primitives/src/blake3.ts";
 
 function fakeSql() {
   const db = new DatabaseSync(":memory:");
@@ -105,4 +108,84 @@ test("a store filled before its index existed is not ready until rebuilt", async
   store.rebuildRangeIndex();
   assert.equal(store.rangeIndexReady(), true);
   assert.deepEqual(store.checkRangeIndex(), []);
+});
+
+// ----- slice 2: answering flights from the index -----------------------
+
+function digestHex(seed: string): string {
+  return bytesToHex(blake3(new TextEncoder().encode(seed)));
+}
+
+/** Keys over a few authors, sequences spread across many buckets. */
+function keySet(seed: string, count: number, authors = 3, stride = 7): SyncKey[] {
+  const out: SyncKey[] = [];
+  for (let n = 0; n < count; n++) {
+    out.push({
+      author: digestHex(`author-${n % authors}`),
+      seq: Math.floor(n / authors) * stride,
+      id: digestHex(`${seed}-${n}`),
+    });
+  }
+  return out;
+}
+
+function memorySource(keys: SyncKey[]): RangeIndexSource {
+  const buckets = computeRangeBuckets(keys);
+  return {
+    rangeBuckets: () => buckets,
+    bucketKeys: (author, bucket) => keys.filter((k) => k.author === author && Math.floor(k.seq / 256) === bucket),
+  };
+}
+
+function exchange(mine: SyncKey[], theirs: SyncKey[], indexedOpens: boolean, loadLimit: number) {
+  const indexed = new IndexedRangeParty(memorySource(mine), loadLimit);
+  const plain = new RangeParty(theirs);
+  const params = { ...DEFAULT_RANGE_PARAMS };
+  const result = indexedOpens
+    ? simulateExchange(indexed, params, plain, { ...params, k: 5, t: 9 })
+    : simulateExchange(plain, { ...params, k: 5, t: 9 }, indexed, params);
+  const learnedIndexed = indexedOpens ? result.learnedA : result.learnedB;
+  const learnedPlain = indexedOpens ? result.learnedB : result.learnedA;
+  const a = new Set(mine.map((k) => k.id));
+  const b = new Set(theirs.map((k) => k.id));
+  const diff = new Set([...a].filter((x) => !b.has(x)).concat([...b].filter((x) => !a.has(x))));
+  assert.deepEqual([...learnedIndexed].sort(), [...diff].sort(), "the indexed side learns the symmetric difference");
+  assert.deepEqual([...learnedPlain].sort(), [...diff].sort(), "and so does its peer");
+  return result;
+}
+
+test("an indexed party reconciles with an in-memory one to the exact symmetric difference", () => {
+  const base = keySet("base", 6000);
+  // Each side lacks a different scatter, and each has a few of its own.
+  const mine = base.filter((_, i) => i % 97 !== 3).concat(keySet("mine", 40, 2, 1000));
+  const theirs = base.filter((_, i) => i % 89 !== 5).concat(keySet("theirs", 30, 4, 500));
+  for (const opens of [true, false]) {
+    for (const limit of [64, 512, 4096]) exchange(mine, theirs, opens, limit);
+  }
+  // Equal sets finish on the first fingerprint.
+  const same = exchange(base, base, true, 64);
+  assert.equal(same.learnedA.size, 0);
+  assert.ok(same.flights <= 2);
+  // One side empty: everything is learned.
+  exchange([], base.slice(0, 500), false, 64);
+  exchange(base.slice(0, 500), [], true, 64);
+});
+
+test("the DO store answers flights from its index, without reading the whole set", async () => {
+  const { store } = freshStore();
+  const key = await importIdKey(new Uint8Array(32).fill(31));
+  const chain = await chainOf(key, 700);
+  for (let i = 0; i < chain.length; i += 64) store.ingestBatch(chain.slice(i, i + 64), 1_000);
+  const theirs = store.syncEntries().filter((_, i) => i % 50 !== 7);
+  const indexed = new IndexedRangeParty(store.rangeIndex(), 64);
+  let wholeReads = 0;
+  const original = store.syncEntries.bind(store);
+  store.syncEntries = () => {
+    wholeReads += 1;
+    return original();
+  };
+  const result = simulateExchange(new RangeParty(theirs), DEFAULT_RANGE_PARAMS, indexed, DEFAULT_RANGE_PARAMS);
+  assert.equal(wholeReads, 0, "the session never lists the whole sync set");
+  assert.equal(result.learnedA.size, 14);
+  store.syncEntries = original;
 });
