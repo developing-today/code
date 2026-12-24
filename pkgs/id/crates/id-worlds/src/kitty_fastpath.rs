@@ -327,6 +327,10 @@ pub fn encode_virtual_placement(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
 mod placeholder_placement_tests {
     use super::*;
 

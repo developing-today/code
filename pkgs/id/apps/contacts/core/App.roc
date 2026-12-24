@@ -726,14 +726,14 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) => {
-        contacts = List.fold(array_field(doc, "contacts"), [], |acc, v| {
+        contacts = List.fold(RocJson.get_array_or(doc, "contacts", []), [], |acc, v| {
             key = lower(str_field(v, "key"))
             petname = lower(str_field(v, "petname"))
             match check_new(acc, key, petname) {
                 Ok(_) => {
                     suggested = List.take_last(
                         List.keep_if(
-                            List.map(array_field(v, "suggested"), |s| { from: clip(str_field(s, "from")), name: clip(str_field(s, "name")) }),
+                            List.map(RocJson.get_array_or(v, "suggested", []), |s| { from: clip(str_field(s, "from")), name: clip(str_field(s, "name")) }),
                             |s| s.from != "" and s.name != "",
                         ),
                         max_suggestions,
@@ -756,19 +756,10 @@ restore = |text| match RocJson.decode(text) {
             selected: if is_found(by_petname(contacts, selected)) { selected } else { "" },
             importing: Bool.False,
             card: [],
-            steps: num_field(doc, "steps"),
+            steps: RocJson.get_number_u64_or(doc, "steps", 0),
             last_msg: "RESTORED ${List.len(contacts).to_str()} contacts",
         }
     }
-}
-
-array_field : RocJson, Str -> List(RocJson)
-array_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 str_field : RocJson, Str -> Str
@@ -778,15 +769,6 @@ str_field = |doc, key| match RocJson.get(doc, key) {
         Err(_) => ""
     }
     Err(_) => ""
-}
-
-num_field : RocJson, Str -> U64
-num_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(t) => U64.from_str(t) ?? 0
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 encode_or_empty = |value| match RocJson.encode(value) {

@@ -3,6 +3,8 @@ id = "decks"
 name = "Decks"
 version = "0.1.0"
 description = "Pure Markdown slide deck viewer with --- slide splitting, safe index clamping, speaker notes toggle, and overview grid mode."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"
