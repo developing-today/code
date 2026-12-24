@@ -164,6 +164,17 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run s3-blob-tier/hot-world-fanout/journal-replay/blob-gc-partition tests (#22834 #22839 #22842 #22844 lane-MV)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_s3_blob_tier_gc_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_hot_world_fanout_curve_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_journal_replay_checkpoint_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_blob_gc_partition_proof_guard.py' -v
+          python3 scripts/s3_blob_tier_gc_guard.py
+          python3 scripts/hot_world_fanout_curve_guard.py
+          python3 scripts/journal_replay_checkpoint_guard.py
+          python3 scripts/blob_gc_partition_proof_guard.py
+          echo LANE-MV-VERIFY-PASS
       - name: Run tmpdir-clone/needs-drew-answer/pm-console-sync/pool-expiry-route tests (#1862 #8605 #13126 #18656 lane-MR)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_tmpdir_clone_integrity_guard.py' -v
