@@ -28,6 +28,76 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run doq-guardrails/quic-invariant/ws-permessage-deflate/tls-sni-ocsp tests (#25330 #25346 #25397 #25570 lane-GY)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_doq_guardrails.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quic_invariant.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ws_permessage_deflate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls_sni_ocsp_lint.py' -v
+          python3 scripts/doq_guardrails.py
+          python3 scripts/quic_invariant.py
+          python3 scripts/ws_permessage_deflate.py
+          python3 scripts/tls_sni_ocsp_lint.py
+      - name: Run otlp-profiles/indexed-job/ffi-repr/rls-force tests (#24668 #24666 #24664 #24834 lane-HG)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otlp_profiles_pipeline_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_indexed_job_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ffi_repr_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rls_force_audit.py' -v
+          python3 scripts/otlp_profiles_pipeline_check.py
+          python3 scripts/k8s_indexed_job_check.py
+          python3 scripts/ffi_repr_audit.py
+          python3 scripts/rls_force_audit.py
+      - name: Run use-count/removal-visibility/setroles-gate/world-bench tests (#22349 #22342 #22320 #22002 lane-HE)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_use_count_host_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_removal_visibility_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_setroles_executor_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_world_bench_plan.py' -v
+          python3 scripts/use_count_host_policy.py
+          python3 scripts/removal_visibility_policy.py
+          python3 scripts/setroles_executor_gate.py
+          python3 scripts/world_bench_plan.py
+      - name: Run pg-stat-io/intervalprocessor/temporality/tablesample tests (#25799 #25790 #25776 #25752 lane-HH)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_stat_io_dashboard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_intervalprocessor_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_temporality_conversion.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_tablesample_review.py' -v
+          python3 scripts/pg_stat_io_dashboard.py
+          python3 scripts/otel_intervalprocessor_policy.py
+          python3 scripts/otel_temporality_conversion.py
+          python3 scripts/pg_tablesample_review.py
+      - name: Run stream-upload/worker-hash/seat-convergence/pm-read-bounds tests (#28171 #27756 #18344 #14060 lane-HD)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_stream_upload_bounds.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_worker_hash_budget.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_seat_binary_convergence.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_aggregator_read_bounds.py' -v
+          python3 scripts/stream_upload_bounds.py
+          python3 scripts/worker_hash_budget.py
+          python3 scripts/seat_binary_convergence.py
+          python3 scripts/pm_aggregator_read_bounds.py
+      - name: Run filelog-truncate/lint-policy/hostmetrics/proc-macro tests (#27230 #27217 #27215 #27212 lane-GX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_filelog_truncate_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_lint_policy_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_hostmetrics_hardening.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_proc_macro_hygiene_audit.py' -v
+          python3 scripts/otel_filelog_truncate_policy.py
+          python3 scripts/rustc_lint_policy_audit.py
+          python3 scripts/otel_hostmetrics_hardening.py
+          python3 scripts/proc_macro_hygiene_audit.py
+      - name: Run equipment-loan/field-form/reading-shelf/paperwork tests (#22588 #22589 #22590 #22591 lane-GP)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_equipment_loan_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_field_form_reconcile.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_reading_shelf_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_paperwork_inbox_policy.py' -v
+          python3 scripts/equipment_loan_policy.py
+          python3 scripts/field_form_reconcile.py
+          python3 scripts/reading_shelf_policy.py
+          python3 scripts/paperwork_inbox_policy.py
       - name: Run area-inherit/intake-triage/pages-domain/tigerbeetle-gate tests (#1262 #1480 #1943 #2292 lane-GS)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_project_area_inherit.py' -v

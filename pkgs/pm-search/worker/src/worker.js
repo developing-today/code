@@ -9,12 +9,20 @@
 // table scoped "pm:search". Absent/empty table -> 503 (fail closed);
 // bad or under-scoped token -> 401.
 //
-// Sources:
-//   atlas   Cloudflare AI Search `ask-the-ledger` — the whole Atlas
-//           ledger index (11 items over atlas-ledger-snapshots).
-//           Authenticated CF API only; no public endpoint exists.
-//           STALENESS: the indexed snapshot is dated 2026-11-05 (the
-//           publisher stopped then); the group note says so, always.
+// Sources — two distinct Atlas corpora, each its own source of
+// truth (Drew's correction, 2026-12-24); neither is a copy or a
+// fallback of the other:
+//   atlas-live    Atlas's own data in its Turso embedded servers,
+//                 searched through the fleet's hosted atlas-search
+//                 Worker (hybrid FTS + vector over the shard
+//                 manifest, personal ceiling enforced there).
+//   atlas-ledger  The Atlas ops ledger (quota registry, subscription
+//                 tracker, ports registry, idea register, runbooks)
+//                 via Cloudflare AI Search `ask-the-ledger` over the
+//                 atlas-ledger-snapshots bucket. STALENESS: the
+//                 indexed snapshot is dated 2026-11-05 (the ledger
+//                 publisher stopped then; revival is in flight as a
+//                 separate fix); the group note says so, always.
 //   drive   The Drive patch exchange via the drive-door Worker. The
 //           door has no search route, so listings of its four roots
 //           are name-matched here and cached for 600 s.
@@ -89,8 +97,49 @@ function excerpt(text, n = 280) {
   return flat.length > n ? flat.slice(0, n - 1) + "…" : flat;
 }
 
-// --- Atlas -------------------------------------------------------------
-async function searchAtlas(env, query, perSource) {
+// --- Atlas (live): Turso via the atlas-search Worker ---------------------
+async function searchAtlasLive(env, query, perSource) {
+  if (!env.ATLAS_GATE_TOKEN) throw new Error("ATLAS_GATE_TOKEN not configured");
+  const init = {
+    method: "POST",
+    headers: { Authorization: `Bearer ${env.ATLAS_GATE_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ query, k: perSource }),
+  };
+  let body;
+  if (env.ATLAS_SEARCH_SVC) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 25000);
+    try {
+      const res = await env.ATLAS_SEARCH_SVC.fetch("https://atlas-search.internal/v1/search", {
+        ...init,
+        signal: ctrl.signal,
+      });
+      const text = await res.text();
+      try { body = JSON.parse(text); } catch { body = null; }
+      if (!res.ok) throw new Error(`atlas-search ${res.status}: ${text.slice(0, 160)}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  } else {
+    body = await fetchJson("https://atlas-search.developing-today.workers.dev/v1/search", init, 25000);
+  }
+  const result = body?.result;
+  if (!result || result.status !== "done") {
+    throw new Error(`atlas-search status: ${result?.status ?? "no result"}`);
+  }
+  const results = result.envelope?.results ?? [];
+  return results.slice(0, perSource).map((r) => ({
+    title: r.session_id ?? (r.chunk_id != null ? `chunk ${r.chunk_id}` : "(untitled chunk)"),
+    snippet: excerpt(r.text),
+    text: String(r.text ?? "").slice(0, 6000),
+    url: null,
+    score: typeof r.score === "number" ? r.score : null,
+    updatedAt: null,
+  }));
+}
+
+// --- Atlas Ledger: ask-the-ledger over the bucket export -----------------
+async function searchAtlasLedger(env, query, perSource) {
   if (!env.CF_API_TOKEN) throw new Error("CF_API_TOKEN not configured");
   const body = await fetchJson(
     `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/ai-search/instances/${ATLAS_INSTANCE}/search`,
@@ -242,10 +291,16 @@ async function searchGithub(env, query, perSource) {
 // --- Fan-out ---------------------------------------------------------------
 const SOURCES = [
   {
-    id: "atlas",
-    label: "Atlas",
-    note: `Atlas snapshot: ${ATLAS_SNAPSHOT_DATE}`,
-    run: (env, q, n) => searchAtlas(env, q, n),
+    id: "atlas-live",
+    label: "Atlas (live)",
+    note: "Live Atlas — Turso embedded servers (hybrid FTS + vector)",
+    run: (env, q, n) => searchAtlasLive(env, q, n),
+  },
+  {
+    id: "atlas-ledger",
+    label: "Atlas Ledger",
+    note: `Ledger snapshot: ${ATLAS_SNAPSHOT_DATE} — publisher revival in progress`,
+    run: (env, q, n) => searchAtlasLedger(env, q, n),
   },
   {
     id: "drive",
@@ -314,7 +369,8 @@ export default {
         service: SERVICE,
         version: version(env),
         sources: {
-          atlas: Boolean(env.CF_API_TOKEN),
+          atlasLive: Boolean(env.ATLAS_GATE_TOKEN),
+          atlasLedger: Boolean(env.CF_API_TOKEN),
           drive: Boolean(env.DRIVE_DOOR_TOKEN),
           github: Boolean(env.GITHUB_TOKEN),
           callerTable: Boolean(env.CALLER_TOKEN_SHA256),
