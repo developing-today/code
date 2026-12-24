@@ -64,3 +64,10 @@ bash apps/pinochle/program/build.sh
 bash apps/pinochle/web/build.sh
 bash apps/pinochle/stdio/build.sh
 ```
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/pinochle/app.toml` (`id = "pinochle"`, `version = "0.1.0"`, `route = "/pinochle"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pinochle-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (24 `expect` checks via `roc test pkgs/id/apps/pinochle/core/main.roc`)

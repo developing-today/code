@@ -285,6 +285,12 @@ expect {
     }
     first_ok and second_ok and bad_utf8 and truncated
 }
-expect Varint.count_list([]) == Ok(0)
-expect Varint.count_list(Varint.encode_list([0, 300, 16384])) == Ok(3)
+expect match Varint.count_list([]) {
+    Ok(count) => count == 0
+    Err(_) => Bool.False
+}
+expect match Varint.count_list(Varint.encode_list([0, 300, 16384])) {
+    Ok(count) => count == 3
+    Err(_) => Bool.False
+}
 expect (match Varint.count_list([128]) { Err(Varint.Failure.Truncated) => Bool.True, _ => Bool.False })
