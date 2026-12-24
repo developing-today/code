@@ -28,6 +28,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run 408-retry/Maglev/414/501-505 tests (#25960 #25956 #25951 #25893 lane-DS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_http_408_retry.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_maglev_table.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_414.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_501_505.py' -v
       - name: Run EDNS0-padding/SET-delivery/trust-bundle/PVC-retention tests (#27288 #27285 #27162 #27093 lane-DT)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_edns0_padding_policy.py' -v
