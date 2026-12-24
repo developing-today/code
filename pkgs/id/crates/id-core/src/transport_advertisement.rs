@@ -62,6 +62,7 @@ impl TransportKind {
 
 /// One entry of [`TransportAdvertisement::transports`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TransportEntry {
     pub kind: TransportKind,
     /// `host:port` or an https URL, per kind.
@@ -1001,7 +1002,7 @@ where
 /// failing resolution over; well-formed but forged bytes parse
 /// here and are rejected later by signature verification.
 fn parse_served(bytes: &[u8]) -> Option<SignedAdvertisement> {
-    serde_json::from_slice(bytes).ok()
+    crate::json_unique::from_slice_without_duplicate_keys(bytes).ok()
 }
 
 /// The well-known URL for `subject` on `host` (Decision 2.2):
