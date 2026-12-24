@@ -24,7 +24,6 @@ fn recovery_constants_match_protocol_values() {
 
 #[test]
 fn recovery_request_annex_record_signs_verifies_and_reports_identity() {
-    let requester = key(51);
     let succ_admin = key(52);
     let succ_dev = key(53);
     let head = "11".repeat(32);
@@ -38,7 +37,9 @@ fn recovery_request_annex_record_signs_verifies_and_reports_identity() {
         created_at: 1_700_000_000,
         reason: "lost hardware token".to_owned(),
     };
-    let rec = AnnexRecord::sign(&requester, &head, entry).expect("sign request");
+    // validate_annex: a recovery request must be signed by its successor
+    // admin key (recovery.rs), so the signer is succ_admin, not a third key.
+    let rec = AnnexRecord::sign(&succ_admin, &head, entry).expect("sign request");
     assert!(rec.verify().is_ok());
     assert_eq!(rec.identity_id(), identity);
     assert_eq!(rec.request_id(), Some(rec.hash.as_str()));
@@ -63,7 +64,13 @@ fn recovery_approval_and_cancellation_verify_and_detect_tampering() {
     )
     .expect("sign approval");
     assert!(approval.verify().is_ok());
-    assert_eq!(approval.request_id(), Some(req_id.as_str()));
+    // request_id() is Some only for a RecoveryRequest; the approval's id is
+    // in its entry (see recovery_annex_b86_tests).
+    assert_eq!(approval.request_id(), None);
+    assert!(matches!(
+        &approval.entry,
+        AnnexEntry::RecoveryApproval { request_id, .. } if request_id == &req_id
+    ));
 
     let mut cancel = AnnexRecord::sign(
         &guardian,

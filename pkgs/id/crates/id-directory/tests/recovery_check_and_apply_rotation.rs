@@ -36,8 +36,12 @@ fn make_identity(seed: u8) -> (SigningKey, String, id_directory::keyset::KeysetS
 
 #[test]
 fn check_rotation_enforces_delay_cancellation_and_applies_successor() {
-    let (g1_key, g1_id, g1_state, _) = make_identity(61);
-    let (g2_key, g2_id, g2_state, _) = make_identity(62);
+    let (g1_key, _, g1_state, _) = make_identity(61);
+    let (g2_key, _, g2_state, _) = make_identity(62);
+    // Guardians are identity ids (genesis admin keys), not genesis hashes —
+    // same fix as recovery_flow_lifecycle.
+    let g1_id = pub_hex(&g1_key);
+    let g2_id = pub_hex(&g2_key);
     let mut guardians = vec![g1_id.clone(), g2_id.clone()];
     guardians.sort();
 
