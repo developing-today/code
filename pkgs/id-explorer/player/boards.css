@@ -1022,6 +1022,42 @@ body[data-cabinet="play"][data-state="ready"]:has(.touch-puzzle) main:not(.bc) {
   color: #91ffdd;
   text-shadow: 0 0 12px #48f8c6;
 }
+.laser-progress {
+  display: flex;
+  justify-content: center;
+  gap: 1.2rem;
+  color: #a7c4ee;
+  font-size: 0.91rem;
+  font-variant-numeric: tabular-nums;
+}
+.laser-progress strong {
+  color: #91ffdd;
+}
+#surface .puzzle-table .laser-field .beam-hit {
+  border-color: #78fbe1;
+  background: #203b59d9;
+  box-shadow: inset 0 0 1.5cqw #64e1ff55;
+}
+#surface .puzzle-table .laser-field .table-hint {
+  background: #614033;
+  outline-color: #ffe99c;
+  outline-offset: 1px;
+}
+.laser-space[data-optic="2"] .optic {
+  display: grid;
+  border: 1px solid #a6a3d4;
+  width: 14cqw;
+  height: 14cqw;
+  place-items: center;
+  line-height: 1;
+  border-radius: 50%;
+  background: #11182d;
+}
+.laser-space[data-optic="2"].crystal-lit .optic {
+  border-color: #8ef8dd;
+  background: #144749;
+  box-shadow: 0 0 2cqw #70efda6b;
+}
 .puzzle-table .tile-field {
   display: block;
   aspect-ratio: auto;

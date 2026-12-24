@@ -8,6 +8,11 @@ Panel := {}.{
     Action : { id : Str, action : Str, label : Str }
     Entry : { label : Str, verb : Str, submit : Str, limit : U64, value : Str }
 
+    ## The terminal view of a table or board game: its status line, each
+    ## table row indented by two spaces, then the last message.
+    table_text : Str, List(Str), Str -> Str
+    table_text = |status, rows, message| Line.format_lines(List.append(List.prepend(List.map(rows, |row| "  ${row}"), status), message))
+
     ## The view of a seated table game as one viewer sees it: a heading,
     ## the last message, the table rows, the last 12 journal lines and a
     ## status bar with the viewport size (80x24 when a size is 0), with

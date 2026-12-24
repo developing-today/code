@@ -392,6 +392,12 @@ export interface D1LogOffset {
   kind: "event" | "fork";
 }
 
+/** The columns `logOffsetsReady` reads from the kept count (#29940). */
+const KEPT_READINESS = `(SELECT n FROM bridge_unnumbered WHERE k = 1) AS unnumbered,
+  (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end') AS reserved_end,
+  EXISTS (SELECT 1 FROM bridge_log_offsets
+           WHERE log_offset = (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end')) AS end_taken`;
+
 /** Entries the backfill numbers per ingest batch. */
 export const D1_LOG_OFFSET_BACKFILL_PAGE = 256;
 
@@ -518,19 +524,11 @@ export class D1BridgeStore {
     // fills contiguously from 1, so its last offset stands for all of
     // it. One row read each, where the check below reads every entry.
     const kept = await this.db
-      .prepare(
-        `SELECT (SELECT n FROM bridge_unnumbered WHERE k = 1) AS unnumbered,
-                (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end') AS reserved_end,
-                EXISTS (SELECT 1 FROM bridge_log_offsets
-                         WHERE log_offset = (SELECT value FROM bridge_meta WHERE key = 'log_offset_backfill_end')) AS end_taken`,
-      )
+      .prepare(`SELECT ${KEPT_READINESS}`)
       .bind()
       .first<{ unnumbered: unknown; reserved_end: unknown; end_taken: unknown }>();
     if (kept !== null && kept.unnumbered !== null && kept.unnumbered !== undefined) {
-      if (kept.reserved_end === null || kept.reserved_end === undefined) return false;
-      this.offsetsBackfilled =
-        Number(kept.unnumbered) === 0 && (Number(kept.reserved_end) === 0 || Number(kept.end_taken) !== 0);
-      return this.offsetsBackfilled;
+      return this.keptReady(kept);
     }
     const row = await this.db
       .prepare(
@@ -545,6 +543,17 @@ export class D1BridgeStore {
       .first<{ reserved_end: unknown; reserved_taken: unknown; missing: unknown }>();
     if (row === null || row.reserved_end === null || row.reserved_end === undefined) return false;
     this.offsetsBackfilled = Number(row.missing) === 0 && Number(row.reserved_taken) >= Number(row.reserved_end);
+    return this.offsetsBackfilled;
+  }
+
+  /** Readiness from the kept count (#29940), recorded when it holds.
+   * False also when the count is missing; the caller then checks the
+   * full way. */
+  private keptReady(kept: { unnumbered: unknown; reserved_end: unknown; end_taken: unknown }): boolean {
+    if (kept.unnumbered === null || kept.unnumbered === undefined) return false;
+    if (kept.reserved_end === null || kept.reserved_end === undefined) return false;
+    this.offsetsBackfilled =
+      Number(kept.unnumbered) === 0 && (Number(kept.reserved_end) === 0 || Number(kept.end_taken) !== 0);
     return this.offsetsBackfilled;
   }
 
@@ -1452,8 +1461,20 @@ export class D1BridgeStore {
    * events, or a decode refusal recorded in place. */
   async ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Promise<IngestOutcome[]> {
     await this.ensureSchemaOnce();
-    if (!(await this.logOffsetsReady())) await this.backfillLogOffsets();
-    await this.expireWaiting(nowMs);
+    // Log-offset readiness and the expired held events in one read
+    // (#29993), the two checks every batch makes before deciding.
+    const pre = await this.db
+      .prepare(
+        `SELECT ${KEPT_READINESS},
+                (SELECT json_group_array(id) FROM
+                   (SELECT id FROM bridge_waiting WHERE arrived_at <= ?1 - ?2 ORDER BY arrival)) AS expired`,
+      )
+      .bind(nowMs, this.limits.maxAgeMs)
+      .first<{ unnumbered: unknown; reserved_end: unknown; end_taken: unknown; expired: unknown }>();
+    const ready = this.offsetsBackfilled || (pre !== null && this.keptReady(pre));
+    if (!ready && !(await this.logOffsetsReady())) await this.backfillLogOffsets();
+    const expired = pre === null ? [] : (JSON.parse(String(pre.expired ?? "[]")) as string[]);
+    if (expired.length > 0) await this.db.batch(expired.flatMap((id) => this.leaveWaiting(id)));
     const outcomes: IngestOutcome[] = [];
     for (let i = 0; i < entries.length; ) {
       const entry = entries[i];
