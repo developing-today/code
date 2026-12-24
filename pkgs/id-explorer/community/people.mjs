@@ -67,7 +67,7 @@ function button(text,run,cls) {
   n.type="button";n.onclick=run;return n;
 }
 const MAX_DESCRIPTION=1000;
-const UNSAFE_DESC_RE=/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u;
+const UNSAFE_DESC_RE=/[\p{Cc}\p{Cs}\p{Bidi_Control}\u200B\u2060\uFEFF\u2028\u2029]/u;
 const LINK_RELATIONS=Object.freeze([
   ["same_person","Same person"],
   ["device","My device"],
@@ -93,6 +93,13 @@ async function authRequest(body){
   try{data=await res.json();}catch{}
   if(!res.ok)throw Object.assign(Error(data.error||"Couldn’t update linked accounts."),{status:res.status,code:data.code});
   return data;
+}
+async function clearShellCache(){
+  if(typeof caches==="undefined"||typeof caches.keys!=="function")return;
+  try{
+    const keys=await caches.keys();
+    await Promise.all(keys.filter(k=>/^id-launchpad-shell-v/.test(k)).map(k=>caches.delete(k)));
+  }catch{}
 }
 function signInLink(text){
   const link=el("a",text);
@@ -625,12 +632,21 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   const recent=el("section",null,"id-recent"),results=el("div");
   recent.append(el("h3",scoped?"Recent activity across apps":"Recent activity"),el("small",viewer?"Only activity you can see.":"Public activity only."),results);
   content.append(presetGallery(id,fallback,chooseName),editor,...(linkedSection?[linkedSection]:[]),recent,colors,full);
+  let renderLinked=null;
   if(linkedSection){
     const labelFor=idValue=>shortID(idValue);
-    const renderLinked=async()=>{
+    renderLinked=async()=>{
       let info;
       try{info=await authRequest({op:"ids",owner:id});}
-      catch{if(active())linkedSection.hidden=true;return;}
+      catch(e){
+        if(!active())return;
+        if(e?.status===401||e?.status===403){linkedSection.hidden=true;return;}
+        linkedSection.hidden=false;
+        const msg=el("p","Couldn’t load linked accounts right now.","id-readonly-note");
+        const retry=button("Retry",()=>renderLinked());
+        linkedSection.replaceChildren(el("h3","Linked accounts & relationships"),msg,retry);
+        return;
+      }
       if(!active())return;
       const readOnly=!!info.readOnly;
       const items=Array.isArray(info.links)?info.links:(Array.isArray(info.peers)?info.peers.map(peer=>({
@@ -646,10 +662,37 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
       const listEl=el("div",null,"id-linked-list");
       const statusEl=el("p",null,"id-feedback");
       statusEl.setAttribute("role","status");
-      if(!items.length){
+      if(readOnly && info.root && info.root!==id){
+        const primaryCard=el("article",null,"id-linked-card id-linked-primary");
+        const top=el("div",null,"id-linked-head");
+        const swatch=el("i",null,"id-swatch");
+        const rootRow=registry.get(info.root);
+        drawAvatar(swatch,info.root,rootRow?.avatar||"",pickedColor(info.root,rootRow?.hue??null,policy.strict),policy.palette);
+        const cardMeta=el("div");
+        const primaryAlias=isStreamerMode()?"Player":(rootRow?.alias||defaultAlias(trueColor(info.root)));
+        cardMeta.append(el("bdi",primaryAlias),el("small",reduced(info.root)));
+        top.append(swatch,cardMeta);
+        const primaryLabel=el("span","Primary ID","id-edge-pill");
+        const cardStatus=el("small",null,"id-linked-status");
+        cardStatus.setAttribute("role","status");
+        const actions=el("div",null,"id-linked-actions");
+        const switchPrimary=button("Switch to this ID",async()=>{
+          cardStatus.textContent="Switching…";
+          try{
+            await authRequest({op:"switch",owner:id,peer:info.root});
+            await clearShellCache();
+            location.reload();
+          }catch(e){cardStatus.textContent=errorText(e);}
+        });
+        actions.append(switchPrimary);
+        primaryCard.append(top,primaryLabel,actions,cardStatus);
+        listEl.append(primaryCard);
+      }
+      const visibleItems=readOnly ? items.filter(item=>item.peer!==id) : items;
+      if(!visibleItems.length && !(readOnly && info.root && info.root!==id)){
         listEl.append(el("small","No linked accounts yet. Link another ID to switch between accounts and track how they relate."));
       }
-      for(const item of items){
+      for(const item of visibleItems){
         const card=el("article",null,"id-linked-card");
         const top=el("div",null,"id-linked-head");
         const swatch=el("i",null,"id-swatch");
@@ -715,6 +758,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
           cardStatus.textContent="Switching…";
           try{
             await authRequest({op:"switch",owner:id,peer:item.peer});
+            await clearShellCache();
             location.reload();
           }catch(e){cardStatus.textContent=errorText(e);}
         });
@@ -725,6 +769,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
             cardStatus.textContent="Disconnecting…";
             try{
               await authRequest({op:"unlink",owner:id,peer:item.peer});
+              await clearShellCache();
               await renderLinked();
             }catch(e){cardStatus.textContent=errorText(e);}
           },"id-danger");
@@ -733,9 +778,12 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
         card.append(relField,noteField,edges,actions,cardStatus);
         listEl.append(card);
       }
-      const linkMore=el("a","Link another ID","id-link-more");
-      linkMore.href="/try/store/?account=1";
-      sectionNodes.push(listEl,statusEl,linkMore);
+      sectionNodes.push(listEl,statusEl);
+      if(!readOnly){
+        const linkMore=el("a","Link another ID","id-link-more");
+        linkMore.href="/try/store/?account=1&link=1";
+        sectionNodes.push(linkMore);
+      }
       linkedSection.replaceChildren(...sectionNodes);
     };
     renderLinked();
@@ -746,7 +794,10 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     fullCode.textContent=revealFull?id:maskId(id);
     revealBtn.textContent=revealFull?"Hide full ID":"Reveal full ID";
     refreshPrivacy();preview();describe();
-    if(own)editor.querySelector("input[type=range]").oninput();
+    if(own){
+      editor.querySelector("input[type=range]").oninput();
+      renderLinked?.();
+    }
   });
 
   let token=0,reconnect;

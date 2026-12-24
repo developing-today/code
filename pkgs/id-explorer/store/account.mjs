@@ -74,8 +74,14 @@ async function signedIn(id,ticket) {
   rememberSignOut(false);
   changed();
   await clearShellCache();
+  const approveTicket=typeof location!=="undefined" ? new URLSearchParams(location.search).get("approve-link") : "";
   if (ticket) location.replace("/try/store/?android="+ticket);
-  else if (android && location.pathname==="/try/store/") location.replace("/try/store/?connected=1");
+  else if (android && location.pathname==="/try/store/") {
+    const next=/^[a-f0-9]{64}$/.test(approveTicket||"")
+      ? "/try/store/?connected=1&approve-link="+encodeURIComponent(approveTicket)
+      : "/try/store/?connected=1";
+    location.replace(next);
+  }
   else location.reload();
 }
 
@@ -667,7 +673,7 @@ const SAME_MACHINE_RELATIONS = [
 
 function validateLoopbackRedirect(rawUrl, ticket) {
   if (typeof rawUrl !== "string") return null;
-  const m = /^http:\/\/127\.0\.0\.1:(\d{4,5})\/callback\?ticket=([a-f0-9]{64})&approved=1$/.exec(rawUrl);
+  const m = /^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})\/callback\?ticket=([a-f0-9]{64})&approved=1$/.exec(rawUrl);
   if (!m) return null;
   const port = Number(m[1]);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) return null;
@@ -689,6 +695,7 @@ export function notifySameMachineLinkRequest(ticket) {
 }
 
 export async function approveSameMachineLink(ticket, owner) {
+  if (window !== window.top) return;
   if (!/^[a-f0-9]{64}$/.test(ticket || "")) return;
   const checking = panel("Checking link request…");
   let preview;
@@ -696,9 +703,13 @@ export async function approveSameMachineLink(ticket, owner) {
     preview = await auth({ op: "link-pending-preview", ticket });
   } catch (e) {
     if (!checking.error.isConnected || !checking.error.closest("dialog")?.open) return;
-    checking.error.textContent = e.message || "This link request is unavailable.";
-    const fallback = checking.button("same-machine-code-fallback", "Use 6-digit code instead", () => approveAndroid(ticket, owner));
-    fallback.className = "primary";
+    const msg = e.message || "This link request is unavailable.";
+    checking.error.textContent = msg;
+    const isSwitchedAccount = /original id|switch back|switched/i.test(msg);
+    if (!isSwitchedAccount) {
+      const fallback = checking.button("same-machine-code-fallback", "Use 6-digit code instead", () => approveAndroid(ticket, owner));
+      fallback.className = "primary";
+    }
     checking.button("same-machine-cancel", "Close", () => location.replace(location.pathname));
     return;
   }
@@ -766,6 +777,9 @@ export async function approveSameMachineLink(ticket, owner) {
   const enableTimer = setTimeout(() => {
     if (approveBtn.isConnected) approveBtn.disabled = false;
   }, 500);
+  const modalEl = document.querySelector("#modal");
+  const clearEnableTimer = () => clearTimeout(enableTimer);
+  modalEl?.addEventListener("close", clearEnableTimer, { once: true });
 
   approveBtn.addEventListener("click", async (event) => {
     if (!event.isTrusted || approveBtn.disabled) return;
@@ -775,6 +789,8 @@ export async function approveSameMachineLink(ticket, owner) {
       await submit();
     } catch (e) {
       if (e.code === "step_up_required") {
+        clearEnableTimer();
+        modalEl?.removeEventListener("close", clearEnableTimer);
         proof("verify", owner, undefined, false, async (approval) => {
           await submit(approval);
         });
@@ -785,10 +801,19 @@ export async function approveSameMachineLink(ticket, owner) {
     }
   });
 
+  const switchAcctBtn = button("same-machine-switch", "Use a different account", () => {
+    clearEnableTimer();
+    modalEl?.removeEventListener("close", clearEnableTimer);
+    history.replaceState(null, "", location.pathname + "?approve-link=" + encodeURIComponent(ticket));
+    accountDialog();
+  });
+  switchAcctBtn.type = "button";
+
   const cancelBtn = button("same-machine-cancel", "Cancel", () => {
-    clearTimeout(enableTimer);
+    clearEnableTimer();
+    modalEl?.removeEventListener("close", clearEnableTimer);
     history.replaceState(null, "", location.pathname);
-    document.querySelector("#modal")?.close();
+    modalEl?.close();
   });
   cancelBtn.type = "button";
 }
@@ -802,6 +827,7 @@ export function openSameMachineApprovalListener(owner) {
       const msg = event?.data;
       if (!msg || typeof msg !== "object" || msg.origin !== location.origin) return;
       if (typeof msg.ticket !== "string" || !/^[a-f0-9]{64}$/.test(msg.ticket)) return;
+      if (document.querySelector("#modal")?.open) return;
       approveSameMachineLink(msg.ticket, owner);
     };
   } catch {

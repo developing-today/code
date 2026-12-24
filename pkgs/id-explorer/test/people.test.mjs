@@ -81,6 +81,9 @@ test("oracle: multi-line profile description normalizes CRLF, enforces 1000-char
   assert.equal((await call(a,{op:"profile",owner:a,alias:"Moss",hue:12,description:"x".repeat(1001)})).status,400);
   assert.equal((await call(a,{op:"profile",owner:a,alias:"Moss",hue:12,description:"bad\u202ebidi"})).status,400);
   assert.equal((await call(a,{op:"profile",owner:a,alias:"Moss",hue:12,description:"bad\u0007bell"})).status,400);
+  for(const ch of ["\u200B","\u2060","\uFEFF","\u2028","\u2029"]){
+    assert.equal((await call(a,{op:"profile",owner:a,alias:"Moss",hue:12,description:"bad"+ch+"char"})).status,400);
+  }
   assert.equal((await call(a,{op:"profile",owner:a,alias:"Moss",hue:12,description:123})).status,400);
 
   // Accept 1000 chars and normalize CRLF -> LF, trim outer whitespace.

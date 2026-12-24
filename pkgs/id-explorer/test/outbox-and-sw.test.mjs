@@ -163,7 +163,7 @@ test("store/sw.js install precaches default genre cabinet icon, publish.mjs, and
   ];
   for (const url of expected) {
     assert.ok(fetchCalls.includes(url), `Expected install to fetch ${url}`);
-    // Response.type in Node mock is "default" rather than "basic", so verify install attempted fetch into v5 shell cache.
+    // Response.type in Node mock is "default" rather than "basic", so verify install attempted fetch into v6 shell cache.
   }
   assert.equal(stores.has("id-launchpad-shell-v6"), true);
 });

@@ -17,7 +17,7 @@ const reply=(data,status=200)=>Response.json(data,{status,headers:{"cache-contro
 const problem=(error,status=400)=>reply({error},status);
 const exact=(data,keys)=>Object.keys(data).every(k=>keys.includes(k));
 const name=value=>typeof value==="string" && value.length<=48 ? value.normalize("NFC").trim() : null;
-const UNSAFE_DESC_RE=/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/u;
+const UNSAFE_DESC_RE=/[\p{Cc}\p{Cs}\p{Bidi_Control}\u200B\u2060\uFEFF\u2028\u2029]/u;
 export const MAX_DESCRIPTION=1000;
 export function normalizeDescription(value){
   if(typeof value!=="string")return {ok:false,error:"Description must be text."};

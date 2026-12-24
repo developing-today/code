@@ -20,7 +20,7 @@ const guest = {id:"u-"+"0".repeat(64),admin:false,guest:true};
 const LINK_RELATION_SET = new Set(LINK_RELATIONS);
 const SAME_MACHINE_TTL = 120000;
 const FRESH_SESSION_MS = 600_000;
-const UNSAFE_LABEL_RE = /[\p{Cc}\p{Cs}\p{Bidi_Control}]/u;
+const UNSAFE_LABEL_RE = /[\p{Cc}\p{Cs}\p{Bidi_Control}\u200B\u2060\uFEFF\u2028\u2029]/u;
 const validPort = p => Number.isInteger(p) && p >= 1024 && p <= 65535;
 function normalizeSourceLabel(value) {
   if (typeof value !== "string") return { ok: false, error: "Source label must be text." };
@@ -315,6 +315,11 @@ export class PublisherAccounts {
         if (!row || who.id === row.device || (row.app_id !== row.device && row.app_id !== who.id)) {
           return reply({ code: "link_request_unavailable", error: "This link request expired or cannot be approved by this account." }, 409);
         }
+        const previewFlow = "same-approve:" + ticket + ":" + session;
+        this.sql("DELETE FROM login_nonce WHERE flow=?", previewFlow);
+        if (this.sql("SELECT count(*) AS n FROM login_nonce")[0].n >= 512) {
+          return reply({ error: "Approval service is busy. Try again shortly." }, 429);
+        }
         const ttl = Math.max(1000, Math.min(row.expires, Date.now() + SAME_MACHINE_TTL) - Date.now());
         const approvalNonce = issue("same-approve:" + ticket, who.id, ttl);
         const [badge] = await Promise.all([matchBadge(ticket)]);
@@ -434,6 +439,9 @@ export class PublisherAccounts {
         }
         if (peer!==row.browser_id) return changed();
         const hasSignature = typeof response.signature === "string" && response.signature.length > 0;
+        if (response?.signature !== undefined && !hasSignature) {
+          return reply({ error: "Invalid device signature." }, 400);
+        }
         if (hasSignature) {
           if (response.id!==row.device.slice(2)) return changed();
           await verifyDevice(response,row.challenge);

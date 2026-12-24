@@ -116,7 +116,7 @@ export function rememberSignOut(out) {
 export function automaticRoute(url) {
   return url.protocol==="https:" && /^\/try\/(store|player|super|community)\/(index\.html)?$/.test(url.pathname) &&
     !hasOverride(url.searchParams) &&
-    !["signin","connected","android","pair","native-google","cabinet","switch","logout"].some(k=>url.searchParams.has(k));
+    !["signin","connected","android","pair","native-google","cabinet","switch","logout","approve-link"].some(k=>url.searchParams.has(k));
 }
 let opening;
 export function openDeviceSession() {

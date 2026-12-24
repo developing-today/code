@@ -58,6 +58,7 @@ function link(label, url) {
   a.rel = "noopener noreferrer";
   return a;
 }
+const MAX_NATIVE_B64_BYTES = 8 * 1024 * 1024;
 async function tryNativeDownload({ url, blob, filename, mime } = {}) {
   const bridge = typeof window !== "undefined" ? window.idNativeDownload : null;
   if (!bridge) return false;
@@ -68,6 +69,7 @@ async function tryNativeDownload({ url, blob, filename, mime } = {}) {
       return Boolean(await bridge.downloadUrl(abs.href, filename || "", mime || ""));
     }
     if (blob && typeof bridge.saveBase64 === "function") {
+      if (blob.size > MAX_NATIVE_B64_BYTES) return false;
       const bytes = new Uint8Array(await blob.arrayBuffer());
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -75,7 +77,8 @@ async function tryNativeDownload({ url, blob, filename, mime } = {}) {
       }
       return Boolean(await bridge.saveBase64(btoa(bin), filename || "download", mime || blob.type || "application/octet-stream"));
     }
-  } catch {
+  } catch (err) {
+    console.warn("native download fallback:", err);
     return false;
   }
   return false;
@@ -2644,6 +2647,8 @@ async function start() {
       accountDialog();
       if (app && params.get("connected")==="1")
         $("#form-error").textContent="Launchpad couldn’t confirm your session. Try another sign-in option.";
+    } else if (params.get("link")==="1" || params.get("manage")==="1") {
+      manageIDs(data.actor.id);
     } else if (document.body.hasAttribute("data-people")) {
       inspectPerson(data.actor.id,data.actor.id);
     } else manageIDs(data.actor.id);

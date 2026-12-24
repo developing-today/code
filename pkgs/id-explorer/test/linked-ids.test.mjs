@@ -30,6 +30,9 @@ test("LINK_RELATIONS, validPersonID, and normalizeLinkNote enforce invariants", 
   assert.equal(normalizeLinkNote("x".repeat(241)).ok, false);
   assert.equal(normalizeLinkNote("line1\nline2").ok, false);
   assert.equal(normalizeLinkNote("a\u202eb").ok, false);
+  for (const ch of ["\u200B", "\u2060", "\uFEFF", "\u2028", "\u2029"]) {
+    assert.equal(normalizeLinkNote("a" + ch + "b").ok, false);
+  }
   assert.equal(normalizeLinkNote(42).ok, false);
 });
 
@@ -140,4 +143,27 @@ test("describeLinks enforces 2-hop privacy and optional profile enrichment witho
   assert.equal(enriched.avatar, "star");
   assert.equal("pet" in enriched, false);
   assert.deepEqual(enriched.supersededBy, []);
+});
+
+test("unlinkWithSessions prunes orphaned peer-to-peer supersedes edges while preserving directly linked edges", t => {
+  const storage = catalogDb();
+  t.after(storage.close);
+  storage.sql.exec("CREATE TABLE IF NOT EXISTS web_sessions (hash TEXT PRIMARY KEY, publisher TEXT, expires INTEGER)");
+  const links = new LinkedIDs(storage);
+  // A links B, C, and D. B and C are NOT directly linked. B and D ARE directly linked.
+  links.join(A, B);
+  links.join(A, C);
+  links.join(A, D);
+  links.join(B, D);
+  // A creates B -> C (unlinked endpoints), B -> D (directly linked endpoints), and A -> D (unrelated to B).
+  assert.equal(links.setSupersedes(A, B, C).ok, true);
+  assert.equal(links.setSupersedes(A, B, D).ok, true);
+  assert.equal(links.setSupersedes(A, A, D).ok, true);
+
+  assert.equal(links.unlinkWithSessions(A, B).ok, true);
+  const remaining = storage.sql.exec("SELECT older_id, newer_id FROM id_supersedes ORDER BY older_id, newer_id").toArray();
+  assert.deepEqual(remaining, [
+    { older_id: A, newer_id: D },
+    { older_id: B, newer_id: D },
+  ]);
 });

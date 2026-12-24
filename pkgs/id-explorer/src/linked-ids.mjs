@@ -14,7 +14,7 @@ export const LINK_RELATIONS = Object.freeze([
 
 const RELATION_SET = new Set(LINK_RELATIONS);
 const GUEST_ID = "u-" + "0".repeat(64);
-const UNSAFE_NOTE_RE = /[\p{Cc}\p{Cs}\p{Bidi_Control}]/u;
+const UNSAFE_NOTE_RE = /[\p{Cc}\p{Cs}\p{Bidi_Control}\u200B\u2060\uFEFF\u2028\u2029]/u;
 
 export const validPersonID = id =>
   typeof id === "string" && /^u-[0-9a-f]{64}$/.test(id) && id !== GUEST_ID;
@@ -229,6 +229,17 @@ export class LinkedIDs {
       this.sql("DELETE FROM id_links WHERE (owner=? AND peer=?) OR (owner=? AND peer=?)",root,peer,peer,root);
       this.sql("DELETE FROM id_link_meta WHERE (owner=? AND peer=?) OR (owner=? AND peer=?)",root,peer,peer,root);
       this.sql("DELETE FROM id_supersedes WHERE (older_id=? AND newer_id=?) OR (older_id=? AND newer_id=?)",root,peer,peer,root);
+      // Clean up orphaned peer-to-peer edges touching peer when endpoints are no longer directly linked.
+      // Tradeoff: without a creator column on id_supersedes, this may also prune an unlinked edge created via a third shared hub.
+      this.sql(
+        `DELETE FROM id_supersedes
+         WHERE (older_id=? OR newer_id=?)
+           AND NOT EXISTS (
+             SELECT 1 FROM id_links l
+             WHERE l.owner=id_supersedes.older_id AND l.peer=id_supersedes.newer_id
+           )`,
+        peer, peer,
+      );
       // Drop switched sessions on all devices, so stale tabs cannot write
       // under a different ID after a disconnect.
       const revoked=this.sql(`SELECT s.hash, a.chosen AS actor FROM web_sessions s

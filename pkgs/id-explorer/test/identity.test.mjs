@@ -495,8 +495,117 @@ test("device-id automaticRoute allows /try/community/, ?profile=1, and ?account=
     "https://id.test/try/store/?signin=1",
     "https://id.test/try/store/?switch=1",
     "https://id.test/try/store/?logout=1",
+    "https://id.test/try/store/?approve-link=" + "b".repeat(64),
     "https://id.test/try/store/?iroh_id=abc",
     "http://id.test/try/community/",
   ];
   for (const u of blocked) assert.equal(automaticRoute(new URL(u)), false, `Expected blocked: ${u}`);
+});
+
+test("Round 2 regressions: link-pending-preview nonce cap, auth_buckets 8/3min, stale session-key step-up, mode='code' no-sig reject, malformed signature, normalizeLinkNote", async t => {
+  const { normalizeLinkNote } = await import("../src/linked-ids.mjs");
+  for (const ch of ["\u200B", "\uFEFF", "\u2028", "\u2029"]) {
+    assert.equal(normalizeLinkNote("a" + ch + "b").ok, false, `Expected note rejection for U+${ch.charCodeAt(0).toString(16)}`);
+  }
+
+  const storage = catalogDb();
+  t.after(storage.close);
+  const accounts = new PublisherAccounts(storage);
+  const origin = "https://id.test";
+  const post = async (command, { cookie = "", bucket = "", secFetchSite = "same-origin" } = {}) => {
+    const body = JSON.stringify(command);
+    const headers = {
+      "content-type": "application/json",
+      "content-length": String(Buffer.byteLength(body)),
+      cookie,
+      origin,
+      "sec-fetch-site": secFetchSite,
+    };
+    const r = await accounts.handle(new Request(origin + "/try/store/auth", { method: "POST", body, headers }), null, bucket);
+    return { status: r.status, cookie: r.headers.get("set-cookie")?.split(";")[0], ...await r.json() };
+  };
+  const key = async () => {
+    const pair = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+    const id = Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("hex");
+    return {
+      id,
+      owner: "u-" + id,
+      sign: async ch => Buffer.from(await crypto.subtle.sign("Ed25519", pair.privateKey, Buffer.from(ch))).toString("hex"),
+    };
+  };
+  const prove = async (k, cookie, params = {}) => {
+    const { ticket, options } = await post({ op: "key", ...params }, { cookie });
+    return post({ op: "finish", ticket, response: { id: k.id, signature: await k.sign(options.challenge) } }, { cookie });
+  };
+  const [a, b, c] = await Promise.all([key(), key(), key()]);
+  const ac = (await prove(a)).cookie;
+  const bc = (await prove(b)).cookie;
+  const cc = (await prove(c)).cookie;
+
+  // 1) Repeated link-pending-preview (520x) keeps <=1 nonce per (ticket, session) so innocent op:key still returns 200.
+  const req = await post({ op: "link-request-same-machine", owner: a.owner }, { cookie: ac });
+  assert.equal(req.status, 200);
+  let lastPreview;
+  for (let i = 0; i < 520; i++) {
+    lastPreview = await post({ op: "link-pending-preview", ticket: req.ticket }, { cookie: bc });
+    assert.equal(lastPreview.status, 200);
+  }
+  const bHash = await accounts.session(new Request(origin, { headers: { cookie: bc } }));
+  const flowRows = storage.sql.exec("SELECT count(*) AS n FROM login_nonce WHERE flow=?", "same-approve:" + req.ticket + ":" + bHash).toArray()[0].n;
+  assert.equal(flowRows, 1);
+  assert.equal((await post({ op: "key" }, { cookie: cc })).status, 200);
+
+  // 2) Malformed response.signature ("" and 123) rejected cleanly with 400 on android-link-connect.
+  assert.equal((await post({
+    op: "link-approve-same-machine",
+    ticket: req.ticket,
+    confirm: true,
+    owner: b.owner,
+    approvalNonce: lastPreview.approvalNonce,
+  }, { cookie: bc })).status, 200);
+  for (const badSig of ["", 123]) {
+    const badRes = await post({
+      op: "android-link-connect",
+      owner: a.owner,
+      peer: b.owner,
+      response: { id: a.id, verifier: req.verifier, signature: badSig },
+    }, { cookie: ac });
+    assert.equal(badRes.status, 400);
+  }
+
+  // 3) Stale-session step_up_required on android-link-connect session-key completion.
+  const aHash = await accounts.session(new Request(origin, { headers: { cookie: ac } }));
+  storage.sql.exec("UPDATE web_sessions SET expires=? WHERE hash=?", Date.now() + 3600_000, aHash);
+  const staleRes = await post({
+    op: "android-link-connect",
+    owner: a.owner,
+    peer: b.owner,
+    response: { verifier: req.verifier },
+  }, { cookie: ac });
+  assert.equal(staleRes.status, 409);
+  assert.equal(staleRes.code, "step_up_required");
+
+  // 4) mode='code' rejects android-link-connect without signature.
+  const codeReq = await post({ op: "android-link-start", owner: c.owner, peer: c.owner }, { cookie: cc });
+  assert.equal(codeReq.status, 200);
+  assert.equal((await post({ op: "android-link-review", ticket: codeReq.ticket, owner: b.owner, response: { code: codeReq.code } }, { cookie: bc })).status, 200);
+  const bVer = await prove(b, bc, { step: "verify", owner: b.owner });
+  assert.equal((await post({ op: "android-link-approve", ticket: codeReq.ticket, owner: b.owner, approval: bVer.approval }, { cookie: bc })).status, 200);
+  const noSigCode = await post({
+    op: "android-link-connect",
+    owner: c.owner,
+    peer: b.owner,
+    response: { verifier: codeReq.verifier },
+  }, { cookie: cc });
+  assert.equal(noSigCode.status, 409);
+
+  // 5) auth_buckets 8-per-3-min rate limit with non-empty bucket on link-request-same-machine.
+  const bucketKey = "ip:203.0.113.42";
+  for (let i = 0; i < 8; i++) {
+    const okReq = await post({ op: "link-request-same-machine", owner: c.owner }, { cookie: cc, bucket: bucketKey });
+    assert.equal(okReq.status, 200, `Expected attempt ${i + 1} to succeed`);
+  }
+  const limited = await post({ op: "link-request-same-machine", owner: c.owner }, { cookie: cc, bucket: bucketKey });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.code, "pairing_rate_limited");
 });

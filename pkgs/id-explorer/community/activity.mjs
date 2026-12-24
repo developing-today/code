@@ -185,7 +185,7 @@ function mount(button) {
       older.disabled = !Number.isSafeInteger(next) || next <= 0 ||
         (pages.length > 0 && next >= pages.at(-1));
       pager.hidden = newer.disabled && older.disabled;
-      status.textContent = rows.length ? "Page " + (pages.length + 1) + " · Newest first · Opens in a new tab" :
+      status.textContent = rows.length ? "Page " + (pages.length + 1) + " · Newest first" :
         !older.disabled ? "No matches in this range. Choose Older to keep looking." :
         pages.length ? "No older activity." : "No public activity here yet.";
       if (paging && rows.length) list.focus();
