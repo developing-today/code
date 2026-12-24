@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-MB kind/bug tranche 30 guards (#1241 #14048 #16096 #16006)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_provider_warning_freshness_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_push_endpoint_pruning_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_metadata_store_migration_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_parked_task_condition_guard.py' -v
+          python3 scripts/provider_warning_freshness_guard.py
+          python3 scripts/push_endpoint_pruning_guard.py
+          python3 scripts/metadata_store_migration_guard.py
+          python3 scripts/parked_task_condition_guard.py
+          echo LANE-MB-VERIFY-PASS
       - name: lane-MC priority/high tranche 21 guards (#9429 #9450 #10192 #27932)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_field_ownership_auth_guard.py' -v
