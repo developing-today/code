@@ -193,6 +193,31 @@ for browser behavior. The generated HTML is self-contained for solo play.
 See [live app hosts](../book/development/app-development.md#run-a-live-app)
 for multiplayer, native world timers and terminal replay.
 
+## Start a seeded game or a calculator
+
+```sh
+python3 scripts/roc-kit.py new examples/trail-hunt --template game
+python3 scripts/roc-kit.py new examples/tally --template tool
+```
+
+`--template game` starts from
+[Number Hunt](../examples/roc-kit-game/core/App.roc). It is a seeded round
+whose save is the seed, the level and the accepted keys, restored by replay
+with `Tape.replay`. Its records come from `Record.completion`. In a terminal,
+press `+` or `-` to move the guess and `x` to check it, and enter `level 2`
+before the first move for a wider range.
+
+`--template tool` starts from the packaged
+[Coffee Brew Ratio](../apps/coffee-brew-ratio/core/App.roc) app, renamed. It
+already has presets, history, A/B pins, undo and redo, and CSV, Markdown,
+JSON and graph export from `id-utility-kit`. Try `brew 30 15`,
+`preset save strong`, `pin a` and `export md`. Replace `apply` and `lines`
+with your own calculation.
+
+Both build like any other project, and
+[Roc app conventions](../book/reference/roc-app-conventions.md) lists the
+kits they use.
+
 ## Build and iterate
 
 Use a Linux x86-64 Fleet runner with the [pinned compiler](../nix/roc-version),
