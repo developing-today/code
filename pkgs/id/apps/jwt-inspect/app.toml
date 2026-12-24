@@ -3,6 +3,8 @@ id = "jwt-inspect"
 name = "JWT Structure Inspector"
 version = "0.1.0"
 description = "Decode a JWT's header and payload as JSON, explain its claims and check expiry against a chosen time, without verifying the signature."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
 
 [program]
 kind = "roc-world"
@@ -13,7 +15,7 @@ mode = "adapter"
 route = "/jwt-inspect"
 
 [platforms]
-supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
 default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/jwt-inspect-web.wasm"

@@ -50,7 +50,9 @@ so the ancestor / on-origin checks read fresh refs.
 
 ## Schedule
 
-`systemd/worktree-janitor.timer` (user systemd, every 6 hours) via
+`systemd/worktree-janitor.timer` (user systemd, every 6 hours at
+`OnCalendar=*-*-* 01,07,13,19:23:00` + `RandomizedDelaySec=10m`,
+`Persistent=true`) via
 `systemd/install-units.sh`, which installs the script as
 `~/.local/bin/worktree-janitor` and enables the timer — the same
 shape as the cargo-target-janitor. Registered in

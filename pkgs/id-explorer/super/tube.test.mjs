@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {machine,address,directory,warehouse,replayTrip,WAREHOUSE_W,WAREHOUSE_H,ENTRY_IRIS_OFFSET,dot,routeTrip,fitLabel,drawWarehouseItem} from './tube.mjs'
+import {machine,address,directory,warehouse,replayTrip,WAREHOUSE_W,WAREHOUSE_H,ENTRY_IRIS_OFFSET,dot,routeTrip,fitLabel,drawWarehouseItem,matchesWarehouseQuery} from './tube.mjs'
 
 function model() {
   const player={x:0,y:0}, catalog=Array.from({length:4100},(_,i)=>({title:'Game '+i,id:'g'+i}))
@@ -188,10 +188,11 @@ test('ORA-TUBE-ADDR • S12.26 signed integer grammar, -0 normalization and 2-di
     }
   }
   const src=readFileSync(new URL('./tube.mjs',import.meta.url),'utf8')
+  const fixturesCss=readFileSync(new URL('./fixtures.css',import.meta.url),'utf8')
   assert.match(src,/aria-label="X" type="text" inputmode="text" autocomplete="off" spellcheck="false" required/)
   assert.match(src,/aria-label="Y" type="text" inputmode="text" autocomplete="off" spellcheck="false" required/)
   assert.doesNotMatch(src,/maxlength="12"/)
-  assert.match(src,/width:calc\(2ch \+ 10px\)/)
+  assert.match(fixturesCss,/width:\s*calc\(2ch \+ 10px\)/)
 })
 
 test('ORA-TUBE-SMOOSH • S12.11 large avatars smoosh to tube width while small, medium and unknown stay uncompressed',()=>{
@@ -455,6 +456,18 @@ test('ORA-TUBE-FREIGHT-FAIL-CLOSED • F-R3-1 throwing api.freight() fails close
   mapFail='second';mapCalls=0
   assert.doesNotThrow(()=>mapH.floor.act(mapH.floor.objects(0,0).find(o=>o.kind==='terminal')))
 
+  // Losing a socket while opening the station must never crash the action.
+  mapH.api.close()
+  mapFail='all'
+  assert.doesNotThrow(()=>mapH.floor.act(mapH.floor.objects(0,0).find(o=>o.kind==='terminal')))
+  assert.equal(mapH.messages.at(-1),'Maintenance')
+  mapFail='none'
+  for(const send of [()=>false,()=>{throw Error('socket closed')}]){
+    mapH.api.registerStation=send
+    assert.doesNotThrow(()=>mapH.floor.act(mapH.floor.objects(0,0).find(o=>o.kind==='terminal')))
+    assert.equal(mapH.slots.div.textContent,'MAINTENANCE')
+    mapH.api.close()
+  }
   // Missing api.freight (non-throwing mock environment) still warns once and lets OK emit transit.
   const noFreight=makeHarness(undefined)
   t.after(()=>noFreight.api.close())
@@ -618,4 +631,88 @@ test('ORA-TUBE-STEP-CLEAR • #28269 step() handles NaN/negative dt safely and a
   for(let i=0;i<52;i++)floor.step(0.1)
   assert.equal(floor.riding(),false)
   assert.deepEqual(player,{x:WAREHOUSE_W,y:0})
+})
+
+test('oracle: matchesWarehouseQuery matches title, id, address, slot, primaryGenre, and secondary genres safely',()=>{
+  const entry={
+    title:'Burrow Bell',
+    id:'burrow-bell',
+    address:'1. 0.',
+    slot:7,
+    primaryGenre:'roguelike',
+    genres:['roguelike','Dungeon','puzzle'],
+  }
+  // Empty / whitespace / nullish queries match everything, even null entries.
+  for(const q of ['', '   ', '\t\n', null, undefined]){
+    assert.equal(matchesWarehouseQuery(entry,q),true)
+    assert.equal(matchesWarehouseQuery(null,q),true)
+    assert.equal(matchesWarehouseQuery(undefined,q),true)
+  }
+  // Direct field matches (case-insensitive + trimmed).
+  assert.equal(matchesWarehouseQuery(entry,'  BURROW  '),true,'title match')
+  assert.equal(matchesWarehouseQuery(entry,'bell'),true,'partial title match')
+  assert.equal(matchesWarehouseQuery(entry,'burrow-BELL'),true,'id match')
+  assert.equal(matchesWarehouseQuery(entry,' 1. 0. '),true,'address string match')
+  assert.equal(matchesWarehouseQuery(entry,'7'),true,'numeric slot match')
+  assert.equal(matchesWarehouseQuery({...entry,slot:'B-12'},'b-12'),true,'string slot match')
+  assert.equal(matchesWarehouseQuery(entry,'ROGUELIKE'),true,'primaryGenre match')
+  assert.equal(matchesWarehouseQuery(entry,'dungeon'),true,'secondary genre match (mixed case)')
+  assert.equal(matchesWarehouseQuery(entry,'  Puzzle '),true,'secondary genre match (trimmed)')
+  // Point-object address support.
+  assert.equal(matchesWarehouseQuery({title:'Deck',address:{x:3,y:14}},'3. 14.'),true,'point address match')
+  // Non-matching queries return false.
+  assert.equal(matchesWarehouseQuery(entry,'racing'),false)
+  assert.equal(matchesWarehouseQuery(entry,'9. 9.'),false)
+  // Missing / null / malformed fields handled cleanly without throwing.
+  assert.equal(matchesWarehouseQuery(null,'roguelike'),false)
+  assert.equal(matchesWarehouseQuery(undefined,'roguelike'),false)
+  assert.equal(matchesWarehouseQuery('not-an-object','roguelike'),false)
+  const sparse={title:null,id:undefined,address:null,slot:NaN,primaryGenre:null,genres:[null,42,'Card']}
+  assert.equal(matchesWarehouseQuery(sparse,'card'),true)
+  assert.equal(matchesWarehouseQuery(sparse,'nan'),false)
+  assert.equal(matchesWarehouseQuery(sparse,'utility'),false)
+  assert.equal(matchesWarehouseQuery({genres:'not-an-array'},'arcade'),false)
+})
+
+test('oracle: warehouse kiosk displays primaryGenre suffix and filters by genre metadata without inline style tags',t=>{
+  const saved=globalThis.document
+  globalThis.document={createElement:()=>({})}
+  const player={x:0,y:0}
+  const catalog=[
+    {id:'burrow-bell',title:'Burrow Bell',primaryGenre:'roguelike',genres:['roguelike','rpg']},
+    {id:'plain-app',title:'Plain App'},
+  ]
+  const ctx=new Proxy({},{get:()=>()=>{}})
+  const form={elements:[{},{},{},{},{}]}
+  const slots={div:{},canvas:{getContext:()=>ctx},form,aside:{children:[{},{}]},'[type=search]':{value:''},nav:{rows:[],append(b){this.rows.push(b)},replaceChildren(){this.rows=[]}}}
+  let onClose
+  const api={
+    player,catalog,people:()=>[],online:()=>true,local:(k,f)=>f,save:()=>{},
+    panel:()=>({querySelector:s=>slots[s.slice(9)]}),onClose:fn=>{onClose=fn},close:()=>onClose?.(),
+    say:()=>{},sound:()=>{},transit:()=>{},launch:()=>{},
+  }
+  const floor=warehouse(api)
+  t.after(()=>{api.close();if(saved)globalThis.document=saved;else delete globalThis.document})
+  const tube=floor.objects(player.x,player.y).find(v=>v.kind==='tube')
+  floor.act(tube);floor.act(tube);floor.act(tube)
+  assert.equal(slots.nav.rows.length,2)
+  assert.match(slots.nav.rows[0].textContent,/Burrow Bell · roguelike/)
+  assert.doesNotMatch(slots.nav.rows[1].textContent,/·/)
+  // Search matches secondary genre even though it is not shown in the button text.
+  slots['[type=search]'].value='  RPG  '
+  slots['[type=search]'].oninput()
+  assert.equal(slots.nav.rows.length,1)
+  assert.match(slots.nav.rows[0].textContent,/Burrow Bell/)
+  // Search by primaryGenre also matches.
+  slots['[type=search]'].value='roguelike'
+  slots['[type=search]'].oninput()
+  assert.equal(slots.nav.rows.length,1)
+  // Search by id also matches.
+  slots['[type=search]'].value='plain-app'
+  slots['[type=search]'].oninput()
+  assert.equal(slots.nav.rows.length,1)
+  assert.match(slots.nav.rows[0].textContent,/Plain App/)
+  // Zero inline <style> tags or runtime style injection in tube.mjs.
+  const src=readFileSync(new URL('./tube.mjs',import.meta.url),'utf8')
+  assert.doesNotMatch(src,/<style\b/i)
 })

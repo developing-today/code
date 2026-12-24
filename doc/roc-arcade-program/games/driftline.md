@@ -4,18 +4,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `driftline` |
-| **Title** | Driftline |
-| **Status** | `prototype` |
-| **Type** | `platform-demo` |
-| **Genre / Tags / Era** | Real-time arcade steering / live-room demo; lockstep, WebAssembly, multiplayer; modern-arcade |
-| **Catalog Issue(s)** | #28437, #28450 (Set 5), #28444 (latency targets) |
-| **Program Issue(s)** | #28315, #27657, #27692 |
-| **Code Location** | `pkgs/id-explorer/ (built artifact `built/try/live/driftline.wasm`; tests `test/live-room.test.mjs`, `test/live-session.test.mjs`)` |
-| **Drive Provenance** | Baseline Super/warehouse spec (`1BaVg2Q7_RGFIbxw2ObwsYUhuToUq86xcZM6MLc_u6mM`); `pkgs/id-explorer/README.md:63` (`LIVE_WASM=built/try/live/driftline.wasm`). |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Slug**               | `driftline`                                                                                                                                                  |
+| **Title**              | Driftline                                                                                                                                                    |
+| **Status**             | `prototype`                                                                                                                                                  |
+| **Type**               | `platform-demo`                                                                                                                                              |
+| **Genre / Tags / Era** | Real-time arcade steering / live-room demo; lockstep, WebAssembly, multiplayer; modern-arcade                                                                |
+| **Catalog Issue(s)**   | #28437, #28450 (Set 5), #28444 (latency targets)                                                                                                             |
+| **Program Issue(s)**   | #28315, #27657, #27692                                                                                                                                       |
+| **Code Location**      | `pkgs/id-explorer/ (built artifact `built/try/live/driftline.wasm`; tests `test/live-room.test.mjs`, `test/live-session.test.mjs`)`                          |
+| **Drive Provenance**   | Baseline Super/warehouse spec (`1BaVg2Q7_RGFIbxw2ObwsYUhuToUq86xcZM6MLc_u6mM`); `pkgs/id-explorer/README.md:63` (`LIVE_WASM=built/try/live/driftline.wasm`). |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                                                                                 |
 
 ## Core Concept
 
@@ -45,11 +45,11 @@ Compact real-time Wasm live-room game/demo used to verify the browser live-room 
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Transport | WebSocket deltas batched per tick |
-| Latency target | `10 ms` same-metro room DO; `< 1 ms` local prediction apply (`#28444`) |
-| Current CI smoke | `test/live-room.test.mjs` + `test/live-session.test.mjs` |
+| Field            | Value / Target                                                         |
+| ---------------- | ---------------------------------------------------------------------- |
+| Transport        | WebSocket deltas batched per tick                                      |
+| Latency target   | `10 ms` same-metro room DO; `< 1 ms` local prediction apply (`#28444`) |
+| Current CI smoke | `test/live-room.test.mjs` + `test/live-session.test.mjs`               |
 
 ## UX & Accessibility Rules
 

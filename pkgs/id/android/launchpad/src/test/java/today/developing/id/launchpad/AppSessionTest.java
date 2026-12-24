@@ -76,6 +76,39 @@ public class AppSessionTest {
         assertSame(AppSession.UNVERIFIED, AppSession.fromJson(null));
         assertSame(AppSession.UNVERIFIED, AppSession.fromJson(""));
         assertSame(AppSession.UNVERIFIED, AppSession.fromJson("{not-json"));
-        assertSame(AppSession.UNVERIFIED, AppSession.fromJson(" ".repeat(4097)));
+        assertSame(AppSession.UNVERIFIED, AppSession.fromJson(" ".repeat(AppSession.MAX_RESPONSE_BYTES + 1)));
+    }
+
+    @Test public void validationCookieHeaderAndStatePredicatesMatchOracle() {
+        String validId = "u-" + "0".repeat(56) + "deadbeef";
+        String validToken = "a".repeat(64);
+        assertTrue(AppSession.isValidUserId(validId));
+        assertFalse(AppSession.isValidUserId(null));
+        assertFalse(AppSession.isValidUserId("u-" + "A".repeat(64)));
+        assertFalse(AppSession.isValidUserId("d-" + "0".repeat(64)));
+        assertEquals("deadbeef", AppSession.accountTail(validId));
+        assertNull(AppSession.accountTail("invalid"));
+
+        assertTrue(AppSession.isValidSessionToken(validToken));
+        assertFalse(AppSession.isValidSessionToken(null));
+        assertFalse(AppSession.isValidSessionToken("A".repeat(64)));
+        assertEquals(AppSession.SESSION_COOKIE_NAME + "=" + validToken, AppSession.cookieHeader(validToken));
+        assertNull(AppSession.cookieHeader("short"));
+
+        assertTrue(AppSession.GUEST.isGuest());
+        assertFalse(AppSession.GUEST.isChecking());
+        assertFalse(AppSession.GUEST.isUnverified());
+        assertTrue(AppSession.CHECKING.isChecking());
+        assertFalse(AppSession.CHECKING.isGuest());
+        assertTrue(AppSession.UNVERIFIED.isUnverified());
+        assertFalse(AppSession.UNVERIFIED.isGuest());
+
+        AppSession active = AppSession.fromJson("{\"id\":\"" + validId + "\"}");
+        assertFalse(active.isGuest());
+        assertFalse(active.isChecking());
+        assertFalse(active.isUnverified());
+        assertTrue(active.toString().contains("signedIn=true"));
+        assertTrue(active.toString().contains("#deadbeef"));
+        assertFalse(active.toString().contains(validId));
     }
 }

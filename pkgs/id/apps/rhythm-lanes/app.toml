@@ -3,6 +3,8 @@ id = "rhythm-lanes"
 name = "Rhythm Lanes"
 version = "0.1.0"
 description = "Tap notes falling down four lanes on a seeded beat chart, judged by tick for perfect, good and miss with combo scoring."
+primary_genre = "arcade"
+genres = ["arcade", "action"]
 
 [program]
 kind = "roc-world"

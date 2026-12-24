@@ -283,55 +283,58 @@ it is — a valid world capability, minted by the host's admin with
 
 ## CLI Commands
 
-| Command         | Aliases                        | Description                                             |
-| --------------- | ------------------------------ | ------------------------------------------------------- |
-| `serve`         |                                | Start server for peer requests                          |
-| `publish`       |                                | Publish a program (world) on the running `id serve`     |
-| `unpublish`     |                                | Remove a dynamic publication from the running serve     |
-| `publications`  |                                | List the running serve node's dynamic publications      |
-| `repl`          | `shell`                        | Interactive REPL with pipes and subshells               |
-| `put`           | `in`, `add`, `store`, `import` | Store files in blob store                               |
-| `put-hash`      |                                | Store content by hash only (no named tag)               |
-| `send`          |                                | Copy a file from one server to another                  |
-| `get`           |                                | Retrieve files by name or hash                          |
-| `get-hash`      |                                | Retrieve file by hash with explicit output path         |
-| `cat`           | `output`, `out`                | Output file content to stdout                           |
-| `show`          | `view`                         | Find file by pattern and output content                 |
-| `peek`          |                                | Preview with configurable head/tail lines               |
-| `find`          |                                | Find files by query, optionally output content          |
-| `search`        |                                | Search files and list all matches                       |
-| `list`          |                                | List all stored files                                   |
-| `tag`           | `label`, `link`                | Manage metadata tags on files                           |
-| `migrate-tags`  | `migrate`                      | Add name/file auto-tags to existing files               |
-| `id`            |                                | Print local node public ID                              |
-| `key`           |                                | Export or import a passphrase-wrapped identity key      |
-| `keyset`        |                                | Show or change the identity's admin and device keys     |
-| `setup`         |                                | Create a native ID: key, recovery codes, genesis        |
-| `peers`         |                                | Discover and list known peers                           |
-| `world`         |                                | Mint invites for, and join, multiplayer worlds          |
-| `join`          |                                | Join a world from one `id://ticket` invitation          |
-| `share`         |                                | Mint a signed-release `id://ticket` for a named world   |
-| `gallery`       |                                | Administer a program gallery directory                  |
-| `registry`      |                                | Browse, search and show worlds in registry lists        |
-| `shell-listing` |                                | Publish, inspect and attest signed shell listings       |
-| `petname`       |                                | List the petnames one owner gave, read-only             |
-| `login`         |                                | Login bindings, challenge proofs and key unlock         |
-| `match-audit`   |                                | Export and verify signed match-audit v0 logs            |
-| `moderation`    |                                | Sign, inspect and resolve moderation labels             |
-| `walk`          |                                | The #9106 walking skeleton, driven by hand              |
-| `host`          |                                | Host mode: run a data root of worlds and operate it     |
-| `mcp`           |                                | Serve ID's general MCP gateway over stdio               |
-| `group`         |                                | Groups: create, policy, add, remove, roles, join        |
-| `delegate`      |                                | Grant a delegate a scope in a group                     |
-| `revoke`        |                                | Revoke a delegation by its grant event ID               |
-| `doc`           |                                | Publish documents; list events/frontier/history         |
-| `claim`         |                                | Tag claims on any subject (set, clear, search)          |
-| `compact`       |                                | Reclaim live-class event bytes (one retention pass)     |
+| Command         | Aliases                        | Description                                                    |
+| --------------- | ------------------------------ | -------------------------------------------------------------- |
+| `serve`         |                                | Start server for peer requests                                 |
+| `publish`       |                                | Publish a program (world) on the running `id serve`            |
+| `unpublish`     |                                | Remove a dynamic publication from the running serve            |
+| `publications`  |                                | List the running serve node's dynamic publications             |
+| `repl`          | `shell`                        | Interactive REPL with pipes and subshells                      |
+| `put`           | `in`, `add`, `store`, `import` | Store files in blob store                                      |
+| `put-hash`      |                                | Store content by hash only (no named tag)                      |
+| `send`          |                                | Copy a file from one server to another                         |
+| `get`           |                                | Retrieve files by name or hash                                 |
+| `get-hash`      |                                | Retrieve file by hash with explicit output path                |
+| `cat`           | `output`, `out`                | Output file content to stdout                                  |
+| `show`          | `view`                         | Find file by pattern and output content                        |
+| `peek`          |                                | Preview with configurable head/tail lines                      |
+| `find`          |                                | Find files by query, optionally output content                 |
+| `search`        |                                | Search files and list all matches                              |
+| `list`          |                                | List all stored files                                          |
+| `tag`           | `label`, `link`                | Manage metadata tags on files                                  |
+| `migrate-tags`  | `migrate`                      | Add name/file auto-tags to existing files                      |
+| `id`            |                                | Print local node public ID                                     |
+| `key`           |                                | Export or import a passphrase-wrapped identity key             |
+| `keyset`        |                                | Show or change the identity's admin and device keys            |
+| `setup`         |                                | Create a native ID: key, recovery codes, genesis               |
+| `peers`         |                                | Discover and list known peers                                  |
+| `world`         |                                | Mint invites for, and join, multiplayer worlds                 |
+| `join`          |                                | Join a world from one `id://ticket` invitation                 |
+| `share`         |                                | Mint a signed-release `id://ticket` for a named world          |
+| `gallery`       |                                | Administer a program gallery directory                         |
+| `registry`      |                                | Browse, search and show worlds in registry lists               |
+| `shell-listing` |                                | Publish, inspect and attest signed shell listings              |
+| `petname`       |                                | List the petnames one owner gave, read-only                    |
+| `login`         |                                | Login bindings, challenge proofs and key unlock                |
+| `match-audit`   |                                | Export and verify signed match-audit v0 logs                   |
+| `moderation`    |                                | Sign, inspect and resolve moderation labels                    |
+| `walk`          |                                | The #9106 walking skeleton, driven by hand                     |
+| `host`          |                                | Host mode: run a data root of worlds and operate it            |
+| `mcp`           |                                | Serve ID's general MCP gateway over stdio                      |
+| `group`         |                                | Groups: create, policy, add, remove, roles, join               |
+| `delegate`      |                                | Grant a delegate a scope in a group                            |
+| `revoke`        |                                | Revoke a delegation by its grant event ID                      |
+| `doc`           |                                | Publish documents; list events/frontier/history                |
+| `claim`         |                                | Tag claims on any subject (set, clear, search)                 |
+| `compact`       |                                | Reclaim live-class event bytes (one retention pass)            |
+| `backup`        |                                | Whole-node streaming `IDBUNDLE/2` backup, verify, sync         |
+| `restore`       |                                | Atomically verify and restore an `IDBUNDLE/2` archive          |
+| `instance`      |                                | Manage persistent game/utility instances and replays           |
 | `graph`         |                                | Evaluate app plans, query and share portable graph collections |
-| `nav`           |                                | Navigate the typed object graph (links, threads, paths) |
-| `talk`          |                                | Talk pages: post on and list an object's discussion     |
-| `hosted`        |                                | Push to and pull from a hosted instance over the bridge |
-| `writer-sets`   |                                | Writer sets in the event store (show, expand, discover) |
+| `nav`           |                                | Navigate the typed object graph (links, threads, paths)        |
+| `talk`          |                                | Talk pages: post on and list an object's discussion            |
+| `hosted`        |                                | Push to and pull from a hosted instance over the bridge        |
+| `writer-sets`   |                                | Writer sets in the event store (show, expand, discover)        |
 
 ### Tag Subcommands
 
@@ -355,6 +358,36 @@ Search uses structured query terms (space-separated, ANDed together):
 | `bare`      | Case-insensitive search across all fields | `readme`      |
 
 Quoted strings work in key:value position: `"key:":":value"` matches key `key:` with value `:value`.
+
+### Discover a room and its services
+
+Build the `id-discover` binary from `id-cli`. For a direct, local example,
+start a directory in one terminal and copy its printed endpoint ID.
+
+```sh
+id-discover announce --listen 127.0.0.1:48701 --service room:arcade \
+  --service presence:arcade --service board:arcade
+```
+
+In another terminal, replace `ENDPOINT` with that ID.
+
+```sh
+id-discover seek --service room:arcade --peer ENDPOINT \
+  --addr 127.0.0.1:48701 --room-services --watch
+```
+
+The direct form performs no public lookup. To explicitly discover public rooms
+instead, build with the `dht` feature and replace `--peer ENDPOINT --addr
+127.0.0.1:48701` with `--dht`. Only the room selector goes to Mainline.
+
+Each JSON snapshot includes the room's endpoint, service and expiry. With
+`--room-services`, each room also has a `services` array. The client checks
+`presence:arcade`, `board:arcade` and `replay:arcade` on that same authenticated
+Iroh connection. This example returns presence and board hints. Missing or
+timed-out replies leave the room visible. Discard each entry at its own
+`expires_at` (Unix seconds) and discard all its services when the room expires.
+A hint means the operator advertised a selector. It provides no player count,
+verification of scores or guarantee that the advertised application is reachable.
 
 ## REPL
 
@@ -437,25 +470,43 @@ src/                     # The `id` facade crate: entry point and node bootstrap
 ├── main.rs              # Entry point
 └── lib.rs               # Library exports, node bootstrap
 
-crates/                  # The workspace crates the facade composes
-├── id-cli/              # Clap argument definitions, command implementations,
-│                        # REPL, server config
-├── id-core/             # Core types and abuse/budget policy
-├── id-store/            # Blob/content store, metadata tags (alpha/omega dual-index)
-├── id-events/           # Signed event store: ingest, chains, forks, range sync
-├── id-sync/             # Peer sync
-├── id-web/              # Web UI server (routes, collab, tags WS, world bridge,
-│                        # security layer)
-├── id-worlds/           # Worlds: sessions, journal, runtime
-├── id-caps/             # Capability surface and the MCP bridge
-├── id-groups/           # Groups
-├── id-directory/        # Directory
-├── id-config/           # Configuration
-├── id-currency-registry/ # Currency registry
-├── id-render/           # Rendering
-├── id-native-shell/     # Native shell
-├── id-hw-shell/         # Hardware shell
-└── id-import-notion/    # Notion importer
+crates/                       # Workspace crates in pkgs/id/Cargo.toml
+├── id-cli/                   # Clap argument definitions, command implementations,
+│                             # REPL, server config
+├── id-core/                  # Core types and abuse/budget policy
+├── id-store/                 # Blob/content store, metadata tags (alpha/omega dual-index)
+├── id-events/                # Signed event store: ingest, chains, forks, range sync
+├── id-sync/                  # Peer sync
+├── id-web/                   # Web UI server (routes, collab, tags WS, world bridge,
+│                             # security layer)
+├── id-worlds/                # Worlds: sessions, journal, runtime
+├── id-caps/                  # Capability surface and the MCP bridge
+├── id-grants/                # Selective-sharing grants model
+├── id-groups/                # Groups
+├── id-directory/             # Directory
+├── id-config/                # Configuration
+├── id-currency-registry/     # Currency registry
+├── id-transport-nats/        # NATS JetStream-shaped message-stream adapter
+├── id-render/                # Rendering-pipeline compiler core
+├── id-platform-html/         # Standalone HTML5 + WASM platform for pure Roc apps
+├── id-platform-gopher/       # Standalone RFC 1436 Gopher platform server
+├── id-platform-gemini/       # Standalone TLS Gemini (gemini://) platform server
+├── id-client/                # Client-only Rust facade for native Android client
+├── id-pg/                    # Postgres-over-HTTP (PostgREST) foreign-store adapter
+├── id-bridge-irc/            # IRC reference bridge core
+├── id-import-notion/         # Notion importer
+├── id-import-local/          # Local text companion intake manifest importer
+├── id-import-atproto/        # Read-only AT Protocol importer
+├── id-native-shell/          # Native shell (non-default member)
+├── id-hw-shell/              # Hardware shell (non-default member)
+├── id-tui-shell/             # Terminal (TUI) shell (non-default member)
+├── id-pcap/                  # ID-PCAP-v1 phase capture writer/reader (non-default)
+├── id-android-remote/        # Android Iroh remote-drive bridge (non-default)
+├── id-bevy-bridge/           # Bevy world projection bridge (non-default)
+├── id-wire/                  # Zero-dependency no_std + alloc WireProfile::Thin postcard-v1 codec (non-default)
+└── id-bevy-presenter/        # Bevy 2D presenter-client reference app (non-default)
+
+firmware/                     # ESP32 firmware skeleton (non-default member)
 
 web/                     # TypeScript frontend
 ├── src/                 # ProseMirror editor, collab, themes, editor features,
@@ -463,20 +514,28 @@ web/                     # TypeScript frontend
 └── dist/                # Built assets (embedded in binary)
 
 e2e/                     # Playwright E2E tests
-├── tests/autosave.spec.ts        # autosave
-├── tests/basic.spec.ts           # UI fundamentals
-├── tests/editor-features.spec.ts # editor features
-├── tests/file-operations.spec.ts # file/tag operations
-├── tests/navigation.spec.ts      # navigation + SPA
-├── tests/websocket.spec.ts       # WebSocket + collaboration
-├── tests/world-surface.spec.ts   # world surface
-└── playwright.config.ts          # 3-mode config: local / nix sandbox / VM test
+├── tests/autosave.spec.ts                # autosave
+├── tests/basic.spec.ts                   # UI fundamentals
+├── tests/editor-features.spec.ts         # editor features
+├── tests/explorer-small-screen.spec.ts   # small-screen file explorer
+├── tests/file-batch.spec.ts              # batch file operations
+├── tests/file-create-ready.spec.ts       # file creation readiness
+├── tests/file-operations.spec.ts         # file/tag operations
+├── tests/hosting-persistence.spec.ts     # hosting persistence
+├── tests/navigation.spec.ts              # navigation + SPA
+├── tests/offline-drafts.spec.ts          # offline drafts
+├── tests/offline-service-worker.spec.ts  # offline service worker
+├── tests/websocket.spec.ts               # WebSocket + collaboration
+├── tests/route-helpers.ts                # shared test route helpers
+└── playwright.config.ts                  # 3-mode config: local / nix sandbox / VM test
 
-nix/tests/                   # NixOS VM integration tests
-├── serve-test.nix           # HTTP API test (curl)
-├── e2e-test.nix             # Chromium --dump-dom DOM test
-├── integration-test.nix     # Full cli_integration suite including serve_tests
-└── playwright-e2e-test.nix  # 4-VM full Playwright
+nix/tests/                               # NixOS VM integration tests
+├── serve-test.nix                       # HTTP API test (curl)
+├── e2e-test.nix                         # Chromium --dump-dom DOM test
+├── integration-test.nix                 # Full cli_integration suite including serve_tests
+├── playwright-e2e-test.nix              # 4-VM full Playwright
+├── signed-world-services-contract.nix   # Signed world services contract test
+└── world-host-test.nix                  # World host VM test
 
 tests/
 └── cli_integration.rs   # Integration tests
@@ -492,7 +551,7 @@ tests/
 
 ### ID program
 
-A full investigation, design-completion and build-out program for the ID platform is tracked in [#13240](https://github.com/developing-today/code/issues/13240). Its charter is the [program prompt](docs/2026-11-23T12-06-42Z_design_id_program_investigation_prompt/2026-11-23T12-06-42Z_design_id_program_investigation_prompt.md); the program epics are [#2056](https://github.com/developing-today/code/issues/2056) and [#9106](https://github.com/developing-today/code/issues/9106). Deliverables include an ID book published under `/code/id/` and a prioritized map of all ID issues with blockers marked.
+A full investigation, design-completion and build-out program for the ID platform is tracked in [#13240](https://github.com/developing-today/code/issues/13240). Its charter is the [program prompt](../../doc/2026-11-23T12-06-42Z_design_id_program_investigation_prompt/2026-11-23T12-06-42Z_design_id_program_investigation_prompt.md); the program epics are [#2056](https://github.com/developing-today/code/issues/2056) and [#9106](https://github.com/developing-today/code/issues/9106). Deliverables include an ID book published under `/code/id/` and a prioritized map of all ID issues with blockers marked.
 
 ## Operator and contributor contract (DOC-01)
 

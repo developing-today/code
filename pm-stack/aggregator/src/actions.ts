@@ -932,6 +932,17 @@ export class ActionsStore {
     // character straddled the cap.
     a.appliedByRun = capUnits(result.byRun, 200);
     if (result.note) a.resultNote = capUnits(result.note, 2_000);
+    if (result.outcome === "rejected" && a.verb === "restore" && a.supersedes) {
+      const target = this.actions.find((candidate) => candidate.id === a.supersedes);
+      const independentlySuperseded = this.actions.some(
+        (candidate) =>
+          candidate.id !== a.id &&
+          candidate.supersedes === a.supersedes &&
+          candidate.state !== "rejected" &&
+          candidate.state !== "superseded",
+      );
+      if (target?.state === "superseded" && !independentlySuperseded) target.state = "new";
+    }
     await this.persist();
     return { action: a, transitioned: true };
   }

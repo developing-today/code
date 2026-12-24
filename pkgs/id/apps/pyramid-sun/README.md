@@ -9,3 +9,16 @@ The first card on the sun wheel can also make a pair. Use `z` to combine it with
 Each of 64 solo deals has a solution. The base holds two pairs, the middle three cards hold a pair and one card whose partner is on the wheel. The next row holds a pair. Spending sun cards on other matches can leave the puzzle stranded. You can reset or advance to dusk. Version S2 saves the deal, cursor, pin and up to twelve paid actions in 41 bytes.
 
 Seed zero clears in six turns with 130 points. Play `xdx`, `dxdx`, `aaaaxax`, `az`, `axax`, `ax` in sequence. The fourth action pairs the four of diamonds with the nine of spades.
+
+## Platforms and build
+
+`app.toml` declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) at route `/pyramid-sun` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/pyramid-sun-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 14 inline `expect` tests).
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

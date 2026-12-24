@@ -127,6 +127,7 @@ fn provider_with(clients: Vec<Client>) -> axum::Router {
 
 fn provider() -> axum::Router {
     provider_with(vec![Client {
+        binding_ids: Default::default(),
         client_id: CLIENT_ID.to_string(),
         name: "Test RP".to_string(),
         redirect_uris: vec![REDIRECT_URI.to_string()],

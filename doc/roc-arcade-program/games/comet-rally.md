@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `comet-rally` |
-| **Title** | Comet Rally |
-| **Status** | `implemented-on-main` |
-| **Type** | `game` |
-| **Genre / Tags / Era** | Arcade racing / time-trial; speed, boost-pads, gates, ghost-replay; modern-arcade-revival |
-| **Catalog Issue(s)** | #28437, #28450 (Set 5), #28438 (replay/leaderboard bar), #28443 (Super SDK integration) |
-| **Program Issue(s)** | #28315, #27664 (SDK reference integration — sole live leaderboard/recording reference today) |
-| **Code Location** | `pkgs/id/apps/comet-rally/` |
-| **Drive Provenance** | Baseline Super/warehouse spec (`1BaVg2Q7_RGFIbxw2ObwsYUhuToUq86xcZM6MLc_u6mM`); Launchpad/Super feedback (`1TuxeCX6uve_iTQhUVsXLz2oGrQPeq554mqS75AS3dnc`) — reference game for distinct start/pause/resume/restart/next-tick frames, header settings, and double-verified replay leaderboards. |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                                                                                                                                                                                                                          |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Slug**               | `comet-rally`                                                                                                                                                                                                                                                                                  |
+| **Title**              | Comet Rally                                                                                                                                                                                                                                                                                    |
+| **Status**             | `implemented-on-main`                                                                                                                                                                                                                                                                          |
+| **Type**               | `game`                                                                                                                                                                                                                                                                                         |
+| **Genre / Tags / Era** | Arcade racing / time-trial; speed, boost-pads, gates, ghost-replay; modern-arcade-revival                                                                                                                                                                                                      |
+| **Catalog Issue(s)**   | #28437, #28450 (Set 5), #28438 (replay/leaderboard bar), #28443 (Super SDK integration)                                                                                                                                                                                                        |
+| **Program Issue(s)**   | #28315, #27664 (SDK reference integration — sole live leaderboard/recording reference today)                                                                                                                                                                                                   |
+| **Code Location**      | `pkgs/id/apps/comet-rally/`                                                                                                                                                                                                                                                                    |
+| **Drive Provenance**   | Baseline Super/warehouse spec (`1BaVg2Q7_RGFIbxw2ObwsYUhuToUq86xcZM6MLc_u6mM`); Launchpad/Super feedback (`1TuxeCX6uve_iTQhUVsXLz2oGrQPeq554mqS75AS3dnc`) — reference game for distinct start/pause/resume/restart/next-tick frames, header settings, and double-verified replay leaderboards. |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                                                                                                                                                                                                                   |
 
 ## Core Concept
 
@@ -49,13 +49,13 @@ High-speed top-down comet racing against two computer pilots through sequential 
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Opponents | 2 deterministic computer pilots |
-| Leaderboard cap (current DO) | Top 10 personal bests (`#27664` generalizes to signed ID Graph boards) |
-| Input/tick cadence | Deterministic fixed tick (`time.tick`), batched per tick on hosted rooms |
-| Local apply latency | `< 1 ms` local step; `10 ms` same-metro authoritative room target (`#28444`) |
-| Replay verification | Double-verified input transcript; offline runs flagged unverified |
+| Field                        | Value / Target                                                               |
+| ---------------------------- | ---------------------------------------------------------------------------- |
+| Opponents                    | 2 deterministic computer pilots                                              |
+| Leaderboard cap (current DO) | Top 10 personal bests (`#27664` generalizes to signed ID Graph boards)       |
+| Input/tick cadence           | Deterministic fixed tick (`time.tick`), batched per tick on hosted rooms     |
+| Local apply latency          | `< 1 ms` local step; `10 ms` same-metro authoritative room target (`#28444`) |
+| Replay verification          | Double-verified input transcript; offline runs flagged unverified            |
 
 ## UX & Accessibility Rules
 

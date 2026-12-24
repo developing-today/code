@@ -186,7 +186,7 @@ export function refreshPeople(){
 export function personBadge(id,viewer,appId=null){
   if(!personID(id)||!enabled())return el("bdi",personID(id)?reduced(id):id);
   init();
-  const node=button("",()=>inspectPerson(id,viewer),"id-person");
+  const node=button("",()=>inspectPerson(id,viewer,null,false,appId),"id-person");
   const dot=el("i",null,"id-swatch"),label=el("bdi"),hash=el("small",reduced(id));
   node.title=isStreamerMode()?maskName("",id):id;node.setAttribute("aria-haspopup","dialog");dot.setAttribute("aria-hidden","true");
   node.append(dot,label,hash);
@@ -306,7 +306,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   const wait=el("p","Checking profile…");d.append(wait);
   let data;
   try {data=await lookupPeople([id]);}
-  catch(e) {wait.textContent=errorText(e);d.append(button("Retry",()=>inspectPerson(id,expected,mount)));return;}
+  catch(e) {wait.textContent=errorText(e);d.append(button("Retry",()=>inspectPerson(id,expected,mount,expanded,appId)));return;}
   if(!active())return;
   if(expected!==undefined && expected!==data.viewer){
     wait.textContent="Your active ID changed. Refresh this page to continue.";
@@ -314,7 +314,8 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   }
   wait.remove();apply(data);
   const viewer=data.viewer,own=viewer===id;
-  title.textContent=own?"My profile":"About this ID";
+  const scoped=typeof appId==="string" && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(appId);
+  title.textContent=(own?"My profile":"About this ID")+(scoped?" · "+appId:"");
   const content=el("div",null,"id-profile-content");
   d.append(content);
   const row=data.people[0],fallback=defaultAlias(trueColor(id));
@@ -350,6 +351,13 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
   const links=el("div",null,"id-profile-links");
   links.append(share,copyButton("Copy profile link",share.href),
     copyButton("Copy ID link",formatIdLink({kind:"user",target:id})),manual);
+  if(scoped){
+    const listing=el("a","View "+appId+" in Store");
+    listing.href="/try/store/?id="+appId;
+    share.textContent="General profile";
+    links.append(listing,copyButton("Copy app profile link",
+      formatIdLink({kind:"user",target:id,app:appId,view:"profile"})));
+  }
   const social=viewer ? socialPanel({viewer,subject:id,command,personBadge,active,expanded,
     openProfile:(next,show=false)=>inspectPerson(next,viewer,mount,show,appId)}) : null;
   content.append(summary);
@@ -556,7 +564,7 @@ export async function inspectPerson(id,expected,mount=null,expanded=false,appId=
     editor.append(signInLink("Sign in to set a private nickname"));
   }
   const recent=el("section",null,"id-recent"),results=el("div");
-  recent.append(el("h3","Recent activity"),el("small",viewer?"Only activity you can see.":"Public activity only."),results);
+  recent.append(el("h3",scoped?"Recent activity across apps":"Recent activity"),el("small",viewer?"Only activity you can see.":"Public activity only."),results);
   content.append(presetGallery(id,fallback,chooseName),editor,recent,colors,full);
   displaySettings(content,()=>{
     revealFull=!isStreamerMode();
