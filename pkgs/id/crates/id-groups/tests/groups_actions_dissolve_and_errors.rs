@@ -2,7 +2,9 @@
 
 use id_groups::groups::actions::NewGroup;
 use id_groups::groups::log::{FILE_NAME, GroupLog};
-use id_groups::groups::{Outcome, Refusal, RemoveMode, Role};
+use id_groups::groups::{
+    Body, OnMemberRemoved, Outcome, Policy, Refusal, RemoveMode, Role,
+};
 use p2panda_core::Hash;
 
 #[test]
@@ -21,6 +23,20 @@ fn last_member_leaving_dissolves_group_and_blocks_further_adds() {
             },
         )
         .expect("create");
+    // Current design is policy-driven: a normal group's default policy is
+    // OnMemberRemoved::Continue ("removal continues the group",
+    // id_events::groups::policy::Policy::default). Dissolve-on-removal is
+    // a policy choice, so set it before the last member leaves.
+    let policy = log.view(created.group).expect("view").policy;
+    log.record(
+        alice,
+        Some(created.group),
+        Body::Policy(Policy {
+            on_member_removed: OnMemberRemoved::Dissolve,
+            ..policy
+        }),
+    )
+    .expect("set dissolve policy");
     let left = log
         .remove(alice, created.group, alice, RemoveMode::Revoke)
         .expect("self leave");

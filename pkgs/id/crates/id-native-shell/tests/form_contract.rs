@@ -9,5 +9,5 @@ fn form_manifest_and_presenter_initialize_cleanly() {
     assert!(manifest.is_object());
 
     let presenter = FormPresenter::new();
-    assert!(presenter.active_form().is_none());
+    assert!(presenter.active().is_none());
 }

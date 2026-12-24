@@ -19,14 +19,14 @@ fn bridge_declaration_parses_valid_toml_and_rejects_zero_quota() {
 id = "x"
 ").unwrap(), None);
 
-    let valid = r#"
+    let valid = r##"
 [bridge]
 namespace = "irc-archive"
 kinds = ["irc-message", "irc-reply"]
 quota = 100
 channels = ["#dev"]
 capture_ttl_seconds = 3600
-"#;
+"##;
     let decl = BridgeDeclaration::from_app_toml(valid).unwrap().unwrap();
     assert_eq!(decl.quota, 100);
     assert_eq!(decl.capture_ttl_seconds, 3600);

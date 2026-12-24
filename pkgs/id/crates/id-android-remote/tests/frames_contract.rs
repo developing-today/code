@@ -27,6 +27,7 @@ fn parse_view_and_session_update_handle_view_and_invalid_endpoint() {
     let view_frame = json!({
         "type": "view",
         "sequence": 4,
+        "view_revision": 4,
         "data": "hello screen"
     });
     let view = parse_view_frame(&view_frame).unwrap().unwrap();

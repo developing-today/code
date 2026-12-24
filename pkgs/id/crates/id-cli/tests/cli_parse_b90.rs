@@ -16,7 +16,7 @@ fn cli_parses_no_subcommand_and_rejects_unknown_flags() {
 #[test]
 fn cli_parses_list_and_key_subcommands() {
     let parsed = Cli::try_parse_from(["id", "key", "show"]).unwrap();
-    assert!(matches!(parsed.command, Some(Command::Key(_))));
+    assert!(matches!(parsed.command, Some(Command::Key { .. })));
 }
 
 #[test]

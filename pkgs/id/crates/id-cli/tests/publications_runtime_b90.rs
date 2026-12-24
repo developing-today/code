@@ -19,7 +19,7 @@ impl LiveListener for FakeListener {
         self.addr
     }
 
-    fn shutdown(self: Box<Self>) {}
+    fn close(self: Box<Self>) {}
 }
 
 struct FakeFactory;

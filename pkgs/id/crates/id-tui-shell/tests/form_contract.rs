@@ -15,7 +15,11 @@ fn form_constants_and_empty_session_behave_consistently() {
 #[test]
 fn is_answer_distinguishes_cancel_and_assignments_from_chat() {
     assert!(is_answer("/cancel"));
-    assert!(is_answer("name=alice"));
+    // Current contract (id_tui_shell::form::is_answer): an answer is
+    // /cancel or a JSON object line ({"action": ..., "values": {...}});
+    // the old key=value form is chat, not an answer.
+    assert!(is_answer("{\"action\":\"submit\",\"values\":{}}"));
+    assert!(!is_answer("name=alice"));
     assert!(!is_answer("hello everyone"));
     assert!(!is_answer(""));
 }

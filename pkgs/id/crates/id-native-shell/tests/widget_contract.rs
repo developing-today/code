@@ -14,7 +14,7 @@ fn widget_model_focus_steps_and_control_colors_work() {
     }
 
     assert_ne!(
-        control_color(WidgetControlKind::Button),
-        control_color(WidgetControlKind::Toggle)
+        control_color(WidgetControlKind::Button, "w"),
+        control_color(WidgetControlKind::Toggle, "w")
     );
 }

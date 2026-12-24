@@ -19,9 +19,9 @@ fn shell_constants_config_and_join_frames_match_contract() {
     assert_eq!(join["capability"], "cap-1");
     assert_eq!(join["after"], 12);
 
-    let verified = join_frame_with_module_identity("cap-1", None, Some("hash-123"), None);
+    let verified = join_frame_with_module_identity("cap-1", None, "hash-123", None);
     assert_eq!(verified["type"], "join");
-    assert_eq!(verified["module_hash"], "hash-123");
+    assert_eq!(verified["expected_module_hash"], "hash-123");
 
     let view = SessionView {
         sequence: 3,
