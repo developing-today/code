@@ -20,27 +20,30 @@ class MetricTransformLintTest(unittest.TestCase):
         self.assertTrue(lint_config(cfg(AGG), role="agent")["ok"])
 
     def test_aggregate_flagged_in_multi_node_gateway(self):
-        result = lint_config(cfg(AGG), role="gateway", replicas=3,
-                             multi_node_streams=True)
+        result = lint_config(
+            cfg(AGG), role="gateway", replicas=3, multi_node_streams=True
+        )
         self.assertFalse(result["ok"])
-        self.assertTrue(any("under-counts" in f
-                            for f in result["findings"]))
+        self.assertTrue(any("under-counts" in f for f in result["findings"]))
 
     def test_aggregate_ok_in_single_gateway(self):
-        self.assertTrue(lint_config(cfg(AGG), role="gateway",
-                                    replicas=1)["ok"])
+        self.assertTrue(lint_config(cfg(AGG), role="gateway", replicas=1)["ok"])
 
     def test_combine_flagged_in_gateway(self):
         result = lint_config(
             cfg([{"action": "combine"}], submatch="http\\..*"),
-            role="gateway", multi_node_streams=True)
+            role="gateway",
+            multi_node_streams=True,
+        )
         self.assertFalse(result["ok"])
 
     def test_rename_update_safe_anywhere(self):
-        ops = [{"action": "rename"}, {"action": "update"},
-               {"action": "filter"}]
-        self.assertTrue(lint_config(cfg(ops), role="gateway", replicas=5,
-                                    multi_node_streams=True)["ok"])
+        ops = [{"action": "rename"}, {"action": "update"}, {"action": "filter"}]
+        self.assertTrue(
+            lint_config(cfg(ops), role="gateway", replicas=5, multi_node_streams=True)[
+                "ok"
+            ]
+        )
 
     def test_aggregate_labels_without_label_set_flagged(self):
         result = lint_config(cfg([{"action": "aggregate_labels"}]))

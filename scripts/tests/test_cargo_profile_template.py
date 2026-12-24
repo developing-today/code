@@ -5,7 +5,11 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from cargo_profile_template import (  # noqa: E402
-    TEMPLATE, resolve_inheritance, template_profiles, validate)
+    TEMPLATE,
+    resolve_inheritance,
+    template_profiles,
+    validate,
+)
 
 
 def codes(result):
@@ -17,10 +21,14 @@ class ProfileTemplateTest(unittest.TestCase):
         self.assertTrue(validate(template_profiles())["valid"])
 
     def test_template_text_has_required_settings(self):
-        for needle in ('[profile.dist]', 'inherits = "release"',
-                       'lto = "thin"', 'strip = "symbols"',
-                       '[profile.profiling]',
-                       'debug = "line-tables-only"'):
+        for needle in (
+            "[profile.dist]",
+            'inherits = "release"',
+            'lto = "thin"',
+            'strip = "symbols"',
+            "[profile.profiling]",
+            'debug = "line-tables-only"',
+        ):
             self.assertIn(needle, TEMPLATE)
 
     def test_dist_inherits_release_opt_level(self):

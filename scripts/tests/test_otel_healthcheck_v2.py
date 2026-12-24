@@ -1,4 +1,5 @@
 """OTel healthcheck v2 tests (#27163)."""
+
 import importlib.util
 import sys
 import unittest
@@ -10,8 +11,13 @@ mod = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = mod
 spec.loader.exec_module(mod)
 
-GOOD = {"extensions": {"healthcheck": {"probes": {
-    "liveness": {"path": "/live"}, "readiness": {"path": "/ready"}}}}}
+GOOD = {
+    "extensions": {
+        "healthcheck": {
+            "probes": {"liveness": {"path": "/live"}, "readiness": {"path": "/ready"}}
+        }
+    }
+}
 
 
 class OtelHealthcheckTest(unittest.TestCase):
@@ -19,9 +25,14 @@ class OtelHealthcheckTest(unittest.TestCase):
         self.assertEqual(mod.check_config(GOOD, [f"+{mod.FEATURE_GATE}"]), [])
 
     def test_deprecated_key_flagged_nested(self):
-        cfg = {"extensions": {"healthcheck": {
-            "check_collector_pipeline": {"enabled": True},
-            "probes": {"liveness": {}, "readiness": {}}}}}
+        cfg = {
+            "extensions": {
+                "healthcheck": {
+                    "check_collector_pipeline": {"enabled": True},
+                    "probes": {"liveness": {}, "readiness": {}},
+                }
+            }
+        }
         probs = mod.check_config(cfg, [f"+{mod.FEATURE_GATE}"])
         self.assertTrue(any("deprecated" in p for p in probs))
 
@@ -36,18 +47,21 @@ class OtelHealthcheckTest(unittest.TestCase):
         self.assertEqual(len(probs), 2)
 
     def test_recoverable_fails_readiness_only(self):
-        self.assertEqual(mod.probe_outcome("error", "recoverable"),
-                         {"liveness": True, "readiness": False})
+        self.assertEqual(
+            mod.probe_outcome("error", "recoverable"),
+            {"liveness": True, "readiness": False},
+        )
 
     def test_permanent_fails_both(self):
-        self.assertEqual(mod.probe_outcome("error", "permanent"),
-                         {"liveness": False, "readiness": False})
+        self.assertEqual(
+            mod.probe_outcome("error", "permanent"),
+            {"liveness": False, "readiness": False},
+        )
 
     def test_aggregate_worst_of(self):
         out = mod.aggregate([("ok", None), ("error", "recoverable")])
         self.assertEqual(out, {"liveness": True, "readiness": False})
-        out = mod.aggregate([("error", "recoverable"),
-                             ("error", "permanent")])
+        out = mod.aggregate([("error", "recoverable"), ("error", "permanent")])
         self.assertEqual(out, {"liveness": False, "readiness": False})
 
 

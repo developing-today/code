@@ -860,7 +860,6 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_specialization_manifest.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_deprecation_lifecycle.py' -v
 
-
       - name: Run linkset/qname-minimisation/EAT/error-reporting tests (#27037 #27039 #27036 #27004 lane-DE)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9264_linkset.py' -v

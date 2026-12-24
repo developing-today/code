@@ -9,6 +9,7 @@ throughput for both and recommends against a stated p99 SLO.
 
 Reproduce: ``python3 scripts/flsm_compaction_bench.py``
 """
+
 from __future__ import annotations
 
 import statistics
@@ -30,7 +31,7 @@ def simulate(strategy: str, writes: int = 20000, seed: int = 7) -> dict:
     lat: list[float] = []
     total_ms = 0.0
     for i in range(writes):
-        state = (1103515245 * state + 12345) % (2 ** 31)
+        state = (1103515245 * state + 12345) % (2**31)
         jitter = (state % 100) / 1000.0  # 0..0.099 ms
         if strategy == "guard":
             cost = 0.20 + jitter
@@ -42,11 +43,14 @@ def simulate(strategy: str, writes: int = 20000, seed: int = 7) -> dict:
                 cost += 2.0
         lat.append(cost)
         total_ms += cost
-    return {"strategy": strategy, "writes": writes,
-            "p50_ms": round(statistics.median(lat), 4),
-            "p99_ms": round(_p99(lat), 4),
-            "max_ms": round(max(lat), 4),
-            "throughput_wps": round(writes / (total_ms / 1000.0), 1)}
+    return {
+        "strategy": strategy,
+        "writes": writes,
+        "p50_ms": round(statistics.median(lat), 4),
+        "p99_ms": round(_p99(lat), 4),
+        "max_ms": round(max(lat), 4),
+        "throughput_wps": round(writes / (total_ms / 1000.0), 1),
+    }
 
 
 def recommend(p99_slo_ms: float, writes: int = 20000) -> dict:
@@ -58,12 +62,20 @@ def recommend(p99_slo_ms: float, writes: int = 20000) -> dict:
     else:
         best = max(ok, key=lambda r: r["throughput_wps"])
         pick = best["strategy"]
-        why = (f"{pick} meets p99 SLO {p99_slo_ms}ms with highest "
-               f"throughput among compliant strategies")
-    return {"guard": guard, "leveled": leveled, "p99_slo_ms": p99_slo_ms,
-            "recommendation": pick, "reason": why}
+        why = (
+            f"{pick} meets p99 SLO {p99_slo_ms}ms with highest "
+            f"throughput among compliant strategies"
+        )
+    return {
+        "guard": guard,
+        "leveled": leveled,
+        "p99_slo_ms": p99_slo_ms,
+        "recommendation": pick,
+        "reason": why,
+    }
 
 
 if __name__ == "__main__":
     import json
+
     print(json.dumps(recommend(p99_slo_ms=5.0), indent=2))

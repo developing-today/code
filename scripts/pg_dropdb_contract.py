@@ -20,15 +20,25 @@ def _quote_ident(name):
 def parse_dropdb(argv, *, automation=False):
     """Parse dropdb argv (without program name) into a spec dict."""
     spec = {
-        "dbname": None, "force": False, "if_exists": False,
-        "interactive": False, "echo": False, "no_password": False,
-        "maintenance_db": None, "host": None, "port": None,
+        "dbname": None,
+        "force": False,
+        "if_exists": False,
+        "interactive": False,
+        "echo": False,
+        "no_password": False,
+        "maintenance_db": None,
+        "host": None,
+        "port": None,
         "username": None,
     }
     value_flags = {
-        "--maintenance-db": "maintenance_db", "-h": "host",
-        "--host": "host", "-p": "port", "--port": "port",
-        "-U": "username", "--username": "username",
+        "--maintenance-db": "maintenance_db",
+        "-h": "host",
+        "--host": "host",
+        "-p": "port",
+        "--port": "port",
+        "-U": "username",
+        "--username": "username",
     }
     i = 0
     while i < len(argv):
@@ -67,14 +77,14 @@ def parse_dropdb(argv, *, automation=False):
     if spec["dbname"] is None:
         raise ValueError("dropdb requires a dbname")
     if spec["dbname"] in TEMPLATE_DATABASES:
-        raise ValueError(
-            f"cannot drop template database {spec['dbname']!r}")
+        raise ValueError(f"cannot drop template database {spec['dbname']!r}")
     if automation and spec["interactive"]:
         raise ValueError("--interactive is not allowed in automation")
     if spec["interactive"] and spec["no_password"]:
         raise ValueError(
             "--interactive confirmation contradicts --no-password "
-            "non-interactive operation")
+            "non-interactive operation"
+        )
     if spec["port"] is not None:
         try:
             port = int(spec["port"], 10)
@@ -115,7 +125,8 @@ def _check_not_target(spec, maintenance):
     if maintenance == spec["dbname"]:
         raise ValueError(
             "maintenance database must differ from the database "
-            f"being dropped ({maintenance!r})")
+            f"being dropped ({maintenance!r})"
+        )
     return maintenance
 
 

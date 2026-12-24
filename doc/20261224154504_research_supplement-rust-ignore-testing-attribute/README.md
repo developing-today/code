@@ -1,7 +1,7 @@
 # Research Supplement: Rust `#[ignore]` Testing Attribute
 
 - **Batch / Cells**: `21513-b638` (Track D: `D844-D846`)
-- **Primary Source**: The Rust Reference, *Testing Attributes -- The `ignore` attribute* -- https://doc.rust-lang.org/reference/attributes/testing.html
+- **Primary Source**: The Rust Reference, _Testing Attributes -- The `ignore` attribute_ -- https://doc.rust-lang.org/reference/attributes/testing.html
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Syntax Forms
@@ -35,7 +35,7 @@ The `#[ignore]` attribute instructs the Rust test harness (`libtest`) not to exe
 
 - Default `cargo test` reports ignored tests as `ignored` in the summary without executing their bodies.
 - Passing `-- --include-ignored` to the `rustc` test harness forces both regular and ignored tests to run.
-- Passing `-- --ignored` runs *only* the ignored test subset (useful for dedicated slow, hardware-dependent, or nightly CI jobs).
+- Passing `-- --ignored` runs _only_ the ignored test subset (useful for dedicated slow, hardware-dependent, or nightly CI jobs).
 
 ## 4. Verification and Maintenance Checklist
 

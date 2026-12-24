@@ -9,13 +9,24 @@ identity is (surface, name); a kind/surface outside the classified
 set, an empty evidence/source link, or a support value that conflates
 'unverified' with a target verdict is an error naming the row.
 """
+
 import csv
 import io
 
-CLASSIFIED_SURFACES = frozenset({
-    "cli", "client", "host", "program", "stdio", "web", "android",
-    "shell", "provider", "capability",
-})
+CLASSIFIED_SURFACES = frozenset(
+    {
+        "cli",
+        "client",
+        "host",
+        "program",
+        "stdio",
+        "web",
+        "android",
+        "shell",
+        "provider",
+        "capability",
+    }
+)
 SUPPORT_VALUES = frozenset({"supported", "unsupported", "unverified", "partial"})
 
 
@@ -41,8 +52,10 @@ def check_rows(rows, classified=CLASSIFIED_SURFACES):
             errors.append(f"row {idx} ({name}): missing evidence link")
         support = (row.get("support") or "").strip()
         if support and support not in SUPPORT_VALUES:
-            errors.append(f"row {idx} ({name}): support {support!r} not one of "
-                          f"{sorted(SUPPORT_VALUES)} (unverified stays distinct)")
+            errors.append(
+                f"row {idx} ({name}): support {support!r} not one of "
+                f"{sorted(SUPPORT_VALUES)} (unverified stays distinct)"
+            )
     return errors
 
 

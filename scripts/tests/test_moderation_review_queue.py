@@ -48,8 +48,9 @@ class ModerationReviewQueueTest(unittest.TestCase):
         queue.claim_next("mod-a")
         queue.decide("r2", "mod-a", "hide", "harassment")
         queue.appeal("r2", "author", "quoted for reporting")
-        item = queue.resolve_appeal("r2", "mod-b", uphold=False,
-                                    reason="context verified")
+        item = queue.resolve_appeal(
+            "r2", "mod-b", uphold=False, reason="context verified"
+        )
         self.assertEqual(item["state"], "overturned")
         self.assertEqual(item["action"], "allow")
 
@@ -60,8 +61,9 @@ class ModerationReviewQueueTest(unittest.TestCase):
         queue.appeal("r2", "author", "please recheck")
         with self.assertRaises(mq.QueueError):
             queue.resolve_appeal("r2", "mod-a", uphold=True, reason="same")
-        item = queue.resolve_appeal("r2", "mod-b", uphold=True,
-                                    reason="direct threats confirmed")
+        item = queue.resolve_appeal(
+            "r2", "mod-b", uphold=True, reason="direct threats confirmed"
+        )
         self.assertEqual(item["state"], "upheld")
         self.assertEqual(item["action"], "hide")
 
@@ -79,11 +81,11 @@ class ModerationReviewQueueTest(unittest.TestCase):
         queue.claim_next("mod-a")
         queue.decide("r2", "mod-a", "collapse", "low quality")
         feed = queue.transparency_feed()
-        self.assertEqual([e["event"] for e in feed],
-                         ["enqueued", "enqueued", "claimed", "decided"])
+        self.assertEqual(
+            [e["event"] for e in feed], ["enqueued", "enqueued", "claimed", "decided"]
+        )
         self.assertEqual([e["seq"] for e in feed], [1, 2, 3, 4])
-        self.assertEqual(queue.transparency_feed(since_seq=3),
-                         feed[3:])
+        self.assertEqual(queue.transparency_feed(since_seq=3), feed[3:])
         self.assertEqual(queue.counts(), {"queued": 1, "actioned": 1})
 
 

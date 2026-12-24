@@ -26,10 +26,12 @@ import re
 import sys
 
 _DIRECTIVE = re.compile(
-    r"cargo(::|:)(rerun-if-changed|rerun-if-env-changed)=([^\s\"']+)")
+    r"cargo(::|:)(rerun-if-changed|rerun-if-env-changed)=([^\s\"']+)"
+)
 _ENV_READ = re.compile(r"env::var(?:_os)?\(\s*\"([A-Z0-9_]+)\"")
 _FILE_READ = re.compile(
-    r"(?:include_str!|include_bytes!|fs::read(?:_to_string)?)\(\s*\"([^\"]+)\"")
+    r"(?:include_str!|include_bytes!|fs::read(?:_to_string)?)\(\s*\"([^\"]+)\""
+)
 
 
 def audit_build_rs(source):
@@ -41,36 +43,66 @@ def audit_build_rs(source):
             legacy = True
         (changed if kind == "rerun-if-changed" else env_changed).append(value)
     if legacy:
-        findings.append({"code": "legacy-directive",
-                         "message": "use cargo::rerun-if-* (namespaced), "
-                                    "not cargo:rerun-if-*"})
+        findings.append(
+            {
+                "code": "legacy-directive",
+                "message": "use cargo::rerun-if-* (namespaced), not cargo:rerun-if-*",
+            }
+        )
     if not changed and not env_changed:
-        findings.append({"code": "default-invalidation",
-                         "message": "no rerun-if-* directives: Cargo "
-                                    "reruns on any package file change"})
-        return {"findings": findings, "changed": changed,
-                "env_changed": env_changed, "default": True}
+        findings.append(
+            {
+                "code": "default-invalidation",
+                "message": "no rerun-if-* directives: Cargo "
+                "reruns on any package file change",
+            }
+        )
+        return {
+            "findings": findings,
+            "changed": changed,
+            "env_changed": env_changed,
+            "default": True,
+        }
     for path in changed:
         if path in (".", "./", "src", "src/"):
-            findings.append({"code": "broad-watch", "path": path,
-                             "message": f"rerun-if-changed={path} watches "
-                                        "nearly the whole package"})
+            findings.append(
+                {
+                    "code": "broad-watch",
+                    "path": path,
+                    "message": f"rerun-if-changed={path} watches "
+                    "nearly the whole package",
+                }
+            )
     for var in sorted(set(_ENV_READ.findall(source))):
         if var not in env_changed:
-            findings.append({"code": "undeclared-env", "var": var,
-                             "message": f"reads env {var} without "
-                                        "rerun-if-env-changed; emitting "
-                                        "rerun-if-changed disabled the "
-                                        "default, so this goes stale"})
+            findings.append(
+                {
+                    "code": "undeclared-env",
+                    "var": var,
+                    "message": f"reads env {var} without "
+                    "rerun-if-env-changed; emitting "
+                    "rerun-if-changed disabled the "
+                    "default, so this goes stale",
+                }
+            )
     for path in sorted(set(_FILE_READ.findall(source))):
-        declared = any(path == c or path.startswith(c.rstrip("/") + "/")
-                       for c in changed)
+        declared = any(
+            path == c or path.startswith(c.rstrip("/") + "/") for c in changed
+        )
         if not declared:
-            findings.append({"code": "undeclared-file", "path": path,
-                             "message": f"reads {path} without a covering "
-                                        "rerun-if-changed"})
-    return {"findings": findings, "changed": changed,
-            "env_changed": env_changed, "default": False}
+            findings.append(
+                {
+                    "code": "undeclared-file",
+                    "path": path,
+                    "message": f"reads {path} without a covering rerun-if-changed",
+                }
+            )
+    return {
+        "findings": findings,
+        "changed": changed,
+        "env_changed": env_changed,
+        "default": False,
+    }
 
 
 def pipeline_schedule(units):
@@ -93,9 +125,11 @@ def pipeline_schedule(units):
         start = 0
         for dep in unit.get("deps", []):
             start = max(start, visit(dep, stack + [name])["meta_ready"])
-        entry = {"start": start,
-                 "meta_ready": start + unit.get("meta", 0),
-                 "done": start + unit.get("meta", 0) + unit.get("codegen", 0)}
+        entry = {
+            "start": start,
+            "meta_ready": start + unit.get("meta", 0),
+            "done": start + unit.get("meta", 0) + unit.get("codegen", 0),
+        }
         result[name] = entry
         return entry
 
@@ -108,11 +142,15 @@ def _self_check():
     good = audit_build_rs(
         'println!("cargo::rerun-if-changed=proto/api.proto");\n'
         'println!("cargo::rerun-if-env-changed=PROTOC");\n'
-        'let p = std::env::var("PROTOC");\n')
+        'let p = std::env::var("PROTOC");\n'
+    )
     assert not good["findings"], good
-    sched = pipeline_schedule({
-        "a": {"deps": [], "meta": 2, "codegen": 10},
-        "b": {"deps": ["a"], "meta": 1, "codegen": 1}})
+    sched = pipeline_schedule(
+        {
+            "a": {"deps": [], "meta": 2, "codegen": 10},
+            "b": {"deps": ["a"], "meta": 1, "codegen": 1},
+        }
+    )
     assert sched["b"]["start"] == 2, sched  # waits for rmeta, not rlib
     print("cargo_build_rs_rerun_audit: self-check ok")
     return 0

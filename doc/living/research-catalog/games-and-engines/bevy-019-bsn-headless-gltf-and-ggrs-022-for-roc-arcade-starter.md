@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Evaluate Bevy `0.19` + `bevy_ggrs 0.22.0` as a reference native/Wasm host shell for ROC Arcade:
+
 1. **BSN + Feathers Cabinet Shell**: Prototype a minimal cabinet menu using `bsn!`, graduated Feathers widgets, `EditableText`, and official App Settings persistence.
 2. **Headless `SyncTest` CI Gate**: Run `bevy_ggrs 0.22.0` `Session::SyncTest` headlessly (leveraging `0.19`'s renderer-free `bevy_gltf` and decoupled `audio` feature) to catch rollback desyncs in CI.

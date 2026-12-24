@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 7728 -- RTP Stream Pause and Resume
 
 - **Batch / Cells**: `21513-b638` (Track B: `B844-B846`)
-- **Primary Source**: B. Burman, A. Akram, R. Even, and M. Westerlund, *RTP Stream Pause and Resume*, IETF RFC 7728 (Proposed Standard, February 2016) -- https://www.rfc-editor.org/info/rfc7728/
+- **Primary Source**: B. Burman, A. Akram, R. Even, and M. Westerlund, _RTP Stream Pause and Resume_, IETF RFC 7728 (Proposed Standard, February 2016) -- https://www.rfc-editor.org/info/rfc7728/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Motivation and Relation to RFC 5104

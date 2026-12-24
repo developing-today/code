@@ -14,11 +14,23 @@ umbrella.
 
 from dataclasses import dataclass
 
-COST_VECTORS = ("cpu_fuel", "peak_memory", "storage_bytes",
-                "journal_append_rate", "blob_egress", "query_fanout")
+COST_VECTORS = (
+    "cpu_fuel",
+    "peak_memory",
+    "storage_bytes",
+    "journal_append_rate",
+    "blob_egress",
+    "query_fanout",
+)
 MAX_LABEL_VALUES = 32
-_FORBIDDEN_LABELS = {"world_id", "participant_id", "user_id", "session_id",
-                     "app_hash", "identity_id"}
+_FORBIDDEN_LABELS = {
+    "world_id",
+    "participant_id",
+    "user_id",
+    "session_id",
+    "app_hash",
+    "identity_id",
+}
 
 
 class OwnerReportError(ValueError):
@@ -77,9 +89,11 @@ def shortfall_histogram(records, *, min_participants):
     for capability, (people, _total) in buckets.items():
         if len(people) < min_participants:
             raise OwnerReportError(
-                f"capability {capability!r} below distinct-participant floor")
-    return {cap: (len(people), total)
-            for cap, (people, total) in sorted(buckets.items())}
+                f"capability {capability!r} below distinct-participant floor"
+            )
+    return {
+        cap: (len(people), total) for cap, (people, total) in sorted(buckets.items())
+    }
 
 
 def attribute_costs(window_total, attributions):
@@ -90,11 +104,13 @@ def attribute_costs(window_total, attributions):
     vector (no silent leakage or double counting); returns per-owner
     share fractions per vector.
     """
+
     def check(vec, what):
         if set(vec) != set(COST_VECTORS):
             raise OwnerReportError(f"{what} must span exactly the 6 vectors")
         if any(v < 0 for v in vec.values()):
             raise OwnerReportError(f"{what} has a negative component")
+
     check(window_total, "window_total")
     for owner, vec in attributions.items():
         check(vec, f"attribution {owner!r}")
@@ -102,11 +118,15 @@ def attribute_costs(window_total, attributions):
         summed = sum(vec[name] for vec in attributions.values())
         if summed != window_total[name]:
             raise OwnerReportError(
-                f"{name} attribution {summed} != window {window_total[name]}")
-    return {owner: {name: (vec[name] / window_total[name]
-                            if window_total[name] else 0.0)
-                    for name in COST_VECTORS}
-            for owner, vec in sorted(attributions.items())}
+                f"{name} attribution {summed} != window {window_total[name]}"
+            )
+    return {
+        owner: {
+            name: (vec[name] / window_total[name] if window_total[name] else 0.0)
+            for name in COST_VECTORS
+        }
+        for owner, vec in sorted(attributions.items())
+    }
 
 
 def check_otlp_labels(labels):
@@ -124,7 +144,8 @@ def check_otlp_labels(labels):
         distinct = len(set(values))
         if distinct > MAX_LABEL_VALUES:
             raise OwnerReportError(
-                f"label {name!r} cardinality {distinct} > {MAX_LABEL_VALUES}")
+                f"label {name!r} cardinality {distinct} > {MAX_LABEL_VALUES}"
+            )
         out[name] = distinct
     return out
 

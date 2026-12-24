@@ -89,8 +89,13 @@ fn live_door_config(mode: &str, door: Option<&str>, gateway: &str) -> Result<boo
     match mode.trim() {
         "" | "0" => Ok(false),
         "1" if door == Some("https://fleet-hosted.developing-today.workers.dev")
-            && gateway.trim_end_matches('/') == crate::turso_queue::DEFAULT_TURSO_URL => Ok(true),
-        "1" => Err("live queue routing needs the fleet-hosted door and fleet-queue D1 gateway".into()),
+            && gateway.trim_end_matches('/') == crate::turso_queue::DEFAULT_TURSO_URL =>
+        {
+            Ok(true)
+        }
+        "1" => {
+            Err("live queue routing needs the fleet-hosted door and fleet-queue D1 gateway".into())
+        }
         _ => Err("QUEUE_BROKER_DOOR_LIVE must be 0 or 1".into()),
     }
 }
@@ -100,10 +105,11 @@ fn live_door_config(mode: &str, door: Option<&str>, gateway: &str) -> Result<boo
 fn live_door_verb(path: &str) -> Option<&str> {
     let verb = path.strip_prefix('/')?;
     match verb {
-        "health" | "list" | "show" | "events-list" | "timeline"
-        | "enqueue" | "claim" | "lane" | "bind" | "heartbeat" | "checkpoint"
-        | "park" | "wake" | "release" | "block" | "unblock" | "quarantine-recheck"
-        | "cancel" | "fail" | "revive" | "complete" => Some(verb),
+        "health" | "list" | "show" | "events-list" | "timeline" | "enqueue" | "claim" | "lane"
+        | "bind" | "heartbeat" | "checkpoint" | "park" | "wake" | "release" | "block"
+        | "unblock" | "quarantine-recheck" | "cancel" | "fail" | "revive" | "complete" => {
+            Some(verb)
+        }
         _ => None,
     }
 }
@@ -149,14 +155,19 @@ impl HostedQueueDoor {
             .send_json(request.clone())
             .map_err(|e| format!("hosted queue door {verb} request failed: {e}"))?;
         if response.status().as_u16() != 200 {
-            return Err(format!("hosted queue door {verb} returned HTTP {}", response.status()));
+            return Err(format!(
+                "hosted queue door {verb} returned HTTP {}",
+                response.status()
+            ));
         }
         let envelope = response
             .body_mut()
             .read_json::<Value>()
             .map_err(|e| format!("hosted queue door {verb} response was invalid JSON: {e}"))?;
         if !envelope.get("ok").is_some_and(Value::is_boolean) {
-            return Err(format!("hosted queue door {verb} returned no broker envelope"));
+            return Err(format!(
+                "hosted queue door {verb} returned no broker envelope"
+            ));
         }
         Ok(envelope)
     }
@@ -3530,7 +3541,13 @@ mod tests {
         for path in ACTIONS_EXEC_AGENT_PATHS {
             assert_eq!(live_door_verb(path), None);
         }
-        for path in ["/overlay", "/healthz", "/door-shadow", "//claim", "/unknown"] {
+        for path in [
+            "/overlay",
+            "/healthz",
+            "/door-shadow",
+            "//claim",
+            "/unknown",
+        ] {
             assert_eq!(live_door_verb(path), None);
         }
         let mut state = test_state();

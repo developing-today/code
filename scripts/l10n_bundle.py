@@ -24,10 +24,10 @@ class L10nError(ValueError):
 
 @dataclass(frozen=True)
 class Bundle:
-    app_key: str          # app_line or app_hash the overlay targets
-    locale: str           # BCP 47 tag, e.g. "fr", "pt-BR", "zh-Hant-TW"
-    format: str           # "ftl" (Fluent) or "mf2" (MessageFormat 2)
-    messages: dict        # message id -> translated pattern
+    app_key: str  # app_line or app_hash the overlay targets
+    locale: str  # BCP 47 tag, e.g. "fr", "pt-BR", "zh-Hant-TW"
+    format: str  # "ftl" (Fluent) or "mf2" (MessageFormat 2)
+    messages: dict  # message id -> translated pattern
 
 
 def validate_bundle(bundle):
@@ -64,7 +64,8 @@ def check_placeholder_parity(source, bundle):
         if want != got:
             raise L10nError(
                 f"message {msg_id!r} placeholders {sorted(got)} "
-                f"!= source {sorted(want)}")
+                f"!= source {sorted(want)}"
+            )
     return True
 
 
@@ -92,9 +93,10 @@ def resolve(source, bundles, locale):
     for msg_id, pattern in source.items():
         out[msg_id] = (pattern, "source")
         for wanted in chain:
-            hit = next((b for b in bundles
-                        if b.locale == wanted and msg_id in b.messages),
-                       None)
+            hit = next(
+                (b for b in bundles if b.locale == wanted and msg_id in b.messages),
+                None,
+            )
             if hit is not None:
                 out[msg_id] = (hit.messages[msg_id], hit.locale)
                 break

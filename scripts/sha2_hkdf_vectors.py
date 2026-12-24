@@ -30,24 +30,44 @@ _VARIANTS = {
 
 INITIAL_VALUES: dict[str, tuple[int, ...]] = {
     "sha224": (
-        0xC1059ED8, 0x367CD507, 0x3070DD17, 0xF70E5939,
-        0xFFC00B31, 0x68581511, 0x64F98FA7, 0xBEFA4FA4,
+        0xC1059ED8,
+        0x367CD507,
+        0x3070DD17,
+        0xF70E5939,
+        0xFFC00B31,
+        0x68581511,
+        0x64F98FA7,
+        0xBEFA4FA4,
     ),
     "sha256": (
-        0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
-        0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+        0x6A09E667,
+        0xBB67AE85,
+        0x3C6EF372,
+        0xA54FF53A,
+        0x510E527F,
+        0x9B05688C,
+        0x1F83D9AB,
+        0x5BE0CD19,
     ),
     "sha384": (
-        0xCBBB9D5DC1059ED8, 0x629A292A367CD507,
-        0x9159015A3070DD17, 0x152FECD8F70E5939,
-        0x67332667FFC00B31, 0x8EB44A8768581511,
-        0xDB0C2E0D64F98FA7, 0x47B5481DBEFA4FA4,
+        0xCBBB9D5DC1059ED8,
+        0x629A292A367CD507,
+        0x9159015A3070DD17,
+        0x152FECD8F70E5939,
+        0x67332667FFC00B31,
+        0x8EB44A8768581511,
+        0xDB0C2E0D64F98FA7,
+        0x47B5481DBEFA4FA4,
     ),
     "sha512": (
-        0x6A09E667F3BCC908, 0xBB67AE8584CAA73B,
-        0x3C6EF372FE94F82B, 0xA54FF53A5F1D36F1,
-        0x510E527FADE682D1, 0x9B05688C2B3E6C1F,
-        0x1F83D9ABFB41BD6B, 0x5BE0CD19137E2179,
+        0x6A09E667F3BCC908,
+        0xBB67AE8584CAA73B,
+        0x3C6EF372FE94F82B,
+        0xA54FF53A5F1D36F1,
+        0x510E527FADE682D1,
+        0x9B05688C2B3E6C1F,
+        0x1F83D9ABFB41BD6B,
+        0x5BE0CD19137E2179,
     ),
 }
 
@@ -93,8 +113,18 @@ def padding_boundary_lengths(variant: str) -> list[int]:
     """Lengths straddling the one-block / two-block padding spill."""
     block, length_field, _ = _params(variant)
     edge = block - length_field - 1  # longest message padding into one block
-    return [0, 1, edge - 1, edge, edge + 1, block - 1, block, block + 1,
-            2 * block - length_field - 1, 2 * block - length_field]
+    return [
+        0,
+        1,
+        edge - 1,
+        edge,
+        edge + 1,
+        block - 1,
+        block,
+        block + 1,
+        2 * block - length_field - 1,
+        2 * block - length_field,
+    ]
 
 
 def check_padding(variant: str) -> list[str]:
@@ -105,7 +135,9 @@ def check_padding(variant: str) -> list[str]:
         padding = make_padding(length, variant)
         total = length + len(padding)
         if total % block != 0:
-            findings.append(f"{variant} len={length}: padded to {total}, not a block multiple")
+            findings.append(
+                f"{variant} len={length}: padded to {total}, not a block multiple"
+            )
         if padding[0] != 0x80:
             findings.append(f"{variant} len={length}: padding does not start with 0x80")
         if any(padding[1:-length_field]):
@@ -143,7 +175,7 @@ def check_abc_digests() -> list[str]:
     for variant, expected in ABC_DIGESTS.items():
         actual = hashlib.new(variant, b"abc").hexdigest()
         if actual != expected:
-            findings.append(f"{variant}(\"abc\") = {actual}, expected {expected}")
+            findings.append(f'{variant}("abc") = {actual}, expected {expected}')
     return findings
 
 
@@ -153,7 +185,9 @@ def hkdf_extract(salt: bytes, ikm: bytes, hash_name: str = "sha256") -> bytes:
     return hmac.new(salt, ikm, hash_name).digest()
 
 
-def hkdf_expand(prk: bytes, info: bytes, length: int, hash_name: str = "sha256") -> bytes:
+def hkdf_expand(
+    prk: bytes, info: bytes, length: int, hash_name: str = "sha256"
+) -> bytes:
     hash_len = hashlib.new(hash_name).digest_size
     if length > 255 * hash_len:
         raise ValueError(f"HKDF output length {length} exceeds 255*HashLen")
@@ -167,8 +201,9 @@ def hkdf_expand(prk: bytes, info: bytes, length: int, hash_name: str = "sha256")
     return okm[:length]
 
 
-def hkdf(ikm: bytes, salt: bytes, info: bytes, length: int,
-         hash_name: str = "sha256") -> bytes:
+def hkdf(
+    ikm: bytes, salt: bytes, info: bytes, length: int, hash_name: str = "sha256"
+) -> bytes:
     return hkdf_expand(hkdf_extract(salt, ikm, hash_name), info, length, hash_name)
 
 

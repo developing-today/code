@@ -1,4 +1,5 @@
 """HTTP 414 conformance tests (#25951)."""
+
 import importlib.util
 import sys
 import unittest
@@ -29,7 +30,9 @@ class Http414Test(unittest.TestCase):
         self.assertEqual(mod.classify(101, 201, 301, L), 414)
 
     def test_legacy_reason_phrase_ignored(self):
-        self.assertEqual(mod.parse_status_line("HTTP/1.1 414 Request-URI Too Long"), 414)
+        self.assertEqual(
+            mod.parse_status_line("HTTP/1.1 414 Request-URI Too Long"), 414
+        )
         self.assertEqual(mod.parse_status_line("HTTP/1.1 414 URI Too Long"), 414)
         self.assertEqual(mod.parse_status_line("HTTP/1.0 414"), 414)
         with self.assertRaises(ValueError):

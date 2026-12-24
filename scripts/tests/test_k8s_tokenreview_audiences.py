@@ -1,4 +1,5 @@
 """TokenReview audience-intersection tests (#25952)."""
+
 import importlib.util
 import sys
 import unittest
@@ -35,17 +36,18 @@ class TokenReviewAudiencesTest(unittest.TestCase):
 
     def test_unauthenticated_and_error_rejected(self):
         self.assertFalse(mod.enforce(["api"], {"authenticated": False})[0])
-        self.assertFalse(mod.enforce(
-            ["api"], {**AUTH, "error": "boom", "audiences": ["api"]})[0])
+        self.assertFalse(
+            mod.enforce(["api"], {**AUTH, "error": "boom", "audiences": ["api"]})[0]
+        )
 
     def test_missing_username_rejected(self):
-        ok, _ = mod.enforce(["api"], {"authenticated": True,
-                                      "user": {}, "audiences": ["api"]})
+        ok, _ = mod.enforce(
+            ["api"], {"authenticated": True, "user": {}, "audiences": ["api"]}
+        )
         self.assertFalse(ok)
 
     def test_ttl_within_slo_clean(self):
-        self.assertEqual(
-            mod.evaluate_cache_ttl(60, revocation_slo_seconds=120), [])
+        self.assertEqual(mod.evaluate_cache_ttl(60, revocation_slo_seconds=120), [])
 
     def test_ttl_exceeding_slo_and_ceiling_flagged(self):
         findings = mod.evaluate_cache_ttl(600, revocation_slo_seconds=120)
@@ -53,8 +55,12 @@ class TokenReviewAudiencesTest(unittest.TestCase):
         self.assertTrue(any("ceiling" in f for f in findings))
 
     def test_zero_and_negative_ttl(self):
-        self.assertTrue(any("disabled" in f for f in
-                            mod.evaluate_cache_ttl(0, revocation_slo_seconds=60)))
+        self.assertTrue(
+            any(
+                "disabled" in f
+                for f in mod.evaluate_cache_ttl(0, revocation_slo_seconds=60)
+            )
+        )
         self.assertTrue(mod.evaluate_cache_ttl(-1, revocation_slo_seconds=60))
 
 

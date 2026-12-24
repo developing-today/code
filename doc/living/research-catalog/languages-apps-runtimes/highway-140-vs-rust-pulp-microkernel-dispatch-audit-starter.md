@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Define when `developing-today/code` stays pure-Rust (`pulp`) vs. wrapping Google Highway `1.4.0`:
+
 1. **Pure-Rust Default**: Keep `id`/`fleet` crates on `pulp` for zero-C++ Nix & Wasm builds.
 2. **C++ Escape Hatch**: Prototype a thin C-ABI Highway `1.4.0` benchmark only if `VQSort`, `i8mm`, or `AVX10.2` shows a verified >2× hot-path win.

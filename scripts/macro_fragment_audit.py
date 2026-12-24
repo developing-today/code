@@ -42,13 +42,58 @@ FOLLOW_SETS = {
     "meta": set(),
     "path": {"=>", ",", "=", ";", ":", ">", ">>", "[", "{", "where", "as"},
     "stmt": {"=>", ",", ";"},
-    "vis": {",", "type", "ident", "macro", "const", "fn", "struct", "enum",
-            "trait", "impl", "mod", "static", "union", "use", "extern",
-            "async", "unsafe", "pub", "crate", "default", "auto", "abstract",
-            "final", "override", "priv", "typeof", "unsized", "virtual",
-            "yield", "try", "dyn", "move", "mut", "ref", "self", "super",
-            "where", "while", "for", "loop", "match", "if", "else", "in",
-            "return", "break", "continue", "let", "true", "false"},
+    "vis": {
+        ",",
+        "type",
+        "ident",
+        "macro",
+        "const",
+        "fn",
+        "struct",
+        "enum",
+        "trait",
+        "impl",
+        "mod",
+        "static",
+        "union",
+        "use",
+        "extern",
+        "async",
+        "unsafe",
+        "pub",
+        "crate",
+        "default",
+        "auto",
+        "abstract",
+        "final",
+        "override",
+        "priv",
+        "typeof",
+        "unsized",
+        "virtual",
+        "yield",
+        "try",
+        "dyn",
+        "move",
+        "mut",
+        "ref",
+        "self",
+        "super",
+        "where",
+        "while",
+        "for",
+        "loop",
+        "match",
+        "if",
+        "else",
+        "in",
+        "return",
+        "break",
+        "continue",
+        "let",
+        "true",
+        "false",
+    },
     "lifetime": {",", ":", "=", ">", ">>", "[", "{", "where", "+"},
 }
 
@@ -79,46 +124,74 @@ def audit_source(source: str, edition: int = 2021) -> list[dict]:
     for m in _METAVAR.finditer(source):
         name, spec = m.group(1), m.group(2)
         if spec not in FOLLOW_SETS:
-            findings.append({
-                "metavar": name, "specifier": spec, "severity": "error",
-                "rule": "unknown-specifier",
-                "message": f"${name}:{spec} is not a known fragment specifier",
-            })
+            findings.append(
+                {
+                    "metavar": name,
+                    "specifier": spec,
+                    "severity": "error",
+                    "rule": "unknown-specifier",
+                    "message": f"${name}:{spec} is not a known fragment specifier",
+                }
+            )
             continue
         min_ed = MIN_EDITION.get(spec)
         if min_ed is not None and edition < min_ed:
-            findings.append({
-                "metavar": name, "specifier": spec, "severity": "error",
-                "rule": "edition-availability",
-                "message": (f"${name}:{spec} requires edition {min_ed} or later; "
-                            f"this crate is edition {edition}"),
-            })
+            findings.append(
+                {
+                    "metavar": name,
+                    "specifier": spec,
+                    "severity": "error",
+                    "rule": "edition-availability",
+                    "message": (
+                        f"${name}:{spec} requires edition {min_ed} or later; "
+                        f"this crate is edition {edition}"
+                    ),
+                }
+            )
         follow = _following_token(source, m.end())
         allowed = FOLLOW_SETS[spec]
         if follow is not None and allowed and follow not in allowed:
-            findings.append({
-                "metavar": name, "specifier": spec, "severity": "error",
-                "rule": "follow-set",
-                "message": (f"${name}:{spec} may not be followed by {follow!r}; "
-                            f"follow set is {sorted(allowed)}"),
-            })
+            findings.append(
+                {
+                    "metavar": name,
+                    "specifier": spec,
+                    "severity": "error",
+                    "rule": "follow-set",
+                    "message": (
+                        f"${name}:{spec} may not be followed by {follow!r}; "
+                        f"follow set is {sorted(allowed)}"
+                    ),
+                }
+            )
         if spec == "pat" and follow == "|":
-            findings.append({
-                "metavar": name, "specifier": spec, "severity": "warning",
-                "rule": "pat-top-alternation",
-                "message": (f"${name}:pat followed by '|' is edition-sensitive: "
-                            "pre-2021 callers treat '|' as matcher syntax, 2021+ "
-                            "callers include the alternation in the fragment; "
-                            "use pat_param if '|' is matcher syntax"),
-            })
+            findings.append(
+                {
+                    "metavar": name,
+                    "specifier": spec,
+                    "severity": "warning",
+                    "rule": "pat-top-alternation",
+                    "message": (
+                        f"${name}:pat followed by '|' is edition-sensitive: "
+                        "pre-2021 callers treat '|' as matcher syntax, 2021+ "
+                        "callers include the alternation in the fragment; "
+                        "use pat_param if '|' is matcher syntax"
+                    ),
+                }
+            )
         if spec == "expr" and edition >= 2024:
-            findings.append({
-                "metavar": name, "specifier": spec, "severity": "warning",
-                "rule": "expr-let-exclusion",
-                "message": (f"${name}:expr in edition {edition} no longer matches "
-                            "let-expressions in statement position; use expr_2021 "
-                            "if mixed-edition callers pass let-expressions"),
-            })
+            findings.append(
+                {
+                    "metavar": name,
+                    "specifier": spec,
+                    "severity": "warning",
+                    "rule": "expr-let-exclusion",
+                    "message": (
+                        f"${name}:expr in edition {edition} no longer matches "
+                        "let-expressions in statement position; use expr_2021 "
+                        "if mixed-edition callers pass let-expressions"
+                    ),
+                }
+            )
     return findings
 
 

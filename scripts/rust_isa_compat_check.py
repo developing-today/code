@@ -73,43 +73,67 @@ def audit_rustflags(flags, portable: bool = True, arch: str = "x86_64") -> list[
         if key == "target-cpu":
             if value == "native":
                 if portable:
-                    findings.append({
-                        "severity": "error", "rule": "target-cpu-native",
-                        "message": ("-C target-cpu=native in a portable release build "
-                                    "bakes the build host's ISA into the binary (SIGILL "
-                                    f"on older machines); use -C target-cpu={baseline} "
-                                    "-C tune-cpu=<arch> instead"),
-                        "suggestion": f"-C target-cpu={baseline} -C tune-cpu=generic",
-                    })
+                    findings.append(
+                        {
+                            "severity": "error",
+                            "rule": "target-cpu-native",
+                            "message": (
+                                "-C target-cpu=native in a portable release build "
+                                "bakes the build host's ISA into the binary (SIGILL "
+                                f"on older machines); use -C target-cpu={baseline} "
+                                "-C tune-cpu=<arch> instead"
+                            ),
+                            "suggestion": f"-C target-cpu={baseline} -C tune-cpu=generic",
+                        }
+                    )
             elif portable and value not in baselines:
-                findings.append({
-                    "severity": "warning", "rule": "target-cpu-above-baseline",
-                    "message": (f"-C target-cpu={value} raises the ISA floor above the "
-                                f"portable baseline {sorted(baselines)}; confirm every "
-                                "target machine supports it or pin the baseline and "
-                                "move scheduling to -C tune-cpu"),
-                    "suggestion": f"-C target-cpu={baseline} -C tune-cpu={value}",
-                })
+                findings.append(
+                    {
+                        "severity": "warning",
+                        "rule": "target-cpu-above-baseline",
+                        "message": (
+                            f"-C target-cpu={value} raises the ISA floor above the "
+                            f"portable baseline {sorted(baselines)}; confirm every "
+                            "target machine supports it or pin the baseline and "
+                            "move scheduling to -C tune-cpu"
+                        ),
+                        "suggestion": f"-C target-cpu={baseline} -C tune-cpu={value}",
+                    }
+                )
         elif key == "tune-cpu" and value == "native":
-            findings.append({
-                "severity": "note", "rule": "tune-cpu-native",
-                "message": ("-C tune-cpu=native only affects scheduling, not the ISA, "
-                            "so it is portable; it does make builds host-dependent"),
-            })
+            findings.append(
+                {
+                    "severity": "note",
+                    "rule": "tune-cpu-native",
+                    "message": (
+                        "-C tune-cpu=native only affects scheduling, not the ISA, "
+                        "so it is portable; it does make builds host-dependent"
+                    ),
+                }
+            )
         elif key == "target-feature" and portable:
             for feat in value.split(","):
                 feat = feat.strip()
-                if feat.startswith("+") and any(feat[1:].startswith(h) for h in HIGH_FEATURES):
-                    findings.append({
-                        "severity": "warning", "rule": "target-feature-above-baseline",
-                        "message": (f"-C target-feature={feat} enables instructions above "
-                                    "the portable baseline; gate it behind runtime "
-                                    "feature detection or drop it from release flags"),
-                    })
+                if feat.startswith("+") and any(
+                    feat[1:].startswith(h) for h in HIGH_FEATURES
+                ):
+                    findings.append(
+                        {
+                            "severity": "warning",
+                            "rule": "target-feature-above-baseline",
+                            "message": (
+                                f"-C target-feature={feat} enables instructions above "
+                                "the portable baseline; gate it behind runtime "
+                                "feature detection or drop it from release flags"
+                            ),
+                        }
+                    )
     return findings
 
 
-def audit_cargo_config(text: str, portable: bool = True, arch: str = "x86_64") -> list[dict]:
+def audit_cargo_config(
+    text: str, portable: bool = True, arch: str = "x86_64"
+) -> list[dict]:
     """Audit rustflags arrays inside .cargo/config.toml text."""
     findings: list[dict] = []
     for m in re.finditer(r"rustflags\s*=\s*\[(.*?)\]", text, re.S):
@@ -121,7 +145,9 @@ def audit_cargo_config(text: str, portable: bool = True, arch: str = "x86_64") -
 
 def _self_check() -> int:
     bad = audit_rustflags("-C target-cpu=native -C opt-level=3")
-    assert any(f["rule"] == "target-cpu-native" and f["severity"] == "error" for f in bad), bad
+    assert any(
+        f["rule"] == "target-cpu-native" and f["severity"] == "error" for f in bad
+    ), bad
     ok = audit_rustflags("-C target-cpu=x86-64-v2 -C tune-cpu=znver4")
     assert ok == [], ok
     local = audit_rustflags("-C target-cpu=native", portable=False)

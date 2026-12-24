@@ -4,6 +4,7 @@ Invoking an installer through a symlink in a decoy tree must install
 the real tree's payload and unit templates. If the script path cannot
 be resolved, the installer must fail closed before creating anything.
 """
+
 import os
 import shutil
 import subprocess
@@ -61,7 +62,9 @@ class InstallUnitsSymlinkAnchorTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 installed = home / ".local" / "bin" / tool
                 unit_dir = home / ".config" / "systemd" / "user"
-                self.assertEqual(installed.read_text(encoding="utf-8"), "REAL payload\n")
+                self.assertEqual(
+                    installed.read_text(encoding="utf-8"), "REAL payload\n"
+                )
                 self.assertEqual(
                     (unit_dir / f"{tool}.service").read_text(encoding="utf-8"),
                     "REAL service\n",
@@ -82,9 +85,9 @@ class InstallUnitsSymlinkAnchorTests(unittest.TestCase):
     def test_installers_resolve_before_anchoring(self):
         for tool, _payload in INSTALLERS:
             with self.subTest(tool=tool):
-                text = (ROOT / "infra" / tool / "systemd" / "install-units.sh").read_text(
-                    encoding="utf-8"
-                )
+                text = (
+                    ROOT / "infra" / tool / "systemd" / "install-units.sh"
+                ).read_text(encoding="utf-8")
                 self.assertIn('readlink -f -- "${BASH_SOURCE[0]}"', text)
                 self.assertIn('dirname -- "$script_path"', text)
                 self.assertIn("pwd -P", text)

@@ -28,10 +28,10 @@ def key_digest(key_bytes):
 
 @dataclass(frozen=True)
 class KeyState:
-    identity_id: str      # stable inception identity, never rotates
-    sequence: int         # 0 at inception, +1 per rotation
-    current_digest: str   # digest of the active key
-    next_digest: str      # pre-rotation commitment to the successor
+    identity_id: str  # stable inception identity, never rotates
+    sequence: int  # 0 at inception, +1 per rotation
+    current_digest: str  # digest of the active key
+    next_digest: str  # pre-rotation commitment to the successor
 
 
 def incept(identity_id, current_key, next_key):
@@ -39,8 +39,7 @@ def incept(identity_id, current_key, next_key):
         raise KeriError("inception needs a stable identity_id")
     if bytes(current_key) == bytes(next_key):
         raise KeriError("successor key must differ from the active key")
-    return KeyState(identity_id, 0, key_digest(current_key),
-                    key_digest(next_key))
+    return KeyState(identity_id, 0, key_digest(current_key), key_digest(next_key))
 
 
 def rotate(state, revealed_key, new_next_key):
@@ -49,8 +48,12 @@ def rotate(state, revealed_key, new_next_key):
         raise KeriError("revealed key does not match pre-rotation commitment")
     if bytes(revealed_key) == bytes(new_next_key):
         raise KeriError("successor key must differ from the revealed key")
-    return KeyState(state.identity_id, state.sequence + 1,
-                    state.next_digest, key_digest(new_next_key))
+    return KeyState(
+        state.identity_id,
+        state.sequence + 1,
+        state.next_digest,
+        key_digest(new_next_key),
+    )
 
 
 def verify_chain(states):
@@ -89,8 +92,7 @@ def check_threshold(shares, *, threshold, total):
             raise KeriError(f"share {index} is empty")
         seen[index] = blob
     if len(seen) < threshold:
-        raise KeriError(
-            f"{len(seen)} shares below threshold {threshold}")
+        raise KeriError(f"{len(seen)} shares below threshold {threshold}")
     return tuple(sorted(seen))
 
 

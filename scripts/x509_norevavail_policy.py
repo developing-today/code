@@ -11,6 +11,7 @@ Decision values:
   require_revocation_check        -- ordinary cert, check CRL/OCSP
   reject                          -- policy violation, do not accept
 """
+
 from __future__ import annotations
 
 NO_REV_AVAIL_OID = "2.5.29.56"
@@ -37,8 +38,10 @@ def evaluate_certificate(cert: dict) -> dict:
         return {"decision": "reject", "reasons": ["non-positive validity"]}
 
     if not norev:
-        return {"decision": "require_revocation_check",
-                "reasons": ["no id-ce-noRevAvail extension"]}
+        return {
+            "decision": "require_revocation_check",
+            "reasons": ["no id-ce-noRevAvail extension"],
+        }
 
     if len(norev) > 1:
         reasons.append("duplicate id-ce-noRevAvail extension")
@@ -55,13 +58,15 @@ def evaluate_certificate(cert: dict) -> dict:
     if validity > MAX_NO_REV_AVAIL_VALIDITY_DAYS:
         reasons.append(
             f"validity {validity}d exceeds short-lived window "
-            f"{MAX_NO_REV_AVAIL_VALIDITY_DAYS}d")
+            f"{MAX_NO_REV_AVAIL_VALIDITY_DAYS}d"
+        )
 
     if reasons:
         return {"decision": "reject", "reasons": reasons}
-    return {"decision": "accept_without_revocation_check",
-            "reasons": ["short-lived leaf with id-ce-noRevAvail, "
-                        "no CRL/OCSP pointers"]}
+    return {
+        "decision": "accept_without_revocation_check",
+        "reasons": ["short-lived leaf with id-ce-noRevAvail, no CRL/OCSP pointers"],
+    }
 
 
 def audit_certificates(certs: list[dict]) -> dict:
@@ -73,7 +78,11 @@ def audit_certificates(certs: list[dict]) -> dict:
 
 
 if __name__ == "__main__":
-    sample = {"is_ca": False, "validity_days": 6,
-              "extensions": [{"oid": NO_REV_AVAIL_OID, "critical": False}],
-              "has_crl_distribution_points": False, "has_ocsp_aia": False}
+    sample = {
+        "is_ca": False,
+        "validity_days": 6,
+        "extensions": [{"oid": NO_REV_AVAIL_OID, "critical": False}],
+        "has_crl_distribution_points": False,
+        "has_ocsp_aia": False,
+    }
     print("x509_norevavail_policy:", evaluate_certificate(sample)["decision"])

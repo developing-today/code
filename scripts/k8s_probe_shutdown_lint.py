@@ -40,12 +40,12 @@ def _boot_seconds(container: dict, annotations: dict) -> int | None:
 
 def _prestop_seconds(container: dict) -> int | None:
     """Estimate preStop duration; None when there is no hook."""
-    hook = ((container.get("lifecycle") or {}).get("preStop") or {})
+    hook = (container.get("lifecycle") or {}).get("preStop") or {}
     if not hook:
         return None
     if isinstance(hook.get("sleep"), dict):
         return int(hook["sleep"].get("seconds", 0))
-    command = ((hook.get("exec") or {}).get("command") or [])
+    command = (hook.get("exec") or {}).get("command") or []
     joined = " ".join(str(c) for c in command)
     m = re.search(r"\bsleep\s+(\d+)", joined)
     if m:
@@ -69,64 +69,98 @@ def lint_pod_spec(spec: dict, annotations: dict | None = None) -> list[dict]:
         liveness = container.get("livenessProbe") or {}
         delay = liveness.get("initialDelaySeconds", 0) or 0
 
-        slow = (boot is not None and boot >= SLOW_BOOT_DELAY_SECONDS) or delay >= SLOW_BOOT_DELAY_SECONDS
+        slow = (
+            boot is not None and boot >= SLOW_BOOT_DELAY_SECONDS
+        ) or delay >= SLOW_BOOT_DELAY_SECONDS
         if slow and not startup:
-            add("error", "startup-probe-required",
+            add(
+                "error",
+                "startup-probe-required",
                 f"container {name!r} boots slowly (boot={boot}s, liveness initialDelay={delay}s) "
-                "but has no startupProbe; liveness will kill it mid-boot or wait blind")
+                "but has no startupProbe; liveness will kill it mid-boot or wait blind",
+            )
         if startup and boot is not None:
-            budget = (startup.get("periodSeconds", 10) or 10) * (startup.get("failureThreshold", 3) or 3)
+            budget = (startup.get("periodSeconds", 10) or 10) * (
+                startup.get("failureThreshold", 3) or 3
+            )
             if budget < boot:
-                add("error", "startup-probe-budget",
+                add(
+                    "error",
+                    "startup-probe-budget",
                     f"container {name!r} startupProbe budget {budget}s "
-                    f"(period x failureThreshold) is below declared boot time {boot}s")
+                    f"(period x failureThreshold) is below declared boot time {boot}s",
+                )
 
         prestop = _prestop_seconds(container)
         if prestop is not None:
             if grace is None:
-                add("error", "grace-period-explicit",
+                add(
+                    "error",
+                    "grace-period-explicit",
                     f"container {name!r} has a preStop hook but terminationGracePeriodSeconds "
                     f"is unset (defaults to {DEFAULT_GRACE_SECONDS}s); set it explicitly so the "
-                    "hook budget is reviewed, not inherited")
+                    "hook budget is reviewed, not inherited",
+                )
                 effective_grace = DEFAULT_GRACE_SECONDS
             else:
                 effective_grace = grace
             if effective_grace <= 0:
-                add("error", "grace-period-positive",
+                add(
+                    "error",
+                    "grace-period-positive",
                     f"terminationGracePeriodSeconds={effective_grace} gives the preStop hook "
-                    f"of container {name!r} no time at all")
+                    f"of container {name!r} no time at all",
+                )
             elif prestop >= effective_grace:
-                add("error", "prestop-exceeds-grace",
+                add(
+                    "error",
+                    "prestop-exceeds-grace",
                     f"container {name!r} preStop takes ~{prestop}s but grace is "
-                    f"{effective_grace}s; it will be SIGKILLed mid-hook")
+                    f"{effective_grace}s; it will be SIGKILLed mid-hook",
+                )
             elif effective_grace - prestop < MIN_HEADROOM_SECONDS:
-                add("warning", "prestop-headroom",
+                add(
+                    "warning",
+                    "prestop-headroom",
                     f"container {name!r} preStop (~{prestop}s) leaves only "
                     f"{effective_grace - prestop}s of the {effective_grace}s grace period; "
-                    f"leave at least {MIN_HEADROOM_SECONDS}s for the process to exit")
+                    f"leave at least {MIN_HEADROOM_SECONDS}s for the process to exit",
+                )
     return findings
 
 
 def _self_check() -> int:
     good = {
         "terminationGracePeriodSeconds": 60,
-        "containers": [{
-            "name": "api", "bootSeconds": 90,
-            "startupProbe": {"periodSeconds": 10, "failureThreshold": 12},
-            "livenessProbe": {"initialDelaySeconds": 0},
-            "lifecycle": {"preStop": {"sleep": {"seconds": 15}}},
-        }],
+        "containers": [
+            {
+                "name": "api",
+                "bootSeconds": 90,
+                "startupProbe": {"periodSeconds": 10, "failureThreshold": 12},
+                "livenessProbe": {"initialDelaySeconds": 0},
+                "lifecycle": {"preStop": {"sleep": {"seconds": 15}}},
+            }
+        ],
     }
     assert lint_pod_spec(good) == [], lint_pod_spec(good)
     bad = {
-        "containers": [{
-            "name": "api", "bootSeconds": 90,
-            "livenessProbe": {"initialDelaySeconds": 120},
-            "lifecycle": {"preStop": {"exec": {"command": ["sh", "-c", "sleep 45"]}}},
-        }],
+        "containers": [
+            {
+                "name": "api",
+                "bootSeconds": 90,
+                "livenessProbe": {"initialDelaySeconds": 120},
+                "lifecycle": {
+                    "preStop": {"exec": {"command": ["sh", "-c", "sleep 45"]}}
+                },
+            }
+        ],
     }
     rules = {f["rule"] for f in lint_pod_spec(bad)}
-    assert {"startup-probe-required", "grace-period-explicit", "prestop-exceeds-grace"} <= rules, rules
+    assert {
+        "startup-probe-required",
+        "grace-period-explicit",
+        "prestop-exceeds-grace",
+    } <= rules, rules
     print("k8s_probe_shutdown_lint self-check ok")
     return 0
 
@@ -134,7 +168,9 @@ def _self_check() -> int:
 def main(argv: list[str]) -> int:
     if not argv:
         return _self_check()
-    print("usage: k8s_probe_shutdown_lint.py  (self-check; import lint_pod_spec for manifests)")
+    print(
+        "usage: k8s_probe_shutdown_lint.py  (self-check; import lint_pod_spec for manifests)"
+    )
     return 2
 
 

@@ -20,7 +20,9 @@ def _cells(snapshot):
             raise ValueError(f"queue {queue!r} must map state -> count")
         for state, count in states.items():
             if not isinstance(count, int) or isinstance(count, bool) or count < 0:
-                raise ValueError(f"count for {queue}/{state} must be a non-negative int")
+                raise ValueError(
+                    f"count for {queue}/{state} must be a non-negative int"
+                )
             cells[(queue, state)] = count
     return cells
 
