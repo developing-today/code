@@ -200,12 +200,6 @@ bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
     Err(_) => fallback
 }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
 
 empty_cell : U8

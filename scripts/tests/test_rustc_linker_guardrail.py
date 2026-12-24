@@ -15,18 +15,29 @@ class GuardrailTest(unittest.TestCase):
         self.assertEqual(1, len(findings))
 
     def test_link_dead_code_outside_release_allowed(self):
-        self.assertEqual([], check_config_text(
-            '[profile.dev]\nrustflags = ["-Clink-dead-code"] # coverage\n'
-        ))
+        self.assertEqual(
+            [],
+            check_config_text(
+                '[profile.dev]\nrustflags = ["-Clink-dead-code"] # coverage\n'
+            ),
+        )
 
     def test_release_word_and_allow_marker(self):
-        self.assertEqual(1, len(check_config_text(
-            'RUSTFLAGS="-Clink-dead-code" cargo build --release\n'
-        )))
-        self.assertEqual([], check_config_text(
-            'RUSTFLAGS="-Clink-dead-code" cargo build --release '
-            '# linker-guardrail: allow coverage of release binary\n'
-        ))
+        self.assertEqual(
+            1,
+            len(
+                check_config_text(
+                    'RUSTFLAGS="-Clink-dead-code" cargo build --release\n'
+                )
+            ),
+        )
+        self.assertEqual(
+            [],
+            check_config_text(
+                'RUSTFLAGS="-Clink-dead-code" cargo build --release '
+                "# linker-guardrail: allow coverage of release binary\n"
+            ),
+        )
 
     def test_wrapper_without_flavor_flagged(self):
         findings = check_config_text(
@@ -36,10 +47,13 @@ class GuardrailTest(unittest.TestCase):
         self.assertIn("linker-flavor", findings[0])
 
     def test_wrapper_with_flavor_ok(self):
-        self.assertEqual([], check_config_text(
-            'rustflags = ["-Clinker=tools/wrap-link.sh", '
-            '"-Clinker-flavor=gnu-lld"]\n'
-        ))
+        self.assertEqual(
+            [],
+            check_config_text(
+                'rustflags = ["-Clinker=tools/wrap-link.sh", '
+                '"-Clinker-flavor=gnu-lld"]\n'
+            ),
+        )
 
     def test_known_drivers_are_not_wrappers(self):
         for driver in ("cc", "clang", "/usr/bin/ld.lld", "mold"):

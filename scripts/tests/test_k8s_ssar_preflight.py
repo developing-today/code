@@ -1,4 +1,5 @@
 """SelfSubjectAccessReview preflight tests (#25938)."""
+
 import importlib.util
 import sys
 import unittest

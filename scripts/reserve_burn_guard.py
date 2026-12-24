@@ -20,6 +20,7 @@ the JSON object carries ``held_reserves`` (pool names), ``previous``
 and ``current`` (lists of ``{"pool": ..., "weekly_used_pct": ...}``).
 Findings print as JSON; exit 1 when any reserve burned, else 0.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -63,15 +64,21 @@ def _readings_by_pool(readings, label: str) -> dict[str, float]:
             raise ValueError(f"{label} readings name pool {pool!r} twice")
         pct = entry.get("weekly_used_pct")
         if isinstance(pct, bool) or not isinstance(pct, (int, float)):
-            raise ValueError(f"{label} reading for {pool!r} has no numeric weekly_used_pct")
+            raise ValueError(
+                f"{label} reading for {pool!r} has no numeric weekly_used_pct"
+            )
         pct = float(pct)
         if not math.isfinite(pct) or not 0.0 <= pct <= 100.0:
-            raise ValueError(f"{label} weekly_used_pct for {pool!r} out of range: {pct}")
+            raise ValueError(
+                f"{label} weekly_used_pct for {pool!r} out of range: {pct}"
+            )
         by_pool[pool] = pct
     return by_pool
 
 
-def evaluate(previous, current, held_reserves, threshold_pp: float = DEFAULT_THRESHOLD_PP) -> list[Finding]:
+def evaluate(
+    previous, current, held_reserves, threshold_pp: float = DEFAULT_THRESHOLD_PP
+) -> list[Finding]:
     """Flag held reserves whose weekly use rose >= threshold in one interval."""
     if isinstance(threshold_pp, bool) or not isinstance(threshold_pp, (int, float)):
         raise ValueError("threshold_pp must be numeric")
@@ -91,7 +98,9 @@ def evaluate(previous, current, held_reserves, threshold_pp: float = DEFAULT_THR
     findings = []
     for pool in held:
         if pool not in before or pool not in after:
-            raise ValueError(f"held reserve {pool!r} missing from previous or current readings")
+            raise ValueError(
+                f"held reserve {pool!r} missing from previous or current readings"
+            )
         delta = after[pool] - before[pool]
         if delta >= threshold_pp:
             findings.append(Finding(pool, before[pool], after[pool], round(delta, 6)))

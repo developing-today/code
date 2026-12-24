@@ -9,6 +9,7 @@ aligned, which surfaces are stale relative to the majority rev, and
 -- critically -- treat an unknown/unread rev as unverified, never as
 aligned.  A single readable surface proves nothing about the rest.
 """
+
 from __future__ import annotations
 
 from collections import Counter

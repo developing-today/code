@@ -22,10 +22,39 @@ class ScanTextTests(unittest.TestCase):
 
     def test_detects_named_definition(self):
         hits = scan_text("xorshift : U64 -> U64\nxorshift = |x| x + 1")
-        self.assertEqual([h[0] for h in hits], ["named_xorshift", "named_xorshift"])  # signature + definition
+        self.assertEqual(
+            [h[0] for h in hits], ["named_xorshift", "named_xorshift"]
+        )  # signature + definition
 
     def test_shared_rng_is_clean(self):
-        text = "import rng.Rng\nnext = Rng.step(state)\ndraw = Rng.park_miller_draw(state)"
+        text = (
+            "import rng.Rng\nnext = Rng.step(state)\ndraw = Rng.park_miller_draw(state)"
+        )
+        self.assertEqual(scan_text(text), [])
+
+    def test_detects_lcg_constants_decimal_and_hex(self):
+        for text in (
+            "next = U64.mul_wrap(state, 1103515245) + 12345",
+            "next = state * 6364136223846793005 + 1",
+            "next = state * 214013 + 2531011",
+            "next = state * 0x41C64E6D + 12345",
+        ):
+            hits = scan_text(text)
+            self.assertEqual([h[0] for h in hits], ["private_lcg"], text)
+
+    def test_detects_splitmix_constants_decimal_and_hex(self):
+        for text in (
+            "z = state + 11400714819323198485",
+            "z = U64.mul_wrap(z, 0xBF58476D1CE4E5B9)",
+            "z = U64.mul_wrap(z, 0x94d049bb133111eb)",
+        ):
+            hits = scan_text(text)
+            self.assertEqual([h[0] for h in hits], ["private_splitmix"], text)
+
+    def test_similar_numbers_are_clean(self):
+        # Neighbouring values and longer numbers containing a constant as a
+        # substring are not steppers.
+        text = "a = 1103515246\nb = 11103515245\nc = 2140130\nd = 0x41C64E6E"
         self.assertEqual(scan_text(text), [])
 
     def test_hash_xor_without_triple_is_clean(self):

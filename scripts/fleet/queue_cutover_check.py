@@ -78,7 +78,8 @@ def evidence(read):
     checks = {
         "events": len(times),
         "latest_age_seconds": now - times[0],
-        "cadence": len(times) == 3 and 0 <= now - times[0] <= 900
+        "cadence": len(times) == 3
+        and 0 <= now - times[0] <= 900
         and all(480 <= a - b <= 720 for a, b in zip(times, times[1:])),
         "systemd": True,
         "writes": True,
@@ -123,6 +124,7 @@ def main(argv=None):
     if not cf or (plane == "legacy" and not turso):
         sys.exit("Missing Actions credential for " + plane)
     if plane == "d1":
+
         def read(sql):
             return parity._read_d1(sql, cf)
 
@@ -136,8 +138,15 @@ def main(argv=None):
             sys.exit("Pending three fresh systemd refreshes on D1")
     else:
         ((count, last, recent),) = parity._read_turso(LEGACY, turso)
-        print("legacy_refreshes", int(count), "latest_epoch", int(last),
-              "in_last_40_minutes", int(recent), flush=True)
+        print(
+            "legacy_refreshes",
+            int(count),
+            "latest_epoch",
+            int(last),
+            "in_last_40_minutes",
+            int(recent),
+            flush=True,
+        )
         tokens = {parity.D1_TOKEN_SECRET: cf, parity.TURSO_TOKEN_SECRET: turso}
         report = parity.build_report(secret_get=tokens.__getitem__)
         for key in ("comparison", "task_identity", "lease_identity", "ledger_identity"):

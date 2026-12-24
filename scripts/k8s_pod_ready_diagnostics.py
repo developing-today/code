@@ -69,17 +69,14 @@ def diagnose_pod(pod: dict) -> dict:
     if conditions.get("Ready") == "True":
         return result("ready", "Ready condition is True")
     if conditions.get("PodScheduled") != "True":
-        return result(
-            "unscheduled", "PodScheduled is not True; scheduler-side"
-        )
+        return result("unscheduled", "PodScheduled is not True; scheduler-side")
 
     ready_to_start = conditions.get("PodReadyToStartContainers")
     if ready_to_start is None:
         return result(
             "unknown-no-condition",
             "PodReadyToStartContainers absent (older kubelet); "
-            "falling back to Initialized="
-            + conditions.get("Initialized", "absent"),
+            "falling back to Initialized=" + conditions.get("Initialized", "absent"),
         )
     if ready_to_start != "True":
         return result(
@@ -103,8 +100,7 @@ def diagnose_pod(pod: dict) -> dict:
         )
     return result(
         "container-startup",
-        "containers ready but Ready is not True; readiness probes "
-        "are failing",
+        "containers ready but Ready is not True; readiness probes are failing",
     )
 
 
@@ -115,9 +111,7 @@ def summarize_rollout(pods: list[dict]) -> dict:
         counts[diagnose_pod(pod)["category"]] += 1
     counts["total"] = len(pods)
     counts["stalled"] = (
-        counts["sandbox-stall"]
-        + counts["init-container"]
-        + counts["container-startup"]
+        counts["sandbox-stall"] + counts["init-container"] + counts["container-startup"]
     )
     return counts
 

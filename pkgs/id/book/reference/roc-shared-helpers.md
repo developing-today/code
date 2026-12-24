@@ -42,6 +42,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | Encode, or a fallback when too large                      | `RocJson.encode_or(value, fallback)`                                        |
 | Quote a string as a JSON token                            | `JsonText.quote(text)` with `json: "../../../packages/id-json/package.roc"` |
 | A mouse or touch release: button, click, cell             | `Pointer.read(event)`, then `.release`, `.button`, `.is_click`, `.x`, `.y`  |
+| A click event for a test to feed to `update`              | `Pointer.click(button, x, y)`                                               |
 
 ## Seeds, hashes and games
 
