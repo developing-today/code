@@ -173,9 +173,13 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   its `X-Hub-Signature-256` HMAC (503 unconfigured, 401
   unverified, both before any parsing); events/actions outside
   the §16 set are acknowledged as ignored. `POST
-/v1/ingestion/sweep` runs the interval sweeper over a named or
-  configured repo scope (the Worker's `scheduled` handler runs
-  the same sweep on the wrangler cron trigger). One check code
+/v1/ingestion/sweep` runs the interval sweeper on demand over a
+  named or configured repo scope (the scheduled ingestion sweep
+  was retired in C2-S4, #17079; the Worker's `scheduled` handler
+  on the `*/5 * * * *` cron trigger in `wrangler.toml` instead
+  runs the hosted feed builder `runHostedFeedBuild` in
+  `src/feed-builder.ts`, #20764, regenerating the feed projection
+  from `QUEUE_D1` into `FEED_KV`). One check code
   path serves both: the item is read fresh through the GitHub
   item source (never the payload's copy), its pm-metadata block
   is parsed (malformed fails closed, 400), the DB record is
@@ -433,3 +437,17 @@ The same workflow remains available for manual rollbacks by version id.
 Production D1 wiring is separate from enabling authenticated doors; see the
 [#16096 live verification gate](doc/metadata-durability-16096.md) before
 enabling authenticated create traffic.
+## Schedule Registry
+
+Recurring schedules for `fleet-hosted` are inventoried in
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md):
+
+- **Surface 7 (Cloudflare Worker cron):** `fleet-hosted feed builder`
+  (`*/5 * * * *` UTC in `wrangler.toml` `[triggers]`; `src/worker.ts`
+  `scheduled` regenerates the fleet-feed consumer projection into `FEED_KV` via
+  `src/feed-builder.ts`).
+- **Surface 4 (GitHub Actions):** `.github/workflows/fleet-hosted-worker-tests.yml`
+  (`29 7 * * *` daily UTC).
+
+Update `doc/fleet-schedule-registry.md` whenever `[triggers]` or the nightly
+workflow cadence changes.

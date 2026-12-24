@@ -33,11 +33,17 @@ paused, cancelled or changed is ignored.
 Snapshot and restore keep the timers, the fires the host holds, the pending
 requests and the queue. At most 16 timers run at once.
 
-## Build
+## Platforms, build, and test
+
+`app.toml` declares all eight platforms (`roc-world`, `roc-web-wasm`,
+`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`)
+with `default_surface = "semantic"` (`Ui.render_json` in `core/App.roc`),
+`purity = "impure"`, and `permissions = ["time.now", "schedule.at", "schedule.cancel"]`.
+All 25 `expect` tests live in `core/App.roc`.
 
 ```sh
 cd program && bash build.sh   # roc-world wasm
 cd stdio && bash build.sh     # roc-stdio binary
 cd web && bash build.sh       # roc-web-wasm bundle
-roc test program/main.roc
+roc test core/main.roc
 ```

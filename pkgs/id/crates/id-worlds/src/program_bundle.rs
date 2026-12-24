@@ -627,6 +627,9 @@ pub enum BundleInstallError {
     /// The bundle itself failed verification; the error names the check.
     #[error(transparent)]
     Bundle(BundleError),
+    /// The bundle matches an active tombstone and cannot be installed.
+    #[error(transparent)]
+    Tombstoned(crate::program_gallery_admission::TombstoneError),
     /// The bundle verified, but the world refused the install exactly as it
     /// would refuse the same signed upload.
     #[error("the verified bundle was not installed: {0:?}")]
