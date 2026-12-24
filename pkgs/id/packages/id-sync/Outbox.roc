@@ -204,9 +204,17 @@ expect match Outbox.enqueue_all(Outbox.empty(3), ["x", "y"]) {
             Err(BelowPending) => Bool.True
             _ => Bool.False
         }
+        oldest = match Outbox.peek_oldest(q) {
+            Ok(entry) => entry.sequence == 1 and entry.item == "x"
+            Err(_) => Bool.False
+        }
+        newest = match Outbox.peek_newest(q) {
+            Ok(entry) => entry.sequence == 2 and entry.item == "y"
+            Err(_) => Bool.False
+        }
         Outbox.pending_count(q) == 2
-            and Outbox.peek_oldest(q) == Ok({ sequence: 1, item: "x" })
-            and Outbox.peek_newest(q) == Ok({ sequence: 2, item: "y" })
+            and oldest
+            and newest
             and Outbox.has_unsent(q, 1) == Ok(Bool.True)
             and Outbox.has_unsent(q, 2) == Ok(Bool.False)
             and full
