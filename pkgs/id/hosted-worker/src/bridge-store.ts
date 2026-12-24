@@ -617,22 +617,36 @@ export class BridgeStore {
   }
 
   /** Open fork reports, reconstructed from the tenant DB's fork proof rows.
-   * No branch is selected: the report names both signed event IDs. */
-  conflictReports(): ConflictReport[] {
-    return this.sql
-      .exec("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq")
-      .toArray()
-      .map((row) => {
-        const author = String(row.author);
-        const seq = Number(row.seq);
-        const event_ids = [String(row.first_id), String(row.second_id)].sort() as [string, string];
-        return {
-          id: `fork:${author}:${seq}:${event_ids[0]}:${event_ids[1]}`,
-          author,
-          seq,
-          event_ids,
-        };
-      });
+   * No branch is selected: the report names both signed event IDs.
+   * Given authors, only theirs, each read by the fork key (#30230). */
+  conflictReports(authors?: readonly string[]): ConflictReport[] {
+    const rows =
+      authors === undefined
+        ? this.sql.exec("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq").toArray()
+        : [...new Set(authors)]
+            .sort()
+            .flatMap((author) =>
+              this.sql
+                .exec("SELECT author, seq, first_id, second_id FROM bridge_forks WHERE author = ? ORDER BY seq", author)
+                .toArray(),
+            );
+    return rows.map((row) => {
+      const author = String(row.author);
+      const seq = Number(row.seq);
+      const event_ids = [String(row.first_id), String(row.second_id)].sort() as [string, string];
+      return {
+        id: `fork:${author}:${seq}:${event_ids[0]}:${event_ids[1]}`,
+        author,
+        seq,
+        event_ids,
+      };
+    });
+  }
+
+  /** Whether any author has an applied event: the custody surface's
+   * accepted test, read as one row instead of every chain (#30230). */
+  hasAppliedChain(): boolean {
+    return this.sql.exec("SELECT 1 AS x FROM bridge_chains WHERE next_seq > 0 LIMIT 1").toArray().length > 0;
   }
 
   /** Waiting event ids in arrival order: the order a replay must
