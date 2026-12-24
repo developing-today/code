@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b450` / Track I (`I595-I597`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *The Rust Unstable Book -- Compiler Flags: `crate-attr`*, `https://doc.rust-lang.org/beta/unstable-book/compiler-flags/crate-attr.html` (tracking issue: `rust-lang/rust#138287`)
+- **Primary Source**: _The Rust Unstable Book -- Compiler Flags: `crate-attr`_, `https://doc.rust-lang.org/beta/unstable-book/compiler-flags/crate-attr.html` (tracking issue: `rust-lang/rust#138287`)
 
 ## 1. Purpose and Mechanism
 

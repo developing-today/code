@@ -1,6 +1,7 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
+import lib.RocText
 
 ## Stable-ID Mind Map.
 ##
@@ -9,7 +10,7 @@ import lib.Ui
 ##   (e.g., `U` and `V` both initially named `"Archive"` under root `"R"`).
 ## - Cycle-rejecting reparenting (`refused-cycle` on self or descendant cycles,
 ##   leaving the tree unchanged) and non-mutating positions.
-## - Persistent typed cross-links across reparent and rename operations.
+## - Persistent untyped cross-links (`{ from, to }`) across reparent and rename operations.
 ## - Indented outline + Semantic JSON v1 view and escape-free `roc-stdio` CLI.
 
 Node : {
@@ -176,7 +177,7 @@ stdio_update = |model, raw_line| {
         "quit" => { ..model, stdio_reply: "BYE" }
         "rename" => {
             rest = tail_after_first_space(cmd.raw)
-            sp = split_first_word(rest)
+            sp = RocText.split_first_word(rest)
             m1 = rename_node(model, sp.first, sp.rest)
             { ..m1, stdio_reply: "RENAME ${sp.first} outcome=${m1.outcome}" }
         }
@@ -194,8 +195,8 @@ stdio_update = |model, raw_line| {
         }
         "add" => {
             rest = tail_after_first_space(cmd.raw)
-            sp1 = split_first_word(rest)
-            sp2 = split_first_word(sp1.rest)
+            sp1 = RocText.split_first_word(rest)
+            sp2 = RocText.split_first_word(sp1.rest)
             m1 = add_node(model, sp1.first, sp2.rest, sp2.first, List.len(model.nodes), 2)
             { ..m1, stdio_reply: "ADD ${sp1.first} outcome=${m1.outcome}" }
         }
@@ -291,14 +292,14 @@ restore = |text| match RocJson.decode(text) {
     Err(_) => initial
     Ok(doc) => {
         root_id = str_field(doc, "root")
-        nodes = List.map(arr_field(doc, "nodes"), decode_node)
+        nodes = List.map(RocJson.get_array_or(doc, "nodes", []), decode_node)
         if !valid_parent_tree(root_id, nodes) {
             initial
         } else {
             {
                 root: root_id,
                 nodes: nodes,
-                links: List.map(arr_field(doc, "cross_links"), decode_link),
+                links: List.map(RocJson.get_array_or(doc, "cross_links", []), decode_link),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY mind-map",
             }
@@ -379,7 +380,7 @@ decode_node = |item|
 # retain the existing named lookup, including its first-value semantics.
 decode_node_named : RocJson -> Node
 decode_node_named = |item|
-    decode_node_fields(field(item, "id"), field(item, "name"), field(item, "parent"), field(item, "position"))
+    decode_node_fields(RocJson.get_or_null(item, "id"), RocJson.get_or_null(item, "name"), RocJson.get_or_null(item, "parent"), RocJson.get_or_null(item, "position"))
 
 decode_node_fields : RocJson, RocJson, RocJson, RocJson -> Node
 decode_node_fields = |id, name, parent, position| {
@@ -407,17 +408,8 @@ decode_link = |item| { from: str_field(item, "from"), to: str_field(item, "to") 
 
 # --- Shared helpers --------------------------------------------------------
 
-field : RocJson, Str -> RocJson
-field = |val, key| match RocJson.get(val, key) {
-    Ok(found) => found
-    Err(_) => RocJson.Null
-}
-
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(field(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_u64 : RocJson -> U64
 as_u64 = |val| match RocJson.as_number(val) {
@@ -429,13 +421,7 @@ as_u64 = |val| match RocJson.as_number(val) {
 }
 
 u64_field : RocJson, Str -> U64
-u64_field = |val, key| as_u64(field(val, key))
-
-arr_field : RocJson, Str -> List(RocJson)
-arr_field = |val, key| match RocJson.as_array(field(val, key)) {
-    Ok(xs) => xs
-    Err(_) => []
-}
+u64_field = |val, key| as_u64(RocJson.get_or_null(val, key))
 
 tail_after_first_space : Str -> Str
 tail_after_first_space = |s| {
@@ -444,19 +430,7 @@ tail_after_first_space = |s| {
     i0 = skip_spaces(bytes, 0, len)
     i1 = skip_non_spaces(bytes, i0, len)
     i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len { "" } else { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) }
-}
-
-split_first_word : Str -> { first : Str, rest : Str }
-split_first_word = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
-    i2 = skip_spaces(bytes, i1, len)
-    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
-    { first: first, rest: rest }
+    if i2 >= len { "" } else { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) }
 }
 
 skip_spaces : List(U8), U64, U64 -> U64
@@ -469,12 +443,6 @@ skip_non_spaces = |bytes, idx, len|
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Expect tests ----------------------------------------------------------
 

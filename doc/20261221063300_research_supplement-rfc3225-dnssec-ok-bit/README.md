@@ -3,7 +3,7 @@
 - **Track / Slice**: Track E (`E634-E636`)
 - **Batch**: `21513-b478` (`code-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: D. Conrad, *Indicating Resolver Support of DNSSEC*, IETF RFC 3225, Standards Track, December 2001, `https://www.rfc-editor.org/info/rfc3225/` (updated by RFC 4033 `https://www.rfc-editor.org/info/rfc4033/`, RFC 4034, RFC 4035; EDNS0 flag reference in RFC 6891 `https://www.rfc-editor.org/info/rfc6891/`)
+- **Primary Source**: D. Conrad, _Indicating Resolver Support of DNSSEC_, IETF RFC 3225, Standards Track, December 2001, `https://www.rfc-editor.org/info/rfc3225/` (updated by RFC 4033 `https://www.rfc-editor.org/info/rfc4033/`, RFC 4034, RFC 4035; EDNS0 flag reference in RFC 6891 `https://www.rfc-editor.org/info/rfc6891/`)
 
 ## 1. Motivation and Signaling Problem
 
@@ -13,12 +13,12 @@ Early DNSSEC deployment risked returning large cryptographic resource records (s
 
 Rather than consuming scarce bits in the fixed 12-byte DNS header, RFC 3225 places the DO bit inside the 32-bit TTL field of the EDNS0 `OPT` pseudo-record (originally defined in RFC 2671, later standardized in RFC 6891):
 
-| OPT TTL Field Component | Size | Semantics |
-| --- | --- | --- |
-| `EXTENDED-RCODE` | 8 bits | Upper 8 bits of extended 12-bit RCODE. |
-| `VERSION` | 8 bits | EDNS version (`0` for EDNS0). |
-| `DO` bit (MSB of `Z`) | 1 bit | Most significant bit of the 16-bit `Z` flags field (`0x8000`); `1` = DNSSEC OK, `0` = not DNSSEC-aware. |
-| Remaining `Z` bits | 15 bits | Set to zero by senders and ignored by receivers unless defined by later specifications (RFC 6891 Section 6.1.4). |
+| OPT TTL Field Component | Size    | Semantics                                                                                                        |
+| ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------------- |
+| `EXTENDED-RCODE`        | 8 bits  | Upper 8 bits of extended 12-bit RCODE.                                                                           |
+| `VERSION`               | 8 bits  | EDNS version (`0` for EDNS0).                                                                                    |
+| `DO` bit (MSB of `Z`)   | 1 bit   | Most significant bit of the 16-bit `Z` flags field (`0x8000`); `1` = DNSSEC OK, `0` = not DNSSEC-aware.          |
+| Remaining `Z` bits      | 15 bits | Set to zero by senders and ignored by receivers unless defined by later specifications (RFC 6891 Section 6.1.4). |
 
 ## 3. Protocol Behavior and Evolution
 

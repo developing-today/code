@@ -36,11 +36,13 @@ fn pure_call_memo_gates_eligibility_and_roundtrips_values() {
     };
 
     assert_eq!(
-        memo.store(&input, "author-1", CacheScope::Author, &impure, &val).unwrap(),
+        memo.store(&input, "author-1", CacheScope::Author, &impure, &val)
+            .unwrap(),
         MemoStoreOutcome::Ineligible
     );
     assert_eq!(
-        memo.store(&input, "author-1", CacheScope::Author, &pure, &val).unwrap(),
+        memo.store(&input, "author-1", CacheScope::Author, &pure, &val)
+            .unwrap(),
         MemoStoreOutcome::Stored
     );
     assert_eq!(memo.entry_count(), 1);

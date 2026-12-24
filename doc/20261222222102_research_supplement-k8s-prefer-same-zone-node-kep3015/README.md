@@ -28,11 +28,11 @@ Operators previously faced ambiguity around what "close" meant in `PreferClose` 
 
 ## 3. Contrast with `internalTrafficPolicy: Local`
 
-| Policy | Same-Node Preference | Behavior When No Local Ready Endpoint Exists | Hint Mechanism |
-| --- | --- | --- | --- |
-| `internalTrafficPolicy: Local` | Strict (local only) | Drops / fails traffic | Direct node filtering (no remote fallback) |
-| `trafficDistribution: PreferSameNode` | Preferential | Falls back to remote endpoints | EndpointSlice `forNodes` + `forZones` hints |
-| `trafficDistribution: PreferSameZone` | Zone-scoped | Falls back across zones | EndpointSlice `forZones` hints |
+| Policy                                | Same-Node Preference | Behavior When No Local Ready Endpoint Exists | Hint Mechanism                              |
+| ------------------------------------- | -------------------- | -------------------------------------------- | ------------------------------------------- |
+| `internalTrafficPolicy: Local`        | Strict (local only)  | Drops / fails traffic                        | Direct node filtering (no remote fallback)  |
+| `trafficDistribution: PreferSameNode` | Preferential         | Falls back to remote endpoints               | EndpointSlice `forNodes` + `forZones` hints |
+| `trafficDistribution: PreferSameZone` | Zone-scoped          | Falls back across zones                      | EndpointSlice `forZones` hints              |
 
 ## 4. Operational Trade-offs and Capacity Considerations
 

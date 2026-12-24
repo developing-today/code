@@ -129,12 +129,14 @@ fn chunk_reassembler_fail_closed_guards() {
     assert!(r2.ingest_frame(&frames[0], 10).unwrap().is_none());
     let mut conflict = frames[0].clone();
     conflict.payload[0] ^= 0x01;
-    let hdr_bytes = conflict.extension(EXT_CHUNK_META).unwrap().unwrap().to_vec();
+    let hdr_bytes = conflict
+        .extension(EXT_CHUNK_META)
+        .unwrap()
+        .unwrap()
+        .to_vec();
     let mut hdr = ChunkHeader::decode_canonical(&hdr_bytes).unwrap();
     hdr.chunk_blake3 = *blake3::hash(&conflict.payload).as_bytes();
-    conflict
-        .extensions
-        .retain(|(k, _)| *k != EXT_CHUNK_META);
+    conflict.extensions.retain(|(k, _)| *k != EXT_CHUNK_META);
     conflict
         .extensions
         .push((EXT_CHUNK_META, hdr.encode_canonical().unwrap()));
@@ -193,7 +195,8 @@ fn chunk_reassembler_fail_closed_guards() {
         let mut h = ChunkHeader::decode_canonical(&hb).unwrap();
         h.full_blake3[0] ^= 0xFF;
         f.extensions.retain(|(k, _)| *k != EXT_CHUNK_META);
-        f.extensions.push((EXT_CHUNK_META, h.encode_canonical().unwrap()));
+        f.extensions
+            .push((EXT_CHUNK_META, h.encode_canonical().unwrap()));
     }
     let mut rf = ChunkReassembler::new(ReassemblerLimits::default());
     for f in &bad_full_frames[..3] {
@@ -230,7 +233,13 @@ fn bulk_sync_session_and_cursor_mbt() {
     assert!(bulk.apply_delta(2, 100, 101).is_err()); // wrong epoch
     assert!(bulk.apply_delta(1, 99, 101).is_err()); // non-contiguous
     bulk.apply_delta(1, 100, 105).unwrap();
-    assert_eq!(bulk.state(), BulkSyncState::Synced { epoch: 1, head_seq: 105 });
+    assert_eq!(
+        bulk.state(),
+        BulkSyncState::Synced {
+            epoch: 1,
+            head_seq: 105
+        }
+    );
 
     // Over-limit cursor refused.
     let mut too_big = cursor.clone();
@@ -382,14 +391,23 @@ fn server_profile_r2_regression_guards() {
     assert!(r.ingest_frame(&frames[0], 10).unwrap().is_none());
     let mut attacker = frames[1].clone();
     attacker.sender = [0xEE; 32];
-    let hdr_b = attacker.extension(EXT_CHUNK_META).unwrap().unwrap().to_vec();
+    let hdr_b = attacker
+        .extension(EXT_CHUNK_META)
+        .unwrap()
+        .unwrap()
+        .to_vec();
     let mut hdr = ChunkHeader::decode_canonical(&hdr_b).unwrap();
     hdr.total_bytes += 1;
     attacker.extensions.retain(|(k, _)| *k != EXT_CHUNK_META);
-    attacker.extensions.push((EXT_CHUNK_META, hdr.encode_canonical().unwrap()));
+    attacker
+        .extensions
+        .push((EXT_CHUNK_META, hdr.encode_canonical().unwrap()));
     // Attacker starts its own stream key ([0xEE; 32], 77), leaving ([0x02; 32], 77) intact.
     assert!(r.ingest_frame(&attacker, 11).unwrap().is_none());
-    let done = r.ingest_frame(&frames[1], 12).unwrap().expect("legitimate sender stream must still complete");
+    let done = r
+        .ingest_frame(&frames[1], 12)
+        .unwrap()
+        .expect("legitimate sender stream must still complete");
     assert_eq!(done.data, payload);
 
     // SRV-CHUNK-2: 1,000 x 1-byte chunks charge 129,000 B (not 1,000 B), and
@@ -412,7 +430,8 @@ fn server_profile_r2_regression_guards() {
         };
         f.stream_id = 500;
         f.extensions.retain(|(k, _)| *k != EXT_CHUNK_META);
-        f.extensions.push((EXT_CHUNK_META, h.encode_canonical().unwrap()));
+        f.extensions
+            .push((EXT_CHUNK_META, h.encode_canonical().unwrap()));
         if idx < 999 {
             assert!(r_amp.ingest_frame(&f, 0).unwrap().is_none());
         } else {
@@ -437,7 +456,9 @@ fn server_profile_r2_regression_guards() {
         chunk_blake3: *blake3::hash(&[0x01]).as_bytes(),
     };
     huge_chunks.extensions.retain(|(k, _)| *k != EXT_CHUNK_META);
-    huge_chunks.extensions.push((EXT_CHUNK_META, huge_hdr.encode_canonical().unwrap()));
+    huge_chunks
+        .extensions
+        .push((EXT_CHUNK_META, huge_hdr.encode_canonical().unwrap()));
     assert!(matches!(
         r_amp.ingest_frame(&huge_chunks, 0),
         Err(ServerProfileError::ReassemblyRejected(_))
@@ -456,7 +477,9 @@ fn server_profile_r2_regression_guards() {
         chunk_blake3: *blake3::hash(&[0x01]).as_bytes(),
     };
     impossible.extensions.retain(|(k, _)| *k != EXT_CHUNK_META);
-    impossible.extensions.push((EXT_CHUNK_META, imp_hdr.encode_canonical().unwrap()));
+    impossible
+        .extensions
+        .push((EXT_CHUNK_META, imp_hdr.encode_canonical().unwrap()));
     assert!(matches!(
         r_amp.ingest_frame(&impossible, 0),
         Err(ServerProfileError::ReassemblyRejected(_))
@@ -467,7 +490,9 @@ fn server_profile_r2_regression_guards() {
     bad_major.major = 2;
     assert!(matches!(
         r_amp.ingest_frame(&bad_major, 0),
-        Err(ServerProfileError::Frame(id_sync::wire_frame::FrameError::UnsupportedMajor(2)))
+        Err(ServerProfileError::Frame(
+            id_sync::wire_frame::FrameError::UnsupportedMajor(2)
+        ))
     ));
 
     // SRV-BULK-1: epoch advance invalidates open cursors from prior epochs.

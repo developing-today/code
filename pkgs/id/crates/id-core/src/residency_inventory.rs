@@ -62,28 +62,28 @@ pub enum ResourceKind {
 
 impl ResourceKind {
     /// Every resource class a deployment inventory accounts for.
-    pub const ALL: [ResourceKind; 8] = [
-        ResourceKind::Journal,
-        ResourceKind::BlobStore,
-        ResourceKind::Replica,
-        ResourceKind::Backup,
-        ResourceKind::Cache,
-        ResourceKind::Outbox,
-        ResourceKind::Telemetry,
-        ResourceKind::ExecutionHost,
+    pub const ALL: [Self; 8] = [
+        Self::Journal,
+        Self::BlobStore,
+        Self::Replica,
+        Self::Backup,
+        Self::Cache,
+        Self::Outbox,
+        Self::Telemetry,
+        Self::ExecutionHost,
     ];
 
     /// The residency plane this resource class belongs to.
     pub const fn plane(self) -> Plane {
         match self {
-            ResourceKind::Journal
-            | ResourceKind::BlobStore
-            | ResourceKind::Replica
-            | ResourceKind::Backup
-            | ResourceKind::Cache
-            | ResourceKind::Outbox => Plane::Storage,
-            ResourceKind::Telemetry => Plane::Metadata,
-            ResourceKind::ExecutionHost => Plane::Processing,
+            Self::Journal
+            | Self::BlobStore
+            | Self::Replica
+            | Self::Backup
+            | Self::Cache
+            | Self::Outbox => Plane::Storage,
+            Self::Telemetry => Plane::Metadata,
+            Self::ExecutionHost => Plane::Processing,
         }
     }
 }

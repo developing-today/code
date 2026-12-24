@@ -11,14 +11,14 @@ The `pg_user_mappings` system view provides publicly readable metadata about For
 
 ## 2. Column Schema
 
-| Column | Type | Reference / Semantics |
-| :--- | :--- | :--- |
-| `umid` | `oid` | References `pg_user_mapping.oid`; OID of the user mapping |
-| `srvid` | `oid` | References `pg_foreign_server.oid`; OID of the foreign server containing this mapping |
-| `srvname` | `name` | References `pg_foreign_server.srvname`; name of the foreign server |
-| `umuser` | `oid` | References `pg_authid.oid`; OID of the mapped local role, or `0` for `PUBLIC` |
-| `usename` | `name` | Name of the local user being mapped (or `public` when `umuser = 0`) |
-| `umoptions` | `text[]` | User-mapping-specific options as `keyword=value` strings, or `NULL` when masked |
+| Column      | Type     | Reference / Semantics                                                                 |
+| :---------- | :------- | :------------------------------------------------------------------------------------ |
+| `umid`      | `oid`    | References `pg_user_mapping.oid`; OID of the user mapping                             |
+| `srvid`     | `oid`    | References `pg_foreign_server.oid`; OID of the foreign server containing this mapping |
+| `srvname`   | `name`   | References `pg_foreign_server.srvname`; name of the foreign server                    |
+| `umuser`    | `oid`    | References `pg_authid.oid`; OID of the mapped local role, or `0` for `PUBLIC`         |
+| `usename`   | `name`   | Name of the local user being mapped (or `public` when `umuser = 0`)                   |
+| `umoptions` | `text[]` | User-mapping-specific options as `keyword=value` strings, or `NULL` when masked       |
 
 ## 3. Credential Masking Rules and Security History
 

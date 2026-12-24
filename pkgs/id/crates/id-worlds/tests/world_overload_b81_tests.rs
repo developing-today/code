@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use id_worlds::world::HostCapacitySnapshot;
 use id_worlds::world::hotness::{HotnessBand, HotnessReport};
 use id_worlds::world::overload::{
     OVERLOAD_POLICY_VERSION, OverloadController, OverloadLevel, OverloadReport,
 };
-use id_worlds::world::HostCapacitySnapshot;
 
 #[test]
 fn overload_levels_map_to_monotone_shedding_actions() {

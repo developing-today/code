@@ -123,8 +123,8 @@ pub enum IpEvidence {
 
 impl IpEvidence {
     /// Whether this evidence is a usable verdict.
-    pub fn is_known(&self) -> bool {
-        matches!(self, IpEvidence::Known(_))
+    pub const fn is_known(&self) -> bool {
+        matches!(self, Self::Known(_))
     }
 }
 
@@ -385,7 +385,7 @@ pub enum IpOutcome {
 ///   never satisfies an evidence requirement.
 /// - IP evidence unknown: new access under a scoped policy is not
 ///   satisfied by it; existing access is untouched.
-pub fn judge(
+pub const fn judge(
     declaration_admits: Option<bool>,
     declaration_boundary: Option<bool>,
     evidence: &IpEvidence,

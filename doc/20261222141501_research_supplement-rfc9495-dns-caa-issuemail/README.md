@@ -3,7 +3,7 @@
 - **Batch**: `21513-b539` (`code-producer-seat`)
 - **Track / Cells**: Track E (`E715-E717`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: IETF RFC 9495, *Certification Authority Authorization (CAA) Processing for Email Addresses* (C. Bonnell, October 2023): <https://www.rfc-editor.org/info/rfc9495/>
+- **Primary Source**: IETF RFC 9495, _Certification Authority Authorization (CAA) Processing for Email Addresses_ (C. Bonnell, October 2023): <https://www.rfc-editor.org/info/rfc9495/>
 
 ## 1. Overview and Motivation
 
@@ -50,5 +50,5 @@ mail.client.example.  CAA  0 issuemail "authority.example"
 
 ## 6. Primary References
 
-- C. Bonnell, *Certification Authority Authorization (CAA) Processing for Email Addresses*, RFC 9495, October 2023: <https://www.rfc-editor.org/info/rfc9495/>
-- P. Hallam-Baker, R. Stradling, J. Hoffman-Andrews, *DNS Certification Authority Authorization (CAA) Resource Record*, RFC 8659, November 2019: <https://www.rfc-editor.org/info/rfc8659/>
+- C. Bonnell, _Certification Authority Authorization (CAA) Processing for Email Addresses_, RFC 9495, October 2023: <https://www.rfc-editor.org/info/rfc9495/>
+- P. Hallam-Baker, R. Stradling, J. Hoffman-Andrews, _DNS Certification Authority Authorization (CAA) Resource Record_, RFC 8659, November 2019: <https://www.rfc-editor.org/info/rfc8659/>

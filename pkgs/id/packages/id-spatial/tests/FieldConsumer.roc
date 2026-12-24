@@ -278,3 +278,26 @@ expect {
         _ => Bool.False
     }
 }
+
+expect FieldOfView.max_radius == 16 and FieldOfView.max_observers == 16
+
+expect match FieldOfView.scan(bounds, at(1, 1), 1, 9, |_| Bool.False) {
+    Ok(center) =>
+        FieldOfView.visible_count(center) == 5
+            and FieldOfView.contains(center, at(1, 1))
+            and FieldOfView.contains(center, at(1, 0))
+            and !FieldOfView.contains(center, at(0, 0))
+            and FieldOfView.visible_ratio_bps(center, 0) == 0
+            and FieldOfView.visible_ratio_bps(center, 10) == 5000
+            and FieldOfView.visible_ratio_bps(center, 4) == 10000
+    Err(_) => Bool.False
+}
+
+expect FieldOfView.within_budget(bounds, at(1, 1), 1, 9)
+    and !FieldOfView.within_budget(bounds, at(1, 1), 1, 8)
+    and !FieldOfView.within_budget(bounds, at(1, 1), FieldOfView.max_radius + 1, 99999)
+    and !FieldOfView.within_budget(bounds, at(3, 0), 1, 999)
+
+expect FieldOfView.within_budget_shape(bounds, at(1, 1), 1, FieldOfView.Shape.Square, 17)
+    and !FieldOfView.within_budget_shape(bounds, at(1, 1), 1, FieldOfView.Shape.Square, 16)
+    and FieldOfView.within_budget_shape(bounds, at(1, 1), 1, FieldOfView.Shape.Diamond, 9)

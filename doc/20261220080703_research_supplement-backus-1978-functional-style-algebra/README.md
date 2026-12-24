@@ -2,11 +2,11 @@
 
 - **Batch / Track**: `21513-b450` / Track A (`A598-A600`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: John W. Backus, "Can Programming Be Liberated from the von Neumann Style? A Functional Style and its Algebra of Programs" (1977 ACM Turing Award Lecture), *Communications of the ACM*, Vol. 21, No. 8, pp. 613-641, August 1978, DOI: `https://doi.org/10.1145/359576.359579` (DBLP: `https://dblp.org/rec/journals/cacm/Backus78`)
+- **Primary Source**: John W. Backus, "Can Programming Be Liberated from the von Neumann Style? A Functional Style and its Algebra of Programs" (1977 ACM Turing Award Lecture), _Communications of the ACM_, Vol. 21, No. 8, pp. 613-641, August 1978, DOI: `https://doi.org/10.1145/359576.359579` (DBLP: `https://dblp.org/rec/journals/cacm/Backus78`)
 
 ## 1. Critique of the "von Neumann Bottleneck"
 
-In his 1977 Turing Award lecture (published in *CACM* August 1978), John Backus diagnoses conventional imperative languages as conceptually tethered to the word-at-a-time traffic channel between CPU and memory -- which he famously terms the **von Neumann bottleneck**.
+In his 1977 Turing Award lecture (published in _CACM_ August 1978), John Backus diagnoses conventional imperative languages as conceptually tethered to the word-at-a-time traffic channel between CPU and memory -- which he famously terms the **von Neumann bottleneck**.
 
 - **Statement-Level Mutation**: Imperative programs rely on assignment statements that mutate a global store one word at a time, splitting languages into a weak "expression" world and a complex "statement" world that lacks clean algebraic laws.
 - **Lack of Compositional Algebra**: Because imperative statements operate via hidden side effects on mutable state, combining programs and proving equivalence requires reasoning over full store transitions rather than simple equational laws.

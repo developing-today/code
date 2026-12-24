@@ -1,8 +1,8 @@
 # Research Supplement: Rust Reference -- Numeric Types
 
 - **Batch**: `21513-b498` (`code-producer-seat`, Track D `D661-D663`)
-- **Primary Source**: *The Rust Reference -- Numeric types* (`[type.numeric]`, [doc.rust-lang.org/reference/types/numeric.html](https://doc.rust-lang.org/reference/types/numeric.html)).
-- **Related References**: *The Rust Reference -- Type Cast Expressions (`as`)* ([operator-expr.html](https://doc.rust-lang.org/reference/expressions/operator-expr.html#type-cast-expressions)), IEEE 754-2008 Floating-Point Arithmetic.
+- **Primary Source**: _The Rust Reference -- Numeric types_ (`[type.numeric]`, [doc.rust-lang.org/reference/types/numeric.html](https://doc.rust-lang.org/reference/types/numeric.html)).
+- **Related References**: _The Rust Reference -- Type Cast Expressions (`as`)_ ([operator-expr.html](https://doc.rust-lang.org/reference/expressions/operator-expr.html#type-cast-expressions)), IEEE 754-2008 Floating-Point Arithmetic.
 
 ## 1. Taxonomy of Rust Numeric Types
 
@@ -47,5 +47,5 @@ Rust defines three families of primitive numeric types with explicit bit widths 
 
 ## 5. References
 
-1. *The Rust Reference -- Numeric types*: https://doc.rust-lang.org/reference/types/numeric.html
-2. *The Rust Reference -- Type Cast Expressions*: https://doc.rust-lang.org/reference/expressions/operator-expr.html#type-cast-expressions
+1. _The Rust Reference -- Numeric types_: https://doc.rust-lang.org/reference/types/numeric.html
+2. _The Rust Reference -- Type Cast Expressions_: https://doc.rust-lang.org/reference/expressions/operator-expr.html#type-cast-expressions

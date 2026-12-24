@@ -16,7 +16,7 @@ This supplement synthesizes [RFC 9110: HTTP Semantics](https://datatracker.ietf.
 
 ## 3. Disclosure of Product Information & Log Privacy (`E236`)
 
-- **Fingerprinting and reconnaissance surface**: RFC 9110 explicitly warns under *Disclosure of Product Information* that `User-Agent` (Section 10.1.5), `Via` (Section 7.6.3), and `Server` (Section 10.2.4) frequently reveal software identities, versions, and underlying runtime details. Overly verbose `Server` headers simplify automated targeting of known patch-level vulnerabilities, while overly detailed `User-Agent` strings enable passive client fingerprinting.
+- **Fingerprinting and reconnaissance surface**: RFC 9110 explicitly warns under _Disclosure of Product Information_ that `User-Agent` (Section 10.1.5), `Via` (Section 7.6.3), and `Server` (Section 10.2.4) frequently reveal software identities, versions, and underlying runtime details. Overly verbose `Server` headers simplify automated targeting of known patch-level vulnerabilities, while overly detailed `User-Agent` strings enable passive client fingerprinting.
 - **Privacy of server logs (Section 17.8)**: Because `User-Agent` and related request context fields are routinely persisted in access logs, operators must treat server logs as privacy-sensitive data subject to retention limits and access controls.
 
 ## 4. Production Hardening Guardrails (`E237`)

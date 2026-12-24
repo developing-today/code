@@ -14,24 +14,24 @@ The view presents multivariate and extended statistics created via `CREATE STATI
 
 ## 2. Schema and Key Columns
 
-| Column | Type | Semantics |
-| --- | --- | --- |
-| `schemaname` | `name` | Schema containing the target table. |
-| `tablename` | `name` | Name of the table covered by the statistics object. |
-| `statistics_schemaname` | `name` | Schema containing the extended statistics object. |
-| `statistics_name` | `name` | Name of the extended statistics object. |
-| `statistics_id` | `oid` | OID of the extended statistics object. |
-| `statistics_owner` | `name` | Owner of the extended statistics object. |
-| `attnames` | `name[]` | Names of table columns included in the statistics object. |
-| `exprs` | `text[]` | Deparsed expressions included in the statistics object (when expression statistics are defined). |
-| `kinds` | `char[]` | Enabled extended statistics kinds (such as `d` for n-distinct, `f` for functional dependencies, `m` for MCV lists). |
-| `inherited` | `bool` | `true` if statistics include child/partition inheritance hierarchy rows; `false` for table-only statistics. |
-| `n_distinct` | `pg_ndistinct` | Estimated distinct counts for column combinations: positive values denote an absolute count estimate, negative values denote `-distinct / rows`, and `-1` indicates a unique combination. |
-| `dependencies` | `pg_dependencies` | Functional dependency degrees between subsets of columns in the statistics object. |
-| `most_common_vals` | `text[]` | Text representation of the most common value combinations (MCV list). |
-| `most_common_val_nulls` | `bool[]` | Null-indicator flags corresponding to entries in `most_common_vals`. |
-| `most_common_freqs` | `float8[]` | Observed joint frequencies for each entry in `most_common_vals`. |
-| `most_common_base_freqs` | `float8[]` | Baseline frequencies expected under an independence assumption for each MCV entry, enabling direct comparison with `most_common_freqs`. |
+| Column                   | Type              | Semantics                                                                                                                                                                                 |
+| ------------------------ | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaname`             | `name`            | Schema containing the target table.                                                                                                                                                       |
+| `tablename`              | `name`            | Name of the table covered by the statistics object.                                                                                                                                       |
+| `statistics_schemaname`  | `name`            | Schema containing the extended statistics object.                                                                                                                                         |
+| `statistics_name`        | `name`            | Name of the extended statistics object.                                                                                                                                                   |
+| `statistics_id`          | `oid`             | OID of the extended statistics object.                                                                                                                                                    |
+| `statistics_owner`       | `name`            | Owner of the extended statistics object.                                                                                                                                                  |
+| `attnames`               | `name[]`          | Names of table columns included in the statistics object.                                                                                                                                 |
+| `exprs`                  | `text[]`          | Deparsed expressions included in the statistics object (when expression statistics are defined).                                                                                          |
+| `kinds`                  | `char[]`          | Enabled extended statistics kinds (such as `d` for n-distinct, `f` for functional dependencies, `m` for MCV lists).                                                                       |
+| `inherited`              | `bool`            | `true` if statistics include child/partition inheritance hierarchy rows; `false` for table-only statistics.                                                                               |
+| `n_distinct`             | `pg_ndistinct`    | Estimated distinct counts for column combinations: positive values denote an absolute count estimate, negative values denote `-distinct / rows`, and `-1` indicates a unique combination. |
+| `dependencies`           | `pg_dependencies` | Functional dependency degrees between subsets of columns in the statistics object.                                                                                                        |
+| `most_common_vals`       | `text[]`          | Text representation of the most common value combinations (MCV list).                                                                                                                     |
+| `most_common_val_nulls`  | `bool[]`          | Null-indicator flags corresponding to entries in `most_common_vals`.                                                                                                                      |
+| `most_common_freqs`      | `float8[]`        | Observed joint frequencies for each entry in `most_common_vals`.                                                                                                                          |
+| `most_common_base_freqs` | `float8[]`        | Baseline frequencies expected under an independence assumption for each MCV entry, enabling direct comparison with `most_common_freqs`.                                                   |
 
 ## 3. Sizing Controls and Planner Diagnostics
 

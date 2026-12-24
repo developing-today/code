@@ -8,9 +8,9 @@
 
 This supplement documents the `PodTopologyLabelsAdmission` admission plugin introduced by Kubernetes SIG-Node KEP-4742, its release progression, and the bind-time race condition affecting early-bound DaemonSet pods, grounded in:
 
-1. Kubernetes Enhancements Issue #4742 (*Expose Node Topology Labels via Downward API*): `https://github.com/kubernetes/enhancements/issues/4742`.
+1. Kubernetes Enhancements Issue #4742 (_Expose Node Topology Labels via Downward API_): `https://github.com/kubernetes/enhancements/issues/4742`.
 2. Kubernetes SIG-Node KEP-4742 README: `https://github.com/kubernetes/enhancements/blob/master/keps/sig-node/4742-node-topology-downward-api/README.md`.
-3. Kubernetes Issue #143308 (*PodTopologyLabels (KEP-4742): pods bound before their Node gets topology labels never receive them*): `https://github.com/kubernetes/kubernetes/issues/143308`.
+3. Kubernetes Issue #143308 (_PodTopologyLabels (KEP-4742): pods bound before their Node gets topology labels never receive them_): `https://github.com/kubernetes/kubernetes/issues/143308`.
 
 ## Mechanism and Release Lifecycle
 

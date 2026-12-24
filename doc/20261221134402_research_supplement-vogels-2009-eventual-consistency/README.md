@@ -3,7 +3,7 @@
 - **Batch**: `21513-b493` (`offset-producer-seat`)
 - **Track / Cells**: Track A (`A655-A657`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Werner Vogels, "Eventually Consistent," *Communications of the ACM*, Vol. 52, No. 1, January 2009, pp. 40-44 (DOI: `10.1145/1435417.1435432`; [ACM / Semantic Scholar record](https://www.semanticscholar.org/paper/Eventually-consistent-Vogels/77bed6d9e22344a11e931b7c86103006065c46bc))
+- **Primary Source**: Werner Vogels, "Eventually Consistent," _Communications of the ACM_, Vol. 52, No. 1, January 2009, pp. 40-44 (DOI: `10.1145/1435417.1435432`; [ACM / Semantic Scholar record](https://www.semanticscholar.org/paper/Eventually-consistent-Vogels/77bed6d9e22344a11e931b7c86103006065c46bc))
 
 ## 1. Core Thesis & Problem Statement
 
@@ -14,7 +14,7 @@ Werner Vogels (CTO, Amazon) frames data consistency in planet-scale distributed 
 Vogels distinguishes server-side data consistency from the observable guarantees a client experiences during a session:
 
 - **Strong consistency**: After an update completes, any subsequent access by any process returns the updated value.
-- **Weak consistency**: The system does not guarantee that subsequent accesses return the updated value; the period between an update and the moment every observer sees it is the *inconsistency window*.
+- **Weak consistency**: The system does not guarantee that subsequent accesses return the updated value; the period between an update and the moment every observer sees it is the _inconsistency window_.
 - **Eventual consistency**: A special case of weak consistency where, absent further updates, replicas converge so all reads eventually observe the latest value.
 - **Causal consistency**: If process A communicates an update to process B, B's subsequent reads reflect A's update; causally unrelated accesses remain unordered.
 - **Read-your-writes consistency**: Once a process updates an item, that same process never reads an older version.
@@ -41,4 +41,4 @@ For a replicated object with replication factor `N`, write quorum `W`, and read 
 
 ## 5. References
 
-- Vogels, W. (2009). Eventually Consistent. *Communications of the ACM*, 52(1), 40-44. DOI: `10.1145/1435417.1435432`. https://www.semanticscholar.org/paper/Eventually-consistent-Vogels/77bed6d9e22344a11e931b7c86103006065c46bc
+- Vogels, W. (2009). Eventually Consistent. _Communications of the ACM_, 52(1), 40-44. DOI: `10.1145/1435417.1435432`. https://www.semanticscholar.org/paper/Eventually-consistent-Vogels/77bed6d9e22344a11e931b7c86103006065c46bc

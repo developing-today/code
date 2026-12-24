@@ -4,7 +4,7 @@
 - **Batch**: `21513-b482` (`code-producer-seat`)
 - **Base Commit**: `716d6602fc3ade8bf8dd78af058a68f823f85df3`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: S. Shalunov, G. Hazel, J. Iyengar, and M. Kuehlewind, *Low Extra Delay Background Transport (LEDBAT)*, IETF RFC 6817, Experimental, December 2012 ([RFC Editor](https://www.rfc-editor.org/info/rfc6817/)); related ICCRG context ([draft-irtf-iccrg-rledbat-04](https://www.ietf.org/archive/id/draft-irtf-iccrg-rledbat-04.html))
+- **Primary Source**: S. Shalunov, G. Hazel, J. Iyengar, and M. Kuehlewind, _Low Extra Delay Background Transport (LEDBAT)_, IETF RFC 6817, Experimental, December 2012 ([RFC Editor](https://www.rfc-editor.org/info/rfc6817/)); related ICCRG context ([draft-irtf-iccrg-rledbat-04](https://www.ietf.org/archive/id/draft-irtf-iccrg-rledbat-04.html))
 
 ## 1. Purpose and Less-Than-Best-Effort (LBE) Goals
 
@@ -35,11 +35,11 @@ Rather than waiting for packet drops to signal congestion, LEDBAT continuously m
 
 ## 3. Protocol Independence and Operational Caveats
 
-| Property | RFC 6817 Specification / Implication |
-| --- | --- |
-| **Layer / transport neutrality** | Defined as a congestion-control algorithm independent of wire framing; deployable over UDP transports (e.g., uTP) or TCP/QUIC variants and compatible with IPsec, TLS, and DTLS. |
-| **Latecomer advantage** | A newly arriving LEDBAT flow may observe an already-elevated queue as its `base_delay`, causing it to push the queue higher than `TARGET` until the earlier flow backs off; periodic slowdowns or receiver-driven variants (such as rLEDBAT) mitigate this effect. |
-| **Small-buffer / AQM interaction** | If a bottleneck queue is shallower than `TARGET`, LEDBAT falls back to loss-based behavior and competes similarly to standard TCP rather than strictly yielding. |
+| Property                           | RFC 6817 Specification / Implication                                                                                                                                                                                                                               |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Layer / transport neutrality**   | Defined as a congestion-control algorithm independent of wire framing; deployable over UDP transports (e.g., uTP) or TCP/QUIC variants and compatible with IPsec, TLS, and DTLS.                                                                                   |
+| **Latecomer advantage**            | A newly arriving LEDBAT flow may observe an already-elevated queue as its `base_delay`, causing it to push the queue higher than `TARGET` until the earlier flow backs off; periodic slowdowns or receiver-driven variants (such as rLEDBAT) mitigate this effect. |
+| **Small-buffer / AQM interaction** | If a bottleneck queue is shallower than `TARGET`, LEDBAT falls back to loss-based behavior and competes similarly to standard TCP rather than strictly yielding.                                                                                                   |
 
 ## 4. Relevance to Background Sync and Cache Transfer Design
 

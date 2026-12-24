@@ -12,7 +12,10 @@ fn account_quotas_defaults_and_validation() {
     let quotas = AccountQuotas::default();
     assert_eq!(quotas.max_worlds, DEFAULT_ACCOUNT_MAX_WORLDS);
     assert_eq!(quotas.max_storage_bytes, DEFAULT_ACCOUNT_MAX_STORAGE_BYTES);
-    assert_eq!(quotas.max_fuel_per_second, DEFAULT_ACCOUNT_MAX_FUEL_PER_SECOND);
+    assert_eq!(
+        quotas.max_fuel_per_second,
+        DEFAULT_ACCOUNT_MAX_FUEL_PER_SECOND
+    );
     quotas.validate().unwrap();
 
     let bad = AccountQuotas {

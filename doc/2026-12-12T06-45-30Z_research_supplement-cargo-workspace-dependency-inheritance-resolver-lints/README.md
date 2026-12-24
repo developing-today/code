@@ -17,6 +17,7 @@ directory, and root inheritance tables (`[workspace.dependencies]`,
 ## 2. Root Manifest Architecture & Inheritance Rules (`I61`)
 
 Per The Cargo Book (`Workspaces`):
+
 - **Shared Resolution & Artifacts**: All workspace members share a single root
   `Cargo.lock` and a single `target/` output directory.
 - **Root-Only Sections**: `[patch]`, `[replace]` (deprecated), and `[profile.*]`
@@ -31,6 +32,7 @@ Per The Cargo Book (`Workspaces`):
     every crate via `[lints] workspace = true`.
 
 Primary references:
+
 - The Cargo Book -- Workspaces Reference: https://doc.rust-lang.org/cargo/reference/workspaces.html
 
 ## 3. Feature Unification & Resolver v2/v3 Mechanics (`I62`)

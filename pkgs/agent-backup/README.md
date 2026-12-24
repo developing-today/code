@@ -12,7 +12,7 @@ Turso is the store: everything here lands in the Turso DB `muse-mirror`
 
 ## Files
 
-- `JOB-BODY.md` *(runtime cron workspace only — not checked into this directory)* —
+- `JOB-BODY.md` _(runtime cron workspace only — not checked into this directory)_ —
   the self-contained cron job body stored on the Muse sandbox
   (`/home/hatch/workspace/cron.d/hourly/runtime-db-export__interval@6h.md`,
   inventoried in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)).
@@ -37,7 +37,7 @@ Turso is the store: everything here lands in the Turso DB `muse-mirror`
 - `spec_m1..m8.json`, `spec_r1.json`, `spec_r2.json`, `spec_s5.json` —
   loader specs for the saved-output flow.
 - `prune_m1.sql`, `prune_m4.sql` — SQL prune scripts executed via `run_sql.py`.
-- `state.json` *(runtime state file — not checked into this directory)* —
+- `state.json` _(runtime state file — not checked into this directory)_ —
   per-unit watermarks/status (mirrored in `agent_mirror_export_state`).
 - `progress/` — backfill loader helper (`load_and_log.py`).
 - `merge_s5.py` — S5 merge helper from the build (superseded by the JOB-BODY

@@ -578,7 +578,9 @@ def _act_on_delta(repo: str, repo_class: str, result: dict, store) -> list[str]:
                 existing["number"],
                 f"Source {key} reopened ({issue['html_url']}); please review this mirror on GitHub.",
             )
-            actions.append(f"reported source reopening on mirror #{existing['number']} for {key}")
+            actions.append(
+                f"reported source reopening on mirror #{existing['number']} for {key}"
+            )
     for issue in sorted(result["closed"], key=lambda i: i["number"]):
         key = source_key(repo, issue["number"])
         existing = store.find_mirror(key)

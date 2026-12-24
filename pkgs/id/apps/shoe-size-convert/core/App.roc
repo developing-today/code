@@ -87,16 +87,12 @@ example : Model -> Model
 example = |model| apply(model, ["shoe", "men", "9"])
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 400) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 400 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Use shoe for shoe sizes or clothing for letter sizes. ${help} ${ws_help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => match handle_workspace(model, words) {
-        Handled(next) => next
-        NotWorkspace => apply(model, words)
-    }
+update = |model, _pid, raw| Commands.dispatch(model, raw, 400, "Use shoe for shoe sizes or clothing for letter sizes. ${help} ${ws_help}", { reset: init, example, apply: run_words })
+
+run_words : Model, List(Str) -> Model
+run_words = |model, words| match handle_workspace(model, words) {
+    Handled(next) => next
+    NotWorkspace => apply(model, words)
 }
 
 parse_calc : Model, List(Str) -> Model

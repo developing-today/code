@@ -15,14 +15,18 @@
 ## 2. Architecture, Data Model & Standards Status (Late 2026)
 
 ### Object Hierarchy (`draft-ietf-moq-transport`)
+
 MOQT structures every stream as a four-level hierarchy ([draft-ietf-moq-transport-13](https://datatracker.ietf.org/doc/draft-ietf-moq-transport/13/), [MoQ Draft-23 Status](https://www.forasoft.com/learn/video-streaming/articles-streaming/media-over-quic-moq)):
+
 - **Track:** Named logical sequence of Groups against which subscribers issue `SUBSCRIBE` or `FETCH` requests (publishers register namespaces via `ANNOUNCE`).
 - **Group:** Temporal sequence of Objects representing an independent **join point** (e.g., an IDR video keyframe + dependent P-frames, or a game-state checkpoint + tick deltas).
 - **Subgroup:** Ordered sequence of Objects within a Group mapped onto a single QUIC unidirectional stream so temporal/priority layers (base video vs. enhancement layers) can be prioritized or dropped independently under congestion without head-of-line blocking across Groups.
 - **Object:** Immutable opaque payload identified by `(Track, Group ID, Object ID)`. Relays **MUST NOT** split, combine, or mutate object payloads, preserving end-to-end encryption and signatures.
 
 ### IETF Working Group Status (Verified, Nov 2026)
+
 There is **no finalized MoQ RFC yet** (realistic RFC target: **2027**); all seven WG documents remain Internet-Drafts ([MoQ Draft-23 Analysis](https://www.forasoft.com/learn/video-streaming/articles-streaming/media-over-quic-moq)):
+
 - `draft-ietf-moq-transport-23` (2 Nov 2026; IESG submission milestone 31 Dec 2026; no WGLC yet) — core pub/sub transport over QUIC & WebTransport.
 - `draft-ietf-moq-loc-05` (2 Nov 2026; milestone Mar 2027) — Low Overhead Media Container (LOC) for non-CMAF payloads.
 - `draft-ietf-moq-c4m-02` (2 Nov 2026) — Authorization using Common Access Tokens (CAT).
@@ -34,16 +38,16 @@ There is **no finalized MoQ RFC yet** (realistic RFC target: **2027**); all seve
 
 - **Cloudflare MoQ Relay Network (Verified):** Launched across **330+ cities** (initial rollout Aug 2025; self-serve relay API free beta July 2026). As of Nov 15, 2026, Cloudflare's relay documentation recommends **`draft-18`** for new deployments while maintaining `draft-16` and `draft-14` for existing clients ([MoQ Draft-23 Analysis](https://www.forasoft.com/learn/video-streaming/articles-streaming/media-over-quic-moq)).
 - **Meta Instagram Live (Verified):** Deployed MoQ ingest from iOS and Android apps in **October 2026** using `mvfst` and `moxygen`, translating to Meta's internal RUSH format at edge endpoints; MoQ playback is a subsequent phase.
-- **Two-Dialect Fragmentation Hazard:** Open-source `moq.dev` libraries default to **`moq-lite`** (a simplified subset) and fall back to IETF drafts 14–18 (with draft-23 opt-in added Nov 2026). As of June 2026, Cloudflare's relays did **not** interoperate with `moq.dev` relay clusters. *Rule:* Never assume wire interop across MoQ implementations—pin exact draft versions and test publisher/relay/subscriber triplets end-to-end.
+- **Two-Dialect Fragmentation Hazard:** Open-source `moq.dev` libraries default to **`moq-lite`** (a simplified subset) and fall back to IETF drafts 14–18 (with draft-23 opt-in added Nov 2026). As of June 2026, Cloudflare's relays did **not** interoperate with `moq.dev` relay clusters. _Rule:_ Never assume wire interop across MoQ implementations—pin exact draft versions and test publisher/relay/subscriber triplets end-to-end.
 
 ## 4. Design Trade-Offs & Failure Modes
 
-| Dimension | MoQ (`moq-transport`) | LL-HLS / DASH | WebRTC SFU |
-| --- | --- | --- | --- |
-| **Target Use Case** | Sub-second 1-to-many live fan-out & pub/sub tracks | Massive-scale broadcast (2–6 s latency acceptable) | Ultra-low-latency 2-way interactive calls |
-| **CDN / Relay Economics** | Single upstream ingest per relay; cacheable Group/Object fan-out | Standard HTTP CDN caching | Per-viewer DTLS/SRTP/ICE session state on SFU |
-| **Browser Transport** | WebTransport (Baseline Newly Available Mar 2026 via Safari/iOS 26.4) | Universal HTTP/2 + MSE | Universal WebRTC |
-| **Wire Stability (Late 2026)** | **Moving target** (`draft-14`..`23` + `moq-lite` split) | Frozen RFC / industry standard | Frozen W3C/IETF standard |
+| Dimension                      | MoQ (`moq-transport`)                                                | LL-HLS / DASH                                      | WebRTC SFU                                    |
+| ------------------------------ | -------------------------------------------------------------------- | -------------------------------------------------- | --------------------------------------------- |
+| **Target Use Case**            | Sub-second 1-to-many live fan-out & pub/sub tracks                   | Massive-scale broadcast (2–6 s latency acceptable) | Ultra-low-latency 2-way interactive calls     |
+| **CDN / Relay Economics**      | Single upstream ingest per relay; cacheable Group/Object fan-out     | Standard HTTP CDN caching                          | Per-viewer DTLS/SRTP/ICE session state on SFU |
+| **Browser Transport**          | WebTransport (Baseline Newly Available Mar 2026 via Safari/iOS 26.4) | Universal HTTP/2 + MSE                             | Universal WebRTC                              |
+| **Wire Stability (Late 2026)** | **Moving target** (`draft-14`..`23` + `moq-lite` split)              | Frozen RFC / industry standard                     | Frozen W3C/IETF standard                      |
 
 - **Failure Modes:** (1) Draft-version mismatch causing immediate `SETUP` rejection; (2) UDP-443 blocking stalling WebTransport (requiring LL-HLS or WebSocket fallback); (3) Relay memory pressure if publishers emit excessively large Groups without timely cache eviction.
 

@@ -16,20 +16,21 @@
 ## 1. Executive Summary & Comparison Scope
 
 When building royalty-free, long-lived 2D/3D arcade games across **Web (Wasm), Android, and Desktop**, open-source teams frequently weigh three distinct architectural lineages:
+
 1. **libGDX (`v1.14.2`, June 2026)**: Battle-tested Java/Kotlin framework (public since 2012, Apache-2.0) built on OpenGL ES, Gradle, and Box2D/Bullet wrappers.
 2. **Bevy (`v0.17+`, 2025–2026)**: Modern data-driven Rust ECS engine (public since 2020, MIT/Apache-2.0, backed by the Bevy Foundation) built on `wgpu`/WebGPU and parallel system scheduling.
 3. **Defold**: Lightweight C++/Lua 2D/3D engine maintained by the Defold Foundation (modified Apache-2.0, zero royalties), renowned for tiny HTML5/Android bundles and one-click mobile exports.
 
 ## 2. Architectural & Operational Trade-offs (2026)
 
-| Dimension | libGDX (`1.14.2`, Jun 2026) | Bevy (`0.17+`, 2026) | Defold (2026) |
-| :--- | :--- | :--- | :--- |
-| **Language & Paradigm** | Java / Kotlin (imperative OOP + optional Ashley ECS) | Rust (pure data-driven ECS; Required Components in 0.17+) | Lua scripting + C/C++ native extensions |
-| **Graphics Backend** | OpenGL ES (mature, ubiquitous; no native WebGPU) | **`wgpu` (WebGPU, Vulkan, Metal, DX12)** | Vulkan / OpenGL ES / WebGL |
-| **API Stability** | Very high (`1.x` since 2014; `1.14.0` Oct 2025 -> `1.14.2` Jun 2026) | **Breaking API changes ~every 3 months** (`0.x`, with migration guides) | High (`1.x` semantic cadence) |
-| **License & Governance** | Apache-2.0 (Patreon-funded CI/devices) | MIT / Apache-2.0 (**Bevy Foundation**) | Modified Apache-2.0 (**Defold Foundation**) |
-| **Web & Android Export** | Android native (JVM/ART); Web via GWT/TeaVM (heavier ergonomics) | First-class Rust -> Wasm + WebGPU; Android supported (heavier Rust compile setup) | Tiny HTML5 Wasm + one-click Android/iOS builds |
-| **Console Support** | Community / third-party | None listed officially | Official Switch / PS4 / PS5 / Xbox partners |
+| Dimension                | libGDX (`1.14.2`, Jun 2026)                                          | Bevy (`0.17+`, 2026)                                                              | Defold (2026)                                  |
+| :----------------------- | :------------------------------------------------------------------- | :-------------------------------------------------------------------------------- | :--------------------------------------------- |
+| **Language & Paradigm**  | Java / Kotlin (imperative OOP + optional Ashley ECS)                 | Rust (pure data-driven ECS; Required Components in 0.17+)                         | Lua scripting + C/C++ native extensions        |
+| **Graphics Backend**     | OpenGL ES (mature, ubiquitous; no native WebGPU)                     | **`wgpu` (WebGPU, Vulkan, Metal, DX12)**                                          | Vulkan / OpenGL ES / WebGL                     |
+| **API Stability**        | Very high (`1.x` since 2014; `1.14.0` Oct 2025 -> `1.14.2` Jun 2026) | **Breaking API changes ~every 3 months** (`0.x`, with migration guides)           | High (`1.x` semantic cadence)                  |
+| **License & Governance** | Apache-2.0 (Patreon-funded CI/devices)                               | MIT / Apache-2.0 (**Bevy Foundation**)                                            | Modified Apache-2.0 (**Defold Foundation**)    |
+| **Web & Android Export** | Android native (JVM/ART); Web via GWT/TeaVM (heavier ergonomics)     | First-class Rust -> Wasm + WebGPU; Android supported (heavier Rust compile setup) | Tiny HTML5 Wasm + one-click Android/iOS builds |
+| **Console Support**      | Community / third-party                                              | None listed officially                                                            | Official Switch / PS4 / PS5 / Xbox partners    |
 
 ## 3. Failure Modes & Hidden Costs
 

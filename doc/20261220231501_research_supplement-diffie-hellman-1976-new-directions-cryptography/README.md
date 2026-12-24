@@ -2,7 +2,7 @@
 
 - **Batch / Track / Cells**: `21513-b464` / Track A (Foundational Computer Science) / `A616-A618`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Whitfield Diffie and Martin E. Hellman, "New Directions in Cryptography", *IEEE Transactions on Information Theory*, Vol. IT-22, No. 6, pp. 644-654, November 1976 (manuscript received June 3, 1976).
+- **Primary Source**: Whitfield Diffie and Martin E. Hellman, "New Directions in Cryptography", _IEEE Transactions on Information Theory_, Vol. IT-22, No. 6, pp. 644-654, November 1976 (manuscript received June 3, 1976).
   - Stanford archival PDF: <https://ee.stanford.edu/~hellman/publications/24.pdf>
   - Archival mirror: <https://cr.yp.to/bib/1976/diffie.pdf>
   - DOI: <https://doi.org/10.1109/tit.1976.1055638>

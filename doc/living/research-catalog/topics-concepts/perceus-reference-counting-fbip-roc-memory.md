@@ -32,13 +32,13 @@ Per the Microsoft Research formalization ([FP² PDF](https://www.microsoft.com/e
 
 ## 3. Memory Management Trade-Offs (Perceus/Roc vs. Rust vs. Tracing GC)
 
-| Dimension | Perceus / Roc Opportunistic RC | Rust Ownership + Borrow Checker | Tracing GC (JVM / Go / V8) |
-|---|---|---|---|
-| **Tail Latency (p99/p999)** | Predictable (no STW pauses; bounded drop cascades) | Deterministic (RAII, zero RC overhead) | Pause/barrier jitter under high allocation |
-| **In-Place Mutation Ergonomics** | Pure value syntax; automatic when `RC == 1` | Explicit `&mut` / lifetimes | Requires mutable structs or escape analysis |
-| **Cyclic References** | Cannot collect cycles (must be acyclic by design, as in Roc) | Needs `Weak` / arenas | Collected automatically |
-| **Multithreaded Sharing** | Atomic RC overhead unless thread-local / copy-on-send | Zero-cost `Send`/`Sync` compile-time checks | Concurrent mark/sweep write barriers |
-| **Silent Perf Cliff** | Holding an extra reference silently disables in-place reuse | Compile error on aliasing `&mut` | Allocation rate spikes trigger GC cycles |
+| Dimension                        | Perceus / Roc Opportunistic RC                               | Rust Ownership + Borrow Checker             | Tracing GC (JVM / Go / V8)                  |
+| -------------------------------- | ------------------------------------------------------------ | ------------------------------------------- | ------------------------------------------- |
+| **Tail Latency (p99/p999)**      | Predictable (no STW pauses; bounded drop cascades)           | Deterministic (RAII, zero RC overhead)      | Pause/barrier jitter under high allocation  |
+| **In-Place Mutation Ergonomics** | Pure value syntax; automatic when `RC == 1`                  | Explicit `&mut` / lifetimes                 | Requires mutable structs or escape analysis |
+| **Cyclic References**            | Cannot collect cycles (must be acyclic by design, as in Roc) | Needs `Weak` / arenas                       | Collected automatically                     |
+| **Multithreaded Sharing**        | Atomic RC overhead unless thread-local / copy-on-send        | Zero-cost `Send`/`Sync` compile-time checks | Concurrent mark/sweep write barriers        |
+| **Silent Perf Cliff**            | Holding an extra reference silently disables in-place reuse  | Compile error on aliasing `&mut`            | Allocation rate spikes trigger GC cycles    |
 
 ## 4. Failure Modes & Performance Pitfalls
 

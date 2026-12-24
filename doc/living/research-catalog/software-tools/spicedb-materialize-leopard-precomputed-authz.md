@@ -22,10 +22,11 @@ In **September 2026**, AuthZed brought **AuthZed Materialize** to General Availa
 ## 2. How Precomputed Permission Stores Work
 
 ### Google Zanzibar Leopard vs. AuthZed Materialize vs. Dynamic Transitive Closure
+
 1. **Google Zanzibar Leopard**: Represents named group/permission sets using flattened `(T, s, e)` tuples (tree-to-set and set-to-element reachability) built from periodic snapshots plus incremental changelog deltas ([Zanzibar ATC '19](https://www.usenix.org/system/files/atc19-pang.pdf)).
 2. **AuthZed Materialize Architecture** ([AuthZed Materialize Overview](https://authzed.com/docs/materialize/getting-started/overview), [Precomputed Permissions Guide](https://authzed.com/learn/precomputed-permissions-scaling-authorization)):
    - **Snapshotter**: Periodically captures consistent snapshots of schema + relationships.
-   - **Offline Hydrator**: Computes permission sets for configured *Watched Permissions* from snapshots.
+   - **Offline Hydrator**: Computes permission sets for configured _Watched Permissions_ from snapshots.
    - **Event Processor & Online Hydrator**: Backfills and streams incremental relationship changes to keep permission sets current without waiting for demand.
    - **Accelerated Queries**: SpiceDB transparently dispatches eligible `CheckPermission`, `CheckBulkPermissions`, `LookupResources`, and `LookupSubjects` calls to Materialize without application code changes.
    - **Downstream Sync APIs**: Exposes `WatchPermissionSets`, `LookupPermissionSets`, and `DownloadPermissionSets` so applications can replicate flattened permission sets directly into PostgreSQL/SQLite tables or search engines for single-query filtered joins.
@@ -34,17 +35,18 @@ In **September 2026**, AuthZed brought **AuthZed Materialize** to General Availa
 ## 3. Verified Constraints & Failure Modes
 
 Per AuthZed's official Materialize documentation ([Precomputed Permissions](https://authzed.com/learn/precomputed-permissions-scaling-authorization)):
+
 1. **Explicit Schema Restrictions**: While **caveats**, **wildcard subject types**, and **`.all` intersections** may exist elsewhere in a SpiceDB schema, they **cannot appear on the evaluation path of a configured Materialize permission**, and **expiring relationships are not supported**. Schemas relying on contextual ABAC caveats must split static structural reachability (precomputable) from dynamic attribute checks (evaluated at request time).
 2. **Replication Lag vs. New Enemy Problem**: Any asynchronous precomputed view (or downstream DB projection via `WatchPermissionSets`) introduces bounded staleness relative to the primary relationship datastore. High-sensitivity revocations still require `ZedToken` (`at_least_as_fresh`) consistency enforcement or falling back to live graph evaluation when a client presents a newer token.
 3. **Operational Security Hygiene**: AuthZed's September 2026 changelog also highlights a real-world SpiceDB failure mode fixed in **v1.56.2**—passing datastore connection strings as CLI arguments rather than environment variables could leak credentials into OpenTelemetry traces ([AuthZed September 2026 Release](https://authzed.com/changelog/september-2026-release)). Always pass database DSNs via environment variables or secret files.
 
 ## 4. Pattern Comparison for Search & List Filtering
 
-| Strategy | Read Latency (p99) | Source of Truth | Caveat / Dynamic ABAC Support | Best Fit |
-|---|---|---|---|---|
-| **Post-Filter `CheckBulkPermissions`** | Linear in candidate count | Single (SpiceDB) | Full | Small result sets (< 100 items) |
-| **Materialize Accelerated Queries** | Bounded / sub-10ms | Single (SpiceDB + Materialize) | Static path only (no caveats on watched path) | High-scale `LookupResources` / deeply nested groups |
-| **`WatchPermissionSets` → App SQLite/PG Join** | Single local SQL join | Primary SpiceDB + projected table | Static structural filter + SQL/app caveat pass | Edge/Cloudflare Workers (`id`, `Super`) & full-text search |
+| Strategy                                       | Read Latency (p99)        | Source of Truth                   | Caveat / Dynamic ABAC Support                  | Best Fit                                                   |
+| ---------------------------------------------- | ------------------------- | --------------------------------- | ---------------------------------------------- | ---------------------------------------------------------- |
+| **Post-Filter `CheckBulkPermissions`**         | Linear in candidate count | Single (SpiceDB)                  | Full                                           | Small result sets (< 100 items)                            |
+| **Materialize Accelerated Queries**            | Bounded / sub-10ms        | Single (SpiceDB + Materialize)    | Static path only (no caveats on watched path)  | High-scale `LookupResources` / deeply nested groups        |
+| **`WatchPermissionSets` → App SQLite/PG Join** | Single local SQL join     | Primary SpiceDB + projected table | Static structural filter + SQL/app caveat pass | Edge/Cloudflare Workers (`id`, `Super`) & full-text search |
 
 ## 5. Cross-Platform, Wasm & Edge Implications
 

@@ -4,8 +4,8 @@
 - **Track / Cells**: Track H (`H721-H723`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - PostgreSQL Documentation, *System Catalogs: `pg_opfamily`*: <https://www.postgresql.org/docs/current/catalog-pg-opfamily.html>
-  - PostgreSQL Documentation, *11.10. Operator Classes and Operator Families*: <https://www.postgresql.org/docs/current/indexes-opclass.html>
+  - PostgreSQL Documentation, _System Catalogs: `pg_opfamily`_: <https://www.postgresql.org/docs/current/catalog-pg-opfamily.html>
+  - PostgreSQL Documentation, _11.10. Operator Classes and Operator Families_: <https://www.postgresql.org/docs/current/indexes-opclass.html>
 
 ## 1. Purpose of Operator Families
 
@@ -15,13 +15,13 @@ This grouping lets the query planner use an index on an `int4` column to satisfy
 
 ## 2. Schema and Catalog Columns
 
-| Column | Type | Reference | Description |
-| --- | --- | --- | --- |
-| `oid` | `oid` | -- | Row identifier |
-| `opfmethod` | `oid` | `pg_am.oid` | Index access method this operator family belongs to |
-| `opfname` | `name` | -- | Name of the operator family |
-| `opfnamespace` | `oid` | `pg_namespace.oid` | Schema namespace containing the operator family |
-| `opfowner` | `oid` | `pg_authid.oid` | Owner role of the operator family |
+| Column         | Type   | Reference          | Description                                         |
+| -------------- | ------ | ------------------ | --------------------------------------------------- |
+| `oid`          | `oid`  | --                 | Row identifier                                      |
+| `opfmethod`    | `oid`  | `pg_am.oid`        | Index access method this operator family belongs to |
+| `opfname`      | `name` | --                 | Name of the operator family                         |
+| `opfnamespace` | `oid`  | `pg_namespace.oid` | Schema namespace containing the operator family     |
+| `opfowner`     | `oid`  | `pg_authid.oid`    | Owner role of the operator family                   |
 
 ## 3. Distribution Across Companion Catalogs
 

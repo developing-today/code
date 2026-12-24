@@ -3,11 +3,11 @@
 - **Batch**: `21513-b495` (`offset-producer-seat`)
 - **Track / Cells**: Track A (`A658-A660`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Jim Gray, "Notes on Data Base Operating Systems," in *Operating Systems: An Advanced Course*, Springer LNCS Vol. 60, 1978, pp. 393-481 ([PDF archive](https://jimgray.azurewebsites.net/papers/dbos.pdf))
+- **Primary Source**: Jim Gray, "Notes on Data Base Operating Systems," in _Operating Systems: An Advanced Course_, Springer LNCS Vol. 60, 1978, pp. 393-481 ([PDF archive](https://jimgray.azurewebsites.net/papers/dbos.pdf))
 
 ## 1. Historical Significance & Architectural Scope
 
-Written at the IBM Research Laboratory in San Jose (Summer 1977; published in Springer LNCS 60 in 1978), Jim Gray's *Notes on Data Base Operating Systems* codified the foundational architecture of modern relational transaction processing systems (drawing directly from System R and Ingres). Gray structured the monograph around the core systems challenges every database manager must solve independently of the host OS: data management layering, concurrency control (locking), and system reliability (logging and crash recovery).
+Written at the IBM Research Laboratory in San Jose (Summer 1977; published in Springer LNCS 60 in 1978), Jim Gray's _Notes on Data Base Operating Systems_ codified the foundational architecture of modern relational transaction processing systems (drawing directly from System R and Ingres). Gray structured the monograph around the core systems challenges every database manager must solve independently of the host OS: data management layering, concurrency control (locking), and system reliability (logging and crash recovery).
 
 ## 2. Core Contributions
 
@@ -27,4 +27,4 @@ Gray emphasized separating physical storage abstractions (records, fields, curso
 
 ## 5. References
 
-- Gray, J. (1978). Notes on Data Base Operating Systems. *Operating Systems: An Advanced Course*, Springer LNCS 60, pp. 393-481. https://jimgray.azurewebsites.net/papers/dbos.pdf
+- Gray, J. (1978). Notes on Data Base Operating Systems. _Operating Systems: An Advanced Course_, Springer LNCS 60, pp. 393-481. https://jimgray.azurewebsites.net/papers/dbos.pdf

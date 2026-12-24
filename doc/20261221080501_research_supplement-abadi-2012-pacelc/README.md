@@ -4,7 +4,7 @@
 - **Batch**: `21513-b482` (`code-producer-seat`)
 - **Base Commit**: `716d6602fc3ade8bf8dd78af058a68f823f85df3`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Daniel J. Abadi, *Consistency Tradeoffs in Modern Distributed Database System Design: CAP is Only Part of the Story*, IEEE Computer, Vol. 45, No. 2, pp. 37-42, February 2012, DOI `10.1109/MC.2012.33` ([Semantic Scholar](https://www.semanticscholar.org/paper/Consistency-Tradeoffs-in-Modern-Distributed-System-Abadi/2dbe6e8a70c9c4340435cf09231f32fd7f49a1e1); [ODBMS](https://www.odbms.org/2012/01/consistency-tradeoffs-in-modern-distributed-database-system-design/))
+- **Primary Source**: Daniel J. Abadi, _Consistency Tradeoffs in Modern Distributed Database System Design: CAP is Only Part of the Story_, IEEE Computer, Vol. 45, No. 2, pp. 37-42, February 2012, DOI `10.1109/MC.2012.33` ([Semantic Scholar](https://www.semanticscholar.org/paper/Consistency-Tradeoffs-in-Modern-Distributed-System-Abadi/2dbe6e8a70c9c4340435cf09231f32fd7f49a1e1); [ODBMS](https://www.odbms.org/2012/01/consistency-tradeoffs-in-modern-distributed-database-system-design/))
 
 ## 1. Motivation and Critique of CAP-Only Framing
 
@@ -22,10 +22,10 @@ To unify partition behavior with steady-state replication tradeoffs, Abadi intro
 
 > **If there is a Partition (P)**, how does the system trade off **Availability (A)** and **Consistency (C)**; **Else (E)**, when the system is running normally in the absence of partitions, how does the system trade off **Latency (L)** and **Consistency (C)**?
 
-| Dimension | Condition | Tradeoff Pair | Engineering Mechanism |
-| --- | --- | --- | --- |
-| **PAC** | Network partition (`P`) | Availability (`A`) vs. Consistency (`C`) | Allow divergent writes/stale reads (`PA`) vs. reject or block operations on the minority side (`PC`). |
-| **ELC** | Normal operation (`E`) | Latency (`L`) vs. Consistency (`C`) | Asynchronous replication / sloppy quorums (`EL`) vs. synchronous replication / consensus / strict quorums (`EC`). |
+| Dimension | Condition               | Tradeoff Pair                            | Engineering Mechanism                                                                                             |
+| --------- | ----------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| **PAC**   | Network partition (`P`) | Availability (`A`) vs. Consistency (`C`) | Allow divergent writes/stale reads (`PA`) vs. reject or block operations on the minority side (`PC`).             |
+| **ELC**   | Normal operation (`E`)  | Latency (`L`) vs. Consistency (`C`)      | Asynchronous replication / sloppy quorums (`EL`) vs. synchronous replication / consensus / strict quorums (`EC`). |
 
 ## 3. System Classifications Highlighted in Abadi (2012)
 

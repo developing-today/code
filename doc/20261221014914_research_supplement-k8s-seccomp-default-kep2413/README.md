@@ -12,11 +12,11 @@
 
 Led by **SIG Node** and **SIG Security**, KEP-2413 introduces a kubelet-level opt-in that changes the default seccomp profile for workloads without an explicit `securityContext.seccompProfile` from **`Unconfined`** (seccomp disabled) to **`RuntimeDefault`** (the container runtime's default syscall filter), reducing kernel attack surface against container escapes and 0-day exploits.
 
-| Stage | Kubernetes Release | `SeccompDefault` Feature Gate Default | Tracking PRs |
-| --- | --- | --- | --- |
-| Alpha | `v1.22` | `false` | `k/k#101943` |
-| Beta | `v1.25` | `true` | `k/k#110805` |
-| Stable (GA) | `v1.27` | `true` (locked / subsequently removed) | `k/k#115719` |
+| Stage       | Kubernetes Release | `SeccompDefault` Feature Gate Default  | Tracking PRs |
+| ----------- | ------------------ | -------------------------------------- | ------------ |
+| Alpha       | `v1.22`            | `false`                                | `k/k#101943` |
+| Beta        | `v1.25`            | `true`                                 | `k/k#110805` |
+| Stable (GA) | `v1.27`            | `true` (locked / subsequently removed) | `k/k#115719` |
 
 ## 2. Dual Opt-In Activation Model
 

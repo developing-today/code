@@ -7,6 +7,14 @@ import {cabinetScreenSourceRect,genreScreenMotif,resolveCabinetImageChain,resolv
 // Super • original hotel sprites. Identity modules are optional during cold offline starts.
 export const SCALE_FACTORS = Object.freeze({ small: 0.82, medium: 1.0, large: 1.28 })
 const CABINET_IMAGE_CACHE_MAX = 512
+// Portraits are kept in least-recently-drawn order. The cache settles at 192
+// entries but never evicts a portrait drawn in this frame or the one before,
+// so a crowd larger than the cap grows it instead of re-decoding every face
+// on every frame (#27938). A hard ceiling bounds memory for extreme crowds.
+const PORTRAIT_CACHE_SOFT = 192
+const PORTRAIT_CACHE_HARD = 4096
+const RETRY_DELAY_MS = 1000
+const nextTurn=typeof queueMicrotask==='function'?queueMicrotask:fn=>Promise.resolve().then(fn)
 const defaultNeon=['#78f0bd','#ff8194','#ffcf63','#9d9aff','#72ddeb','#fb98e6']
 const scaleFor=p=>SCALE_FACTORS[Object.hasOwn(SCALE_FACTORS,p?.scaleClass)?p.scaleClass:'medium']
 function seed(value) {
@@ -34,9 +42,9 @@ function faceImage(profiles,id,variant,hue,palette) {
   svg.replaceChildren(face)
   svg.setAttribute('width','96')
   svg.setAttribute('height','96')
-  const img=new Image()
-  img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(svg))
-  return img
+  // The caller attaches load and error handlers before it sets `src`, so a
+  // synchronous decode or failure cannot slip past them.
+  return {img:new Image(),src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(svg))}
 }
 
 function fallback(c,n,primary,trim,t,outline=ink) {
@@ -210,47 +218,75 @@ export function art(api,onReady) {
   const media=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
   const reduced=()=>!!(api.stage?.()?.still||media?.matches)
   const portraits=new Map(),motion=poseClock()
+  // One synchronous render is one frame: the epoch moves on in the next
+  // microtask after the first portrait of a frame is drawn.
+  let frame=0,frameOpen=false
+  const currentFrame=()=>{
+    if(!frameOpen){
+      frameOpen=true
+      nextTurn(()=>{frameOpen=false;frame++})
+    }
+    return frame
+  }
+  const remember=(key,sprite,now)=>{
+    sprite.frame=now
+    if(portraits.has(key)) portraits.delete(key)
+    else while(portraits.size>=PORTRAIT_CACHE_HARD || (portraits.size>=PORTRAIT_CACHE_SOFT && portraits.values().next().value.frame<now-1)) {
+      portraits.delete(portraits.keys().next().value)
+    }
+    portraits.set(key,sprite)
+  }
   let profiles=api.profiles
   if(!profiles && typeof document!=='undefined') {
     import('../community/portraits.mjs').then(module=>{profiles=module}).catch(()=>{})
   }
   function avatar(c,p) {
     const {neon,coatOverride,trimOverride,skinTint,inkTone}=skinState()
-    const id=p.id||p.name||'guest', variant=typeof p.avatar==='string'?p.avatar:'', key=[id,variant,p.hue,p.palette,p.color].join('|')
-    const now=Date.now()
+    const id=p.id||p.name||'guest', variant=typeof p.avatar==='string'?p.avatar:''
+    // JSON keeps fields apart even when an id or variant contains a `|`.
+    const key=JSON.stringify([id,variant,p.hue??null,p.palette??null,p.color??null])
+    const now=Date.now(),drawn=currentFrame()
     let sprite=portraits.get(key)
-    const shouldRetry=sprite && !sprite.ready && profiles && now>=sprite.nextRetryAt
+    // A clock that jumped backwards must not postpone the retry indefinitely.
+    const shouldRetry=sprite && !sprite.ready && profiles && (now>=sprite.nextRetryAt || sprite.nextRetryAt-now>RETRY_DELAY_MS)
+    if(sprite && !shouldRetry) remember(key,sprite,drawn)
     if(!sprite || shouldRetry) {
       const n=sprite?.n??seed(id)
       const retries=sprite?.retries??0
-      let head=null,failed=false
+      let head=null,failed=false,source=''
       if(profiles && (!variant || variant.startsWith('p2:') || variant.startsWith('p3:'))) {
-        try { head=faceImage(profiles,id,variant,p.hue,p.palette); if(!head) failed=true } catch { failed=true }
+        try {
+          const face=faceImage(profiles,id,variant,p.hue,p.palette)
+          if(face) { head=face.img; source=face.src } else failed=true
+        } catch { failed=true }
       }
       const primary=p.color||coatOverride||neon[n%neon.length],trim=trimOverride||neon[(n>>>8)%neon.length]
       const nextRetries=failed?retries+1:retries
       const ready=!!head || (!failed && !!profiles) || nextRetries>=5
-      sprite={head,n,primary,trim,ready,retries:nextRetries,nextRetryAt:failed?now+1000:0}
-      if(!portraits.has(key) && portraits.size>=192) portraits.delete(portraits.keys().next().value)
-      portraits.set(key,sprite)
+      sprite={head,n,primary,trim,ready,retries:nextRetries,nextRetryAt:failed?now+RETRY_DELAY_MS:0}
+      remember(key,sprite,drawn)
       if(head && typeof head==='object' && ('onerror' in head || 'onload' in head)) {
         const ref=sprite
         let settled=false
-        if('onerror' in head) head.onerror=()=>{
+        const fail=()=>{
           if(settled || ref.head!==head || portraits.get(key)!==ref) return
           settled=true
           ref.head=null
           ref.retries+=1
           ref.ready=ref.retries>=5
-          ref.nextRetryAt=Date.now()+1000
+          ref.nextRetryAt=Date.now()+RETRY_DELAY_MS
         }
+        if('onerror' in head) head.onerror=fail
         if('onload' in head) head.onload=()=>{
           if(settled || ref.head!==head || portraits.get(key)!==ref) return
+          // A load that left no decoded pixels is a failure, not a ready face.
+          if(('complete' in head && !head.complete) || ('naturalWidth' in head && !head.naturalWidth)) return fail()
           settled=true
           if(typeof onReady==='function') onReady()
           else if(typeof api?.wake==='function') api.wake()
         }
       }
+      if(head && source) head.src=source
     }
     const {head,n}=sprite
     const syncState=p.syncState??'live', isStale=syncState!=='live'

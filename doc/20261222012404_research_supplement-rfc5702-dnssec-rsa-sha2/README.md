@@ -8,10 +8,10 @@
 
 RFC 5702 introduces two DNSSEC cryptographic algorithms in the IANA DNS Security Algorithm Numbers registry to replace SHA-1-based RSA (`RSASHA1` / Algorithm 5 and `RSASHA1-NSEC3-SHA1` / Algorithm 7):
 
-| Value | Mnemonic | Hash Function | NSEC / NSEC3 Support |
-| --- | --- | --- | --- |
-| `8` | `RSASHA256` | SHA-256 | Both NSEC and NSEC3 |
-| `10` | `RSASHA512` | SHA-512 | Both NSEC and NSEC3 |
+| Value | Mnemonic    | Hash Function | NSEC / NSEC3 Support |
+| ----- | ----------- | ------------- | -------------------- |
+| `8`   | `RSASHA256` | SHA-256       | Both NSEC and NSEC3  |
+| `10`  | `RSASHA512` | SHA-512       | Both NSEC and NSEC3  |
 
 Unlike SHA-1, no separate NSEC3-specific algorithm numbers are required: validators implementing Algorithm 8 or Algorithm 10 MUST also support NSEC3 (RFC 5155).
 

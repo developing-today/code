@@ -2,11 +2,11 @@
 
 - **Batch**: `21513-b473` (`offset-producer-seat`, Track A, cells `A628-A630`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: C. Mohan, D. Haderle, B. Lindsay, H. Pirahesh, and P. Schwarz, *ARIES: A Transaction Recovery Method Supporting Fine-Granularity Locking and Partial Rollbacks Using Write-Ahead Logging*, ACM Transactions on Database Systems (TODS), Vol. 17, No. 1, pp. 94--162, March 1992 (DOI `https://doi.org/10.1145/128765.128770`)
+- **Primary Source**: C. Mohan, D. Haderle, B. Lindsay, H. Pirahesh, and P. Schwarz, _ARIES: A Transaction Recovery Method Supporting Fine-Granularity Locking and Partial Rollbacks Using Write-Ahead Logging_, ACM Transactions on Database Systems (TODS), Vol. 17, No. 1, pp. 94--162, March 1992 (DOI `https://doi.org/10.1145/128765.128770`)
 
 ## 1. Core Architectural Invariants
 
-ARIES (*Algorithms for Recovery and Isolation Exploiting Semantics*) is the foundational crash-recovery architecture for modern relational storage engines. It supports **STEAL / NO-FORCE** buffer management, fine-granularity (record-level) locking, and partial rollbacks (savepoints) via five structural invariants:
+ARIES (_Algorithms for Recovery and Isolation Exploiting Semantics_) is the foundational crash-recovery architecture for modern relational storage engines. It supports **STEAL / NO-FORCE** buffer management, fine-granularity (record-level) locking, and partial rollbacks (savepoints) via five structural invariants:
 
 1. **Write-Ahead Logging (WAL)**: Every log record describing a modification must be flushed to stable storage before the corresponding dirty data page can be written to disk, ensuring the log is authoritative after a crash.
 2. **Per-Page Log Sequence Number (`pageLSN`)**: Every data page header records the LSN of the most recent log record applied to that page. Comparing `pageLSN` against a log record's LSN makes redo **idempotent**: if `pageLSN >= record.LSN`, re-application is skipped.
@@ -34,5 +34,6 @@ ARIES executes recovery in three sequential passes over the WAL:
 ## 3. Relevance to Storage Engine Verification
 
 For crash-recovery and WAL state-machine specs (`developing-today/code`):
+
 - Assert `pageLSN` monotonicity and redo idempotency under repeated crash injection during both Redo and Undo passes.
 - Verify that CLRs advance `UndoNxtLSN` strictly backward and are replayed during Redo without ever being undone on a subsequent crash.

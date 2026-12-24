@@ -3,7 +3,7 @@
 - **Batch / Track / Cells**: `21513-b439` / Track A / `A583-A585`
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - C. A. R. Hoare, "Communicating Sequential Processes", *Communications of the ACM*, Vol. 21, No. 8, August 1978, pp. 666-677 (`https://doi.org/10.1145/359576.359585`)
+  - C. A. R. Hoare, "Communicating Sequential Processes", _Communications of the ACM_, Vol. 21, No. 8, August 1978, pp. 666-677 (`https://doi.org/10.1145/359576.359585`)
   - Carnegie Mellon University archive PDF: `https://www.cs.cmu.edu/~crary/819-f09/Hoare78.pdf`
 
 ## 1. Core Thesis: Input, Output, and Parallel Composition as Primitives

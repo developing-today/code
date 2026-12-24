@@ -13,13 +13,13 @@
 
 Per The Rust Unstable Book and `rustc --print tls-models`, the flag accepts five models:
 
-| Model | Semantics and Typical Use |
-| --- | --- |
-| `global-dynamic` | General Dynamic (GD) TLS model; works across dynamically loaded shared libraries (`dlopen`) at the cost of a runtime TLS lookup call. |
-| `local-dynamic` | Local Dynamic (LD) TLS model; usable when TLS symbols are accessed only within the defining dynamic shared object, amortizing lookup overhead across multiple local TLS variables. |
-| `initial-exec` | Initial Exec (IE) TLS model; uses static GOT-relative offsets for libraries loaded at program startup (faster than GD/LD, but unsuitable for arbitrary `dlopen` modules unless static TLS slots exist). |
-| `local-exec` | Local Exec (LE) TLS model; fastest direct thread-pointer offset access, valid only inside the main executable (not shared libraries). |
-| `emulated` | Emulated TLS (e.g., `__emutls_get_address`); software-managed TLS fallback for targets lacking native ELF/OS TLS support. |
+| Model            | Semantics and Typical Use                                                                                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `global-dynamic` | General Dynamic (GD) TLS model; works across dynamically loaded shared libraries (`dlopen`) at the cost of a runtime TLS lookup call.                                                                   |
+| `local-dynamic`  | Local Dynamic (LD) TLS model; usable when TLS symbols are accessed only within the defining dynamic shared object, amortizing lookup overhead across multiple local TLS variables.                      |
+| `initial-exec`   | Initial Exec (IE) TLS model; uses static GOT-relative offsets for libraries loaded at program startup (faster than GD/LD, but unsuitable for arbitrary `dlopen` modules unless static TLS slots exist). |
+| `local-exec`     | Local Exec (LE) TLS model; fastest direct thread-pointer offset access, valid only inside the main executable (not shared libraries).                                                                   |
+| `emulated`       | Emulated TLS (e.g., `__emutls_get_address`); software-managed TLS fallback for targets lacking native ELF/OS TLS support.                                                                               |
 
 ## 3. Operational and Engineering Notes
 

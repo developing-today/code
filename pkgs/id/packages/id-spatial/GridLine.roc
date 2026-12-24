@@ -17,6 +17,81 @@ GridLine := {}.{
     contains : Bounds, Cell -> Bool
     contains = |bounds, cell| inside(bounds, cell)
 
+    ## Convert a cell to its row-major flat index (`y * columns + x`).
+    to_index : Bounds, Cell -> Try(U64, Failure)
+    to_index = |bounds, cell| {
+        if !is_valid_bounds(bounds) {
+            Err(Failure.InvalidBounds)
+        } else if !inside(bounds, cell) {
+            Err(Failure.Outside)
+        } else {
+            Ok(cell.y * bounds.columns + cell.x)
+        }
+    }
+
+    ## Convert a row-major flat index back into a grid cell.
+    from_index : Bounds, U64 -> Try(Cell, Failure)
+    from_index = |bounds, index| {
+        if !is_valid_bounds(bounds) {
+            Err(Failure.InvalidBounds)
+        } else if index >= area(bounds) {
+            Err(Failure.Outside)
+        } else {
+            Ok({ x: index % bounds.columns, y: index / bounds.columns })
+        }
+    }
+
+    ## True when `bounds` are valid and `cell` lies on the outer perimeter.
+    is_boundary : Bounds, Cell -> Bool
+    is_boundary = |bounds, cell| {
+        is_valid_bounds(bounds)
+        and inside(bounds, cell)
+        and (cell.x == 0 or cell.y == 0 or cell.x + 1 == bounds.columns or cell.y + 1 == bounds.rows)
+    }
+
+    ## Bounded 4-way cardinal neighbors in deterministic N, W, E, S order.
+    neighbors4 : Bounds, Cell -> Try(List(Cell), Failure)
+    neighbors4 = |bounds, cell| {
+        if !is_valid_bounds(bounds) {
+            Err(Failure.InvalidBounds)
+        } else if !inside(bounds, cell) {
+            Err(Failure.Outside)
+        } else {
+            north = if cell.y > 0 { [{ x: cell.x, y: cell.y - 1 }] } else { [] }
+            west = if cell.x > 0 { [{ x: cell.x - 1, y: cell.y }] } else { [] }
+            east = if cell.x + 1 < bounds.columns { [{ x: cell.x + 1, y: cell.y }] } else { [] }
+            south = if cell.y + 1 < bounds.rows { [{ x: cell.x, y: cell.y + 1 }] } else { [] }
+            Ok(List.concat(List.concat(north, west), List.concat(east, south)))
+        }
+    }
+
+    ## Bounded 8-way neighbors in deterministic row-major order (NW, N, NE, W, E, SW, S, SE).
+    neighbors8 : Bounds, Cell -> Try(List(Cell), Failure)
+    neighbors8 = |bounds, cell| {
+        if !is_valid_bounds(bounds) {
+            Err(Failure.InvalidBounds)
+        } else if !inside(bounds, cell) {
+            Err(Failure.Outside)
+        } else {
+            has_n = cell.y > 0
+            has_s = cell.y + 1 < bounds.rows
+            has_w = cell.x > 0
+            has_e = cell.x + 1 < bounds.columns
+            nw = if has_n and has_w { [{ x: cell.x - 1, y: cell.y - 1 }] } else { [] }
+            n = if has_n { [{ x: cell.x, y: cell.y - 1 }] } else { [] }
+            ne = if has_n and has_e { [{ x: cell.x + 1, y: cell.y - 1 }] } else { [] }
+            w = if has_w { [{ x: cell.x - 1, y: cell.y }] } else { [] }
+            e = if has_e { [{ x: cell.x + 1, y: cell.y }] } else { [] }
+            sw = if has_s and has_w { [{ x: cell.x - 1, y: cell.y + 1 }] } else { [] }
+            s = if has_s { [{ x: cell.x, y: cell.y + 1 }] } else { [] }
+            se = if has_s and has_e { [{ x: cell.x + 1, y: cell.y + 1 }] } else { [] }
+            top = List.concat(List.concat(nw, n), ne)
+            mid = List.concat(w, e)
+            bot = List.concat(List.concat(sw, s), se)
+            Ok(List.concat(List.concat(top, mid), bot))
+        }
+    }
+
     ## Check whether two cells are 8-way neighbors (Chebyshev distance 1).
     is_adjacent : Cell, Cell -> Bool
     is_adjacent = |first, second| chebyshev(first, second) == 1
@@ -166,7 +241,72 @@ expect {
     finish = { x: 4, y: 2 }
     GridLine.cell_count(start, finish) == 4
     and match (GridLine.trace(bounds, start, finish, 4), GridLine.trace(bounds, finish, start, 4)) {
-        (Ok(fwd), Ok(rev)) => fwd == List.reverse(rev)
+        (
+            Ok([{ x: 1, y: 1 }, { x: 2, y: 1 }, { x: 3, y: 2 }, { x: 4, y: 2 }]),
+            Ok([{ x: 4, y: 2 }, { x: 3, y: 2 }, { x: 2, y: 1 }, { x: 1, y: 1 }]),
+        ) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    bounds = { columns: 5, rows: 4 }
+    match (
+        GridLine.to_index(bounds, { x: 2, y: 3 }),
+        GridLine.from_index(bounds, 17),
+        GridLine.to_index(bounds, { x: 5, y: 0 }),
+        GridLine.from_index(bounds, 20),
+        GridLine.from_index({ columns: 0, rows: 4 }, 0),
+    ) {
+        (Ok(17), Ok({ x: 2, y: 3 }), Err(GridLine.Failure.Outside), Err(GridLine.Failure.Outside), Err(GridLine.Failure.InvalidBounds)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    bounds = { columns: 4, rows: 3 }
+    GridLine.is_boundary(bounds, { x: 0, y: 1 })
+    and GridLine.is_boundary(bounds, { x: 3, y: 2 })
+    and !GridLine.is_boundary(bounds, { x: 1, y: 1 })
+    and !GridLine.is_boundary(bounds, { x: 4, y: 0 })
+    and GridLine.is_boundary({ columns: 1, rows: 1 }, { x: 0, y: 0 })
+    and !GridLine.is_boundary({ columns: 0, rows: 3 }, { x: 0, y: 0 })
+}
+
+expect {
+    bounds = { columns: 3, rows: 3 }
+    match (
+        GridLine.neighbors4(bounds, { x: 1, y: 1 }),
+        GridLine.neighbors4(bounds, { x: 0, y: 0 }),
+        GridLine.neighbors4({ columns: 1, rows: 1 }, { x: 0, y: 0 }),
+        GridLine.neighbors4(bounds, { x: 3, y: 0 }),
+    ) {
+        (
+            Ok([{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: 2, y: 1 }, { x: 1, y: 2 }]),
+            Ok([{ x: 1, y: 0 }, { x: 0, y: 1 }]),
+            Ok([]),
+            Err(GridLine.Failure.Outside),
+        ) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    bounds = { columns: 3, rows: 3 }
+    match (
+        GridLine.neighbors8(bounds, { x: 1, y: 1 }),
+        GridLine.neighbors8(bounds, { x: 2, y: 2 }),
+        GridLine.neighbors8({ columns: 0, rows: 3 }, { x: 0, y: 0 }),
+    ) {
+        (
+            Ok([
+                { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 },
+                { x: 0, y: 1 }, { x: 2, y: 1 },
+                { x: 0, y: 2 }, { x: 1, y: 2 }, { x: 2, y: 2 },
+            ]),
+            Ok([{ x: 1, y: 1 }, { x: 2, y: 1 }, { x: 1, y: 2 }]),
+            Err(GridLine.Failure.InvalidBounds),
+        ) => Bool.True
         _ => Bool.False
     }
 }

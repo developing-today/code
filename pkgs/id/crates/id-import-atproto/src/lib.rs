@@ -1,4 +1,4 @@
-//! Read-only AT Protocol ingestion for `id` — slice 1 of #13787.
+//! Read-only AT Protocol ingestion for `id` — slices 1–5 of #13787.
 //!
 //! What this crate does, end to end:
 //!
@@ -58,6 +58,11 @@
 //! itself; the binary reads its CAR, PLC-log and DID-document inputs
 //! from files the caller fetched, and its live frames from a frames
 //! file the caller's websocket transport captured.
+//!
+//! Foundational primitives shared across the pipeline live in [`cbor`]
+//! (canonical DAG-CBOR encoder and strict decoder), [`cid`] (CIDv1
+//! handling for `dag-cbor` and `raw` codecs), [`did`] (AT Protocol DID
+//! keys and documents), and [`error`] (crate [`Error`] and [`Result`]).
 
 pub mod apply;
 pub mod blobs;

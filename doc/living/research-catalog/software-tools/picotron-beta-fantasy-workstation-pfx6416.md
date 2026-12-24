@@ -15,19 +15,19 @@
 
 ## 1. Executive Summary & Evolution (2024–2026)
 
-**Picotron** (`lexaloffle.com/picotron.php`, proprietary, \$19.99) is Joseph White's (*zep*) follow-up to the 8-bit fantasy console PICO-8, explicitly positioned as a **16-bit-inspired Fantasy Workstation** rather than a single-cartridge console. Announced as "Machine 3" in June 2021, Picotron launched in Alpha on Pi Day (March 14, 2024), added **Splore** BBS browsing in v0.2.2 (January 2026), and reached **Beta v0.3.0** on March 14, 2026 (current release `v0.3.0d2`, late 2026).
+**Picotron** (`lexaloffle.com/picotron.php`, proprietary, \$19.99) is Joseph White's (_zep_) follow-up to the 8-bit fantasy console PICO-8, explicitly positioned as a **16-bit-inspired Fantasy Workstation** rather than a single-cartridge console. Announced as "Machine 3" in June 2021, Picotron launched in Alpha on Pi Day (March 14, 2024), added **Splore** BBS browsing in v0.2.2 (January 2026), and reached **Beta v0.3.0** on March 14, 2026 (current release `v0.3.0d2`, late 2026).
 
 Unlike PICO-8's rigid 128x128 fixed-tool sandbox, Picotron runs a self-hosted virtual desktop OS where every bundled editor (code, sprites, tile maps, SFX, tracker, file browser, terminal) is itself a userland Lua 5.4 program that users can inspect, modify, and reload live.
 
 ## 2. Virtual Hardware Architecture & Specifications
 
-| Subsystem | Verified Specification (`v0.3.0d2`) | Engineering Significance |
-| :--- | :--- | :--- |
-| **Display** | **480x270** (16:9), plus **240x135** and **160x90**; 32 default / **64 definable colors** | Exact integer scaling into 1920x1080 (4x) and 3840x2160 (8x); supports 8x8 fill patterns, palette swapping/blending, stencil bits, and `tline3d` perspective-correct texture mapping. |
-| **CPU & Processes** | Modified **Lua 5.4 VM per process**, **8 MIPS** total budget across processes, **16 MB RAM** | Fixed instruction-rate throttling yields consistent frame pacing from high-end desktops down to low-power netbooks and HTML5 exports. |
-| **Audio (`PFX6416`)** | **64-node, 16-channel** real-time synthesizer + 8-channel tracker | Nodes generate wavetables or apply FM/Ring modulation, delay, HP/LP resonant filters, and waveshaping; full custom-instrument songs fit in **5–20 KB**. |
-| **Storage & Carts** | Virtual filesystem + **POD (Picotron Object Data)**; `.p64` (git-friendly text, RAM-limited) or `.p64.png` (**max 256 KB** ROM) | Cartridges are folders-as-bundles containing code, assets, and custom tools; `store()` serializes Lua tables directly as POD. |
-| **Host Platforms** | 64-bit Windows, macOS, Linux, Raspberry Pi (64-bit), standalone binary & HTML5 Web export | **64-bit only as of 2026** due to heavy reliance on 64-bit IEEE-754 floating-point values. |
+| Subsystem             | Verified Specification (`v0.3.0d2`)                                                                                             | Engineering Significance                                                                                                                                                              |
+| :-------------------- | :------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Display**           | **480x270** (16:9), plus **240x135** and **160x90**; 32 default / **64 definable colors**                                       | Exact integer scaling into 1920x1080 (4x) and 3840x2160 (8x); supports 8x8 fill patterns, palette swapping/blending, stencil bits, and `tline3d` perspective-correct texture mapping. |
+| **CPU & Processes**   | Modified **Lua 5.4 VM per process**, **8 MIPS** total budget across processes, **16 MB RAM**                                    | Fixed instruction-rate throttling yields consistent frame pacing from high-end desktops down to low-power netbooks and HTML5 exports.                                                 |
+| **Audio (`PFX6416`)** | **64-node, 16-channel** real-time synthesizer + 8-channel tracker                                                               | Nodes generate wavetables or apply FM/Ring modulation, delay, HP/LP resonant filters, and waveshaping; full custom-instrument songs fit in **5–20 KB**.                               |
+| **Storage & Carts**   | Virtual filesystem + **POD (Picotron Object Data)**; `.p64` (git-friendly text, RAM-limited) or `.p64.png` (**max 256 KB** ROM) | Cartridges are folders-as-bundles containing code, assets, and custom tools; `store()` serializes Lua tables directly as POD.                                                         |
+| **Host Platforms**    | 64-bit Windows, macOS, Linux, Raspberry Pi (64-bit), standalone binary & HTML5 Web export                                       | **64-bit only as of 2026** due to heavy reliance on 64-bit IEEE-754 floating-point values.                                                                                            |
 
 ## 3. Design Trade-offs & Failure Modes
 

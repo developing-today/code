@@ -2,8 +2,8 @@
 
 - **Batch**: `21513-b499` (`offset-producer-seat`, Track F `F661-F663`)
 - **Primary Sources**:
-  - Kubernetes SIG Storage, *KEP-2644: Honor Persistent Volume Reclaim Policy* ([GitHub KEP README](https://github.com/kubernetes/enhancements/blob/master/keps/sig-storage/2644-honor-pv-reclaim-policy/README.md), [Enhancement Issue #2644](https://github.com/kubernetes/enhancements/issues/2644)).
-  - Kubernetes Blog, *Kubernetes 1.23: Prevent PersistentVolume leaks when deleting out of order* ([kubernetes.io](https://kubernetes.io/blog/2021/12/15/kubernetes-1-23-prevent-persistentvolume-leaks-when-deleting-out-of-order/)).
+  - Kubernetes SIG Storage, _KEP-2644: Honor Persistent Volume Reclaim Policy_ ([GitHub KEP README](https://github.com/kubernetes/enhancements/blob/master/keps/sig-storage/2644-honor-pv-reclaim-policy/README.md), [Enhancement Issue #2644](https://github.com/kubernetes/enhancements/issues/2644)).
+  - Kubernetes Blog, _Kubernetes 1.23: Prevent PersistentVolume leaks when deleting out of order_ ([kubernetes.io](https://kubernetes.io/blog/2021/12/15/kubernetes-1-23-prevent-persistentvolume-leaks-when-deleting-out-of-order/)).
 
 ## 1. Problem Statement: Out-of-Order PV/PVC Deletion Leaks
 
@@ -39,6 +39,6 @@ KEP-2644 introduces the `HonorPVReclaimPolicy` feature gate across both `kube-co
 
 ## 5. References
 
-1. *KEP-2644: Honor Persistent Volume Reclaim Policy*: https://github.com/kubernetes/enhancements/blob/master/keps/sig-storage/2644-honor-pv-reclaim-policy/README.md
-2. *Kubernetes Enhancement Tracking Issue #2644*: https://github.com/kubernetes/enhancements/issues/2644
-3. *Kubernetes 1.23 Blog -- Prevent PersistentVolume leaks when deleting out of order*: https://kubernetes.io/blog/2021/12/15/kubernetes-1-23-prevent-persistentvolume-leaks-when-deleting-out-of-order/
+1. _KEP-2644: Honor Persistent Volume Reclaim Policy_: https://github.com/kubernetes/enhancements/blob/master/keps/sig-storage/2644-honor-pv-reclaim-policy/README.md
+2. _Kubernetes Enhancement Tracking Issue #2644_: https://github.com/kubernetes/enhancements/issues/2644
+3. _Kubernetes 1.23 Blog -- Prevent PersistentVolume leaks when deleting out of order_: https://kubernetes.io/blog/2021/12/15/kubernetes-1-23-prevent-persistentvolume-leaks-when-deleting-out-of-order/

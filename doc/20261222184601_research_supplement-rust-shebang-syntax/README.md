@@ -8,7 +8,7 @@
 
 This supplement captures the normative lexical rules for Rust source file shebangs and their disambiguation against inner attributes (`#![...]`), grounded in:
 
-1. The Rust Reference, *Shebang* (`https://doc.rust-lang.org/reference/shebang.html`).
+1. The Rust Reference, _Shebang_ (`https://doc.rust-lang.org/reference/shebang.html`).
 2. The Rust Reference normative commit diff defining `r[shebang.position]` and `r[shebang.syntax-description]` (`https://rust.googlesource.com/rust-lang/reference/+/853831a06e30e72ea14054e0bce14505be56e8d7%5E%21/`).
 
 ## Lexical Position and Line Span (`r[shebang.position]`)

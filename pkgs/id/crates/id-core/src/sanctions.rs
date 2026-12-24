@@ -106,7 +106,7 @@ impl SanctionsEntry {
     /// The names this entry publishes, for weak (name-only) matching.
     /// Country entries publish no names.
     #[must_use]
-    pub fn names(&self) -> Option<&BTreeSet<String>> {
+    pub const fn names(&self) -> Option<&BTreeSet<String>> {
         match self {
             Self::Country { .. } => None,
             Self::Entity { names, .. } | Self::Person { names, .. } => Some(names),
@@ -152,7 +152,7 @@ impl ListVersion {
     /// Whether this version is the one in force at `now`: at or
     /// after its effective date and not yet superseded.
     #[must_use]
-    pub fn is_active_at(&self, now: u64) -> bool {
+    pub const fn is_active_at(&self, now: u64) -> bool {
         if now < self.effective_from {
             return false;
         }

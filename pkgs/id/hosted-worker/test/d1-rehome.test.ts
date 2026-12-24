@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { BRIDGE_SCHEMA, BridgeStore } from "../src/bridge-store.ts";
+import { BRIDGE_SCHEMA, BridgeStore, computeRangeBuckets } from "../src/bridge-store.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
 import { rehomeEventLog, RehomeError } from "../src/d1-rehome.ts";
 import { exportSetsToWire, produceTwoSourceExport } from "../src/export.ts";
@@ -161,6 +161,13 @@ test("rehome replays the whole event log and serves identically", async () => {
   const b = await d1.ingestBatch([d0], NOW + 2);
   assert.deepEqual(b, a);
   assert.deepEqual(await d1.canonical(), src.store.canonical());
+  // The rehome target's range index is exact and is the source's
+  // (#29782): the target was set up empty and the import filled the
+  // index by trigger.
+  const index = await d1.rangeIndex();
+  const buckets = await index.rangeBuckets();
+  assert.deepEqual(buckets, computeRangeBuckets(await d1.syncEntries()));
+  assert.deepEqual(buckets, src.store.rangeIndex().rangeBuckets());
 });
 
 test("rehome replays the delta the source took during the snapshot", async () => {
@@ -362,12 +369,7 @@ test("drainRehomedEventLog skips remote D1 syncEntries read when the DO event lo
     },
   } as unknown as Parameters<typeof drainRehomedEventLog>[1];
 
-  const second = await drainRehomedEventLog(
-    src.store,
-    guardedTarget,
-    D1_RESIDENT,
-    NOW + DRAIN_RETENTION_MS + 1,
-  );
+  const second = await drainRehomedEventLog(src.store, guardedTarget, D1_RESIDENT, NOW + DRAIN_RETENTION_MS + 1);
   assert.equal(d1Reads, 0);
   assert.deepEqual(second, { events: 0, proofHeaders: 0, waiting: 0 });
 });
@@ -422,7 +424,8 @@ test("drainRehomedEventLog counts multiple missing DO events without dropping th
 
   await assert.rejects(
     () => drainRehomedEventLog(src.store, d1, D1_RESIDENT, NOW + DRAIN_RETENTION_MS),
-    (e: unknown) => e instanceof DrainError && e.code === "drain_target_missing" && /lacks 3 event\(s\)/.test(e.message),
+    (e: unknown) =>
+      e instanceof DrainError && e.code === "drain_target_missing" && /lacks 3 event\(s\)/.test(e.message),
   );
   assert.deepEqual(src.store.canonical(), shape);
 });

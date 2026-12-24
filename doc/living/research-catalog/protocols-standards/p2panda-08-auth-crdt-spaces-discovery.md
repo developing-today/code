@@ -29,30 +29,34 @@
 ## 2. Architecture & Design Trade-offs
 
 ### Header/Body Separation & Off-Chain Deletion
+
 Every `p2panda-core` operation splits its signed `Header` (metadata, BLAKE3 payload hash, sequence number, backlink, optional extensions) from its `Body` (application payload).
+
 - **Prioritized Metadata Sync**: Headers can sync over constrained or high-latency links first while bodies load lazily.
 - **GDPR / Pruning Support**: Bodies can be deleted independently without breaking the cryptographic hash-chain of the log, and the `prune` header extension marks truncation points where all preceding operations may be garbage-collected.
 - **Fork Tolerance**: Single-writer logs tolerate accidental or adversarial forks (e.g., cloned device keys) and combine across authors for multi-writer CRDTs.
 
 ### Convergent Access Control CRDT (`p2panda-auth`) & Multi-Device `p2panda-spaces`
+
 Traditional RBAC/ReBAC systems assume a central authority or total ordering of permission changes. `p2panda-auth` models group membership and per-member capabilities as a DAG-based CRDT so two administrators offline on separate partitions can add/remove members concurrently and deterministically converge upon reconnection. `p2panda-spaces` layers `p2panda-auth` + `p2panda-encryption` + `p2panda-store` to give multi-device users a unified encrypted "space" abstraction.
 
 ### Trade-offs
+
 - **Composability vs. Integration Effort**: Because p2panda is CRDT-agnostic (for instance, the GNOME **Reflection** text editor pairs p2panda networking with Loro CRDT), teams must wire their own application state machine, indexing, and conflict UX.
 - **Pre-1.0 Instability**: Every `0.8.x` crate carries an explicit stability warning that core types and APIs may break prior to `v1.0.0`, and MSRV is aggressive (`Rust 1.96.0`).
 - **Browser/Web Gap**: Native Rust desktop/mobile (Tauri, Flutter) is first-class; browser/Wasm support is not a primary stated target because Iroh/QUIC direct sockets and local SQLite persistence assume native runtimes.
 
 ## 3. Current State & Real-World Deployments (Late 2026)
 
-| Project | Stack | Use Case | Status (Verified 2026) |
-| :--- | :--- | :--- | :--- |
-| **Dash Chat** | p2panda + Tauri (iOS, Android, Desktop) | Offline-first E2EE P2P messaging during internet shutdowns / disasters | Active (`p2panda.org`) |
-| **Toolkitty** | p2panda + Tauri (iOS, Android, Desktop) | Autonomous collective resource & shared calendar coordination | Active (`p2panda.org`) |
-| **Reflection** | p2panda + GTK + Loro CRDT | Local-first collaborative text editor (GNOME collaboration) | Active (`p2panda.org`) |
-| **rhio** | p2panda + HIRO collaboration | Decentralized message router and large-file replication | Active (`p2panda.org`) |
-| **Meli Bees App** | p2panda (`aquadoggo`) + Flutter (Android) | Amazon Meliponini bee species sighting & cataloging | Deployed (`p2panda.org`) |
+| Project           | Stack                                     | Use Case                                                               | Status (Verified 2026)   |
+| :---------------- | :---------------------------------------- | :--------------------------------------------------------------------- | :----------------------- |
+| **Dash Chat**     | p2panda + Tauri (iOS, Android, Desktop)   | Offline-first E2EE P2P messaging during internet shutdowns / disasters | Active (`p2panda.org`)   |
+| **Toolkitty**     | p2panda + Tauri (iOS, Android, Desktop)   | Autonomous collective resource & shared calendar coordination          | Active (`p2panda.org`)   |
+| **Reflection**    | p2panda + GTK + Loro CRDT                 | Local-first collaborative text editor (GNOME collaboration)            | Active (`p2panda.org`)   |
+| **rhio**          | p2panda + HIRO collaboration              | Decentralized message router and large-file replication                | Active (`p2panda.org`)   |
+| **Meli Bees App** | p2panda (`aquadoggo`) + Flutter (Android) | Amazon Meliponini bee species sighting & cataloging                    | Deployed (`p2panda.org`) |
 
-*Note on Benchmarks*: Public p2panda documentation emphasizes protocol correctness, crash resilience, and small crate footprint (`p2panda-core` is 2.9K SLoC / 40.1 KiB; `p2panda-discovery` is 1.1K SLoC / 32.5 KiB) rather than published throughput/latency microbenchmarks; throughput in `p2panda-net` is bounded primarily by underlying Iroh/QUIC transport and SQLite WAL commit rates (inference; verify via dedicated benchmarks before high-rate telemetry use).
+_Note on Benchmarks_: Public p2panda documentation emphasizes protocol correctness, crash resilience, and small crate footprint (`p2panda-core` is 2.9K SLoC / 40.1 KiB; `p2panda-discovery` is 1.1K SLoC / 32.5 KiB) rather than published throughput/latency microbenchmarks; throughput in `p2panda-net` is bounded primarily by underlying Iroh/QUIC transport and SQLite WAL commit rates (inference; verify via dedicated benchmarks before high-rate telemetry use).
 
 ## 4. Failure Modes & Security Considerations
 

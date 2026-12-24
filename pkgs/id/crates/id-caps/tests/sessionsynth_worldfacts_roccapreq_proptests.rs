@@ -20,7 +20,10 @@ use proptest::prelude::*;
 fn offer_set_with_kv(max_keys: u64, max_item_bytes: u64) -> CapOfferSet {
     let mut params = BTreeMap::new();
     params.insert("max_keys".to_owned(), ParamVal::Int(max_keys as i64));
-    params.insert("max_item_bytes".to_owned(), ParamVal::Int(max_item_bytes as i64));
+    params.insert(
+        "max_item_bytes".to_owned(),
+        ParamVal::Int(max_item_bytes as i64),
+    );
     let mut caps = BTreeMap::new();
     caps.insert("kv.get".to_owned(), params);
     CapOfferSet { caps }

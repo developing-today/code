@@ -14,6 +14,7 @@
 ## 2. Architecture, Mechanics & Specification
 
 ### 2.1 Sharding, Consensus & Storage
+
 - **Automatic Range Sharding**: Both systems map SQL tables onto a sorted key-value space partitioned into contiguous ranges/splits (e.g., CockroachDB defaults to 512 MiB ranges; Spanner splits dynamically by size and load).
 - **Per-Range Consensus**:
   - **Spanner**: Multi-Paxos groups per split, layered on Google's Colossus distributed filesystem.
@@ -23,26 +24,30 @@
   - **CockroachDB**: Uses **Parallel Commits** (pipelining transaction-record staging with intent writes so single-region multi-range commits often complete in 1 consensus RTT rather than 2).
 
 ### 2.2 Time, Clocks & Isolation Guarantees
-| Property | Google Cloud Spanner | CockroachDB (`v25.4` LTS / `v26.2` GA) |
-| --- | --- | --- |
-| **Clock primitive** | **TrueTime** (GPS + atomic clocks per datacenter; bounded uncertainty `TTinterval {earliest, latest}`) | **Hybrid Logical Clocks (HLC)** over NTP/PTP with configured max clock offset |
-| **Consistency / Isolation** | **External consistency** (strict serializability — linearizable real-time transaction order) | **Serializable** (SSI-like via MVCC + HLC; cannot guarantee strict real-time ordering across uncoordinated clients if clocks skew within max offset) |
-| **Commit latency cost** | Every read-write commit waits out TrueTime uncertainty ($\varepsilon$, typically low single-digit ms) | No TrueTime commit-wait, but read-restart loops occur when encountering timestamps within the uncertainty window |
-| **SQL Dialects & Multi-Model** | GoogleSQL + **PostgreSQL interface**; **Spanner Graph** (Cypher/GQL over ACID tables, zero ETL) + native Vector Search (`K_NEAREST_NEIGHBORS`) | **PostgreSQL wire protocol** (broad driver/ORM compatibility; v26.2 enables hybrid post-quantum TLS 1.3 key exchange by default) |
-| **Deployment & Licensing** | Proprietary fully managed GCP service (`99.999%` multi-region SLA) | Self-hosted or managed (**Cockroach Continuum** launched Sep 2026); **CockroachDB Software License** (proprietary; requires paid Enterprise or Enterprise Free license key for multi-node clusters beyond 7-day grace; single-node dev free; no external DBaaS hosting; gov excluded from Free) |
+
+| Property                       | Google Cloud Spanner                                                                                                                           | CockroachDB (`v25.4` LTS / `v26.2` GA)                                                                                                                                                                                                                                                          |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Clock primitive**            | **TrueTime** (GPS + atomic clocks per datacenter; bounded uncertainty `TTinterval {earliest, latest}`)                                         | **Hybrid Logical Clocks (HLC)** over NTP/PTP with configured max clock offset                                                                                                                                                                                                                   |
+| **Consistency / Isolation**    | **External consistency** (strict serializability — linearizable real-time transaction order)                                                   | **Serializable** (SSI-like via MVCC + HLC; cannot guarantee strict real-time ordering across uncoordinated clients if clocks skew within max offset)                                                                                                                                            |
+| **Commit latency cost**        | Every read-write commit waits out TrueTime uncertainty ($\varepsilon$, typically low single-digit ms)                                          | No TrueTime commit-wait, but read-restart loops occur when encountering timestamps within the uncertainty window                                                                                                                                                                                |
+| **SQL Dialects & Multi-Model** | GoogleSQL + **PostgreSQL interface**; **Spanner Graph** (Cypher/GQL over ACID tables, zero ETL) + native Vector Search (`K_NEAREST_NEIGHBORS`) | **PostgreSQL wire protocol** (broad driver/ORM compatibility; v26.2 enables hybrid post-quantum TLS 1.3 key exchange by default)                                                                                                                                                                |
+| **Deployment & Licensing**     | Proprietary fully managed GCP service (`99.999%` multi-region SLA)                                                                             | Self-hosted or managed (**Cockroach Continuum** launched Sep 2026); **CockroachDB Software License** (proprietary; requires paid Enterprise or Enterprise Free license key for multi-node clusters beyond 7-day grace; single-node dev free; no external DBaaS hosting; gov excluded from Free) |
 
 ### 2.3 Cross-Platform, Edge/Wasm & Local-First Implications
+
 - Neither Spanner nor CockroachDB is an embedded/local-first engine (unlike SQLite/libSQL/Turso). Edge workers (Cloudflare Workers) and mobile clients talk to them over HTTP/gRPC or PostgreSQL TCP proxies (e.g., Cloudflare Hyperdrive / connection poolers).
 - For read-heavy global edge workloads, both support **bounded-staleness / follower reads** (reading from a nearby replica at a safe past timestamp without a cross-region consensus round-trip), trading strict freshness for single-digit ms local reads.
 
 ## 3. State of the Art, Trade-Offs & Failure Modes
 
 ### Comparable Systems
+
 - **YugabyteDB**: Spanner-inspired distributed SQL using Raft + RocksDB (DocDB) and reusing the actual PostgreSQL C query layer (higher PostgreSQL feature parity than CockroachDB, Apache-2.0 core).
 - **TiDB**: MySQL-compatible distributed SQL (TiKV Raft KV + TiFlash columnar HTAP).
 - **Turso / libSQL & Cloudflare D1/DO**: Single-writer SQLite-per-tenant/shard model — orders of magnitude simpler and cheaper for tenant-isolated or edge-local workloads, but lacks automatic multi-shard ACID transactions.
 
 ### Key Trade-Offs & Verified Failure Modes
+
 1. **Cross-Region Write Amplification & RTT Floor**: Synchronous Raft/Paxos quorum writes across 3 continents incur the speed-of-light RTT to the nearest quorum peer (typically 40–100+ ms) regardless of CPU speed. Multi-region designs must use regional-by-row homing or non-voting read replicas to keep hot writes fast.
 2. **Clock-Skew Hazards in HLC Clusters (CockroachDB)**: If NTP/chrony drifts beyond `--max-offset` (default 500 ms), CockroachDB intentionally halts/crashes the skewed node to preserve serializability; unmanaged homelab/VM clocks (e.g., hypervisor pause/resume) can trigger cascading node exits.
 3. **Transaction Contention & Serialization Retries**: Under `SERIALIZABLE` isolation, hot rows (e.g., global counters, leaderboard heads, monotonically increasing PKs) cause write-intent contention and `40001` (`serialization_failure`) retries; schemas must use UUIDs/hash-sharded indexes and application-level retry loops.

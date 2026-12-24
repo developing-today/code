@@ -10,7 +10,12 @@ use id_worlds::program_update::{
 };
 use id_worlds::world::InstallPolicy;
 
-fn make_bundle(author: &SigningKey, name: &'static str, version: u64, payload: &[u8]) -> id_worlds::program_bundle::ProgramBundle {
+fn make_bundle(
+    author: &SigningKey,
+    name: &'static str,
+    version: u64,
+    payload: &[u8],
+) -> id_worlds::program_bundle::ProgramBundle {
     export_with_changelog(
         payload.to_vec(),
         ProgramSpec {

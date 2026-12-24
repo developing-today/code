@@ -14,13 +14,13 @@
 
 ## 2. Schema & Column Semantics
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `relid` | `oid` | OID of the sequence relation |
-| `schemaname` | `name` | Schema containing the sequence |
-| `relname` | `name` | Sequence name |
-| `blks_read` | `bigint` | Number of disk blocks read for this sequence |
-| `blks_hit` | `bigint` | Number of buffer-cache hits in this sequence |
+| Column       | Type     | Meaning                                      |
+| ------------ | -------- | -------------------------------------------- |
+| `relid`      | `oid`    | OID of the sequence relation                 |
+| `schemaname` | `name`   | Schema containing the sequence               |
+| `relname`    | `name`   | Sequence name                                |
+| `blks_read`  | `bigint` | Number of disk blocks read for this sequence |
+| `blks_hit`   | `bigint` | Number of buffer-cache hits in this sequence |
 
 Each PostgreSQL sequence is stored as a single-page relation whose header holds the current `last_value` and `is_called` state. Every `nextval()` call that cannot be satisfied from a session-local `CACHE` reads or updates that single sequence page through shared buffers (and emits WAL every `SEQ_LOG_VALS` = 32 increments to amortize crash-recovery logging).
 

@@ -15,6 +15,7 @@ When referring to a declared function item by name (e.g., `foo` or `String::len`
 ## 2. Coercion to Function Pointers
 
 A function item type implicitly coerces to a **function pointer type** (`fn(...) -> ...` with matching ABI, safety, and signature) at coercion sites (such as `let f: fn(i32) -> i32 = a;`, array literals, or `as` casts):
+
 - Safe function items coerce to both `fn(...)` and `unsafe fn(...)`.
 - `unsafe fn` items coerce only to `unsafe fn(...)`.
 - Generic functions must have all type/const parameters resolved before coercing to a concrete function pointer, because a runtime function pointer references a single monomorphized symbol.
@@ -22,6 +23,7 @@ A function item type implicitly coerces to a **function pointer type** (`fn(...)
 ## 3. Built-In Trait Implementations
 
 Every function item type automatically implements:
+
 - `Fn`, `FnMut`, and `FnOnce` (for safe non-`extern` or Rust-ABI functions whose parameters/return match the call signature).
 - `Copy`, `Clone`, `Sync`, `Send`, and `Unpin` (regardless of whether the function's parameter or return types are `Send`/`Sync`, because the zero-sized function item holds no data).
 - `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`, and `Debug` via coercion or standard compiler-generated impls (note: comparing two coerced function pointers for equality can be non-deterministic across codegen units / ICF unless guarded).

@@ -16,12 +16,12 @@ precedence via `priority`.
 
 ## 2. Table Structure, Levels & `priority` Ordering (`I97`)
 
-| Tool Table | Example Entry | Underlying Driver |
-| --- | --- | --- |
-| **`[lints.rust]`** | `unsafe_code = "forbid"` | `rustc` (lints without a `::` tool prefix) |
-| **`[lints.clippy]`** | `pedantic = { level = "warn", priority = -1 }` | `clippy-driver` (`clippy::*`) |
-| **`[lints.rustdoc]`** | `broken_intra_doc_links = "deny"` | `rustdoc` (`rustdoc::*`) |
-| **`[lints.cargo]`** | `unused_dependencies = "warn"` | Cargo internal manifest lints |
+| Tool Table            | Example Entry                                  | Underlying Driver                          |
+| --------------------- | ---------------------------------------------- | ------------------------------------------ |
+| **`[lints.rust]`**    | `unsafe_code = "forbid"`                       | `rustc` (lints without a `::` tool prefix) |
+| **`[lints.clippy]`**  | `pedantic = { level = "warn", priority = -1 }` | `clippy-driver` (`clippy::*`)              |
+| **`[lints.rustdoc]`** | `broken_intra_doc_links = "deny"`              | `rustdoc` (`rustdoc::*`)                   |
+| **`[lints.cargo]`**   | `unused_dependencies = "warn"`                 | Cargo internal manifest lints              |
 
 - **Levels**: Each lint maps to `allow`, `warn`, `deny`, or `forbid`. Shorthand
   `foo = "warn"` expands to `{ level = "warn", priority = 0 }`.

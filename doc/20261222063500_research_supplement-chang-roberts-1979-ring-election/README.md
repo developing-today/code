@@ -2,7 +2,7 @@
 
 - **Issue Tracking**: Refs #21513, Refs #18437, Refs #20785
 - **Track / Slot**: Track A (`A700-A702`)
-- **Primary Paper**: Ernest Chang & Rosemary Roberts (1979), *An Improved Algorithm for Decentralized Extrema-Finding in Circular Configurations of Processes*, Communications of the ACM, Vol. 22, No. 5, pp. 281--283
+- **Primary Paper**: Ernest Chang & Rosemary Roberts (1979), _An Improved Algorithm for Decentralized Extrema-Finding in Circular Configurations of Processes_, Communications of the ACM, Vol. 22, No. 5, pp. 281--283
 - **Related Works**: Le Lann (1977) Token Ring Election, Hirschberg & Sinclair (1980) Bidirectional `O(n log n)` Worst-Case Ring Election, Garcia-Molina (1982) Bully Algorithm
 - **Producer Mode**: Docs-only research supplement (`compiled_by_producer: false`)
 
@@ -30,12 +30,12 @@ Each process maintains a local boolean `participant` (initially `false`) and `le
 
 ## 3. Complexity Analysis
 
-| Metric | Best Case | Average Case (Random UID Permutation) | Worst Case (Reverse-Sorted Ring) |
-| :--- | :--- | :--- | :--- |
-| Election Messages | `n` (single initiator = max UID) | `O(n ln n)` (`~ n * H_n`) | `n(n + 1)/2` (`O(n^2)`) |
-| Elected Messages | `n` | `n` | `n` |
-| Total Messages | `2n` | `O(n log n)` | `O(n^2)` |
-| Time (Rounds) | `2n` | `O(n)` | `3n - 1` |
+| Metric            | Best Case                        | Average Case (Random UID Permutation) | Worst Case (Reverse-Sorted Ring) |
+| :---------------- | :------------------------------- | :------------------------------------ | :------------------------------- |
+| Election Messages | `n` (single initiator = max UID) | `O(n ln n)` (`~ n * H_n`)             | `n(n + 1)/2` (`O(n^2)`)          |
+| Elected Messages  | `n`                              | `n`                                   | `n`                              |
+| Total Messages    | `2n`                             | `O(n log n)`                          | `O(n^2)`                         |
+| Time (Rounds)     | `2n`                             | `O(n)`                                | `3n - 1`                         |
 
 ### 3.1 Intuition for `O(n ln n)` Average vs. `O(n^2)` Worst Case
 

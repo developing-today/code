@@ -11,12 +11,12 @@
 
 ## 2. Schema Definition
 
-| Column | Type | Reference / Semantics |
-| --- | --- | --- |
-| `oid` | `oid` | Row identifier (and the internal on-disk representation of the enum value) |
-| `enumtypid` | `oid` | OID of the owning `pg_type` entry (references `pg_type.oid`) |
-| `enumsortorder` | `float4` | Sort position of this enum value within its enum type |
-| `enumlabel` | `name` | Textual label for this enum value |
+| Column          | Type     | Reference / Semantics                                                      |
+| --------------- | -------- | -------------------------------------------------------------------------- |
+| `oid`           | `oid`    | Row identifier (and the internal on-disk representation of the enum value) |
+| `enumtypid`     | `oid`    | OID of the owning `pg_type` entry (references `pg_type.oid`)               |
+| `enumsortorder` | `float4` | Sort position of this enum value within its enum type                      |
+| `enumlabel`     | `name`   | Textual label for this enum value                                          |
 
 ## 3. Even-OID Fast-Path Ordering and `enumsortorder`
 

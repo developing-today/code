@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_sync::announcement_relay::{
-    DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome,
-};
+use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 
 #[test]
 fn relay_sinks_normalizes_and_rejects_invalid_urls() {
@@ -32,7 +30,12 @@ fn publish_report_tracks_succeeded_and_contested() {
     let ok_report = PublishReport {
         outcomes: vec![
             ("r1".to_owned(), SinkOutcome::Accepted),
-            ("r2".to_owned(), SinkOutcome::Unreachable { error: "timeout".to_owned() }),
+            (
+                "r2".to_owned(),
+                SinkOutcome::Unreachable {
+                    error: "timeout".to_owned(),
+                },
+            ),
         ],
     };
     assert!(ok_report.succeeded());

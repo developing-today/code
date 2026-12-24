@@ -19,5 +19,5 @@ In Rust, whenever a value expression is used in a place expression context (for 
 
 ## Rust 2024 Scope Narrowing Notes
 
-- **`if let` Scruts**: Starting in Rust 2024, temporaries created in the scrutinee of an `if let` expression are dropped *before* entering the `else` branch (whereas Rust 2021 kept them alive across the `else` branch, frequently causing unexpected `Mutex` deadlocks or `RefCell` panics).
+- **`if let` Scruts**: Starting in Rust 2024, temporaries created in the scrutinee of an `if let` expression are dropped _before_ entering the `else` branch (whereas Rust 2021 kept them alive across the `else` branch, frequently causing unexpected `Mutex` deadlocks or `RefCell` panics).
 - **Block Tail Expressions**: Rust 2024 also narrows tail-expression temporaries so they drop before local variables declared in the same block, preventing reverse-order borrow conflicts when returning values derived from local locks.

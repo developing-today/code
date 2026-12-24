@@ -22,11 +22,11 @@ Rust defines two forms of non-documentation comments that are discarded as white
 
 Documentation comments are **not** discarded by the lexer; `rustc` desugars them directly into `#[doc = "..."]` / `#![doc = "..."]` attributes during parsing so they participate in macro expansion, `rustdoc`, and lint checks (`missing_docs`, `broken_intra_doc_links`):
 
-| Syntax | Kind | Desugared Form | Applies To |
-| --- | --- | --- | --- |
-| `/// text` | Outer line doc comment | `#[doc = " text"]` | Following item, field, variant, or macro arm. |
-| `//! text` | Inner line doc comment | `#![doc = " text"]` | Enclosing crate, module, or block item. |
-| `/** text */` | Outer block doc comment | `#[doc = " text"]` | Following item (supports nested `/* ... */`). |
+| Syntax        | Kind                    | Desugared Form      | Applies To                                    |
+| ------------- | ----------------------- | ------------------- | --------------------------------------------- |
+| `/// text`    | Outer line doc comment  | `#[doc = " text"]`  | Following item, field, variant, or macro arm. |
+| `//! text`    | Inner line doc comment  | `#![doc = " text"]` | Enclosing crate, module, or block item.       |
+| `/** text */` | Outer block doc comment | `#[doc = " text"]`  | Following item (supports nested `/* ... */`). |
 | `/*! text */` | Inner block doc comment | `#![doc = " text"]` | Enclosing item (supports nested `/* ... */`). |
 
 Because doc comments become attributes, placing an outer doc comment (`///`) where no item follows (for example, at the end of a block or before a `}` closing brace) is a **syntax error**, whereas a regular `//` comment is always valid there.
@@ -36,6 +36,7 @@ Because doc comments become attributes, placing an outer doc comment (`///`) whe
 A Rust source file may begin with a Unix shebang line (`#!`) -- for example, `#!/usr/bin/env -S cargo +nightly -Zscript` -- to enable direct execution on POSIX systems. However, `#!` also begins an **inner attribute** (`#![allow(dead_code)]`).
 
 `rustc` resolves this ambiguity strictly at the start of the file (after an optional UTF-8 BOM `\u{FEFF}`):
+
 1. If the file starts with `#!` **not** followed by optional whitespace/comments and `[`, the lexer strips the entire first line up to the first `\n` as a shebang.
 2. If the file starts with `#![...]` (or `#!` followed by whitespace/comments and then `[`), it is parsed as a normal **inner attribute**, not stripped as a shebang.
 

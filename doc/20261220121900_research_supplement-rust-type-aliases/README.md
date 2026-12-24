@@ -21,11 +21,11 @@ Unlike a newtype struct (`struct Wrapper(Inner);`), a type alias does **not** cr
 
 The Rust Reference distinguishes three syntactic contexts for `TypeAlias`:
 
-| Context | Rule ID | `= Type` Required? | `: Bounds` Allowed? |
-| --- | --- | --- | --- |
-| Free / module / block type alias | `[items.type.associated-type]` | Required | Forbidden |
-| Associated type in a `trait` definition | `[items.type.associated-trait]` | Forbidden (in standard reference grammar for non-defaulted associated types) | Allowed |
-| Associated type in a `trait impl` block | `[items.type.associated-impl]` | Required | Forbidden |
+| Context                                 | Rule ID                         | `= Type` Required?                                                           | `: Bounds` Allowed? |
+| --------------------------------------- | ------------------------------- | ---------------------------------------------------------------------------- | ------------------- |
+| Free / module / block type alias        | `[items.type.associated-type]`  | Required                                                                     | Forbidden           |
+| Associated type in a `trait` definition | `[items.type.associated-trait]` | Forbidden (in standard reference grammar for non-defaulted associated types) | Allowed             |
+| Associated type in a `trait impl` block | `[items.type.associated-impl]`  | Required                                                                     | Forbidden           |
 
 ## 3. Deprecated `where` Clause Placement (`[items.type.deprecated]`)
 

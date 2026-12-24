@@ -17,15 +17,16 @@ outputs. `std::borrow::Cow<'a, B>` bridges both cases with a two-variant enum
 
 ## 2. Core Operations & Smart-Pointer Semantics (`D76`)
 
-| API / Concept | Behavior | Allocation Effect |
-| --- | --- | --- |
-| **`Cow::Borrowed(&'a B)`** | Holds an immutable reference tied to lifetime `'a` | Zero heap allocation |
-| **`Cow::Owned(O)`** | Holds an owned value (e.g., `String`, `Vec<T>`, `PathBuf`) | Already owned; no extra clone on `to_mut()` or `into_owned()` |
-| **`Deref<Target = B>`** | Transparently exposes immutable methods on `B` (`&str`, `&[T]`, `&Path`) | Zero allocation; callers inspect `Cow` identically to `&B` |
-| **`cow.to_mut()`** | Returns `&mut <B as ToOwned>::Owned` | Clones lazily ONLY if currently `Borrowed`; mutates in place if already `Owned` |
-| **`cow.into_owned()`** | Consumes `Cow` and returns `<B as ToOwned>::Owned` | Clones if `Borrowed`; zero-cost move if `Owned` |
+| API / Concept              | Behavior                                                                 | Allocation Effect                                                               |
+| -------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| **`Cow::Borrowed(&'a B)`** | Holds an immutable reference tied to lifetime `'a`                       | Zero heap allocation                                                            |
+| **`Cow::Owned(O)`**        | Holds an owned value (e.g., `String`, `Vec<T>`, `PathBuf`)               | Already owned; no extra clone on `to_mut()` or `into_owned()`                   |
+| **`Deref<Target = B>`**    | Transparently exposes immutable methods on `B` (`&str`, `&[T]`, `&Path`) | Zero allocation; callers inspect `Cow` identically to `&B`                      |
+| **`cow.to_mut()`**         | Returns `&mut <B as ToOwned>::Owned`                                     | Clones lazily ONLY if currently `Borrowed`; mutates in place if already `Owned` |
+| **`cow.into_owned()`**     | Consumes `Cow` and returns `<B as ToOwned>::Owned`                       | Clones if `Borrowed`; zero-cost move if `Owned`                                 |
 
 Primary references:
+
 - Rust Standard Library -- `std::borrow::Cow`: https://doc.rust-lang.org/std/borrow/enum.Cow.html
 
 ## 3. Common Design Pitfalls (`D77`)

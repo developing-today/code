@@ -7,7 +7,7 @@ use id_core::ip_evidence::{
 };
 use id_core::residency::PrivacyClass;
 
-fn obs() -> IpObservation {
+const fn obs() -> IpObservation {
     IpObservation {
         socket_ip: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 2)),
         forwarded_for: None,
