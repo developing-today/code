@@ -144,7 +144,11 @@ impl Engine {
         if delegate.scope == Role::Admin {
             return Ok(Err(Refusal::BadScope));
         }
-        if target.is_some_and(|world| world.is_empty() || delegate.scope > Role::Write) {
+        if target.is_some_and(|world| {
+            world.trim().is_empty()
+                || world.chars().any(char::is_control)
+                || delegate.scope > Role::Write
+        }) {
             return Ok(Err(Refusal::NotCrossable));
         }
         if delegate.grantee == author || delegate.grantee == event.author {
