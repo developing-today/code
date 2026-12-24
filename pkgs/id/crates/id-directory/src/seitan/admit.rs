@@ -4,7 +4,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 
 use super::accept::{self, Proof, ProofError};
 use super::derive::{self, InviteId};
@@ -103,8 +103,12 @@ impl Invite {
     ///
     /// # Errors
     ///
-    /// Fails only if a derivation fails, which the fixed parameters never trigger.
+    /// Fails if `expires_ms < created_ms` (inverted validity window) or if key derivation fails.
     pub fn create(token: &Token, created_ms: u64, expires_ms: u64) -> Result<Self> {
+        ensure!(
+            expires_ms >= created_ms,
+            "invite expiry ({expires_ms}) must not precede creation ({created_ms})"
+        );
         let sikey = derive::stretch(token)?;
         Ok(Self {
             id: derive::invite_id(&sikey)?,
