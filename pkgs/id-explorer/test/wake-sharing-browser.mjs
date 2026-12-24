@@ -15,7 +15,7 @@ try {
     build:"b".repeat(64),end:"WR1"};
   const row={id:"pilot",name:"Captain",score:500,frames:5,posted:123456789,control:"touch"};
   const proof={resultId:id,playerId:row.id};
-  let downgrade=false;
+  let downgrade=false, rejectReplay=false;
   const script=await readFile(new URL("../reach/surf-records.mjs",import.meta.url),"utf8");
   const style=await readFile(new URL("../reach/reach.css",import.meta.url),"utf8");
   page.on("pageerror",e=>errors.push(e.message));
@@ -29,48 +29,48 @@ try {
       'export async function fetchWakeProof(row,{signal,board}){'+
       'if(signal.aborted || board.level!==1 || board.stage!==1 || row.id!=="pilot" || window.rejectProof)throw Error("Bad proof");'+
       'return {file:window.file,receipt:row.receipt};}'});
+    if(url.pathname==="/try/player/profile")return route.fulfill({json:{id:"pilot",name:"Captain"}});
     if(url.pathname!=="/try/league/api")return route.abort();
+    if(url.searchParams.get("scope")==="wake-rush") {
+      return route.fulfill({json:{format:"id.leaderboard/v1",scope:"wake-rush",totalPlayers:9420,
+        viewerRank:{rank:9420,totalPlayers:9420,score:500,trust:"verified"},rows:[]}});
+    }
     const checked=url.searchParams.get("trust")==="verified";
     const message=req.postDataJSON();
     calls.push({checked,message});
+    if(message?.action==="replay" && rejectReplay) {
+      return route.fulfill({status:503,json:{error:"Wake Rush verification unavailable."}});
+    }
     const signed=checked && !downgrade;
-    return route.fulfill({json:{viewer:"pilot",profile:{name:"Captain"},selfReported:!signed,
+    return route.fulfill({json:{viewer:"pilot",profile:{id:"pilot",name:"Captain"},selfReported:!signed,
       rows:[signed?{...row,artifactId:id,trust:"verified",receipt:proof}:row]}});
   });
   await page.goto("https://wake.test/");
   await page.evaluate(file=>{
     window.file=file;
     window.watches=0;
+    window.syncEvents=[];
+    window.addEventListener("id-sync-state",e=>window.syncEvents.push(e.detail));
     window.dispatchEvent(new CustomEvent("wake-result",{detail:{level:1,stage:1,lap:0,status:"upgrade",
-      runId:"private",attempt:1,stageScore:500,stageFrames:5,control:"touch",practice:false}}));
+      runId:"private",attempt:1,stageScore:500,stageFrames:5,control:"touch",practice:false,replay:file}}));
+  },file);
+  await page.waitForFunction(()=>window.syncEvents.some(e=>e.state==="synced"));
+  const posts=()=>calls.filter(c=>c.message);
+  assert.deepEqual(posts(),[{checked:true,message:{action:"replay",file,control:"touch",consent:true}}]);
+  assert.deepEqual(await page.evaluate(()=>window.syncEvents.map(e=>e.state)),["uploading","synced"]);
+  await page.evaluate(file=>{
     window.dispatchEvent(new CustomEvent("wake-records",{detail:{level:1,stage:1,lap:0,
-      replayFor:()=>({review:async()=>file,watch:()=>window.watches++}),
+      replayFor:()=>({watch:()=>window.watches++}),
       watchChecked:(value,row,receipt)=>{window.checked={value,row,receipt};}}}));
   },file);
   const button=name=>page.getByRole("button",{name,exact:true});
   const source=page.getByLabel("Leaderboard");
-  const publish=button("Publish replay");
-  const posts=()=>calls.filter(c=>c.message);
-  assert.equal(await source.inputValue(),"local");
-  assert.equal(calls.length,0);
-  await button("Review & share replay").click();
-  await publish.waitFor();
-  assert.ok(await publish.isDisabled());
-  assert.deepEqual(JSON.parse(await page.locator("#wakeScores details code").textContent()),file);
-  await button("Watch before sharing").click();
-  assert.equal(await page.evaluate(()=>window.watches),1);
-  await page.getByRole("checkbox").check();
-  await button("Back").click();
-  await button("Review & share replay").click();
-  await publish.waitFor();
-  assert.ok(await publish.isDisabled());
-  assert.deepEqual(posts(),[]);
-  await page.getByRole("checkbox").check();
-  await publish.click();
+  assert.equal(await source.inputValue(),"verified");
+  await page.getByText("Global rank #9,420 of 9,420").waitFor();
+  assert.equal(await button("Review & share replay").count(),0);
+  assert.equal(await button("Share score only").count(),0);
   const watch=button("Verify & replay");
   await watch.waitFor();
-  assert.equal(await source.inputValue(),"verified");
-  assert.deepEqual(posts(),[{checked:true,message:{action:"replay",file,control:"touch",consent:true}}]);
   await page.evaluate(()=>{window.rejectProof=true;});
   await watch.click();
   await page.getByText(/Replay unavailable/).waitFor();
@@ -79,17 +79,22 @@ try {
   await watch.click();
   assert.deepEqual(await page.evaluate(()=>window.checked.value),file);
   assert.deepEqual(await page.evaluate(()=>window.checked.receipt),proof);
-  await source.selectOption("local");
-  await button("Share score only").click();
-  await button("Publish result").click();
-  await page.getByText(/Public, self-reported/).waitFor();
-  assert.equal(await watch.count(),0);
+  // Replay verification outage automatically falls back to self-reported score upload.
+  rejectReplay=true;
+  await page.evaluate(file=>{
+    window.syncEvents=[];
+    window.dispatchEvent(new CustomEvent("wake-result",{detail:{level:1,stage:1,lap:0,status:"upgrade",
+      runId:"fallback",attempt:1,stageScore:500,stageFrames:5,control:"touch",practice:false,replay:file}}));
+  },file);
+  await page.waitForFunction(()=>window.syncEvents.some(e=>e.state==="synced"));
   assert.deepEqual(posts().at(-1),{checked:false,message:{action:"result",score:500,frames:5,control:"touch"}});
+  await source.selectOption("global");
+  await page.getByText(/Cloudflare self-reported standings/).waitFor();
+  assert.equal(await watch.count(),0);
   downgrade=true;
   await source.selectOption("verified");
-  await page.getByText(/Checked standings unavailable/).waitFor();
+  await page.getByText(/Cloudflare checked standings unavailable/).waitFor();
   assert.equal(await page.locator("#wakeScores article").count(),0);
-  assert.equal(posts().length,2);
   assert.deepEqual(errors,[]);
-  console.log("Wake sharing passed consent, preview, cancellation, checked replay, invalid proof and legacy isolation");
+  console.log("Wake sharing passed auto-upload, sync state, global rank, checked replay, invalid proof, fallback and legacy isolation");
 } finally { await browser.close(); }

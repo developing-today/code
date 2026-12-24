@@ -479,17 +479,55 @@ function withdrawPlayer(query, viewer) {
   );
 }
 
+function resolveLeagueProfile(query, viewer, message, allowPortrait) {
+  const existing = query("SELECT name, avatar FROM league_players WHERE id=?", viewer)[0] || null;
+  let name;
+  if (message.name !== undefined) {
+    name = validText(message.name, 24);
+    check(name, "Use a display name of 1–24 characters.");
+  } else {
+    const existingName = validText(existing?.name, 24);
+    let profileName = "";
+    if (!existingName && tableExists(query, "profile_identities")) {
+      const nick = query("SELECT default_nickname FROM profile_identities WHERE id=?", viewer)[0]?.default_nickname;
+      profileName = validText(nick, 24);
+    }
+    if (!existingName && !profileName && tableExists(query, "display_profiles")) {
+      const alias = query("SELECT alias FROM display_profiles WHERE id=?", viewer)[0]?.alias;
+      profileName = validText(alias, 24);
+    }
+    name = existingName || profileName || validText(defaultIdentityFor(viewer).displayName, 24) || viewer.slice(0, 12);
+  }
+  let avatar;
+  if (message.avatar !== undefined) {
+    check(
+      LEGACY_AVATARS.has(message.avatar) || (allowPortrait && validPortrait(message.avatar)),
+      "Select a player avatar.",
+    );
+    avatar = message.avatar;
+  } else {
+    const existingAvatar = existing?.avatar && (LEGACY_AVATARS.has(existing.avatar) || validPortrait(existing.avatar))
+      ? existing.avatar
+      : "";
+    let cardAvatar = "";
+    if (!existingAvatar && tableExists(query, "profile_cards")) {
+      const raw = query("SELECT avatar FROM profile_cards WHERE id=?", viewer)[0]?.avatar;
+      if (LEGACY_AVATARS.has(raw) || validPortrait(raw)) cardAvatar = raw;
+    }
+    avatar = existingAvatar || cardAvatar || encodePortrait(portraitFor(viewer));
+  }
+  return { name, avatar };
+}
+
 function update(query, viewer, game, difficulty, message) {
   const only = (...fields) => check(Object.keys(message).every(k => k === "action" || fields.includes(k)),
     "Unexpected league fields.");
   switch (message.action) {
     case "profile": {
       only("name", "avatar");
-      const name = validText(message.name, 24);
-      check(name, "Use a display name of 1–24 characters.");
-      check(LEGACY_AVATARS.has(message.avatar), "Select a player avatar.");
+      const { name, avatar } = resolveLeagueProfile(query, viewer, message, false);
       query(`INSERT INTO league_players VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
-        name=excluded.name, avatar=excluded.avatar`, viewer, name, message.avatar);
+        name=excluded.name, avatar=excluded.avatar`, viewer, name, avatar);
       query("DELETE FROM league_optout WHERE id=?", viewer);
       break;
     }
@@ -1447,11 +1485,9 @@ async function applyGeneralizedPost(storage, query, env, viewer, opts, message) 
     switch (message.action) {
       case "profile": {
         only("name", "avatar");
-        const name = validText(message.name, 24);
-        check(name, "Use a display name of 1–24 characters.");
-        check(LEGACY_AVATARS.has(message.avatar) || validPortrait(message.avatar), "Select a player avatar.");
+        const { name, avatar } = resolveLeagueProfile(query, viewer, message, true);
         query(`INSERT INTO league_players VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
-          name=excluded.name, avatar=excluded.avatar`, viewer, name, message.avatar);
+          name=excluded.name, avatar=excluded.avatar`, viewer, name, avatar);
         query("DELETE FROM league_optout WHERE id=?", viewer);
         break;
       }

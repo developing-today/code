@@ -1658,7 +1658,9 @@ export default {
                   (localOnly ? ' target="_blank" rel="noopener noreferrer"' : "") +
                   ' href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
                   room +
-                  '">Discuss this app ↗</a>',
+                  '">Discuss this app' +
+                  (localOnly ? " ↗" : "") +
+                  "</a>",
                 { html: true },
               );
             },
