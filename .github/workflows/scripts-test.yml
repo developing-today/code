@@ -58,6 +58,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run gopls-worktree-proof/edge-held-action-look/hardware-shell-outline/tailnet-opencode-policy tests (#15098 #14102 #6298 #1377 lane-LS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_gopls_worktree_proof_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_edge_held_action_look_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_hardware_shell_outline_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tailnet_opencode_policy_guard.py' -v
+          python3 scripts/gopls_worktree_proof_guard.py
+          python3 scripts/edge_held_action_look_guard.py
+          python3 scripts/hardware_shell_outline_guard.py
+          python3 scripts/tailnet_opencode_policy_guard.py
       - name: Run audit-ledger-rollover/dispatch-backpressure/priority-range/telemetry-stamp tests (#26732 #19567 #23208 #16904 lane-MD)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_audit_ledger_rollover_guard.py' -v
