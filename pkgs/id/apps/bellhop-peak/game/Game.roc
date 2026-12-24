@@ -204,12 +204,6 @@ restore = |text|
         }
     }
 
-field = |value, name|
-    match RocJson.get(value, name) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
 
 

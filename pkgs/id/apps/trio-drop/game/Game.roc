@@ -429,12 +429,6 @@ restore = |text| {
 
 # --- helpers ---------------------------------------------------------------
 
-field = |value, name|
-    match RocJson.get(value, name) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 at : List(U64), U64 -> U64
 at = |items, index|
     match List.get(items, index) {
