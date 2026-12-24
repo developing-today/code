@@ -15,3 +15,5 @@ $WASM_TOOLS strip colony-web.wasm -o colony-web.wasm.stripped
 mv colony-web.wasm.stripped colony-web.wasm
 $WASM_TOOLS validate colony-web.wasm
 echo "Built colony-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget colony colony-web.wasm

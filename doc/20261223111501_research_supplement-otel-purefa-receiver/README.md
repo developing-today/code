@@ -3,8 +3,8 @@
 - **Track**: Track G (`G769-G771`)
 - **Batch**: `21513-b581` (`code-producer-seat`)
 - **Primary Sources**:
-  - OpenTelemetry Collector Contrib: *Promote `purefareceiver` to beta (#41662)* (`https://github.com/open-telemetry/opentelemetry-collector-contrib/issues/41897`)
-  - OpenTelemetry Collector Contrib Issue #37754: *`[receiver/purefa]` Documented default endpoint doesn't match* (`https://github.com/open-telemetry/opentelemetry-collector-contrib/issues/37754`)
+  - OpenTelemetry Collector Contrib: _Promote `purefareceiver` to beta (#41662)_ (`https://github.com/open-telemetry/opentelemetry-collector-contrib/issues/41897`)
+  - OpenTelemetry Collector Contrib Issue #37754: _`[receiver/purefa]` Documented default endpoint doesn't match_ (`https://github.com/open-telemetry/opentelemetry-collector-contrib/issues/37754`)
   - OpenTelemetry Collector Contrib v0.83.0 (`fa_array_name` label, #23889) and v0.73.0 (hosts scraper & required config docs, #14886): `https://newreleases.io/project/github/open-telemetry/opentelemetry-collector-contrib/release/v0.83.0`, `https://newreleases.io/project/github/open-telemetry/opentelemetry-collector-contrib/release/v0.73.0`
 
 ## 1. Component Role and Lifecycle Status

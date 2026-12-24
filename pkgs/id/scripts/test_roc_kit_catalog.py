@@ -45,6 +45,21 @@ class Catalog(unittest.TestCase):
         self.assertTrue(rows[0]["bundled"])
         self.assertIn("text : Data -> Str", rows[0]["signatures"])
 
+    def test_unannotated_members_are_listed_by_their_parameters(self):
+        # Oracle: open-record kit functions cannot carry annotations, yet they
+        # are public, and a qualified query names exactly one of them.
+        output = self.search("Commands.dispatch").stdout
+        self.assertIn("dispatch = |model, raw, limit, help_message, steps|", output)
+        self.assertNotIn("dispatch_rows = ", output)
+        rows = json.loads(self.search("--all", "--json", "--package", "id-midway-kit", "Inspect").stdout)
+        self.assertIn("stdio_full = |game, app_id|", rows[0]["signatures"])
+
+    def test_summary_is_the_first_sentence_across_wrapped_lines(self):
+        rows = json.loads(self.search("--all", "--json", "--package", "id-midway-kit", "Inspect").stdout)
+        summary = rows[0]["summary"]
+        self.assertTrue(summary.startswith("The stdio adapter every Midway game's"))
+        self.assertTrue(summary.endswith("instead of its board."))
+
     def test_multiline_signature_keeps_return_type_and_is_searchable(self):
         expected = (
             "decode_page : GraphQuery(row), U64, GraphPage -> Try(PageResult(row), "

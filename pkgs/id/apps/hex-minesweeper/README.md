@@ -12,7 +12,7 @@ every safe cell to win. Revealing a mine loses.
 Declared in `app.toml`:
 
 - `id`: `"hex-minesweeper"`, `route`: `"/hex-minesweeper"`, `mode`: `"adapter"`
-- `supported`: `["roc-world", "roc-web-wasm", "roc-stdio"]`
+- `supported`: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - `default_surface`: `"text"`, `line_mode`: `true`, `wasm_bundle`: `"web/hex-minesweeper-web.wasm"`
 - `purity`: `"pure"`, `permissions`: `[]` (`wants` returns `"{}"`)
 

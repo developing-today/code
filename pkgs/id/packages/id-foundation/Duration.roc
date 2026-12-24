@@ -78,6 +78,47 @@ Duration := {}.{
     ## Convert whole hours to elapsed seconds, failing on U64 overflow.
     from_hours : U64 -> Try(U64, [Overflow])
     from_hours = |hours| if hours > 18446744073709551615 / 3600 { Err(Overflow) } else { Ok(hours * 3600) }
+
+    ## Convert whole 24-hour days to elapsed seconds, failing on U64 overflow.
+    from_days : U64 -> Try(U64, [Overflow])
+    from_days = |days| if days > 18446744073709551615 / 86400 { Err(Overflow) } else { Ok(days * 86400) }
+
+    ## Symmetric absolute difference in seconds between `a` and `b`.
+    diff : U64, U64 -> U64
+    diff = |a, b| if a >= b { a - b } else { b - a }
+
+    ## Clamp `seconds` to the inclusive range between `lo` and `hi`.
+    clamp : U64, U64, U64 -> U64
+    clamp = |seconds, lo, hi| {
+        (low, high) = if lo <= hi { (lo, hi) } else { (hi, lo) }
+        if seconds < low { low } else if seconds > high { high } else { seconds }
+    }
+
+    ## Multiply a duration in seconds by `factor`, saturating at U64 max.
+    scale_saturating : U64, U64 -> U64
+    scale_saturating = |seconds, factor| {
+        if factor == 0 {
+            0
+        } else if seconds > 18446744073709551615 / factor {
+            18446744073709551615
+        } else {
+            seconds * factor
+        }
+    }
+
+    ## Format elapsed seconds concisely with unit suffixes (e.g. `"0s"`, `"1m 5s"`, `"1h 2m 3s"`).
+    format_human : U64 -> Str
+    format_human = |seconds| {
+        if seconds == 0 {
+            "0s"
+        } else {
+            p = Duration.parts(seconds)
+            h_part = if p.hours > 0 { [Str.concat(p.hours.to_str(), "h")] } else { [] }
+            m_part = if p.minutes > 0 { [Str.concat(p.minutes.to_str(), "m")] } else { [] }
+            s_part = if p.seconds > 0 { [Str.concat(p.seconds.to_str(), "s")] } else { [] }
+            Str.join_with(List.concat(List.concat(h_part, m_part), s_part), " ")
+        }
+    }
 }
 
 combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
@@ -132,3 +173,19 @@ expect Duration.add_saturating(10, 25) == 35
 expect Duration.add_saturating(18446744073709551615, 5) == 18446744073709551615
 expect Duration.sub_saturating(10, 4) == 6
 expect Duration.sub_saturating(4, 10) == 0
+expect Duration.from_days(1) == Ok(86400)
+expect Duration.from_days(18446744073709551615) == Err(Overflow)
+expect Duration.diff(10, 4) == 6
+expect Duration.diff(4, 10) == 6
+expect Duration.clamp(5, 10, 20) == 10
+expect Duration.clamp(15, 10, 20) == 15
+expect Duration.clamp(25, 20, 10) == 20
+expect Duration.scale_saturating(60, 0) == 0
+expect Duration.scale_saturating(60, 5) == 300
+expect Duration.scale_saturating(18446744073709551615, 2) == 18446744073709551615
+expect Duration.format_human(0) == "0s"
+expect Duration.format_human(45) == "45s"
+expect Duration.format_human(60) == "1m"
+expect Duration.format_human(65) == "1m 5s"
+expect Duration.format_human(3605) == "1h 5s"
+expect Duration.format_human(3661) == "1h 1m 1s"

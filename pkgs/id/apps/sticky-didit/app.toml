@@ -20,4 +20,4 @@ default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/sticky-didit-web.wasm"
 purity = "impure"
-permissions = ["document.put"]
+permissions = ["document.put", "notes"]

@@ -80,7 +80,7 @@ bit = |value| if value { 1 } else { 0 }
 
 expect {
     s0 = DirectionInput.start({})
-    DirectionInput.is_neutral(s0) and not DirectionInput.any_held(s0)
+    DirectionInput.is_neutral(s0) and !DirectionInput.any_held(s0)
 }
 
 expect {
@@ -92,7 +92,7 @@ expect {
     and a.y == 1
     and DirectionInput.is_held(s2, DirectionInput.Direction.East)
     and DirectionInput.is_held(s2, DirectionInput.Direction.South)
-    and not DirectionInput.is_neutral(s2)
+    and !DirectionInput.is_neutral(s2)
 }
 
 expect {
@@ -110,7 +110,7 @@ expect {
     s3 = DirectionInput.cancel(s2, DirectionInput.Source.Touch)
     s4 = DirectionInput.clear_all(s3)
     DirectionInput.is_held(s3, DirectionInput.Direction.North)
-    and not DirectionInput.is_held(s3, DirectionInput.Direction.East)
-    and not DirectionInput.any_held(s4)
+    and !DirectionInput.is_held(s3, DirectionInput.Direction.East)
+    and !DirectionInput.any_held(s4)
     and DirectionInput.is_neutral(s4)
 }

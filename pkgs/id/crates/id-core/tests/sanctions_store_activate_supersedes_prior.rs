@@ -27,7 +27,10 @@ fn activating_v2_supersedes_v1_and_hands_over_at_effective_from() {
     store.stage(signed(&key, 1, 100)).unwrap();
     store.validate("op-list", 1, &vk).unwrap();
     store.activate("op-list", 1, 100).unwrap();
-    assert_eq!(store.state_of("op-list", 1), Some(ListVersionState::Activated));
+    assert_eq!(
+        store.state_of("op-list", 1),
+        Some(ListVersionState::Activated)
+    );
 
     store.stage(signed(&key, 2, 500)).unwrap();
     store.validate("op-list", 2, &vk).unwrap();
@@ -37,7 +40,10 @@ fn activating_v2_supersedes_v1_and_hands_over_at_effective_from() {
         store.state_of("op-list", 1),
         Some(ListVersionState::Superseded)
     );
-    assert_eq!(store.state_of("op-list", 2), Some(ListVersionState::Activated));
+    assert_eq!(
+        store.state_of("op-list", 2),
+        Some(ListVersionState::Activated)
+    );
     assert_eq!(store.version("op-list", 1).unwrap().effective_to, Some(500));
 
     assert_eq!(store.active_version("op-list", 499).unwrap().version, 1);

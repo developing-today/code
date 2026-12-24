@@ -39,7 +39,10 @@ fn rollout_stage_commit_and_digest_match() {
 
     let staged = rollout.stage(&doc1, &adapters).expect("stage succeeds");
     assert_eq!(staged.revision(), 1);
-    assert_eq!(staged.digest(), resolved_digest(staged.config()).expect("digest"));
+    assert_eq!(
+        staged.digest(),
+        resolved_digest(staged.config()).expect("digest")
+    );
     assert!(rollout.staged().is_some());
     assert!(rollout.active().is_none());
 
@@ -53,10 +56,14 @@ fn rollout_stage_commit_and_digest_match() {
 fn rollout_rollback_restores_previous_and_names_irreversible_effects() {
     let adapters = capable_adapters();
     let mut rollout = Rollout::new();
-    rollout.stage(&doc_at_revision(1, "warm"), &adapters).expect("stage r1");
+    rollout
+        .stage(&doc_at_revision(1, "warm"), &adapters)
+        .expect("stage r1");
     rollout.commit().expect("commit r1");
 
-    rollout.stage(&doc_at_revision(2, "hot"), &adapters).expect("stage r2");
+    rollout
+        .stage(&doc_at_revision(2, "hot"), &adapters)
+        .expect("stage r2");
     rollout.commit().expect("commit r2");
 
     rollout
@@ -79,7 +86,9 @@ fn rollout_rollback_restores_previous_and_names_irreversible_effects() {
 fn rollout_rejects_second_stage_while_staged_and_rejects_under_capable_adapter() {
     let adapters = capable_adapters();
     let mut rollout = Rollout::new();
-    rollout.stage(&doc_at_revision(1, "warm"), &adapters).expect("stage r1");
+    rollout
+        .stage(&doc_at_revision(1, "warm"), &adapters)
+        .expect("stage r1");
     assert!(matches!(
         rollout.stage(&doc_at_revision(2, "hot"), &adapters),
         Err(RolloutError::AlreadyStaged { revision: 1 })

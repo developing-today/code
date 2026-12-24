@@ -7,7 +7,7 @@
 
 ## Overview
 
-Michael D. Schroeder and Jerome H. Saltzer's landmark paper, *"A Hardware Architecture for Implementing Protection Rings"* (published in *Communications of the ACM*, Vol. 15, No. 3, March 1972, pp. 157-170, and presented at the 3rd ACM Symposium on Operating Systems Principles), specifies the processor hardware mechanisms designed for the second-generation Multics hardware base to enforce concentric protection rings directly in segmented virtual memory hardware.
+Michael D. Schroeder and Jerome H. Saltzer's landmark paper, _"A Hardware Architecture for Implementing Protection Rings"_ (published in _Communications of the ACM_, Vol. 15, No. 3, March 1972, pp. 157-170, and presented at the 3rd ACM Symposium on Operating Systems Principles), specifies the processor hardware mechanisms designed for the second-generation Multics hardware base to enforce concentric protection rings directly in segmented virtual memory hardware.
 
 ## Segmented Addressing & Protection Ring Model
 

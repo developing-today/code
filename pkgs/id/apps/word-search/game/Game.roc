@@ -194,8 +194,8 @@ records = |model| encode(RocJson.Object([
     { key: "app_id", value: RocJson.String("word-search") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
     { key: "board", value: RocJson.String(model.board) },
-    { key: "words", value: json_strings(model.words) },
-    { key: "found", value: json_strings(model.found) },
+    { key: "words", value: RocJson.from_strings(model.words) },
+    { key: "found", value: RocJson.from_strings(model.found) },
     { key: "placements", value: json_placements(model.placements) },
     { key: "selected", value: json_numbers(model.selected) },
     { key: "anchor", value: RocJson.Number(model.anchor.to_str()) },
@@ -214,12 +214,12 @@ snapshot : Model -> Str
 snapshot = |model| encode(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "requested_words", value: json_strings(model.requested_words) },
-    { key: "words", value: json_strings(model.words) },
-    { key: "found", value: json_strings(model.found) },
+    { key: "requested_words", value: RocJson.from_strings(model.requested_words) },
+    { key: "words", value: RocJson.from_strings(model.words) },
+    { key: "found", value: RocJson.from_strings(model.found) },
     { key: "selected", value: json_numbers(model.selected) },
     { key: "anchor", value: RocJson.Number(model.anchor.to_str()) },
-    { key: "history", value: json_strings(model.history) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "won", value: RocJson.Bool(model.won) },
 ]))
 
@@ -345,9 +345,6 @@ anchor_selection_valid = |model, selected, anchor, found|
 
 reverse_cells : List(U64) -> List(U64)
 reverse_cells = |cells| List.fold(cells, [], |acc, cell| List.prepend(acc, cell))
-
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |text| RocJson.String(text)))
 json_numbers : List(U64) -> RocJson
 json_numbers = |items| RocJson.Array(List.map(items, |n| RocJson.Number(n.to_str())))
 json_placements : List(Placement) -> RocJson
@@ -433,12 +430,12 @@ expect {
 snapshot_with_found = |found, won| encode(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(fixture.seed.to_str()) },
-    { key: "requested_words", value: json_strings(fixture.requested_words) },
-    { key: "words", value: json_strings(fixture.words) },
+    { key: "requested_words", value: RocJson.from_strings(fixture.requested_words) },
+    { key: "words", value: RocJson.from_strings(fixture.words) },
     { key: "found", value: found },
     { key: "selected", value: json_numbers(fixture.selected) },
     { key: "anchor", value: RocJson.Number(fixture.anchor.to_str()) },
-    { key: "history", value: json_strings(fixture.history) },
+    { key: "history", value: RocJson.from_strings(fixture.history) },
     { key: "won", value: RocJson.Bool(won) },
 ]))
 

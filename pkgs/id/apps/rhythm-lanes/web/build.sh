@@ -15,3 +15,5 @@ $WASM_TOOLS strip rhythm-lanes-web.wasm -o rhythm-lanes-web.wasm.stripped
 mv rhythm-lanes-web.wasm.stripped rhythm-lanes-web.wasm
 $WASM_TOOLS validate rhythm-lanes-web.wasm
 echo "Built rhythm-lanes-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget rhythm-lanes rhythm-lanes-web.wasm

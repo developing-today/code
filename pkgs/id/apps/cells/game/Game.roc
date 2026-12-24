@@ -4,6 +4,7 @@ import graph.Graph
 import graph.RunGraph
 import live.Seed
 import sim.SimSnapshot
+import lib.RocText
 
 # Cells: Interactive Cellular Automaton Lab (up to 38x16, 4 rules, 7 classic patterns).
 #
@@ -193,7 +194,7 @@ apply_json = |model, cmd| {
 
 apply_text : Model, Str -> Model
 apply_text = |model, ev| {
-    trimmed = trim_ascii(ev)
+    trimmed = RocText.trim(ev)
     if trimmed == "step" {
         step_n(model, 1)
     } else if Str.starts_with(trimmed, "step ") {
@@ -962,28 +963,6 @@ opt_i64_field = |value, key|
             }
         Err(_) => Err({})
     }
-
-trim_ascii : Str -> Str
-trim_ascii = |text| {
-    bytes = Str.to_utf8(text)
-    trimmed = trim_end(trim_start(bytes))
-    match Str.from_utf8(trimmed) {
-        Ok(s) => s
-        Err(_) => ""
-    }
-}
-
-trim_start : List(U8) -> List(U8)
-trim_start = |bytes| match List.first(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
-
-trim_end : List(U8) -> List(U8)
-trim_end = |bytes| match List.last(bytes) {
-    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
-    Err(_) => []
-}
 
 # --- tests -----------------------------------------------------------------
 

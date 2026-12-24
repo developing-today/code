@@ -28,4 +28,4 @@ out=$(mktemp -d)
 python3 scripts/roc-kit.py build apps/semver-range --target all --output "$out"
 ```
 
-Input is a line of text on web, stdio, and the Roc world host.
+Declared in `app.toml` (`id = "semver-range"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/semver-range`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/semver-range-web.wasm"`, `purity = "pure"`, `permissions = []`), input is a line of text across all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc` returns `wants = |_model| "{}"` and includes 19 inline `expect` tests.

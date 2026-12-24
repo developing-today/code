@@ -14,12 +14,18 @@ fn d1_uri_encoders_roundtrip_and_strip_query_fragment() {
     assert_eq!(m.ec, EcLevel::M);
     assert_eq!(encode_d1_uri(&format!("{uri}?a=1#b")).unwrap(), m);
 
-    assert_eq!(normalize_d1_uri(&decode_svg(&d1_svg(uri).unwrap()).unwrap()), uri);
+    assert_eq!(
+        normalize_d1_uri(&decode_svg(&d1_svg(uri).unwrap()).unwrap()),
+        uri
+    );
     assert_eq!(
         normalize_d1_uri(&decode_halfblock(&d1_halfblock(uri).unwrap()).unwrap()),
         uri
     );
-    assert_eq!(normalize_d1_uri(&decode_ascii(&d1_ascii(uri).unwrap()).unwrap()), uri);
+    assert_eq!(
+        normalize_d1_uri(&decode_ascii(&d1_ascii(uri).unwrap()).unwrap()),
+        uri
+    );
 }
 
 #[test]

@@ -14,17 +14,18 @@ Your first move starts the race. The pilots keep moving and your craft cruises s
 
 `app.toml` declares `["time.tick", "graph", "graph.read"]`.
 
-| Command | Action |
-| --- | --- |
-| `retry` | Archive the current driver attempt into the overlay timeline and restart the same seed and difficulty |
+| Command | Action                                                                                                 |
+| ------- | ------------------------------------------------------------------------------------------------------ |
+| `retry` | Archive the current driver attempt into the overlay timeline and restart the same seed and difficulty  |
 | `trace` | Toggle `id.replay-overlay/v1` JSON export compatible with `pkgs/id-explorer/player/replay-overlay.mjs` |
-| `graph` | Toggle ID-graph `{"operations":[...]}` export produced by `Graph.plan` |
+| `graph` | Toggle ID-graph `{"operations":[...]}` export produced by `Graph.plan`                                 |
 
 `reset` continues to perform a full clean reset to `init(seed)`.
 `records` preserves all existing fields (including `app_result`) and adds:
 
 - `replay_trace`: `id.replay-overlay/v1` multi-attempt timeline containing prior driver attempts plus current `p1`, `amber`, and `blue` racer trajectories with `(tick=turn, x=lane, y=row, state)` frames and failure markers (`cause: "hull_cracked" | "outpaced" | "in_progress"`).
 - `graph_records`: `{"operations":[...]}` proposal produced by `Graph.plan`.
+
 ## Platforms & Capabilities
 
 `app.toml` declares the runtime contract for `comet-rally` (web adapter route `/comet-rally`):

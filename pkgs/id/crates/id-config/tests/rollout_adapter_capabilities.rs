@@ -39,23 +39,38 @@ fn adapter_set_sorts_by_id_and_enforces_all_five_requirements() {
     let cases: [(&str, AdapterCapabilities); 5] = [
         (
             "adapter-identity",
-            AdapterCapabilities { adapter_id: "  ".to_owned(), ..good_adapter("x") },
+            AdapterCapabilities {
+                adapter_id: "  ".to_owned(),
+                ..good_adapter("x")
+            },
         ),
         (
             "protocol-version",
-            AdapterCapabilities { protocol_versions: vec!["id/9".to_owned()], ..good_adapter("a") },
+            AdapterCapabilities {
+                protocol_versions: vec!["id/9".to_owned()],
+                ..good_adapter("a")
+            },
         ),
         (
             "sync-scope",
-            AdapterCapabilities { sync_scopes: vec![SyncScope::Full], ..good_adapter("a") },
+            AdapterCapabilities {
+                sync_scopes: vec![SyncScope::Full],
+                ..good_adapter("a")
+            },
         ),
         (
             "tier",
-            AdapterCapabilities { tiers: vec![Tier::Hot], ..good_adapter("a") },
+            AdapterCapabilities {
+                tiers: vec![Tier::Hot],
+                ..good_adapter("a")
+            },
         ),
         (
             "payload-ceiling",
-            AdapterCapabilities { max_payload_bytes: 2047, ..good_adapter("a") },
+            AdapterCapabilities {
+                max_payload_bytes: 2047,
+                ..good_adapter("a")
+            },
         ),
     ];
 

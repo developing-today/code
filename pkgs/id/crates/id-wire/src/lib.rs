@@ -350,6 +350,9 @@ pub fn validate_label(label: &str) -> Result<(), ThinWireError> {
     if label.is_empty() || label.len() > THIN_MAX_LABEL_BYTES {
         return Err(ThinWireError::Invalid("label length out of bounds"));
     }
+    if label.trim().is_empty() {
+        return Err(ThinWireError::Invalid("label must not be whitespace-only"));
+    }
     if label.chars().any(is_forbidden_id_char) {
         return Err(ThinWireError::Invalid("label has invalid chars"));
     }
@@ -857,7 +860,9 @@ pub fn decode_thin_frame(bytes: &[u8]) -> Result<ThinFrame, ThinWireError> {
     let ext_count =
         usize::try_from(ext_count_u64).map_err(|_| ThinWireError::Invalid("ext overflow"))?;
     if ext_count > THIN_MAX_EXTENSIONS {
-        return Err(ThinWireError::Invalid("too many extensions for Thin profile"));
+        return Err(ThinWireError::Invalid(
+            "too many extensions for Thin profile",
+        ));
     }
     let mut profile = None;
     let mut qos = None;
@@ -872,7 +877,9 @@ pub fn decode_thin_frame(bytes: &[u8]) -> Result<ThinFrame, ThinWireError> {
             return Err(ThinWireError::Invalid("reserved extension 0x0000"));
         }
         if prev_key.is_some_and(|prev| key <= prev) {
-            return Err(ThinWireError::Invalid("extensions must be sorted and unique"));
+            return Err(ThinWireError::Invalid(
+                "extensions must be sorted and unique",
+            ));
         }
         prev_key = Some(key);
         let val = c.take_bytes(THIN_MAX_TLV_BYTES)?;
@@ -883,7 +890,9 @@ pub fn decode_thin_frame(bytes: &[u8]) -> Result<ThinFrame, ThinWireError> {
         match key {
             EXT_WIRE_PROFILE => {
                 if profile.is_some() || val.len() != 1 || val[0] != WIRE_PROFILE_THIN {
-                    return Err(ThinWireError::Invalid("invalid or duplicate WireProfile TLV"));
+                    return Err(ThinWireError::Invalid(
+                        "invalid or duplicate WireProfile TLV",
+                    ));
                 }
                 profile = Some(val[0]);
             }
@@ -920,7 +929,11 @@ pub fn decode_thin_frame(bytes: &[u8]) -> Result<ThinFrame, ThinWireError> {
                 validate_room_id(&room)?;
                 interest_room = Some(room);
             }
-            _ => return Err(ThinWireError::Invalid("unexpected extension TLV on Thin frame")),
+            _ => {
+                return Err(ThinWireError::Invalid(
+                    "unexpected extension TLV on Thin frame",
+                ));
+            }
         }
     }
     if profile.is_none() {
@@ -936,7 +949,9 @@ pub fn decode_thin_frame(bytes: &[u8]) -> Result<ThinFrame, ThinWireError> {
     }
     let message = decode_thin_message(payload)?;
     if message.room_id() != interest_room {
-        return Err(ThinWireError::Invalid("InterestScope room mismatches payload room"));
+        return Err(ThinWireError::Invalid(
+            "InterestScope room mismatches payload room",
+        ));
     }
     match &message {
         ThinMessage::PresenceDelta {
@@ -1223,7 +1238,10 @@ mod tests {
         );
         let mut trailing = valid.clone();
         trailing.push(0x00);
-        assert_eq!(decode_thin_frame(&trailing), Err(ThinWireError::Trailing(1)));
+        assert_eq!(
+            decode_thin_frame(&trailing),
+            Err(ThinWireError::Trailing(1))
+        );
 
         let mut non_canon = valid.clone();
         non_canon.splice(37..38, [0x81, 0x00]);
@@ -1247,7 +1265,10 @@ mod tests {
         );
 
         let mut room_mismatch = valid;
-        let pos = room_mismatch.windows(5).position(|w| w == b"lobby").unwrap();
+        let pos = room_mismatch
+            .windows(5)
+            .position(|w| w == b"lobby")
+            .unwrap();
         room_mismatch[pos..pos + 5].copy_from_slice(b"other");
         assert_eq!(
             decode_thin_frame(&room_mismatch),
@@ -1307,5 +1328,13 @@ mod tests {
             assert!(validate_room_id(&bad).is_err(), "room_id allowed {ch:?}");
             assert!(validate_label(&bad).is_err(), "label allowed {ch:?}");
         }
+
+        for blank in [" ", "   ", "\u{00a0}", "\u{2003}"] {
+            assert_eq!(
+                validate_label(blank),
+                Err(ThinWireError::Invalid("label must not be whitespace-only"))
+            );
+        }
+        assert!(validate_label("Alice Smith").is_ok());
     }
 }
