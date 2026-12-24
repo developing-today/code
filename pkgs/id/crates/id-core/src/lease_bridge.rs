@@ -157,7 +157,7 @@ mod tests {
 
     proptest! {
         /// Oracle: relative TTL anchored independently in each clock domain;
-        /// grantor liveness changes exactly at grantor_now + granted `TTL`.
+        /// grantor liveness changes exactly at `grantor_now` + granted `TTL`.
         #[test]
         fn clock_offsets_do_not_cross_domains(
             holder_start in 0u64..1_000_000,
