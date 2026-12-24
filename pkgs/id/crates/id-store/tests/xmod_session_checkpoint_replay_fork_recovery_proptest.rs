@@ -33,7 +33,7 @@ fn make_signed_replay_envelope(
     previous: Option<String>,
     payload_bytes: &[u8],
 ) -> Vec<u8> {
-    let issuer = hex::encode(signing_key.verifying_key().to_bytes());
+    let issuer = hex::encode(signing_key.verifying_key().as_bytes());
     let payload = STANDARD.encode(payload_bytes);
 
     #[derive(Serialize)]
@@ -331,7 +331,7 @@ proptest! {
     ) {
         let dir = tempdir().unwrap();
         let signing_key = SigningKey::from_bytes(&seed);
-        let issuer_hex = hex::encode(signing_key.verifying_key().to_bytes());
+        let issuer_hex = hex::encode(signing_key.verifying_key().as_bytes());
 
         let root_bytes = make_signed_replay_envelope(&signing_key, "run", None, &root_payload);
         let unsigned_bytes = make_unsigned_replay_envelope("artifact", &unsigned_payload);

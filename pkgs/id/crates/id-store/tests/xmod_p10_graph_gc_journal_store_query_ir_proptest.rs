@@ -76,12 +76,15 @@ proptest! {
         index.add_reference(other, reff, 1, mature_tick);
         prop_assert!(matches!(index.execute(&plan), Err(GcError::StaleFence { .. })), "assertion failed");
 
-        // Re-planning with the fresh fence succeeds and collects `obj` while
-        // keeping `other` referenced.
+        // Re-planning with the fresh fence still cannot collect: physical
+        // deletion is disabled in this slice (graph_gc.rs PHYSICAL_DELETION_ENABLED = false),
+        // so execute refuses and `obj` stays collectable in later plans.
         let fresh_plan = index.plan(&policy, mature_tick);
-        let collected = index.execute(&fresh_plan).unwrap();
-        prop_assert!(collected.contains(&obj));
-        prop_assert!(!collected.contains(&other));
+        prop_assert_eq!(
+            index.execute(&fresh_plan),
+            Err(GcError::PhysicalDeletionDisabled)
+        );
+        prop_assert!(index.plan(&policy, mature_tick).collectable().contains(&obj));
         prop_assert!(index.is_referenced(&other));
     }
 

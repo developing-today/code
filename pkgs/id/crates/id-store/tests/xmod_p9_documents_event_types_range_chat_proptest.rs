@@ -178,6 +178,8 @@ proptest! {
         window_ms in 100u64..=2_000u64,
         base_ts in 1_000u64..=50_000u64,
     ) {
+        // ChatMessage::new rejects text that is empty after trimming.
+        prop_assume!(!text.trim().is_empty());
         let link = ChatLink {
             kind: ChatLinkKind::Blob,
             hash: Hash::digest(&payload),

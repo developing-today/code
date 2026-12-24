@@ -107,10 +107,10 @@ proptest! {
         prop_assert_eq!(fetched.generation, g1);
         prop_assert_eq!(fetched.bytes, v1);
 
-        // Stale create fails with Conflict.
+        // Stale create fails with Stale (MemoryBackend::put generation check).
         prop_assert!(matches!(
             backend.put(&key, None, v2.clone()),
-            Err(StoreError::Conflict)
+            Err(StoreError::Stale)
         ));
 
         // Second distinct key exceeds quota of 1.

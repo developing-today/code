@@ -202,11 +202,8 @@ proptest! {
 
         let entry = make_entry(content_id, locator, AccessClass::Scope, LocationState::Fresh, observed_at);
         let cursor = ScopeCursor {
-            head_generation: Some(0),
-            head_snapshot_id: Some(SnapshotId::from_content_id(ContentId::new(
-                HashProfile::RawBlake3_256,
-                [7u8; 32],
-            ))),
+            head_generation: None,
+            head_snapshot_id: None,
             last_tombstone_basis: None,
             last_tombstone_sequence: None,
         };
@@ -620,8 +617,11 @@ proptest! {
         let locator = make_locator(&slug)?;
         let entry = make_entry(post_id, locator.clone(), AccessClass::Scope, LocationState::Fresh, authored_at);
         let cursor = ScopeCursor {
-            head_generation: None,
-            head_snapshot_id: None,
+            head_generation: Some(0),
+            head_snapshot_id: Some(SnapshotId::from_content_id(ContentId::new(
+                HashProfile::RawBlake3_256,
+                [7u8; 32],
+            ))),
             last_tombstone_basis: None,
             last_tombstone_sequence: None,
         };

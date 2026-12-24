@@ -62,7 +62,7 @@ proptest! {
         prop_assert_eq!(be_u64(&be).unwrap(), next_seq_raw);
         prop_assert!(be_u64(&be[..7]).is_err());
         let raw_hash = [head_tag; 32];
-        prop_assert_eq!(hash_of(&raw_hash).unwrap(), Hash::digest(raw_hash));
+        prop_assert_eq!(hash_of(&raw_hash).unwrap(), Hash::from_bytes(raw_hash));
         prop_assert!(hash_of(&raw_hash[..31]).is_err());
 
         // Block encode/decode round-trip and exclusive expiry semantics.

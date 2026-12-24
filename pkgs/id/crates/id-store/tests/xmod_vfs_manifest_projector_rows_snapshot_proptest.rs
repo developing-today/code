@@ -6,8 +6,8 @@
 use ed25519_dalek::SigningKey;
 use id_store::location_index::{AccessClass, LocationState};
 use id_store::vfs_manifest::{
-    EpochKey, Layout, Manifest, ManifestBody, ManifestCursor, ManifestError, PreviousManifest,
-    path_segment, verify_chain,
+    EpochKey, Layout, Manifest, ManifestBody, ManifestCursor, ManifestError, ManifestRecord,
+    PreviousManifest, RecordKind, path_segment, verify_chain,
 };
 use id_store::vfs_rows::{
     ReadScope, VfsRow, in_prefix_range, prefix_successor, projection_digest,
@@ -233,11 +233,17 @@ proptest! {
             AccessClass::Scope,
         )];
 
-        let b1 = manifest_body_for("ns-chain", "tenant-chain", EpochKey::snapshot(g1), &rows, None);
+        let mut b1 = manifest_body_for("ns-chain", "tenant-chain", EpochKey::snapshot(g1), &rows, None);
+        b1.records.push(ManifestRecord {
+            id: rows[0].content_id.clone(),
+            key: format!("rows/{}", rows[0].content_id),
+            kind: RecordKind::Snapshot,
+            order: EpochKey::snapshot(g1),
+        });
         let m1_bytes = b1.sign("signer-1", &key);
         let m1 = Manifest::read(&m1_bytes).unwrap();
 
-        let b2 = manifest_body_for(
+        let mut b2 = manifest_body_for(
             "ns-chain",
             "tenant-chain",
             EpochKey::snapshot(g1 + delta),
@@ -247,12 +253,18 @@ proptest! {
                 manifest_id: m1.id.clone(),
             }),
         );
+        b2.records.push(ManifestRecord {
+            id: rows[0].content_id.clone(),
+            key: format!("rows/{}", rows[0].content_id),
+            kind: RecordKind::Snapshot,
+            order: EpochKey::snapshot(g1 + delta),
+        });
         let m2_bytes = b2.sign("signer-1", &key);
         let m2 = Manifest::read(&m2_bytes).unwrap();
 
         verify_chain(&[m1.clone(), m2]).unwrap();
 
-        let bad_b2 = manifest_body_for(
+        let mut bad_b2 = manifest_body_for(
             "ns-chain",
             "tenant-chain",
             EpochKey::snapshot(g1 + delta),
@@ -262,6 +274,12 @@ proptest! {
                 manifest_id: "deadbeef".to_owned(),
             }),
         );
+        bad_b2.records.push(ManifestRecord {
+            id: rows[0].content_id.clone(),
+            key: format!("rows/{}", rows[0].content_id),
+            kind: RecordKind::Snapshot,
+            order: EpochKey::snapshot(g1 + delta),
+        });
         let bad_m2 = Manifest::read(&bad_b2.sign("signer-1", &key)).unwrap();
         prop_assert!(matches!(
             verify_chain(&[m1, bad_m2]),

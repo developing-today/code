@@ -82,7 +82,7 @@ proptest! {
         let key = SigningKey::from_bytes(&[key_seed; 32]);
         let issuer_hex = hex::encode(key.verifying_key().to_bytes());
         let env_bytes = signed_replay_envelope(&key, &kind, &payload);
-        let expected_id = hex::encode(blake3::hash(&env_bytes).as_bytes());
+        let expected_id = hex::encode(HashProfile::AtlasChunkSha256Utf8.digest(&env_bytes).unwrap());
 
         // Valid 64-hex ID passes check_id; non-hex fails.
         prop_assert!(check_id(&expected_id).is_ok());

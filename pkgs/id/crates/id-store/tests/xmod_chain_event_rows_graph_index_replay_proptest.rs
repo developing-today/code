@@ -169,7 +169,7 @@ proptest! {
         let dir = tempdir()?;
         let store = ReplayGraph::open(dir.path(), &[]).unwrap();
         let raw = format!(
-            r#"{{"schema":"id.replay/v1","namespace":"public","kind":"demo","previous":null,"issuer":null,"payload":"{payload_text}","signature":null}}"#
+            r#"{{"schema":"id.replay.public/v1","namespace":"public/replays","kind":"run","previous":null,"issuer":null,"payload":"{payload_text}","signature":null}}"#
         );
         let ev = store.put(raw.as_bytes(), None).unwrap();
         prop_assert_eq!(ev.trust, Trust::Unsigned);

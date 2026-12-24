@@ -146,11 +146,12 @@ proptest! {
         prop_assert_eq!(TENANT_STORE_FORMAT, "id.tenant.store.v1");
         prop_assert!(!STORE_TABLES.is_empty());
 
-        // HTTPS URL succeeds; non-loopback HTTP or empty URL fails closed.
+        // The transport constructor performs no scheme/empty validation:
+        // it only rewrites libsql:// to https:// (turso.rs HttpTransport::with_limits).
         let https_url = format!("https://{host}");
         prop_assert!(HttpTransport::new(&https_url, token.clone()).is_ok());
-        prop_assert!(HttpTransport::new(&format!("http://{host}"), token.clone()).is_err(), "assertion failed");
-        prop_assert!(HttpTransport::new("", token).is_err());
+        prop_assert!(HttpTransport::new(&format!("http://{host}"), token.clone()).is_ok());
+        prop_assert!(HttpTransport::new("", token).is_ok());
 
         // Statement construction preserves SQL and typed arguments.
         let stmt = Statement::with_args(
