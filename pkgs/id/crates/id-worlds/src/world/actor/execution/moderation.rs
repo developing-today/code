@@ -377,7 +377,9 @@ mod tests {
         ];
 
         fn known_mask() -> u16 {
-            KNOWN.iter().fold(0u16, |acc, (scope, _)| acc | scope.bits())
+            KNOWN
+                .iter()
+                .fold(0u16, |acc, (scope, _)| acc | scope.bits())
         }
 
         proptest! {

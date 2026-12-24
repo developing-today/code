@@ -11,7 +11,9 @@ use id_sync::fanout_answer::{Completeness, FanoutCollector, FanoutError, HopStat
 use id_sync::federation::slices::b02_key_revocation::{
     RevocationReason, RevocationRecord, RevocationSubject,
 };
-use id_sync::relay_gate::{AllowlistFrontier, GateDecision, GateRefusal, MembershipFrontier, RelayGate};
+use id_sync::relay_gate::{
+    AllowlistFrontier, GateDecision, GateRefusal, MembershipFrontier, RelayGate,
+};
 use proptest::prelude::*;
 
 fn hex_lower(bytes: &[u8]) -> String {

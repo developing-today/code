@@ -434,14 +434,16 @@ pub fn verify_notice(query: &OriginQuery, notice: &Notice) -> Result<(), NoticeE
     Ok(())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn notice_kind_refusal_arrival_and_rollback_switch_helpers() {
-        assert_eq!(NoticeKind::DuplicateInFlight.as_str(), "duplicate_in_flight");
+        assert_eq!(
+            NoticeKind::DuplicateInFlight.as_str(),
+            "duplicate_in_flight"
+        );
         assert!(!NoticeKind::DuplicateInFlight.is_loop());
         assert_eq!(
             NoticeKind::DuplicateCompleted { outcome: [7u8; 32] }.as_str(),

@@ -11,7 +11,9 @@ use id_sync::announcement::{Announcement, Occupancy, SignedAnnouncement, Subject
 use id_sync::discovery_resolver::{
     Layer, Offer, Outcome, arbitrate, registry_offer, search, search_filtered,
 };
-use id_sync::listing::{ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing};
+use id_sync::listing::{
+    ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing,
+};
 use id_sync::negative_cache::{MAX_NEGATIVE_CACHE_BYTES, NegativeResolutionCache};
 use id_sync::registry::{Registry, SignedRegistryList};
 use proptest::prelude::*;

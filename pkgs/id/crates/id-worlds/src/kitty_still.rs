@@ -719,7 +719,9 @@ mod proptests {
 
     impl StillSource for MapSource {
         fn still_asset(&self, content: &blake3::Hash) -> Option<Cow<'_, [u8]>> {
-            self.0.get(content).map(|bytes| Cow::Borrowed(bytes.as_slice()))
+            self.0
+                .get(content)
+                .map(|bytes| Cow::Borrowed(bytes.as_slice()))
         }
     }
 

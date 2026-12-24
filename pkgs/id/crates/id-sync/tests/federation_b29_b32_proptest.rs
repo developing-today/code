@@ -9,7 +9,9 @@ use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b05_signer_binding::BindingRegistry;
-use id_sync::federation::slices::b19_signed_receipt::{Issuer, ReceiptContext, verify as verify_receipt};
+use id_sync::federation::slices::b19_signed_receipt::{
+    Issuer, ReceiptContext, verify as verify_receipt,
+};
 use id_sync::federation::slices::b29_receipt_contradiction::{
     CommitmentBody, ContradictionCase, ContradictionCounter, InsufficientReason, RecipientSet,
     Verdict, evaluate_admission, evaluate_commitments, evaluate_receipts, sign_commitment,

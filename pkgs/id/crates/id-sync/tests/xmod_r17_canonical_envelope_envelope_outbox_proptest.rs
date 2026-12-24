@@ -6,7 +6,9 @@ use std::collections::BTreeSet;
 use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{CapabilityChainV1, ENV_VERSION, ReplyRouteV1};
 use id_sync::envelope::{Envelope, EnvelopeKind, FRIEND_ENVELOPE_DOMAIN};
-use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, MAX_FINISHED_ENTRIES, Outbox, Outcome, Payload};
+use id_sync::envelope_outbox::{
+    Finish, MAX_ATTEMPTS, MAX_FINISHED_ENTRIES, Outbox, Outcome, Payload,
+};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 

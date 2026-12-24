@@ -310,7 +310,8 @@ impl IdempotencyStore {
         }
         self.len += 1;
         self.in_progress += 1;
-        self.order.push_back((scope.to_owned(), key.clone(), generation));
+        self.order
+            .push_back((scope.to_owned(), key.clone(), generation));
         self.evict_past_capacity();
         BeginOutcome::Started
     }
@@ -600,14 +601,20 @@ mod tests {
         assert_eq!(store.capacity(), 2);
         for i in 0..40 {
             let k = key(&format!("abort-{i}"));
-            assert_eq!(store.begin("POST /v1/jobs", &k, b"p"), BeginOutcome::Started);
+            assert_eq!(
+                store.begin("POST /v1/jobs", &k, b"p"),
+                BeginOutcome::Started
+            );
             assert!(store.abort("POST /v1/jobs", &k));
         }
         assert!(store.is_empty());
         assert!(store.order.len() <= 16);
 
         let k = key("final");
-        assert_eq!(store.begin("POST /v1/jobs", &k, b"a"), BeginOutcome::Started);
+        assert_eq!(
+            store.begin("POST /v1/jobs", &k, b"a"),
+            BeginOutcome::Started
+        );
         assert_eq!(
             store.begin("POST /v1/jobs", &k, b"b"),
             BeginOutcome::FingerprintMismatch
@@ -643,8 +650,14 @@ mod tests {
         let k1 = key("req-1");
         let k2 = key("req-2");
 
-        assert_eq!(store.begin("POST /v1/orders", &k1, b"a"), BeginOutcome::Started);
-        assert_eq!(store.begin("POST /v1/orders", &k2, b"b"), BeginOutcome::Started);
+        assert_eq!(
+            store.begin("POST /v1/orders", &k1, b"a"),
+            BeginOutcome::Started
+        );
+        assert_eq!(
+            store.begin("POST /v1/orders", &k2, b"b"),
+            BeginOutcome::Started
+        );
         assert!(store.contains("POST /v1/orders", &k1));
         assert!(!store.contains("POST /v1/refunds", &k1));
         assert_eq!(store.in_progress_count(), 2);

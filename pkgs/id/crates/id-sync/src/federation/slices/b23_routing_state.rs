@@ -355,7 +355,10 @@ impl RoutingState {
     /// Number of held observations that have expired at logical time `now`.
     #[must_use]
     pub fn stale_observation_count(&self, now: LogicalTime) -> usize {
-        self.latest.values().filter(|obs| obs.is_expired(now)).count()
+        self.latest
+            .values()
+            .filter(|obs| obs.is_expired(now))
+            .count()
     }
 
     /// The observation held for `observer`, current or stale.
@@ -525,8 +528,8 @@ pub fn changes(before: &PartialTopology, after: &PartialTopology) -> TopologyCha
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::b32_ingest_gate::FreshnessWindow;
+    use super::*;
 
     #[test]
     fn route_observation_and_partial_topology_helpers() {
