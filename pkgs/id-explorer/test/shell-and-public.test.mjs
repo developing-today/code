@@ -632,4 +632,3 @@ export default worker;
   assert.equal(absent.status, 403);
   assert.equal(absent.json.error, "Same-origin approval required.");
 });
-
