@@ -26,7 +26,7 @@ restore a fresh seed-zero deal.
 From the repository root (remote CI is the supported verification path):
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/word-search/program/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/word-search/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/word-search/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/word-search/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/word-search/stdio/build.sh
@@ -38,9 +38,9 @@ entrypoints only expose that shared implementation.
 
 ## Manifest & Platforms (`app.toml`)
 
-- **App:** `id = "word-search"`, `name = "Word Search"`, `version = "0.1.0"`
+- **App:** `id = "word-search"`, `name = "Word Search"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/word-search"`
 - **Supported platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/word-search-web.wasm"`
-- **Capabilities:** `purity = "pure"`, `permissions = []`
+- **Capabilities & tests:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 23 inline `expect` checks in `game/Game.roc`)

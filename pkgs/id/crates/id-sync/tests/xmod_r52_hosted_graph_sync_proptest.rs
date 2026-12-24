@@ -3,9 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_core::custody::CustodyState;
-use id_sync::hosted_graph_sync::{
-    CustodyRecord, HostedGraphSyncCoordinator, TrackedItemKind,
-};
+use id_sync::hosted_graph_sync::{CustodyRecord, HostedGraphSyncCoordinator, TrackedItemKind};
 use proptest::prelude::*;
 
 proptest! {
