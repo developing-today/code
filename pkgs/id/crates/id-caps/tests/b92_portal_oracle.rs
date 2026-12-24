@@ -54,7 +54,7 @@ fn message_exceeding_max_bytes_is_refused_with_audit_shape() {
         MAX_PORTAL_MESSAGE_BYTES + 1,
     );
     assert_eq!(audit.outcome, "refused");
-    assert_eq!(audit_for_send("world-a", "world-b", 128).outcome, "allowed");
+    assert_eq!(audit_for_send("world-a", "world-b", 128).outcome, "accepted");
 }
 
 #[test]

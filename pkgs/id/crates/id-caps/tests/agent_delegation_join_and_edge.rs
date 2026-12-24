@@ -60,8 +60,10 @@ fn edge_scopes_parse_and_authorize_edge() {
     assert_eq!(edge.role, "helper");
     assert!(EdgeScopes::parse("invalid").is_err());
 
+    // authorize_edge checks the role binding first (agent_delegation.rs):
+    // with neither binding nor delegation, the refusal is NoRoleBinding.
     assert_eq!(
         authorize_edge(&edge, None, None, 1_000).unwrap_err(),
-        DelegationRefusal::NoDelegation
+        DelegationRefusal::NoRoleBinding
     );
 }

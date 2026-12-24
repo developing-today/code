@@ -35,7 +35,7 @@ fn notice_for_diff_apply_choice_and_grant_page_listing() {
     let optional = BTreeSet::new();
     let load_bearing = BTreeSet::from([CLASS_CHAT_READ]);
     let fetch_sources = vec![HttpFetchSource {
-        entry: "https://example.com/api/*".to_owned(),
+        entry: "example.com".to_owned(),
         capture_lifetime_ms: None,
     }];
 

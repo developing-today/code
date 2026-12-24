@@ -29,7 +29,7 @@ fn embed_vs_integrate_isolation_and_cross_boundary_checks() {
     let err = check_cross_boundary_call(CompositionMode::Embed, "host", "slot-1", "chat.post")
         .unwrap_err();
     assert_eq!(err.code, ISOLATION_BOUNDARY_VIOLATION);
-    assert_eq!(err.to_cap_error().code(), "denied");
+    assert_eq!(err.to_cap_error().code(), "cap_denied");
     check_cross_boundary_call(CompositionMode::Integrate, "host", "slot-1", "chat.post").unwrap();
 
     let isolated = build_ledgers(

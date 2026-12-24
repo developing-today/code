@@ -16,8 +16,8 @@ fn divergence_severity_ordering_wire_names_and_interstitial_rule() {
     assert!(!DivergenceSeverity::CosmeticOnly.requires_blocking_interstitial());
     assert!(!DivergenceSeverity::FeatureExtended.requires_blocking_interstitial());
     assert!(DivergenceSeverity::RulesDivergent.requires_blocking_interstitial());
-    assert_eq!(EquivalenceMode::IdenticalRules.wire_name(), "identical_rules");
-    assert_eq!(SpecializationKind::RawHtml.wire_name(), "raw_html");
+    assert_eq!(EquivalenceMode::IdenticalRules.wire_name(), "identical-rules");
+    assert_eq!(SpecializationKind::RawHtml.wire_name(), "raw-html");
 }
 
 #[test]

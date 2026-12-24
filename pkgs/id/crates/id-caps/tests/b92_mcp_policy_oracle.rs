@@ -42,7 +42,9 @@ fn session_with(tools: &[&str], budget_calls: u64) -> PolicySession {
 #[test]
 fn action_outside_tool_ceiling_is_refused_and_audited() {
     let mut sess = session_with(&["world.join"], 10);
-    let outcome = sess.act("world.leave", &json!({}), 1_001);
+    // world.leave is the never-refused exit in current act(); a plain
+    // outside-ceiling tool (chat.post) exercises the ceiling refusal.
+    let outcome = sess.act("chat.post", &json!({"text": "hi"}), 1_001);
     match outcome {
         PolicyOutcome::Refused(refusal) => assert_eq!(refusal.kind, RefusalKind::Ceiling),
         PolicyOutcome::Executed(_) => assert!(false),
