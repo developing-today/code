@@ -30,9 +30,9 @@ pub mod target;
 pub mod thin_profile;
 
 pub use device::{FirmwareDevice, JitteredBackoff};
-pub use thin_profile::ThinClient;
 pub use id::device_bridge::{
     Authenticator, BrokerError, Credential, FakeBroker, MIN_TIME_TICK_MS, PROTOCOL_VERSION,
     RECONNECT_CAP_MS, backoff_delay_ms, topics,
 };
 pub use id_caps::world_caps::DeviceManifest;
+pub use thin_profile::ThinClient;

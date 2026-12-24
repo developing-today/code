@@ -81,30 +81,36 @@ esac
 
 # shellcheck source=main-broken-gh-read.sh
 source "${BASH_SOURCE[0]%/*}/main-broken-gh-read.sh"
-issues=$(main_broken_gh_read issue list --repo "$GH_REPO" --state all --label main-broken \
-  --limit 200 --json number,state,body)
+issues_pages=$(main_broken_gh_read api --paginate --slurp \
+  "repos/$GH_REPO/issues?state=all&labels=main-broken&per_page=100")
+# `gh issue list --limit 200` silently caps the candidate set. A full
+# first page cannot prove that no matching issue exists later, so read
+# every API page before applying the match priority. The issues endpoint
+# also returns pull requests; those are not breakage trackers and must
+# not be considered.
+if ! issues=$(printf '%s' "$issues_pages" | jq -ce '
+  if type != "array" then error("pages must be an array") else . end
+  | if all(.[]; type == "array") then [ .[][] ] else error("page must be an array") end
+  | map(select(has("pull_request") | not))
+'); then
+  echo "main-broken-find-existing: paginated issue list is misshapen; refusing to certify no existing issue" >&2
+  exit 2
+fi
 # A misshapen list must never read as "no existing issue" (#23828):
-# an entry whose state is not OPEN/CLOSED would silently never match
-# and the watcher would file a duplicate. Likewise a float/negative
-# .number would print a non-issue append target, duplicate numbers
-# make the match ambiguous, and body:false is not an empty body
-# (#23987).
+# an entry whose state is not open/closed (the REST API's lowercase
+# spelling) would silently never match, and the watcher would file a
+# duplicate. Likewise a float/negative .number would print a non-issue
+# append target, duplicate numbers make the match ambiguous, and
+# body:false is not an empty body (#23987).
 if ! printf '%s' "$issues" | jq -e \
   'type == "array"
      and (([.[].number] | unique | length) == length)
      and all(.[]; type == "object"
      and (.number | type == "number" and . == floor and . > 0
           and . <= 9007199254740991)
-     and (.state == "OPEN" or .state == "CLOSED")
+     and (.state == "open" or .state == "closed")
      and (.body == null or (.body | type == "string")))' >/dev/null; then
   echo "main-broken-find-existing: issue list is misshapen; refusing to certify no existing issue" >&2
-  exit 2
-fi
-# A full page means the set may continue past the limit: the match
-# that suppresses a duplicate filing (or a higher-priority match)
-# could sit beyond it, so absence is unprovable (#23828, #9546).
-if [ "$(printf '%s' "$issues" | jq 'length')" -ge 200 ]; then
-  echo "main-broken-find-existing: 200 main-broken issues returned (the list limit); the set may be truncated, refusing to certify no existing issue" >&2
   exit 2
 fi
 printf '%s' "$issues" | jq -r --arg bid "$BID" --arg run "/actions/runs/$RUN_ID" '
@@ -121,12 +127,12 @@ printf '%s' "$issues" | jq -r --arg bid "$BID" --arg run "/actions/runs/$RUN_ID"
   def run_contains($needle):
     test(($needle | esc) + "($|[^0-9])");
   def rank:
-    if .state == "OPEN" and ((.body // "") | token_contains($bid)) then 0
-    elif .state == "OPEN" and ((.body // "") | run_contains($run)) then 1
-    elif .state == "CLOSED" and ((.body // "") | run_contains($run)) then 2
+    if .state == "open" and ((.body // "") | token_contains($bid)) then 0
+    elif .state == "open" and ((.body // "") | run_contains($run)) then 1
+    elif .state == "closed" and ((.body // "") | run_contains($run)) then 2
     else empty end;
   # Equal ranks tie-break by smallest issue number (earliest filed),
   # never by gh list order (#23987).
   [ .[] | {number, state, r: rank} ]
   | sort_by([.r, .number]) | .[0] // empty
-  | "\(.number)\t\(.state | ascii_downcase)"'
+  | "\(.number)\t\(.state)"'

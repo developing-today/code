@@ -6,6 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 import tomllib
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_DIR = str(Path(__file__).resolve().parent)
@@ -15,7 +16,7 @@ TOOL = ROOT / "scripts/roc-kit.py"
 
 from roc_kit_catalog import (
     MATRIX_HOSTS, _inspect_roc_support, fixture_package_aliases, host_compatibility_matrix,
-    manifest_exports, package_alias,
+    manifest_exports, package_alias, package_inventory,
 )
 
 
@@ -43,6 +44,21 @@ class Catalog(unittest.TestCase):
         self.assertEqual([row["package"] for row in rows], ["id-app-kit"])
         self.assertTrue(rows[0]["bundled"])
         self.assertIn("text : Data -> Str", rows[0]["signatures"])
+
+    def test_unannotated_members_are_listed_by_their_parameters(self):
+        # Oracle: open-record kit functions cannot carry annotations, yet they
+        # are public, and a qualified query names exactly one of them.
+        output = self.search("Commands.dispatch").stdout
+        self.assertIn("dispatch = |model, raw, limit, help_message, steps|", output)
+        self.assertNotIn("dispatch_rows = ", output)
+        rows = json.loads(self.search("--all", "--json", "--package", "id-midway-kit", "Inspect").stdout)
+        self.assertIn("stdio_full = |game, app_id|", rows[0]["signatures"])
+
+    def test_summary_is_the_first_sentence_across_wrapped_lines(self):
+        rows = json.loads(self.search("--all", "--json", "--package", "id-midway-kit", "Inspect").stdout)
+        summary = rows[0]["summary"]
+        self.assertTrue(summary.startswith("The stdio adapter every Midway game's"))
+        self.assertTrue(summary.endswith("instead of its board."))
 
     def test_multiline_signature_keeps_return_type_and_is_searchable(self):
         expected = (
@@ -239,6 +255,40 @@ package [Consumer] {
         self.assertEqual(unknown.returncode, 1, unknown.stderr)
         self.assertEqual(json.loads(unknown.stdout), [])
         self.assertIn("Unknown Roc package", unknown.stderr)
+
+    def test_consumer_lookup_reuses_inventory_shape_and_scope(self):
+        fixture = "packages/id-starter-witness/package.roc"
+        def run(*args):
+            return subprocess.run([sys.executable, str(TOOL), "packages", "--json", *args],
+                                  text=True, capture_output=True)
+        full = run()
+        reverse = run("--consumer-manifest", fixture)
+        scoped = run("--consumer-manifest", fixture, "--package", "id-calculator")
+        for result in (full, reverse, scoped):
+            self.assertEqual(result.returncode, 0, result.stderr)
+        expected = [row for row in json.loads(full.stdout) if fixture in row["consumer_manifests"]]
+        self.assertEqual(json.loads(reverse.stdout), expected)
+        self.assertEqual([row["package"] for row in json.loads(scoped.stdout)], ["id-calculator"])
+        unknown_fixture = run("--consumer-manifest", "packages/missing-fixture/package.roc")
+        self.assertEqual(unknown_fixture.returncode, 0, unknown_fixture.stderr)
+        self.assertEqual(json.loads(unknown_fixture.stdout), [])
+        for options in (("--consumer-manifest", "../package.roc"),
+                        ("--consumer-manifest", fixture, "--without-consumers")):
+            invalid = run(*options)
+            self.assertEqual(invalid.returncode, 2, invalid.stderr)
+
+    def test_package_inventory_enforces_required_sdk_purity(self):
+        for rows, message in (
+            ([], "id-sim-sdk: required zero-dependency package is missing"),
+            ([("id-sim-sdk", "unclassified", [])],
+             "id-sim-sdk: expected zero-dependency classification, found unclassified"),
+        ):
+            with (
+                self.subTest(rows=rows),
+                patch("roc_package_import_policy.inspect_packages", return_value=(rows, [])),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                package_inventory(ROOT)
 
     def test_package_inventory_lists_manifest_exports_and_consumer_locations(self):
         result = subprocess.run([sys.executable, str(TOOL), "packages", "--json"],

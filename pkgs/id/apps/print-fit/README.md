@@ -18,3 +18,15 @@ The web, world and line hosts share the same pure Roc logic. Use `example` to lo
 - `undo`, `redo` — step backward and forward through committed calculations.
 - `export csv`, `export md`, `export json`, `export graph` — export workspace state.
 
+## Platforms and build
+
+`app.toml` declares all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, web route `/print-fit`, `wasm_bundle = "web/print-fit-web.wasm"`, `purity = "pure"`, and `permissions = []` (`wants = |_model| "{}"`).
+
+Run these commands in the pinned ID build environment, starting in this app's directory:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

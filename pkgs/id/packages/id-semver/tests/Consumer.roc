@@ -136,3 +136,48 @@ expect {
         _ => Bool.False
     }
 }
+
+expect match (
+    Semver.release_core("1.2.3-rc.8+ci.11"),
+    Semver.release_core("0.2.3+build.6"),
+    Semver.release_core("18446744073709551616.9.99-rc.1"),
+    Semver.release_core("1.2.3-01"),
+    Semver.release_core("1.2.3+"),
+) {
+    (Ok("1.2.3"), Ok("0.2.3"), Ok("18446744073709551616.9.99"), Err(InvalidVersion), Err(InvalidVersion)) =>
+        Semver.compare("1.2.3-rc.8+ci.11", "1.2.3") == Ok(Older)
+    _ => Bool.False
+}
+
+expect {
+    short_nines = Str.repeat("9", 507)
+    full_nines = Str.repeat("9", 508)
+    exact_carry = Str.concat("1", Str.repeat("0", 507))
+    List.all([
+        (Semver.CorePart.Major, "", ".0.0"),
+        (Semver.CorePart.Minor, "0.", ".0"),
+        (Semver.CorePart.Patch, "0.0.", ""),
+    ], |(part, prefix, suffix)| {
+        below = Str.join_with([prefix, short_nines, suffix], "")
+        at = Str.join_with([prefix, full_nines, suffix], "")
+        wanted = Str.join_with([prefix, exact_carry, suffix], "")
+        match (Semver.bump_core(below, part), Semver.bump_core(at, part)) {
+            (Ok(bumped), Err(Semver.BumpFailure.ResultTooLong)) =>
+                bumped == wanted and Semver.compare(bumped, below) == Ok(Newer)
+            _ => Bool.False
+        }
+    })
+}
+
+expect {
+    # The input can use its full budget; resetting lower components frees
+    # room for a carry. Do not reject just because input length was 512.
+    long_lower = Str.repeat("9", 508)
+    match (
+        Semver.bump_core(Str.concat("9.0.", long_lower), Semver.CorePart.Major),
+        Semver.bump_core(Str.concat("0.9.", long_lower), Semver.CorePart.Minor),
+    ) {
+        (Ok("10.0.0"), Ok("0.10.0")) => Bool.True
+        _ => Bool.False
+    }
+}

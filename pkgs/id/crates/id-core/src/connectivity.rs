@@ -6,10 +6,10 @@
 //! policy lives in this one module. Loopback endpoints (to a running
 //! `id serve`) and test endpoints do not use it.
 
-use std::{future::Future, time::Duration};
+use std::{collections::VecDeque, future::Future, net::IpAddr, sync::Arc, time::Duration};
 
 use iroh::{
-    EndpointAddr,
+    EndpointAddr, RelayConfig, RelayMap, RelayUrl, TransportAddr,
     endpoint::{Builder, Connection, Endpoint, RelayMode, presets},
 };
 
@@ -33,6 +33,227 @@ impl RelayPolicy {
     pub const fn from_no_relay(no_relay: bool) -> Self {
         if no_relay { Self::Disabled } else { Self::N0 }
     }
+
+    /// Promotes a policy into a [`CustomRelayPolicy`] carrying custom
+    /// self-hosted or community relay URLs.
+    #[must_use]
+    pub const fn with_custom_urls(urls: Vec<String>) -> CustomRelayPolicy {
+        CustomRelayPolicy::Custom(urls)
+    }
+}
+
+/// Extended relay selection supporting self-hosted or community encrypted
+/// relays alongside [`RelayPolicy`] (`#23029`, `IDEA-0455`).
+///
+/// [`RelayPolicy`] remains `Copy` for static default configuration; callers
+/// configuring custom relay URLs use [`CustomRelayPolicy`] with
+/// [`public_builder_with_relays`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CustomRelayPolicy {
+    /// n0's public relay servers.
+    #[default]
+    N0,
+    /// No relay servers: direct addresses only.
+    Disabled,
+    /// Explicit self-hosted or community relay URLs validated fail-closed via
+    /// [`validate_relay_urls`].
+    Custom(Vec<String>),
+}
+
+impl CustomRelayPolicy {
+    /// Maps the `--no-relay` flag to a policy.
+    #[must_use]
+    pub const fn from_no_relay(no_relay: bool) -> Self {
+        if no_relay { Self::Disabled } else { Self::N0 }
+    }
+
+    /// Constructs a custom relay policy from the given relay URL list.
+    #[must_use]
+    pub const fn custom(urls: Vec<String>) -> Self {
+        Self::Custom(urls)
+    }
+}
+
+impl From<RelayPolicy> for CustomRelayPolicy {
+    fn from(policy: RelayPolicy) -> Self {
+        match policy {
+            RelayPolicy::N0 => Self::N0,
+            RelayPolicy::Disabled => Self::Disabled,
+        }
+    }
+}
+
+/// Fail-closed validation errors for custom relay URLs (`#23029`).
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RelayUrlError {
+    /// Custom relay policy supplied an empty URL list.
+    #[error("custom relay policy requires at least one relay URL")]
+    EmptyList,
+    /// Relay URL string was empty.
+    #[error("relay URL must not be empty")]
+    EmptyUrl,
+    /// Relay URL contained ASCII/Unicode whitespace or control characters.
+    #[error("relay URL must not contain whitespace or control characters")]
+    ContainsWhitespace,
+    /// Relay URL contained a `#fragment`, which relays never accept.
+    #[error("relay URL must not contain a fragment")]
+    ContainsFragment,
+    /// Relay URL embedded `user:pass@` credentials in its authority.
+    #[error("relay URL must not embed credentials")]
+    ContainsCredentials,
+    /// Relay URL used a scheme other than `https` or loopback `http`.
+    #[error("unsupported relay URL scheme `{scheme}`; use https:// (or http:// on loopback)")]
+    UnsupportedScheme {
+        /// The rejected scheme prefix.
+        scheme: String,
+    },
+    /// Relay URL used cleartext `http://` to a non-loopback host.
+    #[error("cleartext http:// relay URL is only permitted for loopback hosts, got `{host}`")]
+    InsecureNonLoopbackHttp {
+        /// The rejected non-loopback host.
+        host: String,
+    },
+    /// Relay URL had no host component.
+    #[error("relay URL is missing a host")]
+    MissingHost,
+    /// Relay URL failed `iroh::RelayUrl` parsing.
+    #[error("invalid relay URL `{url}`: {reason}")]
+    InvalidUrl {
+        /// The rejected raw URL.
+        url: String,
+        /// The underlying parse reason.
+        reason: String,
+    },
+}
+
+/// Errors produced when configuring an endpoint builder with custom relays.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RelayConfigError {
+    /// One or more relay URLs failed fail-closed validation.
+    #[error(transparent)]
+    InvalidRelayUrl(#[from] RelayUrlError),
+}
+
+/// Returns `true` when `host` is a strict loopback host (`localhost`,
+/// `127.0.0.1`, `[::1]`, or `::1`).
+#[must_use]
+pub fn is_loopback_relay_host(host: &str) -> bool {
+    let trimmed = host.trim();
+    trimmed.eq_ignore_ascii_case("localhost")
+        || trimmed == "127.0.0.1"
+        || trimmed == "::1"
+        || trimmed == "[::1]"
+}
+
+/// Validates a single self-hosted/community relay URL fail-closed.
+///
+/// Accepts ONLY:
+/// - `https://` URLs with a valid host and no embedded credentials, fragments,
+///   or whitespace/control characters; OR
+/// - cleartext `http://` URLs strictly targeting a loopback host (`localhost`,
+///   `127.0.0.1`, `[::1]`).
+pub fn validate_relay_url(raw: &str) -> Result<RelayUrl, RelayUrlError> {
+    if raw.is_empty() {
+        return Err(RelayUrlError::EmptyUrl);
+    }
+    if raw.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+        return Err(RelayUrlError::ContainsWhitespace);
+    }
+    if raw.contains('#') {
+        return Err(RelayUrlError::ContainsFragment);
+    }
+    let Some((scheme, rest)) = raw.split_once("://") else {
+        let scheme = raw
+            .split_once(':')
+            .map_or_else(String::new, |(prefix, _)| prefix.to_owned());
+        return Err(RelayUrlError::UnsupportedScheme { scheme });
+    };
+    let is_http = if scheme.eq_ignore_ascii_case("https") {
+        false
+    } else if scheme.eq_ignore_ascii_case("http") {
+        true
+    } else {
+        return Err(RelayUrlError::UnsupportedScheme {
+            scheme: scheme.to_owned(),
+        });
+    };
+
+    let authority_end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() {
+        return Err(RelayUrlError::MissingHost);
+    }
+    if authority.contains('@') {
+        return Err(RelayUrlError::ContainsCredentials);
+    }
+    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some((ipv6, tail)) = bracketed.split_once(']') else {
+            return Err(RelayUrlError::InvalidUrl {
+                url: raw.to_owned(),
+                reason: "unterminated IPv6 host literal".to_owned(),
+            });
+        };
+        if !tail.is_empty() && !tail.starts_with(':') {
+            return Err(RelayUrlError::InvalidUrl {
+                url: raw.to_owned(),
+                reason: "unexpected characters after IPv6 host literal".to_owned(),
+            });
+        }
+        format!("[{ipv6}]")
+    } else {
+        authority
+            .split_once(':')
+            .map_or(authority, |(h, _)| h)
+            .to_owned()
+    };
+    if host.is_empty() || host == "[]" {
+        return Err(RelayUrlError::MissingHost);
+    }
+    if is_http && !is_loopback_relay_host(&host) {
+        return Err(RelayUrlError::InsecureNonLoopbackHttp { host });
+    }
+
+    let parsed: RelayUrl = raw.parse().map_err(|err| RelayUrlError::InvalidUrl {
+        url: raw.to_owned(),
+        reason: format!("{err}"),
+    })?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(RelayUrlError::ContainsCredentials);
+    }
+    if parsed.fragment().is_some() {
+        return Err(RelayUrlError::ContainsFragment);
+    }
+    let Some(parsed_host) = parsed.host_str() else {
+        return Err(RelayUrlError::MissingHost);
+    };
+    if parsed_host.is_empty() {
+        return Err(RelayUrlError::MissingHost);
+    }
+    if is_http && !is_loopback_relay_host(parsed_host) {
+        return Err(RelayUrlError::InsecureNonLoopbackHttp {
+            host: parsed_host.to_owned(),
+        });
+    }
+    Ok(parsed)
+}
+
+/// Validates a non-empty list of custom relay URLs fail-closed.
+pub fn validate_relay_urls(urls: &[String]) -> Result<Vec<RelayUrl>, RelayUrlError> {
+    if urls.is_empty() {
+        return Err(RelayUrlError::EmptyList);
+    }
+    urls.iter().map(|url| validate_relay_url(url)).collect()
+}
+
+/// Constructs an [`iroh::RelayMap`] from validated custom relay URLs.
+pub fn build_custom_relay_map(urls: &[String]) -> Result<RelayMap, RelayConfigError> {
+    let validated = validate_relay_urls(urls)?;
+    let map = RelayMap::empty();
+    for url in validated {
+        map.insert(url.clone(), Arc::new(RelayConfig::from(url)));
+    }
+    Ok(map)
 }
 
 /// Starts an endpoint builder with n0's address lookup, then applies `relays`.
@@ -44,6 +265,296 @@ pub fn public_builder(relays: RelayPolicy) -> Builder {
     match relays {
         RelayPolicy::N0 => builder,
         RelayPolicy::Disabled => builder.relay_mode(RelayMode::Disabled),
+    }
+}
+
+/// Starts an endpoint builder with n0's address lookup, then applies a
+/// [`CustomRelayPolicy`] (`N0`, `Disabled`, or validated `Custom` relay URLs).
+pub fn public_builder_with_relays(policy: &CustomRelayPolicy) -> Result<Builder, RelayConfigError> {
+    let builder = Endpoint::builder(presets::N0);
+    match policy {
+        CustomRelayPolicy::N0 => Ok(builder),
+        CustomRelayPolicy::Disabled => Ok(builder.relay_mode(RelayMode::Disabled)),
+        CustomRelayPolicy::Custom(urls) => {
+            let map = build_custom_relay_map(urls)?;
+            Ok(builder.relay_mode(RelayMode::Custom(map)))
+        }
+    }
+}
+
+/// Default bounded capacity of [`PathTelemetryTracker`]'s transition log.
+pub const DEFAULT_MAX_PATH_TRANSITIONS: usize = 64;
+
+/// Classification of the active network path carrying an E2E-encrypted iroh
+/// peer connection (`#23029`, `IDEA-0455`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionPathKind {
+    /// Direct local-network UDP/QUIC socket (loopback, RFC1918, link-local, or IPv6 ULA).
+    LanDirect,
+    /// Direct globally-routable UDP/QUIC socket (for example, upgraded via NAT hole-punching).
+    WanDirectHolePunched,
+    /// Traffic carried over an end-to-end encrypted home or community relay.
+    EncryptedRelay,
+}
+
+impl ConnectionPathKind {
+    /// Stable lowercase wire spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LanDirect => "lan_direct",
+            Self::WanDirectHolePunched => "wan_direct_hole_punched",
+            Self::EncryptedRelay => "encrypted_relay",
+        }
+    }
+
+    /// Returns `true` for direct peer-to-peer UDP/QUIC paths (`LanDirect` or
+    /// `WanDirectHolePunched`).
+    #[must_use]
+    pub const fn is_direct(self) -> bool {
+        matches!(self, Self::LanDirect | Self::WanDirectHolePunched)
+    }
+}
+
+/// Classifies a direct socket IP address as [`ConnectionPathKind::LanDirect`]
+/// or [`ConnectionPathKind::WanDirectHolePunched`].
+#[must_use]
+pub const fn classify_ip_path(ip: IpAddr) -> ConnectionPathKind {
+    match ip {
+        IpAddr::V4(v4) => {
+            if v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified() {
+                ConnectionPathKind::LanDirect
+            } else {
+                ConnectionPathKind::WanDirectHolePunched
+            }
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return classify_ip_path(IpAddr::V4(v4));
+            }
+            if v6.is_loopback()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || v6.is_unspecified()
+            {
+                ConnectionPathKind::LanDirect
+            } else {
+                ConnectionPathKind::WanDirectHolePunched
+            }
+        }
+    }
+}
+
+/// Classifies an [`iroh::TransportAddr`] into its [`ConnectionPathKind`].
+#[must_use]
+pub const fn classify_transport_addr(addr: &TransportAddr) -> ConnectionPathKind {
+    match addr {
+        TransportAddr::Ip(sock) => classify_ip_path(sock.ip()),
+        TransportAddr::Relay(_) | _ => ConnectionPathKind::EncryptedRelay,
+    }
+}
+
+/// One recorded transition between connection paths.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PathTransition {
+    /// Previous path classification, or `None` for the initial observation.
+    pub from: Option<ConnectionPathKind>,
+    /// Newly observed active path classification.
+    pub to: ConnectionPathKind,
+    /// Caller-supplied monotonic or unix timestamp in milliseconds.
+    pub at_ms: u64,
+    /// Measured RTT in milliseconds, when known.
+    pub rtt_ms: Option<u64>,
+    /// Human-readable remote socket or relay address, when known.
+    pub remote_addr: Option<String>,
+    /// End-to-end encryption status (always `true` for iroh QUIC sessions).
+    pub e2e_encrypted: bool,
+}
+
+/// Serializable snapshot of [`PathTelemetryTracker`] state.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PathTelemetrySnapshot {
+    /// Currently active path classification, if at least one observation occurred.
+    pub current_path: Option<ConnectionPathKind>,
+    /// Most recently observed RTT in milliseconds.
+    pub last_rtt_ms: Option<u64>,
+    /// Most recently observed remote socket or relay address.
+    pub last_remote_addr: Option<String>,
+    /// Number of upgrades from [`ConnectionPathKind::EncryptedRelay`] to a direct path.
+    pub direct_upgrade_count: u64,
+    /// Number of fallbacks from a direct path back to [`ConnectionPathKind::EncryptedRelay`].
+    pub relay_fallback_count: u64,
+    /// End-to-end encryption status (always `true` for iroh QUIC sessions).
+    pub e2e_encrypted: bool,
+    /// Timestamp of the most recent observation in milliseconds.
+    pub observed_at_ms: Option<u64>,
+    /// Bounded recent transition log, oldest to newest.
+    pub transitions: Vec<PathTransition>,
+}
+
+impl PathTelemetrySnapshot {
+    /// Captures an instantaneous path telemetry snapshot directly from a live
+    /// iroh [`Connection`].
+    #[must_use]
+    pub fn from_connection(conn: &Connection, now_ms: u64) -> Self {
+        let mut tracker = PathTelemetryTracker::new();
+        tracker.observe_connection(conn, now_ms);
+        tracker.snapshot()
+    }
+}
+
+/// Bounded ring-buffer telemetry tracker recording live relay-to-direct
+/// upgrades and direct-to-relay fallbacks for a peer connection (`#23029`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PathTelemetryTracker {
+    max_transitions: usize,
+    current_path: Option<ConnectionPathKind>,
+    last_rtt_ms: Option<u64>,
+    last_remote_addr: Option<String>,
+    direct_upgrade_count: u64,
+    relay_fallback_count: u64,
+    observed_at_ms: Option<u64>,
+    transitions: VecDeque<PathTransition>,
+}
+
+impl Default for PathTelemetryTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PathTelemetryTracker {
+    /// Creates a tracker retaining up to [`DEFAULT_MAX_PATH_TRANSITIONS`] recent
+    /// path transitions.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_capacity(DEFAULT_MAX_PATH_TRANSITIONS)
+    }
+
+    /// Creates a tracker retaining at most `max_transitions` recent transitions
+    /// (clamped to at least 1).
+    #[must_use]
+    pub fn with_capacity(max_transitions: usize) -> Self {
+        let cap = max_transitions.max(1);
+        Self {
+            max_transitions: cap,
+            current_path: None,
+            last_rtt_ms: None,
+            last_remote_addr: None,
+            direct_upgrade_count: 0,
+            relay_fallback_count: 0,
+            observed_at_ms: None,
+            transitions: VecDeque::with_capacity(cap.min(64)),
+        }
+    }
+
+    /// Records a path observation. Returns `Some(PathTransition)` whenever the
+    /// active [`ConnectionPathKind`] changes (including the first observation).
+    pub fn observe_path(
+        &mut self,
+        kind: ConnectionPathKind,
+        rtt_ms: Option<u64>,
+        remote_addr: Option<String>,
+        now_ms: u64,
+    ) -> Option<PathTransition> {
+        self.last_rtt_ms = rtt_ms;
+        self.last_remote_addr.clone_from(&remote_addr);
+        self.observed_at_ms = Some(now_ms);
+
+        let previous = self.current_path;
+        if previous == Some(kind) {
+            return None;
+        }
+        if previous == Some(ConnectionPathKind::EncryptedRelay) && kind.is_direct() {
+            self.direct_upgrade_count = self.direct_upgrade_count.saturating_add(1);
+        } else if previous.is_some_and(ConnectionPathKind::is_direct)
+            && kind == ConnectionPathKind::EncryptedRelay
+        {
+            self.relay_fallback_count = self.relay_fallback_count.saturating_add(1);
+        }
+
+        let transition = PathTransition {
+            from: previous,
+            to: kind,
+            at_ms: now_ms,
+            rtt_ms,
+            remote_addr,
+            e2e_encrypted: true,
+        };
+        if self.transitions.len() >= self.max_transitions {
+            let _ = self.transitions.pop_front();
+        }
+        self.transitions.push_back(transition.clone());
+        self.current_path = Some(kind);
+        Some(transition)
+    }
+
+    /// Records an observation derived from an [`iroh::TransportAddr`].
+    pub fn observe_transport_addr(
+        &mut self,
+        addr: &TransportAddr,
+        rtt_ms: Option<u64>,
+        now_ms: u64,
+    ) -> Option<PathTransition> {
+        let kind = classify_transport_addr(addr);
+        let remote_addr = match addr {
+            TransportAddr::Ip(sock) => Some(sock.to_string()),
+            TransportAddr::Relay(url) => Some(url.to_string()),
+            _ => None,
+        };
+        self.observe_path(kind, rtt_ms, remote_addr, now_ms)
+    }
+
+    /// Reads the currently selected path from a live iroh [`Connection`] and
+    /// records it into the tracker.
+    pub fn observe_connection(&mut self, conn: &Connection, now_ms: u64) -> Option<PathTransition> {
+        let paths = conn.paths();
+        let selected = paths
+            .iter()
+            .find(iroh::endpoint::Path::is_selected)
+            .or_else(|| paths.iter().next())?;
+        let rtt_ms = u64::try_from(selected.rtt().as_millis()).ok();
+        self.observe_transport_addr(selected.remote_addr(), rtt_ms, now_ms)
+    }
+
+    /// Currently active path classification.
+    #[must_use]
+    pub const fn current_path(&self) -> Option<ConnectionPathKind> {
+        self.current_path
+    }
+
+    /// Count of upgrades from [`ConnectionPathKind::EncryptedRelay`] to a direct path.
+    #[must_use]
+    pub const fn direct_upgrade_count(&self) -> u64 {
+        self.direct_upgrade_count
+    }
+
+    /// Count of fallbacks from a direct path to [`ConnectionPathKind::EncryptedRelay`].
+    #[must_use]
+    pub const fn relay_fallback_count(&self) -> u64 {
+        self.relay_fallback_count
+    }
+
+    /// Bounded recent transition log.
+    #[must_use]
+    pub const fn transitions(&self) -> &VecDeque<PathTransition> {
+        &self.transitions
+    }
+
+    /// Produces a serializable snapshot of the tracker's current state.
+    #[must_use]
+    pub fn snapshot(&self) -> PathTelemetrySnapshot {
+        PathTelemetrySnapshot {
+            current_path: self.current_path,
+            last_rtt_ms: self.last_rtt_ms,
+            last_remote_addr: self.last_remote_addr.clone(),
+            direct_upgrade_count: self.direct_upgrade_count,
+            relay_fallback_count: self.relay_fallback_count,
+            e2e_encrypted: true,
+            observed_at_ms: self.observed_at_ms,
+            transitions: self.transitions.iter().cloned().collect(),
+        }
     }
 }
 
@@ -294,54 +805,262 @@ mod tests {
     #[ignore = "needs internet, run by hand"]
     #[tokio::test]
     async fn test_n0_endpoints_dial_by_id() {
-        within(
-            Duration::from_secs(240),
-            "running the N0 dial test",
-            async {
-                let server = public_builder(RelayPolicy::N0)
-                    .alpns(vec![TEST_ALPN.to_vec()])
-                    .bind()
-                    .await?;
-                let client = public_builder(RelayPolicy::N0).bind().await?;
-                // Wait for a home relay on both sides. The server publishes its
-                // address once the relay is known, so an early lookup can miss it.
-                server.online().await;
-                client.online().await;
-                let server_id = server.id();
+        within(Duration::from_mins(4), "running the N0 dial test", async {
+            let server = public_builder(RelayPolicy::N0)
+                .alpns(vec![TEST_ALPN.to_vec()])
+                .bind()
+                .await?;
+            let client = public_builder(RelayPolicy::N0).bind().await?;
+            // Wait for a home relay on both sides. The server publishes its
+            // address once the relay is known, so an early lookup can miss it.
+            server.online().await;
+            client.online().await;
+            let server_id = server.id();
 
-                let accepting = tokio::spawn({
-                    let server = server.clone();
-                    async move {
-                        let incoming = server.accept().await.context("server closed")?;
-                        anyhow::Ok(incoming.await?)
+            let accepting = tokio::spawn({
+                let server = server.clone();
+                async move {
+                    let incoming = server.accept().await.context("server closed")?;
+                    anyhow::Ok(incoming.await?)
+                }
+            });
+            let mut attempt = 1;
+            let conn = loop {
+                match connect(&client, server_id, TEST_ALPN).await {
+                    Ok(conn) => break conn,
+                    Err(err) if attempt < 3 => {
+                        eprintln!("dial attempt {attempt} failed, retrying: {err:#}");
+                        attempt += 1;
+                        tokio::time::sleep(Duration::from_secs(2)).await;
                     }
-                });
-                let mut attempt = 1;
-                let conn = loop {
-                    match connect(&client, server_id, TEST_ALPN).await {
-                        Ok(conn) => break conn,
-                        Err(err) if attempt < 3 => {
-                            eprintln!("dial attempt {attempt} failed, retrying: {err:#}");
-                            attempt += 1;
-                            tokio::time::sleep(Duration::from_secs(2)).await;
-                        }
-                        Err(err) => return Err(err),
-                    }
-                };
-                anyhow::ensure!(conn.remote_id() == server_id, "dialed a different endpoint");
-                let accepted = accepting.await??;
-                anyhow::ensure!(
-                    accepted.remote_id() == client.id(),
-                    "accepted from a different endpoint"
-                );
+                    Err(err) => return Err(err),
+                }
+            };
+            anyhow::ensure!(conn.remote_id() == server_id, "dialed a different endpoint");
+            let accepted = accepting.await??;
+            anyhow::ensure!(
+                accepted.remote_id() == client.id(),
+                "accepted from a different endpoint"
+            );
 
-                conn.close(0u32.into(), b"done");
-                client.close().await;
-                server.close().await;
-                anyhow::Ok(())
-            },
-        )
+            conn.close(0u32.into(), b"done");
+            client.close().await;
+            server.close().await;
+            anyhow::Ok(())
+        })
         .await
         .unwrap();
+    }
+
+    #[test]
+    fn test_validate_relay_url_accepts_https_and_loopback_http() {
+        for ok in [
+            "https://relay.example.com",
+            "https://relay.example.com:3340",
+            "https://relay.example.com/relay",
+            "http://localhost:3340",
+            "http://127.0.0.1:3340",
+            "http://[::1]:3340",
+        ] {
+            assert!(validate_relay_url(ok).is_ok(), "should accept {ok}");
+        }
+    }
+
+    #[test]
+    fn test_validate_relay_url_fails_closed_on_invalid_inputs() {
+        assert_eq!(validate_relay_url(""), Err(RelayUrlError::EmptyUrl));
+        assert_eq!(
+            validate_relay_url("https://relay.example.com/path with space"),
+            Err(RelayUrlError::ContainsWhitespace)
+        );
+        assert_eq!(
+            validate_relay_url("https://relay.example.com/#frag"),
+            Err(RelayUrlError::ContainsFragment)
+        );
+        assert_eq!(
+            validate_relay_url("https://user:pass@relay.example.com"),
+            Err(RelayUrlError::ContainsCredentials)
+        );
+        assert!(matches!(
+            validate_relay_url("ws://relay.example.com"),
+            Err(RelayUrlError::UnsupportedScheme { .. })
+        ));
+        assert!(matches!(
+            validate_relay_url("ftp://relay.example.com"),
+            Err(RelayUrlError::UnsupportedScheme { .. })
+        ));
+        assert!(matches!(
+            validate_relay_url("file:///etc/passwd"),
+            Err(RelayUrlError::UnsupportedScheme { .. })
+        ));
+        assert!(matches!(
+            validate_relay_url("http://relay.example.com:3340"),
+            Err(RelayUrlError::InsecureNonLoopbackHttp { .. })
+        ));
+        assert!(matches!(
+            validate_relay_url("http://192.168.1.5:3340"),
+            Err(RelayUrlError::InsecureNonLoopbackHttp { .. })
+        ));
+        assert_eq!(
+            validate_relay_url("https://"),
+            Err(RelayUrlError::MissingHost)
+        );
+        assert_eq!(validate_relay_urls(&[]), Err(RelayUrlError::EmptyList));
+    }
+
+    #[tokio::test]
+    async fn test_public_builder_with_relays_custom_and_disabled() {
+        let err = public_builder_with_relays(&CustomRelayPolicy::Custom(vec![
+            "http://evil.example.com".to_owned(),
+        ]));
+        assert!(err.is_err());
+
+        let (map, live_url, _server) = iroh::test_utils::run_relay_server().await.unwrap();
+        drop(map);
+        let builder =
+            public_builder_with_relays(&CustomRelayPolicy::Custom(vec![live_url.to_string()]))
+                .unwrap();
+        let endpoint = builder
+            .clear_address_lookup()
+            .ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify())
+            .bind()
+            .await
+            .unwrap();
+        await_home_relay(&endpoint, HOME_RELAY_DEADLINE)
+            .await
+            .unwrap();
+        let homes = endpoint.home_relay_status().get();
+        endpoint.close().await;
+        assert!(
+            homes
+                .iter()
+                .any(|home| home.is_connected() && home.url() == &live_url),
+            "{homes:?}"
+        );
+    }
+
+    #[test]
+    fn test_classify_ip_path_lan_vs_wan_and_v4_mapped() {
+        use std::net::{Ipv4Addr, Ipv6Addr};
+
+        for lan in [
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5)),
+            IpAddr::V4(Ipv4Addr::new(172, 16, 4, 2)),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+            IpAddr::V4(Ipv4Addr::new(169, 254, 10, 1)),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            IpAddr::V6("fd12:3456:789a::1".parse().unwrap()),
+            IpAddr::V6("fe80::1".parse().unwrap()),
+            IpAddr::V6("::ffff:192.168.1.9".parse().unwrap()),
+            IpAddr::V6("::ffff:127.0.0.1".parse().unwrap()),
+        ] {
+            assert_eq!(
+                classify_ip_path(lan),
+                ConnectionPathKind::LanDirect,
+                "{lan} should be LanDirect"
+            );
+        }
+
+        for wan in [
+            IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
+            IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7)),
+            IpAddr::V6("2001:db8::1".parse().unwrap()),
+            IpAddr::V6("::ffff:198.51.100.7".parse().unwrap()),
+        ] {
+            assert_eq!(
+                classify_ip_path(wan),
+                ConnectionPathKind::WanDirectHolePunched,
+                "{wan} should be WanDirectHolePunched"
+            );
+        }
+    }
+
+    #[test]
+    fn test_path_telemetry_tracker_records_upgrades_fallbacks_and_bounds_ring() {
+        let mut tracker = PathTelemetryTracker::with_capacity(3);
+        let relay: RelayUrl = "https://relay.example.com".parse().unwrap();
+        let lan_sock: std::net::SocketAddr = "192.168.1.42:4000".parse().unwrap();
+        let wan_sock: std::net::SocketAddr = "198.51.100.7:4000".parse().unwrap();
+
+        let t1 = tracker
+            .observe_transport_addr(&TransportAddr::Relay(relay.clone()), Some(45), 1_000)
+            .unwrap();
+        assert_eq!(t1.from, None);
+        assert_eq!(t1.to, ConnectionPathKind::EncryptedRelay);
+        assert!(t1.e2e_encrypted);
+
+        // Same path does not emit duplicate transition.
+        assert!(
+            tracker
+                .observe_transport_addr(&TransportAddr::Relay(relay.clone()), Some(42), 1_500)
+                .is_none()
+        );
+
+        let t2 = tracker
+            .observe_transport_addr(&TransportAddr::Ip(lan_sock), Some(2), 2_000)
+            .unwrap();
+        assert_eq!(t2.from, Some(ConnectionPathKind::EncryptedRelay));
+        assert_eq!(t2.to, ConnectionPathKind::LanDirect);
+        assert_eq!(tracker.direct_upgrade_count(), 1);
+        assert_eq!(tracker.relay_fallback_count(), 0);
+
+        let t3 = tracker
+            .observe_transport_addr(&TransportAddr::Relay(relay), Some(50), 3_000)
+            .unwrap();
+        assert_eq!(t3.to, ConnectionPathKind::EncryptedRelay);
+        assert_eq!(tracker.relay_fallback_count(), 1);
+
+        let t4 = tracker
+            .observe_transport_addr(&TransportAddr::Ip(wan_sock), Some(18), 4_000)
+            .unwrap();
+        assert_eq!(t4.to, ConnectionPathKind::WanDirectHolePunched);
+        assert_eq!(tracker.direct_upgrade_count(), 2);
+        // Bounded ring buffer keeps only the latest 3 transitions.
+        let snap = tracker.snapshot();
+        assert_eq!(snap.transitions.len(), 3);
+        assert_eq!(snap.transitions[0].at_ms, 2_000);
+        assert_eq!(snap.transitions[2].at_ms, 4_000);
+        assert_eq!(
+            snap.current_path,
+            Some(ConnectionPathKind::WanDirectHolePunched)
+        );
+        assert!(snap.e2e_encrypted);
+    }
+
+    #[tokio::test]
+    async fn test_live_loopback_connection_reports_lan_direct_path_telemetry() {
+        let server = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .alpns(vec![TEST_ALPN.to_vec()])
+            .bind()
+            .await
+            .unwrap();
+        let client = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let server_addr = server.addr();
+
+        let accept_task = tokio::spawn({
+            let server = server.clone();
+            async move {
+                let incoming = server.accept().await.unwrap();
+                incoming.await.unwrap()
+            }
+        });
+        let conn = client.connect(server_addr, TEST_ALPN).await.unwrap();
+        let accepted = accept_task.await.unwrap();
+
+        let snap = PathTelemetrySnapshot::from_connection(&conn, 12_345);
+        assert_eq!(snap.current_path, Some(ConnectionPathKind::LanDirect));
+        assert!(snap.e2e_encrypted);
+        assert_eq!(snap.observed_at_ms, Some(12_345));
+
+        conn.close(0u32.into(), b"done");
+        accepted.close(0u32.into(), b"done");
+        client.close().await;
+        server.close().await;
     }
 }

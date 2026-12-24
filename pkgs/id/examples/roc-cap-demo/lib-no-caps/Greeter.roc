@@ -6,6 +6,15 @@
 ## fetch them. A platform without that capability cannot host this
 ## library at all — see the negative tests in ../roc-cap-demo-test.sh, which are
 ## wired into scripts/roc-test.sh (#5957).
+##
+## ABI reference: `../../roc-world/ABI.md` (`## Capability protocol`). This file
+## is kept byte-identical in `lib/` and `lib-no-caps/` (roc-cap-demo-test.sh
+## checks). The `lib/` copy builds against `../../roc-world/platform.roc`: it emits
+## `{ "v": 1, "requests": [...] }` for `records.read`, absorbs participant-0
+## `{"cap":"result",...}` envelopes, and resumes replay-safe ids via
+## `RocCap.from_pending`. The `lib-no-caps/` copy builds against
+## `../../roc-world/platform-no-caps.roc`, which omits `pf.RocCap`, to verify
+## compile-time capability refusal.
 import pf.RocCap
 import pf.RocJson
 

@@ -159,7 +159,7 @@ pub struct CommitRef {
 impl CommitRef {
     /// Validate the commit identity.
     pub fn validate(&self) -> Result<(), CheckpointError> {
-        if self.branch.is_empty() || self.head_sha.is_empty() {
+        if self.branch.trim().is_empty() || self.head_sha.trim().is_empty() {
             return Err(CheckpointError::MissingCommitIdentity);
         }
         let sha_ok = (self.head_sha.len() == 40 || self.head_sha.len() == 64)
@@ -296,7 +296,11 @@ fn screen_path(path: &str) -> Result<(), CheckpointError> {
             || segment.ends_with(".key")
             || segment.ends_with(".p12")
     };
-    if lowered.split(['/', '\\']).any(secret_segment) {
+    if lowered
+        .split(['/', '\\'])
+        .map(str::trim)
+        .any(secret_segment)
+    {
         return Err(CheckpointError::SecretPath {
             path: path.to_string(),
         });
@@ -376,7 +380,7 @@ impl CheckpointRef {
                 self.schema_version
             )));
         }
-        if self.checkpoint_id.is_empty() {
+        if self.checkpoint_id.trim().is_empty() {
             return Err(invalid("checkpoint_id must not be empty"));
         }
         self.work.validate()?;
@@ -386,15 +390,15 @@ impl CheckpointRef {
                 self.sequence
             )));
         }
-        if self.objective.is_empty() {
+        if self.objective.trim().is_empty() {
             return Err(invalid("objective must not be empty"));
         }
-        if self.next_action.is_empty() {
+        if self.next_action.trim().is_empty() {
             return Err(invalid(
                 "next_action must not be empty: a checkpoint exists to be resumed",
             ));
         }
-        if self.created_at.is_empty() {
+        if self.created_at.trim().is_empty() {
             return Err(invalid("created_at must not be empty"));
         }
         for path in &self.important_paths {
@@ -402,9 +406,24 @@ impl CheckpointRef {
         }
         self.commit.validate()?;
         self.tests.validate()?;
+        let mut blocker_ids: Vec<&str> = Vec::with_capacity(self.blockers.len());
+        for blocker in &self.blockers {
+            if blocker.edge_id.trim().is_empty() || blocker.target.trim().is_empty() {
+                return Err(invalid(
+                    "blocker edge refs need a non-blank edge_id and target",
+                ));
+            }
+            if blocker_ids.contains(&blocker.edge_id.as_str()) {
+                return Err(invalid(format!(
+                    "duplicate blocker edge_id in one checkpoint: {:?}",
+                    blocker.edge_id
+                )));
+            }
+            blocker_ids.push(&blocker.edge_id);
+        }
         let mut sources: Vec<&str> = Vec::with_capacity(self.cursors.len());
         for cursor in &self.cursors {
-            if cursor.source.is_empty() || cursor.cursor.is_empty() {
+            if cursor.source.trim().is_empty() || cursor.cursor.trim().is_empty() {
                 return Err(invalid("cursor refs need a source and a cursor value"));
             }
             if sources.contains(&cursor.source.as_str()) {
@@ -423,8 +442,13 @@ impl CheckpointRef {
                 )));
             }
         }
-        if self.supersedes.as_deref() == Some(self.checkpoint_id.as_str()) {
-            return Err(invalid("a checkpoint cannot supersede itself"));
+        if let Some(superseded) = &self.supersedes {
+            if superseded.trim().is_empty() {
+                return Err(invalid("supersedes must not be empty when present"));
+            }
+            if superseded == &self.checkpoint_id {
+                return Err(invalid("a checkpoint cannot supersede itself"));
+            }
         }
         if self.visibility != JournalVisibility::Private {
             return Err(CheckpointError::NonPrivateVisibility {
@@ -461,7 +485,11 @@ impl CheckpointRef {
         current_sequence: &str,
         superseded_by: Option<&str>,
     ) -> CheckpointFreshness {
-        if superseded_by.is_none() && self.sequence == current_sequence {
+        if superseded_by.is_none()
+            && is_canonical_decimal(&self.sequence)
+            && is_canonical_decimal(current_sequence)
+            && self.sequence == current_sequence
+        {
             CheckpointFreshness::Current
         } else {
             CheckpointFreshness::Stale {
@@ -591,14 +619,14 @@ impl HandoffRef {
                 self.schema_version
             )));
         }
-        if self.handoff_id.is_empty() || self.checkpoint_id.is_empty() {
+        if self.handoff_id.trim().is_empty() || self.checkpoint_id.trim().is_empty() {
             return Err(invalid("handoff_id and checkpoint_id must not be empty"));
         }
         self.work.validate()?;
-        if self.to_owner.is_empty() {
+        if self.to_owner.trim().is_empty() {
             return Err(invalid("to_owner must not be empty"));
         }
-        if self.created_at.is_empty() {
+        if self.created_at.trim().is_empty() {
             return Err(invalid("created_at must not be empty"));
         }
         Ok(())
@@ -892,5 +920,86 @@ mod tests {
         assert_eq!(parsed.session_ref, None);
         assert_eq!(parsed.tests.run_ref, None);
         assert_eq!(parsed.cursors.len(), 3);
+    }
+
+    #[test]
+    fn pmo_journal_checkpoint_non_canonical_sequence_never_projects_current() {
+        let mut checkpoint = fixture_checkpoint();
+        checkpoint.sequence = String::new();
+        assert!(matches!(
+            checkpoint.assess_freshness("", None),
+            CheckpointFreshness::Stale { .. }
+        ));
+
+        checkpoint.sequence = "018".to_string();
+        assert!(matches!(
+            checkpoint.assess_freshness("018", None),
+            CheckpointFreshness::Stale { .. }
+        ));
+    }
+
+    #[test]
+    fn pmo_journal_checkpoint_rejects_whitespace_only_identity_and_supersedes() {
+        let mut blank_branch = fixture_checkpoint();
+        blank_branch.commit.branch = "   ".to_string();
+        assert_eq!(
+            blank_branch.validate().unwrap_err().code(),
+            "missing_commit_identity"
+        );
+
+        let mut blank_id = fixture_checkpoint();
+        blank_id.checkpoint_id = "  \t ".to_string();
+        assert_eq!(blank_id.validate().unwrap_err().code(), "invalid_schema");
+
+        let mut blank_supersedes = fixture_checkpoint();
+        blank_supersedes.supersedes = Some("   ".to_string());
+        assert_eq!(
+            blank_supersedes.validate().unwrap_err().code(),
+            "invalid_schema"
+        );
+    }
+
+    #[test]
+    fn pmo_journal_checkpoint_rejects_whitespace_padded_secret_path() {
+        let mut checkpoint = fixture_checkpoint();
+        checkpoint.important_paths = vec!["home/user/ .ssh /id_ed25519".to_string()];
+        assert_eq!(checkpoint.validate().unwrap_err().code(), "secret_path");
+    }
+
+    #[test]
+    fn pmo_journal_checkpoint_rejects_blank_or_duplicate_blocker_refs() {
+        let mut blank_blocker = fixture_checkpoint();
+        blank_blocker.blockers = vec![BlockerEdgeRef {
+            edge_id: "   ".to_string(),
+            target: "fleet:761".to_string(),
+            hard: true,
+        }];
+        assert_eq!(
+            blank_blocker.validate().unwrap_err().code(),
+            "invalid_schema"
+        );
+
+        let mut dup_blocker = fixture_checkpoint();
+        dup_blocker.blockers.push(BlockerEdgeRef {
+            edge_id: "edge-842-761".to_string(),
+            target: "fleet:999".to_string(),
+            hard: true,
+        });
+        assert_eq!(dup_blocker.validate().unwrap_err().code(), "invalid_schema");
+    }
+
+    #[test]
+    fn pmo_journal_handoff_rejects_whitespace_only_authority_fields() {
+        let handoff = HandoffRef {
+            schema_version: HANDOFF_SCHEMA_VERSION.to_string(),
+            handoff_id: "handoff-842-2".to_string(),
+            work: WorkRef::new("local", "842").unwrap(),
+            checkpoint_id: "ckpt-842-18".to_string(),
+            from_owner: Some("lane-a".to_string()),
+            to_owner: "   ".to_string(),
+            lease: LeaseTransfer::Pending,
+            created_at: "2026-11-24T12:31:46Z".to_string(),
+        };
+        assert_eq!(handoff.validate().unwrap_err().code(), "invalid_schema");
     }
 }

@@ -3,7 +3,20 @@ import TempoMap
 
 ## A deterministic description of music, not a playback engine.
 Arrangement := {}.{
-    Failure := [InvalidCount, InvalidGap, InvalidPhrase, BadEvent(U64), OutputTooLong, TooManyEvents].{}
+    Failure := [InvalidCount, InvalidGap, InvalidPhrase, BadEvent(U64), OutputTooLong, TooManyEvents].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| fingerprint(a) == fingerprint(b)
+
+        fingerprint : Failure -> Str
+        fingerprint = |failure| match failure {
+            InvalidCount => "InvalidCount"
+            InvalidGap => "InvalidGap"
+            InvalidPhrase => "InvalidPhrase"
+            BadEvent(index) => "BadEvent ${index.to_str()}"
+            OutputTooLong => "OutputTooLong"
+            TooManyEvents => "TooManyEvents"
+        }
+    }
 
     ## Preserve the original silence and add the gap only between copies.
     ## Results fit the monophonic MIDI export's original bounds.
@@ -357,6 +370,75 @@ Arrangement := {}.{
         }
     }
 
+    PitchBounds := [Silent, Range({ low : U64, high : U64 })].{}
+
+    ## Whether a timeline contains zero note events.
+    is_silent : Track.Timeline -> Bool
+    is_silent = |phrase| List.len(phrase.events) == 0
+
+    ## Number of note events in the timeline.
+    note_count : Track.Timeline -> U64
+    note_count = |phrase| List.len(phrase.events)
+
+    ## Sum of all note durations in a validated timeline.
+    sounding_ticks : Track.Timeline -> Try(U64, Failure)
+    sounding_ticks = |phrase| {
+        if phrase.length_ticks > 12288 or List.len(phrase.events) > 128 {
+            Err(Failure.InvalidPhrase)
+        } else {
+            match validate(phrase) {
+                Err(reason) => Err(reason)
+                Ok(_) => Ok(List.fold(phrase.events, 0.U64, |acc, note| acc + note.duration_ticks))
+            }
+        }
+    }
+
+    ## Largest whole-number stretch factor that keeps the phrase within MIDI export bounds.
+    ## Returns 0 if the phrase itself is invalid or exceeds bounds.
+    max_stretch : Track.Timeline -> U64
+    max_stretch = |phrase| {
+        if phrase.length_ticks > 12288 or List.len(phrase.events) > 128 {
+            0
+        } else {
+            match validate(phrase) {
+                Err(_) => 0
+                Ok(_) => {
+                    if phrase.length_ticks == 0 {
+                        128
+                    } else {
+                        fit = 12288 / phrase.length_ticks
+                        if fit > 128 { 128 } else { fit }
+                    }
+                }
+            }
+        }
+    }
+
+    ## Lowest and highest MIDI pitches in a validated timeline, or Silent when empty.
+    pitch_bounds : Track.Timeline -> Try(PitchBounds, Failure)
+    pitch_bounds = |phrase| {
+        if phrase.length_ticks > 12288 or List.len(phrase.events) > 128 {
+            Err(Failure.InvalidPhrase)
+        } else {
+            match validate(phrase) {
+                Err(reason) => Err(reason)
+                Ok(_) => {
+                    match List.get(phrase.events, 0) {
+                        Err(_) => Ok(PitchBounds.Silent)
+                        Ok(first) => {
+                            bounds = List.fold(phrase.events, { low: first.midi, high: first.midi }, |acc, note| {
+                                low = if note.midi < acc.low { note.midi } else { acc.low }
+                                high = if note.midi > acc.high { note.midi } else { acc.high }
+                                { low, high }
+                            })
+                            Ok(PitchBounds.Range(bounds))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
 }
 
 validate : Track.Timeline -> Try(U64, Arrangement.Failure)
@@ -399,4 +481,68 @@ expect {
             and List.map(joined.events, |n| (n.start_tick, n.duration_ticks, n.midi)) == [(0, 4, 60), (18, 4, 64)]
         Err(_) => Bool.False
     }
+}
+
+expect {
+    phrase : Track.Timeline
+    phrase = { length_ticks: 16, events: [{ start_tick: 0, duration_ticks: 6, midi: 60 }, { start_tick: 8, duration_ticks: 4, midi: 72 }] }
+    silent : Track.Timeline
+    silent = { length_ticks: 0, events: [] }
+    bad : Track.Timeline
+    bad = { length_ticks: 8, events: [{ start_tick: 4, duration_ticks: 6, midi: 60 }] }
+    !Arrangement.is_silent(phrase)
+        and Arrangement.is_silent(silent)
+        and Arrangement.note_count(phrase) == 2
+        and (match Arrangement.sounding_ticks(phrase) { Ok(got__) => got__ == 10, _ => Bool.False })
+        and (match Arrangement.sounding_ticks(silent) { Ok(got__) => got__ == 0, _ => Bool.False })
+        and (match Arrangement.sounding_ticks(bad) { Err(Arrangement.Failure.BadEvent(0)) => Bool.True, _ => Bool.False })
+}
+
+expect {
+    phrase : Track.Timeline
+    phrase = { length_ticks: 200, events: [{ start_tick: 0, duration_ticks: 50, midi: 64 }] }
+    zero : Track.Timeline
+    zero = { length_ticks: 0, events: [] }
+    too_long : Track.Timeline
+    too_long = { length_ticks: 12289, events: [] }
+    Arrangement.max_stretch(phrase) == 61
+        and Arrangement.max_stretch(zero) == 128
+        and Arrangement.max_stretch(too_long) == 0
+}
+
+expect {
+    phrase : Track.Timeline
+    phrase = { length_ticks: 16, events: [{ start_tick: 0, duration_ticks: 4, midi: 60 }, { start_tick: 4, duration_ticks: 4, midi: 72 }, { start_tick: 8, duration_ticks: 4, midi: 55 }] }
+    silent : Track.Timeline
+    silent = { length_ticks: 16, events: [] }
+    bounds_ok = match Arrangement.pitch_bounds(phrase) {
+        Ok(Arrangement.PitchBounds.Range(r)) => r.low == 55 and r.high == 72
+        _ => Bool.False
+    }
+    silent_ok = match Arrangement.pitch_bounds(silent) {
+        Ok(Arrangement.PitchBounds.Silent) => Bool.True
+        _ => Bool.False
+    }
+    bounds_ok and silent_ok
+}
+
+expect {
+    phrase : Track.Timeline
+    phrase = { length_ticks: 16, events: [{ start_tick: 2, duration_ticks: 4, midi: 60 }, { start_tick: 10, duration_ticks: 4, midi: 67 }] }
+    rev_ok = match Arrangement.retrograde(phrase) {
+        Ok(rev) => rev.length_ticks == 16
+            and List.map(rev.events, |n| (n.start_tick, n.duration_ticks, n.midi)) == [(2, 4, 67), (10, 4, 60)]
+        Err(_) => Bool.False
+    }
+    clip_ok = match Arrangement.clip(phrase, 4, 12) {
+        Ok(c) => c.length_ticks == 8
+            and List.map(c.events, |n| (n.start_tick, n.duration_ticks, n.midi)) == [(0, 2, 60), (6, 2, 67)]
+        Err(_) => Bool.False
+    }
+    stretch_ok = match Arrangement.stretch(phrase, 2) {
+        Ok(s) => s.length_ticks == 32
+            and List.map(s.events, |n| (n.start_tick, n.duration_ticks, n.midi)) == [(4, 8, 60), (20, 8, 67)]
+        Err(_) => Bool.False
+    }
+    rev_ok and clip_ok and stretch_ok
 }

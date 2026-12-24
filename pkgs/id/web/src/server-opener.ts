@@ -1,9 +1,15 @@
 /** An explicit server origin, never a link containing app data or credentials. */
 export function serverOrigin(value: string): string | null {
   const raw = value.trim();
-  if (!/^https?:\/\/[^/?#@\\\s\u0000-\u001f\u007f]+\/?$/i.test(raw)) return null;
+  // A control character anywhere refuses the value, before the shape check.
+  if ([...raw].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) return null;
+  if (!/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(raw)) return null;
   let url: URL;
-  try { url = new URL(raw); } catch { return null; }
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
   if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
   if (url.protocol === "https:") return url.origin;
   // No cleartext server handles except the explicit loopback development hosts.
@@ -25,11 +31,11 @@ export function bindServerOpener(root: Document = document): void {
     const status = form.querySelector("[data-server-status]");
     if (status) status.textContent = "";
   };
-  root.addEventListener("input", event => {
+  root.addEventListener("input", (event) => {
     const form = formFor(event.target);
     if (form) clear(form);
   });
-  root.addEventListener("submit", event => {
+  root.addEventListener("submit", (event) => {
     const form = formFor(event.target);
     if (!form) return;
     event.preventDefault();
@@ -50,10 +56,9 @@ export function bindServerOpener(root: Document = document): void {
     link.hidden = false;
     status.textContent = `Ready to open ${origin}. This tab and its drafts stay here.`;
   });
-  root.addEventListener("click", event => {
+  root.addEventListener("click", (event) => {
     const form = formFor(event.target);
-    const link = event.target instanceof Element
-      ? event.target.closest<HTMLAnchorElement>("[data-server-open]") : null;
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("[data-server-open]") : null;
     if (!form || !link) return;
     const field = form.querySelector<HTMLInputElement>("[data-server-origin]");
     if (!field || serverOrigin(field.value) !== link.getAttribute("href") || link.hidden) {
