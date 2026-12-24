@@ -64,6 +64,7 @@ pub fn is_usable_field_name(name: &str) -> bool {
 
 /// One declared column of a collection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ColumnDecl {
     /// The column name as PostgREST addresses it.
     pub name: String,
@@ -75,6 +76,7 @@ pub struct ColumnDecl {
 
 /// The allowlist for one collection (one table or view).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CollectionAllowlist {
     /// The exposed schema the endpoint was registered with. Sent as
     /// the request's `Accept-Profile`; a request naming any other
@@ -133,6 +135,12 @@ impl CollectionAllowlist {
     /// so a bad configuration is refused at construction and never
     /// reaches a request.
     pub fn validate(&self) -> Result<(), String> {
+        if !is_plain_identifier(&self.schema) {
+            return Err(format!(
+                "schema {:?} is not a plain identifier",
+                self.schema
+            ));
+        }
         if !is_plain_identifier(&self.relation) {
             return Err(format!(
                 "relation {:?} is not a plain identifier",
