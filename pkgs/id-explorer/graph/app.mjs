@@ -388,8 +388,6 @@ if (document.body.hasAttribute("data-people") && !hasOverride(new URL(location.h
     const request=++epoch;
     const action=el("a","App account");
     action.href="/try/store/?account=1";
-    action.target="_blank";
-    action.rel="noopener noreferrer";
     statusBar.replaceChildren(el("span","Checking sign-in…"),action);
     try {
       const res=await fetch("/try/player/profile",{cache:"no-store",referrerPolicy:"no-referrer"});
@@ -402,7 +400,8 @@ if (document.body.hasAttribute("data-people") && !hasOverride(new URL(location.h
       } else if (/^u-[a-f0-9]{64}$/.test(id)) {
         const {personBadge}=await import("../community/people.mjs");
         if (request!==epoch) return;
-        action.textContent="Account";
+        action.href="/try/community/";
+        action.textContent="Profile & links";
         statusBar.replaceChildren(el("span","Signed in"),personBadge(id,id),action);
       } else throw Error();
     } catch {

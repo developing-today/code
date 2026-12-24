@@ -30,6 +30,18 @@ service = "drive-door"
 binding = "ATLAS_SEARCH_SVC"
 service = "atlas-search"
 
+# Drive listings snapshot (#30686): KV is globally replicated, so a
+# search in any colo reads warm listings; the per-colo Cache API it
+# replaces left phone callers on a ~26 s cold path. Refreshed by the
+# Worker's scheduled handler below and stale-while-revalidate reads.
+[[kv_namespaces]]
+binding = "DRIVE_LISTINGS_KV"
+id = "b28655b021c445849fe1297f3c3423a8"
+
+# Keep the Drive listings snapshot fresh (see worker.js `scheduled`).
+[triggers]
+crons = ["*/10 * * * *"]
+
 [observability]
 enabled = true
 
