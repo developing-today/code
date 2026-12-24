@@ -107,6 +107,7 @@ Model : {
     gold : U64,
     xp : U64,
     kills : U64,
+    kills_at_floor_start : U64,
     bounty : U64,
     turns : U64,
     total_ticks : U64,
@@ -849,6 +850,7 @@ populate_floor = |m, target_floor| {
         chests,
         shrines,
         boss: boss_slot,
+        kills_at_floor_start: m.kills,
         npc,
         quests: q1,
     }
@@ -885,6 +887,7 @@ fresh_run = |base_seed, run_seed, run_number, cid, heat_level, ledger, profile, 
         gold: stats.gold,
         xp: 0,
         kills: 0,
+        kills_at_floor_start: 0,
         bounty: 0,
         turns: 0,
         total_ticks: 0,
@@ -959,9 +962,14 @@ finalize_attempt = |m, outcome, cause| {
         outcome,
     })
     cleared = match outcome { Cleared => Bool.True, _ => Bool.False }
-    shards = match Progression.compute_meta_reward(m.floor, m.heat_level, cleared) {
-        Ok(n) => n
-        Err(_) => m.floor * 10
+    # Abandoning pays nothing: shards are earned by dying deep or clearing,
+    # not by stair-rushing and resetting (meta-farm).
+    shards = match outcome {
+        Abandoned => 0
+        _ => match Progression.compute_meta_reward(m.floor, m.heat_level, cleared) {
+            Ok(n) => n
+            Err(_) => m.floor * 10
+        }
     }
     prof1 = Progression.earn_currency(m.profile, shards)
     prof2 = if cleared { Progression.advance_ascension(prof1, m.heat_level) } else { prof1 }
@@ -1112,15 +1120,15 @@ strike_enemy = |m, target, scale_pct, magic_pierce| {
     }
 }
 
-attack_boss : Model, U64 -> Model
-attack_boss = |m, scale_pct| match m.boss {
+attack_boss : Model, U64, Bool -> Model
+attack_boss = |m, scale_pct, magic_pierce| match m.boss {
     ActiveBoss(fight0) => {
         hero_c : Combat.Combatant
         hero_c = {
             id: "p1",
             name: class_label(m.class_id),
             health: m.health,
-            attack: effective_attack(m),
+            attack: if magic_pierce { effective_attack(m) + effective_magic(m) } else { effective_attack(m) },
             defense: effective_defense(m),
             speed: effective_speed(m),
             target_priority: Frontline,
@@ -1235,7 +1243,7 @@ tick_enemies_and_boss = |m| {
             match m2.boss {
                 ActiveBoss(fight0) => {
                     dist = manhattan(m2.px, m2.py, boss_x, boss_y)
-                    if dist <= 6 or fight0.tick > 0 {
+                    if dist <= 6 {
                         hero_c : Combat.Combatant
                         hero_c = {
                             id: "p1",
@@ -1363,7 +1371,7 @@ try_step = |m, dx, dy| {
         if cell == "#" {
             { ..m, notice: "Wall blocks the way." }
         } else if boss_here {
-            attack_boss(m, 100)
+            attack_boss(m, 100, Bool.False)
         } else {
             match find_enemy_at(m.enemies, nx, ny) {
                 Ok(foe) => strike_enemy(m, foe, 100, Bool.False)
@@ -1373,7 +1381,9 @@ try_step = |m, dx, dy| {
                     } else if cell == ">" {
                         match m.boss {
                             ActiveBoss(_) => { ..m, notice: "Defeat the floor boss (B) to unlock >!" }
-                            _ => {
+                            _ => if sat_sub(m.kills, m.kills_at_floor_start) < 2 {
+                                { ..m, notice: "Abyssal ward seals >: slay 2 foes on this floor first (${sat_sub(m.kills, m.kills_at_floor_start).to_str()}/2)." }
+                            } else {
                                 if m.floor >= max_floor {
                                     finalize_attempt(m, Cleared, "")
                                 } else {
@@ -1482,7 +1492,7 @@ use_skill = |m| {
             Ok(h1) => {
                 sh = Health.restore_shield(h1, 8)
                 base = { ..m, health: sh.state, notice: "Aegis Bash! +${sh.restored.to_str()} shield." }
-                if boss_near { attack_boss(base, 130) }
+                if boss_near { attack_boss(base, 130, Bool.False) }
                 else {
                     match nearest {
                         Some(e) => strike_enemy(base, e, 130, Bool.False)
@@ -1495,7 +1505,7 @@ use_skill = |m| {
             Err(_) => { ..m, notice: "Need 8 mana for Void Bolt." }
             Ok(h1) => {
                 base = { ..m, health: h1, notice: "Void Bolt fizzles into shadow." }
-                if boss_near { attack_boss(base, 165) }
+                if boss_near { attack_boss(base, 165, Bool.True) }
                 else {
                     match nearest {
                         Some(e) => strike_enemy(base, e, 145, Bool.True)
@@ -1509,7 +1519,7 @@ use_skill = |m| {
             Ok(h1) => {
                 h2 = Health.grant_invuln(h1, 2)
                 base = { ..m, health: h2, notice: "Shadow Step! Invulnerable (2t)." }
-                if boss_near { attack_boss(base, 125) }
+                if boss_near { attack_boss(base, 125, Bool.False) }
                 else {
                     match nearest {
                         Some(e) => strike_enemy(base, e, 135, Bool.False)
@@ -1523,7 +1533,7 @@ use_skill = |m| {
             Ok(h1) => {
                 sh = Health.restore_shield(h1, 5)
                 base = { ..m, health: sh.state, notice: "Turret Pulse! +${sh.restored.to_str()} shield." }
-                if boss_near { attack_boss(base, 125) }
+                if boss_near { attack_boss(base, 125, Bool.True) }
                 else {
                     match nearest {
                         Some(e) => strike_enemy(base, e, 125, Bool.True)
@@ -1570,8 +1580,14 @@ use_consumable = |m, raw_id| {
     }
 }
 
+near_merchant : Model -> Bool
+near_merchant = |m| manhattan(m.px, m.py, merchant_x, merchant_y) <= 1
+
 do_talk : Model -> Model
 do_talk = |m| {
+    if !near_merchant(m) {
+        { ..m, notice: "Vespera (M) is not here. Stand next to her to talk/shop." }
+    } else {
     npc0 = Npc.advance_to_tick(m.npc, m.total_ticks)
     ctx : Npc.WorldContext
     ctx = { tick: m.total_ticks, flags: m.quests.flags }
@@ -1589,10 +1605,14 @@ do_talk = |m| {
             process_quest_rewards(m1)
         }
     }
+    }
 }
 
 do_buy : Model, Str -> Model
 do_buy = |m, item_id| {
+    if !near_merchant(m) {
+        { ..m, notice: "Vespera (M) is not here. Stand next to her to buy." }
+    } else {
     match Npc.buy_item(m.npc, item_id, 1, m.gold) {
         Err(ItemNotFound) => { ..m, notice: "Vespera does not sell ${item_id}." }
         Err(InsufficientReputation) => { ..m, notice: "Vespera wants higher reputation for ${item_id}." }
@@ -1618,6 +1638,7 @@ do_buy = |m, item_id| {
                 }
             }
         }
+    }
     }
 }
 
@@ -2011,7 +2032,7 @@ render_panel = |m| match m.panel {
         "RUN HISTORY: ${st.total_runs.to_str()} runs (${st.wins.to_str()}W/${st.losses.to_str()}L/${st.abandoned.to_str()}A) Streak ${st.current_streak.to_str()}/${st.best_streak.to_str()} Deep F${st.deepest_floor.to_str()} Best ${st.best_score.to_str()} Nemesis: ${st.top_nemesis}\nSHARDS: ${m.profile.currency.to_str()} | Max Heat: ${m.profile.max_ascension.to_str()} | Unlocks: ${perks}\nCatalog: iron_heart(40) swift_boots(50) gilded_ledger(60) arcane_well(60) echo_blade(80) soul_aegis(80) deep_sight(100)"
     }
     Help =>
-        "WASD/arrows move & attack | X wait | F skill | Z tonic | use ether/ward\nclass warden|arcanist|scout|artificer | heat 0..20 | unlock <perk>\ninv/i | equip <idx> | unequip <slot> | drop <idx> | talk | shop | buy <id>\nquests/q | ghosts | ledger/stats/perks | abandon | reset"
+        "WASD move & attack | X wait | F skill | Z tonic | use ether/ward\nclass warden|arcanist|scout|artificer | heat 0..20 | unlock <perk>\ninv/i | equip <idx> | unequip <slot> | drop <idx> | talk | shop | buy <id>\nquests/q | ghosts | ledger/stats/perks | abandon | reset"
 }
 
 view : Model -> Str
@@ -2158,7 +2179,7 @@ expect {
 
 # Oracle: NPC talk advances quest objective and grants reputation/gold; buying deducts gold & adds item.
 expect {
-    m0 = init(55)
+    m0 = { ..init(55), px: merchant_x, py: merchant_y - 1 }
     m1 = update(m0, 1, "talk")
     m2 = update(m1, 1, "buy tonic")
     m1.npc.talked_count == 1 and
@@ -2180,7 +2201,7 @@ expect {
                 {
                     # Hit boss hard enough to cross phase threshold.
                     boosted = { ..f5, base_attack: 60 }
-                    hit1 = attack_boss(boosted, 100)
+                    hit1 = attack_boss(boosted, 100, Bool.False)
                     match hit1.boss {
                         ActiveBoss(f2) => f2.current_phase >= 2
                         DefeatedBoss => Bool.True
@@ -2240,4 +2261,23 @@ expect {
         restore("garbage") == init(0) and
         Str.contains(wants(m1), "subscribe") and
         layout(m1, 80, 24) == view(m1)
+}
+
+# Quarter fixes: shop needs the merchant, abandon pays no shards, stairs are
+# warded until 2 floor kills, magic skills hit the boss with magic.
+expect {
+    m0 = init(55)
+    far_buy = update(m0, 1, "buy tonic")
+    far_buy.gold == m0.gold and Inventory.count_by_id(far_buy.inv, "tonic") == Inventory.count_by_id(m0.inv, "tonic") and
+        Str.contains(update(m0, 1, "talk").notice, "not here")
+}
+expect {
+    m0 = { ..init(7), floor: 4 }
+    abandoned = finalize_attempt(m0, Abandoned, "Abandoned")
+    abandoned.profile.currency == m0.profile.currency and abandoned.phase == "abandoned"
+}
+expect {
+    m0 = { ..init(7), px: stairs_x - 1, py: stairs_y }
+    blocked = update(m0, 1, "d")
+    blocked.floor == 1 and Str.contains(blocked.notice, "ward")
 }

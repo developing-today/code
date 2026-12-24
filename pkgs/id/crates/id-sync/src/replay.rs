@@ -264,9 +264,9 @@ pub async fn mirror_page(
     for id in &ids {
         if !graph.contains(id)? {
             let e = pull(graph, endpoint, peer.clone(), id, include_untrusted).await?;
-            result.copied += 1;
+            result.copied = result.copied.saturating_add(1);
             if e.trust != Trust::Pinned {
-                result.quarantined += 1;
+                result.quarantined = result.quarantined.saturating_add(1);
             }
         }
     }

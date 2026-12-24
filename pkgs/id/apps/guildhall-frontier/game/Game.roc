@@ -657,7 +657,11 @@ update = |m, seat, raw_line| {
     if line == "" {
         m
     } else if line == "reset" {
-        init(m.seed)
+        # Only a registered adventurer can wipe the world.
+        match find_player_by_seat(m.players, seat) {
+            Ok(_) => init(m.seed)
+            Err(_) => { ..m, notice: "Register first: only a registered adventurer can reset the world." }
+        }
     } else {
         recorded = { ..m, clock_ms: m.clock_ms + 1200, history: List.append(m.history, { seat, cmd: line }) }
         tokens = split_words(line)
@@ -671,6 +675,7 @@ update = |m, seat, raw_line| {
             "quest" => cmd_quest(recorded, seat, args)
             "quests" => cmd_quest(recorded, seat, ["list"])
             "inv" => cmd_inv(recorded, seat)
+            "use" => cmd_use(recorded, seat, args)
             "equip" => cmd_equip(recorded, seat, args)
             "unequip" => cmd_unequip(recorded, seat, args)
             "trade" => cmd_trade(recorded, seat, args)
@@ -807,6 +812,9 @@ cmd_talk = |m, seat, args| match find_player_by_seat(m.players, seat) {
         match find_npc(m.npcs, npc_id) {
             Err(_) => { ..m, notice: "NPC '${npc_id}' not found. NPCs: herald, quartermaster, broker, scout, warden, master." }
             Ok(npc) => {
+                if npc.def.default_location != p.zone {
+                    { ..m, notice: "${npc.def.name} is at ${zone_label(npc.def.default_location)}, not ${zone_label(p.zone)}. Travel there to talk." }
+                } else {
                 scheduled = Npc.advance_to_tick(npc, m.tick)
                 ctx : Npc.WorldContext
                 ctx = { tick: m.tick, flags: p.journal.flags }
@@ -823,6 +831,31 @@ cmd_talk = |m, seat, args| match find_player_by_seat(m.players, seat) {
                             notice: "${bumped.def.name}: \"${res.line.text}\"",
                         }
                     }
+                }
+                }
+            }
+        }
+    }
+}
+
+cmd_use : Model, U64, List(Str) -> Model
+cmd_use = |m, seat, args| match find_player_by_seat(m.players, seat) {
+    Err(_) => { ..m, notice: "Register first: register <handle> <class>" }
+    Ok(p) => {
+        item_id = ascii_lower_str(List.get(args, 0) ?? "")
+        if item_id != "health_potion" {
+            { ..m, notice: "Usage: use health_potion" }
+        } else if Inventory.count_by_id(p.inventory, "health_potion") == 0 {
+            { ..m, notice: "No health_potion in your bag. Buy one from the quartermaster." }
+        } else if p.health.hp >= p.health.max_hp {
+            { ..m, notice: "Already at full HP; potion saved." }
+        } else {
+            match Inventory.remove_item(p.inventory, "health_potion", 1) {
+                Err(_) => { ..m, notice: "Cannot use health_potion." }
+                Ok(inv2) => {
+                    healed = Health.heal(p.health, 40)
+                    updated = { ..p, inventory: inv2, health: healed.state }
+                    { ..m, players: replace_player(m.players, updated), notice: "Drank health_potion: +${U64.to_str(healed.restored)} HP (${U64.to_str(healed.state.hp)}/${U64.to_str(healed.state.max_hp)})." }
                 }
             }
         }
@@ -1488,12 +1521,19 @@ cmd_boss = |m, seat, args| {
             }
         }
         "reset" => {
-            fresh = List.fold(m.players, init_boss(m.seed + m.tick + m.boss_defeats + 1), |b, p| ensure_party_member(b, p))
-            { ..m, boss: fresh, notice: "A fresh Ashen Colossus rises at the Citadel Gate!" }
+            if m.boss.status == Active {
+                { ..m, notice: "The Colossus still stands (${U64.to_str(m.boss.boss.health.hp)} HP). Finish the fight before 'boss reset'." }
+            } else {
+                fresh = List.fold(m.players, init_boss(m.seed + m.tick + m.boss_defeats + 1), |b, p| ensure_party_member(b, p))
+                { ..m, boss: fresh, notice: "A fresh Ashen Colossus rises at the Citadel Gate!" }
+            }
         }
         "attack" => match find_player_by_seat(m.players, seat) {
             Err(_) => { ..m, notice: "Register first: register <handle> <class>" }
             Ok(p) => {
+                if p.zone != zone_citadel {
+                    { ..m, notice: "The Ashen Colossus is at the Citadel Gate. Travel there to fight it." }
+                } else {
                 prepped = ensure_party_member(m.boss, p)
                 match Combat.boss_party_attack(prepped, p.profile.handle, 100) {
                     Err(FightEnded) => { ..m, notice: "Boss fight ended (${boss_status_label(prepped.status)}). Run 'boss reset' to respawn." }
@@ -1516,14 +1556,15 @@ cmd_boss = |m, seat, args| {
                                     { ..pl, journal: j1 }
                                 }
                             })
-                            next_bank = transfer_safe(m.auction.bank, gold_code, treasury_account, p.profile.handle, 200, "boss:bounty")
+                            bounty = if m.boss_defeats == 0 { 200 } else { 0 }
+                            next_bank = transfer_safe(m.auction.bank, gold_code, treasury_account, p.profile.handle, bounty, "boss:bounty")
                             {
                                 ..m,
                                 boss: res.fight,
                                 boss_defeats: m.boss_defeats + 1,
                                 players: rewarded_players,
                                 auction: { ..m.auction, bank: next_bank },
-                                notice: "@${p.profile.handle} dealt ${U64.to_str(res.damage)} and SLEW the Ashen Colossus! +200 GOLD, Loot: ${Str.join_with(loot_names, ", ")}",
+                                notice: "@${p.profile.handle} dealt ${U64.to_str(res.damage)} and SLEW the Ashen Colossus! +${U64.to_str(bounty)} GOLD${if bounty == 0 { " (bounty already claimed)" } else { "" }}, Loot: ${Str.join_with(loot_names, ", ")}. VICTORY - the gate stands open! Score in status; reset to play again.",
                             }
                         } else {
                             with_tele = match res.fight.telegraph {
@@ -1542,14 +1583,19 @@ cmd_boss = |m, seat, args| {
                             } else {
                                 ""
                             }
+                            synced_p = match List.find_first(after_tick.party, |c| c.id == p.profile.handle) {
+                                Ok(c) => { ..updated_p0, health: c.health }
+                                Err(_) => updated_p0
+                            }
                             {
                                 ..m,
                                 boss: after_tick,
-                                players: replace_player(m.players, updated_p0),
+                                players: replace_player(m.players, synced_p),
                                 notice: "@${p.profile.handle} struck Ashen Colossus for ${U64.to_str(res.damage)} dmg (HP ${U64.to_str(after_tick.boss.health.hp)}/${U64.to_str(after_tick.boss.health.max_hp)}).${phase_msg}",
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1571,6 +1617,10 @@ cmd_duel = |m, seat, args| match find_player_by_seat(m.players, seat) {
                     Ok(opp) => {
                         if opp.profile.handle == p.profile.handle {
                             { ..m, notice: "Cannot duel yourself." }
+                        } else if stake > Currency.balance_of(m.auction.bank, p.profile.handle, gold_code) or stake > Currency.balance_of(m.auction.bank, opp.profile.handle, gold_code) {
+                            { ..m, notice: "Duel stake ${U64.to_str(stake)} GOLD exceeds a duelist's balance; challenge rejected." }
+                        } else if match m.duel { Active(d) => d.outcome == Pending, None => Bool.False } {
+                            { ..m, notice: "A duel is already in progress; finish it first." }
                         } else {
                             match Combat.new_duel(player_to_combatant(p), player_to_combatant(opp), stake, 10, m.seed + m.tick) {
                                 Err(_) => { ..m, notice: "Could not start duel." }
@@ -1613,18 +1663,24 @@ cmd_duel = |m, seat, args| match find_player_by_seat(m.players, seat) {
             }
             "attack" => match m.duel {
                 None => { ..m, notice: "No active duel." }
-                Active(d) => match Combat.duel_step_round(d) {
+                Active(d) => if p.profile.handle != d.challenger.id and p.profile.handle != d.opponent.id {
+                    { ..m, notice: "Only the duelists (@${d.challenger.id} vs @${d.opponent.id}) can fight this duel." }
+                } else { match Combat.duel_step_round(d) {
                     Err(DuelNotActive) => { ..m, notice: "Duel is not active (status: ${duel_status_label(d.status)})." }
                     Ok(next_d) => finalize_or_update_duel(m, next_d)
-                }
+                } }
             }
             "forfeit" => match m.duel {
                 None => { ..m, notice: "No active duel." }
                 Active(d) => {
+                    if p.profile.handle != d.challenger.id and p.profile.handle != d.opponent.id {
+                        { ..m, notice: "Only a duelist can forfeit this duel." }
+                    } else {
                     side = if p.profile.handle == d.challenger.id { Challenger } else { Opponent }
                     match Combat.duel_forfeit(d, side) {
                         Err(_) => { ..m, notice: "Duel is already over." }
                         Ok(next_d) => finalize_or_update_duel(m, next_d)
+                    }
                     }
                 }
             }
@@ -1666,7 +1722,7 @@ finalize_or_update_duel = |m, d| match d.outcome {
         })
         {
             ..m,
-            duel: Active(d),
+            duel: None,
             players: next_players,
             auction: { ..m.auction, bank: next_bank },
             notice: "Duel over! Winner: @${winner_id} (stake paid: ${U64.to_str(out.stake_paid)} GOLD).",
@@ -1910,6 +1966,9 @@ cmd_tick = |m, args| {
     { ..m, tick: next_tick, npcs: next_npcs, notice: "World tick advanced to ${U64.to_str(next_tick)}." }
 }
 
+player_score : PlayerState -> U64
+player_score = |p| p.journal.total_xp + p.boss_damage + p.trades_completed * 50 + p.wins * 100
+
 cmd_status : Model, U64 -> Model
 cmd_status = |m, seat| match find_player_by_seat(m.players, seat) {
     Err(_) => { ..m, notice: "No character on seat ${U64.to_str(seat)}. Register with: register <handle> <class>" }
@@ -1922,7 +1981,7 @@ cmd_status = |m, seat| match find_player_by_seat(m.players, seat) {
         }
         {
             ..m,
-            notice: "@${p.profile.handle} (${Identity.archetype_label(p.profile.archetype)}) @ ${zone_label(p.zone)} | HP ${U64.to_str(p.health.hp)}/${U64.to_str(p.health.max_hp)} | ${U64.to_str(gold)} GOLD, ${U64.to_str(gems)} GEMS, ${shards} | W:${U64.to_str(p.wins)} L:${U64.to_str(p.losses)} BossDmg:${U64.to_str(p.boss_damage)}",
+            notice: "@${p.profile.handle} (${Identity.archetype_label(p.profile.archetype)}) @ ${zone_label(p.zone)} | HP ${U64.to_str(p.health.hp)}/${U64.to_str(p.health.max_hp)} | Score ${U64.to_str(player_score(p))} (XP ${U64.to_str(p.journal.total_xp)}) | ${U64.to_str(gold)} GOLD, ${U64.to_str(gems)} GEMS, ${shards} | W:${U64.to_str(p.wins)} L:${U64.to_str(p.losses)} BossDmg:${U64.to_str(p.boss_damage)}${if m.boss_defeats > 0 { " | VICTORY: Colossus slain x${U64.to_str(m.boss_defeats)}" } else { "" }}",
         }
     }
 }
@@ -1938,7 +1997,7 @@ cmd_who = |m| {
 }
 
 help_text : Str
-help_text = "Cmds: register <h> <class> | travel <zone> | talk <npc> | buy <item> [n] | quest list|accept|progress | inv | equip <item> | unequip <slot> | trade open|offer|lock|confirm|cancel | ah list|bid|buyout|settle|search | boss status|attack|reset | duel challenge|accept|attack|forfeit | team battle | guild create|invite|join|ready | say <ch> <msg> | dm <h> <msg> | tick [n]"
+help_text = "Goal: quest, gear up, slay the Ashen Colossus at the Citadel Gate. Cmds: register <h> <class> | travel <zone> | talk <npc> | buy <item> [n] | use health_potion | status | quest list|accept|progress | inv | equip <item> | unequip <slot> | trade open|offer|lock|confirm|cancel | ah list|bid|buyout|settle|search | boss status|attack|reset | duel challenge|accept|attack|forfeit | team battle | guild create|invite|join|ready | say <ch> <msg> | dm <h> <msg> | tick [n]"
 
 # --- Views, Wants & Records JSON ---
 
@@ -1952,7 +2011,7 @@ view = |m| {
     } else {
         parts = List.map(m.players, |p| {
             g = Currency.balance_of(m.auction.bank, p.profile.handle, gold_code)
-            "@${p.profile.handle}(${Identity.archetype_label(p.profile.archetype)}@${p.zone},${U64.to_str(g)}g)"
+            "@${p.profile.handle}(${Identity.archetype_label(p.profile.archetype)}@${p.zone},${U64.to_str(g)}g,score ${U64.to_str(player_score(p))},HP ${U64.to_str(p.health.hp)}/${U64.to_str(p.health.max_hp)})"
         })
         "Adventurers: ${Str.join_with(parts, " ")}"
     }
@@ -2538,4 +2597,27 @@ expect {
         Str.contains(rec, "\"graph\"") and
         Str.contains(rec, "\"market_summary\"") and
         restore("garbage") == init(0)
+}
+
+# Quarter fixes: zones gate talk/boss, score is visible, duel griefing closed,
+# boss bounty is first-kill only, unregistered seats cannot wipe the world.
+expect {
+    m1 = run_script(init(7), [{ seat: 1, cmd: "register alice warrior" }])
+    talk_far = update(m1, 1, "talk warden")
+    boss_far = update(m1, 1, "boss attack")
+    Str.contains(talk_far.notice, "Citadel") and Str.contains(boss_far.notice, "Citadel") and
+        Str.contains(update(m1, 1, "status").notice, "Score") and
+        Str.contains(update(m1, 9, "reset").notice, "Register first")
+}
+expect {
+    m1 = run_script(init(7), [
+        { seat: 1, cmd: "register alice warrior" },
+        { seat: 2, cmd: "register bob mage" },
+        { seat: 3, cmd: "register carol rogue" },
+    ])
+    rich_stake = update(m1, 1, "duel challenge bob 99999")
+    started = run_script(m1, [{ seat: 1, cmd: "duel challenge bob 25" }, { seat: 2, cmd: "duel accept" }])
+    bystander = update(started, 3, "duel forfeit")
+    Str.contains(rich_stake.notice, "stake") and Str.contains(bystander.notice, "duelist") and
+        (match bystander.duel { Active(_) => Bool.True, None => Bool.False })
 }

@@ -91,7 +91,6 @@ fn ensure_regular_or_absent(path: &Path) -> std::io::Result<Option<std::fs::Meta
     }
 }
 
-
 fn is_safe_command_word(arg: &str) -> bool {
     !arg.is_empty()
         && !arg.starts_with('-')
@@ -321,8 +320,8 @@ mod tests {
         let valid = record("fleet", &["queue".into(), "list".into()], 0, 5);
         assert!(verify_ledger_line(&valid.to_string()).is_ok());
 
-        assert!(verify_ledger_line("{"schema":"wrong/v9","at_unix_ms":1,"invoked_as":"fleet","exit_code":0,"duration_ms":1}").is_err());
-        assert!(verify_ledger_line("{"schema":"fleet-invocation/v1","at_unix_ms":-1,"invoked_as":"fleet","exit_code":0,"duration_ms":1}").is_err());
+        assert!(verify_ledger_line(r#"{"schema":"wrong/v9","at_unix_ms":1,"invoked_as":"fleet","exit_code":0,"duration_ms":1}"#).is_err());
+        assert!(verify_ledger_line(r#"{"schema":"fleet-invocation/v1","at_unix_ms":-1,"invoked_as":"fleet","exit_code":0,"duration_ms":1}"#).is_err());
         assert!(verify_ledger_line(&format!("{valid}\nextra")).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
