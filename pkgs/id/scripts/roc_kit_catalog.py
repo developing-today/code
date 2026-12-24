@@ -142,9 +142,10 @@ def fixture_package_aliases(source):
 
 def package_inventory(root):
     """Report package manifests and observed fixture paths, not test verdicts."""
-    from roc_package_import_policy import inspect_packages
+    from roc_package_import_policy import inspect_packages, required_package_findings
 
-    inspected, violations = inspect_packages(root / "packages")
+    inspected, scan_findings = inspect_packages(root / "packages")
+    violations = [*scan_findings, *required_package_findings(inspected)]
     if violations:
         raise ValueError("Roc package inventory found policy or manifest issues:\n" + "\n".join(violations))
     observations = {name: (policy, imports) for name, policy, imports in inspected}
@@ -197,6 +198,8 @@ def show_packages(root, args):
         rows = selected
     if args.without_consumers:
         rows = [row for row in rows if not row["consumer_manifests"]]
+    elif args.consumer_manifest:
+        rows = [row for row in rows if args.consumer_manifest in row["consumer_manifests"]]
     if args.json:
         print(json.dumps(rows, indent=2))
     else:
@@ -228,7 +231,14 @@ def matching_members(row, terms):
             selected.append(signature)
     if not selected and all(term in summary for term in remaining):
         return row["signatures"]
-    return selected or None
+    # A qualified member query ("History.undo") names one member exactly, so
+    # prefer it over members that merely start with it (undo_depth).
+    exact = [
+        signature for signature in selected
+        if any(f"{name}.{signature}".casefold().startswith(f"{term} :")
+               for name in names for term in remaining)
+    ]
+    return exact or selected or None
 
 
 def show(root, args):
@@ -344,13 +354,19 @@ def _inspect_roc_support(app_dir, program):
         ("snapshot :" in blob and "restore :" in blob)
         or ("RunEnvelope.encode_snapshot" in blob and "RunEnvelope.decode_snapshot" in blob)
     )
-    has_app_result = bool(
+    # Midway games delegate the app_result JSON to the shared record encoder.
+    midway_completion = (
+        "packages/id-midway-kit/package.roc" in blob
+        and "import kit.Record" in blob
+        and "Record.completion(" in blob
+    )
+    has_app_result = midway_completion or bool(
         re.search(
             r'(?:key:\s*"app_result"|\\"app_result\\":|"app_result":|RunEnvelope\.encode_run_records)',
             blob,
         )
     )
-    result_kind = _inspect_result_kind(blob, has_app_result)
+    result_kind = "completion" if midway_completion else _inspect_result_kind(blob, has_app_result)
     return {
         "has_seed": has_seed,
         "has_settings": has_settings,

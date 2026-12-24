@@ -1,5 +1,13 @@
-//! Canonical ABI for the closed, synchronous flight.run export.
-//! The adapter owns only the transfer buffers. Roc owns the live model.
+//! Canonical ABI for the closed, synchronous `id:flock` `flight.run` export
+//! (`wit/world.wit`) backed by a `roc-web-wasm` ABI v1 guest
+//! (`../roc-web-wasm/ABI.md`).
+//!
+//! Imports 8 `web_*` symbols (`web_abi_version`, `web_init`, `web_alloc`,
+//! `web_free`, `web_restore`, `web_update`, `web_view`, `web_out_len`),
+//! traps if `web_abi_version() != 1` before `web_init`/`web_restore`, and
+//! checks `wasm32` record layouts (`Input` 32B, `Output` 24B, `Result` 12B)
+//! at `comptime`. The adapter owns only the transfer buffers; Roc owns the
+//! live model.
 const std = @import("std");
 extern "roc" fn web_abi_version() u32;
 extern "roc" fn web_init(seed: u64) usize;

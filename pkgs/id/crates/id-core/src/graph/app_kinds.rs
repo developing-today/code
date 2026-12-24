@@ -213,7 +213,10 @@ impl fmt::Display for AppKindError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::PageOutOfRange { requested, ceiling } => {
-                write!(f, "initial page {requested} outside 1 to the ceiling {ceiling}")
+                write!(
+                    f,
+                    "initial page {requested} outside 1 to the ceiling {ceiling}"
+                )
             }
             Self::MissingCapability(cap) => {
                 write!(f, "app kind requires capability {cap}, which is not held")

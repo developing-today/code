@@ -3,6 +3,8 @@ id = "skat"
 name = "Skat"
 version = "0.1.0"
 description = "Three-seat Skat with the 32-card deck: the bidding auction, the skat exchange, suit, grand and null contracts, ramsch when every seat passes, game-value scoring and per-viewer hands."
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

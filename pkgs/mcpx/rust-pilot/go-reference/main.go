@@ -115,7 +115,7 @@ func main() {
 	mux.HandleFunc("GET /_pilot/contract", func(w http.ResponseWriter, _ *http.Request) {
 		contract := map[string]any{}
 		for key, method := range map[string]string{"initialize": "initialize", "tools": "tools/list", "resources": "resources/list", "prompts": "prompts/list"} {
-			params := map[string]any{}
+			var params map[string]any
 			if method == "initialize" {
 				params = map[string]any{"protocolVersion": "2026-07-28", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "rust-pilot-replay", "version": "1"}}
 			} else {

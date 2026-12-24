@@ -46,6 +46,53 @@ function ensurePlacesSchema(sql){
   if(!cols.has('transfer_token'))sql.exec('ALTER TABLE places ADD COLUMN transfer_token TEXT')
   if(!cols.has('committed_transfer_token'))sql.exec('ALTER TABLE places ADD COLUMN committed_transfer_token TEXT')
   sql.exec('CREATE TABLE IF NOT EXISTS place_lookup_rates(actor TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)')
+  ensurePlaceCounts(sql)
+}
+
+// Rooms per status, kept by triggers so the quota check on every new
+// allocation reads one small table instead of counting the whole directory
+// (#27793). A store that cannot create triggers counts the table instead.
+const countedStores=new WeakMap()
+const COUNT_TRIGGERS=['places_count_insert','places_count_delete','places_count_status']
+function ensurePlaceCounts(sql){
+  if(countedStores.has(sql))return
+  let counted=false
+  try{
+    sql.exec('CREATE TABLE IF NOT EXISTS place_counts(status TEXT PRIMARY KEY, n INTEGER NOT NULL)')
+    const present=new Set([...sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='places'")].map(r=>r.name))
+    if(!COUNT_TRIGGERS.every(name=>present.has(name))){
+      for(const name of COUNT_TRIGGERS)sql.exec(`DROP TRIGGER IF EXISTS ${name}`)
+      sql.exec(`CREATE TRIGGER places_count_insert AFTER INSERT ON places BEGIN
+        INSERT INTO place_counts(status,n) VALUES(NEW.status,1) ON CONFLICT(status) DO UPDATE SET n=n+1;
+      END`)
+      sql.exec(`CREATE TRIGGER places_count_delete AFTER DELETE ON places BEGIN
+        UPDATE place_counts SET n=n-1 WHERE status=OLD.status;
+      END`)
+      sql.exec(`CREATE TRIGGER places_count_status AFTER UPDATE OF status ON places WHEN OLD.status IS NOT NEW.status BEGIN
+        UPDATE place_counts SET n=n-1 WHERE status=OLD.status;
+        INSERT INTO place_counts(status,n) VALUES(NEW.status,1) ON CONFLICT(status) DO UPDATE SET n=n+1;
+      END`)
+      // Rows written before the triggers existed are counted once, here.
+      sql.exec('DELETE FROM place_counts')
+      sql.exec('INSERT INTO place_counts(status,n) SELECT status,count(*) FROM places GROUP BY status')
+    }
+    counted=true
+  }catch{counted=false}
+  countedStores.set(sql,counted)
+}
+
+function placeCounts(sql){
+  let rows=null
+  // A rolled-back first transaction can take the count table with it: count
+  // the directory this once and set the triggers up again next time.
+  if(countedStores.get(sql)){
+    try{rows=[...sql.exec('SELECT status,n FROM place_counts')]}catch{countedStores.delete(sql)}
+  }
+  rows??=[...sql.exec('SELECT status,count(*) AS n FROM places GROUP BY status')]
+  const by=Object.fromEntries(rows.map(r=>[r.status,r.n]))
+  const transferred=by.transferred??0
+  const total=rows.reduce((sum,r)=>sum+r.n,0)-transferred
+  return {total,active:by.active??0,deleted:by.deleted??0,transferred}
 }
 
 function checkLookupRate(sql,actor,now,limit=DEFAULT_LOOKUP_LIMIT){
@@ -75,10 +122,7 @@ export function directory(sql,request,opts={}){
 
   if(path==='/quota'){
     if(actor!==null&&!address(actor))return DENIED_RESPONSE()
-    const total=[...sql.exec("SELECT count(*) AS n FROM places WHERE status!='transferred'")][0].n
-    const active=[...sql.exec("SELECT count(*) AS n FROM places WHERE status='active'")][0].n
-    const deleted=[...sql.exec("SELECT count(*) AS n FROM places WHERE status='deleted'")][0].n
-    const transferred=[...sql.exec("SELECT count(*) AS n FROM places WHERE status='transferred'")][0].n
+    const {total,active,deleted,transferred}=placeCounts(sql)
     return Response.json({count:total,active,deleted,transferred,quota})
   }
   if(!address(owner)||!address(actor))return DENIED_RESPONSE()
@@ -91,7 +135,7 @@ export function directory(sql,request,opts={}){
     if(actor===owner){
       if(!existing){
         if(request.headers.get('X-Super-Check-Only')==='1')return DENIED_RESPONSE()
-        const total=[...sql.exec("SELECT count(*) AS n FROM places WHERE status!='transferred'")][0].n
+        const {total}=placeCounts(sql)
         if(total>=quota)return new Response('Place quota reached',{status:507})
         sql.exec("INSERT INTO places(owner,created_at,updated_at,status,rev,deleted_at,name) VALUES(?,?,?,'active',0,NULL,'Side room')",owner,now,now)
       }
@@ -302,6 +346,18 @@ export function visible(place,actor){
   return out
 }
 
+// Apply the same evidence requirements to arrivals and connected guests.
+// A balance check is read-only. Only the authority supplies entitlements.
+function missingEntitlement(place,actor,context){
+  if(place.minCoins>0){
+    const coins=context?.coinBalance?.(actor)
+    if(!Number.isSafeInteger(coins)||coins<place.minCoins)return {allowed:false,ticket:null,reason:'coins_required'}
+  }
+  if(place.requiredAchievements?.some(id=>context?.hasAchievement?.(actor,id)!==true))return {allowed:false,ticket:null,reason:'achievement_required'}
+  if(place.requiredTitles?.some(title=>context?.hasTitle?.(actor,title)!==true))return {allowed:false,ticket:null,reason:'title_required'}
+  return null
+}
+
 export function evaluateAccess(place,actor,credentials={},context={}){
   if(typeof actor==='string'&&(isNpcId(actor)||isReservedServiceId(actor)))
     return {allowed:false,ticket:null,reason:'npc_forbidden'}
@@ -329,20 +385,8 @@ export function evaluateAccess(place,actor,credentials={},context={}){
       if(!verifyPassword(rawPw,place.passwordHash))return {allowed:false,ticket:null,reason:'password_invalid'}
     }
   }
-  if(place.minCoins>0){
-    const coins=Number(context?.coinBalance?.(actor)??0)
-    if(!Number.isFinite(coins)||coins<place.minCoins)return {allowed:false,ticket:null,reason:'coins_required'}
-  }
-  if(Array.isArray(place.requiredAchievements)&&place.requiredAchievements.length){
-    for(const id of place.requiredAchievements){
-      if(context?.hasAchievement?.(actor,id)!==true)return {allowed:false,ticket:null,reason:'achievement_required'}
-    }
-  }
-  if(Array.isArray(place.requiredTitles)&&place.requiredTitles.length){
-    for(const title of place.requiredTitles){
-      if(context?.hasTitle?.(actor,title)!==true)return {allowed:false,ticket:null,reason:'title_required'}
-    }
-  }
+  const refusal=missingEntitlement(place,actor,context)
+  if(refusal)return refusal
   return {allowed:true,ticket:inviteOk?place.epoch:0,pwEpoch:place.pwEpoch??0,reason:'ok'}
 }
 
@@ -380,14 +424,7 @@ export function permits(place,actor,ticket,context){
   }else if(place.passwordHash&&(place.pwEpoch??0)>0){
     return false
   }
-  if(place.minCoins>0&&context?.coinBalance&&(Number(context.coinBalance(actor)??0)<place.minCoins))return false
-  if(Array.isArray(place.requiredAchievements)&&place.requiredAchievements.length&&context?.hasAchievement){
-    if(place.requiredAchievements.some(id=>context.hasAchievement(actor,id)!==true))return false
-  }
-  if(Array.isArray(place.requiredTitles)&&place.requiredTitles.length&&context?.hasTitle){
-    if(place.requiredTitles.some(t=>context.hasTitle(actor,t)!==true))return false
-  }
-  return true
+  return context?.roleDenied!==true&&!missingEntitlement(place,actor,context)
 }
 
 export function admitted(place,actor,hash,credentials={},context={}){
@@ -479,6 +516,8 @@ function normalizePetname(value){
   return Array.from(text).length<=20&&/^[\p{L}\p{N}][\p{L}\p{M}\p{N} _'’-]*$/u.test(text)?text:null
 }
 
+export const PETNAME_PAGE=256
+
 export function openFriends(sql){
   sql.exec(`CREATE TABLE IF NOT EXISTS friend_edges(
     owner TEXT NOT NULL,
@@ -561,15 +600,24 @@ export function openFriends(sql){
     const items=rows.slice(0,cap).map(r=>({peer:r.peer,pet:r.pet,updatedAt:r.updated_at}))
     return {items,nextCursor:hasMore?items.at(-1).peer:null}
   }
-  function exportPetnamesJsonl(owner){
+  // Export one page at most as large as an import, so every page can be
+  // imported again as it is, and a 6,400-entry book never loads in one read.
+  function exportPetnamesJsonl(owner,{cursor='',limit=PETNAME_PAGE}={}){
     if(!address(owner))return {error:'Invalid account.'}
-    const rows=[...sql.exec('SELECT peer,pet FROM friend_petnames WHERE owner=? ORDER BY peer',owner)]
-    return {jsonl:rows.map(r=>JSON.stringify({owner,peer:r.peer,pet:r.pet})).join('\n'),count:rows.length}
+    const cap=Math.max(1,Math.min(PETNAME_PAGE,Number.isInteger(limit)?limit:PETNAME_PAGE))
+    const rows=[...sql.exec('SELECT peer,pet FROM friend_petnames WHERE owner=? AND peer>? ORDER BY peer LIMIT ?',
+      owner,typeof cursor==='string'?cursor:'',cap+1)]
+    const page=rows.slice(0,cap)
+    return {
+      jsonl:page.map(r=>JSON.stringify({owner,peer:r.peer,pet:r.pet})).join('\n'),
+      count:page.length,
+      nextCursor:rows.length>cap?page.at(-1).peer:null,
+    }
   }
   function importPetnamesJsonl(owner,jsonl,now=Date.now()){
     if(!address(owner)||typeof jsonl!=='string')return {error:'Invalid import.'}
     const lines=jsonl.split('\n').map(l=>l.trim()).filter(Boolean)
-    if(lines.length>256)return {error:'Import exceeds 256 entries.'}
+    if(lines.length>PETNAME_PAGE)return {error:`Import exceeds ${PETNAME_PAGE} entries.`}
     // Validate every line before mutating SQLite so malformed input leaves zero partial writes.
     const parsed=[]
     for(const line of lines){
@@ -619,7 +667,7 @@ export async function friendsRoute(sql,request,now=Date.now(),storage=null){
     if(op==='list')return Response.json(store.list(actor,{cursor:body.cursor,limit:body.limit}))
     if(op==='set_petname')return Response.json(store.setPetname(actor,body.peer,body.pet,now))
     if(op==='list_petnames')return Response.json(store.listPetnames(actor,{cursor:body.cursor,limit:body.limit}))
-    if(op==='export_petnames')return Response.json(store.exportPetnamesJsonl(actor))
+    if(op==='export_petnames')return Response.json(store.exportPetnamesJsonl(actor,{cursor:body.cursor,limit:body.limit}))
     if(op==='import_petnames')return Response.json(store.importPetnamesJsonl(actor,body.jsonl,now))
     return DENIED_RESPONSE()
   })

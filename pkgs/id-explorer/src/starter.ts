@@ -57,7 +57,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   const recordable = app && (!/^\/try\/(player|services|platforms)\//.test(app) || launches.has(app));
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
-  const superPage = url.pathname === "/try/super/";
+  const superPage = url.pathname === "/try/super/" || url.pathname === "/try/super/index.html";
   const embedded =
     [
       "/try/",
@@ -97,7 +97,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     [
       "default-src 'none'",
       "script-src 'self' 'wasm-unsafe-eval'",
-      superPage ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'",
+      "style-src 'self'",
       // Keep all game pages same-origin. Only an explicitly launched
       // multiplayer worker needs n0's HTTPS latency checks and relay sockets.
       ...([
