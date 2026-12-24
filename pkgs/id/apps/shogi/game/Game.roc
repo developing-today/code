@@ -648,19 +648,23 @@ outcome = |model| {
     }
 }
 
+legal_names : Model -> List(Str)
+legal_names = |model| List.map(legal_moves(model.pos), usi)
+
 ## Shogi has no hidden information: both hands are public, so every viewer
-## gets the same record.
+## gets the same record. The touch board and the computer opponent choose from
+## `legal_moves`.
 records : Model -> Str
 records = |model| {
     pos = model.pos
-    encode(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("shogi") },
             { key: "seed", value: RocJson.Number(model.seed.to_str()) },
             { key: "sfen", value: RocJson.String(sfen(pos, List.len(model.history))) },
             { key: "turn", value: RocJson.String(if pos.turn == 1 { "sente" } else { "gote" }) },
             { key: "check", value: RocJson.Bool(in_check(pos, pos.turn)) },
-            { key: "legal_moves", value: RocJson.Number(List.len(legal_moves(pos)).to_str()) },
+            { key: "legal_moves", value: RocJson.from_strings(legal_names(model)) },
             { key: "moves", value: RocJson.from_strings(model.history) },
             { key: "status", value: RocJson.String(model.status) },
             { key: "selected", value: RocJson.String(if model.selected == no_selection { "" } else if model.selected >= 100 { "${letter(model.selected - 100)}*" } else { square_name(model.selected) }) },
@@ -675,6 +679,7 @@ records = |model| {
                 ]),
             },
         ]),
+        "{}",
     )
 }
 
@@ -683,7 +688,7 @@ records = |model| {
 ## Canonical complete state: the seed, the move list (USI text and
 ## `resign`) and the selection. The SFEN is kept as a check on the replay.
 snapshot : Model -> Str
-snapshot = |model| encode(
+snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -691,6 +696,7 @@ snapshot = |model| encode(
         { key: "selected", value: RocJson.Number(model.selected.to_str()) },
         { key: "sfen", value: RocJson.String(sfen(model.pos, List.len(model.history))) },
     ]),
+    "{}",
 )
 
 ## Replay the moves from the standard setup; a move that does not apply, a
@@ -698,17 +704,17 @@ snapshot = |model| encode(
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        if number_field(doc, "version") != 1 or !has_numeric_field(doc, "seed") or !has_numeric_field(doc, "selected") {
+        if RocJson.get_number_u64_or(doc, "version", 0) != 1 or !RocJson.has_number_u64(doc, "seed") or !RocJson.has_number_u64(doc, "selected") {
             init(0)
         } else {
-            replayed = List.fold(strings_field(doc, "moves"), { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, move| {
+            replayed = List.fold(RocJson.get_strings_or(doc, "moves", []), { model: init(RocJson.get_number_u64_or(doc, "seed", 0)), ok: Bool.True }, |acc, move| {
                 next = update(acc.model, 0, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            sel = number_field(doc, "selected")
+            sel = RocJson.get_number_u64_or(doc, "selected", 0)
             sel_ok = sel == no_selection or (m.status == "play" and ((sel < 81 and side_of(cell(m.pos.board, sel)) == m.pos.turn) or (sel >= 101 and sel <= 107 and hand_count(m.pos, m.pos.turn, sel - 100) > 0)))
-            consistent = replayed.ok and sel_ok and string_field(doc, "sfen") == sfen(m.pos, List.len(m.history))
+            consistent = replayed.ok and sel_ok and RocJson.get_string_or(doc, "sfen", "") == sfen(m.pos, List.len(m.history))
             if consistent { { ..m, selected: sel } } else { init(0) }
         }
     }
@@ -716,17 +722,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
-field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
-string_field = |json, key| string_value(field(json, key))
-has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
-    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
-    Err(_) => Bool.False
-}
-number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
-number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -744,9 +739,6 @@ at_position = |rows, sente_hand| {
     { ..init(0), pos, keys: [position_key(pos)] }
 }
 
-legal_names : Model -> List(Str)
-legal_names = |model| List.map(legal_moves(model.pos), usi)
-
 listed : List(Str), Str -> Bool
 listed = |names, name| !List.all(names, |n| n != name)
 
@@ -761,6 +753,7 @@ mate_line = ["7g7f", "6c6d", "8h3c+", "5a5b", "3c4c", "5b5a", "4c6a", "5a4b", "G
 ## The standard setup has 30 legal moves and 900 two-ply sequences, the
 ## published perft counts.
 expect List.len(legal_moves(start_pos)) == 30
+expect Str.contains(records(init(0)), "\"legal_moves\":[\"") and Str.contains(records(init(0)), "\"7g7f\"")
 expect perft(start_pos, 2) == 900
 expect sfen(start_pos, 0) == "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1"
 expect init(4) == init(4) and init(4).pos == init(9).pos

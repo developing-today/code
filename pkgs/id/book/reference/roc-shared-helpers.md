@@ -33,8 +33,11 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | --------------------------------------------------------- | --------------------------------------------------------------------------- |
 | Read a member with a fallback                             | `RocJson.get_string_or`, `get_bool_or`, `get_array_or`, `get_u64_or`        |
 | Read a member's number with `U64.from_str`, or a fallback | `RocJson.get_number_u64_or(value, key, fallback)`                           |
+| Whether a member's number reads with `U64.from_str`       | `RocJson.has_number_u64(value, key)`                                        |
+| A number value read with `U64.from_str`, or a fallback    | `RocJson.as_number_u64_or(value, fallback)`                                 |
 | Read a member's number as at most N digits, or a fallback | `RocJson.get_digits_u64_or(value, key, max_digits, fallback)`               |
 | A member, or `Null`                                       | `RocJson.get_or_null(value, key)`                                           |
+| A member's array as strings, or a fallback                | `RocJson.get_strings_or(value, key, fallback)`                              |
 | An array of strings                                       | `RocJson.from_strings(items)`                                               |
 | Encode, or a fallback when too large                      | `RocJson.encode_or(value, fallback)`                                        |
 | Quote a string as a JSON token                            | `JsonText.quote(text)` with `json: "../../../packages/id-json/package.roc"` |

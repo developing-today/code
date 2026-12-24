@@ -191,6 +191,22 @@ To compare the file with a digest obtained separately, add
 produces no report in either mode, even for an internally valid file.
 Matching this pin does not check who supplied the digest or authorize a join.
 
+### Inspect an asset cutoff offline
+
+The repository's `asset_budget_probe` example previews a declared asset slot using measurements you supply. It is not an `id world` subcommand, does not load assets, and does not change or prove the behavior of a deployed shell. Run the example binary from a Fleet build for the revision that owns the manifest:
+
+```sh
+"$PROBE" app.toml example-world main costs.json shell-cutoff.json
+```
+
+The arguments are manifest path, app ID, requested slot ID, costs file, then an optional shell cutoff file. Each input must be a regular file of at most 256 KiB. In this illustrative observation file, `main` and `lite` must correspond to declared slots, and `lite` must be the manifest's fallback for `main`:
+
+```json
+{ "main": { "blob_bytes": 120 }, "lite": { "blob_bytes": 40 } }
+```
+
+With a shell cutoff file containing `{"max_blob_bytes":90}` and no other active cutoffs, the nested `choice.choice` is `fallback` and `primary_shortfalls` records the primary excess. The report says `observations: caller_supplied` and `assets_loaded: false`. App and shell limits apply to both candidates, each with its own slot limit. An omitted observation field is unknown, not zero. If an active limit cannot be assessed for the primary and no definite excess is known, the result is `no_qualified_asset`; the fallback is not used to guess past missing primary evidence. A missing primary observation object or an unknown requested slot is an input error, not a selection result.
+
 ## `join`
 
 Joins a world and chats. Stdin lines are chat; `/input <hex>` sends opaque input. Server frames print as JSON lines on stdout.

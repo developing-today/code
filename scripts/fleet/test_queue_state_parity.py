@@ -9,6 +9,7 @@ appear in emitted output.
 import importlib.util
 import io
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("queue_state_parity.py")
@@ -83,6 +84,8 @@ class CompareTaskIdsTests(unittest.TestCase):
                 "common_ids": 3,
                 "d1_only_ids": 1,
                 "turso_only_ids": 0,
+                "d1_only_task_statuses": {},
+                "turso_only_task_statuses": {},
             },
         )
         self.assertEqual(
@@ -95,6 +98,26 @@ class CompareTaskIdsTests(unittest.TestCase):
             parity.compare_task_ids([1, 1], [1])
         with self.assertRaises(parity.ParityError):
             parity.compare_task_ids([1, "2"], [1])
+
+    def test_task_identity_includes_status_counts_for_unshared_keys(self):
+        actual = parity.compare_task_ids(
+            [1, 2, 3],
+            [2, 4],
+            d1_only_statuses={"done": 1, "claimed": 1},
+            turso_only_statuses={"failed": 1},
+        )
+        self.assertEqual(
+            actual,
+            {
+                "d1_rows": 3,
+                "turso_rows": 2,
+                "common_ids": 1,
+                "d1_only_ids": 2,
+                "turso_only_ids": 1,
+                "d1_only_task_statuses": {"done": 1, "claimed": 1},
+                "turso_only_task_statuses": {"failed": 1},
+            },
+        )
 
 
 class CompareLeaseIdentityTests(unittest.TestCase):
@@ -152,6 +175,90 @@ class CompareLeaseIdentityTests(unittest.TestCase):
             parity.task_status_counts([1], [{"task_id": 1, "status": "unexpected"}]),
             {"unknown": 1},
         )
+
+    def test_nonterminal_task_buckets_count_queue_priority_and_creation_age(self):
+        now = datetime(2026, 12, 24, tzinfo=timezone.utc)
+        actual = parity.nonterminal_task_buckets(
+            [10, 20, 30, 40],
+            [
+                {
+                    "task_id": 10,
+                    "status": "queued",
+                    "queue": "repo-health-code-pilot",
+                    "priority": 15,
+                    "created_at": "2026-12-23T00:00:00Z",
+                },
+                {
+                    "task_id": 20,
+                    "status": "claimed",
+                    "queue": "repo-health-code-pilot",
+                    "priority": 15,
+                    "created_at": "2026-12-23T12:00:00+00:00",
+                },
+                {
+                    "task_id": 30,
+                    "status": "blocked",
+                    "queue": "repo-health-nix-pilot",
+                    "priority": 25,
+                    "created_at": "2026-11-01T00:00:00Z",
+                },
+                {
+                    "task_id": 40,
+                    "status": "done",
+                    "queue": "repo-health-code-pilot",
+                    "priority": 15,
+                    "created_at": "2026-12-23T00:00:00Z",
+                },
+            ],
+            now=now,
+        )
+        self.assertEqual(
+            actual,
+            [
+                {
+                    "queue": "repo-health-code-pilot",
+                    "priority": 15,
+                    "creation_age": "0-1d",
+                    "status": "claimed",
+                    "count": 1,
+                },
+                {
+                    "queue": "repo-health-code-pilot",
+                    "priority": 15,
+                    "creation_age": "1-7d",
+                    "status": "queued",
+                    "count": 1,
+                },
+                {
+                    "queue": "repo-health-nix-pilot",
+                    "priority": 25,
+                    "creation_age": "30d+",
+                    "status": "blocked",
+                    "count": 1,
+                },
+            ],
+        )
+        self.assertNotIn("task_id", str(actual))
+
+    def test_nonterminal_task_buckets_reject_unexpected_or_duplicate_keys(self):
+        row = {
+            "task_id": 10,
+            "status": "claimed",
+            "queue": "repo-health-code-pilot",
+            "priority": 15,
+            "created_at": "2026-12-23T00:00:00Z",
+        }
+        with self.assertRaises(parity.ParityError):
+            parity.nonterminal_task_buckets([10], [row, row])
+        with self.assertRaises(parity.ParityError):
+            parity.nonterminal_task_buckets([10], [{**row, "task_id": 11}])
+
+    def test_nonterminal_task_bucket_queries_are_bounded_and_read_only(self):
+        query = parity.nonterminal_task_bucket_query(list(range(501)))
+        self.assertTrue(query.startswith("SELECT "))
+        self.assertEqual(query.count(","), 504)
+        self.assertIn("queue, priority, created_at FROM tasks", query)
+        self.assertEqual(parity.nonterminal_task_bucket_query([]), "")
 
     def test_duplicate_or_non_integer_lease_keys_are_rejected(self):
         with self.assertRaises(parity.ParityError):
@@ -304,6 +411,19 @@ class MainTests(unittest.TestCase):
                     if task_id in requested
                 ]
                 if is_d1:
+                    if "queue, priority, created_at" in sql:
+                        return d1_response(
+                            [
+                                {
+                                    "task_id": task_id,
+                                    "status": status,
+                                    "queue": "repo-health-code-pilot",
+                                    "priority": 15,
+                                    "created_at": "2026-12-23T00:00:00Z",
+                                }
+                                for task_id, status in rows
+                            ]
+                        )
                     return d1_response(
                         [
                             {"task_id": task_id, "status": status}
@@ -431,6 +551,46 @@ class MainTests(unittest.TestCase):
                         }
                     ]
                 }
+            if " AS task_id, status, queue, priority, created_at FROM tasks" in sql:
+                return {
+                    "success": True,
+                    "result": [
+                        {
+                            "results": [
+                                {
+                                    "task_id": 2,
+                                    "status": "done",
+                                    "queue": "repo-health-code-pilot",
+                                    "priority": 15,
+                                    "created_at": "2026-12-23T00:00:00Z",
+                                }
+                            ]
+                        }
+                    ],
+                }
+            if " AS task_id, status FROM tasks WHERE id IN (" in sql:
+                if url == parity.D1_QUERY_URL:
+                    return {
+                        "success": True,
+                        "result": [{"results": [{"task_id": 2, "status": "done"}]}],
+                    }
+                return {
+                    "results": [
+                        {
+                            "type": "ok",
+                            "response": {
+                                "result": {
+                                    "rows": [
+                                        [
+                                            {"type": "integer", "value": "3"},
+                                            {"type": "text", "value": "queued"},
+                                        ]
+                                    ]
+                                }
+                            },
+                        }
+                    ]
+                }
             if url == parity.D1_QUERY_URL:
                 return {
                     "success": True,
@@ -488,15 +648,24 @@ class MainTests(unittest.TestCase):
                 "common_ids": 1,
                 "d1_only_ids": 1,
                 "turso_only_ids": 1,
+                "d1_only_task_statuses": {"done": 1},
+                "turso_only_task_statuses": {"queued": 1},
             },
         )
-        self.assertEqual(calls[-2][2]["sql"], "SELECT id FROM tasks ORDER BY id")
+        self.assertEqual(report["d1_only_nonterminal_task_buckets"], [])
         self.assertEqual(
-            calls[-1][2]["requests"][0]["stmt"]["sql"],
-            "SELECT id FROM tasks ORDER BY id",
+            [
+                call[2]["sql"]
+                for call in calls
+                if call[0] == parity.D1_QUERY_URL
+                and "AS task_id, status, queue" in call[2]["sql"]
+            ],
+            [
+                "SELECT id AS task_id, status, queue, priority, created_at FROM tasks WHERE id IN (2) ORDER BY id"
+            ],
         )
         self.assertTrue(all(c[1] in secrets.values() for c in calls))
-        self.assertEqual(len(calls), 6)
+        self.assertEqual(len(calls), 9)
 
 
 class ClassificationReceiptTests(unittest.TestCase):
