@@ -59,6 +59,31 @@ pub(super) fn draw_explore_mux_region(
     }
 }
 
+/// Draw the three-pane layout (#26048): tree | list | detail at wide
+/// widths, collapsing to the focused pane alone when narrow. The focused
+/// pane's border is highlighted via `region_block`.
+pub fn draw_three_pane(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    focus: ThreePaneFocus,
+    lines: [&[String]; 3],
+) {
+    let panes = [
+        ThreePaneFocus::Tree,
+        ThreePaneFocus::List,
+        ThreePaneFocus::Detail,
+    ];
+    for (pane, region) in panes.into_iter().zip(three_pane_regions(area, focus)) {
+        let Some(region) = region else { continue };
+        frame.render_widget(
+            Paragraph::new(lines_text(lines[pane.index()]))
+                .wrap(Wrap { trim: false })
+                .block(region_block(pane.title(), pane == focus)),
+            region,
+        );
+    }
+}
+
 pub(super) fn draw_explorer_sidebar(frame: &mut Frame<'_>, area: Rect, mux: &WorldPaneMux) {
     if area.width == 0 || area.height == 0 {
         return;

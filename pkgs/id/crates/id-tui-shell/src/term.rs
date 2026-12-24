@@ -85,7 +85,11 @@ mod tests {
     use super::*;
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> Event {
-        Event::Key(KeyEvent::new_with_kind(code, modifiers, KeyEventKind::Press))
+        Event::Key(KeyEvent::new_with_kind(
+            code,
+            modifiers,
+            KeyEventKind::Press,
+        ))
     }
 
     #[test]
@@ -134,10 +138,7 @@ mod tests {
     #[test]
     fn key_translates_navigation_paste_and_ignores_modified_arrows() {
         assert_eq!(key(&press(KeyCode::Up, KeyModifiers::NONE)), Some(Key::Up));
-        assert_eq!(
-            key(&press(KeyCode::Up, KeyModifiers::SHIFT)),
-            None
-        );
+        assert_eq!(key(&press(KeyCode::Up, KeyModifiers::SHIFT)), None);
         assert_eq!(
             key(&press(KeyCode::Enter, KeyModifiers::NONE)),
             Some(Key::Enter)

@@ -21,8 +21,9 @@ Records are JSON with the tick, score, combo, best combo, counts of each judgeme
 
 The web adapter plays no sound. A beat-clock audio cue in `id-live` that follows the tick index would let a page play the chart in time; it is not part of this app.
 
-## Manifest and build targets (`app.toml`)
+## Manifest, build, and test (`app.toml`)
 
+- **App ID & version:** `id = "rhythm-lanes"`, `version = "0.1.0"`.
 - **Route & bundle:** `[interfaces.web]` serves `/rhythm-lanes` (`mode = "adapter"`)
   using `wasm_bundle = "web/rhythm-lanes-web.wasm"`.
 - **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`,
@@ -30,3 +31,12 @@ The web adapter plays no sound. A beat-clock audio cue in `id-live` that follows
 - **Capabilities:** `purity = "impure"`, `permissions = ["time.tick"]`.
 - **Build scripts:** `program/build.sh` (`roc-world`), `web/build.sh` (`roc-web-wasm`),
   and `stdio/build.sh` (`roc-stdio`).
+
+```sh
+# Run the 30 inline `expect` tests in game/Game.roc
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```

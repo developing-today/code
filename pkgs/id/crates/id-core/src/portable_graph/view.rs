@@ -122,7 +122,7 @@ pub(super) fn fields(view: &Value) -> Vec<(&str, &str)> {
 // Portable graph field values are booleans, safe integers and strings.
 // A projected property with multiple asserted values may also be an array.
 fn compare(a: &Value, b: &Value) -> Ordering {
-    fn rank(x: &Value) -> u8 {
+    const fn rank(x: &Value) -> u8 {
         match x {
             Value::Bool(_) => 0,
             Value::Number(_) => 1,

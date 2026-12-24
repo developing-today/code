@@ -81,7 +81,7 @@ fn directory() -> StaticSignerDirectory {
 
 fn gate() -> AdmissionGate {
     AdmissionGate::new(
-        GatePolicy::admitting([DOMAIN.to_string()]).with_max_payload_bytes(MAX_PAYLOAD),
+        GatePolicy::admitting([DOMAIN.to_owned()]).with_max_payload_bytes(MAX_PAYLOAD),
         directory(),
         ScopeBindingAuthorizer,
     )
@@ -95,7 +95,7 @@ fn poisoned_gate() -> AdmissionGate {
     directory.register("alice", public_key(22));
     directory.register("bob", public_key(22));
     AdmissionGate::new(
-        GatePolicy::admitting([DOMAIN.to_string()]).with_max_payload_bytes(MAX_PAYLOAD),
+        GatePolicy::admitting([DOMAIN.to_owned()]).with_max_payload_bytes(MAX_PAYLOAD),
         directory,
         ScopeBindingAuthorizer,
     )
@@ -110,14 +110,14 @@ fn make_envelope(
 ) -> Envelope {
     let key = signing_key(seed);
     let body = Body {
-        domain: domain.to_string(),
-        context: tenant.to_string(),
+        domain: domain.to_owned(),
+        context: tenant.to_owned(),
         subject: None,
         graph: None,
         predecessor: None,
-        signer_id: signer_id.to_string(),
+        signer_id: signer_id.to_owned(),
         key: key.verifying_key().to_bytes(),
-        suite: SUITE_ED25519.to_string(),
+        suite: SUITE_ED25519.to_owned(),
         payload_id: PayloadId::of(RAW, &payload).unwrap(),
         payload_length: payload.len() as u64,
     };
@@ -253,7 +253,7 @@ struct Model {
 }
 
 impl Model {
-    fn new() -> Self {
+    const fn new() -> Self {
         Self {
             admitted: BTreeSet::new(),
             last_valid: None,
@@ -350,13 +350,13 @@ fn run_ops(ops: Vec<Op>) -> Result<(), TestCaseError> {
                 let payload = vec![c; 8];
                 let body = Body {
                     domain: String::new(),
-                    context: TENANTS[tenant].to_string(),
+                    context: TENANTS[tenant].to_owned(),
                     subject: None,
                     graph: None,
                     predecessor: None,
-                    signer_id: signer_id.to_string(),
+                    signer_id: signer_id.to_owned(),
                     key: public_key(SIGNERS[signer].1),
-                    suite: SUITE_ED25519.to_string(),
+                    suite: SUITE_ED25519.to_owned(),
                     payload_id: PayloadId::of(RAW, &payload).unwrap(),
                     payload_length: payload.len() as u64,
                 };

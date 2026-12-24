@@ -7,6 +7,59 @@ use anyhow::{Context, Result, bail};
 
 use super::WorldClient;
 
+fn validate_admission_reply(
+    reply: serde_json::Value,
+    expected: &str,
+    refused: &str,
+) -> Result<serde_json::Value> {
+    if reply["type"] != expected {
+        bail!("{}", reply["message"].as_str().unwrap_or(refused));
+    }
+    Ok(reply)
+}
+
+fn extract_lock_version(reply: &serde_json::Value) -> Result<u64> {
+    reply["version"]
+        .as_u64()
+        .context("host sent no lock version")
+}
+
+fn extract_cleared_flag(reply: &serde_json::Value) -> Result<bool> {
+    reply["cleared"]
+        .as_bool()
+        .context("host sent no cleared flag")
+}
+
+fn extract_locks_array(reply: &mut serde_json::Value) -> Result<Vec<serde_json::Value>> {
+    match reply["locks"].take() {
+        serde_json::Value::Array(locks) => Ok(locks),
+        _ => bail!("host sent no lock list"),
+    }
+}
+
+fn strip_lock_test_envelope(mut reply: serde_json::Value) -> serde_json::Value {
+    if let Some(fields) = reply.as_object_mut() {
+        fields.remove("type");
+        fields.remove("world");
+    }
+    reply
+}
+
+fn extract_changed_flag(reply: &serde_json::Value) -> Result<bool> {
+    reply["changed"]
+        .as_bool()
+        .context("host sent no changed flag")
+}
+
+fn build_tag_frame(admin_token: &str, subject: &str, tag: &str, add: bool) -> serde_json::Value {
+    serde_json::json!({
+        "type": if add { "add_tag" } else { "remove_tag" },
+        "admin_token": admin_token,
+        "subject": subject,
+        "tag": tag,
+    })
+}
+
 impl WorldClient {
     /// Send one admission frame and return the reply, which must have
     /// the `expected` type; otherwise fail with the host's message or
@@ -22,10 +75,7 @@ impl WorldClient {
             .recv_json()
             .await?
             .context("host closed without replying")?;
-        if reply["type"] != expected {
-            bail!("{}", reply["message"].as_str().unwrap_or(refused));
-        }
-        Ok(reply)
+        validate_admission_reply(reply, expected, refused)
     }
 
     /// Set the world's admission lock for `verb` (`enter`, `use`,
@@ -55,9 +105,7 @@ impl WorldClient {
                 "host refused the lock",
             )
             .await?;
-        reply["version"]
-            .as_u64()
-            .context("host sent no lock version")
+        extract_lock_version(&reply)
     }
 
     /// Clear the world's admission lock for `verb`. Returns `false` when
@@ -78,9 +126,7 @@ impl WorldClient {
                 "host refused to clear the lock",
             )
             .await?;
-        reply["cleared"]
-            .as_bool()
-            .context("host sent no cleared flag")
+        extract_cleared_flag(&reply)
     }
 
     /// The world's admission locks, each `{verb, lock, version}`.
@@ -99,10 +145,7 @@ impl WorldClient {
                 "host refused to list locks",
             )
             .await?;
-        match reply["locks"].take() {
-            serde_json::Value::Array(locks) => Ok(locks),
-            _ => bail!("host sent no lock list"),
-        }
+        extract_locks_array(&mut reply)
     }
 
     /// Dry-run the world's `verb` lock against the account `subject`
@@ -121,7 +164,7 @@ impl WorldClient {
         subject: &str,
         scopes: Option<&[String]>,
     ) -> Result<serde_json::Value> {
-        let mut reply = self
+        let reply = self
             .admission_request(
                 serde_json::json!({
                     "type": "test_world_lock",
@@ -134,11 +177,7 @@ impl WorldClient {
                 "host refused the lock test",
             )
             .await?;
-        if let Some(fields) = reply.as_object_mut() {
-            fields.remove("type");
-            fields.remove("world");
-        }
-        Ok(reply)
+        Ok(strip_lock_test_envelope(reply))
     }
 
     /// Put `tag` on the account `subject`, or take it off when `add` is
@@ -157,18 +196,116 @@ impl WorldClient {
     ) -> Result<bool> {
         let reply = self
             .admission_request(
-                serde_json::json!({
-                    "type": if add { "add_tag" } else { "remove_tag" },
-                    "admin_token": admin_token,
-                    "subject": subject,
-                    "tag": tag,
-                }),
+                build_tag_frame(admin_token, subject, tag, add),
                 "tag",
                 "host refused the tag change",
             )
             .await?;
-        reply["changed"]
-            .as_bool()
-            .context("host sent no changed flag")
+        extract_changed_flag(&reply)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn validate_admission_reply_matches_type_or_surfaces_message_or_fallback(
+            expected in "[a-z_]{1,24}",
+            actual in "[a-z_]{1,24}",
+            message in prop::option::of("[a-zA-Z0-9 ._-]{1,48}"),
+            refused in "[a-zA-Z0-9 ._-]{1,32}",
+        ) {
+            let reply = match &message {
+                Some(msg) => serde_json::json!({ "type": actual, "message": msg }),
+                None => serde_json::json!({ "type": actual }),
+            };
+            let outcome = validate_admission_reply(reply.clone(), &expected, &refused);
+            if actual == expected {
+                prop_assert_eq!(outcome.unwrap(), reply);
+            } else {
+                let err_text = outcome.unwrap_err().to_string();
+                let expected_err = message.as_deref().unwrap_or(&refused);
+                prop_assert_eq!(err_text, expected_err);
+            }
+        }
+
+        #[test]
+        fn extractors_parse_valid_scalars_and_reject_missing_fields(
+            version in any::<u64>(),
+            cleared in any::<bool>(),
+            changed in any::<bool>(),
+            lock_count in 0_usize..16,
+        ) {
+            prop_assert_eq!(
+                extract_lock_version(&serde_json::json!({ "version": version })).unwrap(),
+                version
+            );
+            prop_assert!(extract_lock_version(&serde_json::json!({})).is_err(), "missing version must fail");
+
+            prop_assert_eq!(
+                extract_cleared_flag(&serde_json::json!({ "cleared": cleared })).unwrap(),
+                cleared
+            );
+            prop_assert!(extract_cleared_flag(&serde_json::json!({})).is_err(), "missing cleared flag must fail");
+
+            prop_assert_eq!(
+                extract_changed_flag(&serde_json::json!({ "changed": changed })).unwrap(),
+                changed
+            );
+            prop_assert!(extract_changed_flag(&serde_json::json!({})).is_err(), "missing changed flag must fail");
+
+            let items: Vec<serde_json::Value> = (0..lock_count)
+                .map(|i| serde_json::json!({ "verb": format!("v{i}") }))
+                .collect();
+            let mut reply = serde_json::json!({ "locks": items });
+            let extracted = extract_locks_array(&mut reply).unwrap();
+            prop_assert_eq!(extracted.len(), lock_count);
+            prop_assert!(extract_locks_array(&mut serde_json::json!({ "locks": "not-an-array" })).is_err(), "non-array locks must fail");
+        }
+
+        #[test]
+        fn strip_lock_test_envelope_removes_only_type_and_world(
+            verb in "[a-z]{1,12}",
+            subject in "[a-z0-9_-]{1,24}",
+            world in "[a-z0-9_-]{1,24}",
+            admitted in any::<bool>(),
+        ) {
+            let reply = serde_json::json!({
+                "type": "world_lock_test",
+                "world": world,
+                "verb": verb,
+                "subject": subject,
+                "admitted": admitted,
+            });
+            let stripped = strip_lock_test_envelope(reply);
+            let obj = stripped.as_object().unwrap();
+            prop_assert!(!obj.contains_key("type"));
+            prop_assert!(!obj.contains_key("world"));
+            prop_assert_eq!(obj.get("verb").and_then(serde_json::Value::as_str), Some(verb.as_str()));
+            prop_assert_eq!(obj.get("subject").and_then(serde_json::Value::as_str), Some(subject.as_str()));
+            prop_assert_eq!(obj.get("admitted").and_then(serde_json::Value::as_bool), Some(admitted));
+        }
+
+        #[test]
+        fn build_tag_frame_selects_add_or_remove_type(
+            admin_token in "[a-zA-Z0-9_-]{1,32}",
+            subject in "[a-z0-9_-]{1,24}",
+            tag in "[a-z0-9_-]{1,24}",
+            add in any::<bool>(),
+        ) {
+            let frame = build_tag_frame(&admin_token, &subject, &tag, add);
+            prop_assert_eq!(
+                frame["type"].as_str(),
+                Some(if add { "add_tag" } else { "remove_tag" })
+            );
+            prop_assert_eq!(frame["admin_token"].as_str(), Some(admin_token.as_str()));
+            prop_assert_eq!(frame["subject"].as_str(), Some(subject.as_str()));
+            prop_assert_eq!(frame["tag"].as_str(), Some(tag.as_str()));
+        }
     }
 }

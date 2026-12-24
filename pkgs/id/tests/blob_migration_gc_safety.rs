@@ -1384,7 +1384,20 @@ fn e2e_09_cryptographic_hardening_matrix() {
         scoped(&["eu-west"]),
         &op,
     );
-    let waiver = make_waiver(2, 1, &plan, &issuer);
+    // The unscoped-to-EU plan below tightens residency and needs no
+    // waiver. Use a disjoint transition for the waiver signature check.
+    let us_source = make_blob(81, bytes, "text/plain", scoped(&["us-east"]), &author);
+    let shift = make_plan(
+        2,
+        &us_source,
+        BlobDeduplicationTier::LocalSingleUserPlaintext,
+        BlobEncryptionProfile::Plaintext,
+        BlobDeduplicationTier::LocalSingleUserPlaintext,
+        scoped(&["eu-west"]),
+        &op,
+    );
+    let waiver = make_waiver(2, 1, &shift, &issuer);
+    waiver.verify().unwrap();
     let mut wrong_domain_preimage = MIGRATION_PLAN_SIGNING_DOMAIN.to_vec();
     wrong_domain_preimage.extend_from_slice(&waiver.payload.to_canonical_cbor().unwrap());
     let confused = ResidencyWaiver {

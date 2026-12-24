@@ -70,19 +70,13 @@ init = |_seed| { subnet: Unset, port: 51820, peers: [], showing: Summary, messag
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, limit) {
-    TooLong => fail(model, "Use at most 512 bytes. Enter help for an example.")
-    Multiline => fail(model, "Enter one command at a time.")
+    TooLong => Commands.fail(model, "Use at most 512 bytes. Enter help for an example.")
+    Multiline => Commands.fail(model, "Enter one command at a time.")
     Help => { ..model, ok: Bool.True, message: help }
     Reset => init(0)
     Example => List.fold([["subnet", "10.6.0.0/24"], ["peer", "laptop", "10.6.0.2"], ["allow", "laptop", "10.6.0.0/24"], ["peer", "phone"], ["allow", "phone", "10.6.0.0/25"]], init(0), apply)
     Submit(words) => apply(model, words)
 }
-
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
-
-done : Model, Str -> Model
-done = |model, message| { ..model, ok: Bool.True, message }
 
 apply : Model, List(Str) -> Model
 apply = |model, words| match words {
@@ -104,16 +98,16 @@ apply = |model, words| match words {
         Err(_) => Err("Give keepalive a number of seconds from 0 to 65535, or off. 25 suits a peer behind NAT.")
     })
     ["remove", name] => match find(model.peers, name) {
-        Ok(_) => done({ ..model, peers: List.keep_if(model.peers, |p| p.name != name) }, "Removed ${name}.")
-        Err(_) => fail(model, no_peer(model, name))
+        Ok(_) => Commands.succeed({ ..model, peers: List.keep_if(model.peers, |p| p.name != name) }, "Removed ${name}.")
+        Err(_) => Commands.fail(model, no_peer(model, name))
     }
     ["listen", text] => match port_of(text) {
-        Ok(port) => done({ ..model, port }, "This interface listens on UDP port ${port.to_str()}.")
-        Err(_) => fail(model, "Give listen a UDP port from 1 to 65535, like listen 51820.")
+        Ok(port) => Commands.succeed({ ..model, port }, "This interface listens on UDP port ${port.to_str()}.")
+        Err(_) => Commands.fail(model, "Give listen a UDP port from 1 to 65535, like listen 51820.")
     }
-    ["config"] => done({ ..model, showing: Config }, "Showing the config for this interface. Replace each <…> key with a key made on that device with wg genkey and wg pubkey.")
-    ["summary"] => done({ ..model, showing: Summary }, "Showing the plan.")
-    _ => fail(model, help)
+    ["config"] => Commands.succeed({ ..model, showing: Config }, "Showing the config for this interface. Replace each <…> key with a key made on that device with wg genkey and wg pubkey.")
+    ["summary"] => Commands.succeed({ ..model, showing: Summary }, "Showing the plan.")
+    _ => Commands.fail(model, help)
 }
 
 # --- Addresses ---
@@ -192,15 +186,15 @@ cidr_of = |text| {
 
 set_subnet : Model, Str -> Model
 set_subnet = |model, text| match cidr_of(text) {
-    Err(e) => fail(model, e)
+    Err(e) => Commands.fail(model, e)
     Ok(net) => {
         outside = List.keep_if(model.peers, |p| !contains(net, p.address) or p.address == net.base + 1 or p.address + 1 == net.base + size_of(net))
         if net.bits < 8 or net.bits > 30 {
-            fail(model, "Use a tunnel subnet from /8 to /30; a /31 or /32 has no room for this interface and a peer.")
+            Commands.fail(model, "Use a tunnel subnet from /8 to /30; a /31 or /32 has no room for this interface and a peer.")
         } else {
             match List.first(outside) {
-                Ok(peer) => fail(model, "${peer.name}'s address ${dotted(peer.address)} is not a peer address in ${shown(net)}. Move or remove ${peer.name} first.")
-                Err(_) => done({ ..model, subnet: Net(net) }, "Tunnel subnet ${shown(net)}: ${(size_of(net) - 2).to_str()} usable addresses; this interface is ${dotted(net.base + 1)}.")
+                Ok(peer) => Commands.fail(model, "${peer.name}'s address ${dotted(peer.address)} is not a peer address in ${shown(net)}. Move or remove ${peer.name} first.")
+                Err(_) => Commands.succeed({ ..model, subnet: Net(net) }, "Tunnel subnet ${shown(net)}: ${(size_of(net) - 2).to_str()} usable addresses; this interface is ${dotted(net.base + 1)}.")
             }
         }
     }
@@ -238,7 +232,7 @@ next_free = |net, peers, candidate| {
 
 add_peer : Model, Str, Str -> Model
 add_peer = |model, name, text| match model.subnet {
-    Unset => fail(model, "Set the tunnel subnet first, like subnet 10.6.0.0/24.")
+    Unset => Commands.fail(model, "Set the tunnel subnet first, like subnet 10.6.0.0/24.")
     Net(net) => {
         chosen = if text == "" {
             match next_free(net, model.peers, net.base + 2) {
@@ -265,17 +259,17 @@ add_peer = |model, name, text| match model.subnet {
             }
         }
         if !valid_name(name) {
-            fail(model, "Name a peer with up to 32 letters, digits, - or _, like laptop.")
+            Commands.fail(model, "Name a peer with up to 32 letters, digits, - or _, like laptop.")
         } else if List.any(model.peers, |p| p.name == name) {
-            fail(model, "There is already a peer named ${name}.")
+            Commands.fail(model, "There is already a peer named ${name}.")
         } else if List.len(model.peers) >= max_peers {
-            fail(model, "This planner holds at most 64 peers.")
+            Commands.fail(model, "This planner holds at most 64 peers.")
         } else {
             match chosen {
-                Err(e) => fail(model, e)
+                Err(e) => Commands.fail(model, e)
                 Ok(address) => {
                     peer = { name, address, allowed: [{ base: address, bits: 32 }], endpoint: "", keepalive: 0 }
-                    done({ ..model, peers: List.append(model.peers, peer) }, "Added ${name} at ${dotted(address)} with AllowedIPs ${dotted(address)}/32.")
+                    Commands.succeed({ ..model, peers: List.append(model.peers, peer) }, "Added ${name} at ${dotted(address)} with AllowedIPs ${dotted(address)}/32.")
                 }
             }
         }
@@ -285,10 +279,10 @@ add_peer = |model, name, text| match model.subnet {
 allow : Model, Str, Str -> Model
 allow = |model, name, text| {
     match parse_nets(Str.split_on(text, ",")) {
-        Err(e) => fail(model, e)
+        Err(e) => Commands.fail(model, e)
         Ok(nets) => {
             if List.len(nets) > 16 {
-                fail(model, "Give a peer at most 16 AllowedIPs networks.")
+                Commands.fail(model, "Give a peer at most 16 AllowedIPs networks.")
             } else {
                 changed = with_peer(model, name, |peer| Ok(({ ..peer, allowed: nets }, "Set ${name}'s AllowedIPs to ${Str.join_with(List.map(nets, shown), ", ")}.")))
                 if changed.ok {
@@ -316,10 +310,10 @@ parse_nets = |items| List.fold(items, Ok([]), |acc, item| match acc {
 ## Change one peer, or say why not.
 with_peer : Model, Str, (Peer -> Try((Peer, Str), Str)) -> Model
 with_peer = |model, name, change| match find(model.peers, name) {
-    Err(_) => fail(model, no_peer(model, name))
+    Err(_) => Commands.fail(model, no_peer(model, name))
     Ok(peer) => match change(peer) {
-        Ok((updated, message)) => done({ ..model, peers: List.map(model.peers, |p| if p.name == name { updated } else { p }) }, message)
-        Err(e) => fail(model, e)
+        Ok((updated, message)) => Commands.succeed({ ..model, peers: List.map(model.peers, |p| if p.name == name { updated } else { p }) }, message)
+        Err(e) => Commands.fail(model, e)
     }
 }
 

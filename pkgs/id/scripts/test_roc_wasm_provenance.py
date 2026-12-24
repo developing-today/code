@@ -49,7 +49,60 @@ class Provenance(unittest.TestCase):
             data = tool.build(self.compiler, PIN, self.source, self.bundle)
             self.assertEqual(data["compiler"], {"version": PIN, "entrypoint_sha256": tool.digest(self.compiler)})
             self.assertEqual(data["artifact"]["sha256"], tool.digest(self.bundle / tool.ARTIFACT))
+            self.assertEqual(data["schema"], 2)
+            self.assertEqual(data["source"],
+                             {"name": "main.roc", "sha256": tool.digest(self.source)})
             tool.check(self.compiler, PIN, self.bundle)
+
+    def test_schema1_receipt_without_source_still_checks(self):
+        with self.mock():
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            path = self.bundle / tool.RECEIPT
+            data = json.loads(path.read_text())
+            data["schema"] = 1
+            del data["source"]
+            path.write_text(json.dumps(data))
+            self.assertEqual(tool.check(self.compiler, PIN, self.bundle), data)
+
+    def test_malformed_source_receipt_is_rejected(self):
+        with self.mock():
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            path = self.bundle / tool.RECEIPT
+            raw = path.read_text()
+            for mutate in (
+                lambda d: d["source"].update(sha256="not-a-hash"),
+                lambda d: d["source"].update(name="../main.roc"),
+                lambda d: d["source"].update(name="main.txt"),
+                lambda d: d.update(source=None),
+            ):
+                data = json.loads(raw)
+                mutate(data)
+                path.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, "invalid source"):
+                    tool.check(self.compiler, PIN, self.bundle)
+
+    def test_check_source_verifies_recorded_entry(self):
+        with self.mock():
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            tool.check(self.compiler, PIN, self.bundle, source=self.source)
+            self.source.write_text("# changed after build")
+            with self.assertRaisesRegex(ValueError, "source entry name or SHA-256"):
+                tool.check(self.compiler, PIN, self.bundle, source=self.source)
+
+    def test_check_source_rejects_wrong_name_and_schema1(self):
+        with self.mock():
+            tool.build(self.compiler, PIN, self.source, self.bundle)
+            twin = self.root / "other.roc"
+            twin.write_text("# fixture")
+            with self.assertRaisesRegex(ValueError, "source entry name or SHA-256"):
+                tool.check(self.compiler, PIN, self.bundle, source=twin)
+            path = self.bundle / tool.RECEIPT
+            data = json.loads(path.read_text())
+            data["schema"] = 1
+            del data["source"]
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "does not record a source"):
+                tool.check(self.compiler, PIN, self.bundle, source=self.source)
 
     def test_same_version_different_binary_is_rejected(self):
         with self.mock():
@@ -82,7 +135,7 @@ class Provenance(unittest.TestCase):
             tool.build(self.compiler, PIN, self.source, self.bundle)
             path = self.bundle / tool.RECEIPT
             raw = path.read_text()
-            for fragment in ('"schema": 1', '"version": "pinned"', '"name": "module.wasm"'):
+            for fragment in ('"schema": 2', '"version": "pinned"', '"name": "module.wasm"'):
                 with self.subTest(fragment=fragment):
                     run.reset_mock()
                     self.assertIn(fragment, raw)

@@ -72,7 +72,11 @@ test("oracle: Aurora Reach exposes /try/store/ from #surf (#live), #rescue, and 
 test("oracle: player profile.mjs renders a direct /try/store/ link without forcing ?signin=1 or inline <style>", () => {
   const src = read("pkgs/id-explorer/player/club/profile.mjs");
   assert.doesNotMatch(src, /<style\b/i, "profile.mjs must not inject inline <style>");
-  assert.match(src, /back\.href\s*=\s*["']\/try\/store\/["']/);
+  // Cabinet/Super arrivals return to /try/super/; every other hosted
+  // arrival keeps the direct Launchpad link. Pin both branches so the
+  // conditional cannot silently drop the /try/store/ default (#30740).
+  assert.match(src, /back\.href\s*=\s*fromSuper\s*\?\s*["']\/try\/super\/["']\s*:\s*["']\/try\/store\/["']/);
+  assert.doesNotMatch(src, /back\.href\s*=[^\n]*\?signin=1/, "profile.mjs back link must not force ?signin=1");
   assert.match(src, /host\.append\(back\)/);
   assert.match(src, /if\s*\(\s*hosted\s*\)/);
 });

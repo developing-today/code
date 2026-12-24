@@ -72,7 +72,7 @@ function remember() {
   try {
     if (previous !== next) saveStorage().setItem(storageKey,next);
     previous = next;
-    status(editing ? "Draft saved in this browser." : "Table and filters saved in this browser.");
+    status(editing ? "Draft cached locally; syncs on Launchpad when signed in." : "Table and filters cached locally; syncs on Launchpad when signed in.");
   } catch { unavailable(); }
 }
 function restore() {
@@ -103,7 +103,7 @@ function restore() {
           !view.columns.every(v=>typeof v === "boolean")) throw new Error();
       load(input,view);
     }
-    status(view ? "Table and filters restored from this browser." : "Draft restored from this browser.");
+    status(view ? "Table and filters restored from local cache." : "Draft restored from local cache.");
   } catch {
     blocked = true;
     status("Cannot open this saved workspace. Reset it to enable autosave. New edits stay in this tab.",true);
@@ -190,7 +190,7 @@ $("cancel").onclick = () => {
 $("keep-file").onclick = () => {
   if (!source || !unchanged() || !confirm(globalThis.idSaveStorage
     ? "Save the entire file, including hidden columns? This replaces your saved workspace and syncs privately when backup is on."
-    : "Save this entire file, including hidden columns, in this browser profile? This replaces any previous workspace.")) return;
+    : "Cache this entire file, including hidden columns, locally? This replaces any previous workspace; syncs privately when opened on Launchpad while signed in.")) return;
   source.keep = true;
   remember();
 };
