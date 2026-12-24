@@ -702,13 +702,16 @@ mod tests {
     }
 
     #[test]
-    fn sampling_floor_distinguishes_insufficient_evidence_from_below_budget() {
+    fn sampling_floor_distinguishes_insufficient_evidence_from_below_budget()
+    -> Result<(), std::num::TryFromIntError> {
         let declaration = declaration();
         let facts = evidence(&declaration);
         let signed = SignedPlatformPerformanceEvidence::sign(facts.clone(), &key());
-        let floor = |samples, window_ms| PerformanceSamplingFloor {
-            samples: std::num::NonZeroU32::new(samples).unwrap(),
-            window_ms: std::num::NonZeroU64::new(window_ms).unwrap(),
+        let floor = |samples: u32, window_ms: u64| -> Result<_, std::num::TryFromIntError> {
+            Ok(PerformanceSamplingFloor {
+                samples: samples.try_into()?,
+                window_ms: window_ms.try_into()?,
+            })
         };
         let assess = |sidecar, rate, floor| {
             assess_sampled_fixture_update_budget(
@@ -722,15 +725,14 @@ mod tests {
         };
 
         assert!(
-            assess(Some(&signed), 50_000, floor(5, 1_000))
-                .unwrap()
-                .meets_budget()
+            assess(Some(&signed), 50_000, floor(5, 1_000)?)
+                .is_ok_and(|status| status.meets_budget())
         );
         assert!(matches!(
-            assess(Some(&signed), 50_001, floor(5, 1_000)),
+            assess(Some(&signed), 50_001, floor(5, 1_000)?),
             Ok(PerformanceBudgetStatus::BelowBudget { .. }),
         ));
-        for required in [floor(6, 1_000), floor(5, 1_001)] {
+        for required in [floor(6, 1_000)?, floor(5, 1_001)?] {
             assert_eq!(
                 assess(Some(&signed), 50_001, required),
                 Err(InsufficientPerformanceSampling {
@@ -740,21 +742,23 @@ mod tests {
             );
         }
         assert_eq!(
-            assess(None, 1, floor(6, 1_001)),
+            assess(None, 1, floor(6, 1_001)?),
             Ok(PerformanceBudgetStatus::Unknown)
         );
+        Ok(())
     }
 
     #[test]
-    fn sampling_floor_does_not_mask_mismatched_measurement_context() {
+    fn sampling_floor_does_not_mask_mismatched_measurement_context()
+    -> Result<(), std::num::TryFromIntError> {
         let declaration = declaration();
         let facts = evidence(&declaration);
         let signed = SignedPlatformPerformanceEvidence::sign(facts.clone(), &key());
         let other_host = "runner-x86_64-b";
         let other_fixture = "b".repeat(64);
         let floor = PerformanceSamplingFloor {
-            samples: std::num::NonZeroU32::new(facts.sample_count + 1).unwrap(),
-            window_ms: std::num::NonZeroU64::new(facts.measurement_window_ms + 1).unwrap(),
+            samples: (facts.sample_count + 1).try_into()?,
+            window_ms: (facts.measurement_window_ms + 1).try_into()?,
         };
         let assess = |host: &str, fixture: &str| {
             assess_sampled_fixture_update_budget(
@@ -794,6 +798,7 @@ mod tests {
                 )),
             );
         }
+        Ok(())
     }
 
     #[test]

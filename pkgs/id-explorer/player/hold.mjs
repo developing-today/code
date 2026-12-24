@@ -216,7 +216,8 @@ export function installThrust(button, send, active, options = {}) {
 // The Roc arena is 3000 × 2000. A full throw advances 36 world units per
 // sample and partial throws allow fine adjustments. Combining keys happens
 // before normalization, so a diagonal cannot cut through a gatepost.
-export function steerVector(x,y) {
+export function steerVector(x,y,vertical=false) {
+  if (vertical) [x,y]=[-y,x];
   const k=36/Math.max(1,Math.hypot(x,y));
   const dx=Math.trunc(k*x), dy=Math.trunc(k*y);
   return dx || dy ? {cap:"steer",dx,dy} : null;
@@ -257,7 +258,7 @@ function makeStick(pad,keys) {
   return {stick,knob};
 }
 
-export function installArcade({id,pad,surface,encode,send,begin,active,response}) {
+export function installArcade({id,pad,surface,encode,send,begin,active,response,vertical=()=>false}) {
   const repeat=arcade.get(id);
   if (!repeat) return;
   const doc=pad.ownerDocument, win=doc.defaultView;
@@ -289,7 +290,7 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response}
   }
   function sample(repeated) {
     const vector=steerVector(x+Number(held.has("d"))-Number(held.has("a")),
-      y+Number(held.has("s"))-Number(held.has("w")));
+      y+Number(held.has("s"))-Number(held.has("w")),vertical());
     if (vector) send(JSON.stringify(vector),repeated);
   }
   function pulse() {
@@ -346,6 +347,12 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response}
     button.addEventListener("click",e=>{
       // Keyboard activation and a failed pointer capture still click.
       if (captured && e.detail>0) e.stopImmediatePropagation();
+      else if (analog && vertical()) {
+        // Screen-reader activation and capture fallback must fly in the
+        // same on-screen direction as a pointer press.
+        e.stopImmediatePropagation();
+        if (press("click",key)) release("click");
+      }
     },true);
   }
   if (stick) {

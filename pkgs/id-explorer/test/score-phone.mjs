@@ -7,7 +7,7 @@ import { id, recorded, signer, viewer } from "./score-fixture.mjs";
 
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
 try {
-  const page=await browser.newPage({hasTouch:true,viewport:{width:360,height:756}});
+  const page=await browser.newPage({hasTouch:true,viewport:{width:360,height:756},userAgent:"Android IDLaunchpadAndroid/1.0 IDBuild/15"});
   page.setDefaultTimeout(7000);
   const {keys,sign}=await signer(), errors=[], posts=[];
   let receipt, proof, observation, token;
@@ -19,7 +19,8 @@ try {
     if (path==="/") return route.fulfill({contentType:"text/html",body:
       '<meta name="viewport" content="width=device-width,initial-scale=1">'+
       '<link rel="stylesheet" href="/player/player.css"><div id="status"></div><details id="scorebook"></details>'});
-    if (path==="/.well-known/id-run-keys.json") return reply(keys);
+    if (path==="/.well-known/id-run-keys.json") return route.fulfill({status:403});
+    if (path==="/try/player/run-keys.json") return reply(keys);
     if (path==="/try/league/api") return reply({format:"id.leaderboard/v1",scope:id,viewer,
       rows:receipt?[{receipt,trust:receipt.mode==="live"?"audited":"verified",playerId:viewer,score:5,runId:receipt.runId,displayName:"Pilot"}]:[]});
     if (req.method()==="POST") {
