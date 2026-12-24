@@ -31,7 +31,7 @@ class Http431Test(unittest.TestCase):
 
     def test_total_budget_names_largest_field(self):
         headers = {"a": "x" * 100, "b": "y" * 200}
-        resp = mod.check_headers(headers, B("origin", 250, 1000))
+        resp = mod.check_headers(headers, B("origin", 250, 250))
         self.assertEqual(resp["oversized_field"], "b")
 
     def test_aligned_chain_has_no_violations(self):
