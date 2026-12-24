@@ -193,11 +193,12 @@ for browser behavior. The generated HTML is self-contained for solo play.
 See [live app hosts](../book/development/app-development.md#run-a-live-app)
 for multiplayer, native world timers and terminal replay.
 
-## Start a seeded game or a calculator
+## Start a seeded game, a calculator or a board puzzle
 
 ```sh
 python3 scripts/roc-kit.py new examples/trail-hunt --template game
 python3 scripts/roc-kit.py new examples/tally --template tool
+python3 scripts/roc-kit.py new examples/glow-grid --template board
 ```
 
 `--template game` starts from
@@ -214,7 +215,14 @@ JSON and graph export from `id-utility-kit`. Try `brew 30 15`,
 `preset save strong`, `pin a` and `export md`. Replace `apply` and `lines`
 with your own calculation.
 
-Both build like any other project, and
+`--template board` starts from the packaged
+[Lights Out](../apps/lights-out/game/Game.roc) game, renamed. It is a seeded
+5x5 puzzle that every host plays the same way: a click or a touch reads with
+`Pointer.read`, and a terminal types `press 2 3`, `par` or `new 7 5`. Its save
+is the seed and the move history, restored by replay. Replace the rules and
+the view with your own board.
+
+All three build like any other project, and
 [Roc app conventions](../book/reference/roc-app-conventions.md) lists the
 kits they use.
 

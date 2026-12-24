@@ -465,6 +465,25 @@ elif sys.argv[1] == "build":
                 self.assertTrue((main.parent / dep).is_file(), dep)
         self.roc(dest, "core/main.roc")
 
+    def test_board_starter(self):
+        # Oracle: the board template is the packaged Lights Out game renamed
+        # to core/App, reads clicks with Pointer.read, and passes its expects.
+        self.cli("new", "glow-grid", "--template", "board")
+        dest = self.root / "glow-grid"
+        app = (dest / "core/App.roc").read_text()
+        self.assertIn("App := {}.{", app)
+        self.assertIn("Pointer.read", app)
+        self.assertIn('RocJson.String("glow-grid")', app)
+        self.assertNotIn("lights-out", app)
+        self.assertNotIn("Lights Out", app)
+        self.assertIn("package [App]", (dest / "core/main.roc").read_text())
+        manifest = tomllib.loads((dest / "app.toml").read_text())
+        self.assertIn("board puzzle", manifest["app"]["description"])
+        for main in dest.glob("*/main.roc"):
+            for dep in re.findall(r'"([^"]+\.roc)"', main.read_text()):
+                self.assertTrue((main.parent / dep).is_file(), dep)
+        self.roc(dest, "core/main.roc")
+
     def test_bundle(self):
         # Oracle: an isolated consumer resolves every import after relocation.
         self.cli("bundle", "only", "--package", "sync")
