@@ -62,7 +62,8 @@ python3 "$app_dir/stdio/verify_session.py" --binary "$id_binary" --port "${base_
 cd "$id_workspace/e2e"
 python3 -I atlas-notes/test_basic_html.py
 bun install --frozen-lockfile
-bun ./node_modules/@playwright/test/cli.js install --with-deps chromium
+# Keep Playwright's CDN download on Node's TLS implementation.
+node ./node_modules/@playwright/test/cli.js install --with-deps chromium
 export ATLAS_NOTES_BASE_URL="$base_url"
 export ATLAS_NOTES_BROWSER_RECEIPT="$receipt_dir/browser-receipt.json"
 export ATLAS_NOTES_SESSION_ATLAS="$atlas_binary"
