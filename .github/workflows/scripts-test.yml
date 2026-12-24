@@ -28,9 +28,48 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run EDNS0-padding/SET-delivery/trust-bundle/PVC-retention tests (#27288 #27285 #27162 #27093 lane-DT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_edns0_padding_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8935_set_delivery.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_cluster_trust_bundle.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_statefulset_pvc_retention.py' -v
+          python3 scripts/edns0_padding_policy.py
+          python3 scripts/rfc8935_set_delivery.py
+      - name: Run farm/cargo-public-dep/expect-lint/privacy-pass tests (#26580 #26575 #26566 #26537 lane-DF)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_farm_versioned_read.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_public_dep_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_expect_lint_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_privacy_pass_batch.py' -v
+      - name: Run atomic-ordering/oci-volume/hpa/sending-queue tests (#26508 #26531 #26510 #26511 lane-DJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_atomic_ordering_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_oci_image_volume_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_hpa_antithrash_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_sending_queue_batch_check.py' -v
+          python3 scripts/rust_atomic_ordering_audit.py pkgs
+      - name: Run kangaroo/waldump/forward/CSI-capacity tests (#27146 #27144 #27143 #27142 lane-CS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_kangaroo_flash_cache.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_waldump_triage.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_forward_connector.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_csi_storage_capacity.py' -v
       - name: Run lane BT helper tests (#5065 #4921 #5715 #22117)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_lane_bt_helpers.py' -v
+      - name: Run lane CD helper tests (#902 #1248 #1340 #1191)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_cd_helpers.py' -v
+      - name: Run lane CY helper tests (#4604 #5685 #6759 #8575)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_cy_helpers.py' -v
+      - name: Run lane DP helper tests (#1342 #5670 #7079 #9572)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_dp_helpers.py' -v
+      - name: Run installer symlink-anchor tests (#24251)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_install_units_symlink_anchor.py' -v
       - name: Run Rust refactor audit tests (#27038 #27064 #27091)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_refactor_audit.py' -v
@@ -43,10 +82,28 @@ jobs:
           python3 scripts/sensitivity_ladder_audit.py . | grep '^count '
           python3 scripts/person_name_identifier_audit.py . | grep '^count '
           python3 scripts/private_rng_audit.py pkgs/id/apps | grep '^count '
+      - name: Run card/tape/RocJson/workspace audit tests (#26157 #29534 #29561 #29671 lane-CL)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_cl_audits.py' -v
+          python3 scripts/card_shuffle_audit.py pkgs/id/apps | grep '^count '
+          python3 scripts/midway_tape_audit.py pkgs/id/apps | grep '^count '
+          python3 scripts/rocjson_helper_audit.py pkgs/id/apps | grep '^count '
+          python3 scripts/workspace_handler_audit.py pkgs/id/apps | grep '^count '
+      - name: Run cargo-info/levenshtein/SSAR/431 tests (#25941 #25940 #25938 #25937 lane-CA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_info_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_levenshtein_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_ssar_preflight.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_431.py' -v
       - name: Run Rust safety audit tests (#26482 #26478 #25959 #25883)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_safety_audit.py' -v
           python3 scripts/rust_safety_audit.py .
+      - name: Run macro/doctest/zpages hygiene tests (#27190 #27186 #27152)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_macro_debuginfo_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_doctest_hygiene_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_zpages_validator.py' -v
       - name: Run RPIT/TLS/metadata/namespace audit tests (#26583 #26563 #27480 #27465 lane-BR)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_rpit_capture_audit.py' -v
@@ -70,6 +127,27 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc7694_accept_encoding.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_http_cache_vary_audit.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_otel_memory_limiter_lint.py' -v
+      - name: Run PKIX/FDS/k8sevents/NXDOMAIN tests (#27329 #27328 #27322 #27320 lane-CQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pkix_path_validation.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fds_storage_architecture.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_k8sevents_receiver.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_nxdomain_synthesis.py' -v
+      - name: Run DPoP/JSONPath/json-seq/ACME tests (#25957 #25958 #25873 #25872 lane-CM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9449_dpop.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9535_jsonpath.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc7464_json_seq.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8737_acme_tls_alpn.py' -v
+      - name: Run FFI/sys-crate/condvar/toleration audit tests (#26942 #26939 #24736 #27321 lane-CZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_ffi_unwind_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_sys_crate_link_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_condvar_rwlock_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_toleration_lint.py' -v
+          python3 scripts/ffi_unwind_audit.py pkgs | grep '^count '
+          python3 scripts/sys_crate_link_audit.py pkgs | grep '^count '
+          python3 scripts/condvar_rwlock_audit.py pkgs | grep '^count '
       - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
@@ -132,6 +210,17 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc2136_dns_update.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc1995_ixfr.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc2231_8187_params.py' -v
+      - name: Run Rust audit checker tests (#27331 #27319 #27287 #27241)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_check_overflow_profiles.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_check_pub_api_hygiene.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_check_deref_shadowing.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_check_rust_api_style.py' -v
+          RC=0; python3 scripts/check_overflow_profiles.py . || RC=1
+          python3 scripts/check_pub_api_hygiene.py . || RC=1
+          python3 scripts/check_deref_shadowing.py . || RC=1
+          python3 scripts/check_rust_api_style.py . || RC=1
+          exit $RC
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
       - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)
@@ -570,6 +659,23 @@ jobs:
           bash pkgs/id/android/check-android-shell.sh
           test -f .github/scripts/id-android-guards.test.sh
           bash .github/scripts/id-android-guards.test.sh
+
+      - name: Run spanmetrics/pg-stat/topology/pg-trgm tests (#26476 #26477 #26499 #26501 lane-CV)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_spanmetrics_cardinality_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_stat_statements_eviction_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_topology_spread_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_trgm_threshold_guard.py' -v
+
+      - name: Run reserve burn guard tests (#8925 lane-DL)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_reserve_burn_guard.py' -v
+
+      - name: Run performance-rank/transport/specialization/deprecation tests (#21481 #21549 #21464 #22041 lane-DM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_performance_rank.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_transport_suitability.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_specialization_manifest.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_deprecation_lifecycle.py' -v
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"

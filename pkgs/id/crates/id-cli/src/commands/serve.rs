@@ -147,6 +147,7 @@ use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_
 /// that closes the pipe after the first line, or a test harness): the status
 /// lines are informational. The lock file, not stdout, is how clients find
 /// the server.
+#[collapse_debuginfo(yes)]
 macro_rules! status {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
@@ -156,6 +157,7 @@ macro_rules! status {
 
 /// Like [`status!`], for stderr.
 #[cfg(any(feature = "web", feature = "world-state"))]
+#[collapse_debuginfo(yes)]
 macro_rules! status_err {
     ($($arg:tt)*) => {{
         use std::io::Write as _;

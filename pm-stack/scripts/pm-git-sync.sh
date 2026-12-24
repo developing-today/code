@@ -74,6 +74,14 @@ while IFS= read -r line; do
   esac
 done < <(git worktree list --porcelain)
 branch="$(git branch --show-current)"
+if [ -z "$branch" ]; then
+  # Detached HEAD (#13126 aggravator, 2026-11-23): a lane verification
+  # checkout left the primary clone detached, which would have kept
+  # sync from advancing even after the divergence cleared. Name it as
+  # detached, with the commit, instead of reporting an empty branch.
+  echo "pm-git-sync: FAIL $REPO is on a detached HEAD at $(git log -1 --format='%h %s'), not main — not pulling"
+  exit 1
+fi
 if [ "$branch" != "main" ]; then
   echo "pm-git-sync: FAIL $REPO is on branch '$branch', not main — not pulling"
   exit 1
@@ -132,8 +140,9 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
   while IFS= read -r commit; do
     parents="$(git rev-list --parents -n 1 "$commit" | wc -w)"
     if [ "$parents" -ne 2 ] || [ "$(git rev-parse "$commit^{tree}")" != "$(git rev-parse "$commit^^{tree}")" ]; then
-      echo "pm-git-sync: FAIL $REPO main has $ahead commit(s) origin does not and is $behind behind — not pulling."
-      echo "pm-git-sync: commit $(git log -1 --format='%h %s' "$commit") changes files or is a merge; it is not moved aside."
+      echo "pm-git-sync: ALERT (#12520) $REPO main is diverged: $ahead commit(s) origin does not have, $behind behind origin/main — not pulling; a person or agent must land or move the local commit(s):"
+      git log --oneline origin/main..HEAD
+      echo "pm-git-sync: FAIL commit $(git log -1 --format='%h %s' "$commit") changes files or is a merge; it is not moved aside."
       exit 1
     fi
   done < <(git rev-list origin/main..HEAD)
@@ -173,6 +182,15 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
     exit 1
   fi
   echo "pm-git-sync: moved $ahead empty commit(s) aside; updated $current -> $remote"
+  exit 0
+fi
+if [ "$ahead" -gt 0 ] && [ "$behind" -eq 0 ]; then
+  # Ahead only (#12520): the hourly keeper pushes these, so this is not
+  # a failure -- but it must not read as a plain successful update.
+  # Name the commits in the journal every cycle until they land, so a
+  # keeper that stopped pushing is visible instead of silent.
+  echo "pm-git-sync: ALERT (#12520) $REPO main is $ahead commit(s) ahead of origin/main and not behind; the hourly keeper should push:"
+  git log --oneline origin/main..HEAD
   exit 0
 fi
 if ! git pull --ff-only origin main; then

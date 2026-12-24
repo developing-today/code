@@ -34,11 +34,11 @@ pub enum Plane {
 
 impl Plane {
     /// All independent policy planes; used by the fail-closed default policy.
-    pub const ALL: [Plane; 4] = [
-        Plane::Storage,
-        Plane::Processing,
-        Plane::Transport,
-        Plane::Metadata,
+    pub const ALL: [Self; 4] = [
+        Self::Storage,
+        Self::Processing,
+        Self::Transport,
+        Self::Metadata,
     ];
 }
 
@@ -209,7 +209,7 @@ pub enum Decision {
 impl Decision {
     /// Whether the path is allowed.
     pub fn is_allow(&self) -> bool {
-        matches!(self, Decision::Allow)
+        matches!(self, Self::Allow)
     }
 }
 
@@ -641,7 +641,7 @@ pub enum AssuredDecision {
 impl AssuredDecision {
     /// Whether the path is allowed.
     pub fn is_allow(&self) -> bool {
-        matches!(self, AssuredDecision::Allow)
+        matches!(self, Self::Allow)
     }
 }
 
