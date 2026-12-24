@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-NA effort/s tranche 22 guards (#2170 #1097 #14524 #26822)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_alignment_channel_contract_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_nic_switch_inventory_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_burn_window_after_measure_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mcpx_codex_proof_guard.py' -v
+          python3 scripts/alignment_channel_contract_guard.py
+          python3 scripts/nic_switch_inventory_guard.py
+          python3 scripts/burn_window_after_measure_guard.py
+          python3 scripts/mcpx_codex_proof_guard.py
+          echo LANE-NA-VERIFY-PASS
       - name: lane-NM priority/normal tranche 31 guards (#22860 #22869 #22897 #22383)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_hub_lease_reboot_grace_guard.py' -v
