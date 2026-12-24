@@ -28,6 +28,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run Rust safety audit tests (#26482 #26478 #25959 #25883)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_safety_audit.py' -v
+          python3 scripts/rust_safety_audit.py .
       - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
