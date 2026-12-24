@@ -274,6 +274,17 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run cloud-preflight/vectorization/attribution/cli-registration tests (#10187 #10171 #9432 #9442 lane-NY)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cloud_storage_preflight_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_vectorization_pipeline_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_external_attribution_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cli_registration_inventory_guard.py' -v
+          python3 scripts/cloud_storage_preflight_guard.py
+          python3 scripts/vectorization_pipeline_guard.py
+          python3 scripts/external_attribution_guard.py
+          python3 scripts/cli_registration_inventory_guard.py
+          echo LANE-NY-VERIFY-PASS
       - name: Run parked-singleflight/queue-priority-rejection/binary-freshness/rebuild-receipt tests (#16006 #23208 #16088 #12520 lane-NX)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_parked_revalidation_singleflight_guard.py' -v
