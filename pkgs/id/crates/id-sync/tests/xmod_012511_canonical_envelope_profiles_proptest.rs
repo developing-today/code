@@ -26,7 +26,9 @@ fn negotiate_session(profile: WireProfile, nonce: [u8; 16]) -> NegotiatedSession
     let cfg = NegotiationConfig::for_profile(profile);
     let mut initiator = ProfileSession::new(SessionRole::Initiator, cfg.clone(), false).unwrap();
     let mut responder = ProfileSession::new(SessionRole::Responder, cfg, false).unwrap();
-    let hello = initiator.start_hello([1u8; 32], Some([2u8; 32]), 1_000, nonce).unwrap();
+    let hello = initiator
+        .start_hello([1u8; 32], Some([2u8; 32]), 1_000, nonce)
+        .unwrap();
     let hello_bytes = hello.encode().unwrap();
     let (resp_session, accept) = responder
         .accept_hello_bytes(&hello_bytes, [2u8; 32], Some([1u8; 32]), 1_001)
