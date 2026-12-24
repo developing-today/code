@@ -9,8 +9,8 @@ script="$here/check-seat-scripts.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/tools" "$tmp/tracked" "$tmp/bin"
-cp "$here/init.sh" "$here/init-ensure.sh" "$tmp/tracked/"
-cp "$tmp/tracked/init.sh" "$tmp/tracked/init-ensure.sh" "$tmp/tools/"
+cp "$here/init.sh" "$here/init-ensure.sh" "$here/nix-keeper-check.py" "$tmp/tracked/"
+cp "$tmp/tracked/init.sh" "$tmp/tracked/init-ensure.sh" "$tmp/tracked/nix-keeper-check.py" "$tmp/tools/"
 expect_usage() {
   local label="$1"
   shift
@@ -32,6 +32,25 @@ bash "$script" "$tmp/tools" "$tmp/tracked" >"$tmp/out" 2>&1
 grep -Eq '^MATCH init\.sh [0-9a-f]{64}$' "$tmp/out"
 grep -Eq '^MATCH init-ensure\.sh [0-9a-f]{64}$' "$tmp/out"
 grep -q '^TEST PASS (#19390)' "$tmp/out"
+# The newly tracked Nix keeper checker is part of the installed-copy
+# contract: a drift in that file must fail even when the shell scripts match.
+cp "$tmp/tracked/nix-keeper-check.py" "$tmp/nix-keeper-check.py"
+printf '\n# intentional test drift\n' >>"$tmp/nix-keeper-check.py"
+cp "$tmp/nix-keeper-check.py" "$tmp/tools/nix-keeper-check.py"
+status=0
+bash "$script" "$tmp/tools" "$tmp/tracked" >"$tmp/out" 2>&1 || status=$?
+if [[ $status -ne 1 ]]; then
+  echo "unexpected status $status (want 1): Nix keeper checker drift" >&2
+  cat "$tmp/out" >&2
+  exit 1
+fi
+grep -q '^DRIFT nix-keeper-check\.py ' "$tmp/out"
+if grep -q '^MATCH nix-keeper-check\.py ' "$tmp/out"; then
+  echo 'unexpected MATCH with drifted Nix keeper checker' >&2
+  cat "$tmp/out" >&2
+  exit 1
+fi
+cp "$tmp/tracked/nix-keeper-check.py" "$tmp/tools/nix-keeper-check.py"
 # Broken healthy-broker gate in the tracked copy: oracle must fail.
 mkdir -p "$tmp/broken"
 cp "$tmp/tracked/init.sh" "$tmp/broken/"
@@ -71,7 +90,7 @@ if [[ $status -eq 0 ]]; then
   exit 1
 fi
 grep -q '^DRIFT init\.sh' "$tmp/out"
-if grep -q '^MATCH' "$tmp/out"; then
+if grep -Eq '^MATCH (init\.sh|init-ensure\.sh) ' "$tmp/out"; then
   echo 'unexpected MATCH against decoy tracked tree (#24009)' >&2
   cat "$tmp/out" >&2
   exit 1
