@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { UserDO, HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED } from "../src/user-do.ts";
 import { HDR_MIGRATION } from "../src/migration-fence.ts";
-import { MIGRATED_TABLES, parseSnapshot, readMigrationContinuity, type MigrationSnapshot } from "../src/migration-snapshot.ts";
+import { MIGRATED_TABLES, clearMigrationContinuity, migrationContinuityEmpty, parseSnapshot, readMigrationContinuity, readStagedTarget, writeMigrationContinuity, type MigrationSnapshot } from "../src/migration-snapshot.ts";
 import { FailClosed } from "../src/routing.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -223,6 +223,9 @@ for (const fence of ["frozen", "sealed"] as const) {
     if (fence === "frozen") {
       assert.equal((await step(src, "unfreeze", "m-1", 2)).status, 200);
       assert.equal((await call(src, routed(src, "/v1/state"))).status, 200);
+      // The request counter is written within a second, or before any
+      // migration step: a step brings it up to date before this read.
+      await step(src, "snapshot");
       const resumed = readMigrationContinuity(src.sql);
       assert.equal(Number(resumed.requests), Number(snap.continuity?.requests) + 1, "unfreeze resumes metering");
       assert.equal(Number(resumed.request_window_count), Number(snap.continuity?.request_window_count) + 1);
@@ -434,4 +437,44 @@ test("parseSnapshot rejects unknown tables, bad columns and bad cells", () => {
   assert.equal(code({ ...base, tables: { ...base.tables, kv: [{ key: { b64: 1 } }] } }), "invalid_snapshot");
   assert.equal(code({ ...base, digest: "nope" }), "invalid_snapshot");
   assert.equal(code({ ...base, routing_epoch: 0 }), "invalid_snapshot");
+});
+
+test("continuity read, empty check, and clear each execute a single batched SQL query and readStagedTarget rejects negative watermarks", () => {
+  const baseSql = fakeSql();
+  baseSql.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)");
+  let queryCount = 0;
+  const countingSql = {
+    exec(query: string, ...params: unknown[]) {
+      queryCount += 1;
+      return baseSql.exec(query, ...params);
+    },
+  };
+
+  queryCount = 0;
+  assert.equal(migrationContinuityEmpty(countingSql), true);
+  assert.equal(queryCount, 1, "migrationContinuityEmpty should execute 1 IN query");
+
+  writeMigrationContinuity(baseSql, { requests: "42", budget_step: "warning" });
+
+  queryCount = 0;
+  assert.equal(migrationContinuityEmpty(countingSql), false);
+  assert.equal(queryCount, 1);
+
+  queryCount = 0;
+  const loaded = readMigrationContinuity(countingSql);
+  assert.deepEqual(loaded, { budget_step: "warning", requests: "42" });
+  assert.equal(queryCount, 1, "readMigrationContinuity should execute 1 IN query");
+
+  queryCount = 0;
+  clearMigrationContinuity(countingSql);
+  assert.equal(queryCount, 1, "clearMigrationContinuity should execute 1 IN DELETE");
+  assert.equal(migrationContinuityEmpty(baseSql), true);
+
+  assert.throws(
+    () =>
+      readStagedTarget(
+        JSON.stringify({ v: 1, migration_id: "m-1", routing_epoch: 1, digest: "a".repeat(64), watermark: -1 }),
+      ),
+    (err: unknown) => err instanceof FailClosed && err.code === "staged_target_corrupt",
+  );
 });

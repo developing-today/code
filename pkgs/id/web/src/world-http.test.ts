@@ -1,11 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   advanceHostViewCursor,
   HOST_VIEW_MAX_PAGES,
   parseGrantPageResponse,
   parseWorldHostViewPage,
   parseWorldInviteResponse,
+  resolveCurrentWorldRelease,
   verifyCurrentReleasePayload,
+  WorldRequestTimeoutError,
 } from "./world-http";
 import { TEST_RELEASE_IDENTITY, verifiedWorldReleaseFixture } from "./world-test-connect";
 
@@ -150,13 +152,87 @@ describe("advanceHostViewCursor (#9043)", () => {
   });
 });
 
+// Oracle: the current-release GETs are idempotent, so a transport failure
+// earns exactly one retry; a request that never answers must fail with the
+// typed timeout error inside its bound instead of wedging world loading.
+describe("resolveCurrentWorldRelease request bounds", () => {
+  const jsonResponse = (body: unknown) =>
+    ({ ok: true, status: 200, json: async () => body, arrayBuffer: async () => new ArrayBuffer(0) }) as Response;
+
+  it("fails a never-resolving request with the typed timeout error inside the bound", async () => {
+    const fetcher = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+    ) as unknown as typeof fetch;
+    const started = Date.now();
+    const error = await resolveCurrentWorldRelease(null, "cap", fetcher, { timeoutMs: 25 }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(WorldRequestTimeoutError);
+    expect((error as WorldRequestTimeoutError).timeoutMs).toBe(25);
+    expect((error as WorldRequestTimeoutError).url).toContain("/api/world/current-release?");
+    // One initial attempt plus the single bounded retry — no more.
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("retries a transport failure once and then resolves the release", async () => {
+    const { proof, moduleBytes } = verifiedWorldReleaseFixture();
+    let proofCalls = 0;
+    const fetcher = vi.fn(async (url: string) => {
+      if (url.includes("/module?")) {
+        const body = new ArrayBuffer(moduleBytes.byteLength);
+        new Uint8Array(body).set(moduleBytes);
+        return { ok: true, status: 200, arrayBuffer: async () => body } as Response;
+      }
+      proofCalls++;
+      if (proofCalls === 1) throw new TypeError("network down");
+      return jsonResponse(proof);
+    }) as unknown as typeof fetch;
+    const release = await resolveCurrentWorldRelease(null, "cap", fetcher, { timeoutMs: 1_000 });
+    expect(proofCalls).toBe(2);
+    expect(release.moduleHash).toBe("ab".repeat(32));
+  });
+
+  it("rejects a whitespace-only capability before issuing any request", async () => {
+    const fetcher = vi.fn() as unknown as typeof fetch;
+    await expect(resolveCurrentWorldRelease(null, "   ", fetcher)).rejects.toThrow(
+      "Release unavailable: a join capability is required",
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("fails closed with Release unavailable when the 200 proof body is not valid JSON", async () => {
+    const fetcher = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError("Unexpected token < in JSON");
+      },
+    })) as unknown as typeof fetch;
+    await expect(resolveCurrentWorldRelease(null, "cap", fetcher, { timeoutMs: 1_000 })).rejects.toThrow(
+      "Release unavailable: current release response is not valid JSON",
+    );
+  });
+
+  it("does not retry an HTTP error response", async () => {
+    const fetcher = vi.fn(
+      async () => ({ ok: false, status: 503, json: async () => ({}) }) as Response,
+    ) as unknown as typeof fetch;
+    await expect(resolveCurrentWorldRelease(null, "cap", fetcher, { timeoutMs: 1_000 })).rejects.toThrow(
+      "Release unavailable: proof request returned 503",
+    );
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("current release proof", () => {
   it("verifies signed publisher provenance, the exact payload bytes, and the capability table", async () => {
     const { proof, moduleBytes } = verifiedWorldReleaseFixture();
     await expect(verifyCurrentReleasePayload(proof, moduleBytes)).resolves.toEqual({
       moduleHash: "ab".repeat(32),
       releaseIdentity: TEST_RELEASE_IDENTITY,
-      publisher: "3598a68ff4c536cfd8cdc2bd4953141df682065786cf73fded930b498b2e7a2f",
+      publisher: "2b2d6e752cf9ac96bb7372560943765048be42cd581b107051bd8548673218e1",
       messageSet: [
         "app.ipc",
         "chat.read",

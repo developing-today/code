@@ -51,6 +51,63 @@ afterEach(() => {
   document.body.innerHTML = "";
   initHome();
   vi.unstubAllGlobals();
+  localStorage.removeItem("id_recently_opened_v1:anonymous");
+});
+
+describe("recently opened documents", () => {
+  it("shows the ten newest existing files and skips deleted history entries", async () => {
+    const history = Array.from({ length: 12 }, (_, index) => ({
+      name: `doc-${12 - index}.md`,
+      openedAt: 12 - index,
+    }));
+    localStorage.setItem("id_recently_opened_v1:anonymous", JSON.stringify(history));
+    const deleted = new Set(["doc-12.md", "doc-9.md"]);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+          "http://localhost",
+        );
+        if (url.pathname === "/api/home/feed") {
+          return { ok: true, json: async () => validFeed } as Response;
+        }
+        if (url.pathname === "/api/files") {
+          const name = url.searchParams.get("search") ?? "";
+          const rows = deleted.has(name)
+            ? "<p>No files match your search.</p>"
+            : `<ul><li class="file-item" data-name="${name}"></li></ul>`;
+          return { ok: true, text: async () => rows } as Response;
+        }
+        throw new Error(`unexpected request: ${url.pathname}`);
+      }),
+    );
+    document.body.innerHTML = `
+      <section data-home-app>
+        <ol data-home-recent></ol><ol data-home-popular></ol>
+        <ol data-home-recent-tags></ol><ol data-home-popular-tags></ol>
+        <p data-home-updated></p>
+      </section>`;
+
+    initHome();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const list = document.querySelector<HTMLOListElement>("[data-home-opened] ol");
+    expect(list).not.toBeNull();
+    expect(Array.from(list!.querySelectorAll("a"), (link) => link.textContent)).toEqual([
+      "doc-11.md",
+      "doc-10.md",
+      "doc-8.md",
+      "doc-7.md",
+      "doc-6.md",
+      "doc-5.md",
+      "doc-4.md",
+      "doc-3.md",
+      "doc-2.md",
+      "doc-1.md",
+    ]);
+  });
 });
 
 describe("home tag feeds", () => {

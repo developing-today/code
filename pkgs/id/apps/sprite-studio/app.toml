@@ -1,0 +1,23 @@
+[app]
+id = "sprite-studio"
+name = "Sprite Studio"
+version = "0.1.0"
+description = "Draw pixel sprites, edit timed frames and share a compact patch against named artwork."
+primary_genre = "productivity"
+genres = ["productivity", "dev-tool"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/sprite-studio"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "screen"
+line_mode = true
+wasm_bundle = "web/sprite-studio-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

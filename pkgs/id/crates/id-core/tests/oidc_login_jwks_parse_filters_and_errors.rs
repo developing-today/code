@@ -37,11 +37,9 @@ struct EcTestIssuer {
 impl EcTestIssuer {
     fn new() -> Self {
         let rng = SystemRandom::new();
-        let pkcs8 =
-            EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
-        let pair =
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
-                .unwrap();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng)
+            .unwrap();
         Self { pair, rng }
     }
 
@@ -88,7 +86,10 @@ fn valid_claims(nonce: &str) -> Json {
 
 #[test]
 fn jwks_parse_filters_non_sig_keys_and_rejects_malformed_docs() {
-    assert_eq!(Jwks::parse("not json").unwrap_err(), OidcError::Jwks("not JSON"));
+    assert_eq!(
+        Jwks::parse("not json").unwrap_err(),
+        OidcError::Jwks("not JSON")
+    );
     assert_eq!(
         Jwks::parse(r#"{"other":[]}"#).unwrap_err(),
         OidcError::Jwks("no keys array")

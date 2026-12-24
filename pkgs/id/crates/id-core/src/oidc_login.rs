@@ -147,14 +147,21 @@ impl AuthorizationRequest {
             ("code_challenge", self.code_challenge.as_str()),
             ("code_challenge_method", PKCE_METHOD),
         ];
-        let separator = if self.endpoint.contains('?') {
-            '&'
-        } else {
-            '?'
-        };
-        let mut url = self.endpoint.clone();
+        let (endpoint, fragment) = self
+            .endpoint
+            .split_once('#')
+            .map_or((self.endpoint.as_str(), None), |(endpoint, fragment)| {
+                (endpoint, Some(fragment))
+            });
+        let separator = if endpoint.contains('?') { '&' } else { '?' };
+        let mut url = String::with_capacity(self.endpoint.len() + 256);
+        url.push_str(endpoint);
         url.push(separator);
         url.push_str(&form_encode(&params));
+        if let Some(fragment) = fragment {
+            url.push('#');
+            url.push_str(fragment);
+        }
         url
     }
 }
@@ -724,6 +731,60 @@ mod tests {
         let body = token_request_body("abc", "https://id.example/cb", CLIENT, &pkce);
         assert!(body.contains(&format!("code_verifier={}", pkce.verifier())));
         assert_ne!(request.state, request.nonce);
+    }
+
+    #[test]
+    fn pkce_s256_matches_rfc7636_and_keeps_request_fields_separate() {
+        // Public interoperability test vector: RFC 7636 Appendix B.
+        const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+        let pkce = Pkce {
+            verifier: Zeroizing::new(VERIFIER.to_owned()),
+        };
+        assert_eq!(pkce.challenge(), CHALLENGE);
+
+        let redirect = "https://client.example.invalid/callback";
+        let request = AuthorizationRequest::new(
+            "https://issuer.example.invalid/authorize",
+            "synthetic-client",
+            redirect,
+            &pkce,
+        );
+        let url = request.url();
+        let query = url.split_once('?').unwrap().1;
+        let pair = format!("code_challenge={CHALLENGE}");
+        assert_eq!(
+            query
+                .split('&')
+                .filter(|part| *part == pair.as_str())
+                .count(),
+            1
+        );
+        assert!(
+            query
+                .split('&')
+                .any(|part| part == "code_challenge_method=S256")
+        );
+        assert!(!query.contains(VERIFIER));
+        assert!(
+            !query
+                .split('&')
+                .any(|part| part.starts_with("code_verifier="))
+        );
+
+        let body = token_request_body("synthetic-code", redirect, "synthetic-client", &pkce);
+        let pair = format!("code_verifier={VERIFIER}");
+        assert_eq!(
+            body.split('&')
+                .filter(|part| *part == pair.as_str())
+                .count(),
+            1
+        );
+        assert!(
+            !body
+                .split('&')
+                .any(|part| part.starts_with("code_challenge="))
+        );
     }
 
     #[test]

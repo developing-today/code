@@ -60,9 +60,9 @@ use crate::assertion_vocabulary;
 use crate::compose::{
     ComposeData, CompositionWarning, ConditionalExclusion, ReportedOverride, TargetSpec,
 };
-use crate::lower::{LowerReport, WebArtefact};
+use crate::lower::{LowerReport, WebArtefact, WebElement, WebNode};
 use crate::lower_gui::{GuiArtefact, GuiData, GuiReport};
-use crate::lower_native::{NativeArtefact, NativeReport};
+use crate::lower_native::{A11yNode, NativeArtefact, NativeReport};
 use crate::{BuildError, Document, Element, Node};
 
 /// Lint rule name: element kind outside the #5849 vocabulary.
@@ -390,6 +390,62 @@ impl Preview {
     pub fn outcome(&self, target: &str) -> Option<&TargetOutcome> {
         self.targets.iter().find(|o| o.target() == target)
     }
+}
+
+/// One rendered path with a different portable role or missing target element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleParityDifference {
+    /// Stable document path in the rendered artifacts.
+    pub path: String,
+    /// Role in the web artifact, absent if that path was not rendered.
+    pub web_role: Option<String>,
+    /// Role in the native accessibility tree, absent if not rendered.
+    pub native_role: Option<String>,
+}
+
+/// Compare rendered role declarations, in path order. A conditional
+/// element present on only one target is a difference, not an error.
+/// This does not compare accessible names, actions, or live widgets.
+#[must_use]
+pub fn compare_web_native_roles(
+    web: &WebArtefact,
+    native: &NativeArtefact,
+) -> Vec<RoleParityDifference> {
+    fn collect_web<'a>(node: &'a WebElement, into: &mut BTreeMap<&'a str, &'a str>) {
+        into.insert(&node.path, &node.role);
+        for child in &node.children {
+            if let WebNode::Element(element) = child {
+                collect_web(element, into);
+            }
+        }
+    }
+    fn collect_native<'a>(node: &'a A11yNode, into: &mut BTreeMap<&'a str, &'a str>) {
+        into.insert(&node.path, &node.role);
+        for child in &node.children {
+            collect_native(child, into);
+        }
+    }
+    let mut web_roles = BTreeMap::new();
+    let mut native_roles = BTreeMap::new();
+    collect_web(&web.root, &mut web_roles);
+    collect_native(&native.a11y, &mut native_roles);
+    let paths: BTreeSet<_> = web_roles
+        .keys()
+        .chain(native_roles.keys())
+        .copied()
+        .collect();
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let web_role = web_roles.get(path).copied();
+            let native_role = native_roles.get(path).copied();
+            (web_role != native_role).then(|| RoleParityDifference {
+                path: path.to_owned(),
+                web_role: web_role.map(str::to_owned),
+                native_role: native_role.map(str::to_owned),
+            })
+        })
+        .collect()
 }
 
 /// Which pipeline stage a target run failed at.

@@ -222,6 +222,10 @@ pub fn example_audio() -> AudioSurface {
                 format: AudioFormat::Wav,
                 duration_ms: 1_200,
                 repeat: false,
+                bus: None,
+                gain_percent: None,
+                spatial: None,
+                tempo_bpm: None,
             },
             AudioCue {
                 id: "gulls".to_owned(),
@@ -229,6 +233,10 @@ pub fn example_audio() -> AudioSurface {
                 format: AudioFormat::Mp3,
                 duration_ms: 2_400,
                 repeat: false,
+                bus: None,
+                gain_percent: None,
+                spatial: None,
+                tempo_bpm: None,
             },
             AudioCue {
                 id: "waves".to_owned(),
@@ -236,6 +244,10 @@ pub fn example_audio() -> AudioSurface {
                 format: AudioFormat::Ogg,
                 duration_ms: 6_000,
                 repeat: true,
+                bus: None,
+                gain_percent: None,
+                spatial: None,
+                tempo_bpm: None,
             },
         ],
     }

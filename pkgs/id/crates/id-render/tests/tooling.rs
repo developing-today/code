@@ -651,3 +651,78 @@ fn lint_embellishment_only_conditional_is_clean_control() {
     );
     assert!(!report.has_errors(), "{report:?}");
 }
+
+#[test]
+fn preview_role_parity_reports_only_one_sided_or_changed_roles() {
+    use id_render::tooling::compare_web_native_roles;
+
+    fn pair(
+        preview: &Preview,
+    ) -> (
+        &id_render::lower::WebArtefact,
+        &id_render::lower_native::NativeArtefact,
+    ) {
+        let Some(TargetOutcome::Rendered {
+            artefact: Artefact::Web(web),
+            ..
+        }) = preview.outcome("web")
+        else {
+            panic!("web must render");
+        };
+        let Some(TargetOutcome::Rendered {
+            artefact: Artefact::Native(native),
+            ..
+        }) = preview.outcome("mac")
+        else {
+            panic!("mac must render");
+        };
+        (web, native)
+    }
+
+    let plans = [TargetPlan::new("web"), TargetPlan::new("mac")];
+    let shared = preview(FORM_DOC, &plans).unwrap();
+    let (web, native) = pair(&shared);
+    assert!(compare_web_native_roles(web, native).is_empty());
+
+    let mut changed = native.clone();
+    let button = &mut changed.a11y.children[0].children[0].children[0];
+    assert_eq!(button.name, "Save");
+    button.role = "link".to_owned();
+    let mismatch = compare_web_native_roles(web, &changed);
+    assert_eq!(mismatch.len(), 1);
+    assert_eq!(mismatch[0].path, BUTTON_PATH);
+    assert_eq!(mismatch[0].web_role.as_deref(), Some("button"));
+    assert_eq!(mismatch[0].native_role.as_deref(), Some("link"));
+
+    let conditional = preview(CONDITIONAL_DOC, &plans).unwrap();
+    let (web, native) = pair(&conditional);
+    let missing = compare_web_native_roles(web, native);
+    assert!(
+        missing.iter().any(|row| row.path == HINT_PATH
+            && row.web_role.is_some()
+            && row.native_role.is_none()),
+        "{missing:?}"
+    );
+    assert!(
+        missing
+            .iter()
+            .all(|row| row.path.starts_with("document/page[0]/conditional[0]/"))
+    );
+}
+
+#[test]
+fn stripped_preformatted_comments_do_not_change_semantic_source() {
+    let plain =
+        "<document version=\"1\"><page title=\"T\"><pre>start\n  next</pre></page></document>";
+    let annotated = plain.replace("start", "start<!-- note -->");
+    let reindented = plain.replace("  next", "   next");
+    let duplicate = |variant: &str| {
+        lint_folders(&[("base", plain), ("variant", variant)], &standard_plans())
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.rule == "duplicate-source")
+            .count()
+    };
+    assert_eq!(duplicate(&annotated), 1);
+    assert_eq!(duplicate(&reindented), 0);
+}

@@ -1,0 +1,23 @@
+[app]
+id = "daily-lexicon"
+name = "Daily Lexicon"
+version = "0.1.0"
+description = "Daily seeded five-letter word and trivia sprint wrapping id-daily-lexicon duplicate-aware feedback and id-replay-overlay multi-attempt comparison."
+primary_genre = "word"
+genres = ["word", "daily", "replay-overlay"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/daily-lexicon"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/daily-lexicon-web.wasm"
+purity = "pure"
+permissions = []

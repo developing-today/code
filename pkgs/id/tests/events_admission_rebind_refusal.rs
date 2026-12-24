@@ -2,14 +2,13 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    Reauthorizer,
+    AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -139,12 +138,24 @@ fn rebinding_committed_operation_id_to_new_event_is_refused() {
     let env2 = carrier("alice", 11, TENANT_A, ev2.bytes.clone());
 
     let out1 = admission
-        .admit(&mut store, op("op-ev-id"), &env1, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-ev-id"),
+            &env1,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap();
     assert!(matches!(out1, EventsAdmissionOutcome::Committed { .. }));
 
     let err = admission
-        .admit(&mut store, op("op-ev-id"), &env2, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-ev-id"),
+            &env2,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "replay");
 }

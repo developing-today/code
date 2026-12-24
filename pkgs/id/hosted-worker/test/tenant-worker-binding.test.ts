@@ -98,3 +98,22 @@ test("invalid identity and absent jurisdiction bucket refuse before the account 
     WFP_PROVISIONING_API_TOKEN: TOKEN, TENANT_WORKER_DISPATCH_NAMESPACE: "id-tenants",
     TENANT_WORKER_MODULE: MODULE, TENANT_WORKER_BLOB_BUCKETS: "not-json" }), /misconfigured/);
 });
+
+test("tenantWorkerBindings normalizes UUID/bucket whitespace and rejects invalid bucket names or prototype jurisdictions", () => {
+  const upperId = DATABASES[0].toUpperCase();
+  const bindings = tenantWorkerBindings(upperId, "us", "  tenant-blobs-us  ");
+  assert.equal(bindings[0].database_id, DATABASES[0]);
+  assert.equal(bindings[1].text, DATABASES[0]);
+  assert.equal(bindings[3].bucket_name, "tenant-blobs-us");
+
+  for (const badBucket of ["", "   ", "UPPER-BUCKET", "bad bucket", "-leading-hyphen", "ab", null as unknown as string]) {
+    assert.throws(() => tenantWorkerBindings(DATABASES[0], "us", badBucket), /blob bucket binding/);
+  }
+  for (const badJurisdiction of ["toString", "constructor", "__proto__"]) {
+    assert.throws(
+      () => tenantWorkerBindings(DATABASES[0], badJurisdiction as never, "tenant-blobs-us"),
+      /blob bucket binding/,
+    );
+  }
+  assert.throws(() => tenantWorkerScriptName(null as unknown as string), /Cloudflare D1 database id/);
+});

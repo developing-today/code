@@ -169,6 +169,15 @@ describe("resize clamps", () => {
 // ── Committed attrs on mouse-up ────────────────────────────────────
 
 describe("image alt-text editor accessibility", () => {
+  it("preserves empty alt for a decorative image from the first render", () => {
+    const { view } = createViewWithImage();
+    const image = richSchema.nodes.image.create({ src: "/api/images/abc123", alt: "" });
+    const { nv, img } = createNodeView(view, image);
+    views.push(view);
+    nodeViews.push(nv);
+    expect(img.getAttribute("alt")).toBe("");
+  });
+
   it.each(["Enter", " "])("opens the alt-text editor with %s", (key) => {
     const { nv } = setup();
     expect(nv.dom.getAttribute("role")).toBe("button");
@@ -202,6 +211,42 @@ describe("image alt-text editor accessibility", () => {
     } else {
       // Enter commits and closes the editor; the figure must not reopen it.
       expect(nv.dom.querySelector(".pm-image-popover")).toBeNull();
+    }
+  });
+
+  it.each([
+    ["Enter", "dog"],
+    ["Escape", "cat"],
+  ])("%s closes the image description editor and restores keyboard focus", (key, expected) => {
+    const { view, nv } = setup();
+    nv.dom.focus();
+    nv.dom.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const input = nv.dom.querySelector<HTMLInputElement>(".pm-image-popover-input")!;
+    input.focus();
+    input.value = "dog";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    // Some browsers deliver blur when a focused editor is removed.
+    input.dispatchEvent(new FocusEvent("blur"));
+    expect(nv.dom.querySelector(".pm-image-popover")).toBeNull();
+    expect(view.state.doc.firstChild?.firstChild?.attrs.alt).toBe(expected);
+    expect(document.activeElement).toBe(nv.dom);
+  });
+
+  it("saves on plain blur without stealing focus from the next control", () => {
+    const { view, nv } = setup();
+    const next = document.createElement("button");
+    document.body.appendChild(next);
+    try {
+      nv.dom.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      const input = nv.dom.querySelector<HTMLInputElement>(".pm-image-popover-input")!;
+      input.focus();
+      input.value = "dog";
+      next.focus();
+      expect(nv.dom.querySelector(".pm-image-popover")).toBeNull();
+      expect(view.state.doc.firstChild?.firstChild?.attrs.alt).toBe("dog");
+      expect(document.activeElement).toBe(next);
+    } finally {
+      next.remove();
     }
   });
 

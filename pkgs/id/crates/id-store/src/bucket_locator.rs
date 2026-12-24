@@ -125,9 +125,11 @@ impl std::error::Error for LocatorError {}
 
 /// Lowercase hex of a content ID, for error messages.
 fn hex_id(id: &ContentId) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
-    for byte in id {
-        out.push_str(&format!("{byte:02x}"));
+    for &byte in id {
+        out.push(char::from(HEX[usize::from(byte >> 4)]));
+        out.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
     out
 }
@@ -158,22 +160,40 @@ fn derive_locator(key: &BucketKey, epoch: u64, content: &ContentId) -> Locator {
     Locator(out)
 }
 
+/// Derive one 32-byte keystream block for `(key, content, block_index)`.
+fn keystream_block(key: &BucketKey, content: &ContentId, block_index: u64) -> [u8; 32] {
+    let mut stream = [0_u8; 32];
+    for i in 0..4 {
+        let mixed = mix(word(&key.0, i) ^ word(content, i) ^ mix(block_index ^ (i as u64)));
+        stream[i * 8..i * 8 + 8].copy_from_slice(&mixed.to_le_bytes());
+    }
+    stream
+}
+
 /// The model cipher: XOR the plaintext with a keystream derived from
 /// (key, content). Symmetric; stands in for the production AEAD.
 fn apply_keystream(key: &BucketKey, content: &ContentId, data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
     for (block_index, chunk) in data.chunks(32).enumerate() {
-        let mut stream = [0_u8; 32];
-        for i in 0..4 {
-            let mixed =
-                mix(word(&key.0, i) ^ word(content, i) ^ mix(block_index as u64 ^ (i as u64)));
-            stream[i * 8..i * 8 + 8].copy_from_slice(&mixed.to_le_bytes());
-        }
+        let stream = keystream_block(key, content, block_index as u64);
         for (j, byte) in chunk.iter().enumerate() {
             out.push(byte ^ stream[j]);
         }
     }
     out
+}
+
+/// Re-encrypt `data` in place from `old_key` to `new_key` in a single
+/// XOR pass, avoiding temporary plaintext and ciphertext allocations.
+fn rekey_in_place(old_key: &BucketKey, new_key: &BucketKey, content: &ContentId, data: &mut [u8]) {
+    for (block_index, chunk) in data.chunks_mut(32).enumerate() {
+        let block = block_index as u64;
+        let old_stream = keystream_block(old_key, content, block);
+        let new_stream = keystream_block(new_key, content, block);
+        for (j, byte) in chunk.iter_mut().enumerate() {
+            *byte ^= old_stream[j] ^ new_stream[j];
+        }
+    }
 }
 
 /// One tenant's namespace: its current key and epoch, and its stored
@@ -186,6 +206,8 @@ struct TenantBucket {
     epoch: u64,
     /// Stored ciphertext by canonical content ID.
     objects: BTreeMap<ContentId, Vec<u8>>,
+    /// Reverse index from current-epoch locator to canonical content ID.
+    locators: BTreeMap<Locator, ContentId>,
 }
 
 /// The locator book: every tenant namespace sharing one bucket, and
@@ -211,6 +233,7 @@ impl LocatorBook {
                 key,
                 epoch: 0,
                 objects: BTreeMap::new(),
+                locators: BTreeMap::new(),
             },
         );
     }
@@ -241,6 +264,7 @@ impl LocatorBook {
         let ciphertext = apply_keystream(&bucket.key, &content, plaintext);
         let locator = derive_locator(&bucket.key, bucket.epoch, &content);
         bucket.objects.insert(content, ciphertext);
+        bucket.locators.insert(locator, content);
         Ok(locator)
     }
 
@@ -280,12 +304,11 @@ impl LocatorBook {
             .tenants
             .get(&tenant)
             .ok_or(LocatorError::UnknownTenant(tenant))?;
-        for content in bucket.objects.keys() {
-            if derive_locator(&bucket.key, bucket.epoch, content) == *locator {
-                return Ok(*content);
-            }
-        }
-        Err(LocatorError::ForeignLocator)
+        bucket
+            .locators
+            .get(locator)
+            .copied()
+            .ok_or(LocatorError::ForeignLocator)
     }
 
     /// Fetch an object by content ID. The owner receives its
@@ -344,16 +367,80 @@ impl LocatorBook {
             return Err(LocatorError::UnknownTenant(tenant));
         };
         let old_key = bucket.key;
-        let contents: Vec<ContentId> = bucket.objects.keys().copied().collect();
-        for content in contents {
-            if let Some(ciphertext) = bucket.objects.get(&content).cloned() {
-                let plaintext = apply_keystream(&old_key, &content, &ciphertext);
-                let reciphered = apply_keystream(&new_key, &content, &plaintext);
-                bucket.objects.insert(content, reciphered);
-            }
+        let next_epoch = bucket.epoch.saturating_add(1);
+        let mut next_locators = BTreeMap::new();
+        for (&content, ciphertext) in &mut bucket.objects {
+            rekey_in_place(&old_key, &new_key, &content, ciphertext);
+            let locator = derive_locator(&new_key, next_epoch, &content);
+            next_locators.insert(locator, content);
         }
         bucket.key = new_key;
-        bucket.epoch += 1;
+        bucket.epoch = next_epoch;
+        bucket.locators = next_locators;
         Ok(bucket.epoch)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_uses_reverse_index_and_rebuilds_cleanly_on_rotation() {
+        let mut book = LocatorBook::new();
+        book.register_tenant(1, BucketKey::from_bytes([1_u8; 32]));
+        book.register_tenant(2, BucketKey::from_bytes([2_u8; 32]));
+
+        let content_a = [0xaa_u8; 32];
+        let content_b = [0xbb_u8; 32];
+        let payload_a = b"alpha payload spanning more than thirty-two bytes for block coverage";
+        let payload_b = b"beta";
+
+        let loc_a_v0 = book.put(1, content_a, payload_a).unwrap();
+        let loc_b_v0 = book.put(1, content_b, payload_b).unwrap();
+
+        assert_eq!(book.resolve(1, &loc_a_v0).unwrap(), content_a);
+        assert_eq!(book.resolve(1, &loc_b_v0).unwrap(), content_b);
+        assert_eq!(
+            book.resolve(2, &loc_a_v0),
+            Err(LocatorError::ForeignLocator)
+        );
+
+        let epoch = book
+            .rotate_key(1, BucketKey::from_bytes([9_u8; 32]))
+            .unwrap();
+        assert_eq!(epoch, 1);
+
+        // Old-epoch locators stop resolving; new-epoch locators resolve immediately.
+        assert_eq!(
+            book.resolve(1, &loc_a_v0),
+            Err(LocatorError::ForeignLocator)
+        );
+        let loc_a_v1 = book.locator_for(1, &content_a).unwrap();
+        let loc_b_v1 = book.locator_for(1, &content_b).unwrap();
+        assert_eq!(book.resolve(1, &loc_a_v1).unwrap(), content_a);
+        assert_eq!(book.resolve(1, &loc_b_v1).unwrap(), content_b);
+
+        // In-place re-encryption preserves exact owner plaintext.
+        assert_eq!(
+            book.fetch(1, 1, &content_a).unwrap(),
+            Fetched::Plaintext(payload_a.to_vec())
+        );
+        assert_eq!(
+            book.fetch(1, 1, &content_b).unwrap(),
+            Fetched::Plaintext(payload_b.to_vec())
+        );
+    }
+
+    #[test]
+    fn hex_id_formats_exact_lowercase_hex() {
+        let mut id = [0_u8; 32];
+        id[0] = 0x0a;
+        id[31] = 0xff;
+        let encoded = hex_id(&id);
+        assert_eq!(encoded.len(), 64);
+        assert!(encoded.starts_with("0a"));
+        assert!(encoded.ends_with("ff"));
     }
 }

@@ -1,0 +1,408 @@
+//! Restore-drill scheduling (#22982, IDEA-0168; follow-up of #13744).
+//!
+//! [`crate::host_drill`] runs one drill and keeps the record; `drill-status`
+//! alarms when a world has no recent pass. This module decides *when* each
+//! world should be drilled, so a host timer can fire often (hourly, say)
+//! and drill only the worlds that are due instead of every world on every
+//! tick. The plan is pure: it reads the drill records and the list of
+//! worlds and never runs a drill.
+//!
+//! A world is due when:
+//!
+//! - it has never been drilled ([`DueReason::NeverDrilled`]);
+//! - its newest attempt failed and no pass came after it, and the retry
+//!   delay has passed since that failure ([`DueReason::RetryAfterFailure`]);
+//!   a failed drill is retried sooner than the cadence, because the alarm
+//!   is already close;
+//! - otherwise, its newest pass is at least one cadence interval old
+//!   ([`DueReason::Cadence`]).
+//!
+//! The default cadence is half the alarm's allowed age, so a world drilled
+//! on schedule always has a fresh pass when `drill-status` looks. A world
+//! with a deletion tombstone is never scheduled: it is gone, and drilling
+//! it would only fail. When more worlds are due than one run may drill,
+//! the ones whose alarm already fires go first, then the most overdue, so
+//! a capped run never starves the world closest to an alarm.
+
+use serde::Serialize;
+
+use crate::host_drill::{
+    DEFAULT_DRILL_MAX_AGE_SECS, DrillFreshness, DrillOutcome, DrillRecord, drill_freshness,
+};
+
+/// How often to drill, and how many worlds one run may drill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct DrillCadence {
+    /// Drill a world again once its newest pass is this old.
+    pub interval_secs: u64,
+    /// Retry a world this long after a failed drill.
+    pub retry_after_failure_secs: u64,
+    /// The alarm's allowed pass age, as `drill-status --max-age` uses it.
+    pub alarm_max_age_secs: u64,
+    /// Drill at most this many worlds in one run; `None` is no limit.
+    pub max_per_run: Option<usize>,
+}
+
+impl Default for DrillCadence {
+    /// Every 3.5 days (half the default alarm age), a failed drill retried
+    /// after one hour, and no per-run limit.
+    fn default() -> Self {
+        Self {
+            interval_secs: DEFAULT_DRILL_MAX_AGE_SECS / 2,
+            retry_after_failure_secs: 60 * 60,
+            alarm_max_age_secs: DEFAULT_DRILL_MAX_AGE_SECS,
+            max_per_run: None,
+        }
+    }
+}
+
+/// Why a world is scheduled when it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum DueReason {
+    /// The world has no drill attempt on record.
+    NeverDrilled,
+    /// The newest attempt failed, with no pass after it.
+    RetryAfterFailure {
+        /// When that failed attempt finished.
+        failed_at_secs: u64,
+    },
+    /// The newest pass is due for renewal.
+    Cadence {
+        /// When the newest pass finished.
+        last_pass_at_secs: u64,
+    },
+}
+
+/// One world's place in the schedule.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ScheduledDrill {
+    /// The world.
+    pub world: String,
+    /// When it is due, in unix seconds; at or before the plan's time
+    /// means due now.
+    pub due_at_secs: u64,
+    /// Why it is due then.
+    pub reason: DueReason,
+    /// Whether `drill-status` already alarms on it.
+    pub alarm: bool,
+}
+
+/// The schedule at one instant.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct DrillPlan {
+    /// The plan's time, in unix seconds.
+    pub now_secs: u64,
+    /// The worlds to drill in this run, in order.
+    pub run_now: Vec<ScheduledDrill>,
+    /// Due worlds left for a later run by `max_per_run`, in order.
+    pub deferred: Vec<ScheduledDrill>,
+    /// Worlds not yet due, soonest first.
+    pub upcoming: Vec<ScheduledDrill>,
+    /// Worlds a deletion tombstone names, never scheduled.
+    pub deleted: Vec<String>,
+}
+
+impl DrillPlan {
+    /// When the next run should fire: now if anything is due or deferred,
+    /// otherwise the soonest upcoming world, or `None` with nothing to
+    /// drill.
+    #[must_use]
+    pub fn next_run_at_secs(&self) -> Option<u64> {
+        if self.run_now.is_empty() && self.deferred.is_empty() {
+            self.upcoming.first().map(|drill| drill.due_at_secs)
+        } else {
+            Some(self.now_secs)
+        }
+    }
+}
+
+/// Schedule `worlds` at `now_secs` from their drill `records`.
+///
+/// Worlds are deduplicated; the order they are given in does not matter.
+#[must_use]
+pub fn plan_drills(
+    records: &[DrillRecord],
+    worlds: &[String],
+    now_secs: u64,
+    cadence: &DrillCadence,
+) -> DrillPlan {
+    let mut names: Vec<&str> = worlds.iter().map(String::as_str).collect();
+    names.sort_unstable();
+    names.dedup();
+    let mut plan = DrillPlan {
+        now_secs,
+        ..DrillPlan::default()
+    };
+    let mut due = Vec::new();
+    for name in names {
+        let freshness = drill_freshness(records, name, now_secs, cadence.alarm_max_age_secs);
+        if freshness.deleted {
+            plan.deleted.push(name.to_owned());
+            continue;
+        }
+        let drill = schedule_one(&freshness, now_secs, cadence);
+        if drill.due_at_secs <= now_secs {
+            due.push(drill);
+        } else {
+            plan.upcoming.push(drill);
+        }
+    }
+    // Alarming worlds first, then the most overdue, then by name.
+    due.sort_by(|left, right| {
+        right
+            .alarm
+            .cmp(&left.alarm)
+            .then(left.due_at_secs.cmp(&right.due_at_secs))
+            .then_with(|| left.world.cmp(&right.world))
+    });
+    let take = cadence.max_per_run.unwrap_or(usize::MAX).min(due.len());
+    plan.deferred = due.split_off(take);
+    plan.run_now = due;
+    plan.upcoming.sort_by(|left, right| {
+        (left.due_at_secs, &left.world).cmp(&(right.due_at_secs, &right.world))
+    });
+    plan
+}
+
+fn schedule_one(
+    freshness: &DrillFreshness,
+    now_secs: u64,
+    cadence: &DrillCadence,
+) -> ScheduledDrill {
+    let failed_last = freshness.last_attempt_outcome == Some(DrillOutcome::Fail)
+        && freshness
+            .last_attempt_at_secs
+            .zip(freshness.last_pass_at_secs)
+            .is_none_or(|(attempt, pass)| attempt > pass);
+    let (due_at_secs, reason) = match (freshness.last_attempt_at_secs, freshness.last_pass_at_secs)
+    {
+        (None, _) => (now_secs, DueReason::NeverDrilled),
+        (Some(failed_at_secs), _) if failed_last => (
+            failed_at_secs.saturating_add(cadence.retry_after_failure_secs),
+            DueReason::RetryAfterFailure { failed_at_secs },
+        ),
+        (Some(_), Some(last_pass_at_secs)) => (
+            last_pass_at_secs.saturating_add(cadence.interval_secs),
+            DueReason::Cadence { last_pass_at_secs },
+        ),
+        // An attempt with no pass that is not a failure cannot occur
+        // (outcomes are pass or fail); schedule it now rather than never.
+        (Some(_), None) => (now_secs, DueReason::NeverDrilled),
+    };
+    ScheduledDrill {
+        world: freshness.world.clone(),
+        due_at_secs,
+        reason,
+        alarm: !freshness.fresh,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::host_drill::{DeletionTombstone, DrillRecordKind};
+
+    const NOW: u64 = 1_800_000_000;
+    const HOUR: u64 = 3_600;
+    const DAY: u64 = 24 * HOUR;
+
+    fn drill(world: &str, ago: u64, outcome: DrillOutcome) -> DrillRecord {
+        DrillRecord {
+            kind: DrillRecordKind::Drill,
+            tombstone: None,
+            at_secs: NOW - ago,
+            world: world.to_owned(),
+            outcome,
+            stage: "compare".to_owned(),
+            source: None,
+            restored: None,
+            journal_identical: outcome == DrillOutcome::Pass,
+            mismatches: Vec::new(),
+            export_entries: None,
+            error: None,
+        }
+    }
+
+    fn tombstone(world: &str, ago: u64) -> DrillRecord {
+        DrillRecord {
+            kind: DrillRecordKind::Tombstone,
+            tombstone: Some(DeletionTombstone {
+                journal_head: 1,
+                journal_digest: "00".repeat(32),
+            }),
+            ..drill(world, ago, DrillOutcome::Pass)
+        }
+    }
+
+    fn worlds(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    fn names(drills: &[ScheduledDrill]) -> Vec<&str> {
+        drills.iter().map(|drill| drill.world.as_str()).collect()
+    }
+
+    #[test]
+    fn each_world_is_due_for_its_own_reason() {
+        // Oracle (#22982): a world never drilled is due now; one that
+        // passed four days ago is past the 3.5-day cadence; one that passed
+        // a day ago is upcoming at pass + 3.5 days; one whose newest drill
+        // failed two hours ago is retried one hour after that failure, even
+        // though an older pass is still inside the cadence.
+        let records = [
+            drill("old", 4 * DAY, DrillOutcome::Pass),
+            drill("recent", DAY, DrillOutcome::Pass),
+            drill("broken", DAY, DrillOutcome::Pass),
+            drill("broken", 2 * HOUR, DrillOutcome::Fail),
+        ];
+        let plan = plan_drills(
+            &records,
+            &worlds(&["recent", "old", "new", "broken"]),
+            NOW,
+            &DrillCadence::default(),
+        );
+        // The never-drilled world already alarms, so it runs first; the
+        // other two follow by how overdue they are.
+        assert_eq!(names(&plan.run_now), ["new", "old", "broken"]);
+        let reasons: Vec<DueReason> = plan.run_now.iter().map(|drill| drill.reason).collect();
+        assert_eq!(
+            reasons,
+            [
+                DueReason::NeverDrilled,
+                DueReason::Cadence {
+                    last_pass_at_secs: NOW - 4 * DAY
+                },
+                DueReason::RetryAfterFailure {
+                    failed_at_secs: NOW - 2 * HOUR
+                },
+            ]
+        );
+        assert_eq!(names(&plan.upcoming), ["recent"]);
+        assert_eq!(plan.upcoming[0].due_at_secs, NOW - DAY + DAY * 7 / 2);
+        assert!(plan.deferred.is_empty());
+        assert_eq!(plan.next_run_at_secs(), Some(NOW));
+    }
+
+    #[test]
+    fn a_failure_is_retried_after_the_delay_and_a_later_pass_clears_it() {
+        // Oracle (#22982): a failure thirty minutes ago waits for the
+        // one-hour retry delay; a pass after the failure puts the world
+        // back on the normal cadence.
+        let cadence = DrillCadence::default();
+        let waiting = plan_drills(
+            &[drill("w", 30 * 60, DrillOutcome::Fail)],
+            &worlds(&["w"]),
+            NOW,
+            &cadence,
+        );
+        assert!(waiting.run_now.is_empty());
+        assert_eq!(waiting.upcoming[0].due_at_secs, NOW + 30 * 60);
+        assert_eq!(waiting.next_run_at_secs(), Some(NOW + 30 * 60));
+
+        let recovered = plan_drills(
+            &[
+                drill("w", 2 * HOUR, DrillOutcome::Fail),
+                drill("w", HOUR, DrillOutcome::Pass),
+            ],
+            &worlds(&["w"]),
+            NOW,
+            &cadence,
+        );
+        assert_eq!(
+            recovered.upcoming[0].reason,
+            DueReason::Cadence {
+                last_pass_at_secs: NOW - HOUR
+            }
+        );
+    }
+
+    #[test]
+    fn a_capped_run_drills_alarming_worlds_first() {
+        // Oracle (#22982): with room for two drills, the two worlds whose
+        // alarm already fires (no pass inside seven days) run before a world
+        // that is merely due, which is deferred rather than dropped.
+        let records = [
+            drill("due", 4 * DAY, DrillOutcome::Pass),
+            drill("stale-a", 9 * DAY, DrillOutcome::Pass),
+            drill("stale-b", 8 * DAY, DrillOutcome::Pass),
+        ];
+        let cadence = DrillCadence {
+            max_per_run: Some(2),
+            ..DrillCadence::default()
+        };
+        let plan = plan_drills(
+            &records,
+            &worlds(&["due", "stale-b", "stale-a"]),
+            NOW,
+            &cadence,
+        );
+        assert_eq!(names(&plan.run_now), ["stale-a", "stale-b"]);
+        assert!(plan.run_now.iter().all(|drill| drill.alarm));
+        assert_eq!(names(&plan.deferred), ["due"]);
+        assert!(!plan.deferred[0].alarm);
+        assert_eq!(plan.next_run_at_secs(), Some(NOW));
+    }
+
+    #[test]
+    fn future_attempts_never_mask_due_work_or_override_deletion() {
+        let mut future_pass = drill("never", 0, DrillOutcome::Pass);
+        future_pass.at_secs = NOW + 1;
+        let mut future_fail = drill("retry", 0, DrillOutcome::Fail);
+        future_fail.at_secs = NOW + DAY;
+        let mut future_tombstone = tombstone("gone", 0);
+        future_tombstone.at_secs = NOW + 1;
+        let records = [
+            future_pass,
+            drill("retry", 2 * HOUR, DrillOutcome::Fail),
+            future_fail,
+            drill("present", 0, DrillOutcome::Pass),
+            future_tombstone,
+        ];
+        let plan = plan_drills(
+            &records,
+            &worlds(&["gone", "present", "retry", "never"]),
+            NOW,
+            &DrillCadence::default(),
+        );
+        assert_eq!(names(&plan.run_now), ["retry", "never"]);
+        assert_eq!(
+            plan.run_now[0].reason,
+            DueReason::RetryAfterFailure {
+                failed_at_secs: NOW - 2 * HOUR,
+            }
+        );
+        assert_eq!(plan.run_now[1].reason, DueReason::NeverDrilled);
+        assert_eq!(names(&plan.upcoming), ["present"]);
+        assert_eq!(plan.deleted, ["gone"]);
+    }
+
+    #[test]
+    fn deleted_and_duplicate_worlds_are_handled() {
+        // Oracle (#22982): a tombstoned world is listed as deleted and never
+        // scheduled; a world named twice is planned once; with nothing to
+        // drill there is no next run.
+        let records = [tombstone("gone", DAY)];
+        let plan = plan_drills(
+            &records,
+            &worlds(&["gone", "gone"]),
+            NOW,
+            &DrillCadence::default(),
+        );
+        assert_eq!(plan.deleted, ["gone"]);
+        assert!(plan.run_now.is_empty() && plan.upcoming.is_empty());
+        assert_eq!(plan.next_run_at_secs(), None);
+
+        let twice = plan_drills(&[], &worlds(&["w", "w"]), NOW, &DrillCadence::default());
+        assert_eq!(names(&twice.run_now), ["w"]);
+    }
+
+    #[test]
+    fn the_plan_serializes_with_tagged_reasons() {
+        let plan = plan_drills(&[], &worlds(&["w"]), NOW, &DrillCadence::default());
+        let json = serde_json::to_value(&plan).unwrap();
+        assert_eq!(json["run_now"][0]["reason"]["reason"], "never_drilled");
+        assert_eq!(json["run_now"][0]["alarm"], true);
+    }
+}

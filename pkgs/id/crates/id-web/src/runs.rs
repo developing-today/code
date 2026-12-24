@@ -62,12 +62,12 @@
 //! dropped so the child never blocks on a full pipe), with the cut marked
 //! `truncated`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::Router;
@@ -81,6 +81,10 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
+use crate::remote_access::{
+    GateDecision, REMOTE_PROOF_HEADER, RemoteAccessPolicy, RemoteDeny, RemoteProof, RemoteScope,
+    ReplayCache, gate_with_replay,
+};
 use crate::sessions::SessionStore;
 
 /// Path of the run endpoint.
@@ -121,6 +125,11 @@ pub struct RunsConfig {
     pub apps: RunApps,
     /// The sessions runs attach to (§4.3).
     pub sessions: Arc<SessionStore>,
+    /// Optional credentialed remote-access policy (#21543). `None` preserves
+    /// the fail-closed loopback-only default.
+    pub remote_access: Option<Arc<RemoteAccessPolicy>>,
+    /// Bounded TTL replay cache for accepted remote-access proofs (#21543).
+    pub remote_replay: Arc<ReplayCache>,
 }
 
 impl RunsConfig {
@@ -133,6 +142,8 @@ impl RunsConfig {
             stream_cap: DEFAULT_STREAM_CAP,
             apps: RunApps::new(BTreeMap::new()),
             sessions: Arc::new(SessionStore::default()),
+            remote_access: None,
+            remote_replay: Arc::new(ReplayCache::default()),
         }
     }
 
@@ -140,6 +151,13 @@ impl RunsConfig {
     #[must_use]
     pub fn with_apps(mut self, apps: RunApps) -> Self {
         self.apps = apps;
+        self
+    }
+
+    /// This config with `policy` enabling credentialed remote access (#21543).
+    #[must_use]
+    pub fn with_remote_access(mut self, policy: Arc<RemoteAccessPolicy>) -> Self {
+        self.remote_access = Some(policy);
         self
     }
 
@@ -204,6 +222,12 @@ pub struct RunManifest {
     /// How the app's pages reach the client (§4.6).
     #[serde(default)]
     pub pages: crate::presentation::Pages,
+    /// How quickly the app needs updates and which carriers suit it
+    /// (`[platforms.transport]`, #21549), so a client can warn before it
+    /// joins over a carrier that will feel slow. Absent when the app
+    /// declares none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<id_caps::transport_suitability::TransportSuitability>,
     /// The app folder its client-side assets are served from. Never
     /// serialized: clients see asset URLs, not server paths.
     #[serde(skip)]
@@ -446,6 +470,8 @@ pub struct RunResponse {
 #[derive(Serialize)]
 struct ErrorBody {
     error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 pub(crate) fn error_response(status: StatusCode, message: impl Into<String>) -> Response {
@@ -453,6 +479,22 @@ pub(crate) fn error_response(status: StatusCode, message: impl Into<String>) -> 
         status,
         Json(ErrorBody {
             error: message.into(),
+            code: None,
+        }),
+    )
+        .into_response()
+}
+
+pub(crate) fn error_response_with_code(
+    status: StatusCode,
+    code: &'static str,
+    message: impl Into<String>,
+) -> Response {
+    (
+        status,
+        Json(ErrorBody {
+            error: message.into(),
+            code: Some(code),
         }),
     )
         .into_response()
@@ -465,17 +507,102 @@ const FORWARDING_HEADERS: &[&str] = &[
     "forwarded",
     "x-forwarded-for",
     "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-forwarded-port",
+    "x-original-forwarded-for",
     "x-real-ip",
+    "x-client-ip",
     "cf-connecting-ip",
+    "true-client-ip",
+    "fly-client-ip",
+    "fastly-client-ip",
+    "via",
 ];
 
-/// Whether a request may run subcommands: a loopback peer, not forwarded
-/// by a proxy (§4.7).
-pub(crate) fn peer_allowed(peer: Option<SocketAddr>, headers: &axum::http::HeaderMap) -> bool {
-    peer.is_some_and(|addr| addr.ip().is_loopback())
-        && !FORWARDING_HEADERS
-            .iter()
-            .any(|name| headers.contains_key(*name))
+fn has_forwarding_header(headers: &axum::http::HeaderMap) -> bool {
+    FORWARDING_HEADERS
+        .iter()
+        .any(|name| headers.contains_key(*name))
+}
+
+fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Human-readable 403 message matching why a loopback/remote-access check refused.
+pub(crate) fn remote_deny_message(deny: RemoteDeny, route_label: &str) -> String {
+    match deny {
+        RemoteDeny::NoPolicyConfigured => {
+            format!("{route_label} are served to loopback clients only (#10392 §4.7)")
+        }
+        RemoteDeny::NoProofPresented => {
+            format!("remote request to {route_label} requires an x-id-remote-proof header")
+        }
+        RemoteDeny::RequiredScopeMissing => {
+            format!("remote proof does not grant the scope required for {route_label}")
+        }
+        other => format!("remote proof rejected for {route_label}: {}", other.code()),
+    }
+}
+
+/// Check loopback locality or a credentialed remote-access proof (#21543).
+/// Fails closed when `config.remote_access` is `None`.
+pub(crate) fn request_allowed(
+    config: &RunsConfig,
+    peer: Option<SocketAddr>,
+    headers: &axum::http::HeaderMap,
+    required: RemoteScope,
+) -> Result<GateDecision, RemoteDeny> {
+    request_allowed_with_scopes(config, peer, headers, required).map(|(decision, _)| decision)
+}
+
+/// Like [`request_allowed`], also returning the verified proof's scope set
+/// for remote requests (`None` for local loopback callers) so multi-scope
+/// handlers like `POST /v1/runs` can enforce additional scopes without
+/// consuming a second replay-cache slot.
+fn request_allowed_with_scopes(
+    config: &RunsConfig,
+    peer: Option<SocketAddr>,
+    headers: &axum::http::HeaderMap,
+    required: RemoteScope,
+) -> Result<(GateDecision, Option<BTreeSet<RemoteScope>>), RemoteDeny> {
+    let peer_is_loopback = peer.is_some_and(|addr| addr.ip().is_loopback());
+    let forwarded = has_forwarding_header(headers);
+    if peer_is_loopback && !forwarded {
+        return Ok((GateDecision::Local, None));
+    }
+    if config.remote_access.is_none() {
+        return Err(RemoteDeny::NoPolicyConfigured);
+    }
+    let mut proof_headers = headers.get_all(REMOTE_PROOF_HEADER).iter();
+    let proof = match proof_headers.next() {
+        None => None,
+        Some(value) => {
+            if proof_headers.next().is_some() {
+                return Err(RemoteDeny::MalformedProof);
+            }
+            let raw = value.to_str().map_err(|_| RemoteDeny::MalformedProof)?;
+            Some(RemoteProof::decode_header(raw).ok_or(RemoteDeny::MalformedProof)?)
+        }
+    };
+    let decision = gate_with_replay(
+        peer_is_loopback,
+        forwarded,
+        config.remote_access.as_deref(),
+        proof.as_ref(),
+        required,
+        unix_now_secs(),
+        Some(&config.remote_replay),
+    );
+    match decision {
+        GateDecision::Denied(deny) => Err(deny),
+        GateDecision::Local => Ok((GateDecision::Local, None)),
+        GateDecision::Remote { key_id } => {
+            Ok((GateDecision::Remote { key_id }, proof.map(|p| p.scopes)))
+        }
+    }
 }
 
 /// Check a request against this slice's rules and return the stdin bytes
@@ -1015,29 +1142,51 @@ async fn run_handler(State(config): State<Arc<RunsConfig>>, request: Request) ->
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|info| info.0);
-    if !peer_allowed(peer, request.headers()) {
-        return error_response(
-            StatusCode::FORBIDDEN,
-            "runs are served to loopback clients only (#10392 §4.7)",
-        );
-    }
+    let (_, proof_scopes) =
+        match request_allowed_with_scopes(&config, peer, request.headers(), RemoteScope::Runs) {
+            Ok(allowed) => allowed,
+            Err(deny) => {
+                return error_response_with_code(
+                    StatusCode::FORBIDDEN,
+                    deny.code(),
+                    remote_deny_message(deny, "runs"),
+                );
+            }
+        };
     let wants_events = accepts_event_stream(request.headers());
     let run = match Json::<RunRequest>::from_request(request, &()).await {
         Ok(Json(run)) => run,
         Err(rejection) => return rejection.into_response(),
     };
+    // Enforce RemoteScope::Sessions before validate/load_app/session lookup so
+    // a Runs-only proof cannot mint sessions, attach to existing sessions, or
+    // probe 409 vs 404 session existence (MED-1).
+    let needs_session = run.session.is_some() || run.stdin.mode == StdinMode::Session;
+    let touches_session = needs_session || (wants_events && run.stdin.mode == StdinMode::Body);
+    if touches_session
+        && let Some(ref scopes) = proof_scopes
+        && !scopes.contains(&RemoteScope::Sessions)
+    {
+        return error_response_with_code(
+            StatusCode::FORBIDDEN,
+            RemoteDeny::RequiredScopeMissing.code(),
+            remote_deny_message(RemoteDeny::RequiredScopeMissing, "session runs"),
+        );
+    }
     let stdin = match validate(&run) {
         Ok(stdin) => stdin,
         Err(message) => return error_response(StatusCode::BAD_REQUEST, message),
     };
     let grant = match load_app(&config.apps, &run) {
         Ok(grant) => grant,
+        Err(refusal) if refusal.status == StatusCode::FORBIDDEN => {
+            return error_response_with_code(refusal.status, "cap_denied", refusal.message);
+        }
         Err(refusal) => return error_response(refusal.status, refusal.message),
     };
     // A run that needs a session (interactive input or a named session)
     // answers as events; a streamed run with input gets a session so the
     // client can resume it (§4.3).
-    let needs_session = run.session.is_some() || run.stdin.mode == StdinMode::Session;
     if needs_session && !wants_events {
         return error_response(
             StatusCode::NOT_ACCEPTABLE,
@@ -1077,10 +1226,11 @@ async fn manifest_handler(
     ConnectInfoPeer(peer): ConnectInfoPeer,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    if !peer_allowed(peer, &headers) {
-        return error_response(
+    if let Err(deny) = request_allowed(&config, peer, &headers, RemoteScope::Runs) {
+        return error_response_with_code(
             StatusCode::FORBIDDEN,
-            "app manifests are served to loopback clients only (#10392 §4.7)",
+            deny.code(),
+            remote_deny_message(deny, "app manifests"),
         );
     }
     match config.apps.get(&app) {
@@ -1299,6 +1449,7 @@ mod tests {
                 optional: vec!["device.audio".to_owned()],
             },
             pages: crate::presentation::Pages::default(),
+            transport: None,
             root: None,
         };
         Arc::new(BTreeMap::from([("notes".to_owned(), manifest)]))
@@ -1622,5 +1773,77 @@ mod tests {
             "text/html, Text/Event-Stream; q=0.5".parse().unwrap(),
         );
         assert!(accepts_event_stream(&headers));
+    }
+
+    #[tokio::test]
+    async fn valid_remote_proof_does_not_bypass_web_security_token() {
+        // Oracle: WebSecurity::token runs outside runs_routes and checks
+        // Authorization: Bearer, so X-Id-Remote-Proof alone cannot bypass it.
+        use crate::remote_access::{PolicyKey, RemoteAccessPolicy, RemoteProof, RemoteScope};
+        use crate::security::{WebSecurity, guard};
+        use ed25519_dalek::SigningKey;
+        use std::collections::BTreeSet;
+
+        let signing = SigningKey::from_bytes(&[77u8; 32]);
+        let policy = Arc::new(RemoteAccessPolicy {
+            keys: BTreeMap::from([(
+                "ops".to_owned(),
+                PolicyKey {
+                    verifying_key: signing.verifying_key().to_bytes(),
+                    scopes: BTreeSet::from([RemoteScope::Runs]),
+                    expires_at: None,
+                },
+            )]),
+            max_proof_ttl_secs: 300,
+        });
+        let now = unix_now_secs();
+        let proof = RemoteProof::sign(
+            &signing,
+            "ops".to_owned(),
+            BTreeSet::from([RemoteScope::Runs]),
+            [5u8; 16],
+            now,
+            now + 120,
+        )
+        .encode_header()
+        .unwrap();
+
+        let sec = Arc::new(WebSecurity::for_bind(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            Some("secret-tok".to_owned()),
+            &[],
+        ));
+        let router: Router = runs_routes(
+            sh_config()
+                .with_apps(notes_apps())
+                .with_remote_access(policy),
+        )
+        .layer(axum::middleware::from_fn_with_state(sec, guard));
+
+        let mut req = Request::builder()
+            .method("GET")
+            .uri("/v1/apps/notes/manifest")
+            .header(axum::http::header::HOST, "127.0.0.1:3000")
+            .header(REMOTE_PROOF_HEADER, &proof)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([203, 0, 113, 1], 1234))));
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        let mut with_bearer = Request::builder()
+            .method("GET")
+            .uri("/v1/apps/notes/manifest")
+            .header(axum::http::header::HOST, "127.0.0.1:3000")
+            .header(axum::http::header::AUTHORIZATION, "Bearer secret-tok")
+            .header(REMOTE_PROOF_HEADER, &proof)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        with_bearer
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([203, 0, 113, 1], 1234))));
+        let resp = router.oneshot(with_bearer).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 }

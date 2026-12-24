@@ -165,12 +165,12 @@ impl ForwardingSink {
         let arrival = forwarded
             .hops
             .last()
-            .and_then(|hop| hop.previous_hop.clone())
-            .unwrap_or_else(|| forwarded.envelope.origin.clone());
+            .and_then(|hop| hop.previous_hop.as_deref())
+            .unwrap_or(forwarded.envelope.origin.as_str());
         self.peers
             .next_peers()
             .into_iter()
-            .filter(|(relay, _)| relay != &arrival && relay != &self.self_id)
+            .filter(|(relay, _)| relay.as_str() != arrival && relay != &self.self_id)
             .filter(|(relay, _)| {
                 self.group_frontier
                     .as_ref()
@@ -179,12 +179,22 @@ impl ForwardingSink {
             .collect()
     }
 
+    fn check_boundary(&self, origin: &str) -> Option<Outcome> {
+        let gate = self.boundary_gate.as_ref()?;
+        let outcome = gate.check_relay(origin);
+        if outcome.is_allow() {
+            None
+        } else {
+            Some(Outcome::Refused(format!(
+                "relay boundary refused ({})",
+                outcome.name()
+            )))
+        }
+    }
+
     async fn forward_to(&self, target: EndpointAddr, msg: &RelayedMessage) -> Outcome {
-        if let Some(gate) = &self.boundary_gate {
-            let outcome = gate.check_relay(&msg.envelope.origin);
-            if !outcome.is_allow() {
-                return Outcome::Refused(format!("relay boundary refused ({})", outcome.name()));
-            }
+        if let Some(refused) = self.check_boundary(&msg.envelope.origin) {
+            return refused;
         }
         forward_message(&self.endpoint, target, msg).await
     }
@@ -201,11 +211,25 @@ impl std::fmt::Debug for ForwardingSink {
 impl ChainedSink for ForwardingSink {
     fn deliver(&self, forwarded: &RelayedMessage) {
         self.local.deliver(forwarded);
-        for (relay, addr) in self.next_targets(forwarded) {
-            let msg = forwarded.clone();
-            let sink = self.clone();
+        let targets = self.next_targets(forwarded);
+        if targets.is_empty() {
+            return;
+        }
+        if let Some(refused) = self.check_boundary(&forwarded.envelope.origin) {
+            tracing::warn!(
+                origin = %forwarded.envelope.origin,
+                target_count = targets.len(),
+                outcome = ?refused,
+                "chained relay fan-out refused by boundary gate"
+            );
+            return;
+        }
+        let msg = Arc::new(forwarded.clone());
+        for (relay, addr) in targets {
+            let msg = Arc::clone(&msg);
+            let endpoint = self.endpoint.clone();
             tokio::spawn(async move {
-                let outcome = sink.forward_to(addr, &msg).await;
+                let outcome = forward_message(&endpoint, addr, &msg).await;
                 match outcome {
                     Outcome::Delivered => {}
                     other => tracing::warn!(
@@ -444,5 +468,33 @@ mod tests {
             targets.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(),
             vec![key_id(2)]
         );
+    }
+
+    struct CountingDenyBoundary(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl RelayBoundaryGate for CountingDenyBoundary {
+        fn check_relay(&self, _: &str) -> id_core::boundary_surfaces::FrameworkOutcome {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            id_core::boundary_surfaces::FrameworkOutcome::Deny {
+                placement: Vec::new(),
+                assurance: Vec::new(),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn deliver_evaluates_boundary_gate_once_across_fanout_targets() {
+        let ep = endpoint().await;
+        let checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let peers = vec![(key_id(2), addr_of(&ep)), (key_id(3), addr_of(&ep))];
+        let sink = ForwardingSink::fanning_out(key_id(7), ep, peers)
+            .with_boundary_gate(Arc::new(CountingDenyBoundary(Arc::clone(&checks))));
+        let msg = RelayedMessage {
+            envelope: envelope(),
+            hops: vec![hop(7, None)],
+        };
+
+        sink.deliver(&msg);
+        assert_eq!(checks.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

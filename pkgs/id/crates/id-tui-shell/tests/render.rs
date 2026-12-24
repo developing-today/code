@@ -6,12 +6,16 @@
 
 use std::path::PathBuf;
 
+use id_tui_shell::frames;
+use id_tui_shell::keys::{Action, Key, Keys};
 use id_tui_shell::present::{self, Panels};
 use id_tui_shell::render::{self, Focus, Prompt};
 use id_tui_shell::session::Session;
+use id_tui_shell::term;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::Event;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
 use serde_json::Value;
@@ -100,6 +104,7 @@ fn a_short_chat_panel_keeps_the_newest_line() {
         selector: vec![],
         document: vec![],
         chat: (1..=30).map(|n| format!("[{n}] line {n}")).collect(),
+        form_field_count: 0,
     };
     let terminal = draw(60, 16, &panels, &Prompt::default());
     let buffer = terminal.backend().buffer();
@@ -152,4 +157,172 @@ fn the_focused_panel_has_a_bold_border() {
     assert!(corner(areas.selector).contains(Modifier::BOLD));
     assert!(!corner(areas.chat).contains(Modifier::BOLD));
     assert!(!corner(areas.input).contains(Modifier::BOLD));
+}
+
+/// Oracle: after each focus switch the selected content gets the whole
+/// narrow terminal, and control hints are visible below the input.
+#[test]
+fn compact_terminals_show_the_focused_panel_and_navigation() {
+    let panels = Panels {
+        selector: vec!["room/across-the-harbor".into()],
+        document: vec!["full-width document".into()],
+        chat: vec!["full-width message".into()],
+        form_field_count: 0,
+    };
+    for (focus, visible) in [
+        (Focus::Selector, "room/across-the-harbor"),
+        (Focus::Document, "full-width document"),
+        (Focus::Chat, "full-width message"),
+    ] {
+        let prompt = Prompt {
+            focus,
+            ..Prompt::default()
+        };
+        let terminal = draw(36, 9, &panels, &prompt);
+        assert!(shows(terminal.backend().buffer(), visible));
+        assert!(shows(terminal.backend().buffer(), "Tab"));
+    }
+}
+
+/// Oracle: the visible draft is a complete grapheme suffix, followed
+/// by a spare cursor cell inside the prompt even on tiny viewports.
+#[test]
+fn long_unicode_drafts_scroll_without_splitting_characters() {
+    let prompt = Prompt {
+        text: format!("{}界e\u{301}!", "x".repeat(150)),
+        ..Prompt::default()
+    };
+    for width in 5..=72 {
+        let mut terminal = draw(width, 10, &Panels::default(), &prompt);
+        let cursor = terminal.get_cursor_position().unwrap();
+        assert_eq!(cursor.y, 8);
+        assert!((1..width - 1).contains(&cursor.x));
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer.cell(cursor).unwrap().symbol(), " ");
+        if width >= 9 {
+            assert!(shows(buffer, "界"));
+            assert!(shows(buffer, "e\u{301}!"));
+        }
+    }
+    for height in 1..=3 {
+        for width in 1..=4 {
+            draw(width, height, &Panels::default(), &prompt);
+        }
+    }
+}
+
+#[test]
+fn test_a_joined_emoji_enters_the_visible_draft_as_one_grapheme() {
+    let emoji = "👩\u{200D}💻";
+    let prompt = Prompt {
+        text: format!("{}{}!", "x".repeat(64), emoji),
+        focus: Focus::Chat,
+        ..Prompt::default()
+    };
+    let panels = Panels::default();
+    let mut narrow = draw(7, 10, &panels, &prompt);
+    let cursor = narrow.get_cursor_position().unwrap();
+    let narrow = narrow.backend().buffer();
+    assert_eq!(cursor, Position::new(4, 8));
+    assert_eq!(narrow.cell(Position::new(3, 8)).unwrap().symbol(), "!");
+    assert_eq!(narrow.cell(cursor).unwrap().symbol(), " ");
+    assert!(!shows(narrow, "👩"));
+    assert!(!shows(narrow, "💻"));
+
+    let mut wider = draw(8, 10, &panels, &prompt);
+    let cursor = wider.get_cursor_position().unwrap();
+    let wider = wider.backend().buffer();
+    assert_eq!(cursor, Position::new(6, 8));
+    assert_eq!(wider.cell(Position::new(3, 8)).unwrap().symbol(), emoji);
+    assert_eq!(wider.cell(Position::new(5, 8)).unwrap().symbol(), "!");
+    assert_eq!(wider.cell(cursor).unwrap().symbol(), " ");
+}
+
+#[test]
+fn a_live_resize_preserves_the_draft_and_reflows_the_chat_tail() {
+    let mut keys = Keys::new("tui-capability");
+    let panels = Panels {
+        chat: (1..=30).map(|n| format!("message {n:02}")).collect(),
+        ..Panels::default()
+    };
+    let mut terminal = draw(80, 24, &panels, &keys.prompt);
+    for c in "meet at".chars() {
+        assert_eq!(keys.handle(Key::Char(c)).unwrap(), Action::Redraw);
+    }
+
+    for (width, height, draft, cursor_column) in [(36, 9, "meet at", 10), (80, 24, "meet at 7", 12)]
+    {
+        terminal.backend_mut().resize(width, height);
+        let event = term::key(&Event::Resize(width, height)).unwrap();
+        assert_eq!(
+            keys.handle(event).unwrap(),
+            Action::Send(frames::resize(width, height).unwrap())
+        );
+        assert_eq!(keys.prompt.text, draft);
+        assert_eq!(keys.prompt.focus, Focus::Chat);
+
+        terminal
+            .draw(|frame| render::draw(frame, &panels, &keys.prompt))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer.area, Rect::new(0, 0, width, height));
+        let input_row = height - 2;
+        assert!(row(buffer, input_row).contains(&format!("> {draft}")));
+        assert!(shows(buffer, "message 30"));
+        assert!(!shows(buffer, "message 01"));
+        assert_eq!(shows(buffer, "message 26"), width == 80);
+        assert_eq!(
+            terminal.get_cursor_position().unwrap(),
+            Position::new(cursor_column, input_row)
+        );
+
+        if width == 36 {
+            for c in " 7".chars() {
+                assert_eq!(keys.handle(Key::Char(c)).unwrap(), Action::Redraw);
+            }
+        }
+    }
+    assert_eq!(
+        keys.handle(Key::Enter).unwrap(),
+        Action::Send(frames::chat("meet at 7", None).unwrap())
+    );
+}
+
+#[test]
+fn deleting_a_clipped_grapheme_preserves_the_wire_draft() {
+    let panels = Panels::default();
+    let mut keys = Keys::new("tui-capability");
+    let emoji = "👩\u{200D}💻";
+    for c in "hello".chars().chain(emoji.chars()) {
+        assert_eq!(keys.handle(Key::Char(c)).unwrap(), Action::Redraw);
+    }
+    let mut terminal = draw(8, 10, &panels, &keys.prompt);
+    assert!(shows(terminal.backend().buffer(), emoji));
+
+    terminal.backend_mut().resize(6, 10);
+    let resized = term::key(&Event::Resize(6, 10)).unwrap();
+    assert_eq!(
+        keys.handle(resized).unwrap(),
+        Action::Send(frames::resize(6, 10).unwrap())
+    );
+    terminal
+        .draw(|frame| render::draw(frame, &panels, &keys.prompt))
+        .unwrap();
+    assert!(!shows(terminal.backend().buffer(), "👩"));
+    assert!(!shows(terminal.backend().buffer(), "💻"));
+    assert_eq!(keys.prompt.text, format!("hello{emoji}"));
+
+    assert_eq!(keys.handle(Key::Backspace).unwrap(), Action::Redraw);
+    terminal
+        .draw(|frame| render::draw(frame, &panels, &keys.prompt))
+        .unwrap();
+    let cursor = terminal.get_cursor_position().unwrap();
+    let buffer = terminal.backend().buffer();
+    assert_eq!(cursor, Position::new(4, 8));
+    assert_eq!(buffer.cell(Position::new(3, 8)).unwrap().symbol(), "o");
+    assert_eq!(buffer.cell(cursor).unwrap().symbol(), " ");
+    assert_eq!(
+        keys.handle(Key::Enter).unwrap(),
+        Action::Send(frames::chat("hello", None).unwrap())
+    );
 }

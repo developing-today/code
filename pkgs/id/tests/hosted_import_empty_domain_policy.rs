@@ -8,7 +8,13 @@
 //! The oracle keeps the series' refusal assertions (gate stage, before
 //! hooks and commit) with that construction.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -131,8 +137,12 @@ impl Reauthorizer for AllowReauth {
 
 struct ProbePrepare(HookId, Arc<AtomicUsize>);
 impl PrepareHook for ProbePrepare {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ns/probe" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ns/probe"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -155,17 +165,30 @@ fn excluding_domain_policy_refuses_hosted_import_before_hooks() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(ProbePrepare(HookId::new("p1").unwrap(), prep.clone())));
+    pipeline.register_prepare(Arc::new(ProbePrepare(
+        HookId::new("p1").unwrap(),
+        prep.clone(),
+    )));
     let admission = HostedImportAdmission::new(pipeline);
 
     let alice = signing_key(21);
-    let env = carrier_envelope("alice", &alice, serde_json::to_vec(&sample_export(21, "exp-ep-1")).unwrap());
+    let env = carrier_envelope(
+        "alice",
+        &alice,
+        serde_json::to_vec(&sample_export(21, "exp-ep-1")).unwrap(),
+    );
     let commits = AtomicUsize::new(0);
     let err = admission
-        .admit_import(OperationId::new("hi-empty-pol-1").unwrap(), &env, false, &ctx(), |_e, _v| {
-            commits.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        })
+        .admit_import(
+            OperationId::new("hi-empty-pol-1").unwrap(),
+            &env,
+            false,
+            &ctx(),
+            |_e, _v| {
+                commits.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+        )
         .unwrap_err();
     assert_eq!(err.stage(), "gate");
     assert_eq!(prep.load(Ordering::SeqCst), 0);

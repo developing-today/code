@@ -9,6 +9,8 @@ Multi-platform RFC 1436 Gopher client state machine.
 - **RFC 1436 Dot-Unstuffing**: Unstuffs leading `..` to `.` on Type-0 text documents and `unstuff` commands.
 - **Malformed-Line Degradation**: Lines missing tabs or containing ANSI ESC sequences safely degrade to informational type `i` with `degraded: true` and zero `0x1B` bytes.
 
+- **Live fetches**: the program asks the host for `net.connect` (plain TCP) and `net.send` (the selector and CRLF), then collects the `{"cap":"net"}` data events until the server hangs up, keeping at most 256 KiB. The world needs both grants and an operator allowlist entry that names the server's `host:port`.
+
 ## Commands
 
 - `open <selector>` — Open Gophermap menu (`/`, `/dir/guides`) or Type-0 text doc (`/doc/1`).
@@ -16,6 +18,7 @@ Multi-platform RFC 1436 Gopher client state machine.
 - `search <query>` — Query Type-7 search selector and render results menu.
 - `parse <raw>` — Parse raw Gophermap text with safe malformed-line degradation.
 - `unstuff <raw>` — Apply RFC 1436 dot-unstuffing to raw document lines.
+- `dial <host> <port> [selector]` — Fetch a menu from a live Gopher server over `net.connect` (#21547). Following a type `0` or `1` item on another host fetches it the same way; the built-in sample host `gopher.local` stays offline.
 - `back` — Return to previous selector in history.
 - `quit` — End session.
 
@@ -27,3 +30,7 @@ bash pkgs/id/apps/gopher-viewer/program/build.sh
 bash pkgs/id/apps/gopher-viewer/web/build.sh
 bash pkgs/id/apps/gopher-viewer/stdio/build.sh
 ```
+
+## Platforms and manifest
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/gopher-viewer` with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["net.connect", "net.send"]`, and `wasm_bundle = "web/gopher-viewer-web.wasm"`.

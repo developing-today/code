@@ -14,22 +14,33 @@ use axum::{
     response::{IntoResponse, Response, Sse, sse::Event},
 };
 use futures::{
-    SinkExt, StreamExt,
+    FutureExt, SinkExt, StreamExt,
+    future::BoxFuture,
     stream::{SplitSink, SplitStream},
 };
 use id_caps::cap_baseline::BaselineStore;
 use id_caps::cap_notice::{GrantPageWorld, grant_page_listing};
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    sync::{Arc, Mutex},
+};
 
 use id_directory::directory::Refusal;
-use id_directory::directory_auth::{Caller, Signed};
+use id_directory::directory_auth::{Caller, RetryAfterMs, Signed};
 use id_directory::directory_view::DirectoryAction;
 use id_worlds::world::JoinCapability;
+use id_worlds::world_caller_context::{VerifiedWorldCaller, WorldCallerContextVerifier};
 use id_worlds::world_hub::{ResolveError, WorldHub};
 use id_worlds::world_session::{Inbound, InviteError, MAX_FRAME_BYTES, SessionIo, run_session};
 
-use super::wss_https::{MAX_WS_MESSAGE_BYTES, WSS_SUBPROTOCOL, decode_carrier_message};
+use super::world_ws_profile::{
+    PostcardInboundOutcome, PostcardProfileState, decode_legacy_direct_frame,
+};
+use super::wss_https::{
+    MAX_WS_MESSAGE_BYTES, POSTCARD_SUBPROTOCOL, WSS_SUBPROTOCOL, decode_carrier_message,
+};
 
 /// HTTP answer for a hub lease failure (#1067, F12.10): the global
 /// ceilings (`Busy`, `TooManyWorlds`) stay 503, while a per-account
@@ -76,6 +87,115 @@ pub struct WorldWebState {
     pub https_sessions: HeldHttpsSessions,
 }
 
+type WorldWsAdapter = Arc<dyn Fn(WorldWebState, WebSocket) -> BoxFuture<'static, ()> + Send + Sync>;
+
+/// Registry for WebSocket subprotocol adapters mounted at a world socket.
+///
+/// `id.v1` is installed by default. Additional protocols must be registered
+/// explicitly; a requested but unregistered protocol is rejected before the
+/// socket upgrades, so a client cannot accidentally speak one protocol to
+/// another protocol's handler.
+#[derive(Clone)]
+pub struct WorldWsAdapterRegistry {
+    adapters: BTreeMap<String, WorldWsAdapter>,
+}
+
+impl std::fmt::Debug for WorldWsAdapterRegistry {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("WorldWsAdapterRegistry")
+            .field("protocols", &self.adapters.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+impl Default for WorldWsAdapterRegistry {
+    fn default() -> Self {
+        let mut registry = Self {
+            adapters: BTreeMap::new(),
+        };
+        registry.adapters.insert(
+            WSS_SUBPROTOCOL.to_owned(),
+            Arc::new(|state, socket| {
+                async move {
+                    if let Some(hub) = state.hub {
+                        run_ws_session_with_caller(
+                            &hub,
+                            socket,
+                            WS_PING_INTERVAL,
+                            state.https_sessions.current_caller.clone(),
+                        )
+                        .await;
+                    }
+                }
+                .boxed()
+            }),
+        );
+        registry.adapters.insert(
+            POSTCARD_SUBPROTOCOL.to_owned(),
+            Arc::new(|state, socket| {
+                async move {
+                    if let Some(hub) = state.hub {
+                        run_ws_session_with_format_and_caller(
+                            &hub,
+                            socket,
+                            WS_PING_INTERVAL,
+                            WsInboundFormat::PostcardV1,
+                            state.https_sessions.current_caller.clone(),
+                        )
+                        .await;
+                    }
+                }
+                .boxed()
+            }),
+        );
+        registry
+    }
+}
+
+impl WorldWsAdapterRegistry {
+    /// Register an adapter for one RFC 6455 subprotocol token.
+    ///
+    /// The callback receives the route state and upgraded socket. Duplicate
+    /// tokens and invalid HTTP header values are rejected.
+    pub fn register<F, Fut>(
+        &mut self,
+        protocol: impl Into<String>,
+        adapter: F,
+    ) -> Result<(), String>
+    where
+        F: Fn(WorldWebState, WebSocket) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let protocol = protocol.into();
+        if protocol.is_empty() || !protocol.bytes().all(is_websocket_protocol_token_byte) {
+            return Err("invalid WebSocket subprotocol token".to_owned());
+        }
+        if self.adapters.contains_key(&protocol) {
+            return Err(format!(
+                "WebSocket subprotocol already registered: {protocol}"
+            ));
+        }
+        self.adapters.insert(
+            protocol,
+            Arc::new(move |state, socket| adapter(state, socket).boxed()),
+        );
+        Ok(())
+    }
+
+    fn protocols(&self) -> impl Iterator<Item = String> {
+        self.adapters.keys().cloned()
+    }
+
+    fn adapter(&self, protocol: &str) -> Option<WorldWsAdapter> {
+        self.adapters.get(protocol).cloned()
+    }
+}
+
+fn is_websocket_protocol_token_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
+}
+
 /// Routes for the world session bridge; merge into any `Router<S>` with
 /// [`WorldWebState`] as the provided state.
 pub fn world_routes() -> axum::Router<WorldWebState> {
@@ -89,7 +209,25 @@ pub fn world_routes() -> axum::Router<WorldWebState> {
 /// server (or served side by side) without either seeing the
 /// other's channel.
 pub fn world_routes_at(socket: &str) -> axum::Router<WorldWebState> {
-    world_http_routes().route(socket, axum::routing::get(handler))
+    world_routes_at_with_adapters(socket, WorldWsAdapterRegistry::default())
+}
+
+/// Routes the world HTTP surface and dispatches the selected WebSocket
+/// subprotocol through `adapters`. The default `world_routes_at` registry
+/// contains only `id.v1`; callers can add independently implemented
+/// protocols without changing the existing JSON world session.
+pub fn world_routes_at_with_adapters(
+    socket: &str,
+    adapters: WorldWsAdapterRegistry,
+) -> axum::Router<WorldWebState> {
+    world_http_routes().route(
+        socket,
+        axum::routing::get(
+            move |State(state): State<WorldWebState>, headers: HeaderMap, ws: WebSocketUpgrade| {
+                handler_with_adapters(state, headers, ws, adapters.clone())
+            },
+        ),
+    )
 }
 
 /// The shared world HTTP surface - invite, metrics, directory and
@@ -123,6 +261,7 @@ pub fn world_http_routes() -> axum::Router<WorldWebState> {
         )
         .route("/api/world/metrics", axum::routing::get(metrics_handler))
         .merge(super::explore::explore_routes())
+        .merge(super::world_locks::lock_routes())
         .route(
             "/api/world/directory",
             axum::routing::get(directory_read_handler).post(directory_write_handler),
@@ -379,7 +518,7 @@ fn records_revision(records: &Arc<id_worlds::world::Records>) -> u64 {
 /// routes disagreed (invite and host-view read only the header,
 /// metrics only the Bearer form), so a caller holding the secret
 /// could be refused by one route and accepted by another.
-fn admin_secret(headers: &HeaderMap) -> Option<&str> {
+pub(super) fn admin_secret(headers: &HeaderMap) -> Option<&str> {
     if let Some(token) = headers
         .get("x-world-admin-token")
         .and_then(|value| value.to_str().ok())
@@ -486,6 +625,19 @@ pub(super) struct DirectoryRequest {
     action: DirectoryAction,
 }
 
+/// A histogram bound in microseconds as a Prometheus `le` value in seconds.
+/// Decimal digits are written exactly, so sub-millisecond bounds keep
+/// distinct labels (#29514).
+fn prometheus_seconds_bound(bound_us: u64) -> String {
+    let whole = bound_us / 1_000_000;
+    let fraction = bound_us % 1_000_000;
+    if fraction == 0 {
+        return whole.to_string();
+    }
+    let digits = format!("{fraction:06}");
+    format!("{whole}.{}", digits.trim_end_matches('0'))
+}
+
 async fn metrics_handler(
     State(state): State<WorldWebState>,
     headers: HeaderMap,
@@ -536,10 +688,11 @@ async fn metrics_handler(
             for (i, &count) in hist.buckets.iter().enumerate() {
                 cumulative += count;
                 if i < hist.bucket_bounds_us.len() {
-                    let bound_sec = hist.bucket_bounds_us[i] as f64 / 1_000_000.0;
                     out.push_str(&format!(
-                        "{}_bucket{{le=\"{:.3}\"}} {}\n",
-                        name, bound_sec, cumulative
+                        "{}_bucket{{le=\"{}\"}} {}\n",
+                        name,
+                        prometheus_seconds_bound(hist.bucket_bounds_us[i]),
+                        cumulative
                     ));
                 } else {
                     out.push_str(&format!("{}_bucket{{le=\"+Inf\"}} {}\n", name, cumulative));
@@ -762,26 +915,27 @@ pub(super) fn refusal_status(error: &anyhow::Error) -> StatusCode {
 }
 
 fn refusal_response(error: &anyhow::Error) -> Response {
-    // Structured refusal (#2244 P0-A): a rate-limit refusal carries the
-    // machine-readable reason and a bounded retry value, in the body
-    // and as a `Retry-After` header. The directory limiters behind
-    // this surface compute no bucket value of their own, so the abuse
-    // contract's floor (`RETRY_FLOOR_MS`) is what is emitted.
-    if matches!(
-        error.downcast_ref::<Refusal>(),
-        Some(Refusal::RateLimited(_))
-    ) {
-        let retry_ms = id_core::abuse::RETRY_FLOOR_MS;
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            [(header::RETRY_AFTER, (retry_ms / 1_000).to_string())],
-            Json(serde_json::json!({
-                "error": format!("{error:#}"),
+    if let Some(Refusal::RateLimited(message)) = error.downcast_ref::<Refusal>() {
+        let body = match error.downcast_ref::<RetryAfterMs>() {
+            Some(RetryAfterMs { remaining }) => {
+                let retry_after = remaining.div_ceil(1_000).to_string();
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [(header::RETRY_AFTER, retry_after)],
+                    Json(serde_json::json!({
+                        "error": message,
+                        "reason": "rate_limited",
+                        "retry_after_ms": remaining,
+                    })),
+                )
+                    .into_response();
+            }
+            None => serde_json::json!({
+                "error": message,
                 "reason": "rate_limited",
-                "retry_after_ms": retry_ms,
-            })),
-        )
-            .into_response();
+            }),
+        };
+        return (StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response();
     }
     (
         refusal_status(error),
@@ -838,19 +992,38 @@ async fn invite_handler(
     }
 }
 
-async fn handler(State(state): State<WorldWebState>, ws: WebSocketUpgrade) -> Response {
-    let Some(hub) = state.hub else {
+async fn handler_with_adapters(
+    mut state: WorldWebState,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+    adapters: WorldWsAdapterRegistry,
+) -> Response {
+    let caller = state.https_sessions.verify_caller(&headers);
+    state.https_sessions = state.https_sessions.scoped_to_caller(caller);
+    if state.hub.is_none() {
         return StatusCode::NOT_FOUND.into_response();
-    };
+    }
     // §3.2 correction (#5811 → #8215): one binary message carries the whole
     // length-prefixed frame (4-byte prefix + payload), so the ceiling is
     // MAX_FRAME_BYTES + 4. The payload limit itself is unchanged.
-    // The WSS carrier mode negotiates subprotocol [`WSS_SUBPROTOCOL`]; the
-    // schema version stays inside the first ID frames (#5809), never here.
-    ws.protocols([WSS_SUBPROTOCOL])
-        .max_message_size(MAX_WS_MESSAGE_BYTES)
+    // Subprotocols select a carrier adapter; the schema version stays inside
+    // the first ID frames (#5809), never in the HTTP negotiation token.
+    let requested_protocols = ws.requested_protocols().count();
+    let ws = ws.protocols(adapters.protocols());
+    let adapter = match ws.selected_protocol() {
+        Some(protocol) => protocol
+            .to_str()
+            .ok()
+            .and_then(|protocol| adapters.adapter(protocol)),
+        None if requested_protocols == 0 => adapters.adapter(WSS_SUBPROTOCOL),
+        None => None,
+    };
+    let Some(adapter) = adapter else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    ws.max_message_size(MAX_WS_MESSAGE_BYTES)
         .on_upgrade(move |socket| async move {
-            run_ws_session(&hub, socket, WS_PING_INTERVAL).await;
+            adapter(state, socket).await;
         })
 }
 
@@ -861,15 +1034,83 @@ async fn handler(State(state): State<WorldWebState>, ws: WebSocketUpgrade) -> Re
 const WS_PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 async fn run_ws_session(hub: &WorldHub, socket: WebSocket, ping_interval: std::time::Duration) {
+    run_ws_session_with_caller(hub, socket, ping_interval, None).await;
+}
+
+async fn run_ws_session_with_caller(
+    hub: &WorldHub,
+    socket: WebSocket,
+    ping_interval: std::time::Duration,
+    caller: Option<VerifiedWorldCaller>,
+) {
+    run_ws_session_with_format_and_caller(
+        hub,
+        socket,
+        ping_interval,
+        WsInboundFormat::LengthPrefixedJson,
+        caller,
+    )
+    .await;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WsInboundFormat {
+    /// The existing `id.v1` carrier accepts JSON text and length-prefixed
+    /// binary messages containing JSON payloads.
+    LengthPrefixedJson,
+    /// The versioned postcard subprotocol accepts one #5808 direct frame
+    /// per binary message, with a JSON world-session request as payload.
+    PostcardV1,
+}
+
+/// One logical stream is carried by each `id.postcard.v1` WebSocket.
+#[cfg(test)]
+use super::world_ws_profile::POSTCARD_STREAM_ID;
+
+async fn run_ws_session_with_format_and_caller(
+    hub: &WorldHub,
+    socket: WebSocket,
+    ping_interval: std::time::Duration,
+    inbound_format: WsInboundFormat,
+    caller: Option<VerifiedWorldCaller>,
+) {
+    // The HTTP server has no configured durable Iroh endpoint identity.
+    // Give this postcard connection an ephemeral Ed25519 endpoint ID for
+    // envelope attribution; WSS authenticates the server, and this ID is
+    // not a signature or a durable identity claim.
+    let postcard_profile = if inbound_format == WsInboundFormat::PostcardV1 {
+        let server_sender = ed25519_dalek::SigningKey::generate(&mut rand::rng())
+            .verifying_key()
+            .to_bytes();
+        match PostcardProfileState::new(server_sender) {
+            Ok(state) => Some(state),
+            Err(_) => return,
+        }
+    } else {
+        None
+    };
     let (sender, receiver) = socket.split();
     let mut io = WsIo {
         sender,
         receiver,
         pending: std::collections::VecDeque::new(),
+        inbound_format,
+        postcard_profile,
+        caller,
+        next_postcard_sequence: 0,
         ping: tokio::time::interval_at(tokio::time::Instant::now() + ping_interval, ping_interval),
         awaiting_pong: false,
     };
     run_session(hub, &mut io).await;
+    // Flush an RFC6455 close frame after the final application response. In
+    // particular, admission errors must reach clients that are polling the
+    // peer when the session ends; dropping the split sink can otherwise turn
+    // a queued error into an abrupt TCP close. A stalled peer is bounded.
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        io.sender.send(Message::Close(None)),
+    )
+    .await;
 }
 
 /// One decoded carrier payload as an inbound unit: UTF-8 JSON stays text
@@ -881,6 +1122,14 @@ fn carrier_payload_to_inbound(payload: Vec<u8>) -> Inbound {
         Ok(_) => Inbound::Oversized,
         Err(_) => Inbound::Unsupported,
     }
+}
+
+/// Decode one unnegotiated #5808 legacy-v1 postcard frame for the world
+/// endpoint, strictly capped to `WireProfile::Standard` with `flags == 0` and
+/// no extension TLVs.
+#[cfg(test)]
+fn postcard_payload_to_inbound(payload: &[u8]) -> (Inbound, Option<[u8; 32]>) {
+    decode_legacy_direct_frame(payload)
 }
 
 /// Server frames retained per held session for SSE replay. A stream
@@ -902,6 +1151,7 @@ const HELD_SESSION_INBOUND_CAPACITY: usize = 256;
 /// capacity-64 drain channel held cannot stall the session.
 struct HeldSession {
     inbound: Mutex<Option<tokio::sync::mpsc::Sender<Inbound>>>,
+    caller: Option<VerifiedWorldCaller>,
     log: Mutex<HeldFrameLog>,
     notify: tokio::sync::Notify,
 }
@@ -920,9 +1170,13 @@ impl std::fmt::Debug for HeldSession {
 }
 
 impl HeldSession {
-    fn new(inbound: tokio::sync::mpsc::Sender<Inbound>) -> Self {
+    fn new(
+        inbound: tokio::sync::mpsc::Sender<Inbound>,
+        caller: Option<VerifiedWorldCaller>,
+    ) -> Self {
         Self {
             inbound: Mutex::new(Some(inbound)),
+            caller,
             log: Mutex::new(HeldFrameLog {
                 frames: std::collections::VecDeque::new(),
                 next_seq: 1,
@@ -962,6 +1216,23 @@ impl HeldSession {
                 .map(|(seq, frame)| (*seq, frame.clone())),
             log.ended,
         )
+    }
+
+    /// Returns the oldest retained sequence if `after > 0` falls before the
+    /// retained ring window, signaling that an SSE client must resnapshot.
+    fn gap_before(&self, after: u64) -> Option<u64> {
+        if after == 0 {
+            return None;
+        }
+        let log = self
+            .log
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match log.frames.front() {
+            Some((oldest, _)) if *oldest > after + 1 => Some(*oldest),
+            None if log.next_seq > after + 1 => Some(log.next_seq),
+            _ => None,
+        }
     }
 
     /// Highest sequence assigned so far (0 before the first frame).
@@ -1035,14 +1306,78 @@ impl SessionIo for HeldSessionIo {
         self.session.record(frame);
         true
     }
+
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        self.session
+            .caller
+            .as_ref()
+            .map(|caller| caller.jurisdiction.as_str())
+    }
+}
+
+#[derive(Clone)]
+struct CallerContextConfig {
+    secret: Arc<[u8]>,
+    issuer: Arc<str>,
+    audience: Arc<str>,
+}
+
+impl CallerContextConfig {
+    fn from_environment() -> Option<Self> {
+        let secret = std::env::var("WORLD_CALLER_CONTEXT_SECRET")
+            .ok()?
+            .into_bytes();
+        let issuer = std::env::var("WORLD_CALLER_CONTEXT_ISSUER").ok()?;
+        let audience = std::env::var("WORLD_CALLER_CONTEXT_AUDIENCE").ok()?;
+        if secret.len() < 32 || issuer.trim().is_empty() || audience.trim().is_empty() {
+            return None;
+        }
+        Some(Self {
+            secret: Arc::from(secret),
+            issuer: Arc::from(issuer),
+            audience: Arc::from(audience),
+        })
+    }
+}
+
+impl std::fmt::Debug for CallerContextConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallerContextConfig")
+            .field("secret_bytes", &self.secret.len())
+            .field("issuer", &self.issuer)
+            .field("audience", &self.audience)
+            .finish()
+    }
 }
 
 /// Registry of held HTTPS sessions, keyed by the client-chosen session
 /// ID in `/id/session/{id}`. One registry per served bridge state, so
-/// two apps served side by side never share sessions.
-#[derive(Clone, Default)]
+/// two apps served side by side never share sessions. The same state owns
+/// the hosted caller-context verifier used by both HTTP and WebSocket entry.
 pub struct HeldHttpsSessions {
     inner: Arc<Mutex<std::collections::HashMap<String, Arc<HeldSession>>>>,
+    caller_context_config: Option<Arc<CallerContextConfig>>,
+    current_caller: Option<VerifiedWorldCaller>,
+}
+
+impl Clone for HeldHttpsSessions {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+            caller_context_config: self.caller_context_config.clone(),
+            current_caller: self.current_caller.clone(),
+        }
+    }
+}
+
+impl Default for HeldHttpsSessions {
+    fn default() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            caller_context_config: CallerContextConfig::from_environment().map(Arc::new),
+            current_caller: None,
+        }
+    }
 }
 
 impl std::fmt::Debug for HeldHttpsSessions {
@@ -1052,6 +1387,25 @@ impl std::fmt::Debug for HeldHttpsSessions {
 }
 
 impl HeldHttpsSessions {
+    fn verify_caller(&self, headers: &HeaderMap) -> Option<VerifiedWorldCaller> {
+        let config = self.caller_context_config.as_ref()?;
+        let token = headers.get("x-id-world-caller-context")?.to_str().ok()?;
+        let verifier =
+            WorldCallerContextVerifier::new(&config.secret, &config.issuer, &config.audience)
+                .ok()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs();
+        verifier.verify(token, now).ok()
+    }
+
+    fn scoped_to_caller(&self, caller: Option<VerifiedWorldCaller>) -> Self {
+        let mut scoped = self.clone();
+        scoped.current_caller = caller;
+        scoped
+    }
+
     fn get(&self, session_id: &str) -> Option<Arc<HeldSession>> {
         let inner = self
             .inner
@@ -1064,14 +1418,19 @@ impl HeldHttpsSessions {
     /// first use. A session whose driver has ended is replaced, so a
     /// POST after the previous session ended starts a fresh session
     /// under the same ID (the client re-joins, as after any drop).
-    fn get_or_spawn(&self, session_id: &str, hub: &WorldHub) -> Arc<HeldSession> {
+    fn get_or_spawn(
+        &self,
+        session_id: &str,
+        hub: &WorldHub,
+        caller: Option<VerifiedWorldCaller>,
+    ) -> Option<Arc<HeldSession>> {
         if let Some(session) = self.get(session_id) {
             if !session.is_ended() {
-                return session;
+                return (session.caller == caller).then_some(session);
             }
         }
         let (inbound_tx, inbound_rx) = tokio::sync::mpsc::channel(HELD_SESSION_INBOUND_CAPACITY);
-        let session = Arc::new(HeldSession::new(inbound_tx));
+        let session = Arc::new(HeldSession::new(inbound_tx, caller));
         {
             let mut inner = self
                 .inner
@@ -1103,15 +1462,22 @@ impl HeldHttpsSessions {
                 inner.remove(&session_id);
             }
         });
-        session
+        Some(session)
     }
 
-    fn remove(&self, session_id: &str) -> Option<Arc<HeldSession>> {
+    fn remove_for_caller(
+        &self,
+        session_id: &str,
+        caller: &Option<VerifiedWorldCaller>,
+    ) -> Option<Arc<HeldSession>> {
         let mut inner = self
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        inner.remove(session_id)
+        let matches = inner
+            .get(session_id)
+            .is_some_and(|session| session.caller.as_ref() == caller.as_ref());
+        matches.then(|| inner.remove(session_id)).flatten()
     }
 }
 
@@ -1183,7 +1549,19 @@ async fn https_session_post_handler(
         )
             .into_response();
     };
-    let session = state.https_sessions.get_or_spawn(&session_id, &hub);
+    let caller = state.https_sessions.verify_caller(&headers);
+    let session = state.https_sessions.get_or_spawn(&session_id, &hub, caller);
+    let Some(session) = session else {
+        return (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "frames": [serde_json::json!({"type": "error", "message": "unknown world"}).to_string()],
+                "session": session_id,
+                "ended": true,
+            })),
+        )
+            .into_response();
+    };
     let before = session.head_seq();
     {
         let inbound = session
@@ -1236,11 +1614,13 @@ async fn https_session_post_handler(
 async fn https_session_delete_handler(
     State(state): State<WorldWebState>,
     Path(session_id): Path<String>,
+    headers: HeaderMap,
 ) -> Response {
     if state.hub.is_none() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    match state.https_sessions.remove(&session_id) {
+    let caller = state.https_sessions.verify_caller(&headers);
+    match state.https_sessions.remove_for_caller(&session_id, &caller) {
         Some(session) => {
             session.leave();
             StatusCode::NO_CONTENT.into_response()
@@ -1267,6 +1647,10 @@ async fn https_session_sse_handler(
     let Some(session) = state.https_sessions.get(&session_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let caller = state.https_sessions.verify_caller(&headers);
+    if session.caller != caller {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let after = headers
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
@@ -1275,14 +1659,33 @@ async fn https_session_sse_handler(
     struct SseState {
         session: Arc<HeldSession>,
         next: u64,
+        checked_gap: bool,
     }
     let stream = futures::stream::unfold(
         SseState {
             session,
             next: after,
+            checked_gap: after == 0,
         },
         |mut state| async move {
             loop {
+                if !state.checked_gap {
+                    state.checked_gap = true;
+                    if let Some(oldest_retained) = state.session.gap_before(state.next) {
+                        let gap_frame = serde_json::json!({
+                            "type": "gap_reset",
+                            "after": state.next,
+                            "oldest_retained": oldest_retained,
+                        })
+                        .to_string();
+                        return Some((
+                            Ok::<Event, std::convert::Infallible>(
+                                Event::default().event("resnapshot").data(gap_frame),
+                            ),
+                            state,
+                        ));
+                    }
+                }
                 let (frame, ended) = state.session.frame_after(state.next);
                 if let Some((seq, frame)) = frame {
                     state.next = seq;
@@ -1320,6 +1723,13 @@ struct WsIo {
     /// Decoded text payloads from one multi-frame binary message, queued
     /// because [`SessionIo::recv`] yields a single inbound unit per call.
     pending: std::collections::VecDeque<Inbound>,
+    inbound_format: WsInboundFormat,
+    /// Negotiated profile and TLV metadata state for `id.postcard.v1`; `None`
+    /// preserves the existing `id.v1` JSON carrier.
+    postcard_profile: Option<PostcardProfileState>,
+    caller: Option<VerifiedWorldCaller>,
+    /// Sequence within this WebSocket's sole postcard response stream.
+    next_postcard_sequence: u64,
     /// Server keepalive cadence (#18620): while `recv` waits, a Ping
     /// goes out on every tick. The first tick is one full interval
     /// after the socket opens (see `run_ws_session`).
@@ -1341,6 +1751,15 @@ struct WsIo {
     awaiting_pong: bool,
 }
 
+impl WsIo {
+    fn postcard_response(&mut self, payload: Vec<u8>) -> Option<Vec<u8>> {
+        let profile = self.postcard_profile.as_ref()?;
+        let sequence = self.next_postcard_sequence;
+        self.next_postcard_sequence = sequence.checked_add(1)?;
+        profile.encode_response(payload, sequence)
+    }
+}
+
 impl SessionIo for WsIo {
     async fn recv(&mut self) -> Inbound {
         if let Some(next) = self.pending.pop_front() {
@@ -1349,11 +1768,35 @@ impl SessionIo for WsIo {
         loop {
             tokio::select! {
                 received = self.receiver.next() => match received {
-                    Some(Ok(Message::Text(text))) if text.len() <= MAX_FRAME_BYTES => {
+                    Some(Ok(Message::Text(text)))
+                        if self.inbound_format == WsInboundFormat::LengthPrefixedJson
+                            && text.len() <= MAX_FRAME_BYTES =>
+                    {
                         return Inbound::Text(text.to_string());
                     }
-                    Some(Ok(Message::Text(_))) => return Inbound::Oversized,
+                    Some(Ok(Message::Text(_)))
+                        if self.inbound_format == WsInboundFormat::LengthPrefixedJson =>
+                    {
+                        return Inbound::Oversized;
+                    }
+                    Some(Ok(Message::Text(_))) => return Inbound::Unsupported,
                     Some(Ok(Message::Binary(bytes))) => {
+                        if let Some(profile) = self.postcard_profile.as_mut() {
+                            match profile.handle_inbound(&bytes) {
+                                PostcardInboundOutcome::DirectReply(reply) => {
+                                    if self.sender.send(Message::Binary(reply.into())).await.is_err()
+                                    {
+                                        return Inbound::Closed;
+                                    }
+                                    continue;
+                                }
+                                PostcardInboundOutcome::ChunkBuffered { .. } => continue,
+                                PostcardInboundOutcome::Data { inbound, .. }
+                                | PostcardInboundOutcome::Rejected { inbound, .. } => {
+                                    return inbound;
+                                }
+                            }
+                        }
                         // WSS carrier mode (record §3.3): one binary message
                         // carries whole length-prefixed frames. Decode with
                         // the shared codec; anything malformed or oversized
@@ -1398,7 +1841,17 @@ impl SessionIo for WsIo {
     }
 
     async fn send(&mut self, frame: String) -> bool {
-        self.sender.send(Message::Text(frame.into())).await.is_ok()
+        if self.postcard_profile.is_some() {
+            let Some(frame) = self.postcard_response(frame.into_bytes()) else {
+                return false;
+            };
+            self.sender
+                .send(Message::Binary(frame.into()))
+                .await
+                .is_ok()
+        } else {
+            self.sender.send(Message::Text(frame.into())).await.is_ok()
+        }
     }
 
     fn supports_bytes(&self) -> bool {
@@ -1406,10 +1859,26 @@ impl SessionIo for WsIo {
     }
 
     async fn send_bytes(&mut self, frame: Vec<u8>) -> bool {
-        self.sender
-            .send(Message::Binary(frame.into()))
-            .await
-            .is_ok()
+        if self.postcard_profile.is_some() {
+            let Some(frame) = self.postcard_response(frame) else {
+                return false;
+            };
+            self.sender
+                .send(Message::Binary(frame.into()))
+                .await
+                .is_ok()
+        } else {
+            self.sender
+                .send(Message::Binary(frame.into()))
+                .await
+                .is_ok()
+        }
+    }
+
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        self.caller
+            .as_ref()
+            .map(|caller| caller.jurisdiction.as_str())
     }
 }
 
@@ -1421,6 +1890,7 @@ mod tests {
     use axum::{body::Body, http::Request};
     use ed25519_dalek::SigningKey;
     use id_caps::cap_baseline::{BaselineHistoryKind, BaselineStore, CapBaseline};
+    use id_sync::wire_frame::{FrameKind, FrameV1, SCHEMA_MAJOR};
     use id_worlds::world::{
         JoinCapability, Participant, WorldCore, WorldHandle, WorldLimits, WorldProgram,
     };
@@ -1429,10 +1899,49 @@ mod tests {
     use id_directory::directory_auth::sign_request;
 
     use tokio_tungstenite::tungstenite::Message as ClientMessage;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
     use tower::ServiceExt as _;
+
+    #[test]
+    fn prometheus_bounds_keep_sub_millisecond_labels_distinct() {
+        assert_eq!(prometheus_seconds_bound(10), "0.00001");
+        assert_eq!(prometheus_seconds_bound(100), "0.0001");
+        assert_eq!(prometheus_seconds_bound(500), "0.0005");
+        assert_eq!(prometheus_seconds_bound(2_500), "0.0025");
+        assert_eq!(prometheus_seconds_bound(1_000_000), "1");
+        assert_eq!(prometheus_seconds_bound(2_500_000), "2.5");
+    }
 
     fn lobby() -> WorldHandle {
         WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn directory_rate_limit_reports_known_cooldown_and_omits_unknown_delay() {
+        let known = anyhow::Error::new(Refusal::RateLimited("wait".to_owned()))
+            .context(RetryAfterMs { remaining: 55_250 });
+        let response = refusal_response(&known);
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "56");
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"], "wait");
+        assert_eq!(body["reason"], "rate_limited");
+        assert_eq!(body["retry_after_ms"], 55_250);
+
+        let unknown = anyhow::Error::new(Refusal::RateLimited("capacity".to_owned()));
+        let response = refusal_response(&unknown);
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(!response.headers().contains_key(header::RETRY_AFTER));
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"], "capacity");
+        assert_eq!(body["reason"], "rate_limited");
+        assert!(body.get("retry_after_ms").is_none());
     }
 
     fn app(world: Option<WorldHandle>, admin_token: Option<&str>) -> axum::Router {
@@ -1443,6 +1952,273 @@ mod tests {
             cookie_secure: false,
             https_sessions: HeldHttpsSessions::default(),
         })
+    }
+
+    const TEST_CALLER_CONTEXT_SECRET: &[u8; 32] = b"0123456789abcdef0123456789abcdef";
+    const TEST_CALLER_CONTEXT_ISSUER: &str = "https://hosted.example";
+    const TEST_CALLER_CONTEXT_AUDIENCE: &str = "world-service";
+
+    fn test_caller_context(jurisdiction: &str) -> String {
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        use sha2::Digest as _;
+
+        fn hmac_sha256(secret: &[u8], message: &[u8]) -> [u8; 32] {
+            let mut key = [0_u8; 64];
+            key[..secret.len()].copy_from_slice(secret);
+            let mut inner_pad = [0x36_u8; 64];
+            let mut outer_pad = [0x5c_u8; 64];
+            for index in 0..64 {
+                inner_pad[index] ^= key[index];
+                outer_pad[index] ^= key[index];
+            }
+            let mut inner = sha2::Sha256::new();
+            inner.update(inner_pad);
+            inner.update(message);
+            let inner = inner.finalize();
+            let mut outer = sha2::Sha256::new();
+            outer.update(outer_pad);
+            outer.update(inner);
+            outer.finalize().into()
+        }
+
+        let issued_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let header = URL_SAFE_NO_PAD.encode(
+            serde_json::to_vec(&serde_json::json!({
+                "alg": "HS256",
+                "typ": id_worlds::world_caller_context::WORLD_CALLER_CONTEXT_TYPE,
+            }))
+            .unwrap(),
+        );
+        let claims = URL_SAFE_NO_PAD.encode(
+            serde_json::to_vec(&serde_json::json!({
+                "iss": TEST_CALLER_CONTEXT_ISSUER,
+                "aud": TEST_CALLER_CONTEXT_AUDIENCE,
+                "sub": "0123456789abcdef0123456789abcdef",
+                "jurisdiction": jurisdiction,
+                "iat": issued_at,
+                "exp": issued_at + id_worlds::world_caller_context::WORLD_CALLER_CONTEXT_LIFETIME_SECONDS,
+            }))
+            .unwrap(),
+        );
+        let signing_input = format!("{header}.{claims}");
+        let signature = hmac_sha256(TEST_CALLER_CONTEXT_SECRET, signing_input.as_bytes());
+        format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(signature))
+    }
+
+    fn forged_test_caller_context() -> String {
+        let mut token = test_caller_context("us");
+        let signature_start = token.rfind('.').unwrap() + 1;
+        let replacement = if token.as_bytes()[signature_start] == b'A' {
+            "B"
+        } else {
+            "A"
+        };
+        token.replace_range(signature_start..signature_start + 1, replacement);
+        token
+    }
+
+    fn caller_context_sessions() -> HeldHttpsSessions {
+        HeldHttpsSessions {
+            inner: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            caller_context_config: Some(Arc::new(CallerContextConfig {
+                secret: Arc::from(TEST_CALLER_CONTEXT_SECRET.as_slice()),
+                issuer: Arc::from(TEST_CALLER_CONTEXT_ISSUER),
+                audience: Arc::from(TEST_CALLER_CONTEXT_AUDIENCE),
+            })),
+            current_caller: None,
+        }
+    }
+
+    async fn partitioned_test_hub() -> WorldHub {
+        use id_worlds::world_hub::{HubLimits, OpenFuture, WorldOpener};
+
+        struct PartitionedOpener(Arc<id_worlds::world_hub::testing::MemoryOpener>);
+
+        impl WorldOpener for PartitionedOpener {
+            fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
+                self.0.open(name, create)
+            }
+
+            fn exists(&self, name: &str) -> bool {
+                self.0.exists(name)
+            }
+
+            fn list(&self) -> Vec<String> {
+                self.0.list()
+            }
+
+            fn partition(&self) -> Option<&str> {
+                Some("us")
+            }
+
+            fn durable(&self) -> bool {
+                self.0.durable()
+            }
+        }
+
+        let hub = WorldHub::new(
+            Arc::new(PartitionedOpener(
+                id_worlds::world_hub::testing::MemoryOpener::new(false),
+            )),
+            Some("admin".to_owned()),
+            "present",
+            HubLimits::default(),
+        );
+        drop(hub.lease(Some("present"), Some("admin")).await.unwrap());
+        hub
+    }
+
+    fn caller_context_app(hub: WorldHub) -> axum::Router {
+        world_routes().with_state(WorldWebState {
+            hub: Some(hub),
+            cookie_secure: false,
+            https_sessions: caller_context_sessions(),
+        })
+    }
+
+    async fn connect_with_caller_context(
+        addr: std::net::SocketAddr,
+        join: serde_json::Value,
+        caller_context: Option<&str>,
+    ) -> Client {
+        let mut request = format!("ws://{addr}/ws/world")
+            .into_client_request()
+            .unwrap();
+        if let Some(caller_context) = caller_context {
+            request.headers_mut().insert(
+                "x-id-world-caller-context",
+                axum::http::HeaderValue::from_str(caller_context).unwrap(),
+            );
+        }
+        let (mut client, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        client
+            .send(ClientMessage::Text(join.to_string().into()))
+            .await
+            .unwrap();
+        client
+    }
+
+    async fn post_session_with_caller_context(
+        router: &axum::Router,
+        session_id: &str,
+        join: serde_json::Value,
+        caller_context: Option<&str>,
+    ) -> serde_json::Value {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(format!("/id/session/{session_id}"))
+            .header("content-type", "application/json");
+        if let Some(caller_context) = caller_context {
+            request = request.header("x-id-world-caller-context", caller_context);
+        }
+        let response = router
+            .clone()
+            .oneshot(request.body(Body::from(join.to_string())).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn first_https_session_frame(response: &serde_json::Value) -> serde_json::Value {
+        serde_json::from_str(response["frames"][0].as_str().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn hosted_caller_context_gates_websocket_sessions_before_world_lookup() {
+        let addr = serve(caller_context_app(partitioned_test_hub().await)).await;
+        let join = |world: &str| {
+            serde_json::json!({
+                "type": "join",
+                "world": world,
+                "capability": "invalid",
+            })
+        };
+
+        let mut anonymous = connect_with_caller_context(addr, join("absent"), None).await;
+        let anonymous = next_frame(&mut anonymous).await.unwrap();
+        let mut forged =
+            connect_with_caller_context(addr, join("absent"), Some(&forged_test_caller_context()))
+                .await;
+        let forged = next_frame(&mut forged).await.unwrap();
+        let mut foreign =
+            connect_with_caller_context(addr, join("absent"), Some(&test_caller_context("eu")))
+                .await;
+        let foreign = next_frame(&mut foreign).await.unwrap();
+        let mut unknown_world =
+            connect_with_caller_context(addr, join("absent"), Some(&test_caller_context("us")))
+                .await;
+        let unknown_world = next_frame(&mut unknown_world).await.unwrap();
+
+        assert_eq!(anonymous["message"], "unknown world");
+        assert_eq!(forged, anonymous);
+        assert_eq!(foreign, anonymous);
+        assert_eq!(unknown_world, anonymous);
+
+        let mut matching =
+            connect_with_caller_context(addr, join("present"), Some(&test_caller_context("us")))
+                .await;
+        let matching = next_frame(&mut matching).await.unwrap();
+        assert_eq!(matching["message"], "join denied");
+    }
+
+    #[tokio::test]
+    async fn hosted_caller_context_gates_https_fallback_sessions_before_world_lookup() {
+        let router = caller_context_app(partitioned_test_hub().await);
+        let join = |world: &str| {
+            serde_json::json!({
+                "type": "join",
+                "world": world,
+                "capability": "invalid",
+            })
+        };
+
+        let anonymous =
+            post_session_with_caller_context(&router, "anonymous", join("absent"), None).await;
+        let forged = post_session_with_caller_context(
+            &router,
+            "forged",
+            join("absent"),
+            Some(&forged_test_caller_context()),
+        )
+        .await;
+        let foreign = post_session_with_caller_context(
+            &router,
+            "foreign",
+            join("absent"),
+            Some(&test_caller_context("eu")),
+        )
+        .await;
+        let unknown_world = post_session_with_caller_context(
+            &router,
+            "unknown",
+            join("absent"),
+            Some(&test_caller_context("us")),
+        )
+        .await;
+        let anonymous_frame = first_https_session_frame(&anonymous);
+        assert_eq!(anonymous_frame["message"], "unknown world");
+        assert_eq!(first_https_session_frame(&forged), anonymous_frame);
+        assert_eq!(first_https_session_frame(&foreign), anonymous_frame);
+        assert_eq!(first_https_session_frame(&unknown_world), anonymous_frame);
+
+        let matching = post_session_with_caller_context(
+            &router,
+            "matching",
+            join("present"),
+            Some(&test_caller_context("us")),
+        )
+        .await;
+        assert_eq!(
+            first_https_session_frame(&matching)["message"],
+            "join denied"
+        );
     }
 
     fn invite_request(auth: Option<&str>) -> Request<Body> {
@@ -1865,6 +2641,26 @@ mod tests {
         // declaration did. Admission must bind both release components.
         let address = serve(router).await;
         let (participants_before, _) = world.host_view().await.unwrap();
+        let mut missing_hash = connect(
+            address,
+            serde_json::json!({
+                "type": "join",
+                "capability": capability.expose(),
+                "world": "lobby",
+            }),
+        )
+        .await;
+        let refused = next_frame(&mut missing_hash).await.unwrap();
+        assert_eq!(refused["type"], "error", "{refused}");
+        assert_eq!(refused["message"], "join denied", "{refused}");
+        let close = tokio::time::timeout(std::time::Duration::from_secs(2), missing_hash.next())
+            .await
+            .expect("server must flush a close frame after its admission error");
+        assert!(
+            matches!(close, Some(Ok(ClientMessage::Close(_)))),
+            "{close:?}"
+        );
+
         let mut stale = connect(
             address,
             serde_json::json!({
@@ -2759,6 +3555,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn https_fallback_sse_signals_gap_reset_when_last_event_id_evicted() {
+        let session = {
+            let (tx, _rx) = tokio::sync::mpsc::channel(HELD_SESSION_INBOUND_CAPACITY);
+            let s = Arc::new(HeldSession::new(tx, None));
+            // Record more than MAX_HELD_SESSION_FRAMES so sequence 1..=5 are evicted.
+            for seq in 1..=(MAX_HELD_SESSION_FRAMES + 5) {
+                s.record(format!(r#"{{"type":"chat","n":{seq}}}"#));
+            }
+            s
+        };
+        assert_eq!(session.gap_before(1), Some(6));
+        assert_eq!(session.gap_before(4), Some(6));
+        assert_eq!(session.gap_before(5), None);
+        assert_eq!(session.gap_before(6), None);
+
+        // Verify the router SSE handler emits `event: resnapshot` + `gap_reset` before retained tail.
+        let state = WorldWebState {
+            hub: Some(WorldHub::single(WorldService::new(
+                lobby(),
+                Some("admin".to_owned()),
+            ))),
+            cookie_secure: false,
+            https_sessions: HeldHttpsSessions::default(),
+        };
+        state
+            .https_sessions
+            .inner
+            .lock()
+            .unwrap()
+            .insert("gap.test".to_owned(), session);
+        let gap_router = axum::Router::new()
+            .route(
+                "/id/session/{id}/stream",
+                axum::routing::get(https_session_sse_handler),
+            )
+            .with_state(state);
+        let resp = gap_router
+            .oneshot(
+                Request::builder()
+                    .uri("/id/session/gap.test/stream")
+                    .header("last-event-id", "1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let sse = collect_sse(resp, "\"n\":6").await;
+        assert!(
+            sse.contains("event: resnapshot")
+                && sse.contains("\"type\":\"gap_reset\"")
+                && sse.contains("\"oldest_retained\":6"),
+            "evicted Last-Event-ID must emit resnapshot/gap_reset before retained frames: {sse}"
+        );
+    }
+
+    #[tokio::test]
     async fn admin_secret_is_redacted_from_world_service_debug() {
         let service = WorldService::new(lobby(), Some("never-print-me".to_owned()));
         let printed = format!("{service:?}");
@@ -2788,6 +3641,63 @@ mod tests {
             .await
             .unwrap();
         client
+    }
+
+    #[tokio::test]
+    async fn registered_subprotocol_selects_its_adapter() {
+        let mut adapters = WorldWsAdapterRegistry::default();
+        adapters
+            .register("test.binary.v1", |_, mut socket| async move {
+                socket
+                    .send(Message::Text("test adapter selected".into()))
+                    .await
+                    .unwrap();
+            })
+            .unwrap();
+        let router =
+            world_routes_at_with_adapters("/ws/world", adapters).with_state(WorldWebState {
+                hub: Some(WorldHub::single(WorldService::new(lobby(), None))),
+                ..WorldWebState::default()
+            });
+        let addr = serve(router).await;
+        let mut request = format!("ws://{addr}/ws/world")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            axum::http::HeaderValue::from_static("test.binary.v1"),
+        );
+        let (mut client, response) = tokio_tungstenite::connect_async(request).await.unwrap();
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::SEC_WEBSOCKET_PROTOCOL)
+                .unwrap(),
+            "test.binary.v1"
+        );
+        let frame = client.next().await.unwrap().unwrap();
+        assert_eq!(frame, ClientMessage::Text("test adapter selected".into()));
+    }
+
+    #[tokio::test]
+    async fn requested_unregistered_subprotocol_is_rejected() {
+        let router = world_routes_at("/ws/world").with_state(WorldWebState {
+            hub: Some(WorldHub::single(WorldService::new(lobby(), None))),
+            ..WorldWebState::default()
+        });
+        let addr = serve(router).await;
+        let mut request = format!("ws://{addr}/ws/world")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            axum::http::HeaderValue::from_static("not.registered.v1"),
+        );
+        let error = tokio_tungstenite::connect_async(request).await.unwrap_err();
+        let tokio_tungstenite::tungstenite::Error::Http(response) = error else {
+            panic!("expected HTTP rejection for an unregistered protocol");
+        };
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
     /// The world routes with a 50 ms keepalive interval, so the
@@ -3119,6 +4029,335 @@ mod tests {
         let replay = next_frame(&mut late).await.unwrap();
         assert_eq!(replay["type"], "event");
         assert!(replay.to_string().contains("hello"));
+    }
+
+    /// Oracle: the registered postcard WebSocket subprotocol negotiates its
+    /// token and passes one canonical #5808 direct frame into the existing
+    /// world session, which must return the same JSON snapshot as `id.v1`.
+    #[tokio::test]
+    async fn postcard_subprotocol_accepts_canonical_direct_frame() {
+        let world = lobby();
+        let (_, capability) = world
+            .issue(
+                "postcard-guest".to_owned(),
+                id_worlds::world::WorldScopes::GUEST,
+            )
+            .await
+            .unwrap();
+        let addr = serve(app(Some(world), None)).await;
+        let mut request = format!("ws://{addr}/ws/world")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            axum::http::HeaderValue::from_static("id.postcard.v1"),
+        );
+        let (mut client, response) = tokio_tungstenite::connect_async(request).await.unwrap();
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::SEC_WEBSOCKET_PROTOCOL)
+                .unwrap(),
+            "id.postcard.v1"
+        );
+
+        let payload = join(&capability, None).to_string().into_bytes();
+        let bytes = FrameV1 {
+            major: SCHEMA_MAJOR,
+            minor: 0,
+            kind: FrameKind::Direct.wire(),
+            flags: 0,
+            sender: [7; 32],
+            recipient: None,
+            stream_id: 0,
+            sequence: 0,
+            timestamp_ms: 0,
+            extensions: Vec::new(),
+            payload,
+        }
+        .encode()
+        .unwrap();
+        client
+            .send(ClientMessage::Binary(bytes.into()))
+            .await
+            .unwrap();
+        let Some(Ok(ClientMessage::Binary(bytes))) = client.next().await else {
+            panic!("postcard world response must be a binary frame");
+        };
+        let response = FrameV1::decode(&bytes).expect("server response is canonical FrameV1");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&response.payload).unwrap()["type"],
+            "snapshot"
+        );
+    }
+
+    /// Oracle: the postcard WebSocket carrier returns each world-session
+    /// response as one canonical direct frame with a nonzero server endpoint
+    /// ID; the enclosed payload remains the same JSON server frame as `id.v1`.
+    #[tokio::test]
+    async fn postcard_subprotocol_returns_versioned_server_frame() {
+        let world = lobby();
+        let (_, capability) = world
+            .issue(
+                "postcard-reply-guest".to_owned(),
+                id_worlds::world::WorldScopes::GUEST,
+            )
+            .await
+            .unwrap();
+        let addr = serve(app(Some(world), None)).await;
+        let mut request = format!("ws://{addr}/ws/world")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            axum::http::HeaderValue::from_static("id.postcard.v1"),
+        );
+        let (mut client, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+
+        let payload = join(&capability, None).to_string().into_bytes();
+        let request_frame = FrameV1 {
+            major: SCHEMA_MAJOR,
+            minor: 0,
+            kind: FrameKind::Direct.wire(),
+            flags: 0,
+            sender: [7; 32],
+            recipient: None,
+            stream_id: 0,
+            sequence: 0,
+            timestamp_ms: 0,
+            extensions: Vec::new(),
+            payload,
+        }
+        .encode()
+        .unwrap();
+        client
+            .send(ClientMessage::Binary(request_frame.into()))
+            .await
+            .unwrap();
+
+        let Some(Ok(ClientMessage::Binary(bytes))) = client.next().await else {
+            panic!("postcard world response must be a binary frame");
+        };
+        let response = FrameV1::decode(&bytes).expect("server response is canonical FrameV1");
+        assert_eq!(response.endpoint_kind(), Ok(FrameKind::Direct));
+        assert_eq!(response.flags, 0);
+        assert_ne!(response.sender, [0; 32], "server endpoint ID is present");
+        assert_ne!(response.sender, [7; 32], "response identifies the server");
+        assert_eq!(response.recipient, Some([7; 32]));
+        assert_eq!(response.stream_id, POSTCARD_STREAM_ID);
+        assert_eq!(response.sequence, 0);
+        assert_eq!(response.timestamp_ms, 0);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&response.payload).unwrap()["type"],
+            "snapshot"
+        );
+
+        let chat = FrameV1 {
+            major: SCHEMA_MAJOR,
+            minor: 0,
+            kind: FrameKind::Direct.wire(),
+            flags: 0,
+            sender: [7; 32],
+            recipient: None,
+            stream_id: 0,
+            sequence: 1,
+            timestamp_ms: 0,
+            extensions: Vec::new(),
+            payload: br#"{"type":"chat","text":"postcard reply"}"#.to_vec(),
+        }
+        .encode()
+        .unwrap();
+        client
+            .send(ClientMessage::Binary(chat.into()))
+            .await
+            .unwrap();
+        let Some(Ok(ClientMessage::Binary(bytes))) = client.next().await else {
+            panic!("postcard event must be a binary frame");
+        };
+        let event = FrameV1::decode(&bytes).expect("event response is canonical FrameV1");
+        assert_eq!(event.recipient, response.recipient);
+        assert_eq!(
+            event.sender, response.sender,
+            "server identity stays stable"
+        );
+        assert_eq!(event.stream_id, response.stream_id);
+        assert_eq!(event.sequence, 1, "server sequence advances per response");
+        let event_payload = serde_json::from_slice::<serde_json::Value>(&event.payload).unwrap();
+        assert_eq!(event_payload["type"], "event");
+        assert!(event_payload.to_string().contains("postcard reply"));
+    }
+
+    /// Oracle: live `id.postcard.v1` WebSocket negotiates all four v1 profiles
+    /// via `FrameKind::CapabilityNegotiation`, returns `CapabilityAccept`, and
+    /// accepts/replies with profile-tagged canonical `FrameV1` frames.
+    #[tokio::test]
+    async fn oracle_postcard_ws_negotiates_all_four_profiles_end_to_end() {
+        use id_sync::profile_negotiation::{
+            FrameMetadata, InterestScope, NegotiationConfig, ProfileSession, QosTier, SessionRole,
+            SyncState, WireProfile,
+        };
+
+        let world = lobby();
+        let addr = serve(app(Some(world.clone()), None)).await;
+
+        for profile in [
+            WireProfile::Thin,
+            WireProfile::Standard,
+            WireProfile::Rich,
+            WireProfile::Server,
+        ] {
+            let (_, capability) = world
+                .issue(
+                    format!("ws-profile-{profile:?}"),
+                    id_worlds::world::WorldScopes::GUEST,
+                )
+                .await
+                .unwrap();
+            let mut request = format!("ws://{addr}/ws/world")
+                .into_client_request()
+                .unwrap();
+            request.headers_mut().insert(
+                axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+                axum::http::HeaderValue::from_static("id.postcard.v1"),
+            );
+            let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+
+            let mut client = ProfileSession::new(
+                SessionRole::Initiator,
+                NegotiationConfig::for_profile(profile),
+                false,
+            )
+            .unwrap();
+            let hello = client
+                .start_hello([5; 32], None, 0, [profile.wire() + 1; 16])
+                .unwrap()
+                .encode()
+                .unwrap();
+            ws.send(ClientMessage::Binary(hello.into())).await.unwrap();
+            let Some(Ok(ClientMessage::Binary(accept_bytes))) = ws.next().await else {
+                panic!("expected binary CapabilityAccept for {profile:?}");
+            };
+            let negotiated = client.handle_response_bytes(&accept_bytes).unwrap();
+            assert_eq!(negotiated.profile(), profile);
+
+            let interest = if profile == WireProfile::Thin {
+                Some(InterestScope::SingleRoom("lobby".to_owned()))
+            } else {
+                Some(InterestScope::Global)
+            };
+            let meta = FrameMetadata {
+                profile,
+                qos: QosTier::ControlCritical,
+                sync_state: SyncState::Live,
+                interest,
+            };
+            let join_bytes = negotiated
+                .encode_frame(
+                    FrameKind::Direct,
+                    0,
+                    [5; 32],
+                    None,
+                    0,
+                    0,
+                    0,
+                    &meta,
+                    Vec::new(),
+                    join(&capability, None).to_string().into_bytes(),
+                )
+                .unwrap();
+            ws.send(ClientMessage::Binary(join_bytes.into()))
+                .await
+                .unwrap();
+            let Some(Ok(ClientMessage::Binary(reply_bytes))) = ws.next().await else {
+                panic!("expected binary snapshot reply for {profile:?}");
+            };
+            let (reply_frame, reply_meta) = negotiated.decode_frame(&reply_bytes).unwrap();
+            assert_eq!(reply_meta.profile, profile);
+            let body: serde_json::Value = serde_json::from_slice(&reply_frame.payload).unwrap();
+            assert_eq!(body["type"], "snapshot");
+        }
+    }
+
+    /// Oracle: live `id.postcard.v1` WebSocket responds with a canonical
+    /// `CapabilityReject` frame directly on the socket for mismatched minor.
+    #[tokio::test]
+    async fn oracle_postcard_ws_returns_capability_reject_on_mismatched_minor() {
+        use id_sync::profile_negotiation::{
+            NegotiationConfig, NegotiationError, ProfileSession, SessionRole, WireProfile,
+        };
+        use id_sync::wire_frame::ErrorCode;
+
+        let world = lobby();
+        let addr = serve(app(Some(world), None)).await;
+        let mut request = format!("ws://{addr}/ws/world")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            axum::http::header::SEC_WEBSOCKET_PROTOCOL,
+            axum::http::HeaderValue::from_static("id.postcard.v1"),
+        );
+        let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+
+        let bad_minor_cfg = NegotiationConfig {
+            schema_minor: 2,
+            min_schema_minor: 2,
+            offered_profiles: vec![WireProfile::Standard],
+            required_min_profile: WireProfile::Standard,
+            capabilities: WireProfile::Standard.capabilities_mask(),
+            max_frame_bytes: 65_536,
+            min_frame_bytes: 256,
+        };
+        let mut client = ProfileSession::new(SessionRole::Initiator, bad_minor_cfg, false).unwrap();
+        let hello = client
+            .start_hello([8; 32], None, 0, [0x77; 16])
+            .unwrap()
+            .encode()
+            .unwrap();
+        ws.send(ClientMessage::Binary(hello.into())).await.unwrap();
+        let Some(Ok(ClientMessage::Binary(reject_bytes))) = ws.next().await else {
+            panic!("expected binary CapabilityReject");
+        };
+        match client.handle_response_bytes(&reject_bytes) {
+            Err(NegotiationError::RemoteRejected { code, .. }) => {
+                assert_eq!(code, ErrorCode::NoCommonVersion as u8);
+            }
+            other => panic!("expected RemoteRejected(NoCommonVersion), got {other:?}"),
+        }
+    }
+
+    /// Oracle: the adapter accepts exactly the direct-message frames whose
+    /// flags are zero; every other assigned or unknown kind and every flag
+    /// bit is rejected before the session sees an application payload.
+    proptest::proptest! {
+        #[test]
+        fn postcard_inbound_accepts_only_unflagged_direct_frames(
+            kind in 0_u16..=7,
+            flags in 0_u8..=u8::MAX,
+        ) {
+            let frame = FrameV1 {
+                major: SCHEMA_MAJOR,
+                minor: 0,
+                kind,
+                flags,
+                sender: [3; 32],
+                recipient: None,
+                stream_id: 0,
+                sequence: 0,
+                timestamp_ms: 0,
+                extensions: Vec::new(),
+                payload: b"{}".to_vec(),
+            };
+            let bytes = frame.encode().expect("small test frame encodes");
+            let (inbound, sender) = postcard_payload_to_inbound(&bytes);
+            proptest::prop_assert_eq!(
+                matches!(inbound, Inbound::Text(_)),
+                kind == FrameKind::Direct.wire() && flags == 0,
+            );
+            proptest::prop_assert_eq!(
+                sender,
+                (kind == FrameKind::Direct.wire() && flags == 0).then_some([3; 32]),
+            );
+        }
     }
 
     #[tokio::test]
@@ -3727,6 +4966,16 @@ mod tests {
             ("/api/world/directory", &["get", "post"][..]),
             ("/id/session/{id}", &["delete", "post"][..]),
             ("/id/session/{id}/stream", &["get"][..]),
+            ("/api/world/{world}/locks", &["get"][..]),
+            ("/api/world/{world}/locks/{verb}", &["delete", "put"][..]),
+            (
+                "/api/world/{world}/locks/{verb}/test/{subject}",
+                &["get"][..],
+            ),
+            (
+                "/api/world/{world}/tags/{subject}/{tag}",
+                &["delete", "put"][..],
+            ),
         ]
         .into_iter()
         .collect();
@@ -3753,20 +5002,22 @@ mod tests {
         // Every route literal registered in this file under the
         // document's scope must be documented — this arm catches a
         // route added to world_http_routes() even when the table
-        // above was not updated to match.
-        let source = include_str!("world_ws.rs");
-        let mut rest = source;
-        while let Some(at) = rest.find(".route(\"") {
-            rest = &rest[at + ".route(\"".len()..];
-            let end = rest.find('"').expect("route literal closes");
-            let literal = &rest[..end];
-            if literal.starts_with("/api/world") || literal.starts_with("/id/session") {
-                assert!(
-                    paths.contains_key(literal),
-                    "route {literal} is registered but missing from world-openapi.v1.json"
-                );
+        // above was not updated to match. The lock and tag routes
+        // (#21488) live in world_locks.rs.
+        for source in [include_str!("world_ws.rs"), include_str!("world_locks.rs")] {
+            let mut rest = source;
+            while let Some(at) = rest.find(".route(\"") {
+                rest = &rest[at + ".route(\"".len()..];
+                let end = rest.find('"').expect("route literal closes");
+                let literal = &rest[..end];
+                if literal.starts_with("/api/world") || literal.starts_with("/id/session") {
+                    assert!(
+                        paths.contains_key(literal),
+                        "route {literal} is registered but missing from world-openapi.v1.json"
+                    );
+                }
+                rest = &rest[end..];
             }
-            rest = &rest[end..];
         }
     }
 }

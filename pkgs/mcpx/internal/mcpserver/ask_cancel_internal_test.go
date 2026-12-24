@@ -2,8 +2,28 @@ package mcpserver
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 )
+
+func TestFinishedAskLeavesUpstreamInvalidParamsAsToolError(t *testing.T) {
+	out := Outcome{IsError: true, Text: "upstream invalid params", Upstream: &UpstreamError{Code: -32602, Message: "upstream invalid params"}}
+	got := finishedAsk(request{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: "tools/call"}, out, Peer{}, false)
+	if got.Error != nil {
+		t.Fatalf("upstream failure became protocol error: %+v", got.Error)
+	}
+	if got.Result == nil {
+		t.Fatalf("upstream failure should remain a tool result: %+v", got)
+	}
+}
+
+func TestFinishedAskReturnsLocalToolValidationAsProtocolErrorToOldClients(t *testing.T) {
+	out := Outcome{IsError: true, Text: "invalid tool arguments", Err: fmt.Errorf("%w: invalid tool arguments", ErrInvalidParams)}
+	got := finishedAsk(request{JSONRPC: "2.0", ID: json.RawMessage(`1`), Method: "tools/call"}, out, Peer{}, false)
+	if got.Error == nil || got.Error.Code != codeInvalidParams || got.Error.Message != out.Text {
+		t.Fatalf("response = %+v, want protocol -32602 for local validation", got)
+	}
+}
 
 // TestCancelledForKeepsIDTypesDistinct pins the provenance Codex
 // flagged on the ask-path cancellation routing: JSON-RPC treats a

@@ -2,8 +2,10 @@
 /// one actor task, which defines the authoritative event order.
 #[derive(Clone, Debug)]
 pub struct WorldHandle {
+    /// Immutable identity captured from the actor core, not its hub alias.
+    world_id: Arc<str>,
     commands: mpsc::Sender<WorldCommand>,
-    events: broadcast::Sender<WorldEvent>,
+    events: fanout::EventFanout,
     revocations: broadcast::Sender<u64>,
     records: watch::Receiver<(u64, Arc<Records>)>,
     view_changed: watch::Receiver<u64>,
@@ -41,7 +43,17 @@ use crate::world_function_tick::FunctionTickDriver;
 #[cfg(feature = "sandbox-exec")]
 use crate::world_intent::IntentResolver;
 
+mod admission;
 mod portal;
+
+/// Only a successful viewer projection can construct this delivery.
+pub(crate) struct ProjectedLive(Arc<LiveEvent>);
+
+impl ProjectedLive {
+    pub(crate) fn live(&self) -> &LiveEvent {
+        &self.0
+    }
+}
 
 #[derive(Default)]
 struct FunctionTickRuntimeInit {
@@ -324,7 +336,7 @@ impl WorldHandle {
         function_tick_runtime: FunctionTickRuntimeInit,
     ) -> Self {
         let (commands, receiver) = mpsc::channel(256);
-        let (events, _) = broadcast::channel(256);
+        let events = fanout::EventFanout::new();
         let (revocations, _) = broadcast::channel(256);
         let (replication_sender, _) = broadcast::channel(256);
         let (view_changed_sender, view_changed) = watch::channel(core.sequence);
@@ -349,6 +361,12 @@ impl WorldHandle {
             .map(|(id, _)| id.clone())
             .collect();
         let metrics = WorldMetrics::default();
+        metrics.record_memory_budget(&MemoryBudgetSnapshot {
+            limit_bytes: core.memory_budget.limit_bytes(),
+            charged_bytes: core.memory_budget.charged_bytes(),
+            high_water_bytes: core.memory_budget.high_water_bytes(),
+            refusals: core.memory_budget.refusal_count(),
+        });
         let audit = WorldAuditLog::new();
         let provider_broker = ProviderBroker::new(core.world_id.clone(), audit.clone());
         // A restored program's current `wants` predates the restart: its
@@ -387,6 +405,7 @@ impl WorldHandle {
             .as_ref()
             .and_then(|journal| journal.host_private_state_dir())
             .map(std::path::Path::to_path_buf);
+        let world_id = Arc::from(core.world_id());
         let actor = WorldActor {
             core,
             program,
@@ -431,6 +450,7 @@ impl WorldHandle {
             location_fix: None,
             location_fix_received_at: None,
             loc_watches: BTreeMap::new(),
+            ws_clients: super::ws_client::WsClients::default(),
             schedule_delivery: None,
             portal_rate: BTreeMap::new(),
             auth: crate::directory_auth::DirectoryAuth::default(),
@@ -438,6 +458,7 @@ impl WorldHandle {
         };
         tokio::spawn(actor.run(receiver, restored));
         Self {
+            world_id,
             commands,
             events,
             revocations,
@@ -658,6 +679,10 @@ impl WorldHandle {
         self.events.subscribe()
     }
 
+    pub(crate) fn subscribe_live(&self) -> broadcast::Receiver<Arc<LiveEvent>> {
+        self.events.subscribe_live()
+    }
+
     /// Subscribe to capability revocations.
     #[must_use]
     pub fn subscribe_revocations(&self) -> broadcast::Receiver<u64> {
@@ -703,7 +728,7 @@ impl WorldHandle {
         &self,
         result: id_core::world_presentation::FormResult,
     ) -> Result<FormSubmissionStatus> {
-        self.submit_form_result_with_session(None, None, None, result)
+        self.submit_form_result_with_session(None, None, None, result, None)
             .await
     }
 
@@ -716,8 +741,33 @@ impl WorldHandle {
         caller_account: Option<String>,
         result: id_core::world_presentation::FormResult,
     ) -> Result<FormSubmissionStatus> {
-        self.submit_form_result_with_session(Some(token), Some(session_id), caller_account, result)
-            .await
+        self.submit_form_result_with_session(
+            Some(token),
+            Some(session_id),
+            caller_account,
+            result,
+            None,
+        )
+        .await
+    }
+
+    /// Submit with a stable browser retry identity pinned to a form revision.
+    pub async fn submit_form_result_for_session_with_attempt(
+        &self,
+        token: JoinCapability,
+        session_id: crate::world::SessionId,
+        caller_account: Option<String>,
+        result: id_core::world_presentation::FormResult,
+        attempt: Option<FormSubmissionAttempt>,
+    ) -> Result<FormSubmissionStatus> {
+        self.submit_form_result_with_session(
+            Some(token),
+            Some(session_id),
+            caller_account,
+            result,
+            attempt,
+        )
+        .await
     }
 
     async fn submit_form_result_with_session(
@@ -726,6 +776,7 @@ impl WorldHandle {
         session_id: Option<crate::world::SessionId>,
         caller_account: Option<String>,
         result: id_core::world_presentation::FormResult,
+        attempt: Option<FormSubmissionAttempt>,
     ) -> Result<FormSubmissionStatus> {
         let (reply, response) = oneshot::channel();
         self.commands
@@ -734,6 +785,7 @@ impl WorldHandle {
                 session_id,
                 caller_account,
                 result,
+                attempt,
                 reply,
             })
             .await
@@ -1317,6 +1369,11 @@ impl WorldHandle {
             .context("world actor dropped caps response")?
     }
 
+    /// Immutable actor identity. This is not itself proof of authorization.
+    pub(crate) fn world_id(&self) -> &str {
+        &self.world_id
+    }
+
     /// Resolve the participant authorized by a join capability.
     pub async fn participant_id(&self, token: JoinCapability) -> Result<u64> {
         self.participant_id_inner(token, None, None, false).await
@@ -1451,6 +1508,34 @@ impl WorldHandle {
         response
             .await
             .context("world actor dropped authorization response")?
+    }
+
+    /// Store a bounded blob from a joined shell session. The actor verifies
+    /// that the supplied hash matches the bytes and rechecks the participant's
+    /// `blob.put` scope and world grant at the storage effect boundary.
+    pub(crate) async fn blob_put_from_session(
+        &self,
+        token: JoinCapability,
+        hash: String,
+        data_base64: String,
+        session_id: SessionId,
+        caller_account: Option<String>,
+    ) -> Result<(String, usize)> {
+        let (reply, response) = oneshot::channel();
+        self.commands
+            .send(WorldCommand::BlobPut {
+                token,
+                hash,
+                data_base64,
+                session_id,
+                caller_account,
+                reply,
+            })
+            .await
+            .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
+        response
+            .await
+            .context("world actor dropped blob-put response")?
     }
 
     /// Issue a scoped participant capability.
@@ -1788,27 +1873,19 @@ impl WorldHandle {
             .context("world actor dropped entity input response")?
     }
 
-    /// Export an entity from this source shard. The actor journals the
-    /// complete bounded payload and source event before applying the event and
-    /// returns the durable source receipt only after application succeeds.
+    /// Export an entity from this source shard. The caller must first ask
+    /// the handoff coordinator to mark export dispatch, then pass the returned
+    /// opaque permit here. This ordering fences cancellation before
+    /// the request can enter the actor mailbox. The actor journals the complete
+    /// bounded payload and source event before applying it and returns the
+    /// receipt only after application succeeds.
     pub async fn export_entity(
         &self,
-        handoff_id: impl Into<String>,
-        entity_ref: impl Into<String>,
-        source_region: impl Into<String>,
-        target_region: impl Into<String>,
-        prior_owner_epoch: u64,
+        dispatch: ExportDispatchPermit,
     ) -> Result<HandoffTransferState> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::ExportEntity {
-                handoff_id: handoff_id.into(),
-                entity_ref: entity_ref.into(),
-                source_region: source_region.into(),
-                target_region: target_region.into(),
-                prior_owner_epoch,
-                reply,
-            })
+            .send(WorldCommand::ExportEntity { dispatch, reply })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response
@@ -2031,13 +2108,29 @@ impl WorldHandle {
         token: JoinCapability,
         event: WorldEvent,
     ) -> Result<Option<WorldEvent>> {
+        let scopes = self.projection_scopes(token).await?;
+        Ok(project_event_for(scopes, &event))
+    }
+
+    pub(crate) async fn project_live(
+        &self,
+        token: JoinCapability,
+        live: Arc<LiveEvent>,
+    ) -> Result<Option<ProjectedLive>> {
+        let scopes = self.projection_scopes(token).await?;
+        Ok(match projected_event(scopes, &live.event) {
+            Some(std::borrow::Cow::Borrowed(_)) => Some(ProjectedLive(live)),
+            Some(std::borrow::Cow::Owned(shown)) => {
+                Some(ProjectedLive(Arc::new(LiveEvent::new(shown))))
+            }
+            None => None,
+        })
+    }
+
+    async fn projection_scopes(&self, token: JoinCapability) -> Result<WorldScopes> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::ProjectEvent {
-                token,
-                event,
-                reply,
-            })
+            .send(WorldCommand::ProjectEvent { token, reply })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response
@@ -2281,6 +2374,7 @@ impl WorldHandle {
     }
 
     /// Stop the actor after processing all commands queued before shutdown.
+    /// On success the actor has dropped its journal, so the file can be reopened.
     pub async fn shutdown(&self) -> Result<()> {
         let (reply, response) = oneshot::channel();
         self.commands
