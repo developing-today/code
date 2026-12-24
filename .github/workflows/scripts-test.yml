@@ -466,6 +466,12 @@ jobs:
           bash pkgs/id/android/check-android-shell.sh
           test -f .github/scripts/id-android-guards.test.sh
           bash .github/scripts/id-android-guards.test.sh
+      - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9485_iregexp.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8785_jcs.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9457_problem.py' -v
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"
