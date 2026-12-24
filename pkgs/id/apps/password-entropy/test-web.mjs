@@ -159,8 +159,13 @@ function restore(text) {
   const [body, status, ...rest] = text.split("\n#status ");
   const m = restoreBody(body);
   if (status === undefined || rest.length > 0) return m;
-  const kept = JSON.parse(status);
-  return snapshot(m) === body ? { ...m, message: kept.message, ok: kept.ok } : m;
+  if (!/^[01] /.test(status)) return m;
+  const message = status
+    .slice(2)
+    .split("\\\\")
+    .map((piece) => piece.split("\\n").join("\n"))
+    .join("\\");
+  return snapshot(m) === body ? { ...m, message, ok: status[0] === "1" } : m;
 }
 function restoreBody(text) {
   const entries = text.split("\n");

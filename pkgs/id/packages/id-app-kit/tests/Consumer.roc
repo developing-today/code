@@ -424,7 +424,9 @@ expect Panel.table_text("TURN p1", ["hand: 2C", "trick: (empty)"], "Your lead.")
 
 ## Oracle: a snapshot keeps the status line, older snapshots read as a bare
 ## body, and a body that itself has several lines survives.
-expect Panel.with_status("calc 3", "Saved", Bool.True) == "calc 3\n#status {\"ok\":true,\"message\":\"Saved\"}"
+expect Panel.with_status("calc 3", "Saved", Bool.True) == "calc 3\n#status 1 Saved"
+expect Panel.with_status("", "a\\nb\nc", Bool.False) == "\n#status 0 a\\\\nb\\nc"
+expect Panel.split_status(Panel.with_status("x", "a\\nb\nc\\", Bool.True)).message == "a\\nb\nc\\"
 expect {
     kept = Panel.split_status(Panel.with_status("seed 0\nphrase 5", "Line one\nline two", Bool.False))
     kept.body == "seed 0\nphrase 5" and kept.has_status and kept.message == "Line one\nline two" and !kept.ok

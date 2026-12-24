@@ -126,15 +126,14 @@ Panel := {}.{
     ## Append the panel's status line to a snapshot body. The world host
     ## trims a journal only when a restored probe publishes the same
     ## records, and Panel records carry `message` and `ok`, so a snapshot
-    ## without them can never checkpoint. The status goes on one JSON line
-    ## after the body; `split_status` reads it back.
+    ## without them can never checkpoint. The status goes on one line after
+    ## the body: `1` or `0` for `ok`, then the message with backslashes and
+    ## line breaks escaped. Plain text keeps JSON code out of web bundles.
     with_status : Str, Str, Bool -> Str
     with_status = |body, message, ok| {
-        status = RocJson.encode_or(RocJson.Object([
-            { key: "ok", value: RocJson.Bool(ok) },
-            { key: "message", value: RocJson.String(message) },
-        ]), "{}")
-        Str.concat(Str.concat(body, status_marker), status)
+        flag = if ok { "1 " } else { "0 " }
+        escaped = Str.join_with(List.map(Str.split_on(message, "\\"), |piece| Str.join_with(Str.split_on(piece, "\n"), "\\n")), "\\\\")
+        Str.concat(Str.concat(Str.concat(body, status_marker), flag), escaped)
     }
 
     ## Split a snapshot written by `with_status` into its body and status.
@@ -145,19 +144,15 @@ Panel := {}.{
         parts = Str.split_on(snapshot_text, status_marker)
         n = List.len(parts)
         whole = { body: snapshot_text, has_status: Bool.False, message: "", ok: Bool.True }
-        if n < 2 {
+        status = List.last(parts) ?? ""
+        flag = Str.starts_with(status, "1 ") or Str.starts_with(status, "0 ")
+        if n < 2 or !flag {
             whole
         } else {
             body = Str.join_with(List.take_first(parts, n - 1), status_marker)
-            match RocJson.decode(List.last(parts) ?? "") {
-                Ok(doc) => {
-                    body: body,
-                    has_status: Bool.True,
-                    message: RocJson.get_string_or(doc, "message", ""),
-                    ok: RocJson.get_bool_or(doc, "ok", Bool.True),
-                }
-                Err(_) => whole
-            }
+            escaped = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(status), 2))
+            message = Str.join_with(List.map(Str.split_on(escaped, "\\\\"), |piece| Str.join_with(Str.split_on(piece, "\\n"), "\n")), "\\")
+            { body: body, has_status: Bool.True, message: message, ok: Str.starts_with(status, "1 ") }
         }
     }
 
