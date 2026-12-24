@@ -50,13 +50,16 @@ async function run(target, guests) {
     await delay(gapMs);
   }
   await delay(3000);
-  const echo = [], peer = [], spread = [], refused = [];
+  const echo = [], peer = [], spread = [], refused = [], slow = [];
   let missing = 0;
   for (const s of sent) {
     const times = clients.map(c => c.ws.frames.find(f => f.json?.type === "chat" && f.json.text === s.text)?.receivedAt);
     const own = times[s.sender];
     if (own === undefined) refused.push(s.text);
-    else echo.push(own - s.at);
+    else {
+      echo.push(own - s.at);
+      slow.push({ m: sent.indexOf(s), ms: Math.round((own - s.at) * 100) / 100 });
+    }
     const others = times.filter((_, i) => i !== s.sender);
     const got = others.filter(t => t !== undefined);
     missing += others.length - got.length;
@@ -70,6 +73,9 @@ async function run(target, guests) {
     deliveries: { expected: messages * (guests - 1), received: messages * (guests - 1) - missing },
     refused: refused.length, safetyNotices: notices.length,
     echoMs: stats(echo), peerMs: stats(peer), fanoutSpreadMs: stats(spread),
+    // The message numbers of the slowest echoes show whether the tail is
+    // warm-up or periodic.
+    slowestEchoes: slow.sort((a, b) => b.ms - a.ms).slice(0, 6),
   };
 }
 
