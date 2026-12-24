@@ -11,8 +11,10 @@ Missing service or context configuration fails closed. The local-only
 declarative production deployment uses `wrangler.deploy.toml` and
 `.github/workflows/id-hosted-worker-deploy.yml` (#27686), which provision
 `TENANCY_DB` (applying `tenancy/migrations/0001`–`0005`), US/EU R2 buckets
-(`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`), and the
-`23 */6 * * *` cron trigger while omitting account-entitled bindings
+(`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`), and both
+cron triggers (`23 */6 * * *` for the six-hourly publication GC sweep
+plus holder/meter steps, and `41 * * * *` for hourly holder backfill and
+metering rollup, #29651) while omitting account-entitled bindings
 (`TENANT_WORKERS`, `BLOBS_FEDRAMP`, `WORLD_BLOBS_FEDRAMP`).
 
 The Rust session adapter must verify `x-id-world-caller-context` before
@@ -407,14 +409,24 @@ serves no authoritative snapshot.
   `test/fixtures/hosted-export-sets.json`, which the Rust suite
   verifies through `build_export` + `verify_import`.
 
-## Scheduled GC sweep (#12807, #27686)
+## Scheduled triggers (#12807, #23109, #27686, #29536, #29651)
 
-`wrangler.toml` and `wrangler.deploy.toml` declare a Cloudflare Cron Trigger
-at `23 */6 * * *` (every six hours at `:23` UTC). On each tick, the Worker's
-`scheduled` handler (`src/worker.ts`) drives the `PublicPlaneDO` garbage
-collection sweep (`src/public-plane-do.ts`) across jurisdictions, ending in
-the CDN epoch advance. Tracked under Surface 7 in
-`doc/fleet-schedule-registry.md` (#17373, #27686).
+`wrangler.toml` and `wrangler.deploy.toml` declare two Cloudflare Cron
+Triggers, both tracked under Surface 7 in `doc/fleet-schedule-registry.md`
+(#17373, #27686, #29651):
+
+- `41 * * * *` (`BACKGROUND_CRON`, hourly at `:41` UTC): runs only the
+  bounded background steps — `holderTick` (`src/blob-holder-backfill.ts`,
+  #29536, plaintext blob holder backfill and sweeps) and `meterTick`
+  (`src/meter-rollup.ts`, #23109, daily content-free metering rollup) —
+  covering up to 200 bindings per tick (4,800/day) and returning before
+  the publication sweep.
+- `23 */6 * * *` (every six hours at `:23` UTC): runs those same two
+  isolated background steps alongside the `PublicPlaneDO` garbage
+  collection sweep (`POST /v1/internal/publications/gc-sweep` across
+  `SUPPORTED_JURISDICTIONS` in `src/public-plane-do.ts`), ending in the
+  CDN epoch advance. Failures in `holderTick` or `meterTick` are logged
+  and never block the publication sweep.
 
 ## Tests
 

@@ -295,7 +295,7 @@ const HAS_SEED_IDS = new Set([
   "chomper-maze", "cistern-keep", "citadel-race", "codenames", "colony", "comet-rally",
   "compass-flip", "connect-four", "coral-casino", "core-arena", "craps", "crest-tricks",
   "cribbage", "cryptogram", "cube-drills", "daily-lexicon", "deck-delver", "default-view",
-  "defender-scroll", "delta-works", "diplomacy-at-dawn", "domino-docks", "domino-topple",
+  "defender-scroll", "delta-works", "dice-notation-lab", "diplomacy-at-dawn", "domino-docks", "domino-topple",
   "dragon-inn-door", "drift-salvage", "echo-spire", "eights", "elevator-dispatch",
   "ember-engine-idle", "emberhold", "epidemic-grid", "euchre-table", "falling-sand-lab",
   "farkle", "faultline", "fifteen-puzzle", "fillomino", "fish-tank-sim", "fleet-five",

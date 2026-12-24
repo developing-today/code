@@ -37,7 +37,7 @@ import {
   tenantWorkerStub,
 } from "./routing.ts";
 import { HDR_PUBLICATION_PUBLISHER, HDR_PUBLICATION_SWEEP } from "./public-plane-do.ts";
-import { authenticateFrontDoor, frontDoorCallersFromEnv, type FrontDoorCaller } from "./front-door-auth.ts";
+import { authenticateFrontDoor, cachedFrontDoorCallersFromEnv, type FrontDoorCaller } from "./front-door-auth.ts";
 import {
   mintWorldCallerContext,
   WORLD_CALLER_CONTEXT_HEADER,
@@ -486,7 +486,7 @@ const frontDoor = {
       // routing input for everything below. The migration-operator
       // branch above is exempt: it carries its own dedicated
       // operator credential (MIGRATION_OPERATOR_TOKEN).
-      const caller = authenticateFrontDoor(req, frontDoorCallersFromEnv(env.FRONT_DOOR_CALLERS));
+      const caller = authenticateFrontDoor(req, cachedFrontDoorCallersFromEnv(env.FRONT_DOOR_CALLERS));
       const bindingId = caller.bindingId;
       // #29625: the central registry read and the migration directory
       // reads are independent, so all three start together and a
