@@ -1219,7 +1219,57 @@ export default {
       if (url.pathname.startsWith("/try/") || url.pathname === "/try") {
         const result = await starterResponse(request, env.STARTER);
         // Super caches only an unpersonalized shell. It loads its account on the live origin.
-        if (url.pathname.startsWith("/try/super/")) return result;
+        if (url.pathname.startsWith("/try/super/")) {
+          const isSuperHtml =
+            result.ok &&
+            (request.method === "GET" || request.method === "HEAD") &&
+            (result.headers.get("content-type")?.startsWith("text/html") ?? false);
+          if (!isSuperHtml) return result;
+          // Preserve unpersonalized caching contract: no env.STORE lookup, no Vary: Cookie/Authorization,
+          // no Cache-Control rewrite, and keep style-src 'self' strictly intact.
+          const superHeaders = new Headers(result.headers);
+          const superCsp = superHeaders.get("content-security-policy");
+          if (superCsp && !superCsp.includes("manifest-src")) {
+            superHeaders.set("content-security-policy", superCsp + "; manifest-src 'self'");
+          }
+          let superHasManifest = false;
+          const superRewrite = new HTMLRewriter()
+            .on('link[rel="manifest"]', {
+              element() {
+                superHasManifest = true;
+              },
+            })
+            .on("body", {
+              element(el) {
+                el.setAttribute("data-people", "1");
+                el.setAttribute("data-private-saves", "1");
+                el.setAttribute("data-shell-mode", "super");
+              },
+            })
+            .on("head", {
+              element(el) {
+                el.append(
+                  '<link rel="stylesheet" href="/try/community/appearance.css">' +
+                    '<link rel="stylesheet" href="/try/community/shell.css">' +
+                    '<script type="module" src="/try/community/appearance.mjs"></script>' +
+                    '<script type="module" src="/try/community/shell.mjs"></script>',
+                  { html: true },
+                );
+                el.onEndTag((end) => {
+                  if (!superHasManifest) {
+                    end.before('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
+                  }
+                });
+              },
+            });
+          return superRewrite.transform(
+            new Response(result.body, {
+              status: result.status,
+              statusText: result.statusText,
+              headers: superHeaders,
+            }),
+          );
+        }
         const isHtml = result.headers.get("content-type")?.startsWith("text/html");
         if (!result.ok || (request.method !== "GET" && request.method !== "HEAD") || !isHtml) {
           if (
@@ -1275,10 +1325,7 @@ export default {
               if (everyday && !el.hasAttribute("class")) el.setInnerContent("Open Launchpad ↗");
             }
             if (dest.pathname === "/try/store/" && url.pathname !== "/try/store/") {
-              // An app may be inside the launcher's iframe, but the store
-              // itself deliberately refuses framing.
-              el.setAttribute("target", "_blank");
-              el.setAttribute("rel", "noopener noreferrer");
+              // Preserve same-tab navigation back to Launchpad without forcing a new tab.
               el.setAttribute("href", withTarget(dest.href, url));
             } else if (dest.pathname.startsWith("/try/")) {
               el.setAttribute("href", withTarget(target, url));
@@ -1400,7 +1447,7 @@ export default {
                 `Open the <a href="${href("/try/player/?app=file-explorer")}">file browser</a>, ` +
                   `<a href="${href("/try/player/?app=obsidian")}">notes</a> or ` +
                   `<a href="${href("/try/graph/")}">connection map</a> in your browser. ` +
-                  `Your work stays on this device unless you export or publish it.`,
+                  `Your work is cached locally for fast offline access and syncs to Cloudflare when you sign in to Launchpad.`,
                 { html: true },
               );
             },
@@ -1413,6 +1460,7 @@ export default {
             element(el) {
               el.before(
                 '<nav class="graph-links" aria-label="Public graph">' +
+                  '<a href="/try/super/">Super</a>' +
                   '<a href="/try/pages/">Pages</a><a href="/try/community/">My profile</a>' +
                   '<a href="/try/store/?appearance=1" data-id-appearance>Appearance</a>' +
                   '<a href="/try/reach/">Aurora Reach</a><a href="/try/sprites/">Sprite Studio</a><strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
@@ -1459,25 +1507,55 @@ export default {
               extraConnect.push(wsBase + chatPath);
             }
           }
-          let policy = result.headers.get("content-security-policy")!;
-          policy = policy.replace("connect-src 'self'", "connect-src 'self' " + extraConnect.join(" "));
-          if (room === "store") {
-            if (!policy.includes("worker-src")) policy += "; worker-src 'self'";
+          let policy = result.headers.get("content-security-policy");
+          if (policy) {
+            policy = policy.replace("connect-src 'self'", "connect-src 'self' " + extraConnect.join(" "));
+            if (room === "store" && !policy.includes("worker-src")) policy += "; worker-src 'self'";
             if (!policy.includes("manifest-src")) policy += "; manifest-src 'self'";
+            result.headers.set("content-security-policy", policy);
           }
-          result.headers.set("content-security-policy", policy);
           rewrite.on("head", {
             element(el) {
               if (cabinet) return;
               el.append('<link rel="stylesheet" href="/try/community/palette.css">', { html: true });
-              if (room === "store")
-                el.append('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
             },
           });
           rewrite.on("body", {
             element(el) {
               if (localOnly || cabinet) return;
               el.append('<script type="module" src="/try/community/palette.mjs"></script>', { html: true });
+            },
+          });
+        }
+        const strictLocalRoute = room === "tables" || room === "crew";
+        if (noOverride && !cabinet) {
+          let hasManifest = false;
+          if (!strictLocalRoute) {
+            const policy = result.headers.get("content-security-policy");
+            if (policy && !policy.includes("manifest-src")) {
+              result.headers.set("content-security-policy", policy + "; manifest-src 'self'");
+            }
+          }
+          rewrite.on('link[rel="manifest"]', {
+            element() {
+              hasManifest = true;
+            },
+          });
+          rewrite.on("head", {
+            element(el) {
+              el.onEndTag((end) => {
+                if (localOnly) return;
+                if (!hasManifest) {
+                  end.before('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
+                }
+                end.before('<link rel="stylesheet" href="/try/community/shell.css">', { html: true });
+              });
+            },
+          });
+          rewrite.on("body", {
+            element(el) {
+              if (localOnly) return;
+              el.append('<script type="module" src="/try/community/shell.mjs"></script>', { html: true });
             },
           });
         }

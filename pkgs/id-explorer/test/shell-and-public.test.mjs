@@ -1,0 +1,332 @@
+// Tests for R5-M4: shared app shell, public.ts /try/super/ & manifest rewriting,
+// same-tab Launchpad links, sibling HTML mobile/copy invariants, and CI gate.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { build } from "esbuild";
+
+import { SHELL_APPS, mountShell, shouldMountShell, syncStateLabel } from "../community/shell.mjs";
+
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const origin = "https://id.test";
+
+const read = (rel) => readFileSync(new URL("../" + rel, import.meta.url), "utf8");
+const readRepo = (rel) => readFileSync(new URL("../../../" + rel, import.meta.url), "utf8");
+
+async function makeWorker(t, fixtures = new Map()) {
+  const { outputFiles } = await build({
+    entryPoints: ["src/public.ts"],
+    format: "esm",
+    bundle: true,
+    write: false,
+    external: ["cloudflare:*", "node:*"],
+  });
+  const options = {
+    cf: {},
+    workers: [
+      {
+        name: "launchpad-shell-test",
+        modules: [{ type: "ESModule", path: "public.mjs", contents: outputFiles[0].text }],
+        compatibilityDate: "2026-10-01",
+        compatibilityFlags: ["nodejs_compat"],
+        durableObjects: { STORE: { className: "PublicLaunchpad", useSQLite: true } },
+        serviceBindings: {
+          STARTER: (req) => {
+            const p = new URL(req.url).pathname;
+            const entry = fixtures.get(p);
+            if (entry) {
+              return new Response(entry.body, { status: entry.status ?? 200, headers: entry.headers });
+            }
+            return new Response(
+              '<!doctype html><html><head><meta charset="utf-8"><title>Stub</title></head><body><div id="notice"></div><a href="/try/store/">Back</a></body></html>',
+              { headers: { "content-type": "text/html; charset=utf-8" } },
+            );
+          },
+        },
+        d1Databases: { GRAPH: "graph-shell-test" },
+        r2Buckets: ["PACKAGES", "GRAPH_BLOBS"],
+      },
+    ],
+  };
+  const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+  t.after(() => mf.dispose());
+  return mf;
+}
+
+function fakeDom({ bodyAttrs = {}, hasHud = false } = {}) {
+  const listeners = new Map();
+  const attrs = new Map(Object.entries(bodyAttrs));
+  const prepended = [];
+  const badges = [];
+
+  function makeEl(tag) {
+    const elAttrs = new Map();
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      id: "",
+      href: "",
+      type: "",
+      textContent: "",
+      dataset: {},
+      children,
+      setAttribute(k, v) {
+        const str = String(v);
+        elAttrs.set(k, str);
+        if (k.startsWith("data-")) {
+          const camel = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+          el.dataset[camel] = str;
+        }
+        if (k === "data-id-sync-badge") badges.push(el);
+      },
+      getAttribute(k) {
+        return elAttrs.has(k) ? elAttrs.get(k) : null;
+      },
+      hasAttribute(k) {
+        return elAttrs.has(k);
+      },
+      append(...nodes) {
+        children.push(...nodes);
+      },
+      addEventListener(type, fn) {
+        const list = listeners.get(el) ?? new Map();
+        const fns = list.get(type) ?? [];
+        fns.push(fn);
+        list.set(type, fns);
+        listeners.set(el, list);
+      },
+    };
+    return el;
+  }
+
+  const body = {
+    hasAttribute: (k) => attrs.has(k),
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    prepend: (node) => prepended.unshift(node),
+    append: (node) => prepended.push(node),
+  };
+
+  const doc = {
+    body,
+    readyState: "complete",
+    createElement: makeEl,
+    querySelector(sel) {
+      if (sel === "#hud") return hasHud ? { id: "hud" } : null;
+      if (sel === ".id-shell") return prepended.find((n) => n.className === "id-shell") ?? null;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === "[data-id-sync-badge]") return badges;
+      return [];
+    },
+  };
+
+  const winListeners = new Map();
+  const win = {
+    location: { pathname: "/try/graph/" },
+    addEventListener(type, fn) {
+      const arr = winListeners.get(type) ?? [];
+      arr.push(fn);
+      winListeners.set(type, arr);
+    },
+    dispatchEvent(evt) {
+      for (const fn of winListeners.get(evt.type) ?? []) fn(evt);
+    },
+  };
+
+  return { doc, win, prepended, badges, makeEl };
+}
+
+test("oracle: /try/super/ HTML rewrite is unpersonalized, preserves strict style-src 'self', injects shell+appearance+manifest, and leaves non-HTML assets untouched", async (t) => {
+  const superHtml = read("super/index.html");
+  const superAsset = "export const version = 42;\n";
+  const mf = await makeWorker(
+    t,
+    new Map([
+      [
+        "/try/super/",
+        { body: superHtml, headers: { "content-type": "text/html; charset=utf-8" } },
+      ],
+      [
+        "/try/super/sample.mjs",
+        { body: superAsset, headers: { "content-type": "text/javascript; charset=utf-8" } },
+      ],
+    ]),
+  );
+
+  // Oracle 1: HTML rewrite adds shell/appearance/manifest, sets data-shell-mode="super",
+  // keeps style-src 'self' with no 'unsafe-inline', does not personalize (no Vary: Cookie/Authorization),
+  // and does not inject dock.mjs, panel.mjs, or private-saves.*.
+  const htmlRes = await mf.dispatchFetch(origin + "/try/super/", {
+    headers: { cookie: "id_session=fake-should-not-personalize" },
+  });
+  assert.equal(htmlRes.status, 200);
+  const csp = htmlRes.headers.get("content-security-policy") ?? "";
+  assert.match(csp, /style-src 'self'/);
+  assert.doesNotMatch(csp, /style-src[^;]*'unsafe-inline'/);
+  assert.match(csp, /manifest-src 'self'/);
+  const vary = (htmlRes.headers.get("vary") ?? "").toLowerCase();
+  assert.doesNotMatch(vary, /\b(cookie|authorization)\b/);
+
+  const body = await htmlRes.text();
+  assert.match(body, /data-people="1"/);
+  assert.match(body, /data-private-saves="1"/);
+  assert.match(body, /data-shell-mode="super"/);
+  assert.equal((body.match(/<link\b[^>]*rel="manifest"/gi) ?? []).length, 1);
+  assert.match(body, /href="\/try\/store\/manifest\.webmanifest"/);
+  assert.match(body, /href="\/try\/community\/appearance\.css"/);
+  assert.match(body, /src="\/try\/community\/appearance\.mjs"/);
+  assert.match(body, /href="\/try\/community\/shell\.css"/);
+  assert.match(body, /src="\/try\/community\/shell\.mjs"/);
+  assert.doesNotMatch(body, /community\/dock\.mjs|community\/panel\.mjs|community\/private-saves\.(css|mjs)/);
+
+  // Oracle 2: Non-HTML /try/super/*.mjs passes through byte-for-byte untouched.
+  const jsRes = await mf.dispatchFetch(origin + "/try/super/sample.mjs");
+  assert.equal(jsRes.status, 200);
+  assert.equal(await jsRes.text(), superAsset);
+});
+
+test("oracle: public.ts preserves same-tab /try/store/ links, adds /try/super/ to nav.graph-links, deduplicates manifest, skips strict localOnly pages, and updates #hosted-note", async (t) => {
+  const tablesHtml = read("tables/index.html");
+  const withManifest =
+    '<!doctype html><html><head><meta charset="utf-8"><link rel="manifest" href="/try/store/manifest.webmanifest"><title>Already</title></head><body><a href="/try/store/">Home</a></body></html>';
+  const mf = await makeWorker(
+    t,
+    new Map([
+      ["/try/store/", { body: '<!doctype html><html><head><meta charset="utf-8"><title>Store</title></head><body><div id="notice"></div></body></html>', headers: { "content-type": "text/html; charset=utf-8" } }],
+      ["/try/pages/", { body: withManifest, headers: { "content-type": "text/html; charset=utf-8" } }],
+      ["/try/tables/", { body: tablesHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
+    ]),
+  );
+
+  const storeRes = await mf.dispatchFetch(origin + "/try/store/");
+  const storeHtml = await storeRes.text();
+  assert.match(storeRes.headers.get("content-security-policy") ?? "", /manifest-src 'self'/);
+  assert.match(storeHtml, /<nav class="graph-links"[^>]*>[\s\S]*?<a href="\/try\/super\/">Super<\/a>/);
+  assert.equal((storeHtml.match(/<link\b[^>]*rel="manifest"/gi) ?? []).length, 1);
+  assert.match(storeHtml, /community\/shell\.css/);
+  assert.match(storeHtml, /community\/shell\.mjs/);
+
+  const pagesRes = await mf.dispatchFetch(origin + "/try/pages/");
+  const pagesHtml = await pagesRes.text();
+  assert.equal((pagesHtml.match(/<link\b[^>]*rel="manifest"/gi) ?? []).length, 1, "must not duplicate existing manifest");
+  assert.match(pagesRes.headers.get("content-security-policy") ?? "", /manifest-src 'self'/);
+  const storeAnchor = pagesHtml.match(/<a\b[^>]*href="[^"]*\/try\/store\/[^"]*"[^>]*>/);
+  assert.ok(storeAnchor);
+  assert.doesNotMatch(storeAnchor[0], /target="_blank"/);
+
+  // Strict connect-src 'none' localOnly page skips manifest & shell injection.
+  const tablesRes = await mf.dispatchFetch(origin + "/try/tables/");
+  const tablesOut = await tablesRes.text();
+  assert.doesNotMatch(tablesOut, /community\/shell\.(css|mjs)/);
+  assert.doesNotMatch(tablesOut, /rel="manifest"/);
+
+  // #hosted-note wording updated in public.ts source.
+  const publicTs = read("src/public.ts");
+  assert.doesNotMatch(publicTs, /Your work stays on this device unless you export or publish it\./);
+  assert.match(publicTs, /cached locally for fast offline access and syncs to Cloudflare/i);
+});
+
+test("oracle: community/palette.mjs includes /try/super/ and CI gate runs super/*.test.mjs", () => {
+  const paletteSrc = read("community/palette.mjs");
+  assert.match(paletteSrc, /href:\s*"\/try\/super\/"/);
+  assert.match(paletteSrc, /id:\s*"nav-super"/);
+
+  const workflow = readRepo(".github/workflows/id-explorer-deploy.yml");
+  assert.match(workflow, /node --experimental-transform-types --test test\/\*\.test\.mjs super\/\*\.test\.mjs/);
+});
+
+test("oracle: all 15 owned HTML pages declare viewport-fit=cover, avoid stale local-only copy, preserve offline self-contained pages, and expose expected nav links", () => {
+  const htmlFiles = [
+    "crew/index.html",
+    "graph/index.html",
+    "haven/index.html",
+    "live/races/index.html",
+    "pages/index.html",
+    "platforms/index.html",
+    "reach/index.html",
+    "realms/index.html",
+    "realms/expedition.html",
+    "realms/hollow.html",
+    "services/atlas-notes/index.html",
+    "services/meeting-planner/index.html",
+    "signal/index.html",
+    "starter/index.html",
+    "tables/index.html",
+  ];
+  for (const rel of htmlFiles) {
+    const html = read(rel);
+    assert.match(html, /viewport-fit=cover/, `${rel} must include viewport-fit=cover`);
+    assert.doesNotMatch(
+      html,
+      /Local collection|Local until you publish|Your work stays in this browser profile/i,
+      `${rel} must not contain stale local-only copy`,
+    );
+  }
+
+  const platforms = read("platforms/index.html");
+  assert.match(platforms, /<header>[\s\S]*<a href="\/try\/store\/">Back to Launchpad<\/a>[\s\S]*<a href="\/try\/super\/">Super<\/a>[\s\S]*<small id="target">Launchpad<\/small>[\s\S]*<\/header>/);
+
+  const races = read("live/races/index.html");
+  assert.match(races, /<header>[\s\S]*<a href="\/try\/store\/">Launchpad<\/a>[\s\S]*<a href="\/try\/super\/">Super<\/a>[\s\S]*<\/header>/);
+
+  // Offline downloadable apps must not hardcode external /try/community/ tags.
+  for (const rel of ["haven/index.html", "crew/index.html", "signal/index.html", "tables/index.html"]) {
+    const html = read(rel);
+    assert.doesNotMatch(html, /<link\b[^>]*href="\/try\//i, `${rel} must not hardcode external /try/ stylesheet`);
+    assert.doesNotMatch(html, /<script\b[^>]*src="\/try\//i, `${rel} must not hardcode external /try/ script`);
+  }
+});
+
+test("oracle: community/shell.mjs handles sync states safely via textContent and opts out on Super/cabinet hosts", () => {
+  assert.ok(SHELL_APPS.some((a) => a.href === "/try/super/"));
+  assert.ok(SHELL_APPS.some((a) => a.href === "/try/community/"));
+
+  assert.deepEqual(syncStateLabel({ state: "synced" }), { state: "synced", text: "Synced to Cloudflare" });
+  assert.deepEqual(syncStateLabel({ state: "uploading", pending: 3 }), { state: "uploading", text: "Uploading (3)…" });
+  assert.deepEqual(syncStateLabel({ state: "queued", pending: 2 }), {
+    state: "queued",
+    text: "Queued offline (2) · syncing",
+  });
+  assert.deepEqual(syncStateLabel({ state: "offline", pending: 5 }), {
+    state: "offline",
+    text: "Offline (5) · queued locally",
+  });
+  assert.deepEqual(syncStateLabel({ state: "local-cache" }), { state: "local-cache", text: "Cached locally" });
+  assert.deepEqual(syncStateLabel({ state: "mystery-state" }), { state: "local-cache", text: "Cached locally" });
+
+  // Normal host mounts shell once (idempotent) and updates badge via textContent on id-sync-state.
+  const normal = fakeDom();
+  assert.equal(shouldMountShell(normal.doc), true);
+  const first = mountShell({ document: normal.doc, window: normal.win, pathname: "/try/graph/" });
+  assert.ok(first);
+  const second = mountShell({ document: normal.doc, window: normal.win, pathname: "/try/graph/" });
+  assert.equal(second, first);
+  assert.equal(normal.prepended.length, 1);
+
+  const profileLink = first.children.flatMap((c) => c.children).find((el) => el.className === "id-shell-profile");
+  assert.equal(profileLink.href, "/try/community/");
+
+  const xss = '<img src=x onerror=alert(1)>';
+  normal.win.dispatchEvent({ type: "id-sync-state", detail: { state: "synced", label: xss } });
+  assert.equal(normal.badges[0].dataset.state, "synced");
+  assert.equal(normal.badges[0].textContent, xss);
+
+  // Super and cabinet hosts must opt out of mounting a second top bar, yet still listen for sync events.
+  const superDom = fakeDom({ bodyAttrs: { "data-shell-mode": "super" }, hasHud: true });
+  const existingBadge = superDom.makeEl("span");
+  existingBadge.setAttribute("data-id-sync-badge", "");
+  assert.equal(shouldMountShell(superDom.doc), false);
+  assert.equal(mountShell({ document: superDom.doc, window: superDom.win }), null);
+  assert.equal(superDom.prepended.length, 0);
+  superDom.win.dispatchEvent({ type: "id-sync-state", detail: { state: "uploading", pending: 1 } });
+  assert.equal(existingBadge.textContent, "Uploading (1)…");
+
+  const cabinetDom = fakeDom({ bodyAttrs: { "data-cabinet": "1" } });
+  assert.equal(shouldMountShell(cabinetDom.doc), false);
+  assert.equal(mountShell({ document: cabinetDom.doc, window: cabinetDom.win }), null);
+  assert.equal(cabinetDom.prepended.length, 0);
+});
