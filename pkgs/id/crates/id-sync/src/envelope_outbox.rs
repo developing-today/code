@@ -1784,7 +1784,11 @@ mod tests {
         let journal = path(&dir);
 
         let syncs = std::cell::Cell::new(0_u32);
-        let batch = vec![queued_record("batch-1"), queued_record("batch-2"), queued_record("batch-3")];
+        let batch = vec![
+            queued_record("batch-1"),
+            queued_record("batch-2"),
+            queued_record("batch-3"),
+        ];
         commit_many_with_parent_sync(&journal, &batch, |synced_dir| {
             assert_eq!(synced_dir, dir.path());
             assert!(journal.exists());
@@ -1792,7 +1796,11 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert_eq!(syncs.get(), 1, "batch creation must sync parent directory once");
+        assert_eq!(
+            syncs.get(),
+            1,
+            "batch creation must sync parent directory once"
+        );
 
         commit_many_with_parent_sync(&journal, &[], |_| {
             syncs.set(syncs.get() + 1);
@@ -1807,7 +1815,11 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert_eq!(syncs.get(), 1, "appending a batch must not re-sync parent directory");
+        assert_eq!(
+            syncs.get(),
+            1,
+            "appending a batch must not re-sync parent directory"
+        );
 
         let reopened = Outbox::open(journal).unwrap();
         assert_eq!(reopened.entries().count(), 5);

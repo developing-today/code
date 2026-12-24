@@ -543,7 +543,11 @@ impl HttpTransport {
 /// every other scheme are refused.
 fn validated_base_url(base_url: &str) -> Result<String, TursoError> {
     let refuse = |why: &str| TursoError::Transport(format!("invalid transport base URL: {why}"));
-    if base_url.is_empty() || base_url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if base_url.is_empty()
+        || base_url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+    {
         return Err(refuse("empty or contains whitespace/control characters"));
     }
     let Some((scheme, rest)) = base_url.split_once("://") else {
