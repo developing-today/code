@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-MC priority/high tranche 21 guards (#9429 #9450 #10192 #27932)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_field_ownership_auth_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_deployable_source_rollback_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_lifecycle_hooks_gate_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_r2_hash_amplification_guard.py' -v
+          python3 scripts/field_ownership_auth_guard.py
+          python3 scripts/deployable_source_rollback_guard.py
+          python3 scripts/lifecycle_hooks_gate_guard.py
+          python3 scripts/r2_hash_amplification_guard.py
+          echo LANE-MC-VERIFY-PASS
       - name: lane-LZ guards
         run: |
           python3 -m unittest tests.test_pm_item_resolution_guard tests.test_pm_launch_receipt_guard tests.test_pm_recovery_race_guard tests.test_hydration_generation_guard -v
