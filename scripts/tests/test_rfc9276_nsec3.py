@@ -1,4 +1,5 @@
 """RFC 9276 NSEC3 tests (#27150). Oracle: RFC 9276 sections 3.1-3.2."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -12,8 +13,9 @@ spec.loader.exec_module(mod)
 class ZoneParamsTest(unittest.TestCase):
     def test_compliant_form(self):
         self.assertEqual(mod.check_zone_params(0, "-"), [])
-        self.assertEqual(mod.check_zone_params(0, "", opt_out=True,
-                                               delegation_heavy=True), [])
+        self.assertEqual(
+            mod.check_zone_params(0, "", opt_out=True, delegation_heavy=True), []
+        )
 
     def test_iterations_and_salt_flagged(self):
         findings = mod.check_zone_params(10, "AABBCCDD")
@@ -44,13 +46,13 @@ class ResolverTest(unittest.TestCase):
         insecure = mod.classify_resolver_response(5, insecure_above=0)
         self.assertEqual(insecure["disposition"], "insecure")
         self.assertEqual(insecure["ede"], 27)
-        servfail = mod.classify_resolver_response(
-            5, insecure_above=0, servfail_above=0)
+        servfail = mod.classify_resolver_response(5, insecure_above=0, servfail_above=0)
         self.assertEqual(servfail["disposition"], "servfail")
         self.assertEqual(servfail["ede"], 27)
 
     def test_insecure_requires_rrsig_validation(self):
         result = mod.classify_resolver_response(
-            5, insecure_above=0, rrsig_validated=False)
+            5, insecure_above=0, rrsig_validated=False
+        )
         self.assertEqual(len(result["findings"]), 1)
         self.assertIn("RRSIG", result["findings"][0])

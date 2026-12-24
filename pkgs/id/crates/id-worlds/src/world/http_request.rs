@@ -159,7 +159,7 @@ async fn perform(
                 .get(LOCATION)
                 .and_then(|value| value.to_str().ok())
             {
-                hops += 1;
+                hops = hops.saturating_add(1);
                 if hops > MAX_HTTP_FETCH_REDIRECTS {
                     return Err(CapError::failed_with("too_many_redirects"));
                 }
@@ -236,8 +236,9 @@ async fn read_host_secret(secret_dir: &Path, name: &str) -> Result<Zeroizing<Vec
         return Err(unavailable());
     }
 
-    let max_bytes = (MAX_HTTP_REQUEST_HEADER_VALUE_BYTES + 1) as u64;
-    let mut secret = Zeroizing::new(Vec::with_capacity(max_bytes as usize));
+    let cap_bytes = MAX_HTTP_REQUEST_HEADER_VALUE_BYTES.saturating_add(1);
+    let max_bytes = u64::try_from(cap_bytes).unwrap_or(u64::MAX);
+    let mut secret = Zeroizing::new(Vec::with_capacity(cap_bytes));
     file.take(max_bytes)
         .read_to_end(&mut secret)
         .await
@@ -477,5 +478,75 @@ mod tests {
         assert_eq!(outcome.status, 200);
         assert_eq!(outcome.body, b"ok");
         assert!(!String::from_utf8_lossy(&outcome.body).contains("local-test-token"));
+    }
+
+    mod proptests {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            #[test]
+            fn valid_secret_header_value_accepts_trimmed_printable_ascii_within_limit(
+                first in b'!'..=b'~',
+                middle in proptest::collection::vec(
+                    prop_oneof![Just(b'\t'), Just(b' '), b'!'..=b'~'],
+                    0..128,
+                ),
+                last in b'!'..=b'~',
+            ) {
+                let mut value = Vec::with_capacity(middle.len().saturating_add(2));
+                value.push(first);
+                value.extend_from_slice(&middle);
+                value.push(last);
+                prop_assume!(value.len() <= MAX_HTTP_REQUEST_HEADER_VALUE_BYTES);
+                prop_assert!(valid_secret_header_value(&value));
+            }
+
+            #[test]
+            fn valid_secret_header_value_rejects_leading_or_trailing_whitespace(
+                ws in prop_oneof![Just(b' '), Just(b'\t')],
+                body in "[!-~]{1,32}",
+                leading in any::<bool>(),
+            ) {
+                let mut value = body.into_bytes();
+                if leading {
+                    value.insert(0, ws);
+                } else {
+                    value.push(ws);
+                }
+                prop_assert!(!valid_secret_header_value(&value));
+            }
+
+            #[test]
+            fn valid_secret_header_value_rejects_control_or_non_ascii_bytes(
+                prefix in "[!-~]{0,16}",
+                bad in prop_oneof![
+                    (0_u8..0x20).prop_filter("non-tab control", |&b| b != b'\t'),
+                    0x7f_u8..=u8::MAX,
+                ],
+                suffix in "[!-~]{0,16}",
+            ) {
+                let mut value = prefix.into_bytes();
+                value.push(bad);
+                value.extend_from_slice(suffix.as_bytes());
+                prop_assert!(!valid_secret_header_value(&value));
+            }
+
+            #[test]
+            fn valid_secret_header_value_enforces_exact_length_ceiling(extra in 1_usize..16) {
+                let at_limit = vec![b'x'; MAX_HTTP_REQUEST_HEADER_VALUE_BYTES];
+                let over_limit = vec![b'x'; MAX_HTTP_REQUEST_HEADER_VALUE_BYTES.saturating_add(extra)];
+                prop_assert!(!valid_secret_header_value(&[]));
+                prop_assert!(valid_secret_header_value(&at_limit));
+                prop_assert!(!valid_secret_header_value(&over_limit));
+            }
+
+            #[test]
+            fn is_allowed_never_admits_when_allowlist_is_empty(url in "https?://[a-z0-9.-]{1,24}/[a-z0-9/_-]{0,16}") {
+                let empty = BTreeSet::new();
+                prop_assert!(!is_allowed(&empty, &url));
+            }
+        }
     }
 }

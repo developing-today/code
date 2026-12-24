@@ -95,7 +95,10 @@ The repository currently ships **78** pure Roc packages under `pkgs/id/packages/
 From `pkgs/id`, use the Python standard-library tool. Search matches package
 names, module names, summaries and public signatures in the seven portable
 packages. Use `--all` to include other ID packages. The CLI marks these
-`source only` and sets `bundled` to false in JSON. Search terms are
+`source only` and sets `bundled` to false in JSON. The shared world modules
+every app imports as `lib` (`RocJson`, `RocText`, `RocList`, `Pointer`, `Line`,
+`Ui` and the rest of `examples/roc-world/package.roc`) are always listed, under
+the package `roc-world`. Search terms are
 case-insensitive. An empty result returns exit code 1, prints a hint to
 stderr and leaves a valid empty array on stdout in JSON mode.
 
@@ -103,6 +106,7 @@ stderr and leaves a valid empty array on stdout in JSON mode.
 python3 scripts/roc-kit.py list
 python3 scripts/roc-kit.py list runtime.History.undo
 python3 scripts/roc-kit.py list live.Frame.plan
+python3 scripts/roc-kit.py list lib.RocJson.get_strings_or
 python3 scripts/roc-kit.py list --all Qr.to_svg
 python3 scripts/roc-kit.py list --json U64
 ```

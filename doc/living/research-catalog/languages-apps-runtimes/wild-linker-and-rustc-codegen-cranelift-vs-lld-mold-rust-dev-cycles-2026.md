@@ -19,12 +19,12 @@ Rust local edit-compile-test latency splits into two bottlenecks: **LLVM codegen
 
 ## 2. Linker & Codegen Architecture Comparison
 
-| Tool | Language / Scope | Primary Bottleneck Addressed | 2026 Maturity & Production Notes |
-| --- | --- | --- | --- |
-| **`rust-lld`** | C++ (LLVM) | Default parallel Linux x86_64 linking (Rust `1.90+`) | Production default; handles LTO, compressed debug, and cross-targets reliably |
-| **`mold`** | C++ (Linux/ELF) | Maximum batch link throughput | Production-mature; emits PLT/GOT symbols by default (slightly larger unstripped output) |
-| **`wild` (`0.10.0`)** | Pure Rust (Linux/ELF) | Low-latency iterative linking + low memory | Self-links its own releases; fixed Dioxus subsecond hot-patching (`0.7.0`); incremental linking still roadmap; **avoid BTRFS** for `target/` |
-| **`rustc_codegen_cranelift`** | Pure Rust (MIR -> CLIF) | Bypasses LLVM for fast debug/test codegen | Nightly rustup component (`rustc-codegen-cranelift-preview`); 2026 goal targets 2× faster `cg_clif` compile speed; not for optimized release builds |
+| Tool                          | Language / Scope        | Primary Bottleneck Addressed                         | 2026 Maturity & Production Notes                                                                                                                    |
+| ----------------------------- | ----------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`rust-lld`**                | C++ (LLVM)              | Default parallel Linux x86_64 linking (Rust `1.90+`) | Production default; handles LTO, compressed debug, and cross-targets reliably                                                                       |
+| **`mold`**                    | C++ (Linux/ELF)         | Maximum batch link throughput                        | Production-mature; emits PLT/GOT symbols by default (slightly larger unstripped output)                                                             |
+| **`wild` (`0.10.0`)**         | Pure Rust (Linux/ELF)   | Low-latency iterative linking + low memory           | Self-links its own releases; fixed Dioxus subsecond hot-patching (`0.7.0`); incremental linking still roadmap; **avoid BTRFS** for `target/`        |
+| **`rustc_codegen_cranelift`** | Pure Rust (MIR -> CLIF) | Bypasses LLVM for fast debug/test codegen            | Nightly rustup component (`rustc-codegen-cranelift-preview`); 2026 goal targets 2× faster `cg_clif` compile speed; not for optimized release builds |
 
 ## 3. Operational Gotchas & Failure Modes
 

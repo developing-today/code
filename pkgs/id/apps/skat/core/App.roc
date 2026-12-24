@@ -215,10 +215,10 @@ parse_card = |text| {
 }
 
 index_of : List(U8), U8 -> U64
-index_of = |bytes, b| List.fold(seq(List.len(bytes)), List.len(bytes), |found, i| if found == List.len(bytes) and (List.get(bytes, i) ?? 0) == b { i } else { found })
+index_of = |bytes, b| List.fold(RocList.indices(List.len(bytes)), List.len(bytes), |found, i| if found == List.len(bytes) and (List.get(bytes, i) ?? 0) == b { i } else { found })
 
 sort_cards : List(U64) -> List(U64)
-sort_cards = |list| List.keep_if(seq(32), |c| holds(list, c))
+sort_cards = |list| List.keep_if(RocList.indices(32), |c| holds(list, c))
 
 card_points : U64 -> U64
 card_points = |c| at([0, 0, 0, 3, 4, 10, 11, 2], rank(c))
@@ -230,7 +230,7 @@ hand_text : List(U64) -> Str
 hand_text = |list| if List.is_empty(list) { "(empty)" } else { Str.join_with(List.map(list, card_name), " ") }
 
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, hand_no| Cards.draw_order(seq(32), Rng.step(seed * 2654435761 + hand_no * 40503 + 31)).deck
+shuffled = |seed, hand_no| Cards.draw_order(RocList.indices(32), Rng.step(seed * 2654435761 + hand_no * 40503 + 31)).deck
 
 # --- Contracts -------------------------------------------------------------------
 
@@ -238,7 +238,7 @@ contract_name : U64 -> Str
 contract_name = |k| List.get(["diamonds", "hearts", "spades", "clubs", "grand", "null", "ramsch"], k) ?? "none"
 
 parse_contract : Str -> U64
-parse_contract = |text| List.fold(seq(6), none, |found, k| if contract_name(k) == text { k } else { found })
+parse_contract = |text| List.fold(RocList.indices(6), none, |found, k| if contract_name(k) == text { k } else { found })
 
 base_value : U64 -> U64
 base_value = |k| if k < 4 { 9 + k } else if k == grand { 24 } else { 0 }
@@ -284,7 +284,7 @@ is_game_value : U64 -> Bool
 is_game_value = |n| n >= 18 and n <= 264 and (n % 9 == 0 or n % 10 == 0 or n % 11 == 0 or n % 12 == 0 or n == 23 or n == 35 or n == 46 or n == 59)
 
 next_value : U64 -> U64
-next_value = |n| List.fold(seq(265), 0, |found, v| if found == 0 and v > n and is_game_value(v) { v } else { found })
+next_value = |n| List.fold(RocList.indices(265), 0, |found, v| if found == 0 and v > n and is_game_value(v) { v } else { found })
 
 # --- Deal ------------------------------------------------------------------------
 
@@ -307,7 +307,7 @@ deal = |model| {
     base = {
         ..model,
         hand_no: hand_no,
-        hands: List.map(seq(seats), |s| sort_cards(List.sublist(order, { start: s * 10, len: 10 }))),
+        hands: List.map(RocList.indices(seats), |s| sort_cards(List.sublist(order, { start: s * 10, len: 10 }))),
         skat: List.drop_first(order, 30),
         phase: "bid",
         turn: asker,
@@ -660,7 +660,7 @@ end_hand = |model| {
     scored = log({ ..model, scores: outcome.scores }, "hand ${U64.to_str(model.hand_no)}: ${outcome.line}; ${scores_text(outcome.scores)}")
     if model.hand_no >= model.hands_total {
         best = List.fold(outcome.scores, i_at(outcome.scores, 0), |a, b| if b > a { b } else { a })
-        top = List.keep_if(seq(seats), |s| i_at(outcome.scores, s) == best)
+        top = List.keep_if(RocList.indices(seats), |s| i_at(outcome.scores, s) == best)
         winner = if List.len(top) == 1 { List.first(top) ?? none } else { none }
         result = if winner < none { "${seat_name(winner)} wins" } else { "tie" }
         done = log({ ..scored, phase: "done", winner: winner }, "game over: ${result}")
@@ -674,9 +674,9 @@ end_hand = |model| {
 ## Ramsch: the seats with the most card points lose them.
 ramsch_outcome : Model -> { scores : List(I64), line : Str }
 ramsch_outcome = |model| {
-    pts = List.map(seq(seats), |s| points_of(list_at(model.taken, s)))
+    pts = List.map(RocList.indices(seats), |s| points_of(list_at(model.taken, s)))
     most = List.fold(pts, 0.U64, |a, b| if b > a { b } else { a })
-    losers = List.keep_if(seq(seats), |s| at(pts, s) == most)
+    losers = List.keep_if(RocList.indices(seats), |s| at(pts, s) == most)
     names = Str.join_with(List.map(losers, seat_name), " ")
     scores = List.map_with_index(model.scores, |sc, i| if holds(losers, i) { sc - most.to_i64_wrap() } else { sc })
     { scores: scores, line: "ramsch: ${names} lose ${U64.to_str(most)}" }
@@ -691,7 +691,7 @@ soloist_outcome = |model| {
 }
 
 scores_text : List(I64) -> Str
-scores_text = |scores| Str.join_with(List.map(seq(seats), |s| "${seat_name(s)}=${I64.to_str(i_at(scores, s))}"), " ")
+scores_text = |scores| Str.join_with(List.map(RocList.indices(seats), |s| "${seat_name(s)}=${I64.to_str(i_at(scores, s))}"), " ")
 
 # --- Projection ----------------------------------------------------------------
 
@@ -726,7 +726,7 @@ game_text = |model| {
 projection : Model, Str -> List(Str)
 projection = |model, viewer| {
     idx = seat_index(viewer)
-    taken = Str.join_with(List.map(seq(seats), |s| "${seat_name(s)}=${U64.to_str(at(model.tricks_won, s))}"), " ")
+    taken = Str.join_with(List.map(RocList.indices(seats), |s| "${seat_name(s)}=${U64.to_str(at(model.tricks_won, s))}"), " ")
     public = [
         "scores: ${scores_text(model.scores)} (hand ${U64.to_str(model.hand_no)} of ${U64.to_str(model.hands_total)})",
         "dealer ${seat_name(dealer_of(model.hand_no))}, forehand ${seat_name(fore(model.hand_no))}",
@@ -814,10 +814,10 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "game", value: RocJson.String(game_text(model)) },
     { key: "trick", value: RocJson.String(plays_text(model.trick)) },
     { key: "last_trick", value: RocJson.String(plays_text(model.last_trick)) },
-    { key: "tricks_taken", value: RocJson.Array(List.map(seq(seats), |s| num(at(model.tricks_won, s)))) },
-    { key: "cards_held", value: RocJson.Array(List.map(seq(seats), |s| num(List.len(hand_of(model, s))))) },
+    { key: "tricks_taken", value: RocJson.Array(List.map(RocList.indices(seats), |s| num(at(model.tricks_won, s)))) },
+    { key: "cards_held", value: RocJson.Array(List.map(RocList.indices(seats), |s| num(List.len(hand_of(model, s))))) },
     { key: "scores", value: RocJson.Array(List.map(model.scores, |s| RocJson.Number(I64.to_str(s)))) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -825,7 +825,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
         value: RocJson.Object([
             { key: "app_id", value: RocJson.String("skat") },
             { key: "result_kind", value: RocJson.String("match") },
-            { key: "players", value: RocJson.Array(List.map(seat_names, |s| RocJson.String(s))) },
+            { key: "players", value: RocJson.from_strings(seat_names) },
             { key: "outcome", value: RocJson.String(outcome_text(model)) },
         ]),
     },
@@ -845,7 +845,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("SKAT-1") },
     { key: "seed", value: num(model.seed) },
     { key: "hands", value: num(model.hands_total) },
-    { key: "moves", value: RocJson.Array(List.map(model.moves, |m| RocJson.String(m))) },
+    { key: "moves", value: RocJson.from_strings(model.moves) },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -871,7 +871,7 @@ restore = |raw| match RocJson.decode(raw) {
             seed = RocJson.get_u64_or(obj, "seed", 0)
             total = RocJson.get_u64_or(obj, "hands", 0)
             viewer = RocJson.get_string_or(obj, "viewer", "p1")
-            moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
+            moves = RocJson.get_strings_or(obj, "moves", [])
             steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or total < 1 or total > max_hands or List.len(moves) > max_moves or !(seat_index(viewer) < seats or viewer == "spectator") {
                 init(0)
@@ -892,7 +892,7 @@ list_at = |lists, idx| List.get(lists, idx) ?? []
 # --- Seats and small helpers ---------------------------------------------------
 
 seat_index : Str -> U64
-seat_index = |name| List.fold(seq(seats), seats, |found, i| if (List.get(seat_names, i) ?? "") == name { i } else { found })
+seat_index = |name| List.fold(RocList.indices(seats), seats, |found, i| if (List.get(seat_names, i) ?? "") == name { i } else { found })
 
 seat_name : U64 -> Str
 seat_name = |idx| List.get(seat_names, idx) ?? "?"
@@ -909,17 +909,10 @@ holds : List(U64), U64 -> Bool
 holds = |list, value| List.any(list, |x| x == value)
 
 log : Model, Str -> Model
-log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
-
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 # --- Tests ---------------------------------------------------------------------
 
@@ -957,7 +950,7 @@ jacks_in = |hand| List.len(List.keep_if(hand, is_jack))
 bot_suit : List(U64) -> U64
 bot_suit = |hand| {
     count = |st| List.len(List.keep_if(hand, |c| suit(c) == st and !(is_jack(c))))
-    List.fold(seq(4), 0.U64, |best, st| if count(st) > count(best) { st } else { best })
+    List.fold(RocList.indices(4), 0.U64, |best, st| if count(st) > count(best) { st } else { best })
 }
 
 ## One move by the seat on turn: bid up to 23 with two jacks, pick up, lay
@@ -991,7 +984,7 @@ bot_step = |m| {
 }
 
 bot_steps : Model, U64 -> Model
-bot_steps = |model, count| List.fold(seq(count), model, |m, _| bot_step(m))
+bot_steps = |model, count| List.fold(RocList.indices(count), model, |m, _| bot_step(m))
 
 ## The two-character card names that stand alone in a text.
 card_tokens : Str -> List(U64)
@@ -1010,8 +1003,8 @@ won_auction : Model
 won_auction = run(init(42), ["as p3", "bid 18", "as p2", "hold", "as p3", "pass", "as p1", "pass"])
 
 # Cards: names round-trip, the deck is worth 120.
-expect List.all(seq(32), |c| parse_card(card_name(c)) == c) and parse_card("10h") == parse_card("TH") and parse_card("jc") == card(3, 7) and parse_card("1H") == 32
-expect points_of(seq(32)) == 120 and card_points(parse_card("AS")) == 11 and card_points(parse_card("JD")) == 2 and card_points(parse_card("9C")) == 0
+expect List.all(RocList.indices(32), |c| parse_card(card_name(c)) == c) and parse_card("10h") == parse_card("TH") and parse_card("jc") == card(3, 7) and parse_card("1H") == 32
+expect points_of(RocList.indices(32)) == 120 and card_points(parse_card("AS")) == 11 and card_points(parse_card("JD")) == 2 and card_points(parse_card("9C")) == 0
 expect sort_cards(cards("JC 7D AH")) == cards("7D AH JC") and hand_text([]) == "(empty)"
 
 # Game values and matadors.
@@ -1026,7 +1019,7 @@ expect parse_contract("grand") == grand and parse_contract("null") == null_game 
 expect {
     m = init(42)
     every = List.fold(m.hands, m.skat, |acc, h| List.concat(acc, h))
-    List.all(m.hands, |h| List.len(h) == 10) and List.len(m.skat) == 2 and sort_cards(every) == seq(32)
+    List.all(m.hands, |h| List.len(h) == 10) and List.len(m.skat) == 2 and sort_cards(every) == RocList.indices(32)
     and m.turn == 2 and m.asker == 2 and m.answerer == 1 and m.phase == "bid"
     and init(42).hands == m.hands and init(43).hands != m.hands
 }
@@ -1156,7 +1149,7 @@ expect {
 }
 
 expect {
-    walk = List.fold(seq(120), { m: run(init(5), ["new 42 2"]), ok: Bool.True }, |acc, _| {
+    walk = List.fold(RocList.indices(120), { m: run(init(5), ["new 42 2"]), ok: Bool.True }, |acc, _| {
         next = bot_step(acc.m)
         { m: next, ok: acc.ok and hides_hands(next) }
     })

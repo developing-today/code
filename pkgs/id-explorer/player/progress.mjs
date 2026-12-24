@@ -173,13 +173,13 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
       owner && !allowed() ? (row.copy ? "Saved locally · " : "")+"Cloud backups paused" :
       clash ? "Changed on another device" :
       !row.copy && remote?.head ? "Backup available" :
-      !row.copy && enabled() ? "Private backup on" :
-      !row.copy ? owner && !row.enabled ? "Back up this app" : "On this device" :
-      row.enabled && row.earlier ? "Earlier version · Saved on device" :
+      !row.copy && enabled() ? "Cloudflare sync on" :
+      !row.copy ? owner && !row.enabled ? "Sync this app" : "Cached locally" :
+      row.enabled && row.earlier ? "Earlier version · Cached locally" :
       row.enabled && !row.unsent && row.base && remote?.head === row.base ?
-        (meta.id==="abyss-ledger" ? "Backed up to your private graph" : "Backed up") :
-      row.enabled && row.unsent ? "Saved on device · Backup pending" :
-      previousSession ? "Checkpoint from "+when(row.copy.time) : "Saved on device");
+        (meta.id==="abyss-ledger" ? "Synced to Cloudflare graph" : "Synced to Cloudflare") :
+      row.enabled && row.unsent ? "Cached locally · Sync pending" :
+      previousSession ? "Checkpoint from "+when(row.copy.time) : "Cached locally");
     if ($("note").textContent !== note) $("note").textContent = note;
     const openCloud=automatic && !row?.copy && !!latest();
     $("resume").textContent=openCloud ? "Open latest backup" : "Open checkpoint";

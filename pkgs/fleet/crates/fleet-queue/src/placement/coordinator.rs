@@ -119,7 +119,10 @@ impl CoordinatorRemote for BrokerCoordinator {
             return Err("coordinator claim surface must be non-empty without whitespace or control characters".to_string());
         }
         if !is_safe_token(seat) {
-            return Err("coordinator claim seat must be non-empty without whitespace or control characters".to_string());
+            return Err(
+                "coordinator claim seat must be non-empty without whitespace or control characters"
+                    .to_string(),
+            );
         }
         validate_non_negative_finite("est_minutes", est_minutes)?;
         validate_non_negative_finite("allow_paid", allow_paid)?;
@@ -713,7 +716,7 @@ mod tests {
         let load = json!({"owners": [
             {"owner": "org-a=0,org-b", "occupancy": 0},
             {"owner": "org-ctrl
-", "occupancy": 1},
+        ", "occupancy": 1},
             {"owner": "org-neg", "occupancy": -5},
             {"owner": "org-missing"},
             {"owner": "developing-today", "occupancy": 2},
@@ -726,19 +729,17 @@ mod tests {
     #[test]
     fn format_owner_load_sanitizes_control_characters() {
         let line = format_owner_load(&json!({
-            "owner": "org
-injected",
+            "owner": "org\ninjected",
             "cap": 10,
             "gh_running": 1,
             "gh_queued": 0,
             "claims_active": 1,
             "occupancy": 2,
-            "load_read_at": "2026-12-24T00:00:00Z",
-            "load_source": "Broker	Coord",
+            "load_read_at": "2026-12-24T00:00:00Z\r",
+            "load_source": "Broker\tCoord",
         }));
-        assert!(!line.contains('
-'));
-        assert!(!line.contains(''));
+        assert!(!line.contains('\n'));
+        assert!(!line.contains('\r'));
         assert!(line.contains("owner=org?injected"));
         assert!(line.contains("load_source=Broker?Coord"));
     }
@@ -748,12 +749,26 @@ injected",
         let broker = BrokerCoordinator;
         assert!(broker.claim("fp_x", "surf", "seat", f64::NAN, 0.0).is_err());
         assert!(broker.claim("fp_x", "surf", "seat", -1.0, 0.0).is_err());
-        assert!(broker.claim("fp_x", "surf", "seat", 5.0, f64::INFINITY).is_err());
-        assert!(broker.claim("bad handle", "surf", "seat", 5.0, 0.0).is_err());
+        assert!(
+            broker
+                .claim("fp_x", "surf", "seat", 5.0, f64::INFINITY)
+                .is_err()
+        );
+        assert!(
+            broker
+                .claim("bad handle", "surf", "seat", 5.0, 0.0)
+                .is_err()
+        );
         assert!(broker.confirm("fp_x", Some(0)).is_err());
         assert!(broker.confirm("fp_x", Some(-7)).is_err());
         assert!(broker.release("fp_x", Some(-0.5)).is_err());
-        assert!(broker.claim_status("fp
-bad").is_err());
+        assert!(
+            broker
+                .claim_status(
+                    "fp
+bad"
+                )
+                .is_err()
+        );
     }
 }

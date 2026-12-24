@@ -6,12 +6,37 @@ optional members (including a "self" link) may be omitted.
 """
 
 _KNOWN = {
-    "objectClassName", "rdapConformance", "links", "events", "publicIds",
-    "handle", "status", "remarks", "notices", "lang", "entities",
-    "nameservers", "secureDNS", "variants", "port43", "network", "autnums",
-    "ipVersion", "startAddress", "endAddress", "name", "type", "country",
-    "parentHandle", "ldhName", "unicodeName", "roles", "vcardArray",
-    "asEventActor", "startAutnum", "endAutnum",
+    "objectClassName",
+    "rdapConformance",
+    "links",
+    "events",
+    "publicIds",
+    "handle",
+    "status",
+    "remarks",
+    "notices",
+    "lang",
+    "entities",
+    "nameservers",
+    "secureDNS",
+    "variants",
+    "port43",
+    "network",
+    "autnums",
+    "ipVersion",
+    "startAddress",
+    "endAddress",
+    "name",
+    "type",
+    "country",
+    "parentHandle",
+    "ldhName",
+    "unicodeName",
+    "roles",
+    "vcardArray",
+    "asEventActor",
+    "startAutnum",
+    "endAutnum",
 }
 _LOWER = {k.lower(): k for k in _KNOWN}
 
@@ -25,7 +50,8 @@ def _check_members(obj, required, where, errors):
         if canonical is not None and canonical != key:
             errors.append(
                 f"{where}: member {key!r} has wrong case; "
-                f"RFC 9083 names are case-sensitive, use {canonical!r}")
+                f"RFC 9083 names are case-sensitive, use {canonical!r}"
+            )
     for key in required:
         if key not in obj:
             errors.append(f"{where}: required member {key!r} missing")
@@ -41,15 +67,18 @@ def validate_response(obj):
         return errors
     conformance = obj.get("rdapConformance")
     if conformance is not None:
-        if (not isinstance(conformance, list) or not conformance
-                or not all(isinstance(c, str) and c for c in conformance)):
-            errors.append("response: rdapConformance must be a non-empty "
-                          "array of strings")
+        if (
+            not isinstance(conformance, list)
+            or not conformance
+            or not all(isinstance(c, str) and c for c in conformance)
+        ):
+            errors.append(
+                "response: rdapConformance must be a non-empty array of strings"
+            )
     for i, link in enumerate(obj.get("links", [])):
         _check_members(link, ["value", "rel", "href"], f"links[{i}]", errors)
     for i, event in enumerate(obj.get("events", [])):
-        _check_members(event, ["eventAction", "eventDate"],
-                       f"events[{i}]", errors)
+        _check_members(event, ["eventAction", "eventDate"], f"events[{i}]", errors)
     for i, pid in enumerate(obj.get("publicIds", [])):
         _check_members(pid, ["type", "identifier"], f"publicIds[{i}]", errors)
     for key in ("links", "events", "publicIds"):
@@ -60,5 +89,7 @@ def validate_response(obj):
 
 def has_self_link(obj):
     """A self link is optional in RFC 9083; absence is not an error."""
-    return any(isinstance(link, dict) and link.get("rel") == "self"
-               for link in obj.get("links", []))
+    return any(
+        isinstance(link, dict) and link.get("rel") == "self"
+        for link in obj.get("links", [])
+    )

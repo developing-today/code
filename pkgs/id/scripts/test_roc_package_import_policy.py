@@ -14,6 +14,7 @@ if SCRIPT_DIR not in sys.path:
 
 from roc_package_import_policy import (
     REQUIRED_ZERO_DEPENDENCY, ZERO_DEPENDENCY_KIT, inspect_packages, main,
+    package_tier, required_tier_findings,
 )
 
 
@@ -119,14 +120,36 @@ class PackageImportPolicy(unittest.TestCase):
                     "package_count": 3,
                     "packages": [
                         {"name": "id-a", "classification": "unclassified",
+                         "tier": "external",
                          "dependencies": ["main.roc: package alias lib"]},
                         {"name": "id-b", "classification": "zero-dependency",
-                         "dependencies": []},
+                         "tier": "zero-dependency", "dependencies": []},
                         {"name": "id-sim-sdk", "classification": "zero-dependency",
-                         "dependencies": []},
+                         "tier": "zero-dependency", "dependencies": []},
                     ],
                     "violations": findings,
                 })
+
+    def test_package_tier_classifies_capability_tiers(self):
+        self.assertEqual(package_tier("zero-dependency", []), "zero-dependency")
+        # A documented pure package with a dependency is still reported in
+        # its claimed tier; the dependency itself is the violation.
+        self.assertEqual(
+            package_tier("zero-dependency", ["Model.roc:1: import world.RocCap"]),
+            "zero-dependency")
+        self.assertEqual(package_tier("unclassified", []), "pure")
+        self.assertEqual(
+            package_tier("unclassified", ["Model.roc:1: import world.RocCap"]),
+            "platform")
+        self.assertEqual(
+            package_tier("unclassified", ["package.roc: package alias pf"]),
+            "platform")
+        self.assertEqual(
+            package_tier("unclassified", ["main.roc: package alias lib"]),
+            "external")
+        self.assertEqual(
+            package_tier("unclassified", ["Model.roc:2: import Key"]),
+            "external")
 
     def test_explicit_required_packages_fail_even_if_inventory_has_no_violations(self):
         rows = [("id-layout", "zero-dependency", []), ("id-a", "unclassified", []),
@@ -204,6 +227,41 @@ class PackageImportPolicy(unittest.TestCase):
             self.assertEqual(raised.exception.code, 2)
             self.assertIn("lower-kebab-case id-* package name", err.getvalue())
             inspect.assert_not_called()
+
+    def test_required_tier_pin_fails_on_mismatch_and_missing(self):
+        rows = [("id-a", "unclassified", []),
+                ("id-b", "unclassified", ["Model.roc:1: import world.RocCap"]),
+                ("id-sim-sdk", "zero-dependency", [])]
+        self.assertEqual(
+            required_tier_findings(rows, [("id-a", "pure"), ("id-b", "platform")]),
+            [])
+        self.assertEqual(
+            required_tier_findings(rows, [("id-a", "platform"), ("id-gone", "pure")]),
+            ["id-a: expected tier platform, found pure",
+             "id-gone: required tier package is missing (pinned pure)"])
+        out = StringIO()
+        with patch("roc_package_import_policy.inspect_packages", return_value=(rows, [])), \
+                redirect_stdout(out):
+            self.assertEqual(
+                main(["--json", "--require-tier", "id-a=pure",
+                      "--require-tier", "id-b=pure"]), 1)
+        self.assertEqual(json.loads(out.getvalue())["violations"],
+                         ["id-b: expected tier pure, found platform"])
+
+    def test_cli_refuses_malformed_tier_pins_before_inventory(self):
+        for bad in ("id-a", "id-a=", "id-a=sideways", "layout=pure",
+                    "id-a=pure=extra"):
+            with self.subTest(bad=bad), \
+                    patch("roc_package_import_policy.inspect_packages") as inspect, \
+                    redirect_stderr(StringIO()), \
+                    self.assertRaises(SystemExit) as raised:
+                main(["--json", "--require-tier", bad])
+            self.assertEqual(raised.exception.code, 2)
+            inspect.assert_not_called()
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
+            main(["--json", "--require-tier", "id-a=pure",
+                  "--require-tier", "id-a=external"])
+        self.assertEqual(raised.exception.code, 2)
 
     def test_cli_3352_refuses_empty_require_and_abbreviated_flags(self):
         # Oracle: #3352 usage errors exit 2 before reading packages.

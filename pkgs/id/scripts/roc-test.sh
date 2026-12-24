@@ -64,6 +64,8 @@ roc test packages/id-qr/tests/package.roc
 echo "=== Colony and Orbit: public game conservation and tick-order witnesses (#23193) ==="
 roc test scripts/roc-fixtures/colony-ledger/package.roc
 roc test scripts/roc-fixtures/orbit-tick/package.roc
+echo "=== Burrow: blocked dig replay witness (#23124) ==="
+roc test scripts/roc-fixtures/burrow-blocked-dig/package.roc
 
 echo "=== id-currency-quote: synthetic captured-rate importing fixture (#19948) ==="
 roc test packages/id-currency-quote/tests/package.roc

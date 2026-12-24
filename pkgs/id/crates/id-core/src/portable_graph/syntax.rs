@@ -316,7 +316,7 @@ impl Reader<'_> {
         let key = if self.take(".") {
             self.name()?
         } else {
-            "id".to_string()
+            "id".to_owned()
         };
         let label = if key == "id" {
             var.clone()

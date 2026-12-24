@@ -5,6 +5,7 @@ Stateful monotonicity-aware delta conversion and trace-ID
 probabilistic sampling, with the metric-semantics risks named:
 counter resets and sampling-ratio changes.
 """
+
 import hashlib
 
 
@@ -44,10 +45,16 @@ def config_findings(cfg):
     """Risks that must be called out before adopting either processor."""
     findings = []
     if cfg.get("cumulative_to_delta") and not cfg.get("reset_handling_documented"):
-        findings.append("counter resets will surface as spikes unless reset handling is documented")
+        findings.append(
+            "counter resets will surface as spikes unless reset handling is documented"
+        )
     ratio = cfg.get("sampling_ratio")
     if ratio is not None and cfg.get("previous_sampling_ratio") not in (None, ratio):
-        findings.append("sampling ratio change biases rate estimates across the change boundary")
+        findings.append(
+            "sampling ratio change biases rate estimates across the change boundary"
+        )
     if cfg.get("probabilistic_sampler") and cfg.get("sampling_seed") == "random":
-        findings.append("random seed breaks cross-collector decision consistency for one trace")
+        findings.append(
+            "random seed breaks cross-collector decision consistency for one trace"
+        )
     return findings

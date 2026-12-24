@@ -97,10 +97,9 @@ pub(crate) fn revalidate_parked(
                             &[Arg::Int(tid)],
                             &[],
                         )?;
-                        target_status = trow
-                            .into_iter()
-                            .next()
-                            .and_then(|r| r.get("status").and_then(|v| v.as_str()).map(str::to_string));
+                        target_status = trow.into_iter().next().and_then(|r| {
+                            r.get("status").and_then(|v| v.as_str()).map(str::to_string)
+                        });
                     }
                 }
             }
@@ -494,7 +493,11 @@ pub(crate) fn verb_coverage(t: &TursoBackend, req: &Value) -> Value {
         let mut covered: Vec<Value> = Vec::new();
         let mut seen_issues: std::collections::HashSet<i64> = std::collections::HashSet::new();
         for iss in &issues {
-            let Some(n) = iss.get("number").and_then(|v| v.as_i64()).filter(|n| *n > 0) else {
+            let Some(n) = iss
+                .get("number")
+                .and_then(|v| v.as_i64())
+                .filter(|n| *n > 0)
+            else {
                 continue;
             };
             if !seen_issues.insert(n) {

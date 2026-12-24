@@ -72,8 +72,8 @@ endpoint is audited against it below.
 ## 4. Header-fingerprinting entropy
 
 - R14. Requests carry the minimum header set: `Accept:
-  application/dns-message` for GET, plus `Content-Type:
-  application/dns-message` for POST. No cookies, no Authorization
+application/dns-message` for GET, plus `Content-Type:
+application/dns-message` for POST. No cookies, no Authorization
   unless the configured endpoint requires it, no Referer, no
   client-hint or user-agent strings beyond what the HTTP stack
   sends by default for every request it makes.
@@ -88,7 +88,7 @@ endpoint is audited against it below.
 
 ## 5. Audit: existing endpoint (2026-12-24)
 
-`pkgs/pkarr-worker/src/index.ts` is a DoH *server* (POST /dns-query
+`pkgs/pkarr-worker/src/index.ts` is a DoH _server_ (POST /dns-query
 and the RFC 8484 GET form), not a client, so R1-R9 bind its future
 clients rather than it. Server-side conformance observed:
 

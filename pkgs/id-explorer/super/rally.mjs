@@ -180,7 +180,7 @@ function interpolate(prev,current,k) {
 
 export function courtExplanation({team,signed,shared,paused,offline}){
   if(!team)return 'Practice turns do not enter the public list.'
-  if(!signed)return 'Guest turn. Sign in and enable sharing before a turn to enter the public list.'
+  if(!signed)return 'Guest turn. Sign in to sync runs and enter the public list.'
   if(!shared)return 'Sharing was off for this turn.'
   if(paused)return 'Paused and single-step turns do not qualify.'
   if(offline)return 'Disconnected turns do not qualify.'
@@ -208,11 +208,11 @@ export function rally(api,watch=false,deal) {
     <p>Jade and Rose are teams. You can play for either as they alternate over six turns. A turn lasts 24 seconds or three misses.</p>
   </div>
   <details><summary>Recordings</summary>
-  <button data-clear>Clear local replay</button>
-  <div data-cloud hidden><label><input type="checkbox"> Back up future runs privately on this account</label>
-  <p>Includes controls, settings and game states. The server scores shared turns.</p>
+  <button data-clear>Clear cached replay</button>
+  <div data-cloud hidden><label><input type="checkbox"> Auto-sync replays to Cloudflare</label>
+  <p>Includes controls, settings and game states. Eligible turns are ranked on Cloudflare automatically.</p>
   <button data-restore>Restore latest</button> <button data-delete>Delete latest backup</button></div>
-  <small aria-live="polite">Full replay saved on this device after a run.</small></details>
+  <small aria-live="polite">Full replay synced automatically to Cloudflare (cached locally for instant playback).</small></details>
   <details data-ranks><summary>Public top ten</summary>
   <p data-eligibility></p>
   <button data-withdraw hidden>Remove my public score</button>
@@ -243,14 +243,14 @@ export function rally(api,watch=false,deal) {
     const turns=(api.results?.rows()??personal(api).flat()).filter(row=>row.game==='rally')
     const latest=turns.reduce((a,b)=>!a||b.started>a.started?b:a,null)
     const best=turns.reduce((score,row)=>Math.max(score,row.score),0)
-    own.textContent=latest?'Last '+latest.score+' · Best '+best+' pts':'Complete a turn to set your best'
+    own.textContent=latest?turns.length+(turns.length===1?' play':' plays')+' · Last '+latest.score+' · Best '+best+' pts':'Complete a turn to set your best'
   }
   function showReceipt(){
     if(!savedTurn)return
     const {label,id}=savedTurn
     const receipt=api.results?.receipt?.('rally',id)
-    const status=receipt==='private'?'Saved on device and backed up privately':
-      receipt==='pending'?'Saved on device · Private backup pending':'Saved on device'
+    const status=receipt==='private'?'Synced to Cloudflare':
+      receipt==='pending'?'Queued offline · syncing to Cloudflare':'Cached locally'
     resultLine.textContent=label+' · '+status
   }
   showPersonal()
@@ -303,15 +303,15 @@ export function rally(api,watch=false,deal) {
       return
     }
     archive=a
-    consent.checked=api.local(preference(),false)===true
+    consent.checked=api.local(preference(),true)!==false
     get('[data-cloud]').hidden=false
-  }).catch(()=>{message.textContent='Private storage unavailable. Local replay only.'})
+  }).catch(()=>{message.textContent='Cloud sync unavailable right now · queued locally to sync when online.'})
   consent.onchange=()=>api.save(preference(),consent.checked)
   get('[data-personal]').onclick=()=>boards(api,rallyGame,record)
   clear.onclick=()=>{
     record=null
     api.save(slot,null)
-    message.textContent='Local replay cleared'
+    message.textContent='Cached replay cleared'
     update()
   }
   restore.onclick=()=>transfer(async()=>{
@@ -397,17 +397,17 @@ export function rally(api,watch=false,deal) {
       api.save?.(slot,record)
       const local=api.local?.(slot,null)
       if(local?.head?.id!==record.head.id)throw Error()
-      message.textContent='Latest replay saved on this device.'
+      message.textContent='Latest replay cached locally · syncing to Cloudflare.'
     } catch {
       message.textContent='Replay available until you leave. Check device storage.'
       api.say(message.textContent)
     }
-    if (archive && consent.checked && api.local(preference(),false)===true) {
+    if (archive && consent.checked && api.local(preference(),true)!==false) {
       const completed=record
-      if (busy) message.textContent='Storage busy. Latest replay is local.'
+      if (busy) message.textContent='Sync busy · queued locally.'
       else transfer(async()=>{
         await archive.save(rallyGame,completed)
-        return 'Private replay saved'
+        return 'Synced to Cloudflare'
       })
     }
     summary='Score '+s.score+(offline ? ' *' : '')

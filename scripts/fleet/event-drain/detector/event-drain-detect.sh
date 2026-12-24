@@ -8,11 +8,8 @@
 # runner (scripts/fleet/event-drain/drain_events.py) for those
 # kinds. The runner clears a signal only after advancing its
 # cursor, so a kind that stays due across polls is re-woken until
-# it drains; this script therefore wakes on the SET of due kinds
-# whenever it differs from the last woken set, and stays silent
-# while the set is unchanged (the drain's own report is the record
-# of a wake that did not clear a kind — the next set change, or the
-# drain clearing and the Worker re-raising, wakes again).
+# it drains. Wake immediately on a changed set. Re-wake an unchanged
+# set after 15 minutes so a failed drain cannot silence its own retry.
 #
 # Store access: TURSO_QUEUE_URL plus a token read from
 # $EVENT_DRAIN_TOKEN_FILE (default ~/.config/queue-broker/token is
@@ -21,6 +18,10 @@
 # unconfigured or unreachable the poll is inconclusive: logged,
 # silent, no wake — an undrained queue is never reported as drained.
 set -euo pipefail
+if (($#)); then
+  echo "usage: event-drain-detect.sh (no arguments)" >&2
+  exit 2
+fi
 source "$HATCH_HOOK_RUNTIME"
 
 state_file="$HOME/hooks/state/event-drain-due-kinds"
@@ -59,6 +60,8 @@ try:
         for r in rows
         if r and r[0].get("type") == "text"
     )
+    if any(k not in {"issue_new", "pr_open", "ci_failure", "mention", "pr_review"} for k in kinds):
+        raise ValueError("unknown drain kind")
     print(",".join(kinds))
 except Exception:
     print("FETCH-ERROR")
@@ -82,9 +85,16 @@ if [ -z "$due" ]; then
   exit 0
 fi
 
-if [ "$due" != "$last" ]; then
+# The mtime records the last wake, not every poll. Leave the previous
+# state alone for transport failures and dry runs. The cooldown exceeds
+# the hook's ten-minute timeout and limits retries during outages.
+now=$(date +%s)
+last_wake=$(stat -c %Y "$state_file" 2>/dev/null || echo 0)
+if [ "$due" != "$last" ] || ((now < last_wake || now - last_wake >= 900)); then
   if [ "${HATCH_HOOK_DRY_RUN:-0}" != "1" ]; then
-    printf '%s' "$due" >"$state_file"
+    tmp=$(mktemp "${state_file}.XXXXXX")
+    printf '%s' "$due" >"$tmp"
+    mv -f "$tmp" "$state_file"
   fi
   kinds_json="$(printf '%s' "$due" | python3 -c 'import json,sys; print(json.dumps([k for k in sys.stdin.read().strip().split(",") if k]))')"
   wake "event drain due: $due" "{\"due_kinds\":$kinds_json}"

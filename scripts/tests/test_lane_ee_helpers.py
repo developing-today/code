@@ -17,16 +17,20 @@ class HolepunchEvidence(unittest.TestCase):
         self.assertFalse(v["counts_toward_real_network"])
 
     def test_real_direct_counts(self):
-        s = hpe.summarize([
-            hpe.Result("emu", "emulated", "direct", qad_label="q"),
-            hpe.Result("phone", "real-network", "direct", qad_label="q"),
-        ])
+        s = hpe.summarize(
+            [
+                hpe.Result("emu", "emulated", "direct", qad_label="q"),
+                hpe.Result("phone", "real-network", "direct", qad_label="q"),
+            ]
+        )
         self.assertTrue(s["real_network_proven"])
         self.assertEqual(s["emulated_only"], ["emu"])
 
     def test_relay_and_missing_qad(self):
         self.assertEqual(
-            hpe.classify(hpe.Result("r", "real-network", "relay", qad_label="q"))["claim"],
+            hpe.classify(hpe.Result("r", "real-network", "relay", qad_label="q"))[
+                "claim"
+            ],
             "relay-fallback-only",
         )
         v = hpe.classify(hpe.Result("x", "real-network", "direct"))
@@ -40,21 +44,24 @@ class HolepunchEvidence(unittest.TestCase):
 
 class OpencodeRevAlign(unittest.TestCase):
     def test_aligned(self):
-        v = ora.classify({"laptop-service": "abc", "laptop-cli": "abc",
-                          "sandbox-cli": "abc"})
+        v = ora.classify(
+            {"laptop-service": "abc", "laptop-cli": "abc", "sandbox-cli": "abc"}
+        )
         self.assertEqual(v["verdict"], "aligned")
         self.assertEqual(v["stale"], [])
 
     def test_drift_names_stale_surface(self):
-        v = ora.classify({"laptop-service": "abc", "laptop-cli": "abc",
-                          "sandbox-cli": "old"})
+        v = ora.classify(
+            {"laptop-service": "abc", "laptop-cli": "abc", "sandbox-cli": "old"}
+        )
         self.assertEqual(v["verdict"], "drift")
         self.assertEqual(v["stale"], ["sandbox-cli"])
         self.assertEqual(v["majority_rev"], "abc")
 
     def test_unknown_rev_is_unverified_not_aligned(self):
-        v = ora.classify({"laptop-service": "abc", "laptop-cli": "abc",
-                          "sandbox-cli": None})
+        v = ora.classify(
+            {"laptop-service": "abc", "laptop-cli": "abc", "sandbox-cli": None}
+        )
         self.assertEqual(v["verdict"], "unverified")
         self.assertEqual(v["unknown"], ["sandbox-cli"])
 

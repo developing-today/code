@@ -104,12 +104,6 @@ beyond = |pos, side| {
 
 ## ---- seeded grid ---------------------------------------------------------------
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 Route : { rng : U64, y : U64, spots : List(U64), masks : List(U64) }
 
 ## The squares of one column, from row `y` to row `target`, entered from
@@ -132,22 +126,22 @@ Grid : { tiles : List(U64), source : U64, drain : U64, route : List(U64) }
 
 grid_for : U64 -> Grid
 grid_for = |seed| {
-    first = sample(seed + 1, height)
-    second = sample(first.rng, height)
+    first = Rng.park_miller_sample(seed + 1, height)
+    second = Rng.park_miller_sample(first.rng, height)
     walked = List.fold(RocList.indices(width), { rng: second.rng, y: first.index, spots: [], masks: [] }, |acc, x| {
-        pick = sample(acc.rng, height)
+        pick = Rng.park_miller_sample(acc.rng, height)
         target = if x == width - 1 { second.index } else { pick.index }
         part = column(x, acc.y, target)
         { rng: pick.rng, y: target, spots: List.concat(acc.spots, part.spots), masks: List.concat(acc.masks, part.masks) }
     })
     dealt = List.fold(RocList.indices(cell_count), { rng: walked.rng, tiles: [] }, |acc, pos| {
         on_route = List.find_first(RocList.indices(List.len(walked.spots)), |k| at(walked.spots, k) == pos)
-        kind = sample(acc.rng, 7)
+        kind = Rng.park_miller_sample(acc.rng, 7)
         base = match on_route {
             Ok(k) => at(walked.masks, k)
             Err(_) => if kind.index < 2 { north + south } else if kind.index < 6 { north + east } else { cross }
         }
-        spin = sample(kind.rng, 4)
+        spin = Rng.park_miller_sample(kind.rng, 4)
         { rng: spin.rng, tiles: List.append(acc.tiles, turned(base, spin.index)) }
     })
     { tiles: dealt.tiles, source: first.index, drain: second.index, route: walked.spots }

@@ -532,7 +532,7 @@ records = |m| RocJson.encode_or(
         { key: "flippers", value: RocJson.Array([unum(m.left), unum(m.right)]) },
         { key: "lanes", value: RocJson.Array(List.map(m.lanes, |on| RocJson.Bool(on))) },
         { key: "balls", value: RocJson.Array(List.map(m.balls, |b| RocJson.Array([unum(b.id), num(b.x), num(b.y), num(b.vx), num(b.vy)]))) },
-        { key: "rows", value: RocJson.Array(List.map(table_rows(m), |row| RocJson.String(row))) },
+        { key: "rows", value: RocJson.from_strings(table_rows(m)) },
         {
             key: "app_result",
             value: RocJson.Object([
@@ -613,9 +613,6 @@ run = |seed, chars| match replay(seed, chars) {
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
-
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## Whole games by the reference bot, which flips when a falling ball is over
 ## the outer part of a flipper and always launches at power 9.
@@ -735,11 +732,11 @@ expect {
 
 ## Words, host ticks and clicks are actions; nothing else is.
 expect {
-    m = play(init(0), ["l", "launch 3", "launch", "RIGHT", "both", ".", "wait", "{\"v\":1,\"cap\":\"time.tick\"}", click("primary", 3, 3), click("primary", 15, 3), click("secondary", 0, 0), click("middle", 3, 3), click("primary", 20, 3)])
+    m = play(init(0), ["l", "launch 3", "launch", "RIGHT", "both", ".", "wait", "{\"v\":1,\"cap\":\"time.tick\"}", Pointer.click("primary", 3, 3), Pointer.click("primary", 15, 3), Pointer.click("secondary", 0, 0), Pointer.click("middle", 3, 3), Pointer.click("primary", 20, 3)])
     m.log == [1, 6, 2, 3, 0, 0, 0, 1, 2, 3]
 }
 expect {
-    m = play(init(0), [click("secondary", 5, 5), click("primary", 5, 5)])
+    m = play(init(0), [Pointer.click("secondary", 5, 5), Pointer.click("primary", 5, 5)])
     m.log == [12] and m.phase == "play"
 }
 expect {

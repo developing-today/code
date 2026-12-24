@@ -641,9 +641,6 @@ plan_moves = |seed| match arrange(List.repeat(0, tile_count), full_pairs, deal_s
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
 
-click : Str, U64, U64 -> Str
-click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
-
 ## The first item that passes, or the fallback.
 first_where : List(U64), U64, (U64 -> Bool) -> U64
 first_where = |items, fallback, pass| List.fold(items, { found: Bool.False, value: fallback }, |acc, k| if !acc.found and pass(k) { { found: Bool.True, value: k } } else { acc }).value
@@ -743,10 +740,10 @@ expect {
 }
 expect {
     g = deal(3)
-    top = update(g, 0, click("primary", 13, 7))
-    corner = update(g, 0, click("primary", 2, 15))
-    away = update(top, 0, click("secondary", 0, 0))
-    top.selected == 143 and corner.selected == 75 and away.selected == no_tile and update(g, 0, click("primary", 0, 0)) == g and update(g, 0, click("middle", 13, 7)) == g
+    top = update(g, 0, Pointer.click("primary", 13, 7))
+    corner = update(g, 0, Pointer.click("primary", 2, 15))
+    away = update(top, 0, Pointer.click("secondary", 0, 0))
+    top.selected == 143 and corner.selected == 75 and away.selected == no_tile and update(g, 0, Pointer.click("primary", 0, 0)) == g and update(g, 0, Pointer.click("middle", 13, 7)) == g
 }
 
 ## Undo takes back the last removal.

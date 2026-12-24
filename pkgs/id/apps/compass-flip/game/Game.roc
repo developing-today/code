@@ -258,13 +258,10 @@ records = |m| {
     "{${points}\"score\":${score(m, 1).to_str()},\"turns\":${List.len(m.turns).to_str()},\"humans\":${m.humans.to_str()},\"difficulty\":${m.difficulty.to_str()},\"seat\":${m.seat.to_str()},\"cpu\":${next_cpu},\"app_result\":${result}}"
 }
 
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 snapshot : Model -> Str
 snapshot = |m| {
-    header = "F1${pair(m.seed)}${pair(m.humans)}${pair(m.difficulty)}${pair(m.cursor)}"
-    List.fold(m.turns, header, |s, n| "${s}${pair(n)}")
+    header = "F1${RocText.zero_pad(m.seed, 2)}${RocText.zero_pad(m.humans, 2)}${RocText.zero_pad(m.difficulty, 2)}${RocText.zero_pad(m.cursor, 2)}"
+    List.fold(m.turns, header, |s, n| "${s}${RocText.zero_pad(n, 2)}")
 }
 
 number : List(U8), U64 -> U64

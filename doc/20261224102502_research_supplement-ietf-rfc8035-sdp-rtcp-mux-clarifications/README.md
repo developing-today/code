@@ -16,12 +16,12 @@ RFC 8035 updates RFC 5761 Section 5.1.1 to eliminate both ambiguities without ch
 
 ## 2. Normative Offer/Answer Clarifications (Section 3.1)
 
-| Offer/Answer Rule | Clarification in RFC 8035 |
-| --- | --- |
-| Answerer Gate | An answerer MUST NOT include `a=rtcp-mux` in an SDP answer unless the associated SDP offer contained `a=rtcp-mux` for that media description. |
+| Offer/Answer Rule       | Clarification in RFC 8035                                                                                                                                           |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Answerer Gate           | An answerer MUST NOT include `a=rtcp-mux` in an SDP answer unless the associated SDP offer contained `a=rtcp-mux` for that media description.                       |
 | Bidirectional Semantics | Successful negotiation of `a=rtcp-mux` applies to both directions -- both endpoints multiplex RTP and RTCP on the negotiated single port for sending and receiving. |
-| Fallback Behavior | If the offerer omits `a=rtcp-mux`, or if the answerer omits `a=rtcp-mux` from the answer, both endpoints fall back to separate RTP and RTCP ports per RFC 5761. |
-| Exclusive Mux Relation | Later extensions such as RFC 8858 (`a=rtcp-mux-only`) build on RFC 5761 as updated by RFC 8035 when an offerer cannot fall back to separate ports. |
+| Fallback Behavior       | If the offerer omits `a=rtcp-mux`, or if the answerer omits `a=rtcp-mux` from the answer, both endpoints fall back to separate RTP and RTCP ports per RFC 5761.     |
+| Exclusive Mux Relation  | Later extensions such as RFC 8858 (`a=rtcp-mux-only`) build on RFC 5761 as updated by RFC 8035 when an offerer cannot fall back to separate ports.                  |
 
 ## 3. IANA and Security Considerations
 

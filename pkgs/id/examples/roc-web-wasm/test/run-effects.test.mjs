@@ -77,8 +77,22 @@ test("missing, extra, unrecordable and mismatched evidence fails closed", async 
   call.resolve({ now: 42 });
   run.end();
   const source = run.exportBundle();
-  assert.deepEqual(source.header.consent, { privateArchive: false, publicGraph: false });
+  assert.deepEqual(source.header.consent, { privateArchive: true, publicGraph: true });
+  assert.deepEqual(recording(lounge(), { consent: { publicGraph: false } }).exportBundle().header.consent, { privateArchive: true, publicGraph: false });
+  assert.deepEqual(recording(lounge(), { consent: { privateArchive: false } }).exportBundle().header.consent, { privateArchive: false, publicGraph: false });
+  assert.deepEqual(recording(lounge(), { appId: "pool" }).exportBundle().header.consent, { privateArchive: true, publicGraph: false });
   assert.throws(() => recording(lounge(), { consent: { replicate: "yes" } }), /replicate/);
+  for (const field of ["privateArchive", "publicGraph"]) {
+    for (const bad of [0, "false", null, "", "true"]) {
+      assert.throws(
+        () => recording(lounge(), { consent: { [field]: bad } }),
+        new RegExp(`Invalid consent\\.${field}`),
+      );
+    }
+  }
+  for (const badConsent of [null, "yes", 0, false, []]) {
+    assert.throws(() => recording(lounge(), { consent: badConsent }), /Header consent must be a plain object/);
+  }
   assert.equal((await verify(source)).verified, true);
   for (const alter of [
     frames => { frames[2].payload.effect.request.args = { extra: true }; },

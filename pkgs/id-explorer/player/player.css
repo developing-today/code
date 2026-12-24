@@ -673,6 +673,7 @@ main:has(.keypad) #surface .screen-grid {
 /* Midway game library. All covers are fixed-size previews, with no timers. */
 .arcade-library {
   min-height: 100vh;
+  min-height: 100dvh;
   background: radial-gradient(ellipse at 20% 0, #193450, transparent 45rem), #0b111e;
 }
 .game-gallery {

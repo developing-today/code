@@ -233,7 +233,7 @@ try {
   await arrived(far,'101. 2.')
   await capture(page,'arrival')
   await page.keyboard.press('x')
-  await map.locator('nav button').filter({hasText:'0. 0.'}).first().click()
+  await map.locator('nav button').filter({hasText:'0,0'}).first().click()
   await go.click()
   await arrived(home,'Tube')
   assert.deepEqual(a.trips.map(t=>[t.phase,t.returning]),[

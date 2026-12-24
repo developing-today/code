@@ -15,20 +15,26 @@ def tasks(arm, n, kind="fix", effort="s"):
 
 
 def results(n, done, wall=100, tokens=1000, stalls=0, rework=False):
-    return [{"completed": i < done, "wall_s": wall, "tokens": tokens,
-             "stalls": stalls, "rework_48h": rework} for i in range(n)]
+    return [
+        {
+            "completed": i < done,
+            "wall_s": wall,
+            "tokens": tokens,
+            "stalls": stalls,
+            "rework_48h": rework,
+        }
+        for i in range(n)
+    ]
 
 
 class PoolAb(unittest.TestCase):
     def test_valid_batch(self):
-        self.assertEqual(pab.validate_batch(
-            tasks("a", 6) + tasks("b", 6)), [])
+        self.assertEqual(pab.validate_batch(tasks("a", 6) + tasks("b", 6)), [])
 
     def test_thin_and_mixed(self):
         problems = pab.validate_batch(tasks("a", 2) + tasks("b", 6))
         self.assertTrue(any("minimum" in p for p in problems))
-        problems = pab.validate_batch(
-            tasks("a", 3) + tasks("b", 3, kind="feature"))
+        problems = pab.validate_batch(tasks("a", 3) + tasks("b", 3, kind="feature"))
         self.assertTrue(any("not comparable" in p for p in problems))
 
     def test_aggregate(self):
@@ -38,14 +44,17 @@ class PoolAb(unittest.TestCase):
         self.assertEqual(agg["stalls_per_task"], 1.0)
 
     def test_verdict_thin_never_recommends(self):
-        v = pab.verdict(pab.aggregate_arm(results(3, 3)),
-                        pab.aggregate_arm(results(3, 1)))
+        v = pab.verdict(
+            pab.aggregate_arm(results(3, 3)), pab.aggregate_arm(results(3, 1))
+        )
         self.assertEqual(v["verdict"], "lean-candidate")
         self.assertFalse(v["recommend"])
 
     def test_verdict_recommendable(self):
-        v = pab.verdict(pab.aggregate_arm(results(6, 6, wall=50)),
-                        pab.aggregate_arm(results(6, 3, wall=100)))
+        v = pab.verdict(
+            pab.aggregate_arm(results(6, 6, wall=50)),
+            pab.aggregate_arm(results(6, 3, wall=100)),
+        )
         self.assertEqual(v["verdict"], "candidate")
         self.assertTrue(v["recommend"])
 
@@ -69,20 +78,24 @@ class AtlasMigration(unittest.TestCase):
 class ClosureAudit(unittest.TestCase):
     def test_classes(self):
         self.assertEqual(cac.classify_closure("not_planned"), "disposition")
-        self.assertEqual(cac.classify_closure(
-            "completed", timeline_merged_pr=True), "legitimate-linked")
-        self.assertEqual(cac.classify_closure(
-            "completed",
-            comments=["Agent note: landed in abc1234def"]),
-            "legitimate-by-record")
+        self.assertEqual(
+            cac.classify_closure("completed", timeline_merged_pr=True),
+            "legitimate-linked",
+        )
+        self.assertEqual(
+            cac.classify_closure(
+                "completed", comments=["Agent note: landed in abc1234def"]
+            ),
+            "legitimate-by-record",
+        )
         self.assertEqual(cac.classify_closure("completed"), "no-evidence")
 
     def test_branch_and_tranche(self):
-        self.assertEqual(cac.classify_branch(False, 3, 5),
-                         "unmerged-with-commits")
+        self.assertEqual(cac.classify_branch(False, 3, 5), "unmerged-with-commits")
         self.assertEqual(cac.classify_branch(True, 0, 5), "merged")
-        s = cac.tranche_summary(["legitimate-linked", "no-evidence",
-                                 "disposition", "legitimate-by-record"])
+        s = cac.tranche_summary(
+            ["legitimate-linked", "no-evidence", "disposition", "legitimate-by-record"]
+        )
         self.assertEqual(s["legitimate_rate"], 0.5)
         self.assertEqual(s["needs_read"], 1)
 

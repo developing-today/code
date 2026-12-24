@@ -13,11 +13,13 @@ NOW = 1_700_000_000
 def good_cert():
     return {
         "san_dns": ["example.com"],
-        "extensions": [{
-            "oid": acme.ACME_IDENTIFIER_OID,
-            "critical": True,
-            "value": acme.expected_extension_value(KEY_AUTH),
-        }],
+        "extensions": [
+            {
+                "oid": acme.ACME_IDENTIFIER_OID,
+                "critical": True,
+                "value": acme.expected_extension_value(KEY_AUTH),
+            }
+        ],
         "not_before": NOW - 60,
         "not_after": NOW + 3600,
     }
@@ -43,15 +45,16 @@ class AcmeTlsAlpnTest(unittest.TestCase):
         for payload in (b"", b"\x00" * 32, b"x" * 200):
             encoded = acme.der_octet_string(payload)
             self.assertEqual(acme.parse_der_octet_string(encoded), payload)
-        self.assertEqual(acme.der_octet_string(b"\x00" * 32)[:2],
-                         b"\x04\x20")
+        self.assertEqual(acme.der_octet_string(b"\x00" * 32)[:2], b"\x04\x20")
 
     def test_der_rejects_noncanonical(self):
-        for bad in (b"\x04\x80\x00\x00",          # indefinite
-                    b"\x04\x81\x20" + b"\x00" * 32,  # long form, short len
-                    b"\x04\x20" + b"\x00" * 31,      # truncated
-                    b"\x04\x01\x00extra",            # trailing
-                    b"\x05\x00"):                    # wrong tag
+        for bad in (
+            b"\x04\x80\x00\x00",  # indefinite
+            b"\x04\x81\x20" + b"\x00" * 32,  # long form, short len
+            b"\x04\x20" + b"\x00" * 31,  # truncated
+            b"\x04\x01\x00extra",  # trailing
+            b"\x05\x00",
+        ):  # wrong tag
             with self.assertRaises(ValueError, msg=bad.hex()):
                 acme.parse_der_octet_string(bad)
 
@@ -59,49 +62,79 @@ class AcmeTlsAlpnTest(unittest.TestCase):
         value = acme.expected_extension_value(KEY_AUTH)
         self.assertEqual(
             acme.parse_der_octet_string(value),
-            hashlib.sha256(KEY_AUTH.encode()).digest())
+            hashlib.sha256(KEY_AUTH.encode()).digest(),
+        )
 
     def test_good_cert_and_support(self):
-        self.assertEqual(acme.validate_challenge_cert(
-            good_cert(), identifier="EXAMPLE.com",
-            key_authorization=KEY_AUTH, now=NOW), [])
-        self.assertEqual(acme.check_support(observation()),
-                         {"supported": True, "failures": []})
+        self.assertEqual(
+            acme.validate_challenge_cert(
+                good_cert(),
+                identifier="EXAMPLE.com",
+                key_authorization=KEY_AUTH,
+                now=NOW,
+            ),
+            [],
+        )
+        self.assertEqual(
+            acme.check_support(observation()), {"supported": True, "failures": []}
+        )
 
     def test_cert_failures(self):
         cert = good_cert()
         cert["extensions"][0]["critical"] = False
-        self.assertIn("acme_extension_not_critical",
-                      acme.validate_challenge_cert(
-                          cert, identifier="example.com",
-                          key_authorization=KEY_AUTH, now=NOW))
+        self.assertIn(
+            "acme_extension_not_critical",
+            acme.validate_challenge_cert(
+                cert, identifier="example.com", key_authorization=KEY_AUTH, now=NOW
+            ),
+        )
         cert = good_cert()
         cert["san_dns"] = ["other.example"]
-        self.assertIn("san_missing_identifier",
-                      acme.validate_challenge_cert(
-                          cert, identifier="example.com",
-                          key_authorization=KEY_AUTH, now=NOW))
-        self.assertIn("acme_extension_digest_mismatch",
-                      acme.validate_challenge_cert(
-                          good_cert(), identifier="example.com",
-                          key_authorization="wrong", now=NOW))
-        self.assertIn("cert_not_currently_valid",
-                      acme.validate_challenge_cert(
-                          good_cert(), identifier="example.com",
-                          key_authorization=KEY_AUTH, now=NOW + 99999))
+        self.assertIn(
+            "san_missing_identifier",
+            acme.validate_challenge_cert(
+                cert, identifier="example.com", key_authorization=KEY_AUTH, now=NOW
+            ),
+        )
+        self.assertIn(
+            "acme_extension_digest_mismatch",
+            acme.validate_challenge_cert(
+                good_cert(),
+                identifier="example.com",
+                key_authorization="wrong",
+                now=NOW,
+            ),
+        )
+        self.assertIn(
+            "cert_not_currently_valid",
+            acme.validate_challenge_cert(
+                good_cert(),
+                identifier="example.com",
+                key_authorization=KEY_AUTH,
+                now=NOW + 99999,
+            ),
+        )
 
     def test_handshake_failures(self):
-        result = acme.check_support(observation(
-            offered_alpn=["acme-tls/1", "h2"], negotiated_alpn="h2",
-            app_data_bytes=12, closed_after_handshake=False))
+        result = acme.check_support(
+            observation(
+                offered_alpn=["acme-tls/1", "h2"],
+                negotiated_alpn="h2",
+                app_data_bytes=12,
+                closed_after_handshake=False,
+            )
+        )
         self.assertFalse(result["supported"])
-        for code in ("validator_must_offer_only_acme_tls_1",
-                     "acme_tls_1_not_negotiated",
-                     "application_data_sent",
-                     "not_closed_after_handshake"):
+        for code in (
+            "validator_must_offer_only_acme_tls_1",
+            "acme_tls_1_not_negotiated",
+            "application_data_sent",
+            "not_closed_after_handshake",
+        ):
             self.assertIn(code, result["failures"])
-        self.assertIn("no_certificate",
-                      acme.check_support(observation(cert=None))["failures"])
+        self.assertIn(
+            "no_certificate", acme.check_support(observation(cert=None))["failures"]
+        )
 
 
 if __name__ == "__main__":

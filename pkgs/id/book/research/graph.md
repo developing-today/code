@@ -111,6 +111,12 @@ For the initial experiment, bind the document ID, codec and version, retained st
 
 Use one fixture with an insertion anchored to text deleted before the cut. Confirm that agreement on visible text at the cut does not make the old anchor dispensable. Keep anchor/tombstone data needed by the retained tail or a supported offline peer; do not prune merely because a deletion is old. Keep policy-required archives separate from a fast join snapshot and check restore before retiring an old checkpoint. Compare bytes read and replay work against the full-history control before proposing a default cut or cadence. This does not authorize garbage collection or establish a bounded offline window.
 
+### Pruning needs a separate causal-cut witness
+
+For [#22248](https://github.com/developing-today/code/issues/22248), propose a separate retention decision after the checkpoint is verified. Capture the cut, open removals and supported peer frontiers together. If the cut is not downward-closed, a required predecessor is unavailable, or the decision cannot distinguish the namespace and retained policy of a root, refuse pruning. An event is a candidate to retire only if the verified checkpoint covers it **and** neither the retained tail nor the causal past of a protected removal or frontier needs it. Keep audit and archive retention independent of this decision.
+
+The test should fork from a shared event into a deletion on one branch and a dependent offline edit on the other. Take a snapshot whose visible projection omits the deleted content. Attempt retirement while the removal and offline frontier are both open: ancestry needed by either side stays available. Close one root and confirm the other still protects its required history. Only after both roots are resolved should a candidate become eligible, and a cold restore and reconnect must match an uncompacted reference. No store is authorized to delete anything by this specification.
+
 ### Measuring a compaction cadence
 
 For [#23059](https://github.com/developing-today/code/issues/23059), compare three ways to queue background snapshot work: no threshold, 256 durable updates since the last published snapshot, and retained update bytes reaching twice the last measured live-state bytes. These are trial settings, not defaults. Use a byte floor for tiny or empty documents and report the chosen floor and encoded byte counts. These triggers may request a snapshot; none authorizes retiring history.

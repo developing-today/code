@@ -15,14 +15,14 @@ RFC 3464 defines the standardized, machine-readable format for email Delivery St
 
 ## 2. Core `message/delivery-status` Fields
 
-| Field | Scope | Normative Role |
-| --- | --- | --- |
-| `Reporting-MTA` | Per-message (Required) | Name of the MTA generating the DSN (exact spelling/case preserved per Section 2.2) |
-| `Arrival-Date` | Per-message (Optional) | Date and time the message arrived at the Reporting MTA (Section 2.2.5) |
-| `Final-Recipient` | Per-recipient (Required) | Final recipient address (with address-type prefix such as `rfc822;`) |
-| `Action` | Per-recipient (Required) | Outcome token: `failed`, `delayed`, `delivered`, `relayed`, or `expanded` |
-| `Status` | Per-recipient (Required) | Enhanced `X.Y.Z` status code per RFC 3463 (`2.x.x` success, `4.x.x` transient, `5.x.x` permanent) |
-| `Diagnostic-Code` | Per-recipient (Optional) | Remote MTA diagnostic string explaining the failure or delay |
+| Field             | Scope                    | Normative Role                                                                                    |
+| ----------------- | ------------------------ | ------------------------------------------------------------------------------------------------- |
+| `Reporting-MTA`   | Per-message (Required)   | Name of the MTA generating the DSN (exact spelling/case preserved per Section 2.2)                |
+| `Arrival-Date`    | Per-message (Optional)   | Date and time the message arrived at the Reporting MTA (Section 2.2.5)                            |
+| `Final-Recipient` | Per-recipient (Required) | Final recipient address (with address-type prefix such as `rfc822;`)                              |
+| `Action`          | Per-recipient (Required) | Outcome token: `failed`, `delayed`, `delivered`, `relayed`, or `expanded`                         |
+| `Status`          | Per-recipient (Required) | Enhanced `X.Y.Z` status code per RFC 3463 (`2.x.x` success, `4.x.x` transient, `5.x.x` permanent) |
+| `Diagnostic-Code` | Per-recipient (Optional) | Remote MTA diagnostic string explaining the failure or delay                                      |
 
 ## 3. Loop Prevention and Operational Hygiene
 

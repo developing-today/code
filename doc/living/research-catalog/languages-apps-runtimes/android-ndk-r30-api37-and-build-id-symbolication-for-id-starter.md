@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Upgrade `id` and ROC Arcade Android CI toolchains to **`NDK r30`** (`clang-r574158c`, API 37):
+
 1. **Build-ID Symbol Pipeline**: Verify `--build-id` is preserved in all Rust/Zig `.so` targets and test `ndk-stack --sym native-debug-symbols.zip`.
 2. **LLDB & LTO Verification**: Confirm `Issue 2073` (LTO exceptions) and `Issue 2234` (last-entry APK `.so` debugging) are resolved on `r30`.

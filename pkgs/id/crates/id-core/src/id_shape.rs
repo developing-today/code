@@ -660,7 +660,7 @@ impl Id {
                     })?;
                 if !policy.admits(profile) {
                     return Err(IdShapeError::UnsupportedProfile {
-                        profile: profile.token().to_string(),
+                        profile: profile.token().to_owned(),
                     });
                 }
                 let digest_bytes = reader.take(DIGEST_BYTES, "content digest")?;
@@ -810,11 +810,11 @@ impl Id {
                 .ok_or_else(|| malformed("content text lacks the profile/digest '.'"))?;
             let profile =
                 HashProfile::from_token(token).ok_or(IdShapeError::UnsupportedProfile {
-                    profile: token.to_string(),
+                    profile: token.to_owned(),
                 })?;
             if !policy.admits(profile) {
                 return Err(IdShapeError::UnsupportedProfile {
-                    profile: token.to_string(),
+                    profile: token.to_owned(),
                 });
             }
             let digest_vec = hex_decode(hex, "content digest")?;

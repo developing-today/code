@@ -402,9 +402,7 @@ class TestImportInventory(unittest.TestCase):
                 hcl,
             )
             # Workers custom domains import as <account_id>/<domain_id>.
-            self.assertIn(
-                'id = "234b866b99ce2b142d7963d8d139cbfa/wd-nix-cache"', hcl
-            )
+            self.assertIn('id = "234b866b99ce2b142d7963d8d139cbfa/wd-nix-cache"', hcl)
             self.assertIn(
                 'id = "zones/8c2b73848a55fdda0291aabb9fd5d4f5/rs-today-1"', hcl
             )

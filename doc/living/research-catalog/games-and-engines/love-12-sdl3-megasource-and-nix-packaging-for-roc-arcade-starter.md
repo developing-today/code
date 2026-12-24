@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Apply LÖVE 12's SDL3 packaging lessons to ROC Arcade native builds:
+
 1. **Pin SDL3 `>= 3.4.10` in Nix**: Guarantee uniform SDL3 versions across Linux/macOS/Windows devShells and CI.
 2. **Self-Contained Linux Bundles**: Ship AppImage or Nix-bundled Linux artifacts so end users are never blocked by distro SDL3 lag.

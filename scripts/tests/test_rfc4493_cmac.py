@@ -1,4 +1,5 @@
 """RFC 4493 AES-CMAC tests (#27482). Oracle: RFC 4493 section 4."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -19,8 +20,10 @@ class CmacTest(unittest.TestCase):
         # FIPS-197 appendix B.
         key = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")
         plain = bytes.fromhex("3243f6a8885a308d313198a2e0370734")
-        self.assertEqual(mod.aes128_encrypt_block(key, plain).hex(),
-                         "3925841d02dc09fbdc118597196a0b32")
+        self.assertEqual(
+            mod.aes128_encrypt_block(key, plain).hex(),
+            "3925841d02dc09fbdc118597196a0b32",
+        )
 
     def test_subkey_derivation(self):
         ell, k1, k2 = mod.subkeys(KEY)
@@ -33,11 +36,13 @@ class CmacTest(unittest.TestCase):
         self.assertEqual(mod._double(bytes(16)), bytes(16))
         self.assertEqual(
             mod._double(bytes.fromhex("40000000000000000000000000000000")).hex(),
-            "80000000000000000000000000000000")
+            "80000000000000000000000000000000",
+        )
         # MSB set: shift then XOR Rb (0x87) into the low byte.
         self.assertEqual(
             mod._double(bytes.fromhex("80000000000000000000000000000000")).hex(),
-            "00000000000000000000000000000087")
+            "00000000000000000000000000000087",
+        )
 
     def test_canonical_vectors(self):
         cases = [

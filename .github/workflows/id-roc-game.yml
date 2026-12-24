@@ -341,7 +341,7 @@ jobs:
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/basalt-borough/game/main.roc
 
       - name: Cart Runner replay and restore tests
-        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/Game.roc
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/cart-runner/game/main.roc
 
       - name: Codenames tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/codenames/program/main.roc

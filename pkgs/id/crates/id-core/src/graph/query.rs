@@ -1727,8 +1727,8 @@ fn run_inner(
         let mut next = Vec::new();
         let bound = after.as_ref().map(|after| after[position]);
         'rows: for (chosen, bindings, tight) in &partial {
-            if let Some((forced_position, assertion)) = forced_match {
-                if forced_position == position {
+            if let Some((forced_position, assertion)) = forced_match
+                && forced_position == position {
                     if !policy.may_read(&assertion.graph) {
                         continue;
                     }
@@ -1761,7 +1761,6 @@ fn run_inner(
                     }
                     continue;
                 }
-            }
             for list in snapshot.candidates(pattern, bindings, &readable, policy) {
                 let from = match bound {
                     Some(bound) if *tight && position == last => {

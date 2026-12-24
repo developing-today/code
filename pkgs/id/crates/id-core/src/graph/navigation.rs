@@ -755,12 +755,12 @@ impl Request {
             Value::Array(
                 kinds
                     .iter()
-                    .map(|kind| Value::Text(kind.name().to_string()))
+                    .map(|kind| Value::Text(kind.name().to_owned()))
                     .collect(),
             )
         });
         let bytes = encode_canonical(&Value::Array(vec![
-            Value::Text(operation.name().to_string()),
+            Value::Text(operation.name().to_owned()),
             Value::Text(self.target.0.clone()),
             Value::UInt(self.direction.tag()),
             kinds,
@@ -1692,7 +1692,7 @@ mod tests {
                 Value::UInt(1),
                 Value::Bytes(digest.to_vec()),
                 Value::UInt(3),
-                Value::Text("alice".to_string()),
+                Value::Text("alice".to_owned()),
             ]))
             .unwrap(),
         );

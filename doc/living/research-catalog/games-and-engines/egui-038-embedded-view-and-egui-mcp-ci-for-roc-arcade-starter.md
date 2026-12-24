@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Prototype a pure-Rust ROC Arcade launcher shell using `egui 0.38+`:
+
 1. **Accessibility & CI Inspection**: Annotate launcher navigation with `Response::accessible_name` / `Area::role` and wire `egui_inspection` (`kittest`) behind a dev-only Cargo feature for headless CI smoke tests.
 2. **Canvas Compositing**: Test `EmbeddedView` (`Shape::Clear`) for rendering game viewports cleanly beneath transparent `egui` HUD overlays.

@@ -13,6 +13,7 @@
 //!   cross-certificates);
 //! - §13 phase F is the program phase that schedules this work,
 //!   not a competing spec section.
+//!
 //! `plan` renders without touching live points, `verify` checks a
 //! mirror read-only, and `apply_staging` writes public bytes only to
 //! an explicit local staging directory. CLI `status` reuses `verify_bundle`

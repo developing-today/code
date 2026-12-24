@@ -58,13 +58,24 @@ def verify_commit_on_main(
             env=_scrubbed_env(),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return False, f"git proof failed closed for {commit_sha} in {repo_path}: {exc!r}"
+        return (
+            False,
+            f"git proof failed closed for {commit_sha} in {repo_path}: {exc!r}",
+        )
     if exists_proc.returncode != 0:
         return False, f"commit {commit_sha} not found in {repo_path}"
 
     try:
         anc_proc = run(
-            ["git", "-C", repo_path, "merge-base", "--is-ancestor", commit_sha, target_ref],
+            [
+                "git",
+                "-C",
+                repo_path,
+                "merge-base",
+                "--is-ancestor",
+                commit_sha,
+                target_ref,
+            ],
             capture_output=True,
             text=True,
             check=False,
@@ -72,7 +83,10 @@ def verify_commit_on_main(
             env=_scrubbed_env(),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return False, f"git proof failed closed for {commit_sha} in {repo_path}: {exc!r}"
+        return (
+            False,
+            f"git proof failed closed for {commit_sha} in {repo_path}: {exc!r}",
+        )
     if anc_proc.returncode == 0:
         return True, f"commit {commit_sha[:10]} verified as ancestor of {target_ref}"
     return False, f"commit {commit_sha[:10]} is NOT an ancestor of {target_ref}"

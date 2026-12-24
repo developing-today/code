@@ -174,8 +174,8 @@ mod tests {
         Scheduler::new(
             blob_size,
             vec![
-                ("a".to_string(), HeldRanges::Complete),
-                ("b".to_string(), HeldRanges::Complete),
+                ("a".to_owned(), HeldRanges::Complete),
+                ("b".to_owned(), HeldRanges::Complete),
             ],
         )
     }

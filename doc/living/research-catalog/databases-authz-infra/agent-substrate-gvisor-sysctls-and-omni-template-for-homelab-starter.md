@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Stand up a 3-node Talos `1.14+` / Omni cluster template for high-density gVisor AI agent sandboxes:
+
 1. **Mandatory Talos Patches**: Apply `user.max_user_namespaces: "11255"`, `proxy_arp`/`proxy_ndp` + raised `gc_thresh1/2/3`, and ControlPlane `KubeServiceAccountConfig` `issuerURL: https://kubernetes.default.svc`.
 2. **Suspend/Resume Benchmark**: Validate sub-second memory + volume + rootfs snapshot resume on warm `WorkerPool` nodes for `super`/`fleet` tool sandboxes.

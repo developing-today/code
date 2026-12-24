@@ -1,0 +1,230 @@
+/* Shared lightweight app shell for ID Launchpad & sibling browser apps.
+   Uses --id-* tokens from community/appearance.css with dark "app" fallbacks. */
+.id-shell {
+  --sh-bg: var(--id-bg, #0b111c);
+  --sh-panel: var(--id-panel, #151e2c);
+  --sh-raised: var(--id-raised, #1b293c);
+  --sh-border: var(--id-border, #40536a);
+  --sh-text: var(--id-text, #edf4ff);
+  --sh-muted: var(--id-muted, #b6c5d9);
+  --sh-accent: var(--id-accent, #80f1c6);
+  --sh-link: var(--id-link, #91cfff);
+  --sh-warm: var(--id-warm, #ffd58a);
+  --sh-danger: var(--id-danger, #ffa694);
+  --sh-on-accent: var(--id-on-accent, #09271e);
+
+  position: relative;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  inset: auto;
+  z-index: 40;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  touch-action: manipulation;
+  overflow-x: clip;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.65rem;
+  padding: max(0.35rem, env(safe-area-inset-top, 0px)) max(0.65rem, env(safe-area-inset-right, 0px)) 0.35rem
+    max(0.65rem, env(safe-area-inset-left, 0px));
+  background: var(--sh-panel);
+  border-bottom: 1px solid var(--sh-border);
+  color: var(--sh-text);
+  font: 500 0.9rem / 1.2 var(--id-font, system-ui, -apple-system, sans-serif);
+}
+
+.id-shell,
+.id-shell * {
+  box-sizing: border-box;
+}
+
+.id-shell-start,
+.id-shell-end,
+.id-shell-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.id-shell-nav {
+  flex: 1 1 auto;
+  position: static;
+  inset: auto;
+  pointer-events: auto;
+  margin: 0;
+  padding: 0;
+}
+
+.id-shell a,
+.id-shell button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 0.7rem;
+  border-radius: 0.55rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--sh-text);
+  text-decoration: none;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.id-shell a:hover,
+.id-shell button:hover {
+  background: var(--sh-raised);
+  border-color: var(--sh-border);
+  color: var(--sh-accent);
+}
+
+.id-shell a:focus-visible,
+.id-shell button:focus-visible {
+  outline: 2px solid var(--sh-warm);
+  outline-offset: 2px;
+}
+
+.id-shell a[aria-current="page"] {
+  background: var(--sh-raised);
+  border-color: var(--sh-accent);
+  color: var(--sh-accent);
+  font-weight: 650;
+}
+
+.id-shell-home {
+  font-weight: 700;
+  color: var(--sh-link);
+}
+
+.id-shell-profile {
+  background: var(--sh-raised);
+  border-color: var(--sh-border);
+}
+
+.id-shell-toggle {
+  display: none;
+  background: var(--sh-raised);
+  border-color: var(--sh-border);
+}
+
+.id-shell-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 36px;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--sh-border);
+  background: var(--sh-bg);
+  color: var(--sh-muted);
+  font-size: 0.8rem;
+  line-height: 1.2;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-transform: none;
+  letter-spacing: normal;
+  margin: 0;
+}
+
+.id-shell-sync::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--sh-muted);
+}
+
+.id-shell-sync[data-state="synced"] {
+  border-color: color-mix(in srgb, var(--sh-accent) 55%, var(--sh-border));
+  color: var(--sh-text);
+}
+.id-shell-sync[data-state="synced"]::before {
+  background: var(--sh-accent);
+}
+
+.id-shell-sync[data-state="uploading"] {
+  border-color: color-mix(in srgb, var(--sh-link) 60%, var(--sh-border));
+  color: var(--sh-text);
+}
+.id-shell-sync[data-state="uploading"]::before {
+  background: var(--sh-link);
+}
+
+.id-shell-sync[data-state="queued"] {
+  border-color: color-mix(in srgb, var(--sh-warm) 65%, var(--sh-border));
+  color: var(--sh-warm);
+}
+.id-shell-sync[data-state="queued"]::before {
+  background: var(--sh-warm);
+}
+
+.id-shell-sync[data-state="offline"] {
+  border-color: color-mix(in srgb, var(--sh-danger) 65%, var(--sh-border));
+  color: var(--sh-danger);
+}
+.id-shell-sync[data-state="offline"]::before {
+  background: var(--sh-danger);
+}
+
+.id-shell-sync[data-state="local-cache"] {
+  border-color: var(--sh-border);
+  color: var(--sh-muted);
+}
+.id-shell-sync[data-state="local-cache"]::before {
+  background: var(--sh-muted);
+}
+
+@media (max-width: 720px) {
+  .id-shell {
+    gap: 0.35rem 0.5rem;
+    padding-bottom: 0.35rem;
+  }
+  .id-shell-toggle {
+    display: inline-flex;
+  }
+  .id-shell-nav {
+    display: none;
+    order: 3;
+    flex: 1 0 100%;
+    padding-top: 0.25rem;
+    border-top: 1px solid var(--sh-border);
+  }
+  .id-shell-nav[data-open="true"] {
+    display: flex;
+  }
+  .id-shell-end {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 480px) {
+  .id-shell {
+    padding-left: max(0.45rem, env(safe-area-inset-left, 0px));
+    padding-right: max(0.45rem, env(safe-area-inset-right, 0px));
+    font-size: 0.85rem;
+  }
+  .id-shell a,
+  .id-shell button {
+    padding: 0 0.55rem;
+  }
+  .id-shell-sync {
+    font-size: 0.74rem;
+    padding: 0.2rem 0.5rem;
+  }
+  .id-shell-nav a {
+    flex: 1 1 calc(50% - 0.35rem);
+  }
+}

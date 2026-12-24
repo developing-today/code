@@ -45,7 +45,7 @@ fn network_evidence_any_offered_and_ip_only_flags() {
     let ip_plus_idp = NetworkEvidence {
         source_ip: Some("10.1.2.3".parse().unwrap()),
         idp_assertion: Some(IdpAssertionEvidence {
-            issuer: "idp.example".to_string(),
+            issuer: "idp.example".to_owned(),
             assurance: AssuranceLevel::OrgAttested,
         }),
         ..Default::default()

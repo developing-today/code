@@ -174,7 +174,7 @@ fn create_root_set_at(
     manifest.bundle_id = format!(
         "rootset-{}-{}",
         gp.machine_id(),
-        &records
+        records
             .first()
             .map(|r| r.fingerprint_sha256[..12].to_string())
             .unwrap_or_default()
@@ -419,7 +419,7 @@ pub fn renew_root_set(
     manifest.bundle_id = format!(
         "rootset-{}-{}",
         gp.machine_id(),
-        &records
+        records
             .first()
             .map(|r| r.fingerprint_sha256[..12].to_string())
             .unwrap_or_default()

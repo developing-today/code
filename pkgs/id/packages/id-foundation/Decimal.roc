@@ -126,6 +126,45 @@ Decimal := {}.{
             }
         }
     }
+
+    ## True when the scaled integer value is zero.
+    is_zero : U64 -> Bool
+    is_zero = |value| value == 0
+
+    ## Absolute difference between two same-scale unsigned values without underflow.
+    abs_diff : U64, U64 -> U64
+    abs_diff = |a, b| if a >= b { a - b } else { b - a }
+
+    ## Clamp a scaled value into the inclusive range `[lo, hi]`.
+    ## If `lo > hi`, returns `lo`.
+    clamp : U64, U64, U64 -> U64
+    clamp = |value, lo, hi| {
+        if value < lo { lo }
+        else if value > hi { hi }
+        else { value }
+    }
+
+    ## Multiply a scaled value by an integer factor with overflow protection.
+    mul_u64_checked : U64, U64 -> Try(U64, [Overflow])
+    mul_u64_checked = |value, factor| {
+        if factor == 0 {
+            Ok(0)
+        } else if value > 18446744073709551615 / factor {
+            Err(Overflow)
+        } else {
+            Ok(value * factor)
+        }
+    }
+
+    ## True when the scaled value has no nonzero fractional digits at `places`.
+    is_whole : U64, U64 -> Try(Bool, [InvalidScale])
+    is_whole = |value, places| {
+        if places > 19 {
+            Err(InvalidScale)
+        } else {
+            Ok(value % pow10(places) == 0)
+        }
+    }
 }
 
 scaled : Str, Str, U64 -> Try(U64, [InvalidScale, InvalidNumber, Precision, Overflow])
@@ -222,3 +261,19 @@ expect Decimal.format_trimmed(5, 2) == Ok("0.05")
 expect Decimal.format_trimmed(0, 2) == Ok("0")
 expect Decimal.format_trimmed(100, 0) == Ok("100")
 expect Decimal.format_trimmed(1, 20) == Err(InvalidScale)
+expect Decimal.is_zero(0) == Bool.True
+expect Decimal.is_zero(1) == Bool.False
+expect Decimal.abs_diff(1234, 1200) == 34
+expect Decimal.abs_diff(1200, 1234) == 34
+expect Decimal.abs_diff(500, 500) == 0
+expect Decimal.clamp(50, 10, 100) == 50
+expect Decimal.clamp(5, 10, 100) == 10
+expect Decimal.clamp(150, 10, 100) == 100
+expect Decimal.clamp(50, 80, 20) == 80
+expect Decimal.mul_u64_checked(1234, 0) == Ok(0)
+expect Decimal.mul_u64_checked(1234, 3) == Ok(3702)
+expect Decimal.mul_u64_checked(18446744073709551615, 2) == Err(Overflow)
+expect Decimal.is_whole(1200, 2) == Ok(Bool.True)
+expect Decimal.is_whole(1205, 2) == Ok(Bool.False)
+expect Decimal.is_whole(42, 0) == Ok(Bool.True)
+expect Decimal.is_whole(1, 20) == Err(InvalidScale)

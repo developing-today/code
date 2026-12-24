@@ -2,8 +2,8 @@
 
 - **Batch / Cells**: `21513-b637` (Track F: `F841-F843`)
 - **Primary Sources**:
-  - Kubernetes SIG Network, *Network Policy API Reference (`policy.networking.k8s.io/v1alpha1`)* -- https://network-policy-api.sigs.k8s.io/reference/spec/
-  - Kubernetes SIG Network, *Getting started with the AdminNetworkPolicy API* -- https://network-policy-api.sigs.k8s.io/blog/2024/01/30/getting-started-with-the-adminnetworkpolicy-api/
+  - Kubernetes SIG Network, _Network Policy API Reference (`policy.networking.k8s.io/v1alpha1`)_ -- https://network-policy-api.sigs.k8s.io/reference/spec/
+  - Kubernetes SIG Network, _Getting started with the AdminNetworkPolicy API_ -- https://network-policy-api.sigs.k8s.io/blog/2024/01/30/getting-started-with-the-adminnetworkpolicy-api/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Purpose and Multi-Tenant Gap
@@ -11,8 +11,9 @@
 Standard Kubernetes `NetworkPolicy` objects are namespace-scoped and additive-only (implicit deny once selected, with only `Allow` rules). Cluster administrators cannot enforce non-overridable cluster-wide guardrails (such as blocking cross-tenant traffic or guaranteeing monitoring access) or define cluster-wide default baselines when tenants have not created policies.
 
 KEP-2436 introduces two cluster-scoped resources under `policy.networking.k8s.io`:
-- **`AdminNetworkPolicy` (ANP)**: High-precedence administrative rules evaluated *before* namespace-scoped `NetworkPolicy`.
-- **`BaselineAdminNetworkPolicy` (BANP)**: Low-precedence fallback rules evaluated *after* namespace-scoped `NetworkPolicy` when no higher-tier policy isolates or decides the traffic.
+
+- **`AdminNetworkPolicy` (ANP)**: High-precedence administrative rules evaluated _before_ namespace-scoped `NetworkPolicy`.
+- **`BaselineAdminNetworkPolicy` (BANP)**: Low-precedence fallback rules evaluated _after_ namespace-scoped `NetworkPolicy` when no higher-tier policy isolates or decides the traffic.
 
 ## 2. Evaluation Hierarchy and Precedence
 

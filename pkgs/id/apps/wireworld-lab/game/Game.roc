@@ -388,7 +388,7 @@ snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "version", value: RocJson.Number("1") },
     { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
+    { key: "history", value: RocJson.from_strings(model.history) },
     { key: "tick", value: RocJson.Number(model.tick.to_str()) },
     { key: "board", value: RocJson.String(Str.join_with(board_rows(model), "")) },
     { key: "hash", value: RocJson.String(hash(model).to_str()) },

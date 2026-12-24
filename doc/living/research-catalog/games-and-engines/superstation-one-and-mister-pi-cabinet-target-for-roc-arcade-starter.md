@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Port physical-console ergonomics from SuperStation One & MiSTer Pi into ROC Arcade's living-room/cabinet shell:
+
 1. **Integer 1440p/1536p + CRT Shader Profiles**: Provide zero-config integer scaling and CRT presets alongside low-latency USB/SNAC-style controller mapping.
 2. **Optional NFC Tap-to-Launch**: Document a lightweight NFC tag URI scheme (`roc-arcade://cart/<slug>`) mirroring MiSTer Pi's \$10 NFC cartridge experience.

@@ -16,9 +16,14 @@ LATENCY_CLASSES = ("realtime", "interactive", "relaxed", "batch")
 CARRIER_TIER = {"rest": 0, "sse": 1, "ws": 2, "quic": 3}
 UPGRADE_ORDER = ("sse", "ws", "quic")
 FIELDS = {
-    "latency_class", "target_tick_hz", "max_comfortable_rtt_ms",
-    "min_carrier_tier", "supports_asymmetric", "preferred_carriers",
-    "degraded_carriers", "degraded_warning",
+    "latency_class",
+    "target_tick_hz",
+    "max_comfortable_rtt_ms",
+    "min_carrier_tier",
+    "supports_asymmetric",
+    "preferred_carriers",
+    "degraded_carriers",
+    "degraded_warning",
 }
 
 
@@ -47,7 +52,11 @@ def validate_declaration(decl):
     if latency not in LATENCY_CLASSES:
         errors.append(f"latency_class must be one of {LATENCY_CLASSES}")
     tick = decl.get("target_tick_hz")
-    if isinstance(tick, bool) or not isinstance(tick, (int, float)) or not 0 < tick <= 240:
+    if (
+        isinstance(tick, bool)
+        or not isinstance(tick, (int, float))
+        or not 0 < tick <= 240
+    ):
         errors.append("target_tick_hz must be a number in (0, 240]")
     rtt = decl.get("max_comfortable_rtt_ms")
     if isinstance(rtt, bool) or not isinstance(rtt, (int, float)) or rtt <= 0:
@@ -92,19 +101,23 @@ def preflight(decl, client_carriers, rtt_ms=None):
     if not ok:
         advisories.append(
             f"client carriers {sorted(client)} below min_carrier_tier "
-            f"{decl['min_carrier_tier']}")
+            f"{decl['min_carrier_tier']}"
+        )
     if decl["latency_class"] in ("realtime", "interactive") and set(client) == {"rest"}:
         hints = [c for c in UPGRADE_ORDER if c in decl["preferred_carriers"]]
         advisories.append(
             "polling-latency warning: REST-only client joining a "
             f"{decl['latency_class']} world; upgrade via "
-            + ("/".join(h.upper() for h in hints) if hints else "SSE/WS/QUIC"))
+            + ("/".join(h.upper() for h in hints) if hints else "SSE/WS/QUIC")
+        )
     degraded_in_use = sorted(set(client) & set(decl["degraded_carriers"]))
     if degraded_in_use and not (set(client) & set(decl["preferred_carriers"])):
         advisories.append(
-            f"degraded carrier in use {degraded_in_use}: {decl['degraded_warning']}")
+            f"degraded carrier in use {degraded_in_use}: {decl['degraded_warning']}"
+        )
     if rtt_ms is not None and rtt_ms > decl["max_comfortable_rtt_ms"]:
         advisories.append(
             f"rtt {rtt_ms}ms exceeds max_comfortable_rtt_ms "
-            f"{decl['max_comfortable_rtt_ms']}ms")
+            f"{decl['max_comfortable_rtt_ms']}ms"
+        )
     return (ok, advisories)

@@ -16,9 +16,7 @@ never safe once any part of a response has been sent to the client.
 
 from __future__ import annotations
 
-IDEMPOTENT_METHODS = frozenset(
-    {"GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE"}
-)
+IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE"})
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
 
 # Failure kinds that mean "invalid response" -> 502.
@@ -100,9 +98,7 @@ def validate_retry_policy(policy: dict) -> list[dict]:
     findings: list[dict] = []
 
     def add(severity: str, code: str, message: str) -> None:
-        findings.append(
-            {"severity": severity, "code": code, "message": message}
-        )
+        findings.append({"severity": severity, "code": code, "message": message})
 
     statuses = policy.get("retry_statuses", [])
     for status in statuses:

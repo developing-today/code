@@ -103,11 +103,8 @@ at_u64 = |items, i| match List.get(items, i) {
 other_side : Str -> Str
 other_side = |side| if side == "A" { "B" } else { "A" }
 
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 edge_label : U64 -> Str
-edge_label = |e| "E${pair(e)}"
+edge_label = |e| "E${RocText.zero_pad(e, 2)}"
 
 adjacent_boxes : U64, U64 -> List(U64)
 adjacent_boxes = |dim, e|
@@ -716,7 +713,7 @@ view = |m| {
     sub = "A ${a.to_str()}  B ${b.to_str()}   Edges ${List.len(m.moves).to_str()}/${total_e.to_str()}   Box ! = 3-sided hot"
     footer_base = "${m.note}\na/d/w/s move  x light []  h hint  u undo  ai bot  reset"
     extra = if m.show_help {
-        "\nPresets: 3x3 4x4 5x5 | Mode: pvp vsai | Diff: easy normal hard | e00..e${pair(total_e - 1)}"
+        "\nPresets: 3x3 4x4 5x5 | Mode: pvp vsai | Diff: easy normal hard | e00..e${RocText.zero_pad(total_e - 1, 2)}"
     } else {
         "\nPresets: 3x3 4x4 5x5 | pvp/vsai | easy/normal/hard | ? help"
     }
@@ -763,12 +760,12 @@ diff_code = |diff|
 snapshot : Model -> Str
 snapshot = |m|
     if is_classic_snapshot(m) {
-        start = "L1${pair(m.cursor)}"
-        List.fold(m.moves, start, |s, n| "${s}${pair(n)}")
+        start = "L1${RocText.zero_pad(m.cursor, 2)}"
+        List.fold(m.moves, start, |s, n| "${s}${RocText.zero_pad(n, 2)}")
     } else {
         help_c = if m.show_help { "1" } else { "0" }
-        start = "L2${m.dim.to_str()}${mode_code(m.mode)}${diff_code(m.diff)}${help_c}${pair(m.cursor)}${pair(m.hint)}"
-        List.fold(m.moves, start, |s, n| "${s}${pair(n)}")
+        start = "L2${m.dim.to_str()}${mode_code(m.mode)}${diff_code(m.diff)}${help_c}${RocText.zero_pad(m.cursor, 2)}${RocText.zero_pad(m.hint, 2)}"
+        List.fold(m.moves, start, |s, n| "${s}${RocText.zero_pad(n, 2)}")
     }
 
 number : List(U8), U64 -> U64

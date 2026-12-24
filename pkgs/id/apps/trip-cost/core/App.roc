@@ -49,9 +49,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Include return miles for a round trip and use the fuel price per gallon. ${help} ${ws_help}", { reset: init, example, apply: run_words })
 
@@ -100,11 +97,11 @@ example = |model| apply(model, ["trip", "300", "30", "3.5", "2"])
 
 parse_calc : Model, List(Str) -> Model
 parse_calc = |model, words| {
-    miles = Portions.amount(arg(words, 1), 2)
-    mpg = Portions.amount(arg(words, 2), 2)
-    mills = Portions.amount(arg(words, 3), 3)
-    people = Portions.amount(arg(words, 4), 0)
-    if arg(words, 0) != "trip" or List.len(words) != 5 {
+    miles = Portions.amount(Commands.arg(words, 1), 2)
+    mpg = Portions.amount(Commands.arg(words, 2), 2)
+    mills = Portions.amount(Commands.arg(words, 3), 3)
+    people = Portions.amount(Commands.arg(words, 4), 0)
+    if Commands.arg(words, 0) != "trip" or List.len(words) != 5 {
         { ..model, ok: Bool.False, message: help }
     } else if miles == 0 or miles > 9999999 {
         { ..model, ok: Bool.False, message: "Enter the total trip distance from 0.01 to 99999.99 miles." }
@@ -137,7 +134,7 @@ handle_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
 handle_workspace = |model, words| WorkspaceView.apply(model, words, { app_id, snapshot, summary: summary_line, entry: current_entry, restore: apply_snapshot })
 
 summary_line : Model -> Str
-summary_line = |model| arg(calc_lines(model), 0)
+summary_line = |model| Commands.arg(calc_lines(model), 0)
 
 apply_snapshot : Model, Workspace.State, Str, Str -> Model
 apply_snapshot = |model, next_ws, input, msg| {
@@ -261,7 +258,7 @@ expect {
     empty_list = update(deleted, 1, "presets")
     missing = update(empty_list, 1, "preset load weekend")
     m2.ok
-    and arg(lines(listed), 0) == "weekend: trip 300.00 30.00 3.500 2 (Fuel cost: $35.00)"
+    and Commands.arg(lines(listed), 0) == "weekend: trip 300.00 30.00 3.500 2 (Fuel cost: $35.00)"
     and loaded.ok
     and lines(loaded) == ["Fuel cost: $35.00", "Fuel needed: 10.000 gallons", "2 people pay $17.50"]
     and deleted.ok
@@ -277,8 +274,8 @@ expect {
     cleared = update(hist, 1, "history clear")
     after_clear = update(cleared, 1, "history")
     List.len(lines(hist)) == 2
-    and Str.starts_with(arg(lines(hist), 0), "#2 trip 120.00 40.00 4.000 1")
-    and Str.starts_with(arg(lines(hist), 1), "#1 trip 300.00 30.00 3.500 2")
+    and Str.starts_with(Commands.arg(lines(hist), 0), "#2 trip 120.00 40.00 4.000 1")
+    and Str.starts_with(Commands.arg(lines(hist), 1), "#1 trip 300.00 30.00 3.500 2")
     and cleared.ok
     and lines(after_clear) == []
 }
@@ -292,9 +289,9 @@ expect {
     cmp = update(m4, 1, "compare")
     m2.ok and m4.ok and cmp.ok
     and Workspace.has_comparison(m4.workspace)
-    and arg(lines(cmp), 0) == "Slot A: trip 300.00 30.00 3.500 2 -> Fuel cost: $35.00"
-    and arg(lines(cmp), 1) == "Slot B: trip 120.00 40.00 4.000 1 -> Fuel cost: $12.00"
-    and arg(lines(cmp), 2) == "Status: Different inputs"
+    and Commands.arg(lines(cmp), 0) == "Slot A: trip 300.00 30.00 3.500 2 -> Fuel cost: $35.00"
+    and Commands.arg(lines(cmp), 1) == "Slot B: trip 120.00 40.00 4.000 1 -> Fuel cost: $12.00"
+    and Commands.arg(lines(cmp), 2) == "Status: Different inputs"
 }
 
 ## Workspace: undo and redo including empty state boundary.
@@ -328,7 +325,7 @@ expect {
     legacy = restore("trip 300 30 3.5 2")
     Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
     and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
-    and Str.contains(arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
+    and Str.contains(Commands.arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
     and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:trip-cost:preset:base")
     and lines(legacy) == ["Fuel cost: $35.00", "Fuel needed: 10.000 gallons", "2 people pay $17.50"]
     and snapshot(legacy) == "trip 300.00 30.00 3.500 2"

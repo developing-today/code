@@ -10,7 +10,7 @@ After your first move, the shade keeps hunting. Standing still costs time, inclu
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/burrow-bell-web.wasm"`.
+`app.toml` declares `id = "burrow-bell"` (`version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/burrow-bell"`) and supports `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/burrow-bell-web.wasm"`. `game/Game.roc` subscribes via `RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress", ms)` (`780` ms on Easy, `600` ms on Normal, `480` ms on Hard) and contains 28 inline `expect` tests.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

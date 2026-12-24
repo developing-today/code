@@ -136,7 +136,7 @@ row : Model, Str -> Str
 row = |m, side|
     List.fold([0, 1, 2], "", |s, col| {
         i = if side == "A" { col } else { 6 - col }
-        n = pair(at(m.pools, i))
+        n = RocText.zero_pad(at(m.pools, i), 2)
         if m.side == side and m.cursor == col and m.outcome == "in_progress" {
             "${s}[${n}]"
         } else {
@@ -172,13 +172,10 @@ records = |m| {
 
 # Two decimal digits per code. Replaying a canonical transcript also
 # validates moves that depend on earlier turns and rejects trailing data.
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 snapshot : Model -> Str
 snapshot = |m| {
-    start = "P1${pair(m.cursor)}"
-    List.fold(m.moves, start, |s, n| "${s}${pair(n)}")
+    start = "P1${RocText.zero_pad(m.cursor, 2)}"
+    List.fold(m.moves, start, |s, n| "${s}${RocText.zero_pad(n, 2)}")
 }
 
 number : List(U8), U64 -> U64

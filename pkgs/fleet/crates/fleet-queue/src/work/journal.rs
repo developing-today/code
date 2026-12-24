@@ -469,7 +469,9 @@ impl CheckpointRef {
             }
             if let Some(digest) = &hydration.manifest_digest {
                 if digest.trim().is_empty() {
-                    return Err(invalid("hydration manifest_digest must not be empty when present"));
+                    return Err(invalid(
+                        "hydration manifest_digest must not be empty when present",
+                    ));
                 }
             }
         }

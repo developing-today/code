@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# ABI boundary: builds an import-free wasm32 module targeting ../roc-world/ABI.md
+# (`plaza_*` v1 via ../roc-world/build-host.sh), distinct from
+# ../roc-web-wasm/ABI.md (`web_*` v1) and ../roc-stdio/platform.roc.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
