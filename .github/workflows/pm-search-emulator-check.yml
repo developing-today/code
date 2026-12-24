@@ -96,11 +96,9 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: |
-            set -euo pipefail
-            adb install -r "$GITHUB_WORKSPACE/PM-emulator.apk"
-            adb shell am start -n today.developing.pm/.MainActivity
+            adb install -r "$GITHUB_WORKSPACE/PM-emulator.apk" || exit 1
+            adb shell am start -n today.developing.pm/.MainActivity || exit 1
             sleep 5
-            adb exec-out uiautomator dump /dev/tty > ui-initial.xml || true
             python3 - <<'PYEOF'
             import re, subprocess, sys, time
 
