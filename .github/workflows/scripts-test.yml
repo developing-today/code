@@ -219,6 +219,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run well-known tenant, cargo lints, pg generated, pg wait-event tests (#25352 #25344 #25082 #25022 lane-NH)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_well_known_tenant_isolation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_workspace_lints_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_generated_columns_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_wait_event_guard.py' -v
+          python3 scripts/well_known_tenant_isolation_guard.py
+          python3 scripts/cargo_workspace_lints_guard.py
+          python3 scripts/pg_generated_columns_guard.py
+          python3 scripts/pg_wait_event_guard.py
       - name: Run credits-refusal/quota-provenance/conductor-rotation/keyring-audit tests (#16913 #12200 #16840 #10724 lane-NI)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_credits_refusal_retry_guard.py' -v
