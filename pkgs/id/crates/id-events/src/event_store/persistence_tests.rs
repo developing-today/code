@@ -1,4 +1,8 @@
 //! Native-redb oracle for shared persistence helpers and selected ingest histories.
+#![expect(
+    clippy::panic,
+    reason = "invalid test fixtures or unexpected variants must fail the test"
+)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::{Arc, Mutex};
