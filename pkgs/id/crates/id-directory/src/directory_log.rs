@@ -24,6 +24,7 @@ pub type MergeKey = (u64, String, String);
 
 /// One signed change to the directory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LogRecord {
     /// Hex Ed25519 public key of the signer.
     pub author: String,
@@ -239,7 +240,9 @@ pub fn load(text: &str) -> Loaded {
             continue;
         }
         let number = index + 1;
-        match serde_json::from_str::<LogRecord>(line) {
+        match id_core::json_unique::from_slice_without_duplicate_keys::<LogRecord>(
+            line.as_bytes(),
+        ) {
             Ok(record) => {
                 if let Err(error) = loaded.log.insert(record) {
                     loaded.skipped.push(Skipped {
