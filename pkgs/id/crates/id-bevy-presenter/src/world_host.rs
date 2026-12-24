@@ -29,7 +29,7 @@ use id_bevy_bridge::{
 };
 
 use crate::host::{ARENA_HALF_EXTENT, OUTSIDE_ARENA, arena_genesis, outside_arena};
-use crate::journal_store::{JournalStore, StoreError};
+use crate::journal_store::{DEFAULT_COMPACTION_THRESHOLD, JournalStore, StoreError};
 use crate::remote::HostedWorld;
 
 /// The gate's reason once the world is closed.
@@ -58,6 +58,12 @@ impl WorldRules {
             denied: Vec::new(),
         }
     }
+
+    /// Whether `predicate` is permitted by these rules (not listed in `denied`).
+    #[must_use]
+    pub fn allows_predicate(&self, predicate: &str) -> bool {
+        !self.denied.iter().any(|denied| denied == predicate)
+    }
 }
 
 /// How a hosted world treats the presenters that join it.
@@ -70,6 +76,9 @@ pub struct HostSettings {
     pub granted: Vec<String>,
     /// Most presenters admitted at once, the host's own not counted.
     pub capacity: usize,
+    /// Number of durable journal positions retained before snapshot compaction.
+    /// Zero disables automatic compaction.
+    pub journal_compaction_threshold: usize,
 }
 
 impl HostSettings {
@@ -80,7 +89,14 @@ impl HostSettings {
             rules: WorldRules::arena(),
             granted,
             capacity: DEFAULT_CAPACITY,
+            journal_compaction_threshold: DEFAULT_COMPACTION_THRESHOLD,
         }
+    }
+
+    /// Whether automatic journal snapshot compaction is enabled (`threshold > 0`).
+    #[must_use]
+    pub const fn compaction_enabled(&self) -> bool {
+        self.journal_compaction_threshold > 0
     }
 }
 
@@ -144,9 +160,13 @@ impl EmbeddedHost {
         genesis: Vec<Vec<JournalDelta>>,
         settings: HostSettings,
     ) -> Result<Self, StoreError> {
-        let mut store = JournalStore::create(path)?;
+        let mut store =
+            JournalStore::create_with_threshold(path, settings.journal_compaction_threshold)?;
         for position in genesis {
             store.append(position)?;
+            if let Some(error) = store.take_compaction_error() {
+                eprintln!("id-bevy-presenter journal compaction deferred: {error}");
+            }
         }
         Ok(Self::with_store(store, settings))
     }
@@ -158,7 +178,12 @@ impl EmbeddedHost {
     ///
     /// The journal could not be read or is not whole and ordered.
     pub fn open(path: &Path, settings: HostSettings) -> Result<Self, StoreError> {
-        Ok(Self::with_store(JournalStore::open(path)?, settings))
+        let mut store =
+            JournalStore::open_with_threshold(path, settings.journal_compaction_threshold)?;
+        if let Err(error) = store.compact_if_needed() {
+            eprintln!("id-bevy-presenter journal compaction deferred: {error}");
+        }
+        Ok(Self::with_store(store, settings))
     }
 
     /// The demo arena stored at `path`: opened if it exists, otherwise
@@ -202,6 +227,41 @@ impl EmbeddedHost {
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.core().store.is_none()
+    }
+
+    /// The immutable host settings configured for this world.
+    #[must_use]
+    pub const fn settings(&self) -> &HostSettings {
+        &self.settings
+    }
+
+    /// Maximum remote presenters admitted simultaneously.
+    #[must_use]
+    pub const fn capacity(&self) -> usize {
+        self.settings.capacity
+    }
+
+    /// Remaining presenter admission slots (always `0` once the world is closed).
+    #[must_use]
+    pub fn remaining_capacity(&self) -> usize {
+        let core = self.core();
+        if core.store.is_none() {
+            0
+        } else {
+            self.settings.capacity.saturating_sub(core.present)
+        }
+    }
+
+    /// Whether no additional presenters can currently be admitted.
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.remaining_capacity() == 0
+    }
+
+    /// Number of durable journal position batches currently visible to presenters.
+    #[must_use]
+    pub fn batch_count(&self) -> usize {
+        self.core().batches().len()
     }
 
     /// Close the world: sync the journal, then refuse new presenters and
@@ -302,7 +362,7 @@ impl EmbeddedHost {
                 };
             }
             if store.durable_head().is_some_and(|head| head >= position) {
-                // An earlier sync already covered it.
+                // An earlier sync or compaction already covered this write.
                 return GateVerdict::Accepted { position };
             }
             (store.written_mark(), store.sync_handle())
@@ -322,6 +382,12 @@ impl EmbeddedHost {
         };
         if synced {
             store.mark_synced(mark);
+            if let Err(error) = store.compact_if_needed() {
+                // Compaction is maintenance after the append is durable. A
+                // failed replacement must not turn an accepted write into
+                // a refusal and invite the presenter to retry it.
+                eprintln!("id-bevy-presenter journal compaction deferred: {error}");
+            }
             GateVerdict::Accepted { position }
         } else {
             store.roll_back_unsynced(mark);
@@ -391,6 +457,7 @@ mod tests {
             rules: WorldRules::default(),
             granted: Vec::new(),
             capacity: DEFAULT_CAPACITY,
+            journal_compaction_threshold: DEFAULT_COMPACTION_THRESHOLD,
         };
         (
             EmbeddedHost::create(&path, Vec::new(), settings).unwrap(),
@@ -513,5 +580,65 @@ mod tests {
             GateVerdict::Accepted { position }
         );
         assert_eq!(host.head(), Some(position));
+    }
+}
+
+#[cfg(test)]
+mod query_tests {
+    use super::*;
+
+    #[test]
+    fn rules_and_settings_query_helpers_reflect_configuration() {
+        let mut rules = WorldRules::arena();
+        assert!(rules.allows_predicate("position"));
+        rules.denied.push("position".to_owned());
+        assert!(!rules.allows_predicate("position"));
+        assert!(rules.allows_predicate("name"));
+
+        let mut settings = HostSettings::arena(vec!["render".to_owned()]);
+        assert!(settings.compaction_enabled());
+        settings.journal_compaction_threshold = 0;
+        assert!(!settings.compaction_enabled());
+    }
+
+    #[test]
+    fn embedded_host_capacity_and_batch_queries_track_lifecycle() {
+        let dir = std::env::temp_dir().join(format!("id-bevy-host-queries-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let path = dir.join("world.journal");
+        let settings = HostSettings {
+            rules: WorldRules::default(),
+            granted: vec!["render".to_owned()],
+            capacity: 2,
+            journal_compaction_threshold: DEFAULT_COMPACTION_THRESHOLD,
+        };
+        let host_res = EmbeddedHost::create(&path, arena_genesis(), settings);
+        assert!(host_res.is_ok());
+        if let Ok(host) = host_res {
+            assert_eq!(host.capacity(), 2);
+            assert_eq!(host.settings().capacity, 2);
+            assert_eq!(host.remaining_capacity(), 2);
+            assert!(!host.is_full());
+            assert_eq!(host.batch_count(), 2);
+
+            assert!(host.admit().is_ok());
+            assert_eq!(host.remaining_capacity(), 1);
+            assert!(!host.is_full());
+
+            assert!(host.admit().is_ok());
+            assert_eq!(host.remaining_capacity(), 0);
+            assert!(host.is_full());
+
+            host.depart();
+            assert_eq!(host.remaining_capacity(), 1);
+            assert!(!host.is_full());
+
+            assert!(host.close().is_ok());
+            assert_eq!(host.remaining_capacity(), 0);
+            assert!(host.is_full());
+            assert_eq!(host.batch_count(), 2);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

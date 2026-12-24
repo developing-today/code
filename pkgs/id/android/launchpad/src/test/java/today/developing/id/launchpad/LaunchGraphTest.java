@@ -228,5 +228,7 @@ public final class LaunchGraphTest {
         assertFalse(empty.search(null).isEmpty());
         assertThrows(IllegalArgumentException.class, () -> empty.room(null));
         assertThrows(IOException.class, () -> LaunchGraph.readPack(null));
+        assertThrows(IllegalArgumentException.class, () -> empty.resolve(null));
+        assertThrows(IllegalArgumentException.class, () -> empty.resolve(new LaunchGraph.Node("unknown:item", "App", "X")));
     }
 }

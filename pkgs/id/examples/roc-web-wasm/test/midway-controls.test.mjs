@@ -1,3 +1,5 @@
+// Control mapping & gamepad edge tests for ../web/midway.mjs, whose
+// normalized key commands feed `web_update` per ../ABI.md (`web_*` ABI v1).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { midway, gameKey, gamepadEdges, watchControllers } from "../web/midway.mjs";
@@ -5,14 +7,14 @@ import { midway, gameKey, gamepadEdges, watchControllers } from "../web/midway.m
 test("oracle: every labeled touch control is also a legal keyboard command",()=>{
   assert.ok(midway.size >= 38);
   assert.equal([...midway.values()].filter(g=>g.family && !g.playhouse).length,23);
-  assert.equal([...midway.values()].filter(g=>g.playhouse).length,42);
+  assert.equal([...midway.values()].filter(g=>g.playhouse).length,47);
   assert.ok(midway.has("loomdeep"));
   for (const [,game] of midway) {
     assert.ok(game.hint && game.keys.length);
     for (const [key,label] of game.keys) {
       assert.ok(label);
       assert.equal(gameKey(key),key);
-      assert.equal(gameKey(key.toUpperCase()),key);
+      if (key.length === 1) assert.equal(gameKey(key.toUpperCase()),key);
     }
   }
   assert.deepEqual(["ArrowLeft","ArrowUp","ArrowDown","ArrowRight","Enter"," ","Tab"].map(gameKey),

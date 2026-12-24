@@ -33,14 +33,14 @@ export interface ViewPatchFrame {
   patch: ScreenPatch;
 }
 
-const SCREEN_CODEC_VERSION = 1;
+export const SCREEN_CODEC_VERSION = 1;
 /** Version of the compressed screen-patch envelope (F12.11 phase 4). */
-const SCREEN_CODEC_VERSION_COMPRESSED = 2;
+export const SCREEN_CODEC_VERSION_COMPRESSED = 2;
 /** Version-2 compression ids (id-core screen_codec). */
 const COMPRESSION_NONE = 0;
 const COMPRESSION_DEFLATE = 1;
 /** The shared session frame limit, matching the Rust codec. */
-const MAX_SCREEN_FRAME_BYTES = 1024 * 1024;
+export const MAX_SCREEN_FRAME_BYTES = 1024 * 1024;
 /** StyleToken's serialized names (id-core world_presentation). */
 const STYLE_TOKENS = new Set(["emphasis", "muted", "heading", "code", "warning", "success", "link"]);
 
@@ -179,7 +179,10 @@ async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array | null> {
       if (done) break;
       if (value === undefined) continue;
       total += value.length;
-      if (total > MAX_SCREEN_FRAME_BYTES) return null;
+      if (total > MAX_SCREEN_FRAME_BYTES) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
       chunks.push(value);
     }
   } catch {
@@ -202,6 +205,16 @@ async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array | null> {
  * exactly one well-formed frame — the caller treats null as "ask
  * for a full view", never as data.
  */
+async function extractCompressedInner(envelope: Record<string, unknown>): Promise<Uint8Array | null> {
+  if (!hasExactlyKeys(envelope, ["version", "compression", "payload"])) return null;
+  if (envelope.compression !== COMPRESSION_NONE && envelope.compression !== COMPRESSION_DEFLATE) {
+    return null;
+  }
+  if (!(envelope.payload instanceof Uint8Array)) return null;
+  if (envelope.payload.length > MAX_SCREEN_FRAME_BYTES) return null;
+  return envelope.compression === COMPRESSION_NONE ? envelope.payload : await inflateRaw(envelope.payload);
+}
+
 export async function decodeViewPatchAsync(bytes: Uint8Array): Promise<ViewPatchFrame | null> {
   if (bytes.length === 0 || bytes.length > MAX_SCREEN_FRAME_BYTES) return null;
   let values: unknown[];
@@ -213,15 +226,12 @@ export async function decodeViewPatchAsync(bytes: Uint8Array): Promise<ViewPatch
   if (values.length !== 1) return null;
   const envelope = values[0];
   if (!isRecord(envelope)) return null;
-  if (envelope.version === SCREEN_CODEC_VERSION) return decodeViewPatch(bytes);
-  if (envelope.version !== SCREEN_CODEC_VERSION_COMPRESSED) return null;
-  if (!hasExactlyKeys(envelope, ["version", "compression", "payload"])) return null;
-  if (envelope.compression !== COMPRESSION_NONE && envelope.compression !== COMPRESSION_DEFLATE) {
-    return null;
+  if (envelope.version === SCREEN_CODEC_VERSION) {
+    if (!hasExactlyKeys(envelope, ["version", "frame"])) return null;
+    return decodeFrame(envelope.frame);
   }
-  if (!(envelope.payload instanceof Uint8Array)) return null;
-  if (envelope.payload.length > MAX_SCREEN_FRAME_BYTES) return null;
-  const inner = envelope.compression === COMPRESSION_NONE ? envelope.payload : await inflateRaw(envelope.payload);
+  if (envelope.version !== SCREEN_CODEC_VERSION_COMPRESSED) return null;
+  const inner = await extractCompressedInner(envelope);
   if (!inner) return null;
   return decodeViewPatch(inner);
 }
@@ -363,4 +373,31 @@ export function decodeTaggedViewPatch(bytes: Uint8Array): TaggedViewPatchFrame |
   if (!isRecord(envelope) || !hasExactlyKeys(envelope, ["version", "frame"])) return null;
   if (envelope.version !== SCREEN_CODEC_VERSION) return null;
   return decodeTaggedFrame(envelope.frame);
+}
+
+/**
+ * Decode one binary view-patch frame whose patch is a Screen v2
+ * tagged patch, supporting both plain (version 1) and compressed
+ * (version 2) envelopes. Preserves strict v1/v2 isolation: v1 patch
+ * frames return null and never downgrade.
+ */
+export async function decodeTaggedViewPatchAsync(bytes: Uint8Array): Promise<TaggedViewPatchFrame | null> {
+  if (bytes.length === 0 || bytes.length > MAX_SCREEN_FRAME_BYTES) return null;
+  let values: unknown[];
+  try {
+    values = unpackr.unpackMultiple(bytes);
+  } catch {
+    return null;
+  }
+  if (values.length !== 1) return null;
+  const envelope = values[0];
+  if (!isRecord(envelope)) return null;
+  if (envelope.version === SCREEN_CODEC_VERSION) {
+    if (!hasExactlyKeys(envelope, ["version", "frame"])) return null;
+    return decodeTaggedFrame(envelope.frame);
+  }
+  if (envelope.version !== SCREEN_CODEC_VERSION_COMPRESSED) return null;
+  const inner = await extractCompressedInner(envelope);
+  if (!inner) return null;
+  return decodeTaggedViewPatch(inner);
 }

@@ -1,0 +1,23 @@
+[app]
+id = "skyscrapers-puzzle"
+name = "Skyscrapers"
+version = "0.1.0"
+description = "Seeded 5x5 Skyscrapers: place towers of heights 1-5 once per row and column so the count seen from each edge matches its clue, with unique answers, givens where the clues alone leave a choice, pencil marks, undo and conflict counts, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/skyscrapers-puzzle"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/skyscrapers-puzzle-web.wasm"
+purity = "pure"
+permissions = []

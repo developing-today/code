@@ -6,18 +6,18 @@
 
 ## Metadata
 
-| Field | Value |
-| --- | --- |
-| **Slug** | `loomdeep` |
-| **Title** | Loomdeep |
-| **Status** | `implemented-on-main` |
-| **Type** | `game` |
-| **Genre / Tags / Era** | Programming game / colony sim; shared-memory-ring, bot-coding, survival-winters; programming-sim |
-| **Catalog Issue(s)** | #28437, #28446 (Set 2 colony/automation), #28452 (Set 7 programming/bot wars) |
-| **Program Issue(s)** | #28315 |
-| **Code Location** | `pkgs/id/apps/loomdeep/` |
-| **Drive Provenance** | Raw games & genres essay (`1CugsgkniYeoTeDmWuqjV7NqkcL75WQd9_AMtB0ymr1g`) — programming/bot-war and colony-survival synthesis. |
-| **Last Verified** | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`) |
+| Field                  | Value                                                                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **Slug**               | `loomdeep`                                                                                                                     |
+| **Title**              | Loomdeep                                                                                                                       |
+| **Status**             | `implemented-on-main`                                                                                                          |
+| **Type**               | `game`                                                                                                                         |
+| **Genre / Tags / Era** | Programming game / colony sim; shared-memory-ring, bot-coding, survival-winters; programming-sim                               |
+| **Catalog Issue(s)**   | #28437, #28446 (Set 2 colony/automation), #28452 (Set 7 programming/bot wars)                                                  |
+| **Program Issue(s)**   | #28315                                                                                                                         |
+| **Code Location**      | `pkgs/id/apps/loomdeep/`                                                                                                       |
+| **Drive Provenance**   | Raw games & genres essay (`1CugsgkniYeoTeDmWuqjV7NqkcL75WQd9_AMtB0ymr1g`) — programming/bot-war and colony-survival synthesis. |
+| **Last Verified**      | `2026-12-20` (inspected against `main` @ `94319ed2` and branch `55089d57d0`)                                                   |
 
 ## Core Concept
 
@@ -47,11 +47,11 @@ Program an autonomous colony running on a shared memory ring. Either outcode a r
 
 ## Numeric Values & Tuning Targets
 
-| Field | Value / Target |
-| --- | --- |
-| Purity / perms | `impure` (`players`, `time.tick`) |
-| Targets | `roc-world`, `roc-web-wasm`, `roc-stdio` |
-| Modes | Rival arena + multi-winter settlement |
+| Field          | Value / Target                           |
+| -------------- | ---------------------------------------- |
+| Purity / perms | `impure` (`players`, `time.tick`)        |
+| Targets        | `roc-world`, `roc-web-wasm`, `roc-stdio` |
+| Modes          | Rival arena + multi-winter settlement    |
 
 ## UX & Accessibility Rules
 

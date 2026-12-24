@@ -112,6 +112,10 @@ pub struct HotnessThresholds {
     pub journal_latency_warning_us: u64,
     /// Journal-latency p95 critical bound, microseconds (§2: 10 ms).
     pub journal_latency_critical_us: u64,
+    /// Minimum queue-depth increase for a critical growth signal.
+    pub queue_growth_critical_min_delta: u64,
+    /// Minimum elapsed time across the window for critical queue growth.
+    pub queue_growth_critical_min_span_ms: u64,
     /// Minimum samples before any rule may fire (§2: 3+ snapshots).
     pub min_samples: usize,
 }
@@ -124,6 +128,8 @@ impl Default for HotnessThresholds {
             command_latency_critical_us: 50_000,
             journal_latency_warning_us: 2_000,
             journal_latency_critical_us: 10_000,
+            queue_growth_critical_min_delta: 10,
+            queue_growth_critical_min_span_ms: 60_000,
             min_samples: 3,
         }
     }
@@ -181,15 +187,24 @@ pub fn evaluate(samples: &[HotnessSample], thresholds: &HotnessThresholds) -> Ho
     }
 
     let mut fired: Vec<FiredSignal> = Vec::with_capacity(4);
-    let queue_band = if monotonic_queue {
-        Some(HotnessBand::Critical)
-    } else if samples.len() >= 2
-        && samples
-            .last()
-            .zip(samples.first())
-            .is_some_and(|(last, first)| last.queue_depth > first.queue_depth)
-    {
-        Some(HotnessBand::Warning)
+    let queue_band = if samples.len() >= 2 {
+        samples
+            .first()
+            .zip(samples.last())
+            .and_then(|(first, last)| {
+                let elapsed_ms = last.at_ms.checked_sub(first.at_ms)?;
+                if monotonic_queue
+                    && last.queue_depth.saturating_sub(first.queue_depth)
+                        >= thresholds.queue_growth_critical_min_delta
+                    && elapsed_ms >= thresholds.queue_growth_critical_min_span_ms
+                {
+                    Some(HotnessBand::Critical)
+                } else if last.queue_depth > first.queue_depth {
+                    Some(HotnessBand::Warning)
+                } else {
+                    None
+                }
+            })
     } else {
         None
     };
@@ -317,10 +332,9 @@ mod tests {
 
     #[test]
     fn queue_growth_is_detected_from_the_gauge_trend() {
-        // Monotonic growth across 3+ snapshots is critical (§2), even
-        // though no single depth is large.
+        // Meaningful monotonic growth sustained for a minute is critical.
         let samples: Vec<_> = (0..4)
-            .map(|i| sample(i * 60_000, 100, i + 1, Some(100), Some(100)))
+            .map(|i| sample(i * 20_000, 100, i * 10, Some(100), Some(100)))
             .collect();
         let report = evaluate(&samples, &HotnessThresholds::default());
         assert_eq!(report.band, HotnessBand::Critical);
@@ -328,6 +342,18 @@ mod tests {
             signal: HotnessSignal::QueueGrowth,
             band: HotnessBand::Critical,
         }));
+
+        // Tiny request-driven increases across three immediate snapshots
+        // do not manufacture a critical signal.
+        let samples = vec![
+            sample(10, 100, 0, Some(100), Some(100)),
+            sample(11, 100, 1, Some(100), Some(100)),
+            sample(12, 100, 2, Some(100), Some(100)),
+        ];
+        assert_ne!(
+            evaluate(&samples, &HotnessThresholds::default()).band,
+            HotnessBand::Critical
+        );
 
         // Net growth without monotonic growth is a warning.
         let samples = vec![
@@ -403,7 +429,10 @@ mod tests {
         ];
         let report = evaluate(&samples, &HotnessThresholds::default());
         assert_eq!(report.band, HotnessBand::Critical);
-        assert_eq!(report.fired.first().map(|s| s.signal), Some(HotnessSignal::JournalLatency));
+        assert_eq!(
+            report.fired.first().map(|s| s.signal),
+            Some(HotnessSignal::JournalLatency)
+        );
         assert!(report.fired.contains(&FiredSignal {
             signal: HotnessSignal::CommandLatency,
             band: HotnessBand::Warning,
