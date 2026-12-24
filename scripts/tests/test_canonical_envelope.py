@@ -4,13 +4,21 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from canonical_envelope import (
-    Envelope, ReplayWindow, check_attenuation, decode_tlv, encode_tlv,
-    reply_route_hash, route_matches, verify_envelope,
+    Envelope,
+    ReplayWindow,
+    check_attenuation,
+    decode_tlv,
+    encode_tlv,
+    reply_route_hash,
+    route_matches,
+    verify_envelope,
 )
 
 
 def _env(nonce=b"n1"):
-    return Envelope(b"route-a", (frozenset({"read", "write"}), frozenset({"read"})), nonce)
+    return Envelope(
+        b"route-a", (frozenset({"read", "write"}), frozenset({"read"})), nonce
+    )
 
 
 class CanonicalEnvelopeTests(unittest.TestCase):
@@ -48,8 +56,12 @@ class CanonicalEnvelopeTests(unittest.TestCase):
         seen = []
         for carrier in ("quic", "email", "tor"):
             ok = verify_envelope(
-                env, b"sig", lambda msg, sig: seen.append(msg) or True,
-                carrier=carrier, revoked_signers=frozenset(), signer=b"s",
+                env,
+                b"sig",
+                lambda msg, sig: seen.append(msg) or True,
+                carrier=carrier,
+                revoked_signers=frozenset(),
+                signer=b"s",
                 replay=ReplayWindow(),
             )
             self.assertTrue(ok)
@@ -59,22 +71,62 @@ class CanonicalEnvelopeTests(unittest.TestCase):
         env = _env()
         replay = ReplayWindow()
         good = lambda msg, sig: True
-        self.assertTrue(verify_envelope(env, b"s", good, carrier="wss",
-                                        revoked_signers=frozenset(), signer=b"k",
-                                        replay=replay))
-        self.assertFalse(verify_envelope(env, b"s", good, carrier="wss",
-                                         revoked_signers=frozenset(), signer=b"k",
-                                         replay=replay))  # replay
+        self.assertTrue(
+            verify_envelope(
+                env,
+                b"s",
+                good,
+                carrier="wss",
+                revoked_signers=frozenset(),
+                signer=b"k",
+                replay=replay,
+            )
+        )
+        self.assertFalse(
+            verify_envelope(
+                env,
+                b"s",
+                good,
+                carrier="wss",
+                revoked_signers=frozenset(),
+                signer=b"k",
+                replay=replay,
+            )
+        )  # replay
         env2 = _env(b"n2")
-        self.assertFalse(verify_envelope(env2, b"s", good, carrier="wss",
-                                         revoked_signers=frozenset({b"k"}), signer=b"k",
-                                         replay=replay))  # revoked at receipt
-        self.assertFalse(verify_envelope(env2, b"s", lambda m, s: False, carrier="wss",
-                                         revoked_signers=frozenset(), signer=b"k",
-                                         replay=replay))  # forged: nonce not burned
-        self.assertTrue(verify_envelope(env2, b"s", good, carrier="wss",
-                                        revoked_signers=frozenset(), signer=b"k",
-                                        replay=replay))
+        self.assertFalse(
+            verify_envelope(
+                env2,
+                b"s",
+                good,
+                carrier="wss",
+                revoked_signers=frozenset({b"k"}),
+                signer=b"k",
+                replay=replay,
+            )
+        )  # revoked at receipt
+        self.assertFalse(
+            verify_envelope(
+                env2,
+                b"s",
+                lambda m, s: False,
+                carrier="wss",
+                revoked_signers=frozenset(),
+                signer=b"k",
+                replay=replay,
+            )
+        )  # forged: nonce not burned
+        self.assertTrue(
+            verify_envelope(
+                env2,
+                b"s",
+                good,
+                carrier="wss",
+                revoked_signers=frozenset(),
+                signer=b"k",
+                replay=replay,
+            )
+        )
 
     def test_replay_window_full_refuses_rather_than_forgets(self):
         window = ReplayWindow(cap=1)

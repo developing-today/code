@@ -1,6 +1,6 @@
 # Rogue FOV Dungeon (`rogue-fov-dungeon`)
 
-Pure turn-based 5-floor roguelike built for `roc-world`, `roc-web-wasm`, and `roc-stdio` (Refs `#26009`).
+Pure turn-based 5-floor roguelike built for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (Refs `#26009`).
 
 ## Features
 
@@ -21,7 +21,7 @@ Pure turn-based 5-floor roguelike built for `roc-world`, `roc-web-wasm`, and `ro
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `rogue-fov-dungeon` (web adapter route `/rogue-fov-dungeon`):
+`app.toml` declares the runtime contract for `rogue-fov-dungeon` (`version = "0.1.0"`, `[interfaces.web]` `mode = "adapter"`, `route = "/rogue-fov-dungeon"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
@@ -29,4 +29,13 @@ Pure turn-based 5-floor roguelike built for `roc-world`, `roc-web-wasm`, and `ro
 - **Purity & permissions:** `purity = "pure"`, `permissions = []`
 - **Host capability subscription (`wants`):** `game/Game.roc` returns `{}` (no host subscriptions or requests).
 
-Build each target from `pkgs/id` using `bash apps/rogue-fov-dungeon/program/build.sh`, `bash apps/rogue-fov-dungeon/web/build.sh`, and `bash apps/rogue-fov-dungeon/stdio/build.sh`.
+Test and build each target from `pkgs/id`:
+
+```sh
+# Run the 28 inline `expect` tests in game/Game.roc
+roc test apps/rogue-fov-dungeon/game/main.roc
+bash apps/rogue-fov-dungeon/program/build.sh
+bash apps/rogue-fov-dungeon/web/build.sh
+bash apps/rogue-fov-dungeon/stdio/build.sh
+node apps/rogue-fov-dungeon/test-web.mjs
+```

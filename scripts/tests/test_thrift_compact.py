@@ -1,4 +1,5 @@
 """Thrift Compact Protocol wire-vector tests (#25652)."""
+
 import importlib.util
 import sys
 import unittest
@@ -50,8 +51,7 @@ class ThriftCompactTest(unittest.TestCase):
         self.assertEqual(mod.struct_bool_field(1, 0, True), b"\x11")
         self.assertEqual(mod.struct_bool_field(1, 0, False), b"\x12")
         # Large delta: bare type byte + i16 field id, no value byte.
-        self.assertEqual(mod.struct_bool_field(100, 0, False),
-                         b"\x02\x00\x64")
+        self.assertEqual(mod.struct_bool_field(100, 0, False), b"\x02\x00\x64")
 
     def test_uvarint_truncation_rejected(self):
         with self.assertRaises(ValueError):

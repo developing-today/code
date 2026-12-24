@@ -194,6 +194,38 @@ LogicalClock := {}.{
         Err(_) => Err(Empty)
         Ok(first) => Ok(max_all(first, stamps))
     }
+
+    ## Return the least stamp in a non-empty list, or `Err(Empty)` when empty.
+    earliest_of : List(Stamp) -> Try(Stamp, [Empty])
+    earliest_of = |stamps| match List.get(stamps, 0) {
+        Err(_) => Err(Empty)
+        Ok(first) => Ok(min_all(first, stamps))
+    }
+
+    ## Return both the earliest and latest stamps in a non-empty list in one pass.
+    span : List(Stamp) -> Try({ earliest : Stamp, latest : Stamp }, [Empty])
+    span = |stamps| match List.get(stamps, 0) {
+        Err(_) => Err(Empty)
+        Ok(first) => Ok(List.fold(stamps, { earliest: first, latest: first }, |acc, stamp| {
+            earliest: min(acc.earliest, stamp),
+            latest: max(acc.latest, stamp),
+        }))
+    }
+
+    ## Subtract `delta` from `local.tick`, saturating at 0 while preserving `local.writer`.
+    retreat_saturating : Stamp, U64 -> Stamp
+    retreat_saturating = |local, delta| {
+        if delta >= local.tick { { ..local, tick: 0 } }
+        else { { ..local, tick: local.tick - delta } }
+    }
+
+    ## True when both stamps carry the same tick regardless of writer ID.
+    has_same_tick : Stamp, Stamp -> Bool
+    has_same_tick = |a, b| a.tick == b.tick
+
+    ## Observe a remote stamp and advance by one, saturating at U64 max instead of failing.
+    receive_saturating : Stamp, Stamp -> Stamp
+    receive_saturating = |local, remote| advance_saturating(merge(local, remote))
 }
 
 expect {
@@ -323,4 +355,40 @@ expect {
         and !LogicalClock.follows_or_equal(base, higher)
         and latest_empty
         and latest_ok
+}
+expect {
+    a = { tick: 3, writer: 9 }
+    b = { tick: 3, writer: 2 }
+    c = { tick: 12, writer: 5 }
+    max_remote = { tick: 18446744073709551615, writer: 1 }
+    earliest_empty = match LogicalClock.earliest_of([]) {
+        Err(Empty) => Bool.True
+        _ => Bool.False
+    }
+    earliest_ok = match LogicalClock.earliest_of([c, a, b]) {
+        Ok(s) => s.tick == 3 and s.writer == 2
+        Err(_) => Bool.False
+    }
+    span_empty = match LogicalClock.span([]) {
+        Err(Empty) => Bool.True
+        _ => Bool.False
+    }
+    span_ok = match LogicalClock.span([a, c, b]) {
+        Ok(r) => r.earliest.tick == 3 and r.earliest.writer == 2 and r.latest.tick == 12 and r.latest.writer == 5
+        Err(_) => Bool.False
+    }
+    ret_ok = LogicalClock.retreat_saturating(c, 5)
+    ret_zero = LogicalClock.retreat_saturating(a, 10)
+    rec_ok = LogicalClock.receive_saturating(a, c)
+    rec_sat = LogicalClock.receive_saturating(a, max_remote)
+    earliest_empty
+        and earliest_ok
+        and span_empty
+        and span_ok
+        and ret_ok.tick == 7 and ret_ok.writer == 5
+        and ret_zero.tick == 0 and ret_zero.writer == 9
+        and LogicalClock.has_same_tick(a, b)
+        and !LogicalClock.has_same_tick(a, c)
+        and rec_ok.tick == 13 and rec_ok.writer == 9
+        and rec_sat.tick == 18446744073709551615 and rec_sat.writer == 9
 }

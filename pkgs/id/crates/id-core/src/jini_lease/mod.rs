@@ -574,6 +574,7 @@ pub fn scope_digest_for(
 /// millisecond clock (`now_mono_ms`), preserving complete immunity to peer
 /// wall-clock skew. Half-open active interval: `[granted_at_mono_ms, deadline_mono_ms)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LocalLeaseWindow {
     /// Caller-supplied local monotonic timestamp (ms) when anchored.
     pub granted_at_mono_ms: u64,
@@ -779,6 +780,7 @@ impl LeaseFence {
 
 /// Wire-safe single-round lease request (`LE.2.1`, zero wall-clock timestamps).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeaseRequest {
     /// Proposed non-zero 128-bit lease identifier.
     pub lease_id: LeaseId,
@@ -803,6 +805,7 @@ pub struct LeaseRequest {
 /// Grantor policy controlling single-round TTL clamping, RTT safety margin,
 /// and renewal eligibility.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeaseNegotiationPolicy {
     /// Maximum granted TTL in milliseconds (`1..=MAX_LEASE_TTL_MS`).
     pub max_ttl_ms: u64,
@@ -868,6 +871,7 @@ const LEASE_GRANT_KEYS: &[&str] = &[
 
 /// Unsigned canonical wire payload of a granted distributed lease (zero wall-clock timestamps).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeaseGrant {
     /// Wire format version; must equal [`LEASE_WIRE_VERSION`].
     pub version: u64,
@@ -1160,3 +1164,90 @@ pub fn verify_ed25519_strict(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_hardening_tests {
+    use super::*;
+
+    #[test]
+    fn lease_core_wire_types_reject_unknown_fields() {
+        let win = LocalLeaseWindow::new(1_000, 5_000).unwrap();
+        let mut win_val = serde_json::to_value(win).unwrap();
+        assert_eq!(
+            serde_json::from_value::<LocalLeaseWindow>(win_val.clone()).unwrap(),
+            win
+        );
+        win_val
+            .as_object_mut()
+            .unwrap()
+            .insert("wall_clock".to_owned(), serde_json::json!(999));
+        assert!(serde_json::from_value::<LocalLeaseWindow>(win_val).is_err());
+
+        let policy = LeaseNegotiationPolicy {
+            max_ttl_ms: 60_000,
+            max_renew_ttl_ms: 30_000,
+            allow_renewal: true,
+            allow_delegated_renewal: true,
+            rtt_safety_margin_ms: 500,
+        };
+        let mut pol_val = serde_json::to_value(policy).unwrap();
+        assert_eq!(
+            serde_json::from_value::<LeaseNegotiationPolicy>(pol_val.clone()).unwrap(),
+            policy
+        );
+        pol_val
+            .as_object_mut()
+            .unwrap()
+            .insert("bypass_cap".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<LeaseNegotiationPolicy>(pol_val).is_err());
+
+        let req = LeaseRequest {
+            lease_id: LeaseId::new([1; 16]),
+            domain: LeaseDomain::Capability,
+            resource_id: "res-1".to_owned(),
+            scope_id: "scope-1".to_owned(),
+            scope_digest: [2; 32],
+            holder_pk: [3; 32],
+            requested_ttl_ms: 10_000,
+            renewable: true,
+            renewer_delegate_pk: None,
+        };
+        let mut req_val = serde_json::to_value(&req).unwrap();
+        assert_eq!(
+            serde_json::from_value::<LeaseRequest>(req_val.clone()).unwrap(),
+            req
+        );
+        req_val
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<LeaseRequest>(req_val).is_err());
+
+        let grant = LeaseGrant {
+            version: LEASE_WIRE_VERSION,
+            lease_id: LeaseId::new([1; 16]),
+            domain: LeaseDomain::Capability,
+            resource_id: "res-1".to_owned(),
+            scope_id: "scope-1".to_owned(),
+            scope_digest: [2; 32],
+            issuer_pk: [4; 32],
+            holder_pk: [3; 32],
+            epoch: 1,
+            granted_ttl_ms: 10_000,
+            renewable: true,
+            max_renew_ttl_ms: 10_000,
+            renewer_delegate_pk: None,
+        };
+        let mut grant_val = serde_json::to_value(&grant).unwrap();
+        assert_eq!(
+            serde_json::from_value::<LeaseGrant>(grant_val.clone()).unwrap(),
+            grant
+        );
+        grant_val
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_scope".to_owned(), serde_json::json!("*"));
+        assert!(serde_json::from_value::<LeaseGrant>(grant_val).is_err());
+    }
+}

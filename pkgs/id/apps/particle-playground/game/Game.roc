@@ -83,12 +83,6 @@ bumper = 2
 well : U64
 well = 3
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 ## Division that drops the fraction toward zero for either sign.
 cut : I64, I64 -> I64
 cut = |a, d| if a < 0 { 0 - ((0 - a) / d) } else { a / d }
@@ -117,7 +111,7 @@ strew = |difficulty, emitter, s|
     if s.placed >= rock_count(difficulty) {
         s
     } else {
-        pick = sample(s.rng, columns * (rows - 3))
+        pick = Rng.park_miller_sample(s.rng, columns * (rows - 3))
         c = pick.index + 2 * columns
         if (List.get(s.field, c) ?? 1) == 0 and c != emitter {
             strew(difficulty, emitter, { rng: pick.rng, field: List.set(s.field, c, rock) ?? s.field, placed: s.placed + 1 })
@@ -129,10 +123,10 @@ strew = |difficulty, emitter, s|
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
-    ex = sample(s + 1, 6)
-    ey = sample(ex.rng, 2)
+    ex = Rng.park_miller_sample(s + 1, 6)
+    ey = Rng.park_miller_sample(ex.rng, 2)
     emitter = (ey.index + 1) * columns + ex.index + 1
-    cx = sample(ey.rng, 8)
+    cx = Rng.park_miller_sample(ey.rng, 8)
     strewn = strew(difficulty, emitter, { rng: cx.rng, field: List.repeat(0, columns * rows), placed: 0 })
     {
         seed: s, difficulty, field: strewn.field, emitter, cup: columns - 2 - cup_width(difficulty) - cx.index, aim: 0, drag: 1,
@@ -178,8 +172,8 @@ centre = |cell| cell.to_i64_wrap() * unit + 8
 emit : Model -> Model
 emit = |m|
     if m.clock % 2 == 0 and m.supply > 0 and List.len(m.motes) < pool {
-        jx = sample(m.rng, 3)
-        jy = sample(jx.rng, 3)
+        jx = Rng.park_miller_sample(m.rng, 3)
+        jy = Rng.park_miller_sample(jx.rng, 3)
         x = centre(m.emitter % columns)
         y = centre(m.emitter / columns)
         mote = {

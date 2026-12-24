@@ -99,7 +99,7 @@ fresh_seat = |i| { name: seat_name(i), count: start_dice, dice: [], salt: "", co
 
 new_game : U64, U64 -> Model
 new_game = |seed, n| {
-    seats: List.map(seq(n), fresh_seat),
+    seats: List.map(RocList.indices(n), fresh_seat),
     viewer: "p1",
     phase: "roll",
     round: 1,
@@ -675,7 +675,7 @@ sha_round = |st, w, i| {
 
 sha_block : List(U64), List(U8) -> List(U64)
 sha_block = |hs, block| {
-    w = sha_schedule(List.map(seq(16), |i| word_at(block, i)))
+    w = sha_schedule(List.map(RocList.indices(16), |i| word_at(block, i)))
     hv = |k| List.get(hs, k) ?? 0
     start = { a: hv(0), b: hv(1), c: hv(2), d: hv(3), e: hv(4), f: hv(5), g: hv(6), h: hv(7) }
     out = sha_round(start, w, 0)
@@ -708,10 +708,6 @@ sha256_bytes = |bytes| {
 }
 
 # --- Small helpers ---------------------------------------------------------
-
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
 
 short_commit : Str -> Str
 short_commit = |commit| RocText.text_of(List.take_first(Str.to_utf8(commit), 16))

@@ -51,7 +51,7 @@ mod draw;
 mod tree;
 
 use draw::*;
-pub use draw::{draw_default_view_with_mux, render_screen_surface};
+pub use draw::{draw_default_view_with_mux, draw_three_pane, render_screen_surface};
 use tree::*;
 
 /// Ordered presets cycled by `'p'` in shell navigation mode.
@@ -87,6 +87,83 @@ fn explorer_regions(inner: Rect, open: bool) -> (Option<Rect>, Rect) {
     } else {
         (None, inner)
     }
+}
+
+/// Minimum width at which tree, list, and detail panes are all legible
+/// side by side (#26048). Below it only the focused pane is drawn.
+pub const THREE_PANE_MIN_WIDTH: u16 = 72;
+
+/// Focused pane of the three-pane world-mux layout (#26048). Tab cycles
+/// Tree -> List -> Detail -> Tree; BackTab cycles the reverse.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThreePaneFocus {
+    #[default]
+    Tree,
+    List,
+    Detail,
+}
+
+impl ThreePaneFocus {
+    /// Next pane in Tab order, wrapping from Detail back to Tree.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Tree => Self::List,
+            Self::List => Self::Detail,
+            Self::Detail => Self::Tree,
+        }
+    }
+
+    /// Previous pane in BackTab order, wrapping from Tree to Detail.
+    #[must_use]
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::Tree => Self::Detail,
+            Self::List => Self::Tree,
+            Self::Detail => Self::List,
+        }
+    }
+
+    /// Border title for this pane.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Tree => " Tree ",
+            Self::List => " List ",
+            Self::Detail => " Detail ",
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Tree => 0,
+            Self::List => 1,
+            Self::Detail => 2,
+        }
+    }
+}
+
+/// Geometry for the three-pane layout (#26048): `[tree, list, detail]`
+/// regions. At or above [`THREE_PANE_MIN_WIDTH`] (and at least three rows
+/// tall, so borders leave a content row) all three panes share the width;
+/// below that the layout collapses to the single focused pane filling
+/// `inner`, so focus is never drawn off-screen.
+#[must_use]
+pub fn three_pane_regions(inner: Rect, focus: ThreePaneFocus) -> [Option<Rect>; 3] {
+    if inner.width < THREE_PANE_MIN_WIDTH || inner.height < 3 {
+        let mut regions = [None, None, None];
+        if inner.width > 0 && inner.height > 0 {
+            regions[focus.index()] = Some(inner);
+        }
+        return regions;
+    }
+    let [tree, list, detail] = Layout::horizontal([
+        Constraint::Length(EXPLORER_SIDEBAR_COLS),
+        Constraint::Percentage(35),
+        Constraint::Fill(1),
+    ])
+    .areas(inner);
+    [Some(tree), Some(list), Some(detail)]
 }
 
 /// Sanitize an arbitrary `app_id` into a lowercase ASCII slug valid inside
@@ -2330,6 +2407,72 @@ mod tests {
         assert!(wide.iter().any(|row| row.contains("Workspace intact")));
         assert_eq!(mux.explorer_selected(), 17);
         mux.shutdown_all().await;
+    }
+
+    #[test]
+    fn three_pane_focus_cycles_in_tab_order() {
+        let order = [
+            ThreePaneFocus::Tree,
+            ThreePaneFocus::List,
+            ThreePaneFocus::Detail,
+            ThreePaneFocus::Tree,
+        ];
+        for pair in order.windows(2) {
+            assert_eq!(pair[0].next(), pair[1]);
+            assert_eq!(pair[1].prev(), pair[0]);
+        }
+    }
+
+    #[test]
+    fn three_pane_regions_split_wide_and_collapse_narrow() {
+        let wide = Rect::new(0, 0, 90, 10);
+        let [tree, list, detail] = three_pane_regions(wide, ThreePaneFocus::List);
+        let (tree, list, detail) = (tree.unwrap(), list.unwrap(), detail.unwrap());
+        assert_eq!(tree.width, EXPLORER_SIDEBAR_COLS);
+        assert_eq!(tree.x + tree.width, list.x);
+        assert_eq!(list.x + list.width, detail.x);
+        assert_eq!(detail.x + detail.width, wide.width);
+        let narrow = Rect::new(2, 3, THREE_PANE_MIN_WIDTH - 1, 10);
+        assert_eq!(
+            three_pane_regions(narrow, ThreePaneFocus::Detail),
+            [None, None, Some(narrow)]
+        );
+        assert_eq!(
+            three_pane_regions(Rect::new(0, 0, 90, 2), ThreePaneFocus::Tree),
+            [Some(Rect::new(0, 0, 90, 2)), None, None]
+        );
+        assert_eq!(three_pane_regions(Rect::new(0, 0, 0, 0), ThreePaneFocus::Tree), [None, None, None]);
+    }
+
+    #[test]
+    fn three_pane_draw_renders_all_panes_wide_and_focused_only_narrow() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let lines: [Vec<String>; 3] = [
+            vec!["world-a".to_owned()],
+            vec!["item-1".to_owned()],
+            vec!["detail-body".to_owned()],
+        ];
+        let render = |cols: u16, focus: ThreePaneFocus| {
+            let mut terminal = Terminal::new(TestBackend::new(cols, 8)).unwrap();
+            terminal
+                .draw(|frame| {
+                    let area = frame.area();
+                    draw_three_pane(frame, area, focus, [&lines[0], &lines[1], &lines[2]]);
+                })
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            (0..8)
+                .map(|row| (0..cols).map(|col| buf[(col, row)].symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let wide = render(90, ThreePaneFocus::List);
+        for needle in ["Tree", "List", "Detail", "world-a", "item-1", "detail-body"] {
+            assert!(wide.contains(needle), "wide render missing {needle}:\n{wide}");
+        }
+        let narrow = render(40, ThreePaneFocus::Detail);
+        assert!(narrow.contains("Detail") && narrow.contains("detail-body"));
+        assert!(!narrow.contains("world-a") && !narrow.contains("item-1"));
     }
 
     #[tokio::test]

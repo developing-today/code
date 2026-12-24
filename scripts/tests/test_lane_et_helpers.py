@@ -45,14 +45,18 @@ class PmAppsGate(unittest.TestCase):
     def test_wrong_port_and_unknown_server(self):
         self.assertIn("wrong-port", classify(server("grist", port=1))["problems"])
         with self.assertRaises(ValueError):
-            Server("nope", port=1, flake_unit_serves=True,
-                   data_home_bound=True, backup_covered=True,
-                   hand_unit_retired=False)
+            Server(
+                "nope",
+                port=1,
+                flake_unit_serves=True,
+                data_home_bound=True,
+                backup_covered=True,
+                hand_unit_retired=False,
+            )
 
 
 class JurisdictionSelect(unittest.TestCase):
-    STORES = [Store("s1", "u1", "US"), Store("s2", "u1", "EU"),
-              Store("s3", "u2", "US")]
+    STORES = [Store("s1", "u1", "US"), Store("s2", "u1", "EU"), Store("s3", "u2", "US")]
 
     def test_exact_jurisdiction_allows_own_store(self):
         v = select(self.STORES, user_id="u1", jurisdiction="EU")
@@ -60,8 +64,7 @@ class JurisdictionSelect(unittest.TestCase):
 
     def test_wrong_jurisdiction_denied_not_rerouted(self):
         v = select(self.STORES, user_id="u2", jurisdiction="EU")
-        self.assertEqual((v["decision"], v["reason"]),
-                         ("deny", "wrong-jurisdiction"))
+        self.assertEqual((v["decision"], v["reason"]), ("deny", "wrong-jurisdiction"))
 
     def test_unknown_jurisdiction_fails_closed(self):
         for j in (None, ""):
@@ -107,8 +110,12 @@ class AtlasQueryParams(unittest.TestCase):
 
 class DynamicFunctionSwap(unittest.TestCase):
     def cand(self, **kw):
-        base = dict(server_compiled=True, interface_hash="h1",
-                    expected_interface_hash="h1", budget_ms=50)
+        base = dict(
+            server_compiled=True,
+            interface_hash="h1",
+            expected_interface_hash="h1",
+            budget_ms=50,
+        )
         base.update(kw)
         return Candidate("fn", **base)
 
@@ -118,8 +125,9 @@ class DynamicFunctionSwap(unittest.TestCase):
 
     def test_precompiled_user_code_refused(self):
         v = decide(self.cand(server_compiled=False), at_tick_boundary=True)
-        self.assertEqual((v["decision"], v["reason"]),
-                         ("refuse", "not-server-compiled"))
+        self.assertEqual(
+            (v["decision"], v["reason"]), ("refuse", "not-server-compiled")
+        )
 
     def test_interface_mismatch_keeps_previous(self):
         v = decide(self.cand(interface_hash="h2"), at_tick_boundary=True)
@@ -129,8 +137,9 @@ class DynamicFunctionSwap(unittest.TestCase):
         v = decide(self.cand(budget_ms=None), at_tick_boundary=True)
         self.assertEqual(v["reason"], "no-isolation-budget")
         v = decide(self.cand(), at_tick_boundary=False)
-        self.assertEqual((v["decision"], v["reason"]),
-                         ("keep-previous", "await-tick-boundary"))
+        self.assertEqual(
+            (v["decision"], v["reason"]), ("keep-previous", "await-tick-boundary")
+        )
 
 
 if __name__ == "__main__":

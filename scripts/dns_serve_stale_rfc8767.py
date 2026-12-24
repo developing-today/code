@@ -10,6 +10,7 @@ TTL on stale replies. ACME/CA validation paths must bypass
 serve-stale entirely: a stale TXT/A answer during domain validation
 is a misissuance vector, not a resilience feature.
 """
+
 import sys
 
 # RFC 8767-aligned defaults (BIND/Unbound naming in comments):
@@ -19,15 +20,20 @@ import sys
 DEFAULTS = {
     "client_timeout_ms": 1800,
     "failure_recheck_s": 30,
-    "max_stale_s": 86400,       # one day
+    "max_stale_s": 86400,  # one day
     "stale_reply_ttl_s": 30,
 }
 
 # Purposes that must never receive stale answers.
-BYPASS_PURPOSES = frozenset({
-    "acme", "ca-validation", "certificate-validation",
-    "domain-validation", "dnssec-validation",
-})
+BYPASS_PURPOSES = frozenset(
+    {
+        "acme",
+        "ca-validation",
+        "certificate-validation",
+        "domain-validation",
+        "dnssec-validation",
+    }
+)
 
 
 def _int_field(cfg, name):
@@ -50,27 +56,32 @@ def validate_config(cfg):
     if not 100 <= client_ms <= 5000:
         errors.append(
             f"client_timeout_ms {client_ms} outside [100, 5000]: too "
-            "small stampedes upstream, too large defeats serve-stale")
+            "small stampedes upstream, too large defeats serve-stale"
+        )
     if not 1 <= recheck <= 300:
         errors.append(
             f"failure_recheck_s {recheck} outside [1, 300]: a failed "
-            "refresh must be retried, but not in a hot loop")
+            "refresh must be retried, but not in a hot loop"
+        )
     if not 60 <= max_stale <= 7 * 86400:
         errors.append(
             f"max_stale_s {max_stale} outside [60, {7 * 86400}]: stale "
-            "data needs a hard cap (RFC 8767 recommends a day)")
+            "data needs a hard cap (RFC 8767 recommends a day)"
+        )
     if max_stale <= recheck:
         errors.append("max_stale_s must exceed failure_recheck_s")
     if not 1 <= reply_ttl <= 300:
         errors.append(
             f"stale_reply_ttl_s {reply_ttl} outside [1, 300]: stale "
-            "replies must not be re-cached downstream for long")
+            "replies must not be re-cached downstream for long"
+        )
     if reply_ttl >= max_stale:
         errors.append("stale_reply_ttl_s must be below max_stale_s")
     if cfg.get("reset_ttl_on_serve"):
         errors.append(
             "resetting the TTL when serving stale lets records live "
-            "forever; the stale clock must keep running")
+            "forever; the stale clock must keep running"
+        )
     return errors
 
 
@@ -84,22 +95,28 @@ def decide(age_s, refresh_failed, purpose="general", cfg=None):
     if errors:
         return False, 0, f"invalid serve-stale config: {errors[0]}"
     if purpose in BYPASS_PURPOSES:
-        return False, 0, (
-            f"{purpose} must bypass serve-stale caches and resolve "
-            "fresh (stale answers are a validation bypass)")
+        return (
+            False,
+            0,
+            (
+                f"{purpose} must bypass serve-stale caches and resolve "
+                "fresh (stale answers are a validation bypass)"
+            ),
+        )
     if not refresh_failed:
         return False, 0, "upstream refresh has not failed; resolve fresh"
     max_stale = cfg.get("max_stale_s", DEFAULTS["max_stale_s"])
-    reply_ttl = cfg.get("stale_reply_ttl_s",
-                        DEFAULTS["stale_reply_ttl_s"])
+    reply_ttl = cfg.get("stale_reply_ttl_s", DEFAULTS["stale_reply_ttl_s"])
     if age_s < 0:
         return False, 0, "record is not stale yet"
     if age_s > max_stale:
-        return False, 0, (
-            f"record age {age_s}s exceeds max stale cap {max_stale}s")
+        return False, 0, (f"record age {age_s}s exceeds max stale cap {max_stale}s")
     remaining = max_stale - age_s
-    return True, min(reply_ttl, remaining), (
-        "serving stale within RFC 8767 bounds while refresh fails")
+    return (
+        True,
+        min(reply_ttl, remaining),
+        ("serving stale within RFC 8767 bounds while refresh fails"),
+    )
 
 
 def audit_paths(paths):
@@ -111,12 +128,14 @@ def audit_paths(paths):
     findings = {}
     for path in paths:
         errors = []
-        if path.get("purpose") in BYPASS_PURPOSES and \
-                path.get("uses_serve_stale_cache"):
+        if path.get("purpose") in BYPASS_PURPOSES and path.get(
+            "uses_serve_stale_cache"
+        ):
             errors.append(
                 f"{path['purpose']} path {path['name']!r} reads a "
                 "serve-stale cache; ACME/CA validation must resolve "
-                "fresh with serve-stale bypassed")
+                "fresh with serve-stale bypassed"
+            )
         if errors:
             findings[path["name"]] = errors
     return findings
@@ -130,8 +149,9 @@ def _self_check():
     assert serve and ttl == 30
     assert not decide(3600, True, purpose="acme")[0]
     assert not decide(90000, True)[0]
-    assert audit_paths([{"name": "le", "purpose": "acme",
-                         "uses_serve_stale_cache": True}])
+    assert audit_paths(
+        [{"name": "le", "purpose": "acme", "uses_serve_stale_cache": True}]
+    )
     print("dns_serve_stale_rfc8767: ok")
 
 

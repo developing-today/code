@@ -496,7 +496,7 @@ restore = |raw| match RocJson.decode(raw) {
             init(0)
         } else {
             input = Line.format_line(RocJson.get_string_or(obj, "input", ""))
-            inputs = List.map(RocJson.get_array_or(obj, "saved", []), |v| Line.format_line(json_as_str(v)))
+            inputs = List.map(RocJson.get_array_or(obj, "saved", []), |v| Line.format_line(RocJson.as_string_or(v, "")))
             current = if input == "" { Ok("") } else { recomputed(input) }
             saved = List.map(inputs, |s| { input: s, result: recomputed(s) ?? "" })
             if List.len(inputs) > max_saved or List.any(saved, |e| e.result == "") {
@@ -508,7 +508,7 @@ restore = |raw| match RocJson.decode(raw) {
                         input: input,
                         result: result,
                         saved: saved,
-                        journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
+                        journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(RocJson.as_string_or(v, ""))), max_journal),
                         steps: RocJson.get_u64_or(obj, "steps", 0),
                         last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY ohms-led-divider")),
                     }
@@ -527,15 +527,8 @@ at = |list, idx| List.get(list, idx) ?? 0
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
 
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
@@ -639,7 +632,7 @@ expect {
 }
 
 expect {
-    full = List.fold(seq(50), play(init(0), ["ohm v=1 r=1"]), |acc, _k| update(acc, 1, "save"))
+    full = List.fold(RocList.indices(50), play(init(0), ["ohm v=1 r=1"]), |acc, _k| update(acc, 1, "save"))
     List.len(full.saved) == 50
     and update(full, 1, "save").last_msg == "ERROR: saved_list_full 50"
 }

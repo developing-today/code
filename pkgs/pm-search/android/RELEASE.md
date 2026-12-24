@@ -2,18 +2,19 @@
 
 Change both values in [release.properties](release.properties) in the
 release PR — a higher Android version code and a higher three-part
-version. Merge to main, then push the tag `pm/v<versionName>` (fleet
-tag grammar, #5790). The
+version. Merge to main, then dispatch the
 [pm-search-release workflow](../../../.github/workflows/pm-search-release.yml)
+on main with `publish=true` (tag-push publication is disabled by
+`.github/ci-policy.md`; the workflow creates the `pm/v<versionName>`
+tag, fleet tag grammar #5790, as part of the release). It
 builds the unsigned release APK, signs and verifies it, and publishes
 the GitHub release `pm-v<versionName>` with three assets:
 `PM-<versionName>.apk`, `SHA256SUMS`, and `latest.json` (schema 1:
 package, versionCode, versionName, commit, sha256, size — the
 Launchpad's shape).
 
-A manual `workflow_dispatch` builds and uploads the same files as a
-workflow artifact without publishing; set `publish=true` to publish
-from a dispatch instead of a tag.
+A manual `workflow_dispatch` with the default `publish=false` builds
+and uploads the same files as a workflow artifact without publishing.
 
 ## Signing
 

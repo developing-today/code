@@ -6,7 +6,7 @@ ID has five distinct configuration surfaces, and they are not interchangeable:
 
 | Surface                          | Form                                    | Who reads it                                       |
 | -------------------------------- | --------------------------------------- | -------------------------------------------------- |
-| Environment variables            | Process environment, 97 named variables | The `id` binary, its crates, benches and tests     |
+| Environment variables            | Process environment, 122 named variables | The `id` binary, its crates, benches and tests     |
 | The `id-config` v1 document      | JSON, parsed in memory                  | The `id-config` crate; no file location, no loader |
 | The server-config file           | TOML, operator-chosen path              | `id serve --server-config <path>`                  |
 | Embedded `defaults.json`         | JSON, compiled into the binary          | Serve/peers discovery and web bindings             |
@@ -76,16 +76,21 @@ ID has five distinct configuration surfaces, and they are not interchangeable:
 
 Notes on the logging set: an unrecognised `ID_LOG_FORMAT` or `ID_LOG_TZ` value, or a log file that cannot be opened, warns on stderr and logging continues without that piece. Blank flag and environment values count as unset in log-level resolution.
 
-### Bench variables (21), by family
+### Bench variables (46), by family
 
-All are read only by `benches/world_bench.rs`.
+All are read only by `benches/world_bench.rs` and its submodules under `benches/world_bench/` (plus `src/bench_ack_mode.rs` for the ack-mode helper).
 
 | Family              | Variables                                                                                                                                                                                                                                                                          | Default behaviour                                      |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | Guest burn / frames | `ID_BENCH_GUEST_BURN_CONCURRENCY`, `ID_BENCH_FRAME_EVENTS`                                                                                                                                                                                                                         | Helper-parsed; unset means the committed bench value.  |
 | Provenance          | `ID_BENCH_MACHINE_CLASS` (default `fleet-laptop`), `ID_BENCH_GIT_SHA` (falls back to `GITHUB_SHA`, then a computed value), `GITHUB_SHA`, `ID_BENCH_TOOLCHAIN` (default `unknown`), `ID_BENCH_RESULTS` (default `results.jsonl`)                                                    | As stated.                                             |
-| Many-worlds         | `ID_BENCH_MW_IDLE_WORLDS` (`1000`), `ID_BENCH_MW_ACTIVE_WORLDS` (`100`), `ID_BENCH_MW_EVENTS_PER_SECOND` (`20`), `ID_BENCH_MW_DURATION_SECS` (`10`), `ID_BENCH_MW_JOURNAL_ACK_MODE` (`sync` default; `batched`, `async` — read in `src/bench_ack_mode.rs`, used only by the bench) | Parsed by one helper with the stated literal defaults. |
+| Many-worlds         | `ID_BENCH_MW_IDLE_WORLDS` (`1000`), `ID_BENCH_MW_ACTIVE_WORLDS` (`100`), `ID_BENCH_MW_EVENTS_PER_SECOND` (`20`), `ID_BENCH_MW_DURATION_SECS` (`10`), `ID_BENCH_MW_MAX_OPEN_WORLDS` (`HubLimits::default().max_open_worlds`, `256`), `ID_BENCH_MW_MAX_SESSIONS` (`HubLimits::default().max_sessions`, `1024`), `ID_BENCH_MW_GUEST_BURN_CONCURRENCY` (`RuntimeLimits::default().guest_burn_concurrency`, `0`), `ID_BENCH_MW_JOURNAL_ACK_MODE` (`sync` default; `batched`, `async` — read in `src/bench_ack_mode.rs`, used only by the bench) | Parsed by one helper with the stated literal defaults. |
 | Stress              | `ID_BENCH_STRESS_TIER`, `ID_BENCH_STRESS_SEED`, `ID_BENCH_STRESS_OUT`, `ID_BENCH_STRESS_MEM_PART` (`all`), `ID_BENCH_STRESS_IDLE_WORLDS`, `ID_BENCH_STRESS_ACTIVE_WORLDS`, `ID_BENCH_STRESS_ACTIVE_EVENTS`, `ID_BENCH_STRESS_HOT_EVENTS`, `ID_BENCH_STRESS_HOT_MEMBERS`            | Parsed by one helper with a per-tier default.          |
+| Hot world / replay  | `ID_BENCH_HWS_MEMBERS` (`64`), `ID_BENCH_HWS_SENDERS` (`8`), `ID_BENCH_HWS_INPUTS_PER_SECOND` (`20`), `ID_BENCH_HWS_DURATION_SECS` (`30`), `ID_BENCH_HWS_JOURNAL_ACK_MODE` (`batched` default; `sync`, `async`), `ID_BENCH_REPLAY_ENTRIES` (`1_000_000`)                               | Read in `benches/world_bench/load_workloads.rs` with the stated defaults. |
+| Blob GC partition   | `ID_BENCH_GC_REQUIRE_ALL` (`0`; `1` requires all), `ID_BENCH_GC_BLOBS` (`10_240`, min `20`), `ID_BENCH_GC_PARTITION_TICKS` (`500`, min `20`), `ID_BENCH_GC_EVERY` (`50`, min `1`), `ID_BENCH_GC_GRACE_PCTS` (`25,50,100,200`, or `100` when `ID_BENCH_GC_REQUIRE_ALL=1`), `ID_BENCH_GC_LINK_MIB` (`1024`, min `1`) | Read in `benches/world_bench/blob_gc_partition.rs` (`--quick` uses reduced fixture sizes). |
+| Graph query fanout  | `ID_BENCH_GQ_ASSERTIONS` (`10000,100000,1000000`), `ID_BENCH_GQ_QUERIES` (`40`, min `1`), `ID_BENCH_GQ_UNBOUNDED_MAX` (`100_000`)                                                                                                                                                 | Read in `benches/world_bench/graph_query_fanout.rs` (`--quick` uses `2000` assertions and `8` queries). |
+| Namespace resolution | `ID_BENCH_NS_ENTRIES` (`1000,10000,100000`), `ID_BENCH_NS_QUERIES` (`200`, min `1`), `ID_BENCH_NS_BROWSES` (`5`, min `1`), `ID_BENCH_NS_ATTRIBUTED` (`20`, min `1`)                                                                                                                | Read in `benches/world_bench/namespace_resolution.rs` (`--quick` uses reduced counts). |
+| WAN roundtrip       | `ID_BENCH_WAN_RENDEZVOUS` (required path), `ID_BENCH_WAN_DONE` (required path), `ID_BENCH_WAN_WAIT_SECS` (`1800`)                                                                                                                                                                 | Read in `benches/world_bench/roundtrip.rs`; host and client coordinate via the rendezvous/done files. |
 
 ### Test variables (23), by family
 

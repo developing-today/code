@@ -23,12 +23,14 @@ device, since a saved seed lets anyone reconstruct the cards.
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/coral-casino-web.wasm"`.
+Declared in `app.toml` (`id = "coral-casino"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/coral-casino"`):
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/coral-casino-web.wasm"`).
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{"v":1,"subscribe":[],"requests":[]}"`).
+- **Build & test:** From `pkgs/id/apps/coral-casino/` inside `nix develop ./pkgs/id` (`program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc
+roc test game/main.roc  # 28 inline expect checks in game/Game.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

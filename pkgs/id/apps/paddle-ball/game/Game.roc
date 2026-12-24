@@ -352,12 +352,6 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "paddle-ball attempted to encode an invalid or oversized JSON value"
 }
 
-field = |value, name|
-    match RocJson.get(value, name) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 ## A non-negative integer field; 255 when absent or not a U64.
 
 ## A decimal digit at `index`; 99 when it is not a digit.

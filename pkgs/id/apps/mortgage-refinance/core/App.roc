@@ -46,9 +46,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Both loans are fixed-rate with monthly payments of principal and interest; taxes and insurance are left out. ${help}", { reset: init, example, apply })
 
@@ -65,35 +62,32 @@ init = |_seed| { lines: [], command: "", message: help, ok: Bool.True }
 example : Model -> Model
 example = |model| apply(model, ["refi", "300000", "7", "6", "6000"])
 
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
-
 apply : Model, List(Str) -> Model
-apply = |model, words| match arg(words, 0) {
+apply = |model, words| match Commands.arg(words, 0) {
     "refi" => refi(model, words)
-    _ => fail(model, help)
+    _ => Commands.fail(model, help)
 }
 
 ## Rates are thousandths of a percent and money is cents throughout.
 refi : Model, List(Str) -> Model
 refi = |model, words| {
     count = List.len(words)
-    balance = money(arg(words, 1))
-    old_rate = number(arg(words, 2), 3)
-    new_rate = number(arg(words, 3), 3)
-    costs = money(arg(words, 4))
-    years_left = if count >= 6 { number(arg(words, 5), 0) } else { 30 }
-    new_years = if count == 7 { number(arg(words, 6), 0) } else { years_left }
+    balance = money(Commands.arg(words, 1))
+    old_rate = number(Commands.arg(words, 2), 3)
+    new_rate = number(Commands.arg(words, 3), 3)
+    costs = money(Commands.arg(words, 4))
+    years_left = if count >= 6 { number(Commands.arg(words, 5), 0) } else { 30 }
+    new_years = if count == 7 { number(Commands.arg(words, 6), 0) } else { years_left }
     if count < 5 or count > 7 {
-        fail(model, help)
+        Commands.fail(model, help)
     } else if balance < 100 or balance > 1000000000 {
-        fail(model, "Use a loan balance from $1 to $10,000,000, like 300000 or 300,000.50.")
+        Commands.fail(model, "Use a loan balance from $1 to $10,000,000, like 300000 or 300,000.50.")
     } else if old_rate > 25000 or new_rate > 25000 {
-        fail(model, "Use yearly rates from 0 to 25 percent with up to 3 decimals, like 6.125.")
+        Commands.fail(model, "Use yearly rates from 0 to 25 percent with up to 3 decimals, like 6.125.")
     } else if costs > 100000000 {
-        fail(model, "Use closing costs from $0 to $1,000,000.")
+        Commands.fail(model, "Use closing costs from $0 to $1,000,000.")
     } else if years_left < 1 or years_left > 50 or new_years < 1 or new_years > 50 {
-        fail(model, "Use whole loan terms from 1 to 50 years.")
+        Commands.fail(model, "Use whole loan terms from 1 to 50 years.")
     } else {
         {
             lines: compare(balance, old_rate, new_rate, costs, years_left * 12, new_years * 12),

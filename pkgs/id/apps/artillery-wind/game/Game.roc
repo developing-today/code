@@ -133,12 +133,6 @@ near = |a, b| gap(a, b) <= 1
 
 ## ---- seeded field --------------------------------------------------------------
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 ## Two seeded hills on a flat plain, each a stepped tent.
 hill : U64, U64, U64 -> U64
 hill = |x, centre, height| {
@@ -149,15 +143,15 @@ hill = |x, centre, height| {
 start : U64, U64 -> Model
 start = |seed, difficulty| {
     s = seed % seed_count
-    c1 = sample(s + 1, 8)
-    c2 = sample(c1.rng, 8)
-    a1 = sample(c2.rng, 5)
-    a2 = sample(a1.rng, 5)
+    c1 = Rng.park_miller_sample(s + 1, 8)
+    c2 = Rng.park_miller_sample(c1.rng, 8)
+    a1 = Rng.park_miller_sample(c2.rng, 5)
+    a2 = Rng.park_miller_sample(a1.rng, 5)
     heights = List.map(RocList.indices(columns), |x| {
         raised = 3 + hill(x, c1.index + 12, a1.index + 4) + hill(x, c2.index + 21, a2.index + 4)
         if raised > 13 { 13 } else { raised }
     })
-    wind = sample(a2.rng, 7)
+    wind = Rng.park_miller_sample(a2.rng, 7)
     {
         seed: s, difficulty, heights, rng: wind.rng, wind: wind.index,
         angle: 6, power: 20, volley: 1, trail: [], cpu_angle: 0, cpu_power: 0, points: 0,
@@ -182,7 +176,7 @@ cpu_pick : Model, List(U64) -> { rng : U64, pick : Pick }
 cpu_pick = |m, heights| {
     spread = if m.difficulty == 1 { 8 } else if m.difficulty == 2 { 6 } else { 4 }
     off = if spread > m.volley - 1 { spread - (m.volley - 1) } else { 0 }
-    side = sample(m.rng, 2)
+    side = Rng.park_miller_sample(m.rng, 2)
     aim = if side.index == 0 { own_column + off } else if own_column > off { own_column - off } else { 0 }
     chosen = List.fold(RocList.indices(13), { distance: 999, angle: 6, power: 20 }, |best, a|
         List.fold(RocList.indices(21), best, |inner, k| {
@@ -217,7 +211,7 @@ fire = |m0| {
             winning({ ..after, heights: dug }, "The enemy shelled itself.")
         } else {
             heights = if reply.impact == missing { dug } else { crater(dug, reply.impact) }
-            gust = sample(answer.rng, 7)
+            gust = Rng.park_miller_sample(answer.rng, 7)
             settled = { ..after, heights, rng: gust.rng, wind: gust.index }
             if m.volley >= volley_limit {
                 { ..settled, phase: "lost", notice: "Out of shells. Reset to retry." }

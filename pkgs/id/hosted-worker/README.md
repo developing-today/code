@@ -34,9 +34,15 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   their own and are refused when they disagree with the resolved
   record; no configured directory fails closed for every request.
   The binding ceremony itself lives in
-  `pkgs/id/src/hosted_binding.rs`. The front door strips
-  client-supplied internal headers (and the credential itself) and
-  forwards to the per-tenant Durable Object.
+  `pkgs/id/src/hosted_binding.rs`. Before caller auth it serves
+  unauthenticated read-only diagnostics on
+  `GET|HEAD /v1/capabilities` (`src/capabilities.ts`, #28660) alongside
+  the dedicated internal rebind, tenancy, and migration-operator
+  branches. After auth and registry checks, `/v1/publications/*` routes
+  to the jurisdiction's `PublicPlaneDO` (`src/public-plane-do.ts`,
+  #12807); otherwise the front door strips client-supplied internal
+  headers (and the credential itself) and forwards to the per-tenant
+  Durable Object.
 - `src/routing.ts` — the only module that touches the raw `USERS`
   namespace. Objects are named by the stable `binding_id` minted at
   binding time (32 lowercase hex chars) — never email, never a provider
@@ -310,10 +316,14 @@ ever appears. See `tenancy/README.md`.
 
 After the login service has verified provider identity and the
 client-held ID-key proof, it can create the first account and binding
-with `POST /v1/internal/tenancy/initial-binding`. The request uses the
-central registry's account and binding fields; configure
-`TENANCY_REGISTRY_WRITE_TOKEN` only for that trusted service. The route
-is disabled when the token is absent and writes through `TenancyRegistry`.
+with `POST /v1/internal/tenancy/initial-binding` and inspect registry
+rows via `GET /v1/internal/tenancy/account` and
+`GET /v1/internal/tenancy/binding` (`src/initial-binding-route.ts`).
+Requests use the central registry's account and binding fields;
+configure `TENANCY_REGISTRY_WRITE_TOKEN` only for that trusted service.
+These routes are disabled when the token is absent, return `405
+method_not_allowed` on wrong methods, and operate through
+`TenancyRegistry`.
 
 The binding service can publish a completed rebind with
 `POST /v1/internal/bindings/rebind`, using the snake_case
@@ -326,12 +336,17 @@ without that pinned key, the route stays closed.
   object per tenant, named by `binding_id`, implementing the design
   §4 provisioning state machine over the `tenant_db` row —
   `requested → db_creating → db_ready → active`, suspension,
-  export-only, and two-phase deletion (credential revocation,
-  cooling-off window, drop, tombstone). Creation is intent-first
+  export-only, two-phase deletion (credential revocation,
+  cooling-off window, drop, tombstone), and platform D1 event-log
+  residency cutover (`POST /v1/tenant/event-log/flip`). Creation is intent-first
   under a deterministic request id, so concurrent sign-ups create
   exactly one database; every step checks the actor §4 names for
-  it. Bound as `TENANT_OPS` in `wrangler.toml` but not routed by
-  the front door — the tenancy Worker drives it. The Turso
+  it. Bound as `TENANT_OPS` in `wrangler.toml` and
+  `wrangler.deploy.toml`; the front door routes owner-scoped
+  `/v1/tenant` and `/v1/tenant/*` calls to it (#15481), minting the
+  owner actor from the authenticated binding and failing closed
+  (`503 tenant_ops_unavailable`) when unconfigured (operator and
+  platform roles are never minted at the front door). The Turso
   management API sits behind a provider seam; unconfigured, it
   fails closed. `test/tenant-ops.test.ts` exercises the machine
   against the real tenancy migrations.
@@ -466,9 +481,12 @@ review round — not the permanent currency service:
 - `ledger.ts` — in-process ledger stub behind the gateway interface
   (TigerBeetle-shaped semantics: unique request IDs,
   `exists_with_different_fields`, two-phase holds, watermarks).
-- `gateway.ts` — single-process stub gateway, the only ledger
-  client: transfers, holds + post/void, gateway-signed balance
-  snapshots (server-scoped, token admin key), request-ID lookup,
+- `gateway.ts` — single-process stub gateway (in-package PoC surface,
+  not routed by `src/worker.ts`), the only ledger client: serves
+  `POST /v1/transfers`, `POST /v1/holds`, `POST /v1/holds/{id}/post`,
+  `POST /v1/holds/{id}/void`, `GET /v1/balances/{account}`
+  (gateway-signed, server-scoped snapshots), and `GET /v1/transfers/{id}`
+  (request-ID lookup; `404 transfer_not_found` when unknown), plus
   bilateral signed double-entry for cross-server transfers.
 - `relay.ts` — the hosted-edition UserDO relay: persists
   {request ID, intent hash, state} before the gateway fetch, caches

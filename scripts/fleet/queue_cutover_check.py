@@ -67,6 +67,9 @@ FROM events WHERE worker_id='fleet-fetcher' AND kind='snapshot_refresh'
 """
 
 
+CHECK_KEYS = ("cadence", "systemd", "writes", "watermarks", "heads")
+
+
 def evidence(read):
     events = read(REFRESH)
     snapshots = {s["repo"]: s for s in read(SNAPSHOTS)}
@@ -87,32 +90,66 @@ def evidence(read):
         "heads": True,
     }
     for index, row in enumerate(events):
-        detail = json.loads(row["detail"])
+        # A malformed/non-object detail is a failed tick, not a
+        # crash (#30093): json.loads raising here hid which check
+        # failed behind a traceback. {} fails systemd/writes/
+        # watermarks below by name.
+        try:
+            detail = json.loads(row["detail"])
+        except (TypeError, ValueError):
+            detail = {}
+        if not isinstance(detail, dict):
+            detail = {}
         checks["systemd"] &= detail.get("systemd_invocation") is True
         checks["watermarks"] &= detail.get("watermark_current") is True
         if index == 0:
             checks["watermarks"] &= detail.get("at") == watermark[0]["stamp"]
         repos = detail.get("repos", {})
+        if not isinstance(repos, dict):
+            repos = {}
         for repo in REPOS:
             result = repos.get(repo, {})
+            if not isinstance(result, dict):
+                result = {}
             head = result.get("head_sha")
             checks["writes"] &= result.get("write_ok") is True and bool(
                 re.fullmatch("[0-9a-f]{40}", head or "")
             )
             if index == 0:
                 snap = snapshots.get(repo, {})
+                fetched = snap.get("fetched")
                 newer_hook = (
                     snap.get("fetch_source") == "webhook"
-                    and snap.get("fetched", 0) > row["ts"]
+                    and isinstance(fetched, (int, float))
+                    and fetched > row["ts"]
                     and bool(re.fullmatch("[0-9a-f]{40}", snap.get("head_sha") or ""))
                 )
                 checks["heads"] &= newer_hook or (
                     snap.get("head_sha") == head and snap.get("fetched") == row["ts"]
                 )
-    checks["recent_timer_series"] = all(
-        checks[key] for key in ("cadence", "systemd", "writes", "watermarks", "heads")
-    )
+    checks["recent_timer_series"] = all(checks[key] for key in CHECK_KEYS)
     return checks
+
+
+def failure_summary(report):
+    """Name the failed sub-checks (#30093).
+
+    The bare "Pending three fresh systemd refreshes on D1" hid
+    whether the blocker was staleness (cadence), systemd provenance,
+    repo writes, watermarks, or snapshot heads — operators had to
+    re-read the JSON line above the error to tell a dead laptop
+    timer from a write-path break.
+    """
+    failed = [key for key in CHECK_KEYS if not report.get(key)]
+    age = report.get("latest_age_seconds")
+    age_text = (
+        f"latest refresh {age}s old" if isinstance(age, int) else "no refresh events"
+    )
+    return (
+        "Pending three fresh systemd refreshes on D1 — failed checks: "
+        + (", ".join(failed) if failed else "none named")
+        + f" ({age_text}, events={report.get('events', 0)})"
+    )
 
 
 def main(argv=None):
@@ -121,8 +158,22 @@ def main(argv=None):
     plane = parser.parse_args(argv).plane
     cf = os.environ.get("CLOUDFLARE_API_TOKEN")
     turso = os.environ.get("TURSO_FLEET_QUEUE_RW_TOKEN")
-    if not cf or (plane == "legacy" and not turso):
-        sys.exit("Missing Actions credential for " + plane)
+    missing = []
+    if not cf:
+        missing.append("CLOUDFLARE_API_TOKEN")
+    if plane == "legacy" and not turso:
+        missing.append("TURSO_FLEET_QUEUE_RW_TOKEN")
+    if missing:
+        # Name the missing secret(s) (#30093): the bare "Missing Actions
+        # credential" left operators guessing which of the two to
+        # provision. Names only — never values.
+        sys.exit(
+            "Missing Actions credential(s) for "
+            + plane
+            + ": "
+            + ", ".join(missing)
+            + " (provision in the pm-store-migrations environment / repo secrets)"
+        )
     if plane == "d1":
 
         def read(sql):
@@ -135,7 +186,7 @@ def main(argv=None):
         report = evidence(read)
         print("snapshot_checks", json.dumps(report))
         if not report["recent_timer_series"]:
-            sys.exit("Pending three fresh systemd refreshes on D1")
+            sys.exit(failure_summary(report))
     else:
         ((count, last, recent),) = parity._read_turso(LEGACY, turso)
         print(

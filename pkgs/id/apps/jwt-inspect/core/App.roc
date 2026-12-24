@@ -131,16 +131,13 @@ sample = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZ
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, limit) {
-    TooLong => fail(model, "Use at most 8192 bytes. Enter help for an example.")
-    Multiline => fail(model, "Paste the token on one line.")
+    TooLong => Commands.fail(model, "Use at most 8192 bytes. Enter help for an example.")
+    Multiline => Commands.fail(model, "Paste the token on one line.")
     Help => { ..model, ok: Bool.True, message: help }
     Reset => init(0)
     Example => show({ ..model, now: At(1797292800), token: sample }, model, Bool.False, "", "")
     Submit(words) => apply(model, words)
 }
-
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
 
 Action : [
     Ready(Model),
@@ -155,28 +152,28 @@ apply = |model, words| {
             token = if Commands.arg(words, 1) == "Bearer" { Commands.arg(words, 2) } else { Commands.arg(words, 1) }
             extra = if Commands.arg(words, 1) == "Bearer" { 3 } else { 2 }
             if token == "" {
-                Ready(fail(model, "Enter decode and the token, like decode ${sample}."))
+                Ready(Commands.fail(model, "Enter decode and the token, like decode ${sample}."))
             } else if List.len(words) > extra {
-                Ready(fail(model, "A JWT has no spaces: paste it as one word."))
+                Ready(Commands.fail(model, "A JWT has no spaces: paste it as one word."))
             } else {
                 Refresh({ next: { ..model, token }, force_ws: Bool.False, ws_cmd: "", msg_prefix: "" })
             }
         }
         "now" => match moment(Commands.arg(words, 1)) {
             Ok(seconds) => if List.len(words) > 2 {
-                Ready(fail(model, "Give now one date, like now 2026-12-15."))
+                Ready(Commands.fail(model, "Give now one date, like now 2026-12-15."))
             } else {
                 Refresh({ next: { ..model, now: At(seconds) }, force_ws: Bool.False, ws_cmd: "", msg_prefix: "" })
             }
-            Err(_) => Ready(fail(model, "Give now a date from 1970 to 9999 as 2026-12-15 or 2026-12-15T08:30:00Z, or Unix seconds like 1797292800."))
+            Err(_) => Ready(Commands.fail(model, "Give now a date from 1970 to 9999 as 2026-12-15 or 2026-12-15T08:30:00Z, or Unix seconds like 1797292800."))
         }
         "leeway" => {
             if List.len(words) != 2 {
-                Ready(fail(model, "Use leeway <seconds> from 0 to 3600."))
+                Ready(Commands.fail(model, "Use leeway <seconds> from 0 to 3600."))
             } else {
                 match number(Str.to_utf8(Commands.arg(words, 1))) {
                     Ok(secs) if secs <= 3600 => Refresh({ next: { ..model, leeway: secs }, force_ws: Bool.True, ws_cmd: "leeway ${secs.to_str()}", msg_prefix: "" })
-                    _ => Ready(fail(model, "Give leeway as whole seconds from 0 to 3600."))
+                    _ => Ready(Commands.fail(model, "Give leeway as whole seconds from 0 to 3600."))
                 }
             }
         }
@@ -185,11 +182,11 @@ apply = |model, words| {
         "save" => {
             pname = Commands.arg(words, 1)
             if List.len(words) != 2 or !is_valid_name(pname) {
-                Ready(fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or .."))
+                Ready(Commands.fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or .."))
             } else if model.token == "" {
-                Ready(fail(model, "Decode a token before saving a preset."))
+                Ready(Commands.fail(model, "Decode a token before saving a preset."))
             } else if !List.any(model.presets, |p| p.name == pname) and List.len(model.presets) >= max_presets {
-                Ready(fail(model, "At most 16 presets can be saved. Use unsave <name> first."))
+                Ready(Commands.fail(model, "At most 16 presets can be saved. Use unsave <name> first."))
             } else {
                 presets = if List.any(model.presets, |p| p.name == pname) {
                     List.map(model.presets, |p| if p.name == pname { { name: pname, command: model.token } } else { p })
@@ -202,17 +199,17 @@ apply = |model, words| {
         "load" => {
             pname = Commands.arg(words, 1)
             if List.len(words) != 2 {
-                Ready(fail(model, "Use load <name> to load a saved JWT preset."))
+                Ready(Commands.fail(model, "Use load <name> to load a saved JWT preset."))
             } else {
                 match List.find_first(model.presets, |p| p.name == pname) {
-                    Err(_) => Ready(fail(model, "No saved preset named '${pname}'."))
+                    Err(_) => Ready(Commands.fail(model, "No saved preset named '${pname}'."))
                     Ok(found) => Refresh({ next: { ..model, token: found.command }, force_ws: Bool.True, ws_cmd: "load ${pname}", msg_prefix: "Loaded preset '${pname}': " })
                 }
             }
         }
         "presets" => {
             if List.len(words) != 1 {
-                Ready(fail(model, "Enter presets on its own."))
+                Ready(Commands.fail(model, "Enter presets on its own."))
             } else if List.is_empty(model.presets) {
                 Ready({ ..model, lines: ["No saved presets."], ok: Bool.True, message: "No saved presets yet. Use save <name>." })
             } else {
@@ -223,9 +220,9 @@ apply = |model, words| {
         "unsave" => {
             pname = Commands.arg(words, 1)
             if List.len(words) != 2 {
-                Ready(fail(model, "Use unsave <name> to remove a preset."))
+                Ready(Commands.fail(model, "Use unsave <name> to remove a preset."))
             } else if !List.any(model.presets, |p| p.name == pname) {
-                Ready(fail(model, "No saved preset named '${pname}'."))
+                Ready(Commands.fail(model, "No saved preset named '${pname}'."))
             } else {
                 next_presets = List.keep_if(model.presets, |p| p.name != pname)
                 Ready(bump_ws({ ..model, presets: next_presets, ok: Bool.True, message: "Removed preset '${pname}'." }, "unsave ${pname}"))
@@ -233,7 +230,7 @@ apply = |model, words| {
         }
         "history" => {
             if List.len(words) != 1 {
-                Ready(fail(model, "Enter history on its own."))
+                Ready(Commands.fail(model, "Enter history on its own."))
             } else {
                 hist = effective_history(model)
                 if List.is_empty(hist) {
@@ -244,9 +241,9 @@ apply = |model, words| {
                 }
             }
         }
-        "pin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { fail(model, "Enter pin on its own.") })
-        "unpin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { fail(model, "Enter unpin on its own.") })
-        _ => Ready(fail(model, help))
+        "pin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") })
+        "unpin" => Ready(if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") })
+        _ => Ready(Commands.fail(model, help))
     }
     match action {
         Ready(m) => m
@@ -273,7 +270,7 @@ show = |next, before, force_ws, ws_cmd, msg_prefix| {
                     updated
                 }
             }
-            Err(message) => fail(before, message)
+            Err(message) => Commands.fail(before, message)
         }
     }
 }
@@ -373,9 +370,9 @@ audit_warnings = |header, payload, sig_len, now, leeway| {
 run_lint : Model, List(Str) -> Model
 run_lint = |model, words| {
     if List.len(words) != 1 {
-        fail(model, "Enter lint or audit on its own after decoding a token.")
+        Commands.fail(model, "Enter lint or audit on its own after decoding a token.")
     } else if model.token == "" {
-        fail(model, "Decode a token first before running lint.")
+        Commands.fail(model, "Decode a token first before running lint.")
     } else {
         ws = model.warnings
         out = if List.is_empty(ws) {
@@ -410,10 +407,10 @@ decode_pair_loop = |toks, i, acc| match List.get(toks, i) {
 run_diff : Model, List(Str) -> Model
 run_diff = |model, words| {
     if List.len(words) != 3 {
-        fail(model, "Use diff <jwtA> <jwtB> to compare two JWTs.")
+        Commands.fail(model, "Use diff <jwtA> <jwtB> to compare two JWTs.")
     } else {
         match decode_pair_loop([Commands.arg(words, 1), Commands.arg(words, 2)], 0, []) {
-            Err(e) => fail(model, e)
+            Err(e) => Commands.fail(model, e)
             Ok([pa, pb]) => {
                 hd = diff_members("header", pa.header.members, pb.header.members)
                 pd = diff_members("payload", pa.payload.members, pb.payload.members)
@@ -425,7 +422,7 @@ run_diff = |model, words| {
                 }
                 bump_ws({ ..model, lines: out, ok: Bool.True, message: "Compared two JWTs (${List.len(all_diffs).to_str()} diff(s))." }, "diff")
             }
-            Ok(_) => fail(model, "Use diff <jwtA> <jwtB> to compare two JWTs.")
+            Ok(_) => Commands.fail(model, "Use diff <jwtA> <jwtB> to compare two JWTs.")
         }
     }
 }

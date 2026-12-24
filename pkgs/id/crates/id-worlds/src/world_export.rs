@@ -1392,7 +1392,10 @@ mod tests {
         use super::*;
 
         fn arb_set_kind() -> impl Strategy<Value = ExportSetKind> {
-            prop_oneof![Just(ExportSetKind::Snapshot), Just(ExportSetKind::Incremental)]
+            prop_oneof![
+                Just(ExportSetKind::Snapshot),
+                Just(ExportSetKind::Incremental)
+            ]
         }
 
         fn arb_manifest() -> impl Strategy<Value = ExportManifest> {

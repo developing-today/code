@@ -70,9 +70,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 400, "Use decode with one or more care symbol names. ${help} ${workspace_help}", { reset: init, example, apply })
 
@@ -97,7 +94,7 @@ apply = |model, words| match try_workspace(model, words) {
 apply_calc : Model, List(Str) -> Model
 apply_calc = |model, words| {
     symbols = List.drop_first(words, 1)
-    if arg(words, 0) != "decode" {
+    if Commands.arg(words, 0) != "decode" {
         { ..model, mode: Calc, ok: Bool.False, message: "Try decode wash40 nobleach tumblelow." }
     } else if List.is_empty(symbols) {
         { ..model, mode: Calc, ok: Bool.False, message: "Enter decode followed by at least one care symbol name." }

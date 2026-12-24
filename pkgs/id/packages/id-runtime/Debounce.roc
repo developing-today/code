@@ -192,6 +192,38 @@ Debounce := {}.{
             }
         }
     }
+
+    ## True when no trailing-edge timer is currently armed.
+    is_idle : State -> Bool
+    is_idle = |state| !is_armed(state)
+
+    ## Monotonic time elapsed past the debounce deadline at `now`, or `Overdue(0)` when not yet due.
+    overdue_by : State, U64 -> [Idle, Overdue(U64)]
+    overdue_by = |state, now| match state {
+        State.Idle => Idle
+        State.Armed(started, delay) => {
+            if now <= started {
+                Overdue(0)
+            } else {
+                done = now - started
+                if done > delay { Overdue(done - delay) } else { Overdue(0) }
+            }
+        }
+    }
+
+    ## Arm at `now` targeting an absolute `target_deadline` (delay clamps to 0 if `target_deadline <= now`).
+    arm_at_deadline : U64, U64 -> State
+    arm_at_deadline = |now, target_deadline| {
+        delay = if target_deadline > now { target_deadline - now } else { 0 }
+        State.Armed(now, delay)
+    }
+
+    ## Update the delay of an already-armed schedule while preserving its start time; Idle stays Idle.
+    reschedule_if_armed : State, U64 -> State
+    reschedule_if_armed = |state, delay| match state {
+        State.Idle => State.Idle
+        State.Armed(started, _) => State.Armed(started, delay)
+    }
 }
 
 expect !Debounce.is_armed(Debounce.idle) and !Debounce.is_due(Debounce.idle, 100)
@@ -307,4 +339,21 @@ expect {
     !idle_step.fire and !Debounce.is_armed(idle_step.state)
         and !early.fire and Debounce.deadline(early.state) == Ok(75)
         and due.fire and Debounce.deadline(due.state) == Ok(105)
+}
+
+expect Debounce.is_idle(Debounce.idle)
+expect !Debounce.is_idle(Debounce.arm(10, 5))
+expect Debounce.overdue_by(Debounce.idle, 100) == Idle
+expect Debounce.overdue_by(Debounce.arm(50, 25), 40) == Overdue(0)
+expect Debounce.overdue_by(Debounce.arm(50, 25), 75) == Overdue(0)
+expect Debounce.overdue_by(Debounce.arm(50, 25), 90) == Overdue(15)
+expect {
+    future = Debounce.arm_at_deadline(50, 85)
+    past = Debounce.arm_at_deadline(50, 30)
+    Debounce.deadline(future) == Ok(85) and Debounce.delay_of(past) == Ok(0)
+}
+expect {
+    updated = Debounce.reschedule_if_armed(Debounce.arm(50, 25), 40)
+    Debounce.deadline(updated) == Ok(90)
+        and Debounce.is_idle(Debounce.reschedule_if_armed(Debounce.idle, 40))
 }

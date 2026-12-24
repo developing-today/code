@@ -352,13 +352,13 @@ impl IntranetDeclaration {
         if self.ip_ranges.iter().any(|r| r.trim().is_empty()) {
             return Err(IntranetError::EmptyIdentity("ip range"));
         }
-        if self.overlay_peers.iter().any(|p| p.is_empty()) {
+        if self.overlay_peers.iter().any(std::string::String::is_empty) {
             return Err(IntranetError::EmptyIdentity("overlay peer"));
         }
-        if self.mtls_identities.iter().any(|i| i.is_empty()) {
+        if self.mtls_identities.iter().any(std::string::String::is_empty) {
             return Err(IntranetError::EmptyIdentity("mTLS identity"));
         }
-        if self.idp_issuers.iter().any(|i| i.is_empty()) {
+        if self.idp_issuers.iter().any(std::string::String::is_empty) {
             return Err(IntranetError::EmptyIdentity("IdP issuer"));
         }
         if self

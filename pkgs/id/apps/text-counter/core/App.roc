@@ -48,9 +48,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch_rows(model, raw, 4000, "Count pasted text with count followed by the text. ${help} ${workspace_help}", { reset: init, example, apply: dispatch_submit })
 
@@ -80,7 +77,7 @@ example : Model -> Model
 example = |model| apply(model, ["count", "The", "quick", "brown", "fox", "jumps", "over", "the", "lazy", "dog.", "The", "dog", "was", "not", "amused."])
 
 dispatch_submit : Model, List(Str) -> Model
-dispatch_submit = |model, words| match arg(words, 0) {
+dispatch_submit = |model, words| match Commands.arg(words, 0) {
     "preset" => handle_preset(model, words)
     "presets" => handle_presets(model, words)
     "history" => handle_history(model, words)
@@ -94,7 +91,7 @@ dispatch_submit = |model, words| match arg(words, 0) {
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    if arg(words, 0) != "count" {
+    if Commands.arg(words, 0) != "count" {
         { ..model, ok: Bool.False, extra_lines: [], message: "Try count followed by the text to analyse." }
     } else if List.len(words) < 2 {
         { ..model, ok: Bool.False, extra_lines: [], message: "Enter some text after count." }
@@ -119,7 +116,7 @@ apply_workspace_snapshot = |model, workspace, msg| {
         { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
     } else {
         words = Str.split_on(workspace.active.input, " ")
-        if arg(words, 0) == "count" and List.len(words) >= 2 {
+        if Commands.arg(words, 0) == "count" and List.len(words) >= 2 {
             { ..model, words: List.drop_first(words, 1), workspace, ok: Bool.True, extra_lines: [], message: msg }
         } else {
             { ..init(0), workspace, ok: Bool.True, extra_lines: [], message: msg }
@@ -272,8 +269,8 @@ expect {
     cmp = update(m4, 1, "compare")
     cleared = update(m4, 1, "history clear")
     List.len(lines(h)) == 2
-        and Str.contains(arg(lines(h), 0), "#2 count The quick brown fox")
-        and Str.contains(arg(lines(h), 1), "#1 count Hello world!")
+        and Str.contains(Commands.arg(lines(h), 0), "#2 count The quick brown fox")
+        and Str.contains(Commands.arg(lines(h), 1), "#1 count Hello world!")
         and Workspace.has_comparison(m4.workspace)
         and List.any(lines(cmp), |l| Str.contains(l, "Different inputs"))
         and cleared.ok and lines(update(cleared, 1, "history")) == ["No history entries."]

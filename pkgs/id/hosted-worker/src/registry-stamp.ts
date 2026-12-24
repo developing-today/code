@@ -26,6 +26,14 @@ export const HDR_REGISTRY_STAMP = "x-hosted-registry-stamp";
  * requests; a forged drop would only cost one central read. */
 export const HDR_REGISTRY_DROP = "x-hosted-registry-drop";
 export const REGISTRY_DROP_PATH = "/v1/registry/drop";
+/** Set by a UserDO on its answer when it verified the request's
+ * registry stamp (#30203). The front door caches a tenant Worker's
+ * row only after its script has shown it verifies stamps, so a script
+ * uploaded before this never serves a cached route unverified. */
+export const HDR_REGISTRY_VERIFIED = "x-hosted-registry-verified";
+/** The TenantOpsDO route a tenant Worker's UserDO reads its central
+ * registry stamp from, having no TENANCY_DB of its own (#30203). */
+export const REGISTRY_STAMP_PATH = "/v1/tenant/registry-stamp";
 
 /** Internal header the front door sets when it routed a request on a
  * cached row rather than a fresh read (#30040). The UserDO then holds
@@ -102,6 +110,19 @@ export class RegistryStampCheck {
    * the fresh row has that same stamp. Concurrent misses coalesce onto
    * a single central read while `drop()` fences stale completions. */
   async check(stamp: string, read: () => Promise<RegistryBinding | null>, maxAgeMs = this.maxAgeMs): Promise<void> {
+    return this.checkStamp(
+      stamp,
+      async () => {
+        const row = await read();
+        return row === null ? null : await registryStamp(row);
+      },
+      maxAgeMs,
+    );
+  }
+
+  /** `check`, given the central row's stamp rather than the row: a
+   * tenant Worker's UserDO reads it from TenantOpsDO (#30203). */
+  async checkStamp(stamp: string, readStamp: () => Promise<string | null>, maxAgeMs = this.maxAgeMs): Promise<void> {
     if (!STAMP.test(stamp)) {
       throw new FailClosed(400, "invalid_registry_stamp", "registry stamp is malformed");
     }
@@ -111,8 +132,7 @@ export class RegistryStampCheck {
     if (!pending || pending.epoch !== epoch) {
       const readAt = this.now();
       const promise = (async () => {
-        const row = await read();
-        const fresh = row === null ? null : await registryStamp(row);
+        const fresh = await readStamp();
         if (this.dropEpoch === epoch) {
           this.verified = fresh;
           this.verifiedAt = readAt;
