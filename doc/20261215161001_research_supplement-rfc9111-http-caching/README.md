@@ -3,8 +3,8 @@
 - **Story / Programme**: `developing-today/code#21513` (Refs `#18437`, `#20785`)
 - **Batch / Track**: `21513-b213` / Track E (`E280`-`E282`)
 - **Primary References**:
-  - R. Fielding, M. Nottingham, J. Reschke, *HTTP Caching*, IETF RFC 9111, Internet Standard, June 2022 (`https://www.rfc-editor.org/info/rfc9111/`, obsoletes RFC 7234).
-  - MDN Web Docs, *HTTP caching* (`https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching`).
+  - R. Fielding, M. Nottingham, J. Reschke, _HTTP Caching_, IETF RFC 9111, Internet Standard, June 2022 (`https://www.rfc-editor.org/info/rfc9111/`, obsoletes RFC 7234).
+  - MDN Web Docs, _HTTP caching_ (`https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching`).
 
 ## 1. Cache Taxonomy and Freshness Model
 

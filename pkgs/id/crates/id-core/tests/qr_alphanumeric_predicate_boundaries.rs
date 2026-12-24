@@ -16,7 +16,9 @@ fn accepts_entire_iso_18004_alphanumeric_alphabet() {
 
 #[test]
 fn rejects_empty_lowercase_non_alnum_symbols_and_utf8() {
-    for bad in ["", "a", "abc", "A=B", "A,B", "A?B", "A#B", "A_B", "A&B", "✓", "A\nB"] {
+    for bad in [
+        "", "a", "abc", "A=B", "A,B", "A?B", "A#B", "A_B", "A&B", "✓", "A\nB",
+    ] {
         assert!(!is_qr_alphanumeric(bad), "{bad:?} should be rejected");
     }
 }

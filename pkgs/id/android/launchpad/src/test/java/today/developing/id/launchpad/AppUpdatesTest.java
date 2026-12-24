@@ -2,7 +2,10 @@ package today.developing.id.launchpad;
 
 import org.json.JSONException;
 import org.json.JSONObject;
+import java.text.DateFormat;
+import java.text.SimpleDateFormat;
 import java.util.Locale;
+import java.util.TimeZone;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -72,5 +75,38 @@ public final class AppUpdatesTest {
         assertEquals("Install 0.8.0", AppUpdates.actionLabel(r, true, Locale.US));
         assertEquals("Download 0.8.0  ·  2.5 MB", AppUpdates.actionLabel(r, false, Locale.US));
         assertEquals("", AppUpdates.actionLabel(null, false, Locale.US));
+    }
+
+    @Test public void installedCaptionFormatsVersionAndGuardsNull() {
+        assertEquals("Installed  ·  ID Launchpad 0.7.0", AppUpdates.installedCaption("0.7.0"));
+        assertEquals("Installed  ·  ID Launchpad ", AppUpdates.installedCaption(null));
+    }
+
+    @Test public void shouldResumeInstallRequiresMatchingHashAndNewerRelease() throws JSONException {
+        UpdateRelease rel = release(8);
+        assertTrue(AppUpdates.shouldResumeInstall(SHA, rel, 7));
+        assertFalse(AppUpdates.shouldResumeInstall(SHA, rel, 8));
+        assertFalse(AppUpdates.shouldResumeInstall("0000", rel, 7));
+        assertFalse(AppUpdates.shouldResumeInstall(null, rel, 7));
+        assertFalse(AppUpdates.shouldResumeInstall(SHA, null, 7));
+    }
+
+    @Test public void dialogMessageCoversStatusOverrideAndTimestampFormatting() throws JSONException {
+        UpdateRelease rel = release(8);
+        DateFormat utc = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
+        utc.setTimeZone(TimeZone.getTimeZone("UTC"));
+
+        assertEquals(
+                "Checking GitHub for updates…",
+                AppUpdates.dialogMessage("Checking GitHub for updates…", rel, 7, 1_700_000_000_000L, utc));
+        assertEquals(
+                "Version 0.7.0 available.",
+                AppUpdates.dialogMessage("", rel, 7, 0L, utc));
+        assertEquals(
+                "Version 0.7.0 available.\nLast checked 2023-11-14 22:13",
+                AppUpdates.dialogMessage(null, rel, 7, 1_700_000_000_000L, utc));
+        assertEquals(
+                "You're up to date.\nLast checked 2023-11-14 22:13",
+                AppUpdates.dialogMessage("", rel, 8, 1_700_000_000_000L, utc));
     }
 }

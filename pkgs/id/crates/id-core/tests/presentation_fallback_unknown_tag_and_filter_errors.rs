@@ -17,7 +17,11 @@ fn candidate_claiming_unlisted_tag_fails_with_adds_unknown_tag() {
         .into_iter()
         .collect();
     let plan = FallbackPlan {
-        rich: Some(FallbackCandidate::asset("r@1".parse().unwrap(), extra_tags, vec![])),
+        rich: Some(FallbackCandidate::asset(
+            "r@1".parse().unwrap(),
+            extra_tags,
+            vec![],
+        )),
         static_substitute: None,
         tileset: None,
         glyph: FallbackCandidate::glyph("G", BTreeSet::new(), vec![]).unwrap(),
@@ -42,7 +46,9 @@ fn candidate_claiming_absent_or_excess_filter_fails_with_adds_unknown_filter() {
         glyph: FallbackCandidate::glyph("G", BTreeSet::new(), vec![]).unwrap(),
     };
     assert_eq!(
-        plan_absent.resolve(Rung::Rich, &BTreeSet::new(), &source).unwrap_err(),
+        plan_absent
+            .resolve(Rung::Rich, &BTreeSet::new(), &source)
+            .unwrap_err(),
         FallbackError::AddsUnknownFilter(f("blur@1"))
     );
 
@@ -57,7 +63,9 @@ fn candidate_claiming_absent_or_excess_filter_fails_with_adds_unknown_filter() {
         glyph: FallbackCandidate::glyph("G", BTreeSet::new(), vec![]).unwrap(),
     };
     assert_eq!(
-        plan_excess.resolve(Rung::Rich, &BTreeSet::new(), &source).unwrap_err(),
+        plan_excess
+            .resolve(Rung::Rich, &BTreeSet::new(), &source)
+            .unwrap_err(),
         FallbackError::AddsUnknownFilter(f("tint@1"))
     );
 }

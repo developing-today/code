@@ -29,7 +29,6 @@ Input has its own records. `2026-10-24T20-18-37Z_decision_ssh_input_modes` (2026
 
 The browser shell renders the same Screen documents as DOM. `2026-10-16T19-00-00Z_feature_guest_reflow` gives guests a `layout` entry point so a program renders against the actual viewport instead of a fixed grid, and `2026-10-16T19-30-00Z_feature_screen_widgets` adds screen widgets and the `RocText` library. The boards design, `2026-11-01_design_id2054.md`, specifies signed boards with portable themes and playable posts as a browser-first surface. The web rendering decision for the semantic pipeline is `2026-11-09_decision_id5851_assertion_tailwind_mapping.md`: a style assertion maps to Tailwind classes on the web target. The shipped web UI itself — the file browser and collaborative editor — is documented in [The web UI: pages and HTTP API](../reference/web-ui.md); this chapter covers only its place in the shell design: it is one shell among four, bound by the same contract when it joins a world.
 
-
 ### Opening another server is not session migration
 
 **Proposal for [#26243](https://github.com/developing-today/code/issues/26243), not a shipped switcher.**

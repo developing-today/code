@@ -24,7 +24,7 @@ Multi-platform Roc deterministic daily quote app (`roc-world`, `roc-web-wasm`, `
 
 ## Manifest contract (`app.toml`)
 
-- **ID / Version**: `qotd` (`0.1.0`) — *Quote of the Day*
+- **ID / Version**: `qotd` (`0.1.0`) — _Quote of the Day_
 - **Program entrypoint**: `kind = "roc-world"`, `source = "program/"`
 - **Web interface**: `mode = "adapter"`, `route = "/qotd"`, `wasm_bundle = "web/qotd-web.wasm"`
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`

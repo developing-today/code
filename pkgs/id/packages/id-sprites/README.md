@@ -23,11 +23,13 @@ import { coreGraph } from "./web/graph.mjs";
 const library = new Library({
   decodeImage,
   graph: coreGraph({ owner: "artist" }).read,
-  file: key => readApprovedFile(key)
+  file: (key) => readApprovedFile(key),
 });
 const base = library.get("hero/scout");
 const candidate = await library.resolve({
-  source: "file", key: "my-skin.idsp.json", name: "user/scout"
+  source: "file",
+  key: "my-skin.idsp.json",
+  name: "user/scout",
 });
 await library.add(candidate);
 library.swap(base.name, candidate.name, { exactTiming: true });

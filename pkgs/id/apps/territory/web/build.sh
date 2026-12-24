@@ -15,3 +15,5 @@ $WASM_TOOLS strip territory-web.wasm -o territory-web.wasm.stripped
 mv territory-web.wasm.stripped territory-web.wasm
 $WASM_TOOLS validate territory-web.wasm
 echo "Built territory-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget territory territory-web.wasm

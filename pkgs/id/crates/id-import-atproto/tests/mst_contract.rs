@@ -17,7 +17,10 @@ fn collect_records_reads_single_leaf_mst_node_and_errors_on_missing_root() {
     let rec_cid = Cid::for_bytes(b"record-payload");
     let entry = Value::Map(vec![
         ("p".to_owned(), Value::Int(0)),
-        ("k".to_owned(), Value::Bytes(b"app.bsky.feed.post/abc".to_vec())),
+        (
+            "k".to_owned(),
+            Value::Bytes(b"app.bsky.feed.post/abc".to_vec()),
+        ),
         ("v".to_owned(), Value::Link(rec_cid)),
         ("t".to_owned(), Value::Null),
     ]);

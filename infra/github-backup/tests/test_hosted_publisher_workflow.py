@@ -78,13 +78,14 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
     def test_publisher_uses_scoped_immutable_token_and_verified_drivers(self):
         workflow = WORKFLOW.read_text()
 
-        self.assertIn(
-            "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
-            workflow,
-        )
-        self.assertIn(
-            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-            workflow,
+        # Require a full commit pin, not one particular commit: dependency
+        # bumps move the pins, and a tag or branch could be repointed.
+        uses = re.findall(r"(?m)^\s*(?:- )?uses: (\S+)", workflow)
+        for ref in uses:
+            self.assertRegex(ref, r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
+        actions = {ref.split("@")[0] for ref in uses}
+        self.assertLessEqual(
+            {"actions/create-github-app-token", "actions/checkout"}, actions
         )
         self.assertIn('app-id: "5562183"', workflow)
         self.assertIn("secrets.BACKUP_APP_PRIVATE_KEY", workflow)

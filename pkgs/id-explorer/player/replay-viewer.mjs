@@ -870,6 +870,20 @@ function replayDetails(bundle) {
 }
 
 let cachedDepsPromise;
+// First-party JS reducers have no Wasm to fetch, so a standalone page could
+// only check their structure. Replay them in the page instead, but only for
+// the exact build the server re-simulates (#27951 C3C).
+// Resolve the module at run time: the offline player bundle has no Super files,
+// and there the import fails and the page keeps its structural check.
+const superModule = path => import(new URL(path, import.meta.url).href);
+const JS_REDUCERS = { rally: () => superModule("../super/rally.mjs").then(m => m.rallyGame) };
+export async function jsReducerFor(header) {
+  const load = typeof header?.appId === "string" && Object.hasOwn(JS_REDUCERS, header.appId) ? JS_REDUCERS[header.appId] : null;
+  if (!load) return null;
+  const reducer = await load();
+  return reducer?.build !== undefined && header.buildSha256 === `${header.appId}-${reducer.build}` ? reducer : null;
+}
+
 async function resolveDeps(explicit) {
   if (explicit) return explicit;
   if (!cachedDepsPromise) {
@@ -1355,7 +1369,8 @@ export function mountReplayPanel({
   const serverVerifyBtn = el(doc, "button", "", "Upload privately & verify");
   serverVerifyBtn.type = "button";
   serverVerifyBtn.id = "replay-server-verify";
-  serverVerifyBtn.hidden = !hosted;
+  // A standalone run page that cannot sync has nothing private to upload.
+  serverVerifyBtn.hidden = !hosted || Boolean(standaloneRoot && !canSync());
   const exitBtn = el(doc, "button", "", "Back to live");
   exitBtn.type = "button";
   exitBtn.id = "replay-exit";
@@ -1507,6 +1522,10 @@ export function mountReplayPanel({
   }
 
   let controller = null;
+  // Each open or exit takes a new generation, so an open still waiting on
+  // its dependencies or structural check cannot bring a replay back after
+  // the viewer exited or a newer open began.
+  let openGeneration = 0;
   let activeViewerBundle = null;
   let activePeerPin = null;
   let availableRuns = [];
@@ -1711,13 +1730,19 @@ export function mountReplayPanel({
   }
 
   async function openBundle(bundle, { enterPlayerReplay = !standaloneRoot, autoVerify = true, peerPin = null, compareRuntime = false } = {}) {
+    const generation = ++openGeneration;
+    const superseded = { ok: false, status: "superseded" };
     const resolvedDeps = await resolveDeps(deps);
+    if (generation !== openGeneration) return superseded;
     const structural = await resolvedDeps.verifyRunTranscript(bundle, { yieldAsync: false });
+    if (generation !== openGeneration) return superseded;
     if (!structural.ok) {
       if (!controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = "Could not open replay: " + (structural.error || structural.status);
       return structural;
     }
+    const reducer = !getCreateGuest && standaloneRoot ? await jsReducerFor(bundle.header).catch(() => null) : null;
+    if (generation !== openGeneration) return superseded;
     controller?.close();
     activeViewerBundle = bundle;
     activePeerPin = peerPin;
@@ -1731,8 +1756,9 @@ export function mountReplayPanel({
       if (banner) banner.hidden = false;
       exitBtn.hidden = false;
     }
-    const createGuest = getCreateGuest ? getCreateGuest(bundle.header) : null;
-    const expectedBuild = getExpectedBuildSha256 ? getExpectedBuildSha256(bundle.header) : null;
+    const createGuest = getCreateGuest ? getCreateGuest(bundle.header) : reducer ? () => reducer : null;
+    const expectedBuild = getExpectedBuildSha256 ? getExpectedBuildSha256(bundle.header)
+      : reducer ? bundle.header.buildSha256 : null;
 
     evidence.textContent = replayDetails(bundle);
     receiptStatus.textContent = "";
@@ -1741,7 +1767,7 @@ export function mountReplayPanel({
     validator.value = "original";
     wasmFile.value = digestInput.value = packInput.value = "";
     validator.onchange();
-    const isolated = hosted && (getWasmBytes || !getCreateGuest);
+    const isolated = hosted && (getWasmBytes || !getCreateGuest) && !reducer;
     const simulate = async signal => {
       const source = validator.value;
       const selectedEntry = versionOptions.find((e) => e.key === versionSelect.value) ?? null;
@@ -1777,7 +1803,8 @@ export function mountReplayPanel({
       return result;
     };
 
-    controller = createReplayController(bundle, {
+    let session = null;
+    session = createReplayController(bundle, {
       simulate: isolated ? simulate : null,
       deps: resolvedDeps,
       createGuest,
@@ -1836,17 +1863,22 @@ export function mountReplayPanel({
           statusEl.textContent = `Frame #${f.seq}/${state.total} · ${f.kind}${f.mode ? " (" + f.mode + ")" : ""}`;
         }
         void renderStageFrame(state, resolvedDeps).catch((err) => {
+          // A late failure from a session that was closed or replaced must
+          // not overwrite the newer session's status.
+          if (session && controller !== session) return;
           if (!controller) statusEl.dataset.verifyState = "error";
           statusEl.textContent = "Could not render replay frame: " + (err?.message || "render error");
         });
       },
     });
+    controller = session;
     if (autoVerify) {
-      await controller.verify();
+      await session.verify();
     }
   }
 
   function exitReplay() {
+    openGeneration++;
     controller?.close();
     controller = null;
     activeViewerBundle = null;

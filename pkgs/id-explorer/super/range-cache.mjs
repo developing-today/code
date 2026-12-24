@@ -105,7 +105,10 @@ export function rangeCache({owner,root,get,authorize,graph,pageBytes=256*1024,
     requireValue(!closed && epoch===generation,'File view revoked')
   }
   function put(start,data) {
-    while (bytes+data.length>maxBytes || pages.size>=maxPages) {
+    if(data.length>maxBytes)return
+    const prev=pages.get(start)
+    if(prev){bytes-=prev.length;pages.delete(start)}
+    while (pages.size>0 && (bytes+data.length>maxBytes || pages.size>=maxPages)) {
       const oldest=pages.keys().next().value
       bytes-=pages.get(oldest).length
       pages.delete(oldest)

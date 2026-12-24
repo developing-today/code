@@ -21,7 +21,13 @@ fn happy_path_advances_phases_versions_and_routing_epochs() {
 
     // Cannot BeginExport before AcknowledgeFreeze.
     assert_eq!(
-        rec.apply(Transition::BeginExport, &TransitionId("bad".to_owned()), 0, 1, 110),
+        rec.apply(
+            Transition::BeginExport,
+            &TransitionId("bad".to_owned()),
+            0,
+            1,
+            110
+        ),
         Err(MigrationError::IllegalTransition {
             phase: MigrationPhase::Pending,
             transition: Transition::BeginExport,
@@ -29,11 +35,46 @@ fn happy_path_advances_phases_versions_and_routing_epochs() {
     );
 
     let steps = [
-        (Transition::RequestFreeze, MigrationPhase::Freezing, 1, 1, false, None),
-        (Transition::AcknowledgeFreeze, MigrationPhase::Frozen, 2, 1, true, None),
-        (Transition::BeginExport, MigrationPhase::Exporting, 3, 1, true, None),
-        (Transition::CompleteExport, MigrationPhase::Activating, 4, 1, true, None),
-        (Transition::CompleteSwitch, MigrationPhase::Switched, 5, 2, true, Some(WriteSide::Target)),
+        (
+            Transition::RequestFreeze,
+            MigrationPhase::Freezing,
+            1,
+            1,
+            false,
+            None,
+        ),
+        (
+            Transition::AcknowledgeFreeze,
+            MigrationPhase::Frozen,
+            2,
+            1,
+            true,
+            None,
+        ),
+        (
+            Transition::BeginExport,
+            MigrationPhase::Exporting,
+            3,
+            1,
+            true,
+            None,
+        ),
+        (
+            Transition::CompleteExport,
+            MigrationPhase::Activating,
+            4,
+            1,
+            true,
+            None,
+        ),
+        (
+            Transition::CompleteSwitch,
+            MigrationPhase::Switched,
+            5,
+            2,
+            true,
+            Some(WriteSide::Target),
+        ),
     ];
 
     for (i, (tr, expected_phase, expected_ver, expected_epoch, expected_ack, expected_side)) in

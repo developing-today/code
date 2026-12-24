@@ -261,6 +261,7 @@ p:empty {
 #status {
   color: var(--mint);
   margin: 13px 0;
+  min-height: 1.4em;
 }
 .contract {
   border-color: #586293;
@@ -351,6 +352,9 @@ footer {
 }
 #community {
   margin-top: 18px;
+}
+#dock #community {
+  min-height: 8rem;
 }
 .jumps {
   display: flex;
