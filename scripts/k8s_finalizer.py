@@ -17,6 +17,7 @@ Grounded in doc/20261217211904_research_supplement-k8s-finalizers-deletion-times
 (batch 21513-b316 Track F, cells F418-F420). Refs #21513, #18437, #20785.
 Library module; no command line (operator-script contract #3352).
 """
+
 from __future__ import annotations
 
 import re
@@ -35,16 +36,13 @@ def validate_finalizer(name: object) -> list[str]:
         return []
     parts = name.split("/")
     if len(parts) != 2:
-        return [
-            f"custom finalizer must be domain-qualified (prefix/name): {name!r}"
-        ]
+        return [f"custom finalizer must be domain-qualified (prefix/name): {name!r}"]
     prefix, segment = parts
     errors: list[str] = []
     if len(prefix) > 253:
         errors.append(f"finalizer prefix exceeds 253 chars: {prefix!r}")
     if not prefix or any(
-        len(label) > 63 or not _DNS_LABEL_RE.match(label)
-        for label in prefix.split(".")
+        len(label) > 63 or not _DNS_LABEL_RE.match(label) for label in prefix.split(".")
     ):
         errors.append(f"finalizer prefix is not a DNS subdomain: {prefix!r}")
     if not segment or len(segment) > 63:

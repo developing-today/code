@@ -9,26 +9,31 @@ A = dl.Atom
 R = dl.Rule
 REACH = [
     R(A("reach", ("?x", "?y")), (A("edge", ("?x", "?y")),)),
-    R(A("reach", ("?x", "?z")),
-      (A("edge", ("?x", "?y")), A("reach", ("?y", "?z")))),
+    R(A("reach", ("?x", "?z")), (A("edge", ("?x", "?y")), A("reach", ("?y", "?z")))),
 ]
 
 
 class StratifiedDatalogTest(unittest.TestCase):
     def test_transitive_closure(self):
-        rel, stats = dl.evaluate(
-            {"edge": {("a", "b"), ("b", "c"), ("c", "d")}}, REACH)
-        self.assertEqual(rel["reach"], frozenset({
-            ("a", "b"), ("b", "c"), ("c", "d"),
-            ("a", "c"), ("b", "d"), ("a", "d")}))
+        rel, stats = dl.evaluate({"edge": {("a", "b"), ("b", "c"), ("c", "d")}}, REACH)
+        self.assertEqual(
+            rel["reach"],
+            frozenset(
+                {("a", "b"), ("b", "c"), ("c", "d"), ("a", "c"), ("b", "d"), ("a", "d")}
+            ),
+        )
         self.assertEqual(stats["derived_tuples"], 6)
 
     def test_negation_over_lower_stratum(self):
         rules = REACH + [
-            R(A("unreached", ("?x",)),
-              (A("node", ("?x",)), A("reach", ("a", "?x"), negated=True)))]
+            R(
+                A("unreached", ("?x",)),
+                (A("node", ("?x",)), A("reach", ("a", "?x"), negated=True)),
+            )
+        ]
         rel, stats = dl.evaluate(
-            {"edge": {("a", "b")}, "node": {("a",), ("b",), ("z",)}}, rules)
+            {"edge": {("a", "b")}, "node": {("a",), ("b",), ("z",)}}, rules
+        )
         self.assertEqual(rel["unreached"], frozenset({("a",), ("z",)}))
         self.assertEqual(stats["strata"], 2)
 
@@ -42,13 +47,19 @@ class StratifiedDatalogTest(unittest.TestCase):
 
     def test_unsafe_variables_rejected(self):
         with self.assertRaises(dl.DatalogError):
-            dl.evaluate({"edge": {("a", "b")}},
-                        [R(A("p", ("?y",)), (A("edge", ("?x", "?x")),))])
+            dl.evaluate(
+                {"edge": {("a", "b")}}, [R(A("p", ("?y",)), (A("edge", ("?x", "?x")),))]
+            )
         with self.assertRaises(dl.DatalogError):
-            dl.evaluate({"edge": {("a", "b")}},
-                        [R(A("p", ("?x",)),
-                           (A("edge", ("?x", "?x")),
-                            A("edge", ("?y", "?x"), True)))])
+            dl.evaluate(
+                {"edge": {("a", "b")}},
+                [
+                    R(
+                        A("p", ("?x",)),
+                        (A("edge", ("?x", "?x")), A("edge", ("?y", "?x"), True)),
+                    )
+                ],
+            )
 
     def test_caps_refuse_instead_of_truncating(self):
         base = {"edge": {("a", "b"), ("b", "c"), ("c", "d")}}
@@ -61,20 +72,24 @@ class StratifiedDatalogTest(unittest.TestCase):
             dl.evaluate(base, REACH, dl.Caps(max_steps=2))
 
     def test_join_and_constants(self):
-        rules = [R(A("grandparent", ("?x", "?z")),
-                   (A("parent", ("?x", "?y")), A("parent", ("?y", "?z")))),
-                 R(A("has_child_ann", ("?x",)),
-                   (A("parent", ("?x", "ann")),))]
+        rules = [
+            R(
+                A("grandparent", ("?x", "?z")),
+                (A("parent", ("?x", "?y")), A("parent", ("?y", "?z"))),
+            ),
+            R(A("has_child_ann", ("?x",)), (A("parent", ("?x", "ann")),)),
+        ]
         rel, _ = dl.evaluate(
-            {"parent": {("bo", "cy"), ("cy", "ann"), ("cy", "di")}}, rules)
-        self.assertEqual(rel["grandparent"],
-                         frozenset({("bo", "ann"), ("bo", "di")}))
+            {"parent": {("bo", "cy"), ("cy", "ann"), ("cy", "di")}}, rules
+        )
+        self.assertEqual(rel["grandparent"], frozenset({("bo", "ann"), ("bo", "di")}))
         self.assertEqual(rel["has_child_ann"], frozenset({("cy",)}))
 
     def test_arity_mismatch_rejected(self):
         with self.assertRaises(dl.DatalogError):
-            dl.evaluate({"edge": {("a", "b")}},
-                        [R(A("p", ("?x",)), (A("edge", ("?x",)),))])
+            dl.evaluate(
+                {"edge": {("a", "b")}}, [R(A("p", ("?x",)), (A("edge", ("?x",)),))]
+            )
 
 
 if __name__ == "__main__":

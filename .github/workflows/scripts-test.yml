@@ -28,6 +28,136 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run runtime-memo/canonical-envelope/petname-resolution/blob-dedup tests (#21997 #21548 #21508 #21506 lane-FH)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_runtime_memo_cache.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_canonical_envelope.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_petname_resolution.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_blob_dedup_scope.py' -v
+          python3 scripts/runtime_memo_cache.py
+          python3 scripts/canonical_envelope.py
+          python3 scripts/petname_resolution.py
+          python3 scripts/blob_dedup_scope.py
+      - name: Run crt-static/pg-verifybackup/inline-const/cert-compression tests (#25274 #27012 #26949 #24854 lane-FB)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_crt_static_linkage_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_verifybackup_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_inline_const_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls_cert_compression_policy.py' -v
+          python3 scripts/crt_static_linkage_check.py
+          python3 scripts/pg_verifybackup_gate.py
+          python3 scripts/rust_inline_const_audit.py
+          python3 scripts/tls_cert_compression_policy.py
+      - name: Run RBAC/k8sattributes/visibility-map/cargo-resolver tests (#25564 #25566 #25568 #25569 lane-EX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_rbac_baseline_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_k8sattributes_node_filter_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_visibility_map_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_virtual_workspace_resolver_lint.py' -v
+          python3 scripts/k8s_rbac_baseline_lint.py
+          python3 scripts/otel_k8sattributes_node_filter_lint.py
+          python3 scripts/pg_visibility_map_check.py
+          python3 scripts/cargo_virtual_workspace_resolver_lint.py
+      - name: Run macro-fragment/ISA-compat/OAuth-PKCE/probe-shutdown tests (#27415 #27411 #27358 #27367 lane-FD)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_macro_fragment_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_isa_compat_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_oauth_pkce_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_probe_shutdown_lint.py' -v
+          python3 scripts/macro_fragment_audit.py
+          python3 scripts/rust_isa_compat_check.py
+          python3 scripts/oauth_pkce_policy.py
+          python3 scripts/k8s_probe_shutdown_lint.py
+      - name: Run cargo cross-target/build-rs/cooldown/profile tests (#26558 #26536 #26528 #26502 lane-FC)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_cross_target_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_build_rs_rerun_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_cooldown_lint_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_profile_template.py' -v
+          python3 scripts/cargo_cross_target_policy.py
+          python3 scripts/cargo_build_rs_rerun_audit.py
+          python3 scripts/cargo_cooldown_lint_policy.py
+          python3 scripts/cargo_profile_template.py
+      - name: Run owner-report/l10n-bundle/keri-prerotation/quota-cap tests (#22039 #22030 #22025 #22027 lane-EJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_owner_report_v2.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_l10n_bundle.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_keri_prerotation.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quota_cap.py' -v
+          python3 scripts/owner_report_v2.py
+          python3 scripts/l10n_bundle.py
+          python3 scripts/keri_prerotation.py
+          python3 scripts/quota_cap.py
+      - name: Run groupbytrace/metricstransform/target-allocator/csinode tests (#25895 #25930 #25962 #25885 lane-EY)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_groupbytrace_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_metricstransform_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_prometheus_target_allocator_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_csinode_allocatable_check.py' -v
+          python3 scripts/otel_groupbytrace_guard.py
+          python3 scripts/otel_metricstransform_lint.py
+          python3 scripts/otel_prometheus_target_allocator_check.py
+          python3 scripts/k8s_csinode_allocatable_check.py
+      - name: Run expand-contract/fetch-allow/determinism-profile/membrane-revocation tests (#22023 #21999 #21993 #21479 lane-ES)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_expand_contract_migration.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fetch_allow_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_determinism_profile.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_membrane_revocation.py' -v
+          python3 scripts/expand_contract_migration.py
+          python3 scripts/fetch_allow_policy.py
+          python3 scripts/determinism_profile.py
+          python3 scripts/membrane_revocation.py
+      - name: Run filelog/tokenreview/rats/accept-vary tests (#25953 #25952 #25947 #25928 lane-EW)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_filelog_checkpoint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_tokenreview_audiences.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rats_attestation_topology.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_accept_vary_contract.py' -v
+          python3 scripts/otel_filelog_checkpoint.py
+          python3 scripts/k8s_tokenreview_audiences.py
+          python3 scripts/rats_attestation_topology.py
+          python3 scripts/http_accept_vary_contract.py
+      - name: Run PSS-hostUsers/QUIC-CID/Bigtable-lease/Spanner-commit-wait tests (#26555 #26506 #26505 #26479 lane-EO)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_pss_hostusers.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quic_cid_routing.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bigtable_lease_fencing.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_spanner_commit_wait.py' -v
+          python3 scripts/k8s_pss_hostusers.py
+          python3 scripts/quic_cid_routing.py
+          python3 scripts/bigtable_lease_fencing.py
+          python3 scripts/spanner_commit_wait.py
+      - name: Run DNS-NOTIFY/MIME-encoded-word/multipart/SHA2-HKDF tests (#27416 #27414 #27405 #27413 lane-EC)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_notify_topology.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mime_encoded_word.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_multipart_boundary.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_sha2_hkdf_vectors.py' -v
+          python3 scripts/dns_notify_topology.py
+          python3 scripts/mime_encoded_word.py
+          python3 scripts/multipart_boundary.py
+          python3 scripts/sha2_hkdf_vectors.py
+      - name: Run noRevAvail/DDR/PSK-importer/metric-identity tests (#26948 #26944 #26412 #27011 lane-EM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_x509_norevavail_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_ddr_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls13_psk_importer_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_metric_identity_lint.py' -v
+          python3 scripts/x509_norevavail_policy.py
+          python3 scripts/dns_ddr_policy.py
+          python3 scripts/tls13_psk_importer_audit.py
+          python3 scripts/otel_metric_identity_lint.py
+      - name: Run otlp-guard/mdns/rfc8936/pg-dumpall tests (#27339 #27337 #27317 #27314 lane-EI)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_otlp_exporter_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mdns_responder_conformance.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8936_poll_delivery.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_dumpall_runbook_check.py' -v
+          python3 scripts/otel_otlp_exporter_guard.py
+          python3 scripts/mdns_responder_conformance.py
+          python3 scripts/rfc8936_poll_delivery.py
+          python3 scripts/pg_dumpall_runbook_check.py
       - name: Run cursor/upgrade/redaction/gzip tests (#25874 #25875 #25877 #25882 lane-EB)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_cursor_audit.py' -v
@@ -741,6 +871,10 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_topology_spread_lint.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_pg_trgm_threshold_guard.py' -v
 
+      - name: Run RFC 9520 failure-cache audit tests (#27082 lane-DK)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9520_failure_cache.py' -v
+
       - name: Run KeyKOS discreet-factory tests (#21477 lane-DG)
         run: |
           test -f scripts/keykos_discreet_factory.py
@@ -755,7 +889,6 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_transport_suitability.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_specialization_manifest.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_deprecation_lifecycle.py' -v
-
 
       - name: Run linkset/qname-minimisation/EAT/error-reporting tests (#27037 #27039 #27036 #27004 lane-DE)
         run: |

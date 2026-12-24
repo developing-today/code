@@ -13,9 +13,11 @@
 ## Seed Scope
 
 Translate COCOS 4's `cocos-cli` Full IDE Headless Mode and MCP-first tooling into a minimal **ROC Arcade CLI/MCP contract**:
+
 1. **Headless Deterministic Runner**: Step a cartridge for `N` frames with scripted input vectors, dumping state hashes and optional PNG frame captures for CI regression tests.
 2. **Asset & Metadata Mutators**: CLI subcommands (and optional MCP tools) to validate sprite atlases, palette constraints, and cartridge manifests with strict SemVer compatibility checks.
 
 ## Open Questions
+
 - What is the smallest JSON schema for frame-stepped replay assertions that works identically in Nix CI and agent-driven playtesting?
 - How do we enforce human-readable diffability so agent edits never produce opaque binary scene blobs?

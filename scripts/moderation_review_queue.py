@@ -29,8 +29,13 @@ class ReviewQueue:
 
     def _record(self, item_id, actor, event, detail):
         self._seq += 1
-        entry = {"seq": self._seq, "item": item_id, "actor": actor,
-                 "event": event, "detail": detail}
+        entry = {
+            "seq": self._seq,
+            "item": item_id,
+            "actor": actor,
+            "event": event,
+            "detail": detail,
+        }
         self._feed.append(entry)
         return entry
 
@@ -50,19 +55,28 @@ class ReviewQueue:
         if not target_uri or not label_val or not reporter:
             raise QueueError("target_uri, label_val and reporter are required")
         for item in self._items.values():
-            if (item["target_uri"] == target_uri
-                    and item["label_val"] == label_val
-                    and item["state"] in ACTIVE_STATES):
+            if (
+                item["target_uri"] == target_uri
+                and item["label_val"] == label_val
+                and item["state"] in ACTIVE_STATES
+            ):
                 raise QueueError(
-                    f"active item already exists for {target_uri} {label_val}")
-        item = {"id": item_id, "target_uri": target_uri,
-                "label_val": label_val, "reporter": reporter,
-                "priority": priority, "state": "queued",
-                "reviewer": None, "action": None, "appeal": None,
-                "enqueued_seq": self._seq + 1}
+                    f"active item already exists for {target_uri} {label_val}"
+                )
+        item = {
+            "id": item_id,
+            "target_uri": target_uri,
+            "label_val": label_val,
+            "reporter": reporter,
+            "priority": priority,
+            "state": "queued",
+            "reviewer": None,
+            "action": None,
+            "appeal": None,
+            "enqueued_seq": self._seq + 1,
+        }
         self._items[item_id] = item
-        self._record(item_id, reporter, "enqueued",
-                     f"{label_val} on {target_uri}")
+        self._record(item_id, reporter, "enqueued", f"{label_val} on {target_uri}")
         return dict(item)
 
     def claim_next(self, reviewer):
@@ -70,8 +84,7 @@ class ReviewQueue:
         queued = [i for i in self._items.values() if i["state"] == "queued"]
         if not queued:
             return None
-        item = sorted(queued,
-                      key=lambda i: (-i["priority"], i["enqueued_seq"]))[0]
+        item = sorted(queued, key=lambda i: (-i["priority"], i["enqueued_seq"]))[0]
         item["state"] = "in_review"
         item["reviewer"] = reviewer
         self._record(item["id"], reviewer, "claimed", "")
@@ -104,18 +117,21 @@ class ReviewQueue:
     def resolve_appeal(self, item_id, resolver, uphold, reason):
         item = self._get(item_id)
         if item["state"] != "appealed":
-            raise QueueError(
-                f"cannot resolve appeal in state {item['state']}")
+            raise QueueError(f"cannot resolve appeal in state {item['state']}")
         if resolver == item["reviewer"]:
             raise QueueError(
-                "appeal must be resolved by someone other than the reviewer")
+                "appeal must be resolved by someone other than the reviewer"
+            )
         self._require_reason(reason, "appeal resolution")
         item["state"] = "upheld" if uphold else "overturned"
         if not uphold:
             item["action"] = "allow"
-        self._record(item_id, resolver,
-                     "appeal_upheld" if uphold else "appeal_overturned",
-                     reason)
+        self._record(
+            item_id,
+            resolver,
+            "appeal_upheld" if uphold else "appeal_overturned",
+            reason,
+        )
         return dict(item)
 
     def transparency_feed(self, since_seq=0):
@@ -135,6 +151,9 @@ if __name__ == "__main__":
     claimed = queue.claim_next("mod-a")
     queue.decide(claimed["id"], "mod-a", "hide", "unsolicited bulk links")
     queue.appeal("r1", "author", "links are to my own project")
-    print(queue.resolve_appeal("r1", "mod-b", uphold=False,
-                               reason="project links verified"))
+    print(
+        queue.resolve_appeal(
+            "r1", "mod-b", uphold=False, reason="project links verified"
+        )
+    )
     print(queue.transparency_feed())

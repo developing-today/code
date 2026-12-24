@@ -23,7 +23,7 @@ Do not start until all of these hold:
       (`pg_basebackup`) before proceeding.
 - [ ] Source: not in recovery, `wal_level = logical`,
       `max_replication_slots` and `max_wal_senders` each at least
-      *(databases to convert) + (existing slots / WAL senders)*.
+      _(databases to convert) + (existing slots / WAL senders)_.
 - [ ] Target: `max_replication_slots` and `max_logical_replication_workers`
       each at least the number of databases to convert.
 - [ ] Record the baseline on the source, so post-failure cleanup can tell
@@ -40,7 +40,7 @@ Do not start until all of these hold:
       `--replication-slot`, or `--subscription`, generated names follow
       `pg_createsubscriber_%u_%x` (database OID + random hex). If you reuse an
       existing publication via `--publication`, write its name down as
-      *pre-existing — never drop it in cleanup*. `--publication` cannot be
+      _pre-existing — never drop it in cleanup_. `--publication` cannot be
       combined with `--all`.
 - [ ] If you plan `--clean=publications`, first `pg_dump` the publication
       definitions: the objects selected for dropping are logged (including in
@@ -73,7 +73,7 @@ would drop. So:
       `pg_createsubscriber_*` slot or publication was left behind. If one
       was, treat it with the cleanup procedure in step 4 before going further.
 - [ ] Fix every prerequisite failure the dry run reports and re-run it clean
-      before the real conversion. A dry run that only *mostly* passes is a
+      before the real conversion. A dry run that only _mostly_ passes is a
       stop, not a warning.
 
 ## 2. Sizing `--recovery-timeout`
@@ -96,6 +96,7 @@ Size it from the replay work the target must do, not from a round number:
 
    Note the cutover LSN is only fixed when the tool creates the last logical
    slot, so add the WAL the source will generate during the run itself.
+
 2. Divide by the target's observed replay rate (bytes/sec under load, from
    your monitoring or a rehearsal on a clone — not the idle rate).
 3. Add promotion and subscription-creation time, then multiply the total by
@@ -145,7 +146,7 @@ First determine **where** the run failed; the two cases are different:
 
 - **Failed before promotion:** the target data directory is still a standby.
   Upstream behaviour is that objects created on the source (publications,
-  replication slots) are removed when the tool fails — *unless* the target
+  replication slots) are removed when the tool fails — _unless_ the target
   cannot reconnect to the source, in which case a warning names the objects
   left behind. Trust the warning, then verify.
 - **Failed after promotion:** the target data directory is, per upstream,

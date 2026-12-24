@@ -372,7 +372,7 @@ impl AdmissionLedger {
         let seq = self.next_seq;
         self.next_seq += 1;
         self.admitted
-            .insert(idempotency_key.to_string(), (payload_digest, seq));
+            .insert(idempotency_key.to_owned(), (payload_digest, seq));
         AdmitOutcome::Admitted(seq)
     }
 
@@ -409,7 +409,7 @@ mod tests {
 
     fn sub(version: u32) -> Submission {
         let mut fields = BTreeMap::new();
-        fields.insert("title".to_string(), Value::Text("hello".into()));
+        fields.insert("title".to_owned(), Value::Text("hello".into()));
         Submission {
             type_name: "note.post".into(),
             version,

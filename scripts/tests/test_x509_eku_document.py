@@ -1,4 +1,5 @@
 """RFC 9336 document-signing EKU tests (#27087)."""
+
 import importlib.util
 import unittest
 from pathlib import Path
@@ -28,16 +29,12 @@ class EkuDocumentTest(unittest.TestCase):
         self.assertFalse(mod.evaluate_document_signer([])["accepted"])
 
     def test_legacy_migration_window_warns(self):
-        r = mod.evaluate_document_signer(
-            [mod.EMAIL_PROTECTION], allow_legacy=True
-        )
+        r = mod.evaluate_document_signer([mod.EMAIL_PROTECTION], allow_legacy=True)
         self.assertTrue(r["accepted"])
         self.assertTrue(r["warnings"])
 
     def test_legacy_alongside_document_signing_warns(self):
-        r = mod.evaluate_document_signer(
-            [mod.DOCUMENT_SIGNING, mod.ANY_EKU]
-        )
+        r = mod.evaluate_document_signer([mod.DOCUMENT_SIGNING, mod.ANY_EKU])
         self.assertTrue(r["accepted"])
         self.assertTrue(r["warnings"])
 

@@ -13,8 +13,7 @@ signed-record wiring is the umbrella's remaining scope.
 from __future__ import annotations
 
 SCHEMA = "id.specialization-manifest.v1"
-TAGS = ("cosmetic-only", "ergonomic-enhanced", "feature-extended",
-        "rules-divergent")
+TAGS = ("cosmetic-only", "ergonomic-enhanced", "feature-extended", "rules-divergent")
 
 # Minimum tag that may declare each raw capability.
 FEATURE_MIN_TAG = {
@@ -50,7 +49,8 @@ def validate_manifest(manifest):
         tag = None
     features = manifest.get("declared_features")
     if not isinstance(features, list) or not all(
-            isinstance(f, str) for f in features or []):
+        isinstance(f, str) for f in features or []
+    ):
         errors.append("declared_features must be a list of feature names")
         features = []
     bad = sorted(set(features) - set(FEATURE_MIN_TAG))
@@ -62,10 +62,11 @@ def validate_manifest(manifest):
         for feature in features:
             required = FEATURE_MIN_TAG.get(feature)
             if required and _tag_index(tag) < _tag_index(required):
-                errors.append(
-                    f"{feature} requires tag {required}, manifest is {tag}")
-    if tag == "rules-divergent" and not str(
-            manifest.get("justification") or "").strip():
+                errors.append(f"{feature} requires tag {required}, manifest is {tag}")
+    if (
+        tag == "rules-divergent"
+        and not str(manifest.get("justification") or "").strip()
+    ):
         errors.append("rules-divergent manifests require a justification")
     return errors
 
@@ -79,8 +80,8 @@ def pre_connect(manifest, requested_features, host_max_tag="feature-extended"):
     reasons = []
     if _tag_index(manifest["tag"]) > host_i:
         reasons.append(
-            f"manifest tag {manifest['tag']} exceeds host maximum "
-            f"{host_max_tag}")
+            f"manifest tag {manifest['tag']} exceeds host maximum {host_max_tag}"
+        )
     declared = set(manifest["declared_features"])
     for feature in requested_features:
         if feature not in FEATURE_MIN_TAG:

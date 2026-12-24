@@ -2078,8 +2078,8 @@ mod budget_tests {
         let mut eval = budgeted(policy);
         let first_peer = endpoint(30);
         let second_peer = endpoint(31);
-        let world_a = "world-a".to_string();
-        let world_b = "world-b".to_string();
+        let world_a = "world-a".to_owned();
+        let world_b = "world-b".to_owned();
 
         eval.check_range_budget(first_peer, &[world_a.clone()], 700, 0)
             .expect("first peer is within both scopes");

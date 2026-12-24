@@ -2,10 +2,10 @@
 
 - **Batch / Cells**: `21513-b637` (Track I: `I841-I843`)
 - **Primary Sources**:
-  - Rust Compiler Tracking Issue #45320, *Enable multiple CGUs in release mode by default* -- https://github.com/rust-lang/rust/issues/45320
-  - Rust Internals, *ThinLTO and `-Z inline-in-all-cgus=no` benchmarking* -- https://internals.rust-lang.org/t/help-test-out-thinlto/6017
-  - Rust Standard Library Developers Guide, *When to `#[inline]`* -- https://std-dev-guide.rust-lang.org/policy/inline.html
-  - Nicholas Nethercote, *Back-end parallelism in the Rust compiler* -- https://nnethercote.github.io/2023/07/11/back-end-parallelism-in-the-rust-compiler.html
+  - Rust Compiler Tracking Issue #45320, _Enable multiple CGUs in release mode by default_ -- https://github.com/rust-lang/rust/issues/45320
+  - Rust Internals, _ThinLTO and `-Z inline-in-all-cgus=no` benchmarking_ -- https://internals.rust-lang.org/t/help-test-out-thinlto/6017
+  - Rust Standard Library Developers Guide, _When to `#[inline]`_ -- https://std-dev-guide.rust-lang.org/policy/inline.html
+  - Nicholas Nethercote, _Back-end parallelism in the Rust compiler_ -- https://nnethercote.github.io/2023/07/11/back-end-parallelism-in-the-rust-compiler.html
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Flag Semantics and CGU Partitioning Model

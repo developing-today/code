@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Document concrete decision thresholds for `launchpad` and `fleet` analytical tables on Cloudflare R2:
+
 1. **Default Path**: Use Apache Iceberg (R2 Data Catalog) for multi-engine analytical tables and DuckLake for lightweight SQL-catalog DuckDB workflows.
 2. **Trigger for Paimon 1.0**: Define the CDC upsert-rate threshold where LSM primary-key compaction justifies introducing Paimon + Iceberg v3 readers.
