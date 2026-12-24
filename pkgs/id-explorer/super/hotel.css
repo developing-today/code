@@ -188,7 +188,8 @@ small {
   user-select: none;
   -webkit-touch-callout: none;
 }
-#hud button {
+#hud button,
+#controls #talk {
   display: flex;
   gap: 7px;
   min-width: 44px;
@@ -1225,3 +1226,6 @@ html[data-id-theme][data-id-theme]
 #world:focus-visible {
   outline-offset: -3px;
 }
+
+/* Chat button lives near the bottom by default (Settings can move it to the top). */
+#controls #talk{align-self:flex-end;gap:7px;min-width:44px;padding:9px}
