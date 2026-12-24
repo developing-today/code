@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-NJ Astra umbrella tranche 18 guards (#26157 #26099 #26103 #26048)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_card_deck_draw_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rng_stream_split_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_hidden_info_redaction_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_three_pane_restore_guard.py' -v
+          python3 scripts/card_deck_draw_guard.py
+          python3 scripts/rng_stream_split_guard.py
+          python3 scripts/hidden_info_redaction_guard.py
+          python3 scripts/three_pane_restore_guard.py
+          echo LANE-NJ-VERIFY-PASS
       - name: lane-NW kind/bug tranche 37 guards (#14048 #26732 #22028 #12752)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_push_subscription_expiry_guard.py' -v
