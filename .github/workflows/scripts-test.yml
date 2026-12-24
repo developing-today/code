@@ -74,6 +74,12 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9083_rdap.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8619_hkdf_oids.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_cargo_registry_api.py' -v
+      - name: Run key-wrap/DNS/parameter conformance helper tests (#27451 #27466 #27445 #27430)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc3394_aes_key_wrap.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc2136_dns_update.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc1995_ixfr.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc2231_8187_params.py' -v
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
       - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)
