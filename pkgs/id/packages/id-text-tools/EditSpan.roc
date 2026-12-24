@@ -212,8 +212,10 @@ EditSpan := {}.{
     ## Symmetric undo span for an applied `Span`.
     ## `original_slice` is the text the span removed from the old string
     ## (e.g. from `slice_exact(old, span.start, span.old_end)`); its byte
-    ## length must match the span's old range, so a stale or mismatched
-    ## slice is refused instead of building a wrong undo. Applying the
+    ## length must match the span's old range, so a length-mismatched
+    ## slice is refused instead of building a wrong undo. Only the
+    ## length is checked: a same-length slice from a stale revision
+    ## still passes, so callers must verify the text revision. Applying the
     ## result to the new string with the old string as the source
     ## (`apply_span(new, invert(span, original_slice), old)`) restores
     ## the original text.
