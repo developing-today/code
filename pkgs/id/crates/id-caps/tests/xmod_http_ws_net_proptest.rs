@@ -133,8 +133,12 @@ proptest! {
         bad_low_timeout in 0u64..MIN_WS_IDLE_TIMEOUT_MS,
         bad_high_extra in 1u64..100_000,
     ) {
-        let entry = format!("wss://{sub}.example.com");
-        let url = format!("{entry}/live");
+        // Allowlist entries are bare hosts, optionally with a port
+        // (#1062): `ws_entry_admits` matches the URL's HTTP twin
+        // through `http_fetch_entry_admits`, so the same bare-host
+        // entry admits both the ws URL and its https twin.
+        let entry = format!("{sub}.example.com");
+        let url = format!("wss://{entry}/live");
 
         let ws = validate_ws_connect(&json!({
             "url": url,
@@ -145,7 +149,7 @@ proptest! {
         prop_assert_eq!(ws.idle_timeout_ms, timeout);
         prop_assert_eq!(ws.max_message_bytes, max_msg);
         prop_assert!(ws_entry_admits(&entry, &ws.url));
-        prop_assert!(!ws_entry_admits("wss://other.example.org", &ws.url));
+        prop_assert!(!ws_entry_admits("other.example.org", &ws.url));
 
         prop_assert!(
             validate_ws_connect(&json!({

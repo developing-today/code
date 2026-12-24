@@ -271,9 +271,14 @@ proptest! {
             EditOp::Append {
                 text: chunk_a.clone(),
             },
-            // The seen revision is the document's own revision
-            // (1 for a freshly defined document: the define entry).
-            1,
+            // The seen revision is the document's content revision:
+            // 0 before the first edit. `define_document` starts the
+            // history empty and `check_decision` compares against
+            // the last history revision (work_surfaces.rs
+            // `edit_document`: "0 before the first edit"); the value
+            // `define_document` returns is the definition version, a
+            // different counter.
+            0,
             t0 + 5,
         );
         prop_assert!(rev1.is_ok());
