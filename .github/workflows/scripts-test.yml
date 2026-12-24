@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run kube-proxy-nftables/raw-public-key/distributed-sql/pg-ddl tests (#25667 #25660 #25591 #25587 lane-FO)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_kube_proxy_nftables_preflight.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc7250_raw_public_key_pin.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_distributed_sql_schema_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_ddl_migration_lint.py' -v
+          python3 scripts/k8s_kube_proxy_nftables_preflight.py
+          python3 scripts/rfc7250_raw_public_key_pin.py
+          python3 scripts/distributed_sql_schema_lint.py
+          python3 scripts/pg_ddl_migration_lint.py
       - name: Run pg-overexplain-runbook/options/rust-v0-symbol/postgres-fdw tests (#26574 #26557 #26530 #26512 lane-FN)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pg_overexplain_runbook.py' -v
