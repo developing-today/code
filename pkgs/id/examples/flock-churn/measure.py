@@ -1,4 +1,7 @@
 """Run with python3 -I measure.py and redirect stdout to NDJSON. No arguments."""
+# ABI boundary: native CLI benchmark harness emitting NDJSON for summarize.py;
+# invokes no Wasm guest exports from ../roc-world/ABI.md (`plaza_*`, v1)
+# or ../roc-web-wasm/ABI.md (`web_*`, v1).
 
 import hashlib
 import json

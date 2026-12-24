@@ -44,19 +44,25 @@ import java.util.List;
 
 /** Online first-party pages share WebView cookies and DOM storage. Browser credentials stay in the browser. */
 public final class HostedActivity extends Activity {
+    private static final String FULLSCREEN = "fullscreen";
     private static final String PAGE = "hostedPage";
+    private static final String PENDING_HANDOFF = "pendingHandoffUrl";
     private static final int PICK = 81;
     private WebView web;
     private ProgressBar loading;
     private ValueCallback<Uri[]> pending;
     private boolean picking, multiple;
     private volatile String current; // Also read by shouldInterceptRequest on the WebView IO thread.
+    private String pendingHandoffUrl;
+    private String lastHandledHandoffReturn;
     private AlertDialog leaveDialog;
+    private AlertDialog handoffDialog;
     private AccountBadge badge;
     private ViewerControls viewer;
     private GoogleSignIn signIn;
     private LaunchpadAudio audio;
     private AudioBridge audioBridge;
+    private IrohRemoteBridge irohBridge;
     private GamepadBridge gamepad;
     private Object backCallback;
     static final String ACCOUNT = Catalog.STORE + "?account=1";
@@ -124,6 +130,7 @@ public final class HostedActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         current = state == null ? getIntent().getStringExtra(PAGE) : state.getString(PAGE);
+        pendingHandoffUrl = state == null ? null : HostedLinks.safeHandoffRetryUrl(state.getString(PENDING_HANDOFF));
         if (!HostedLinks.page(current) || HostedLinks.handoff(current)) {
             finish();
             return;
@@ -154,6 +161,7 @@ public final class HostedActivity extends Activity {
         viewer = new ViewerControls(this, root, bar, web);
         audio = new LaunchpadAudio(this);
         audioBridge = new AudioBridge(this, audio);
+        irohBridge = new IrohRemoteBridge(this);
         gamepad = new GamepadBridge(web);
         WebSettings settings = web.getSettings();
         settings.setAllowContentAccess(false);
@@ -164,7 +172,8 @@ public final class HostedActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setUserAgentString(settings.getUserAgentString() + " IDLaunchpadAndroid/1.0 IDMultiPick/1 IDGoogle/1");
+        settings.setUserAgentString(settings.getUserAgentString() + " IDLaunchpadAndroid/1.0 IDMultiPick/1 IDGoogle/1 IDBuild/"
+                + BuildConfig.VERSION_CODE);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setWebViewClient(new LocalPages());
         web.setWebChromeClient(new Chrome());
@@ -175,9 +184,24 @@ public final class HostedActivity extends Activity {
         }, () -> {
             if (web != null) leavePage(() -> web.loadUrl(ACCOUNT + "&pair=1"));
         });
+        boolean handledHandoffError = false;
+        if (state == null) {
+            Uri returnUri = getIntent().getData();
+            if (returnUri != null) {
+                handledHandoffError = handleHandoffReturn(returnUri);
+            }
+            if (!handledHandoffError) {
+                handledHandoffError = handleHandoffReturn(current);
+                if (handledHandoffError) {
+                    current = ACCOUNT;
+                }
+            }
+        }
+        viewer.restoreInitial(state != null && state.containsKey(FULLSCREEN)
+                ? state.getBoolean(FULLSCREEN) : null);
         web.loadUrl(current);
-        if (HostedLinks.player(current)) viewer.openPlayer();
-        if (state == null && ACCOUNT.equals(current) && getIntent().getBooleanExtra("returning", false)) {
+        if (state == null && !handledHandoffError && ACCOUNT.equals(current)
+                && getIntent().getBooleanExtra("returning", false)) {
             signIn.offerReturning();
         }
     }
@@ -208,10 +232,6 @@ public final class HostedActivity extends Activity {
                         case 8: leavePage(this::finish); break;
                     }
                 }).setNegativeButton("Cancel", null).create();
-        menu.setOnDismissListener(dialog -> {
-            if (viewer != null) viewer.menuClosed();
-        });
-        if (viewer != null) viewer.menuOpened();
         menu.show();
     }
 
@@ -223,6 +243,92 @@ public final class HostedActivity extends Activity {
                         + "Your external browser has a separate sign-in. Offline saves stay on this device.")
                 .setPositiveButton("Open account", (d, w) -> account())
                 .setNegativeButton("Cancel", null).show();
+    }
+
+    private boolean handleHandoffReturn(Uri returnUri) {
+        String raw = returnUri == null ? null : returnUri.toString();
+        HostedLinks.HandoffNotice notice = HostedLinks.classifyHandoffReturn(returnUri, pendingHandoffUrl);
+        return applyHandoffNotice(notice, raw);
+    }
+
+    private boolean handleHandoffReturn(String returnUrl) {
+        HostedLinks.HandoffNotice notice = HostedLinks.classifyHandoffReturnString(returnUrl, pendingHandoffUrl);
+        return applyHandoffNotice(notice, returnUrl);
+    }
+
+    private boolean applyHandoffNotice(HostedLinks.HandoffNotice notice, String returnUrl) {
+        if (notice == null || notice.outcome == HostedLinks.HandoffOutcome.NONE) return false;
+        // Clear stale handoff state on every terminal outcome so nothing auto-retries.
+        pendingHandoffUrl = null;
+        if (notice.outcome == HostedLinks.HandoffOutcome.SUCCESS) {
+            lastHandledHandoffReturn = null;
+            return false;
+        }
+        lastHandledHandoffReturn = returnUrl;
+        showHandoffError(notice);
+        return true;
+    }
+
+    private void showHandoffError(HostedLinks.HandoffNotice notice) {
+        if (isFinishing() || isDestroyed() || notice == null) return;
+        dismissHandoffDialog();
+        String title;
+        switch (notice.outcome) {
+            case EXPIRED: title = "Approval expired"; break;
+            case CANCELLED: title = "Approval cancelled"; break;
+            default: title = "Approval failed"; break;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(notice.message)
+                .setOnCancelListener(d -> returnToAccountCleanly())
+                .setOnDismissListener(d -> {
+                    if (d == handoffDialog) handoffDialog = null;
+                });
+        if (notice.canRetry && notice.retryUrl != null) {
+            final String retryTarget = notice.retryUrl;
+            builder.setNegativeButton("Account", (d, w) -> returnToAccountCleanly());
+            builder.setPositiveButton("Retry", (d, w) -> {
+                pendingHandoffUrl = null;
+                lastHandledHandoffReturn = null;
+                if (isFinishing() || isDestroyed()) return;
+                // Explicit button tap is a fresh user gesture; validate before opening.
+                if (HostedLinks.handoff(retryTarget)) {
+                    pendingHandoffUrl = retryTarget;
+                    if (!launchBrowser(HostedActivity.this, retryTarget)) {
+                        pendingHandoffUrl = null;
+                    }
+                } else if (HostedLinks.page(retryTarget) && web != null) {
+                    web.loadUrl(retryTarget);
+                } else {
+                    returnToAccountCleanly();
+                }
+            });
+        } else {
+            builder.setPositiveButton("Account", (d, w) -> returnToAccountCleanly());
+        }
+        handoffDialog = builder.show();
+    }
+
+    private void returnToAccountCleanly() {
+        pendingHandoffUrl = null;
+        lastHandledHandoffReturn = null;
+        if (web != null && !isFinishing() && !isDestroyed()) {
+            web.loadUrl(ACCOUNT);
+        }
+    }
+
+    private void dismissHandoffDialog() {
+        if (handoffDialog != null) {
+            if (handoffDialog.isShowing()) {
+                try {
+                    handoffDialog.dismiss();
+                } catch (IllegalArgumentException detached) {
+                    // Window already detached during teardown.
+                }
+            }
+            handoffDialog = null;
+        }
     }
 
     private void unavailable() {
@@ -289,7 +395,7 @@ public final class HostedActivity extends Activity {
         return super.dispatchGenericMotionEvent(event);
     }
 
-    // Fallback for API 26-32 (and API 33-35 when manifest predictive-back opt-in is absent).
+    // Fallback for API 26-32 (API 33+ dispatches via OnBackInvokedCallback with manifest opt-in).
     // androidx.activity is not a dependency, so API 33+ uses OnBackInvokedCallback directly.
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { back(); }
@@ -341,7 +447,13 @@ public final class HostedActivity extends Activity {
             }
             if (HostedLinks.handoff(url)) {
                 // Only an explicit tap on the account page may send a pairing code.
-                if (tap && HostedLinks.accountPage(view.getUrl())) launchBrowser(HostedActivity.this, url);
+                if (tap && HostedLinks.accountPage(view.getUrl())) {
+                    pendingHandoffUrl = url;
+                    lastHandledHandoffReturn = null;
+                    if (!launchBrowser(HostedActivity.this, url)) {
+                        pendingHandoffUrl = null;
+                    }
+                }
                 return true;
             }
             String destination = HostedLinks.canonical(url);
@@ -381,6 +493,7 @@ public final class HostedActivity extends Activity {
                 NativeAppearance.read(web);
                 badge.refresh();
                 if (audioBridge != null) audioBridge.attach(web, url);
+                if (irohBridge != null) irohBridge.attach(web, url);
             }
         }
 
@@ -388,9 +501,15 @@ public final class HostedActivity extends Activity {
             cancelExit();
             completePick(null);
             if (audioBridge != null) audioBridge.detach();
+            if (irohBridge != null) irohBridge.detach();
             if (gamepad != null) gamepad.resetMotionCache();
-            if (viewer != null && !HostedLinks.player(url)) viewer.exit();
-            if (HostedLinks.page(url) && !HostedLinks.handoff(url)) current = url;
+            if (HostedLinks.page(url) && !HostedLinks.handoff(url)) {
+                if (viewer != null) viewer.navigated(current, url);
+                current = url;
+                if (!url.equals(lastHandledHandoffReturn)) {
+                    handleHandoffReturn(url);
+                }
+            }
         }
 
         @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
@@ -442,7 +561,7 @@ public final class HostedActivity extends Activity {
 
         @Override public void onProgressChanged(WebView view, int progress) {
             loading.setProgress(progress);
-            loading.setVisibility(progress >= 100 ? View.GONE : View.VISIBLE);
+            loading.setVisibility(progress >= 100 || (viewer != null && viewer.isFull()) ? View.GONE : View.VISIBLE);
         }
 
         @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
@@ -525,6 +644,9 @@ public final class HostedActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString(PAGE, current);
+        if (viewer != null) state.putBoolean(FULLSCREEN, viewer.isFull());
+        String safeRetry = HostedLinks.safeHandoffRetryUrl(pendingHandoffUrl);
+        if (safeRetry != null) state.putString(PENDING_HANDOFF, safeRetry);
         super.onSaveInstanceState(state);
     }
 
@@ -541,6 +663,11 @@ public final class HostedActivity extends Activity {
         super.onPause();
     }
 
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (viewer != null) viewer.focusChanged(focused);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         if (audio != null) audio.resume();
@@ -554,8 +681,10 @@ public final class HostedActivity extends Activity {
 
     private void destroyView() {
         cancelExit();
+        dismissHandoffDialog();
         completePick(null);
         if (audioBridge != null) audioBridge.detach();
+        if (irohBridge != null) irohBridge.detach();
         if (gamepad != null) gamepad.setWebView(null);
         if (web == null) return;
         if (viewer != null) viewer.exit();

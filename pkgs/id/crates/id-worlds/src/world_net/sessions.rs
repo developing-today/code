@@ -20,6 +20,15 @@ pub struct WorldSessionHandle(u64);
 
 static NEXT_WORLD_SESSION_HANDLE: AtomicU64 = AtomicU64::new(1);
 
+fn next_session_handle(counter: &AtomicU64) -> Result<WorldSessionHandle> {
+    let id = counter
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            current.checked_add(1)
+        })
+        .map_err(|_| anyhow::anyhow!("world session handle space exhausted"))?;
+    Ok(WorldSessionHandle(id))
+}
+
 #[derive(Debug)]
 struct CoordinatedSession {
     endpoint_id: String,
@@ -69,12 +78,7 @@ impl WorldSessions {
     }
 
     fn allocate_session_handle(&self) -> Result<WorldSessionHandle> {
-        let id = NEXT_WORLD_SESSION_HANDLE
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                current.checked_add(1)
-            })
-            .map_err(|_| anyhow::anyhow!("world session handle space exhausted"))?;
-        Ok(WorldSessionHandle(id))
+        next_session_handle(&NEXT_WORLD_SESSION_HANDLE)
     }
 
     /// Open a new session for (`addr`, `world`) and return its independent
@@ -170,6 +174,74 @@ impl WorldSessions {
         self.sessions.clear();
         for (_, root) in self.roots.drain() {
             root.close();
+        }
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod proptests {
+    use std::collections::{HashMap, HashSet};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #[test]
+        fn next_session_handle_is_strictly_monotonic_and_unique(
+            start in 0u64..=(u64::MAX - 32),
+            count in 1usize..=32,
+        ) {
+            let counter = AtomicU64::new(start);
+            let mut seen = HashSet::with_capacity(count);
+            for offset in 0..count {
+                let handle = next_session_handle(&counter).unwrap();
+                prop_assert_eq!(handle, WorldSessionHandle(start + offset as u64));
+                prop_assert!(seen.insert(handle));
+            }
+            prop_assert_eq!(counter.load(Ordering::Relaxed), start + count as u64);
+        }
+
+        #[test]
+        fn next_session_handle_exhausts_at_u64_max_without_wrapping(
+            remaining in 0u64..=8,
+        ) {
+            let start = u64::MAX - remaining;
+            let counter = AtomicU64::new(start);
+            for offset in 0..remaining {
+                let handle = next_session_handle(&counter).unwrap();
+                prop_assert_eq!(handle, WorldSessionHandle(start + offset));
+            }
+            prop_assert_eq!(counter.load(Ordering::Relaxed), u64::MAX);
+            prop_assert!(next_session_handle(&counter).is_err());
+            prop_assert!(next_session_handle(&counter).is_err());
+            prop_assert_eq!(counter.load(Ordering::Relaxed), u64::MAX);
+        }
+
+        #[test]
+        fn world_session_handle_eq_hash_copy_and_debug_invariants(
+            a in any::<u64>(),
+            b in any::<u64>(),
+        ) {
+            let ha = WorldSessionHandle(a);
+            let hb = WorldSessionHandle(b);
+            let ha_copy = ha;
+            prop_assert_eq!(ha, ha_copy);
+            prop_assert_eq!(ha == hb, a == b);
+            prop_assert!(!format!("{ha:?}").is_empty(), "debug rendering must be non-empty");
+
+            let mut map = HashMap::new();
+            map.insert(ha, 1u8);
+            map.insert(hb, 2u8);
+            if a == b {
+                prop_assert_eq!(map.len(), 1);
+                prop_assert_eq!(map.get(&ha_copy), Some(&2u8));
+            } else {
+                prop_assert_eq!(map.len(), 2);
+                prop_assert_eq!(map.get(&ha_copy), Some(&1u8));
+                prop_assert_eq!(map.get(&hb), Some(&2u8));
+            }
         }
     }
 }

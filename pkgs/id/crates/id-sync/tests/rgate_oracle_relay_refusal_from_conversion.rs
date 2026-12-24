@@ -2,6 +2,8 @@
 //!
 //! Refs #10192
 
+#![expect(clippy::expect_used)]
+
 use std::fmt::Write as _;
 
 use ed25519_dalek::SigningKey;
@@ -42,7 +44,7 @@ fn make_envelope(origin_seed: u8, group: &str, sequence: u64) -> ChainedEnvelope
 use id_sync::chained_message::{RelayRefusal, chain_contains_relay};
 
 #[test]
-fn relay_refusal_converts_and_chain_contains_relay_matches() {
+fn relay_refusal_converts_and_chain_contains_relay_matches() -> Result<(), &'static str> {
     assert_eq!(
         GateRefusal::from(RelayRefusal::AlreadyInChain),
         GateRefusal::AlreadyInChain
@@ -60,8 +62,10 @@ fn relay_refusal_converts_and_chain_contains_relay_matches() {
     let GateDecision::Forward(out) =
         gate.decide(&RelayedMessage::new(make_envelope(1, "group-1", 0)), 10)
     else {
-        panic!("expected Forward");
+        return Err("expected Forward");
     };
     assert!(chain_contains_relay(&out.hops, &gate.relay_id()));
     assert!(!chain_contains_relay(&out.hops, &key_id(99)));
+
+    Ok(())
 }

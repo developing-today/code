@@ -196,3 +196,108 @@ expect {
                 shape_oracle_matches(shape_grid, shape_origin, shape_radius, selected_shape))))
     })
 }
+
+expect {
+    mixed_group_grid = { columns: 3, rows: 3 }
+    mixed_group_center = { x: 1, y: 1 }
+    mixed_group_observers : List(FieldOfView.ShapedObserver)
+    mixed_group_observers = [
+        { cell: mixed_group_center, radius: 1, shape: FieldOfView.Shape.Square },
+        { cell: mixed_group_center, radius: 1, shape: FieldOfView.Shape.Diamond },
+    ]
+    match (
+        FieldOfView.trace_budget_many_shapes(mixed_group_grid, mixed_group_observers),
+        FieldOfView.scan_many_shapes(mixed_group_grid, mixed_group_observers, 26, |_| Bool.False),
+        FieldOfView.scan_many_shapes(mixed_group_grid, mixed_group_observers, 25, |_| Bool.False),
+        FieldOfView.scan_many_shapes(mixed_group_grid, [], 0, |_| Bool.False),
+    ) {
+        (Ok(26), Ok(mixed_group_result), Err(FieldOfView.GroupFailure.Scan(FieldOfView.Failure.OverTraceBudget)), Ok(empty_group)) =>
+            mixed_group_result.trace_cells == 26 and List.len(mixed_group_result.visible) == 9
+            and empty_group.trace_cells == 0 and List.len(empty_group.visible) == 0
+        _ => Bool.False
+    }
+}
+
+mixed_group_parity : GridLine.Cell, GridLine.Cell, Bool -> Bool
+mixed_group_parity = |first_origin, second_origin, blockers| {
+    parity_grid = { columns: 3, rows: 3 }
+    parity_opacity = |point| blockers and point.x == 1 and point.y == 1
+    parity_first : FieldOfView.ShapedObserver
+    parity_first = { cell: first_origin, radius: 1, shape: FieldOfView.Shape.Diamond }
+    parity_second : FieldOfView.ShapedObserver
+    parity_second = { cell: second_origin, radius: 2, shape: FieldOfView.Shape.Square }
+    match (
+        FieldOfView.scan_shape(parity_grid, first_origin, 1, FieldOfView.Shape.Diamond, 100, parity_opacity),
+        FieldOfView.scan_shape(parity_grid, second_origin, 2, FieldOfView.Shape.Square, 100, parity_opacity),
+    ) {
+        (Ok(individual_first), Ok(individual_second)) => {
+            expected_budget = individual_first.trace_cells + individual_second.trace_cells
+            row_major_points = List.map_with_index(List.repeat(Bool.True, 9), |_, i| (i % 3, i / 3))
+            both_visible = List.concat(coords(individual_first.visible), coords(individual_second.visible))
+            expected_union = List.keep_if(row_major_points, |candidate| List.any(both_visible, |visible_pos| visible_pos == candidate))
+            match (
+                FieldOfView.trace_budget_many_shapes(parity_grid, [parity_first, parity_second]),
+                FieldOfView.scan_many_shapes(parity_grid, [parity_first, parity_second], expected_budget, parity_opacity),
+                FieldOfView.scan_many_shapes(parity_grid, [parity_second, parity_first], expected_budget, parity_opacity),
+            ) {
+                (Ok(estimate), Ok(ordered_union), Ok(reversed_union)) => estimate == expected_budget
+                    and ordered_union.trace_cells == expected_budget and reversed_union.trace_cells == expected_budget
+                    and coords(ordered_union.visible) == expected_union and coords(reversed_union.visible) == expected_union
+                _ => Bool.False
+            }
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    all_group_origins = List.map_with_index(List.repeat(Bool.True, 9), |_, i| at(i % 3, i / 3))
+    List.all(all_group_origins, |first_origin| List.all(all_group_origins, |second_origin|
+        mixed_group_parity(first_origin, second_origin, Bool.False)
+            and mixed_group_parity(first_origin, second_origin, Bool.True)))
+}
+
+# Overlapping footprints deduplicate visible cells, not trace cost,
+# including when the shaped group reaches all 16 observer slots.
+expect {
+    group_bounds = { columns: 3, rows: 3 }
+    square_eye : FieldOfView.ShapedObserver
+    square_eye = { cell: { x: 1, y: 1 }, radius: 1, shape: FieldOfView.Shape.Square }
+    diamond_eye : FieldOfView.ShapedObserver
+    diamond_eye = { ..square_eye, shape: FieldOfView.Shape.Diamond }
+    max_group = List.concat(List.repeat(square_eye, 8), List.repeat(diamond_eye, 8))
+    match (
+        FieldOfView.trace_budget_many_shapes(group_bounds, max_group),
+        FieldOfView.scan_many_shapes(group_bounds, max_group, 208, |_| Bool.False),
+        FieldOfView.scan_many_shapes(group_bounds, max_group, 207, |_| crash "budget checked before visibility"),
+        FieldOfView.trace_budget_many_shapes(group_bounds, List.append(max_group, square_eye)),
+    ) {
+        (Ok(208), Ok(result), Err(FieldOfView.GroupFailure.Scan(FieldOfView.Failure.OverTraceBudget)),
+            Err(FieldOfView.GroupFailure.TooManyObservers)) =>
+            result.trace_cells == 208 and List.len(result.visible) == 9
+        _ => Bool.False
+    }
+}
+
+expect FieldOfView.max_radius == 16 and FieldOfView.max_observers == 16
+
+expect match FieldOfView.scan(bounds, at(1, 1), 1, 9, |_| Bool.False) {
+    Ok(center) =>
+        FieldOfView.visible_count(center) == 5
+            and FieldOfView.contains(center, at(1, 1))
+            and FieldOfView.contains(center, at(1, 0))
+            and !FieldOfView.contains(center, at(0, 0))
+            and FieldOfView.visible_ratio_bps(center, 0) == 0
+            and FieldOfView.visible_ratio_bps(center, 10) == 5000
+            and FieldOfView.visible_ratio_bps(center, 4) == 10000
+    Err(_) => Bool.False
+}
+
+expect FieldOfView.within_budget(bounds, at(1, 1), 1, 9)
+    and !FieldOfView.within_budget(bounds, at(1, 1), 1, 8)
+    and !FieldOfView.within_budget(bounds, at(1, 1), FieldOfView.max_radius + 1, 99999)
+    and !FieldOfView.within_budget(bounds, at(3, 0), 1, 999)
+
+expect FieldOfView.within_budget_shape(bounds, at(1, 1), 1, FieldOfView.Shape.Square, 17)
+    and !FieldOfView.within_budget_shape(bounds, at(1, 1), 1, FieldOfView.Shape.Square, 16)
+    and FieldOfView.within_budget_shape(bounds, at(1, 1), 1, FieldOfView.Shape.Diamond, 9)

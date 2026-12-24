@@ -28,6 +28,10 @@ class_name = "TenantOpsDO"
 name = "PUBLIC_PLANE"
 class_name = "PublicPlaneDO"
 
+[[durable_objects.bindings]]
+name = "BLOB_HOLDERS"
+class_name = "BlobHolderDO"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["UserDO"]
@@ -40,9 +44,19 @@ new_sqlite_classes = ["TenantOpsDO"]
 tag = "v3"
 new_sqlite_classes = ["PublicPlaneDO"]
 
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["BlobHolderDO"]
+
+# #29625: bodyless data-plane requests route on a registry row cached
+# for up to 30 s; the UserDO verifies each forwarded stamp and reads
+# its row again at least every 10 s, and a rebind drops the stamp.
+[vars]
+REGISTRY_CACHE_TTL_MS = "30000"
+
 # Surface 7 schedule registered in doc/fleet-schedule-registry.md (#17373, #27686).
 [triggers]
-crons = ["23 */6 * * *"]
+crons = ["23 */6 * * *", "41 * * * *"]
 
 [[d1_databases]]
 binding = "TENANCY_DB"

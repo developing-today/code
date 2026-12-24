@@ -1,5 +1,6 @@
 // Optional native handoff for the staged Chromium test. Only loopback
-// sockets and throwaway identities are used. No public relay or discovery.
+// sockets and throwaway identities by default. A named test relay opts
+// into relay-only transfer of the synthetic fixture, never DHT publication.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
@@ -11,19 +12,29 @@ import { createInterface } from "node:readline";
 
 export async function relayFiles(files, pin, binary) {
   const dir = mkdtempSync(join(tmpdir(), "replay-interop-"));
+  const relay = process.env.ID_TEST_PUBLIC_RELAY;
+  const transport = relay ? ["--relay", relay, "--relay-only"] : [];
   const args = name => ["--store", join(dir, name), "--pin", pin];
-  const call = (name, ...rest) => execFileSync(binary, [...args(name), ...rest],
-    { timeout: 15000, maxBuffer: 5 * 1024 * 1024 });
+  const call = (name, ...rest) => execFileSync(binary, [...args(name), ...(rest[0] === "pull" ? transport : []), ...rest],
+    { timeout: relay ? 45000 : 15000, maxBuffer: 5 * 1024 * 1024 });
   async function copy(source, destination) {
     const key = join(dir, source + ".key");
     writeFileSync(key, randomBytes(32).toString("hex"), { mode: 0o600 });
-    const child = spawn(binary, [...args(source), "serve", "--listen", "127.0.0.1:0", "--key-file", key],
+    const listen = relay ? [] : ["--listen", "127.0.0.1:0"];
+    const child = spawn(binary, [...args(source), ...transport, "serve", ...listen, "--key-file", key],
       { stdio: ["ignore", "pipe", "inherit"] });
     const exited = once(child, "exit");
     const output = createInterface({ input: child.stdout });
-    const deadline = setTimeout(() => child.kill("SIGKILL"), 25000);
+    const deadline = setTimeout(() => child.kill("SIGKILL"), relay ? 90000 : 25000);
     try {
       const [line] = await Promise.race([once(output, "line"), exited]);
+      if (relay) {
+        const peer = /^peer=([a-f0-9]{64}) sockets=\[\]$/.exec(line);
+        assert.ok(peer, "Relay-only server must have no IP sockets");
+        call(destination, "pull", "--peer", peer[1], "--mirror");
+        console.log("Relay-only handoff", source, destination);
+        return;
+      }
       const match = /^peer=([a-f0-9]{64}) sockets=.*?(127\.0\.0\.1:\d+)/.exec(line);
       assert.ok(match, "Expected listening peer and ephemeral loopback socket");
       call(destination, "pull", "--peer", match[1], "--addr", match[2], "--mirror");

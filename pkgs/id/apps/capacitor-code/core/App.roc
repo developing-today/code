@@ -50,14 +50,7 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Decode a capacitor code with cap, or an inductor code with ind. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Decode a capacitor code with cap, or an inductor code with ind. ${help}", { reset: init, example, apply })
 
 ## The decoded base value is picofarads for a capacitor and microhenries
 ## for an inductor; both are exact integers for a three-digit code.

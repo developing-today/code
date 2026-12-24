@@ -1,4 +1,8 @@
 # Five hands, two chips per hand. A natural wins three chips.
+import lib.RocText
+import rng.Rng
+import kit.Tape
+
 Model : {
     seed : U64, rng : U64, chips : U64, rounds : U64,
     player : List(U64), dealer : List(U64), reserve : List(U64),
@@ -27,13 +31,8 @@ Draw : { rng : U64, index : U64 }
 
 sample : U64, U64 -> Draw
 sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else {
-        { rng: next, index: raw % width }
-    }
+    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 text_at : List(Str), U64 -> Str
@@ -195,17 +194,11 @@ records = |m| {
     "{\"chips\":${chips},\"rounds\":${rounds},\"app_result\":{\"app_id\":\"velvet-twenty-one\",\"result_kind\":\"completion\",\"players\":[\"guest\"],\"outcome\":\"${result}\",\"score\":${chips},\"summary\":\"${chips} fictional chips, ${result}\"}}"
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 seed_value : List(U8) -> U64
-seed_value = |bytes| match U64.from_str(as_text(List.sublist(bytes, { start: 2, len: 11 }))) {
+seed_value = |bytes| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 2, len: 11 }))) {
     Ok(n) => if n >= 10000000000 { n - 10000000000 } else { 0 }
     Err(_) => 0
 }
@@ -224,7 +217,7 @@ restore = |s| {
     if List.len(bytes) < 13 or List.len(bytes) > 68 {
         init(0)
     } else {
-        candidate = play(init(seed_value(bytes)), as_text(List.drop_first(bytes, 13)))
+        candidate = play(init(seed_value(bytes)), RocText.text_of(List.drop_first(bytes, 13)))
         if snapshot(candidate) == s { candidate } else { init(0) }
     }
 }

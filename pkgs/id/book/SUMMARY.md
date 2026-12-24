@@ -25,7 +25,7 @@
 - [serve and publications](reference/cli-serve.md)
 - [World commands: joining and playing](reference/cli-worlds.md)
 - [World commands: administering and verifying](reference/cli-worlds-admin.md)
-- [Gallery, match-audit and walk](reference/cli-gallery-walk.md)
+- [Gallery, registry, match-audit and walk](reference/cli-gallery-walk.md)
 - [Groups, documents, claims and keys](reference/cli-groups-identity.md)
 - [Host mode and graph navigation: `id host` and `id nav`](reference/cli-host-nav.md)
 - [The graph family: portable graph collections](reference/cli-graph.md)
@@ -48,6 +48,8 @@
 - [The data crates](library/data-crates.md)
 - [Current packaged app roster](reference/app-roster.md)
 - [Packaged app execution witnesses](reference/app-witnesses.md)
+- [Shared Roc helpers](reference/roc-shared-helpers.md)
+- [Roc app conventions](reference/roc-app-conventions.md)
 - [Guest apps and shells as consumers](library/guests-and-shells.md)
 
 - [Tutorial: store, share and fetch a file between two nodes](tutorials/share-a-file.md)

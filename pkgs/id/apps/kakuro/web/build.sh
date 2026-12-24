@@ -14,3 +14,5 @@ mv kakuro-web.wasm.opt kakuro-web.wasm
 $WASM_TOOLS strip kakuro-web.wasm -o kakuro-web.wasm.stripped
 mv kakuro-web.wasm.stripped kakuro-web.wasm
 $WASM_TOOLS validate kakuro-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget kakuro kakuro-web.wasm

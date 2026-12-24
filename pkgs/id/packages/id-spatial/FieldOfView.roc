@@ -6,6 +6,48 @@ FieldOfView := {}.{
     Result := { visible : List(GridLine.Cell), trace_cells : U64 }.{}
     Failure := [RadiusTooLarge, OverTraceBudget, TraceFailure(GridLine.Failure)].{}
 
+    ## Maximum supported scan radius per observer.
+    max_radius : U64
+    max_radius = 16
+
+    ## Maximum supported observer count in a single group scan.
+    max_observers : U64
+    max_observers = 16
+
+    ## Count of visible cells returned by a scan result.
+    visible_count : Result -> U64
+    visible_count = |result| List.len(result.visible)
+
+    ## Return Bool.True when the given cell is included in a scan result.
+    contains : Result, GridLine.Cell -> Bool
+    contains = |result, target| List.any(result.visible, |p| p.x == target.x and p.y == target.y)
+
+    ## Share of visible cells relative to total_cells in basis points (0..10000).
+    ## Returns 0 when total_cells is 0 and saturates at 10000.
+    visible_ratio_bps : Result, U64 -> U64
+    visible_ratio_bps = |result, total_cells| {
+        if total_cells == 0 {
+            0
+        } else {
+            seen = List.len(result.visible)
+            if seen >= total_cells { 10000 } else { (seen * 10000) / total_cells }
+        }
+    }
+
+    ## Preflight check: Bool.True iff trace_budget succeeds within max_trace_cells.
+    within_budget : GridLine.Bounds, GridLine.Cell, U64, U64 -> Bool
+    within_budget = |bounds, origin, radius, max_trace_cells| match trace_budget(bounds, origin, radius) {
+        Ok(cost) => cost <= max_trace_cells
+        Err(_) => Bool.False
+    }
+
+    ## Shaped preflight check: Bool.True iff trace_budget_shape succeeds within max_trace_cells.
+    within_budget_shape : GridLine.Bounds, GridLine.Cell, U64, Shape, U64 -> Bool
+    within_budget_shape = |bounds, origin, radius, shape, max_trace_cells| match trace_budget_shape(bounds, origin, radius, shape) {
+        Ok(cost) => cost <= max_trace_cells
+        Err(_) => Bool.False
+    }
+
     ## Exact geometric budget required by scan, without inspecting opacity.
     trace_budget : GridLine.Bounds, GridLine.Cell, U64 -> Try(U64, Failure)
     trace_budget = |bounds, origin, radius| match prepare(bounds, origin, radius) {
@@ -60,20 +102,47 @@ FieldOfView := {}.{
                 Ok(seen) => Ok({ visible: List.sort_with(seen.cells, row_order), trace_cells: cost })
             } }
     }
+    ShapedObserver := { cell : GridLine.Cell, radius : U64, shape : Shape }.{}
+
+    ## Each observer contributes its own geometric cost even when
+    ## targets overlap. The shape is not a team or admission policy.
+    trace_budget_many_shapes : GridLine.Bounds, List(ShapedObserver) -> Try(U64, GroupFailure)
+    trace_budget_many_shapes = |bounds, observers| match prepare_shaped_group(bounds, observers) {
+        Err(reason) => Err(reason)
+        Ok((cost, _)) => Ok(cost)
+    }
+
+    scan_many_shapes : GridLine.Bounds, List(ShapedObserver), U64, (GridLine.Cell -> Bool) -> Try(Result, GroupFailure)
+    scan_many_shapes = |bounds, observers, maximum, opaque| match prepare_shaped_group(bounds, observers) {
+        Err(reason) => Err(reason)
+        Ok((cost, plans)) => if cost > maximum { Err(GroupFailure.Scan(Failure.OverTraceBudget)) }
+            else { match union_plans(bounds, plans, opaque) {
+                Err(reason) => Err(GroupFailure.Scan(reason))
+                Ok(seen) => Ok({ visible: List.sort_with(seen.cells, row_order), trace_cells: cost })
+            } }
+    }
+
 }
 
 Plan : { origin : GridLine.Cell, candidates : List(GridLine.Cell), cost : U64 }
 
 prepare_group : GridLine.Bounds, List(FieldOfView.Observer) -> Try((U64, List(Plan)), FieldOfView.GroupFailure)
 prepare_group = |bounds, observers| {
+    if List.len(observers) > FieldOfView.max_observers { Err(FieldOfView.GroupFailure.TooManyObservers) }
+    else { prepare_shaped_group(bounds, List.map(observers, |eye|
+        { cell: eye.cell, radius: eye.radius, shape: FieldOfView.Shape.Diamond })) }
+}
+
+prepare_shaped_group : GridLine.Bounds, List(FieldOfView.ShapedObserver) -> Try((U64, List(Plan)), FieldOfView.GroupFailure)
+prepare_shaped_group = |bounds, observers| {
     zero : GridLine.Cell
     zero = { x: 0, y: 0 }
-    if List.len(observers) > 16 { Err(FieldOfView.GroupFailure.TooManyObservers) }
+    if List.len(observers) > FieldOfView.max_observers { Err(FieldOfView.GroupFailure.TooManyObservers) }
     else { match prepare(bounds, zero, 0) {
         Err(reason) => Err(FieldOfView.GroupFailure.Scan(reason))
         Ok(_) => List.fold_until(observers, Ok((0.U64, [])), |prior, eye| match prior {
             Err(reason) => Break(Err(reason))
-            Ok((cost, plans)) => match prepare(bounds, eye.cell, eye.radius) {
+            Ok((cost, plans)) => match prepare_shape(bounds, eye.cell, eye.radius, eye.shape) {
                 Err(reason) => Break(Err(FieldOfView.GroupFailure.Scan(reason)))
                 Ok(plan) => Continue(Ok((cost + plan.cost, List.append(plans, plan))))
             }
@@ -86,7 +155,7 @@ prepare = |bounds, origin, radius| prepare_shape(bounds, origin, radius, FieldOf
 
 prepare_shape : GridLine.Bounds, GridLine.Cell, U64, FieldOfView.Shape -> Try(Plan, FieldOfView.Failure)
 prepare_shape = |bounds, origin, radius, shape| {
-    if radius > 16 { Err(FieldOfView.Failure.RadiusTooLarge) }
+    if radius > FieldOfView.max_radius { Err(FieldOfView.Failure.RadiusTooLarge) }
     else { match GridLine.trace(bounds, origin, origin, 1) {
         Err(reason) => Err(FieldOfView.Failure.TraceFailure(reason))
         Ok(_) => {
