@@ -56,7 +56,7 @@ Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/spades/program/main.roc
+roc test apps/spades/core/main.roc
 bash apps/spades/program/build.sh
 bash apps/spades/web/build.sh
 bash apps/spades/stdio/build.sh
