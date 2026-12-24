@@ -124,7 +124,8 @@ impl MemoReceipt {
     ///
     /// [`MemoTrustError::BadKey`] or [`MemoTrustError::BadSignature`].
     pub fn verify(&self) -> Result<(), MemoTrustError> {
-        let key = VerifyingKey::from_bytes(&self.builder).map_err(|_error| MemoTrustError::BadKey)?;
+        let key =
+            VerifyingKey::from_bytes(&self.builder).map_err(|_error| MemoTrustError::BadKey)?;
         if key.is_weak() {
             return Err(MemoTrustError::BadKey);
         }
@@ -318,7 +319,9 @@ impl TrustLedger {
     /// The [`FraudProof::verify`] error.
     pub fn accept_proof(&mut self, proof: FraudProof) -> Result<(), MemoTrustError> {
         proof.verify()?;
-        self.quarantined.entry(proof.receipt.builder).or_insert(proof);
+        self.quarantined
+            .entry(proof.receipt.builder)
+            .or_insert(proof);
         Ok(())
     }
 
@@ -517,7 +520,10 @@ mod tests {
         assert_ne!(a, partition_key(&[2; 32], "tenant-a", &memo));
         assert_ne!(a, memo);
         // Length-prefixed scope: "ab"+key never collides with "a"+"b..."
-        assert_ne!(partition_key(&[1; 32], "ab", &memo), partition_key(&[1; 32], "a", &memo));
+        assert_ne!(
+            partition_key(&[1; 32], "ab", &memo),
+            partition_key(&[1; 32], "a", &memo)
+        );
     }
 
     #[test]
@@ -544,7 +550,8 @@ mod tests {
     fn trusted_builder_serves_listed_builders_and_ignores_strangers() {
         let ledger = TrustLedger::new();
         let good = MemoReceipt::sign(&key(1), result(1, 2));
-        let decision = decide(&trusted(&[1], 0), &ledger, &SEED, &[1; 32], &[good.clone()]).unwrap();
+        let decision =
+            decide(&trusted(&[1], 0), &ledger, &SEED, &[1; 32], std::slice::from_ref(&good)).unwrap();
         assert_eq!(
             decision,
             MemoDecision::Serve {
@@ -588,7 +595,10 @@ mod tests {
             .count();
         // 2048 draws at 10%: expect about 205.
         assert!((140..=270).contains(&hits), "{hits}");
-        assert_eq!(spot_checked(&SEED, &[3; 32], 500), spot_checked(&SEED, &[3; 32], 500));
+        assert_eq!(
+            spot_checked(&SEED, &[3; 32], 500),
+            spot_checked(&SEED, &[3; 32], 500)
+        );
         assert!(!spot_checked(&SEED, &[3; 32], 0));
     }
 
@@ -621,7 +631,11 @@ mod tests {
             decide(&posture, &ledger, &SEED, &[1; 32], &agree).unwrap(),
             MemoDecision::Serve {
                 result: result(1, 2),
-                vouched_by: [builder(1), builder(3)].into_iter().collect::<BTreeSet<_>>().into_iter().collect()
+                vouched_by: [builder(1), builder(3)]
+                    .into_iter()
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect()
             }
         );
     }
@@ -637,7 +651,8 @@ mod tests {
         assert!(ledger.is_quarantined(&builder(2)));
         ledger.proof(&builder(2)).unwrap().verify().unwrap();
 
-        let decision = decide(&trusted(&[2], 0), &ledger, &SEED, &[1; 32], &[liar.clone()]).unwrap();
+        let decision =
+            decide(&trusted(&[2], 0), &ledger, &SEED, &[1; 32], std::slice::from_ref(&liar)).unwrap();
         assert_eq!(
             decision,
             MemoDecision::Reconstruct {
@@ -647,13 +662,18 @@ mod tests {
         );
 
         let mut elsewhere = TrustLedger::new();
-        elsewhere.accept_proof(outcome.quarantined[0].clone()).unwrap();
+        elsewhere
+            .accept_proof(outcome.quarantined.into_iter().next().unwrap())
+            .unwrap();
         assert!(elsewhere.is_quarantined(&builder(2)));
         let empty = FraudProof {
             receipt: honest,
             recomputed: result(1, 2),
         };
-        assert_eq!(elsewhere.accept_proof(empty), Err(MemoTrustError::NoDisagreement));
+        assert_eq!(
+            elsewhere.accept_proof(empty),
+            Err(MemoTrustError::NoDisagreement)
+        );
         let moved = FraudProof {
             receipt: liar,
             recomputed: result(3, 2),
@@ -669,7 +689,7 @@ mod tests {
         };
         let zero = VerificationPosture::Quorum {
             k: 0,
-            builders: [builder(1)].into_iter().collect(),
+            builders: std::iter::once(builder(1)).collect(),
         };
         for posture in [none, zero, trusted(&[1], 1001)] {
             assert!(matches!(

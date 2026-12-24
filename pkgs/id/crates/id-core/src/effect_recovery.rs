@@ -293,7 +293,10 @@ impl EffectLedger {
     pub fn reply_lost(&mut self, id: &RequestId) -> Result<(), EffectError> {
         let record = self.record_mut(id)?;
         if record.contract == ProviderContract::None
-            && matches!(record.state, EffectState::Intended | EffectState::RemoteAccepted)
+            && matches!(
+                record.state,
+                EffectState::Intended | EffectState::RemoteAccepted
+            )
         {
             record.state = EffectState::Uncertain;
         }
@@ -310,7 +313,10 @@ impl EffectLedger {
         request: &EffectRequest,
         grant: CurrentGrant,
     ) -> Result<RecoveryAction, EffectError> {
-        let record = self.records.get(&request.id()).ok_or(EffectError::Unknown)?;
+        let record = self
+            .records
+            .get(&request.id())
+            .ok_or(EffectError::Unknown)?;
         if record.content != request.content_digest() {
             return Err(EffectError::ContentMismatch);
         }
@@ -549,7 +555,10 @@ mod tests {
         );
         // Re-reporting the commit is idempotent; a second receipt is refused.
         ledger.committed(&id, [9; 32]).unwrap();
-        assert_eq!(ledger.committed(&id, [8; 32]), Err(EffectError::AlreadyCommitted));
+        assert_eq!(
+            ledger.committed(&id, [8; 32]),
+            Err(EffectError::AlreadyCommitted)
+        );
         assert_eq!(ledger.intend(&x, ProviderContract::Lookup).unwrap(), id);
         assert_eq!(ledger.committed_count(), 1);
 
@@ -563,14 +572,19 @@ mod tests {
     #[test]
     fn same_id_with_other_content_is_refused() {
         let mut ledger = EffectLedger::new();
-        ledger.intend(&request(b"amount=5"), ProviderContract::Idempotent).unwrap();
+        ledger
+            .intend(&request(b"amount=5"), ProviderContract::Idempotent)
+            .unwrap();
         let swapped = request(b"amount=500");
         assert_eq!(swapped.id(), request(b"amount=5").id());
         assert_eq!(
             ledger.intend(&swapped, ProviderContract::Idempotent),
             Err(EffectError::ContentMismatch)
         );
-        assert_eq!(ledger.recover(&swapped, ALL), Err(EffectError::ContentMismatch));
+        assert_eq!(
+            ledger.recover(&swapped, ALL),
+            Err(EffectError::ContentMismatch)
+        );
         let mut other = request(b"amount=5");
         other.principal = b"mallory".to_vec();
         assert_ne!(other.id(), request(b"amount=5").id());
@@ -589,13 +603,21 @@ mod tests {
             may_read_receipt: true,
             may_see_audit: false,
         };
-        assert_eq!(ledger.recover(&idem, read_only).unwrap(), RecoveryAction::Refuse);
+        assert_eq!(
+            ledger.recover(&idem, read_only).unwrap(),
+            RecoveryAction::Refuse
+        );
 
         let mut lookup_ledger = EffectLedger::new();
         let lookup = request(b"b");
-        let id = lookup_ledger.intend(&lookup, ProviderContract::Lookup).unwrap();
+        let id = lookup_ledger
+            .intend(&lookup, ProviderContract::Lookup)
+            .unwrap();
         lookup_ledger.accepted(&id).unwrap();
-        assert_eq!(lookup_ledger.recover(&lookup, ALL).unwrap(), RecoveryAction::Query);
+        assert_eq!(
+            lookup_ledger.recover(&lookup, ALL).unwrap(),
+            RecoveryAction::Query
+        );
         lookup_ledger.not_applied(&id).unwrap();
         assert_eq!(lookup_ledger.state(&id), Some(&EffectState::Intended));
     }
@@ -619,7 +641,10 @@ mod tests {
         ledger.committed(&id, [1; 32]).unwrap();
         assert!(matches!(
             ledger.recover(&x, ALL).unwrap(),
-            RecoveryAction::ReadReceipt { with_audit: true, .. }
+            RecoveryAction::ReadReceipt {
+                with_audit: true,
+                ..
+            }
         ));
     }
 
@@ -645,13 +670,22 @@ mod tests {
         assert_eq!(state.current(), Some(&[2; 32]));
 
         let resigned_old = ChannelDecision::sign(&key, "stable", 3, [1; 32], None);
-        assert_eq!(state.apply(&resigned_old, |_, _| true), Err(ChannelError::BadRollback));
+        assert_eq!(
+            state.apply(&resigned_old, |_, _| true),
+            Err(ChannelError::BadRollback)
+        );
 
         let stranger = SigningKey::from_bytes(&[4; 32]);
         let forged = ChannelDecision::sign(&stranger, "stable", 9, [9; 32], None);
-        assert_eq!(state.apply(&forged, |_, _| true), Err(ChannelError::BadSignature));
+        assert_eq!(
+            state.apply(&forged, |_, _| true),
+            Err(ChannelError::BadSignature)
+        );
         let other = ChannelDecision::sign(&key, "beta", 9, [9; 32], None);
-        assert_eq!(state.apply(&other, |_, _| true), Err(ChannelError::WrongChannel));
+        assert_eq!(
+            state.apply(&other, |_, _| true),
+            Err(ChannelError::WrongChannel)
+        );
         assert_eq!(state.version(), 2);
     }
 
@@ -659,21 +693,41 @@ mod tests {
     fn rollback_is_a_new_decision_naming_a_verified_digest_and_checkpoint() {
         let key = channel_key();
         let mut state = ChannelState::new("stable", key.verifying_key());
-        state.apply(&ChannelDecision::sign(&key, "stable", 1, [1; 32], None), |_, _| true).unwrap();
-        state.apply(&ChannelDecision::sign(&key, "stable", 2, [2; 32], None), |_, _| true).unwrap();
+        state
+            .apply(
+                &ChannelDecision::sign(&key, "stable", 1, [1; 32], None),
+                |_, _| true,
+            )
+            .unwrap();
+        state
+            .apply(
+                &ChannelDecision::sign(&key, "stable", 2, [2; 32], None),
+                |_, _| true,
+            )
+            .unwrap();
 
         let unknown = ChannelDecision::sign(&key, "stable", 3, [7; 32], Some([5; 32]));
-        assert_eq!(state.apply(&unknown, |_, _| true), Err(ChannelError::BadRollback));
+        assert_eq!(
+            state.apply(&unknown, |_, _| true),
+            Err(ChannelError::BadRollback)
+        );
         let rollback = ChannelDecision::sign(&key, "stable", 3, [1; 32], Some([5; 32]));
         assert_eq!(
             state.apply(&rollback, |_, checkpoint| checkpoint == &[6; 32]),
             Err(ChannelError::IncompatibleCheckpoint)
         );
-        state.apply(&rollback, |digest, checkpoint| digest == &[1; 32] && checkpoint == &[5; 32]).unwrap();
+        state
+            .apply(&rollback, |digest, checkpoint| {
+                digest == &[1; 32] && checkpoint == &[5; 32]
+            })
+            .unwrap();
         assert_eq!((state.version(), state.current()), (3, Some(&[1; 32])));
 
         // The superseded v2 announcement cannot undo the rollback.
         let v2 = ChannelDecision::sign(&key, "stable", 2, [2; 32], None);
-        assert!(matches!(state.apply(&v2, |_, _| true), Err(ChannelError::NotNewer { .. })));
+        assert!(matches!(
+            state.apply(&v2, |_, _| true),
+            Err(ChannelError::NotNewer { .. })
+        ));
     }
 }
