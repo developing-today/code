@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run area-inherit/intake-triage/pages-domain/tigerbeetle-gate tests (#1262 #1480 #1943 #2292 lane-GS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_project_area_inherit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_github_intake_triage.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pages_custom_domain.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tigerbeetle_cluster_gate.py' -v
+          python3 scripts/project_area_inherit.py
+          python3 scripts/github_intake_triage.py
+          python3 scripts/pages_custom_domain.py
+          python3 scripts/tigerbeetle_cluster_gate.py
       - name: Run dpad-focus/task-continuity/nfc-preview/flock-gpu tests (#22594 #22593 #21845 #22772 lane-HA)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_dpad_focus_tour.py' -v
