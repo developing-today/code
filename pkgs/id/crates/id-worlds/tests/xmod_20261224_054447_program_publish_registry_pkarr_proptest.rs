@@ -236,7 +236,8 @@ proptest! {
         let listed_manifest = listed_a[0]
             .verify()
             .map_err(|err| TestCaseError::fail(format!("verify listed failed: {err}")))?;
-        prop_assert_eq!(listed_manifest.content_hash.as_str(), bundle_a.identity().content_hash.as_str());
+        let identity_a = bundle_a.identity();
+        prop_assert_eq!(listed_manifest.content_hash.as_str(), identity_a.content_hash.as_str());
         prop_assert_ne!(record_key(&bundle_a.identity()), record_key(&bundle_b.identity()));
     }
 }

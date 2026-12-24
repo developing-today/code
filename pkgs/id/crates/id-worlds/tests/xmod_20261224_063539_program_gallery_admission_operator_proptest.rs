@@ -198,8 +198,8 @@ proptest! {
 
         let mut overlay = OperatorOverlay::default();
         overlay
-            .programs
-            .insert(identity.content_hash.clone(), vec![overlay_tag.clone()]);
+            .authors
+            .insert(identity.author.clone(), vec![overlay_tag.clone()]);
         gallery
             .set_overlay(overlay)
             .map_err(|err| TestCaseError::fail(format!("set_overlay failed: {err}")))?;
