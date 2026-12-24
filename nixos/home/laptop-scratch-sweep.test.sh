@@ -75,6 +75,50 @@ case "$out" in
 *) fail "missing-root run should report removed=0: $out" ;;
 esac
 
+# --- fail-closed guards (#1862) ---------------------------------------------
+# An old entry holding a .git directory is a durable clone, not scratch.
+mkdir -p "$OC_TMP/old-clone/.git"
+printf 'ref: refs/heads/main\n' >"$OC_TMP/old-clone/.git/HEAD"
+touch -d '100 hours ago' "$OC_TMP/old-clone/.git/HEAD" "$OC_TMP/old-clone/.git" "$OC_TMP/old-clone"
+out="$(OPENCODE_TMP_DIR="$OC_TMP" MCPX_TMP_DIR="$TMP_ROOT/also-nope" bash "$SCRIPT" 2>&1)" || {
+  echo "FAIL: clone-guard sweep exited non-zero: $out" >&2
+  exit 1
+}
+check_kept "$OC_TMP/old-clone/.git/HEAD"
+case "$out" in
+*"opencode-tmp removed=0"*) ;;
+*) fail "clone-guard run should remove nothing: $out" ;;
+esac
+
+# A non-numeric threshold must refuse, never widen to "everything".
+mkdir -p "$OC_TMP/fresh-survivor"
+for bad_age in abc 0 -5 9999999; do
+  out="$(OPENCODE_TMP_DIR="$OC_TMP" OPENCODE_TMP_MAX_AGE_HOURS="$bad_age" \
+    MCPX_TMP_DIR="$TMP_ROOT/also-nope" bash "$SCRIPT" 2>&1)" || {
+    echo "FAIL: bad-age sweep exited non-zero: $out" >&2
+    exit 1
+  }
+  check_kept "$OC_TMP/fresh-survivor"
+  check_kept "$OC_TMP/fresh-dir"
+  case "$out" in
+  *"refusing opencode sweep"*) ;;
+  *) fail "bad age $bad_age should refuse the sweep: $out" ;;
+  esac
+done
+
+# A managed root of $HOME itself is a misconfiguration, not a target.
+mkdir -p "$TMP_ROOT/fakehome/keepme"
+out="$(HOME="$TMP_ROOT/fakehome" OPENCODE_TMP_DIR="$TMP_ROOT/fakehome" \
+  MCPX_TMP_DIR="$TMP_ROOT/also-nope" bash "$SCRIPT" 2>&1)" || {
+  echo "FAIL: home-root sweep exited non-zero: $out" >&2
+  exit 1
+}
+check_kept "$TMP_ROOT/fakehome/keepme"
+case "$out" in
+*"refusing opencode sweep"*) ;;
+*) fail "home-root run should refuse the sweep: $out" ;;
+esac
+
 if [ "$failures" -gt 0 ]; then
   echo "laptop-scratch-sweep.test: $failures failure(s)" >&2
   exit 1

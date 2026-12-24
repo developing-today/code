@@ -28,6 +28,32 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run dpad-focus/task-continuity/nfc-preview/flock-gpu tests (#22594 #22593 #21845 #22772 lane-HA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_dpad_focus_tour.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_task_continuity.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_nfc_preview_intake.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_flock_gpu_qualification.py' -v
+          python3 scripts/dpad_focus_tour.py
+          python3 scripts/task_continuity.py
+          python3 scripts/nfc_preview_intake.py
+          python3 scripts/flock_gpu_qualification.py
+      - name: Run launchpad-repair/reserve-5h/sweep-guard/staging-reconcile tests (#30577 #8925 #1862 #3860 lane-GV)
+        run: |
+          python3 -m unittest discover -s pkgs/id/android/launchpad -p 'test_publish.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_reserve_burn_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_supabase_staging_reconcile.py' -v
+          bash nixos/home/laptop-scratch-sweep.test.sh
+      - name: Run release-publish/tunnel-watchdog/worktree-cleanup/backup-plan tests (#24498 #26532 #27582 #24149 lane-GT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_release_publish_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tunnel_watchdog_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_worktree_cleanup_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_backup_plan_gate.py' -v
+          python3 scripts/release_publish_guard.py
+          python3 scripts/tunnel_watchdog_guard.py
+          python3 scripts/worktree_cleanup_audit.py
+          python3 scripts/backup_plan_gate.py
       - name: Run interior-mutability/networkpolicy/aes-gcm-siv/pod-security tests (#24035 #24038 #24060 #24069 lane-GU)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_interior_mutability_audit.py' -v

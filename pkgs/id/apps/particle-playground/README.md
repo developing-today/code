@@ -12,12 +12,12 @@ Each catch scores 40; filling the cup adds 1000 plus 10 for every particle still
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/particle-playground` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/particle-playground-web.wasm"`.
+`app.toml` registers `id = "particle-playground"` (`version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`) and declares `roc-world`, `roc-web-wasm`, and `roc-stdio` at route `/particle-playground` (`mode = "adapter"`) with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/particle-playground-web.wasm"`. `game/Game.roc` delegates `wants` to `RocCap.beat_subscription(m.running and m.phase == "in_progress", 150)` (subscribing to `time.tick:150` while active and empty otherwise) and carries 19 inline `expect` checks.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc
+roc test game/main.roc        # 19 expect checks in game/Game.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
