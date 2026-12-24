@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run owner-report/l10n-bundle/keri-prerotation/quota-cap tests (#22039 #22030 #22025 #22027 lane-EJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_owner_report_v2.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_l10n_bundle.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_keri_prerotation.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quota_cap.py' -v
+          python3 scripts/owner_report_v2.py
+          python3 scripts/l10n_bundle.py
+          python3 scripts/keri_prerotation.py
+          python3 scripts/quota_cap.py
       - name: Run groupbytrace/metricstransform/target-allocator/csinode tests (#25895 #25930 #25962 #25885 lane-EY)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_otel_groupbytrace_guard.py' -v
