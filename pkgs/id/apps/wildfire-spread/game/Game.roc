@@ -282,7 +282,7 @@ points = |m|
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ## Rock o, grass , brush " forest T, fire *, ash . and firebreak =. The
 ## cursor is a > before its square.

@@ -233,6 +233,23 @@ RocJson := [Null, Bool(Bool), Number(Str), String(Str), Array(List(RocJson)), Ob
 		Err(_) => fallback
 	}
 
+	## Look up `key` and read its number as one to `max_digits` ASCII digits
+	## (19 at most, which always fit in U64), or `fallback` for a missing key,
+	## another type, a sign, a fraction, an exponent or more digits.
+	get_digits_u64_or : RocJson, Str, U64, U64 -> U64
+	get_digits_u64_or = |value, key, max_digits, fallback| match get_number(value, key) {
+		Ok(text) => digits_or(Str.to_utf8(text), if max_digits < 19 { max_digits } else { 19 }, fallback)
+		Err(_) => fallback
+	}
+
+	digits_or : List(U8), U64, U64 -> U64
+	digits_or = |bytes, limit, fallback|
+		if List.is_empty(bytes) or List.len(bytes) > limit or !List.all(bytes, |b| b >= 48 and b <= 57) {
+			fallback
+		} else {
+			List.fold(bytes, 0, |acc, b| acc * 10 + (b - 48).to_u64())
+		}
+
 	u64_lexeme_or : List(U8), U64 -> U64
 	u64_lexeme_or = |bytes, fallback|
 		if List.is_empty(bytes) or List.len(bytes) > 12 or !List.all(bytes, |b| b >= 48 and b <= 57) {
@@ -825,6 +842,21 @@ expect {
 	and Outcome.error_is(RocJson.get_string(obj, "missing"), DecodeError.MissingField)
 	and Outcome.error_is(RocJson.get_string(obj, "count"), DecodeError.WrongType)
 	and Outcome.error_is(RocJson.get_bool(obj, "name"), DecodeError.WrongType)
+}
+
+expect {
+	doc = RocJson.Object([
+		{ key: "n", value: RocJson.Number("1234567890123456789") },
+		{ key: "big", value: RocJson.Number("12345678901234567890") },
+		{ key: "neg", value: RocJson.Number("-1") },
+		{ key: "s", value: RocJson.String("7") },
+	])
+	RocJson.get_digits_u64_or(doc, "n", 19, 0) == 1234567890123456789
+	and RocJson.get_digits_u64_or(doc, "n", 5, 3) == 3
+	and RocJson.get_digits_u64_or(doc, "big", 25, 3) == 3
+	and RocJson.get_digits_u64_or(doc, "neg", 19, 3) == 3
+	and RocJson.get_digits_u64_or(doc, "s", 19, 3) == 3
+	and RocJson.get_digits_u64_or(doc, "missing", 19, 3) == 3
 }
 
 expect {

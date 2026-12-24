@@ -1,5 +1,5 @@
 ## The text commands that utility apps built on `Workspace` share: `export`,
-## `history`, `preset`, `presets`, `undo` and `redo`, with one wording for each outcome.
+## `history`, `preset`, `presets`, `pin`, `compare`, `undo` and `redo`, with one wording for each outcome.
 ##
 ## Each function takes the app's own model and returns it updated. The model
 ## only needs the fields these commands touch: `workspace : Workspace.State`,
@@ -99,6 +99,47 @@ WorkspaceCommands := {}.{
             }
         } else {
             { ..model, ok: Bool.False, extra_lines: [], message: "Use preset save <name>, preset load <name>, preset del <name>, or presets." }
+        }
+    }
+
+    ## `pin a` or `pin b` stores the current calculation, `current` and
+    ## `summary`, in that slot; `current` is empty when there is none.
+    pin = |model, words, current, summary| {
+        slot = word(words, 1)
+        if List.len(words) != 2 or (slot != "a" and slot != "b") {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Use pin a or pin b." }
+        } else if current == "" {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Run a calculation before pinning a slot." }
+        } else {
+            entry = Workspace.current_entry(model.workspace, current, summary)
+            if slot == "a" {
+                workspace = Workspace.pin_slot_a(model.workspace, entry)
+                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot A." }
+            } else {
+                workspace = Workspace.pin_slot_b(model.workspace, entry)
+                { ..model, workspace, ok: Bool.True, extra_lines: [], message: "Pinned current calculation to slot B." }
+            }
+        }
+    }
+
+    ## `compare` lists both slots, and whether they hold the same input once
+    ## both are pinned.
+    compare = |model, words| {
+        if List.len(words) != 1 {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Use compare with no arguments." }
+        } else {
+            ws = model.workspace
+            row_a = Workspace.format_slot("A", ws.slot_a)
+            row_b = Workspace.format_slot("B", ws.slot_b)
+            if Workspace.has_comparison(ws) {
+                diff_line = match (ws.slot_a, ws.slot_b) {
+                    (Pinned(a), Pinned(b)) => if a.input == b.input { "Comparison: Same input" } else { "Comparison: Different inputs" }
+                    _ => "Comparison: Incomplete"
+                }
+                { ..model, ok: Bool.True, extra_lines: [row_a, row_b, diff_line], message: "Comparing pinned slots A and B." }
+            } else {
+                { ..model, ok: Bool.True, extra_lines: [row_a, row_b], message: "Pin both slots with pin a and pin b to compare." }
+            }
         }
     }
 
