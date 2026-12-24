@@ -2,6 +2,7 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import lib.RocText
+import kit.Commands
 
 ## Sticky Notes + Did-It Habit & Expectation Tracker.
 ##
@@ -89,22 +90,7 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| {
-    base = {
-        ..model,
-        events: model.events + 1,
-        last_participant: pid,
-        last_payload: ev,
-    }
-    if pid == 0 {
-        base
-    } else {
-        match RocJson.decode(ev) {
-            Ok(doc) => apply_json_cmd(base, doc)
-            Err(_) => apply_line_cmd(base, ev)
-        }
-    }
-}
+update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -124,7 +110,7 @@ apply_json_cmd = |model, doc| {
             str_field(doc, "id"),
             str_field(doc, "title"),
             str_field(doc, "cadence"),
-            u64_field(doc, "target_count"),
+            RocJson.get_number_u64_or(doc, "target_count", 0),
         )
     } else if kind == "record" or kind == "didit" {
         add_completion(model, str_field(doc, "id"), str_field(doc, "expectation_id"), str_field(doc, "author"))
@@ -399,8 +385,8 @@ restore = |text| match RocJson.decode(text) {
                 id: str_field(i, "id"),
                 title: str_field(i, "title"),
                 cadence: str_field(i, "cadence"),
-                target_count: u64_field(i, "target_count"),
-                streak: u64_field(i, "streak"),
+                target_count: RocJson.get_number_u64_or(i, "target_count", 0),
+                streak: RocJson.get_number_u64_or(i, "streak", 0),
             })
             comps = List.map(RocJson.get_array_or(doc, "comps", []), |i| {
                 id: str_field(i, "id"),
@@ -413,8 +399,8 @@ restore = |text| match RocJson.decode(text) {
                 expectations: exps,
                 completions: comps,
                 trusted_writers: if List.is_empty(trusted) { ["A", "B"] } else { trusted },
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY sticky-didit",
@@ -425,24 +411,12 @@ restore = |text| match RocJson.decode(text) {
 # --- Shared helpers --------------------------------------------------------
 
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
     Ok(s) => s
     Err(_) => ""
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 tail_after_first_space : Str -> Str

@@ -1,6 +1,9 @@
 ## Compute zero-based page windows for bounded and virtualized lists.
 Page := {}.{
-    Window := { page : U64, pages : U64, start : U64, end : U64 }.{}
+    Window := { page : U64, pages : U64, start : U64, end : U64 }.{
+        is_eq : Window, Window -> Bool
+        is_eq = |a, b| a.page == b.page and a.pages == b.pages and a.start == b.start and a.end == b.end
+    }
 
     ## Clamp stale page requests after deletion. The end offset is exclusive.
     window : U64, U64, U64 -> Try(Window, [ZeroSize])

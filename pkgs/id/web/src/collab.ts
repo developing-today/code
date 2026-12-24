@@ -41,6 +41,7 @@ import { Node } from "prosemirror-model";
 import { Step } from "prosemirror-transform";
 import { markCursorFresh, onInitReceived, removeCursor, setConnectionState, updateCursor } from "./cursors";
 import { type ContentMode, type EditorInstance, getSchema, getSendableSteps, initEditor } from "./editor";
+import { recordRecentlyOpened } from "./home";
 import { closeImageBrowser } from "./image-browser";
 import { MAX_STEPS_MESSAGE_BYTES, MAX_STEPS_PER_MESSAGE, stepWireSize } from "./collab-step-budget";
 
@@ -488,6 +489,9 @@ export function initCollab(
           console.log("[collab] Initializing editor with server version:", version, "mode:", mode);
           editorInstance = initEditor(container, docRecord, version, mode, sendCursor, filename);
           myClientID = editorInstance.clientID;
+          // #26264: a validated Init is a real document open; feed the
+          // home recents list (reconnects do not re-record).
+          if (filename) recordRecentlyOpened(filename);
           console.log("[collab] Our clientID:", myClientID);
 
           // Set up event listener for editor changes

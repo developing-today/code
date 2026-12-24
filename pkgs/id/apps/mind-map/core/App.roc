@@ -409,10 +409,7 @@ decode_link = |item| { from: str_field(item, "from"), to: str_field(item, "to") 
 # --- Shared helpers --------------------------------------------------------
 
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_u64 : RocJson -> U64
 as_u64 = |val| match RocJson.as_number(val) {

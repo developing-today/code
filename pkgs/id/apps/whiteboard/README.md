@@ -44,8 +44,15 @@ Coordinates run from -10000 to 10000. Colours are yellow, blue, green, pink, ora
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/whiteboard/program/main.roc
+roc test apps/whiteboard/core/main.roc
 bash apps/whiteboard/program/build.sh
 bash apps/whiteboard/web/build.sh
 bash apps/whiteboard/stdio/build.sh
 ```
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/whiteboard/app.toml` (`id = "whiteboard"`, `version = "0.1.0"`, `route = "/whiteboard"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/whiteboard-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (13 `expect` checks via `roc test pkgs/id/apps/whiteboard/core/main.roc`)

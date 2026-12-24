@@ -137,8 +137,8 @@ click : Model, RocJson -> Model
 click = |model, doc| {
     is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
     is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
-    cx = u64_field(doc, "x")
-    cy = u64_field(doc, "y")
+    cx = RocJson.get_number_u64_or(doc, "x", 255)
+    cy = RocJson.get_number_u64_or(doc, "y", 255)
     if !is_click or cy < 1 or cy > height {
         model
     } else {
@@ -314,7 +314,7 @@ snapshot : Model -> Str
 snapshot = |model| {
     right = if model.rightward "1" else "0"
     down = if model.downward "1" else "0"
-    "${pad(model.left_top, 2)}${pad(model.right_top, 2)}${pad(model.x, 2)}${pad(model.y, 2)}${right}${down}${model.left_score.to_str()}${model.right_score.to_str()}${pad(model.ticks, 10)}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    "${RocText.zero_pad(model.left_top, 2)}${RocText.zero_pad(model.right_top, 2)}${RocText.zero_pad(model.x, 2)}${RocText.zero_pad(model.y, 2)}${right}${down}${model.left_score.to_str()}${model.right_score.to_str()}${RocText.zero_pad(model.ticks, 10)}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: paddles and ball
@@ -359,17 +359,6 @@ field = |value, name|
     }
 
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, name|
-    match RocJson.as_number(field(value, name)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 ## A decimal digit at `index`; 99 when it is not a digit.
 digit_at : List(U8), U64 -> U64
@@ -395,13 +384,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 

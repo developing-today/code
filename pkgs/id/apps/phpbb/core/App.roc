@@ -2,6 +2,7 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 import lib.RocText
+import kit.Commands
 
 ## Forums & Bulletin Boards.
 ##
@@ -130,22 +131,7 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| {
-    base = {
-        ..model,
-        events: model.events + 1,
-        last_participant: pid,
-        last_payload: ev,
-    }
-    if pid == 0 {
-        base
-    } else {
-        match RocJson.decode(ev) {
-            Ok(doc) => apply_json_cmd(base, doc)
-            Err(_) => apply_line_cmd(base, ev)
-        }
-    }
-}
+update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -185,7 +171,7 @@ apply_json_cmd = |model, doc| {
         pid_str = "poll-${U64.to_str(List.len(model.polls) + 1)}"
         { ..model, polls: List.append(model.polls, { id: pid_str, topic_id: tid, question: q, options: opts }), outcome: "poll-created" }
     } else if kind == "vote" or kind == "Vote" {
-        vote_poll(model, str_field(doc, "poll_id"), u64_field(doc, "option"))
+        vote_poll(model, str_field(doc, "poll_id"), RocJson.get_number_u64_or(doc, "option", 0))
     } else if kind == "moderate" or kind == "Moderate" {
         moderate(model, str_field(doc, "topic_id"), str_field(doc, "post_id"), str_field(doc, "action"), str_field(doc, "moderator"), str_field(doc, "role"))
     } else if kind == "theme" or kind == "SetTheme" {
@@ -501,20 +487,20 @@ restore = |text| match RocJson.decode(text) {
                 body: str_field(i, "body"),
                 pinned: RocJson.get_bool_or(i, "pinned", Bool.False),
                 locked: RocJson.get_bool_or(i, "locked", Bool.False),
-                post_seq: u64_field(i, "post_seq"),
+                post_seq: RocJson.get_number_u64_or(i, "post_seq", 0),
             })
             posts = List.map(RocJson.get_array_or(doc, "posts", []), |i| {
                 id: str_field(i, "id"),
                 topic_id: str_field(i, "topic_id"),
-                post_number: u64_field(i, "post_number"),
+                post_number: RocJson.get_number_u64_or(i, "post_number", 0),
                 parent_ref: str_field(i, "parent_ref"),
-                depth: u64_field(i, "display_depth"),
+                depth: RocJson.get_number_u64_or(i, "display_depth", 0),
                 author: str_field(i, "author"),
                 body: str_field(i, "body"),
                 hidden: RocJson.get_bool_or(i, "hidden", Bool.False),
             })
             audits = List.map(RocJson.get_array_or(doc, "audit_log", []), |i| {
-                seq: u64_field(i, "seq"),
+                seq: RocJson.get_number_u64_or(i, "seq", 0),
                 topic_id: str_field(i, "topic_id"),
                 post_id: str_field(i, "post_id"),
                 action: str_field(i, "action"),
@@ -535,8 +521,8 @@ restore = |text| match RocJson.decode(text) {
                 active_theme: str_field(doc, "theme"),
                 audit_log: audits,
                 app_results: ars,
-                events: u64_field(doc, "events"),
-                last_participant: u64_field(doc, "lp"),
+                events: RocJson.get_number_u64_or(doc, "events", 0),
+                last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
                 stdio_reply: "READY Forums",
@@ -550,24 +536,12 @@ bool_str : Bool -> Str
 bool_str = |b| if b { "true" } else { "false" }
 
 str_field : RocJson, Str -> Str
-str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
-    Ok(s) => s
-    Err(_) => ""
-}
+str_field = |val, key| RocJson.get_string_or(val, key, "")
 
 as_str_or_empty : RocJson -> Str
 as_str_or_empty = |val| match RocJson.as_string(val) {
     Ok(s) => s
     Err(_) => ""
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key| match RocJson.as_number(RocJson.get_or_null(val, key)) {
-    Ok(s) => match U64.from_str(s) {
-        Ok(n) => n
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 tail_after_first_space : Str -> Str
