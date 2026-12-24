@@ -87,69 +87,27 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Install, search, assert on the emulator
-        uses: reactivecircus/android-emulator-runner@a421e43886e2c12747ad2b76ce04b9c0060b70bd # v2.35.0
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none -memory 3072
+          # The runner executes this block line-by-line under
+          # /usr/bin/sh: single-line commands only, no heredocs or
+          # other multi-line constructs. The driver logic lives in
+          # pkgs/pm-search/android/emulator_search_check.py.
           script: |
-            set -euo pipefail
-            adb install -r "$GITHUB_WORKSPACE/PM-emulator.apk"
-            adb shell am start -n today.developing.pm/.MainActivity
+            adb install -r "$GITHUB_WORKSPACE/PM-emulator.apk" || exit 1
+            adb shell am start -n today.developing.pm/.MainActivity || exit 1
             sleep 5
-            adb exec-out uiautomator dump /dev/tty > ui-initial.xml || true
-            python3 - <<'PYEOF'
-            import re, subprocess, sys, time
-
-            def dump(name):
-                out = subprocess.run(["adb", "exec-out", "uiautomator", "dump", "/dev/tty"],
-                                     capture_output=True, text=True).stdout
-                open(name, "w").write(out)
-                return out
-
-            def center(xml, pred):
-                for m in re.finditer(r'<node[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*>', xml):
-                    node = m.group(0)
-                    if pred(node):
-                        x1, y1, x2, y2 = (int(m.group(i)) for i in range(1, 5))
-                        return (x1 + x2) // 2, (y1 + y2) // 2
-                return None
-
-            xml = dump("ui-step1.xml")
-            field = center(xml, lambda n: "android.widget.EditText" in n)
-            if not field:
-                print("EditText not found"); sys.exit(1)
-            subprocess.run(["adb", "shell", "input", "tap", str(field[0]), str(field[1])], check=True)
-            q = "${{ inputs.query }}".replace(" ", "%s")
-            subprocess.run(["adb", "shell", "input", "text", q], check=True)
-            time.sleep(1)
-            xml = dump("ui-step2.xml")
-            button = center(xml, lambda n: 'text="Search"' in n and "android.widget.Button" in n)
-            if not button:
-                print("Search button not found"); sys.exit(1)
-            subprocess.run(["adb", "shell", "input", "tap", str(button[0]), str(button[1])], check=True)
-            deadline = time.time() + 180
-            ok = False
-            while time.time() < deadline:
-                time.sleep(10)
-                xml = dump("ui-poll.xml")
-                if "result(s) across" in xml:
-                    ok = True
-                    break
-                if "Search failed" in xml:
-                    print("App reported: Search failed")
-                    break
-            subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=open("screenshot-final.png", "wb"))
-            print("SEARCH RENDERED RESULTS" if ok else "SEARCH DID NOT RENDER RESULTS")
-            sys.exit(0 if ok else 1)
-            PYEOF
+            python3 "$GITHUB_WORKSPACE/pkgs/pm-search/android/emulator_search_check.py" "${{ inputs.query }}"
 
       - name: Upload emulator evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6a75e2925a68a767ea9d7444b54d6 # v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pm-emulator-evidence
           path: |
