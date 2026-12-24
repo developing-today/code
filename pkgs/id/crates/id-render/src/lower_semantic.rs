@@ -1828,11 +1828,7 @@ mod tests {
                         ]),
                         None,
                     ),
-                    el(
-                        "nav",
-                        BTreeMap::from([("title".into(), "  ".into())]),
-                        None,
-                    ),
+                    el("nav", BTreeMap::from([("title".into(), "  ".into())]), None),
                 ],
             },
             actions: vec![
@@ -1887,10 +1883,7 @@ mod tests {
             html.contains("<label for=\"id-field-username\">username: </label>"),
             "{html}"
         );
-        assert!(
-            html.contains("<nav aria-label=\"Navigation\">"),
-            "{html}"
-        );
+        assert!(html.contains("<nav aria-label=\"Navigation\">"), "{html}");
     }
 
     #[test]
