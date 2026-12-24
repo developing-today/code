@@ -199,7 +199,7 @@ proptest! {
         bad_len.raw_payload_bytes.push(0x00);
         let len_err = bad_len.verify(&dispatch).unwrap_err();
         prop_assert_eq!(len_err.class(), "payload_length");
-        prop_assert!(matches!(len_err, SidecarError::PayloadLength { .. }));
+        prop_assert!(matches!(len_err, SidecarError::PayloadLength { .. }), "expected PayloadLength");
 
         // Genesis head round-trips and verifies.
         let head = SidecarHeadV1::genesis(&env, &key).unwrap();

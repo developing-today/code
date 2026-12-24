@@ -1381,17 +1381,10 @@ mod tests {
                 T0 + 2,
             )
             .unwrap();
-        tasks
-            .owner_release(
-                &mut surfaces,
-                &registry,
-                &owner(),
-                BOARD,
-                item,
-                "clear claim after close",
-                T0 + 3,
-            )
-            .unwrap();
+        // No owner_release step: under current production, transitioning
+        // into a closing state ends any claim itself (work_surfaces
+        // transition: "Moving into a closing state … ends any claim"), so
+        // there is no claim left to release after the close.
 
         assert_eq!(
             tasks.assign(

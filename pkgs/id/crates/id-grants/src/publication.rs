@@ -496,7 +496,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(book.resolve(&share, &foreign_grants, 1_800_000_001), None);
-        assert!(book.listing(&foreign_grants, 1_800_000_001).is_empty());
+        assert_eq!(book.listing(&foreign_grants, 1_800_000_001), Vec::new());
 
         // A GrantSet whose grant under the same id is non-public must not resolve.
         let mut private_grants = GrantSet::new();
@@ -513,6 +513,6 @@ mod tests {
             })
             .unwrap();
         assert_eq!(book.resolve(&share, &private_grants, 1_800_000_001), None);
-        assert!(book.listing(&private_grants, 1_800_000_001).is_empty());
+        assert_eq!(book.listing(&private_grants, 1_800_000_001), Vec::new());
     }
 }

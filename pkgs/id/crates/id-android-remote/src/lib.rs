@@ -748,6 +748,7 @@ mod tests {
         let module_info = json!({
             "type": "module_info",
             "active_module_hash": "deadbeef",
+            "current_sequence": 0,
         });
         assert_eq!(
             super::parse_session_update(&module_info).expect("valid module_info frame"),

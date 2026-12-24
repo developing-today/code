@@ -116,7 +116,7 @@ proptest! {
 
         let parsed_anchor = PartAnchor::parse_v1(&encoded).unwrap();
         prop_assert_eq!(&parsed_anchor, &anchor);
-        prop_assert_eq!(parsed_anchor.encode_v1(), encoded);
+        prop_assert_eq!(parsed_anchor.encode_v1(), encoded.clone());
 
         let (rev, sel) = PartSelector::parse_v1(&encoded).unwrap();
         prop_assert_eq!(rev, anchor.origin_revision_id);
@@ -152,14 +152,14 @@ proptest! {
             block_id: max_id.clone(),
         }
         .check()
-        .is_ok());
+        .is_ok(), "block selector at exact limits passes check");
         prop_assert!(PartSelector::Region {
             part_id: Some(max_id.clone()),
             selector_type: max_id,
             value: max_val,
         }
         .check()
-        .is_ok());
+        .is_ok(), "region selector at exact limits passes check");
 
         // Oversize identifiers / values fail with AnchorError::Field.
         prop_assert!(matches!(
@@ -169,7 +169,7 @@ proptest! {
             }
             .check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "oversize block id is a field error");
         prop_assert!(matches!(
             PartSelector::Region {
                 part_id: None,
@@ -178,7 +178,7 @@ proptest! {
             }
             .check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "oversize region value is a field error");
 
         // TextRange with end <= start is always rejected.
         prop_assert!(matches!(
@@ -189,7 +189,7 @@ proptest! {
             }
             .check(),
             Err(AnchorError::Field(_))
-        ));
+        ), "empty text range is a field error");
         if start > 0 {
             prop_assert!(matches!(
                 PartSelector::TextRange {
@@ -199,7 +199,7 @@ proptest! {
                 }
                 .check(),
                 Err(AnchorError::Field(_))
-            ));
+            ), "reversed text range is a field error");
         }
     }
 
@@ -240,7 +240,7 @@ proptest! {
         prop_assert!(matches!(
             ChatAnchor::bind(target, relation, invalid_part),
             Err(AnchorError::Field(_))
-        ));
+        ), "opposite part presence is a field error");
 
         // JSON round-trip preserves exact value.
         let json = serde_json::to_string(&anchor).unwrap();
@@ -253,7 +253,7 @@ proptest! {
             prop_assert!(matches!(
                 check_chat_anchor(&bad_kind, &anchor),
                 Err(AnchorError::KindMismatch { .. })
-            ));
+            ), "expected KindMismatch");
         }
     }
 

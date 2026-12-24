@@ -692,7 +692,7 @@ mod tests {
         let mut set = GrantSet::new();
         let mut parent = root_grant(
             "root-priv",
-            Subject::Identity("alice".to_string()),
+            Subject::Identity("alice".to_owned()),
             Duration::Standing,
         );
         parent.delegation = Delegation {
@@ -702,8 +702,8 @@ mod tests {
         set.insert_root(parent.clone()).unwrap();
 
         let child = Grant {
-            id: GrantId("child-pub".to_string()),
-            issuer: "alice".to_string(),
+            id: GrantId("child-pub".to_owned()),
+            issuer: "alice".to_owned(),
             subject: Subject::Public,
             scopes: parent.scopes.clone(),
             operations: BTreeSet::from([Operation::Read]),
@@ -712,7 +712,7 @@ mod tests {
             parent: Some(parent.id.clone()),
         };
         let delegator = Requester {
-            identity: "alice".to_string(),
+            identity: "alice".to_owned(),
             groups: BTreeSet::new(),
         };
         assert_eq!(child.validate(), Err(GrantError::PublicDelegation));
@@ -731,7 +731,7 @@ mod tests {
         let mut set = GrantSet::new();
         let mut root = root_grant(
             "hop-0",
-            Subject::Identity("u0".to_string()),
+            Subject::Identity("u0".to_owned()),
             Duration::Standing,
         );
         root.delegation = Delegation {
@@ -747,7 +747,7 @@ mod tests {
                 id: GrantId(format!("hop-{hop}")),
                 issuer: issuer.clone(),
                 subject: Subject::Identity(next_subject),
-                scopes: BTreeSet::from([Scope::Object("obj-1".to_string())]),
+                scopes: BTreeSet::from([Scope::Object("obj-1".to_owned())]),
                 operations: BTreeSet::from([Operation::Read]),
                 duration: Duration::Standing,
                 delegation: Delegation {
@@ -764,10 +764,10 @@ mod tests {
         }
 
         let too_deep = Grant {
-            id: GrantId("hop-too-deep".to_string()),
+            id: GrantId("hop-too-deep".to_owned()),
             issuer: format!("u{MAX_DELEGATION_DEPTH}"),
-            subject: Subject::Identity("u-over".to_string()),
-            scopes: BTreeSet::from([Scope::Object("obj-1".to_string())]),
+            subject: Subject::Identity("u-over".to_owned()),
+            scopes: BTreeSet::from([Scope::Object("obj-1".to_owned())]),
             operations: BTreeSet::from([Operation::Read]),
             duration: Duration::Standing,
             delegation: Delegation::default(),
