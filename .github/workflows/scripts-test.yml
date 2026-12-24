@@ -241,6 +241,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run rock-board-game/typed-page-link/sso-first-consumer/world-month-cost tests (#14862 #19598 #13416 #19977 lane-NR)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rock_board_game_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_typed_page_link_ranking_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_sso_first_consumer_loop_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_world_month_cost_basis_guard.py' -v
+          python3 scripts/rock_board_game_guard.py
+          python3 scripts/typed_page_link_ranking_guard.py
+          python3 scripts/sso_first_consumer_loop_guard.py
+          python3 scripts/world_month_cost_basis_guard.py
       - name: Run stream-metadata/blake3/sync-worktree/backup-plan tests (#28171 #27756 #27582 #24149 lane-NP)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_stream_metadata_bound_guard.py' -v
