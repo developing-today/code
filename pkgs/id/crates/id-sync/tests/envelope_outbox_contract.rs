@@ -46,8 +46,8 @@ fn outbox_enqueue_retry_deliver_and_withdraw_persists() {
     assert_eq!(id1, env1.id);
 
     let mut outbox = Outbox::open(&path).unwrap();
-    outbox.enqueue("target-1", Payload::Envelope(env1)).unwrap();
-    outbox.enqueue("target-2", Payload::Envelope(env2)).unwrap();
+    outbox.enqueue("target-1", env1).unwrap();
+    outbox.enqueue("target-2", env2).unwrap();
     assert_eq!(outbox.due(10_000).len(), 2);
 
     outbox

@@ -70,11 +70,11 @@ proptest! {
         // Loop refusal if relay1 tries to re-relay; hop-cap refusal at max_hops == 2.
         prop_assert_eq!(
             relay_refusal(&relayed.hops, &r1_hex, 4),
-            Some(RelayRefusal::LoopDetected)
+            Some(RelayRefusal::AlreadyInChain)
         );
         prop_assert_eq!(
             relay_refusal(&relayed.hops, "fresh-relay", 2),
-            Some(RelayRefusal::MaxHopsExceeded)
+            Some(RelayRefusal::CapReached)
         );
 
         // Wrap JSON-serialized RelayedMessage inside a canonical FrameV1 and carrier class.

@@ -212,7 +212,7 @@ proptest! {
             &remove,
         );
         shared
-            .write(|s| s.ingest_with_body(&rm_ev.bytes, Some(&rm_body), 0))
+            .write(|s| Ok(s.ingest_with_body(&rm_ev.bytes, Some(&rm_body), 0)?))
             .unwrap();
 
         prop_assert!(frontier.is_authorized(&admin_hex, &group_text));

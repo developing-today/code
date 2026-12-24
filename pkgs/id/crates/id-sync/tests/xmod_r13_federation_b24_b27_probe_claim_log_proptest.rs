@@ -169,7 +169,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &huge_wire),
             Err(ClaimError::StatementTooLarge { .. })
-        ));
+        ), "expected Err(StatementTooLarge)");
 
         // Bind replier (if distinct key) and test reply subject linkage.
         let (reply_author, reply_signing_key, reply_vk) = if replier_vk != author_vk {
@@ -195,7 +195,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &sign_event(&bad_subj_reply, reply_signing_key).encode()),
             Err(ClaimError::SubjectMismatch { .. })
-        ));
+        ), "expected Err(SubjectMismatch)");
 
         // Reply naming the same subject succeeds.
         let good_reply = EventBody {

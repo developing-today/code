@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b16_fanout_budget::{
     AllocError, BudgetError, ChildAllocator, Dimension, Grant, ReservationId, Scope, ScopedLedger,
     Vector,
@@ -181,7 +182,7 @@ proptest! {
     ) {
         let now = deadline - 10;
         let grant = Grant {
-            request_id: req_id,
+            request_id: RequestId(req_id),
             vector: vec_for(grant_hops, grant_slots, grant_work, grant_bytes),
             deadline,
         };
@@ -201,7 +202,7 @@ proptest! {
         // Valid allocation to child-1 (costs child_slots + 1 peer slot for the forward itself).
         let child_vec = vec_for(grant_hops - 1, 1, child_work, child_bytes);
         let child_grant = alloc.allocate("child-1", child_vec.clone(), now).unwrap();
-        prop_assert_eq!(child_grant.request_id, req_id);
+        prop_assert_eq!(child_grant.request_id, RequestId(req_id));
         prop_assert_eq!(child_grant.deadline, deadline);
         prop_assert_eq!(&child_grant.vector, &child_vec);
 

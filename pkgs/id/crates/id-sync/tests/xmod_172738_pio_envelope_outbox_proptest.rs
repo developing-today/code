@@ -174,16 +174,17 @@ proptest! {
             outbox
                 .record("env-1", now, Outcome::Retry(format!("transient-{attempt}")))
                 .expect("record retry");
+            let next_at = outbox.entry("env-1").expect("entry exists").next_at;
             let entry = outbox.entry("env-1").expect("entry exists");
             prop_assert_eq!(entry.attempts, attempt);
             prop_assert_eq!(entry.finish, None);
             prop_assert!(entry.next_at > now);
             // Not due before next_at, due at next_at.
-            prop_assert!(outbox.due(entry.next_at - 1).is_empty());
-            prop_assert_eq!(outbox.due(entry.next_at), vec!["env-1".to_owned()]);
+            prop_assert!(outbox.due(next_at - 1).is_empty());
+            prop_assert_eq!(outbox.due(next_at), vec!["env-1".to_owned()]);
             // Once attempted, withdrawal must fail.
             prop_assert!(outbox.withdraw("env-1").is_err());
-            now = entry.next_at;
+            now = next_at;
         }
 
         // Simulate a crash-truncated trailing line without newline; replay must ignore it.

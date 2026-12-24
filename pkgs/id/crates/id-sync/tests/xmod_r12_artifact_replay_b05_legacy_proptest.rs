@@ -143,7 +143,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&registry, &artifact.author, &vk, &preimage, &sig),
             Err(BindingError::UnboundKey { .. })
-        ));
+        ), "expected Err(UnboundKey)");
 
         // Binding to author makes verification succeed; claiming another identity fails closed.
         registry.bind(&artifact.author, vk).unwrap();
@@ -157,7 +157,7 @@ proptest! {
             prop_assert!(matches!(
                 verify_bound_signature(&registry, &other_id, &vk, &preimage, &sig),
                 Err(BindingError::IdentityMismatch { .. })
-            ));
+            ), "expected Err(IdentityMismatch)");
         }
 
         // Single-bit signature flip fails both presence and bound verification.

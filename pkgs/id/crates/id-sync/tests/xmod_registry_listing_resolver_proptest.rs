@@ -224,7 +224,7 @@ proptest! {
         let expected_addr = *blake3::hash(&ann.to_bytes().unwrap()).as_bytes();
         prop_assert_eq!(direct.content_address, expected_addr);
         prop_assert!(matches!(direct.facts, ListingFacts::Verified(_)));
-        prop_assert!(matches!(direct.subject, ListingSubject::World { .. }));
+        prop_assert!(matches!(direct.subject, ListingSubject::World { .. }), "expected World");
 
         // Missing facts when bound -> FactsMissing.
         prop_assert_eq!(

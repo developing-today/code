@@ -162,7 +162,7 @@ proptest! {
         // Holding the single concurrency slot refuses serve_page until released.
         serving.begin_owner_fetch("owner-1").unwrap();
         let blocked = serving.serve_page(&ctx, &snapshot, 0).unwrap_err();
-        prop_assert!(matches!(blocked, ServingRefusal::OwnerConcurrencyExceeded { .. }));
+        prop_assert!(matches!(blocked, ServingRefusal::OwnerConcurrencyExceeded { .. }), "expected OwnerConcurrencyExceeded");
         serving.end_owner_fetch("owner-1");
         prop_assert!(serving.serve_page(&ctx, &snapshot, 0).is_ok());
     }

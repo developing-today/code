@@ -163,7 +163,7 @@ proptest! {
         let rows = attributed_search(&lists, "", None, BASE_NOW);
         prop_assert_eq!(rows.len(), 1);
         prop_assert_eq!(rows[0].listed_by(), vec![key_bytes(3)]);
-        prop_assert!(matches!(rows[0].attribution[0].1, Standing::Listed { .. }));
+        prop_assert!(matches!(rows[0].attribution[0].1, Standing::Listed { .. }), "expected Listed");
         match &rows[0].attribution[1].1 {
             Standing::Delisted {
                 reason: shown_reason,

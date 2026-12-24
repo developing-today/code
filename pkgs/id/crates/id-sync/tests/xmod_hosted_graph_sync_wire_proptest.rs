@@ -277,7 +277,7 @@ proptest! {
         if effective >= min_tier {
             prop_assert_eq!(email_res, Ok(effective));
         } else {
-            prop_assert!(matches!(email_res, Err(EnvelopeError::CarrierDowngrade { .. })));
+            prop_assert!(matches!(email_res, Err(EnvelopeError::CarrierDowngrade { .. })), "expected Err(CarrierDowngrade)");
         }
     }
 

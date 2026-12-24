@@ -406,7 +406,7 @@ proptest! {
         prop_assert!(matches!(
             gate.admit(path, &unauth_env, issued_at),
             Err(RejectReason::NotAuthorized { .. })
-        ));
+        ), "expected Err(NotAuthorized)");
 
         // First valid admission succeeds; re-submission on any path is rejected as Replay.
         let adm = match gate.admit(path, &env, issued_at) {

@@ -75,7 +75,7 @@ proptest! {
                 let decoded = SignedAnnouncement::from_bytes(&bytes);
                 prop_assert!(decoded.is_ok());
                 if let Ok(decoded) = decoded {
-                    prop_assert_eq!(decoded, signed);
+                    prop_assert_eq!(decoded, signed.clone());
                 }
             }
 
@@ -211,10 +211,10 @@ proptest! {
         }
 
         // Duplicate (even with trailing slash differences) and malformed URLs are rejected.
-        prop_assert!(RelaySinks::new([u1.clone(), format!("https://{host1}.example.com/pkarr")]).is_err());
-        prop_assert!(RelaySinks::new([format!("ftp://{host1}.example.com/pkarr")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host1}.example.com/pkarr?x=1")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host1}.example.com/pkarr#frag")]).is_err());
+        prop_assert!(RelaySinks::new([u1.clone(), format!("https://{host1}.example.com/pkarr")]).is_err(), "expected Err");
+        prop_assert!(RelaySinks::new([format!("ftp://{host1}.example.com/pkarr")]).is_err(), "expected Err");
+        prop_assert!(RelaySinks::new([format!("https://{host1}.example.com/pkarr?x=1")]).is_err(), "expected Err");
+        prop_assert!(RelaySinks::new([format!("https://{host1}.example.com/pkarr#frag")]).is_err(), "expected Err");
 
         // PublishReport::succeeded and contested reflect exact presence of Accepted / Stale.
         let mut outcomes = vec![(

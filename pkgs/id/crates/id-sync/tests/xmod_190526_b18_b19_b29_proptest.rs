@@ -9,6 +9,7 @@ use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
 
 use id_sync::federation::slices::b05_signer_binding::BindingRegistry;
+use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b18_query_privacy::{
     Decision, Disclose, Field, Gate, GateError, MAX_RETENTION_SECS, PolicyError, PrivacyPolicy,
     Query, ReleaseError, ScopePolicy, Withheld, release,
@@ -115,7 +116,7 @@ proptest! {
 
         let expires_at = now.saturating_add(ttl);
         let query = Query {
-            request_id: req_id,
+            request_id: RequestId(req_id),
             origin,
             scope: scope.clone(),
             terms,

@@ -146,16 +146,13 @@ proptest! {
             static_links: BTreeSet::new(),
         };
         let mut routing = RoutingState::new(SCOPE.to_owned(), gate, policy);
-        let env = sign_envelope(&k_alice, "alice", SCOPE, obs.observed_at, encoded);
-        routing.ingest(IngressPath::Sync, &env, BASE_NOW + 25).unwrap();
+        let env = sign_envelope(&k_alice, "alice", SCOPE, &encoded, [42u8; 32], obs.observed_at);
+        routing.ingest(IngressPath::Remote, &env, BASE_NOW + 25).unwrap();
 
         let topo = routing.topology(BASE_NOW + 25);
         let mut down = BTreeSet::new();
         for peer in ["bob", "carol"] {
-            if matches!(
-                topo.links.get(&("alice".to_owned(), peer.to_owned())),
-                Some(LinkStatus::Down)
-            ) {
+            if topo.down.contains(&("alice".to_owned(), peer.to_owned())) {
                 down.insert(peer.to_owned());
             }
         }

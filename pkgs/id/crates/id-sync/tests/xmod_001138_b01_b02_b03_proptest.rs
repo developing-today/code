@@ -52,7 +52,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.rotate(pk2, enroll_at, overlap),
             Err(LifecycleError::NonMonotonicRotation { .. })
-        ));
+        ), "expected Err(NonMonotonicRotation)");
 
         prop_assert_eq!(lineage.rotate(pk2, rotate_at, overlap), Ok(2));
 
@@ -73,7 +73,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.verify_at(&pk1, &msg, &sig1, rotate_at + overlap),
             Err(LifecycleError::KeyNotValidAtTime { generation: 1, .. })
-        ));
+        ), "expected Err(KeyNotValidAtTime)");
         prop_assert!(lineage.verify_at(&pk2, &msg, &sig2, rotate_at + overlap).is_ok());
     }
 
@@ -137,7 +137,7 @@ proptest! {
         prop_assert!(matches!(
             reg.apply_revocation(inverted),
             Err(RevocationError::InvertedInterval { .. })
-        ));
+        ), "expected Err(InvertedInterval)");
 
         // Apply indefinite key compromise revocation.
         let rev = RevocationRecord {
@@ -162,7 +162,7 @@ proptest! {
         let Some(rec_prior) = reg.find_record("r-prior") else {
             return Err(TestCaseError::fail("r-prior missing"));
         };
-        prop_assert!(matches!(rec_prior.status, RecordStatus::Flagged { .. }));
+        prop_assert!(matches!(rec_prior.status, RecordStatus::Flagged { .. }), "expected Flagged");
         prop_assert!(rec_prior.status.is_releasable());
         prop_assert_eq!(rec_prior.status.historical_validity(), HistoricalValidity::Indeterminate);
 
@@ -170,7 +170,7 @@ proptest! {
         let Some(rec_suspect) = reg.find_record("r-suspect") else {
             return Err(TestCaseError::fail("r-suspect missing"));
         };
-        prop_assert!(matches!(rec_suspect.status, RecordStatus::Quarantined { .. }));
+        prop_assert!(matches!(rec_suspect.status, RecordStatus::Quarantined { .. }), "expected Quarantined");
         prop_assert!(!rec_suspect.status.is_releasable());
 
         // Revalidating with a revoked attesting key fails.
@@ -236,7 +236,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(zero_ev, now),
             Err(ReplayError::MalformedEnvelope { .. })
-        ));
+        ), "expected Err(MalformedEnvelope)");
 
         // Future skew and expired events are rejected.
         let future_ev = PresentedEvent {
@@ -247,7 +247,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(future_ev, now),
             Err(ReplayError::NotYetValid { .. })
-        ));
+        ), "expected Err(NotYetValid)");
 
         let expired_ev = PresentedEvent {
             event_id: ev1_id,
@@ -257,7 +257,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(expired_ev, now),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Err(Expired)");
 
         // First valid admission succeeds.
         let ev1 = PresentedEvent {
@@ -269,7 +269,7 @@ proptest! {
         prop_assert_eq!(guard.ledger_len(), 1);
 
         // Identical re-presentation yields Replay; altered digest yields BindingConflict.
-        prop_assert!(matches!(guard.admit(ev1, now), Err(ReplayError::Replay { .. })));
+        prop_assert!(matches!(guard.admit(ev1, now), Err(ReplayError::Replay { .. })), "expected Err(Replay)");
         let conflict = PresentedEvent {
             event_id: ev1_id,
             payload_digest: digest_b,
@@ -278,7 +278,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(conflict, now),
             Err(ReplayError::BindingConflict { .. })
-        ));
+        ), "expected Err(BindingConflict)");
 
         // Capacity=1 is full with live ev1: new event fails with LedgerSaturated.
         let ev2 = PresentedEvent {
@@ -289,12 +289,12 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(ev2.clone(), now),
             Err(ReplayError::LedgerSaturated { capacity: 1 })
-        ));
+        ), "expected Err(LedgerSaturated)");
 
         // Clock regression fails closed.
         prop_assert!(matches!(
             guard.admit(ev2, now - 1),
             Err(ReplayError::ClockRegressed { .. })
-        ));
+        ), "expected Err(ClockRegressed)");
     }
 }

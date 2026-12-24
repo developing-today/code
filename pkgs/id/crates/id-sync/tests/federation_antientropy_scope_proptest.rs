@@ -88,8 +88,8 @@ proptest! {
         let forward = plan_exchange(&config, &local, &remote, Some(&policy), &gate, now);
         let reverse = plan_exchange(&config, &remote, &local, Some(&policy), &gate, now);
 
-        prop_assert_eq!(forward.push_content, reverse.pull_content);
-        prop_assert_eq!(forward.pull_content, reverse.push_content);
+        prop_assert_eq!(forward.push_content.clone(), reverse.pull_content);
+        prop_assert_eq!(forward.pull_content.clone(), reverse.push_content);
         prop_assert_eq!(forward.push_content.len(), local_ids.len());
         prop_assert_eq!(forward.pull_content.len(), remote_ids.len());
     }

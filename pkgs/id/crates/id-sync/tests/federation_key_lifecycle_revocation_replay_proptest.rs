@@ -57,7 +57,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.rotate(vk2, t_enroll, overlap),
             Err(LifecycleError::NonMonotonicRotation { .. })
-        ));
+        ), "expected Err(NonMonotonicRotation)");
 
         let t_rot = t_enroll + delta;
         prop_assert_eq!(lineage.rotate(vk2, t_rot, overlap), Ok(2));
@@ -73,13 +73,13 @@ proptest! {
         prop_assert!(matches!(
             lineage.verify_at(&vk1, &msg, &sig1, t_rot + overlap),
             Err(LifecycleError::KeyNotValidAtTime { generation: 1, .. })
-        ));
+        ), "expected Err(KeyNotValidAtTime)");
 
         // Generation 2 fails before t_rot and verifies at t_rot.
         prop_assert!(matches!(
             lineage.verify_at(&vk2, &msg, &sig2, t_rot - 1),
             Err(LifecycleError::KeyNotValidAtTime { generation: 2, .. })
-        ));
+        ), "expected Err(KeyNotValidAtTime)");
         let attr2 = lineage.verify_at(&vk2, &msg, &sig2, t_rot).unwrap();
         prop_assert_eq!(attr2.generation, 2);
     }
@@ -142,7 +142,7 @@ proptest! {
         prop_assert!(matches!(
             reg.apply_revocation(bad_rev),
             Err(RevocationError::InvertedInterval { .. })
-        ));
+        ), "expected Err(InvertedInterval)");
 
         // Indefinite key compromise flags rec-prior and quarantines rec-under.
         let rev = RevocationRecord {
@@ -167,7 +167,7 @@ proptest! {
                 cause: AffectCause::AdmittedBeforeRevocation,
                 ..
             }
-        ));
+        ), "expected AdmittedBeforeRevocation");
         prop_assert!(prior.status.is_releasable());
         prop_assert_eq!(prior.status.historical_validity(), HistoricalValidity::Indeterminate);
 
@@ -178,7 +178,7 @@ proptest! {
                 cause: AffectCause::AdmittedUnderRevocation,
                 ..
             }
-        ));
+        ), "expected AdmittedUnderRevocation");
         prop_assert!(!under.status.is_releasable());
 
         // Independent witness covering t_prior clears rec-prior.
@@ -238,7 +238,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(zero_evt, now),
             Err(ReplayError::MalformedEnvelope { .. })
-        ));
+        ), "expected Err(MalformedEnvelope)");
 
         // Too far in future -> NotYetValid.
         let future_evt = PresentedEvent {
@@ -249,7 +249,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(future_evt, now),
             Err(ReplayError::NotYetValid { .. })
-        ));
+        ), "expected Err(NotYetValid)");
 
         // Too old -> Expired.
         let old_evt = PresentedEvent {
@@ -260,7 +260,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(old_evt, now),
             Err(ReplayError::Expired { .. })
-        ));
+        ), "expected Err(Expired)");
 
         // Valid admission, replay, and binding conflict.
         let e1 = PresentedEvent {
@@ -270,7 +270,7 @@ proptest! {
         };
         let acc1 = guard.admit(e1.clone(), now).unwrap();
         prop_assert_eq!(acc1.fresh_until, win.fresh_until(now));
-        prop_assert!(matches!(guard.admit(e1, now), Err(ReplayError::Replay { .. })));
+        prop_assert!(matches!(guard.admit(e1, now), Err(ReplayError::Replay { .. })), "expected Err(Replay)");
 
         let e1_conflict = PresentedEvent {
             event_id: [id1_seed; 32],
@@ -280,7 +280,7 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(e1_conflict, now),
             Err(ReplayError::BindingConflict { .. })
-        ));
+        ), "expected Err(BindingConflict)");
 
         // Fill capacity (2), then 3rd distinct event hits LedgerSaturated.
         let e2 = PresentedEvent {
@@ -305,6 +305,6 @@ proptest! {
         prop_assert!(matches!(
             guard.admit(e3, now - 1),
             Err(ReplayError::ClockRegressed { .. })
-        ));
+        ), "expected Err(ClockRegressed)");
     }
 }

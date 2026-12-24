@@ -37,16 +37,16 @@ fn build_signed_b04_envelope(
 ) -> Result<Vec<u8>, id_core::canonical_cbor::CborError> {
     let mut body_entries = vec![
         (Value::Text("event_id".to_owned()), Value::Bytes(event_id.to_vec())),
-        (Value::Text("issued_at".to_owned()), Value::Unsigned(issued_at)),
+        (Value::Text("issued_at".to_owned()), Value::UInt(issued_at)),
         (Value::Text("key_id".to_owned()), Value::Text(key_id.to_owned())),
         (Value::Text("object_id".to_owned()), Value::Bytes(object_id.to_vec())),
         (
             Value::Text("payload_digest".to_owned()),
             Value::Bytes(payload_digest.to_vec()),
         ),
-        (Value::Text("payload_len".to_owned()), Value::Unsigned(payload_len)),
+        (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
         (Value::Text("scope".to_owned()), Value::Text(scope.to_owned())),
-        (Value::Text("suite".to_owned()), Value::Unsigned(suite_id)),
+        (Value::Text("suite".to_owned()), Value::UInt(suite_id)),
     ];
     let body_value = Value::Map(body_entries.clone());
     let body_bytes = encode_canonical(&body_value)?;

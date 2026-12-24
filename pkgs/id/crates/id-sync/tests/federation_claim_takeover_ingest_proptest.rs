@@ -75,7 +75,7 @@ proptest! {
             issued_at,
         );
         let scope_err = observed.admit(path, &wrong_scope, issued_at).unwrap_err();
-        prop_assert!(matches!(scope_err, RejectReason::NotAuthorized { .. }));
+        prop_assert!(matches!(scope_err, RejectReason::NotAuthorized { .. }), "expected NotAuthorized");
 
         // 4. Stale envelope is refused and logged.
         let stale = sign_envelope(
@@ -160,7 +160,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&bindings, &bad_reply.encode()),
             Err(ClaimError::SubjectMismatch { .. })
-        ));
+        ), "expected Err(SubjectMismatch)");
 
         // Reply naming the same subject is admitted, and every evidence item has zero reputation delta.
         let ok_reply_body = EventBody {

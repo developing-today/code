@@ -68,8 +68,8 @@ proptest! {
         let mut with_trailing = encoded.clone();
         with_trailing.extend_from_slice(&extra);
         let err = FrameV1::decode(&with_trailing).expect_err("trailing bytes rejected");
-        prop_assert_eq!(err, FrameError::Trailing(extra.len()));
         prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
+        prop_assert_eq!(err, FrameError::Trailing(extra.len()));
 
         if !encoded.is_empty() {
             let truncated = &encoded[..encoded.len() - 1];
@@ -87,14 +87,14 @@ proptest! {
         let mut with_reserved = frame.clone();
         with_reserved.extensions.push((0, ext_val));
         let res_err = with_reserved.encode().expect_err("extension 0x0000 rejected");
-        prop_assert_eq!(res_err, FrameError::ReservedExtension);
         prop_assert_eq!(res_err.code(), ErrorCode::TruncatedFrame);
+        prop_assert_eq!(res_err, FrameError::ReservedExtension);
 
         frame.major = bad_major;
         let bytes = frame.encode().expect("non-v1 major still encodes");
         let dec_err = FrameV1::decode(&bytes).expect_err("unsupported major rejected on decode");
-        prop_assert_eq!(dec_err, FrameError::UnsupportedMajor(bad_major));
         prop_assert_eq!(dec_err.code(), ErrorCode::UnsupportedVersion);
+        prop_assert_eq!(dec_err, FrameError::UnsupportedMajor(bad_major));
     }
 
     #[test]

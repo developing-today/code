@@ -28,9 +28,9 @@ fn valid_label() -> impl Strategy<Value = String> {
 
 fn valid_thin_qos() -> impl Strategy<Value = QosTier> {
     prop_oneof![
-        Just(QosTier::Control),
-        Just(QosTier::Interactive),
-        Just(QosTier::BestEffort),
+        Just(QosTier::ControlCritical),
+        Just(QosTier::StateReliable),
+        Just(QosTier::PresenceBestEffort),
     ]
 }
 
@@ -227,7 +227,7 @@ proptest! {
             head_seq: 1,
             sync_state: bad_sync_state,
         };
-        prop_assert!(matches!(bad_head.validate(), Err(ThinCodecError::Invalid(_))));
+        prop_assert!(matches!(bad_head.validate(), Err(id_wire::ThinWireError::Invalid(_))));
 
         let bad_strip = ThinMessage::DisplayStrip {
             room_id,
@@ -239,7 +239,7 @@ proptest! {
             height: 2,
             rgb565_bytes: vec![0_u8; 16],
         };
-        prop_assert!(matches!(bad_strip.validate(), Err(ThinCodecError::Invalid(_))));
+        prop_assert!(matches!(bad_strip.validate(), Err(id_wire::ThinWireError::Invalid(_))));
     }
 
     #[test]

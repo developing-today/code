@@ -242,7 +242,7 @@ proptest! {
             .find(|h| h.registry_key == r1.registry_key())
             .unwrap();
         prop_assert!(r1_hist.relisted());
-        prop_assert!(matches!(r1_hist.current(), Some(HistoryState::Listed { .. })));
+        prop_assert!(matches!(r1_hist.current(), Some(HistoryState::Listed { .. })), "expected Listed");
 
         let r2_hist = sig
             .history
@@ -250,7 +250,7 @@ proptest! {
             .find(|h| h.registry_key == r2.registry_key())
             .unwrap();
         prop_assert!(!r2_hist.relisted());
-        prop_assert!(matches!(r2_hist.current(), Some(HistoryState::Delisted { .. })));
+        prop_assert!(matches!(r2_hist.current(), Some(HistoryState::Delisted { .. })), "expected Delisted");
 
         prop_assert_eq!(sig.continuity.links.len(), 2);
         prop_assert_eq!(sig.continuity.links[0].seq, 1);

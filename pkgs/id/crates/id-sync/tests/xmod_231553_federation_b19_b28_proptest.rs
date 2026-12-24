@@ -86,7 +86,7 @@ proptest! {
             .verify_present(&content, challenge, "scope/v2", ctx.clone())
             .unwrap();
         let wire = present.encode();
-        prop_assert_eq!(SignedReceipt::decode(&wire).unwrap(), present);
+        prop_assert_eq!(SignedReceipt::decode(&wire).unwrap(), present.clone());
 
         prop_assert!(check_presence(&present.body, &content).is_ok());
         let mut wrong_content = content.clone();

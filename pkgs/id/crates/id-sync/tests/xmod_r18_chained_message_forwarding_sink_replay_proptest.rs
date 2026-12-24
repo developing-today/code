@@ -108,7 +108,7 @@ proptest! {
     ) {
         prop_assume!(msg_id != other_msg_id);
         let relay_key = SigningKey::from_bytes(&relay_seed);
-        let hop = HopRecord::signed(&relay_key, &msg_id, prev_hop, received_at)
+        let hop = HopRecord::signed(&relay_key, &msg_id, prev_hop.as_deref(), received_at)
             .map_err(|err| TestCaseError::fail(format!("HopRecord::signed failed: {err}")))?;
 
         prop_assert!(hop.validate(&msg_id).is_ok());

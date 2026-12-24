@@ -57,8 +57,8 @@ proptest! {
 
         // Shortened or extended strings are rejected.
         prop_assert!(!is_friend_request_id(&valid[..31]));
-        prop_assert!(!is_friend_request_id(&format!("{valid}0")));
-        prop_assert!(!is_friend_request_id(&format!("{}{bad_suffix}", &valid[..32 - bad_suffix.len()])));
+        prop_assert!(!is_friend_request_id(&format!("{valid}0")), "condition must hold");
+        prop_assert!(!is_friend_request_id(&format!("{}{bad_suffix}", &valid[..32 - bad_suffix.len()])), "condition must hold");
     }
 
     /// `SignedArtifact::sign` produces verifiable `Document` artifacts that
@@ -177,9 +177,9 @@ proptest! {
             )
             .unwrap();
             prev = art.hash.clone();
-            prop_assert_eq!(log.insert(art.clone()).unwrap(), Stored::Inserted);
+            prop_assert_eq!(log.insert(art.clone()).unwrap(), Stored::New);
             // Re-inserting the exact same artifact is idempotent.
-            prop_assert_eq!(log.insert(art.clone()).unwrap(), Stored::AlreadyPresent);
+            prop_assert_eq!(log.insert(art.clone()).unwrap(), Stored::Duplicate);
             prop_assert_eq!(log.head_seq(&author), seq);
             signed_chain.push(art);
         }

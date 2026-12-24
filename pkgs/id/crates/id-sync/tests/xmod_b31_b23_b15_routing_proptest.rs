@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use b15_peer_priority::{
     Answer, Next, RemoteEntry, RoutingAdvice, Search, SkipReason, Source, StopReason, plan,
 };
+use b20_request_identity::RequestId;
 use b23_routing_state::{
     LinkStatus, RouteObservation, RoutingMode, RoutingPolicy, RoutingState,
 };
@@ -168,7 +169,7 @@ proptest! {
         policies.insert("peer-b".to_owned(), make_policy("peer-b", c1, scope));
         policies.insert("peer-c".to_owned(), make_policy("peer-c", c2, scope));
 
-        let p = plan([obs_seed; 32], &remotes, &policies, &BTreeSet::new(), Some(&advice), 150);
+        let p = plan(RequestId([obs_seed; 32]), &remotes, &policies, &BTreeSet::new(), Some(&advice), 150);
 
         // Invariant 1: B31 gate holds — only FullyTrusted / AcceptSignedFrom appear in order.
         for peer in &p.order {
@@ -225,7 +226,7 @@ proptest! {
         policies.insert("r1".to_owned(), make_policy("r1", PeerClass::FullyTrusted, scope));
         policies.insert("r2".to_owned(), make_policy("r2", PeerClass::AcceptSignedFrom, scope));
 
-        let p = plan([9u8; 32], &remotes, &policies, &BTreeSet::new(), None, 100);
+        let p = plan(RequestId([9u8; 32]), &remotes, &policies, &BTreeSet::new(), None, 100);
         let mut search = Search::new(p, 1, stop_at_limit, 500);
 
         // Local-first invariant: asking before local answer fails.

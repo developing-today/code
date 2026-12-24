@@ -148,13 +148,13 @@ proptest! {
             prop_assert!(matches!(
                 r.status,
                 RecordStatus::Flagged { cause: AffectCause::AdmittedBeforeRevocation, .. }
-            ));
+            ), "expected AdmittedBeforeRevocation");
         }
         if let Some(r) = reg.find_record("rec-during") {
             prop_assert!(matches!(
                 r.status,
                 RecordStatus::Quarantined { cause: AffectCause::AdmittedUnderRevocation, .. }
-            ));
+            ), "expected AdmittedUnderRevocation");
         }
         if let Some(r) = reg.find_record("rec-after") {
             prop_assert_eq!(r.status, RecordStatus::Accepted);

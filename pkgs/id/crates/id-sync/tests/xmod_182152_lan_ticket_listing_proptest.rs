@@ -293,7 +293,7 @@ proptest! {
             .expect("direct world listing verifies");
         prop_assert_eq!(direct.world_id(), key.verifying_key().to_bytes());
         prop_assert_eq!(direct.subject, ListingSubject::World { node_id: node_or_hash });
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(direct.facts.clone(), ListingFacts::Unbound);
         prop_assert!(direct.operator().is_none());
 
         // Registry lookup accepts Listed and refuses Unlisted.
@@ -326,8 +326,8 @@ proptest! {
         );
         let missing_err = verify_listing(&bound_world, None, ListingSource::Registry, issued_at)
             .expect_err("missing bound facts must be refused");
-        prop_assert_eq!(missing_err, ListingRefusal::FactsMissing);
         prop_assert_eq!(missing_err.code(), "listing.facts_missing");
+        prop_assert_eq!(missing_err, ListingRefusal::FactsMissing);
 
         // 3. App announcement: unbound succeeds, bound facts_hash fails with FactsOnApp.
         let app_unbound = make_announcement(
@@ -361,7 +361,7 @@ proptest! {
         );
         let app_err = verify_listing(&app_with_facts, None, ListingSource::Registry, issued_at)
             .expect_err("app binding facts must be refused");
-        prop_assert_eq!(app_err, ListingRefusal::FactsOnApp);
         prop_assert_eq!(app_err.code(), "listing.facts_on_app");
+        prop_assert_eq!(app_err, ListingRefusal::FactsOnApp);
     }
 }

@@ -63,8 +63,8 @@ fn arb_sync_state() -> impl Strategy<Value = SyncState> {
 fn arb_thin_qos() -> impl Strategy<Value = QosTier> {
     prop_oneof![
         Just(QosTier::ControlCritical),
-        Just(QosTier::InteractiveLowLatency),
-        Just(QosTier::RealtimeMedia),
+        Just(QosTier::StateReliable),
+        Just(QosTier::PresenceBestEffort),
     ]
 }
 
@@ -144,7 +144,7 @@ proptest! {
             1,
             42,
             1_700_000_000_000,
-            QosTier::InteractiveLowLatency,
+            QosTier::StateReliable,
             sync_state,
             Some(InterestScope::SingleRoom(room_id)),
             &msg,
@@ -155,7 +155,7 @@ proptest! {
         prop_assert_eq!(frame.sequence, 42);
         prop_assert_eq!(meta.profile, profile);
         prop_assert_eq!(meta.sync_state, sync_state);
-        prop_assert_eq!(decoded, msg);
+        prop_assert_eq!(decoded.clone(), msg);
 
         // Thin negotiated session must refuse both encoding and decoding RichMessage.
         let thin_enc = encode_rich_frame(
@@ -165,7 +165,7 @@ proptest! {
             1,
             42,
             1_700_000_000_000,
-            QosTier::InteractiveLowLatency,
+            QosTier::StateReliable,
             sync_state,
             None,
             &decoded,
@@ -257,7 +257,7 @@ proptest! {
         prop_assert_eq!(meta.qos, qos);
         prop_assert_eq!(meta.sync_state, sync_state);
         prop_assert_eq!(meta.interest, Some(InterestScope::SingleRoom(room_id)));
-        prop_assert_eq!(decoded, msg);
+        prop_assert_eq!(decoded.clone(), msg);
 
         // BulkBackfill QoS is unconditionally rejected by Thin profile.
         let bulk = encode_thin_frame(
@@ -296,13 +296,13 @@ proptest! {
             2,
             1,
             1_700_000_000_000,
-            QosTier::InteractiveLowLatency,
+            QosTier::StateReliable,
             SyncState::Live,
             None,
             &msg,
         )
         .unwrap();
         let (_, _, decoded) = decode_rich_frame(&srv, &wire).unwrap();
-        prop_assert_eq!(decoded, msg);
+        prop_assert_eq!(decoded.clone(), msg);
     }
 }

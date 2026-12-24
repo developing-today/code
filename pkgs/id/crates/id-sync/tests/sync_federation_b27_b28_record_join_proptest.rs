@@ -99,7 +99,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &bad_reply_wire),
             Err(ClaimError::SubjectMismatch { .. })
-        ));
+        ), "expected Err(SubjectMismatch)");
 
         let oversize_body = EventBody {
             statement: vec![0x42; MAX_STATEMENT_BYTES + 1],
@@ -109,7 +109,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &oversize_wire),
             Err(ClaimError::StatementTooLarge { .. })
-        ));
+        ), "expected Err(StatementTooLarge)");
 
         let good_reply = EventBody {
             event_id: reply_id,

@@ -199,7 +199,7 @@ proptest! {
         prop_assert!(matches!(
             unauth_gate.decide(&msg, 2_000),
             GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "expected NotAuthorized");
         prop_assert_eq!(unauth_gate.forwarded(), 0);
 
         // Authorized frontier forwards once, dedupes redelivery, detects echo loop.

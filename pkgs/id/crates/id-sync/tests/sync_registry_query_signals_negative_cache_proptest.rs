@@ -90,8 +90,8 @@ proptest! {
         prop_assert_eq!(row.attribution.len(), 2);
         prop_assert_eq!(row.attribution[0].0, list_a.list.registry_key);
         prop_assert_eq!(row.attribution[1].0, list_b.list.registry_key);
-        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a));
-        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_b));
+        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a), "expected Listed");
+        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_b), "expected Listed");
         prop_assert_eq!(row.listed_by().len(), 2);
 
         let freshness = row.freshness(now);
@@ -163,7 +163,7 @@ proptest! {
         prop_assert!(matches!(
             signals.history[0].current(),
             Some(HistoryState::Listed { announcement_seq, .. }) if *announcement_seq == seq1 + seq_gap
-        ));
+        ), "expected Listed");
         prop_assert_eq!(signals.continuity.links.len(), 2);
         prop_assert_eq!(signals.continuity.span_seconds(), t2 - t0);
         prop_assert!(signals.continuity.regressions.is_empty());

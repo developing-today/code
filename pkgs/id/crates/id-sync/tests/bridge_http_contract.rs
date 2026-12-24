@@ -25,9 +25,11 @@ fn http_bridge_constants_header_lookup_and_pull_position() {
     assert!(resp.header("X-Missing").is_none());
 
     let head = Head {
-        server_seq: 42,
-        digest: [7u8; 32],
+        author: "author-1".to_owned(),
+        next_seq: 42,
+        head: None,
     };
     let pos = PullPosition::from(&head);
-    assert_eq!(pos.after_seq, 42);
+    assert_eq!(pos.next_seq, 42);
+    assert_eq!(pos.author, "author-1");
 }

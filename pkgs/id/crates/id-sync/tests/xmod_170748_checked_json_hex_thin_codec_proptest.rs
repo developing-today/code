@@ -194,7 +194,7 @@ proptest! {
             rgb565_bytes: vec![0x5A; byte_len],
         };
         if byte_len > THIN_MAX_DISPLAY_STRIP_BYTES {
-            prop_assert_eq!(strip.validate(), Err(ThinCodecError::Oversized(byte_len)));
+            prop_assert_eq!(strip.validate(), Err(id_wire::ThinWireError::Oversized(byte_len)));
         } else {
             prop_assert!(strip.validate().is_ok());
             // Mismatched RGB565 length must fail validation.
@@ -202,14 +202,14 @@ proptest! {
             if let ThinMessage::DisplayStrip { ref mut rgb565_bytes, .. } = bad_len {
                 rgb565_bytes.pop();
             }
-            prop_assert!(matches!(bad_len.validate(), Err(ThinCodecError::Invalid(_))));
+            prop_assert!(matches!(bad_len.validate(), Err(id_wire::ThinWireError::Invalid(_))));
 
             // strip_index >= strip_count must fail validation.
             let mut bad_idx = strip;
             if let ThinMessage::DisplayStrip { ref mut strip_index, .. } = bad_idx {
                 *strip_index = strip_count;
             }
-            prop_assert!(matches!(bad_idx.validate(), Err(ThinCodecError::Invalid(_))));
+            prop_assert!(matches!(bad_idx.validate(), Err(id_wire::ThinWireError::Invalid(_))));
         }
     }
 }

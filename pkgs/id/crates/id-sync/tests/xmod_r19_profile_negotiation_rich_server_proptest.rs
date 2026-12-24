@@ -19,9 +19,9 @@ use proptest::prelude::*;
 fn handshake_session(profile: WireProfile, nonce: [u8; 16]) -> NegotiatedSession {
     let client_cfg = NegotiationConfig::for_profile(profile);
     let server_cfg = NegotiationConfig::server_all_profiles();
-    let mut initiator = ProfileSession::new(SessionRole::Initiator, client_cfg)
+    let mut initiator = ProfileSession::new(SessionRole::Initiator, client_cfg, false)
         .expect("valid client negotiation config");
-    let mut responder = ProfileSession::new(SessionRole::Responder, server_cfg)
+    let mut responder = ProfileSession::new(SessionRole::Responder, server_cfg, false)
         .expect("valid server negotiation config");
 
     let hello = initiator
@@ -104,7 +104,7 @@ proptest! {
             let multi = InterestScope::Rooms(vec![room_a, room_b]);
             let encoded_multi = multi.encode_canonical().expect("rooms encode");
             let decoded_multi = InterestScope::decode_canonical(&encoded_multi).expect("rooms decode");
-            prop_assert_eq!(decoded_multi, multi);
+            prop_assert_eq!(decoded_multi.clone(), multi);
             prop_assert!(decoded_multi.validate_for_profile(WireProfile::Thin).is_err());
             prop_assert!(decoded_multi.validate_for_profile(WireProfile::Standard).is_ok());
         }
@@ -215,7 +215,7 @@ proptest! {
         }
 
         let stream = completed.expect("all chunks reassemble stream");
-        prop_assert_eq!(stream.payload, data);
+        prop_assert_eq!(stream.data, data);
         prop_assert_eq!(reassembler.active_streams(), 0);
         prop_assert_eq!(reassembler.buffered_bytes(), 0);
     }

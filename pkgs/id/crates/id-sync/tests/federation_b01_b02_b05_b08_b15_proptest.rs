@@ -47,7 +47,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.rotate(vk2, enroll_at, overlap),
             Err(LifecycleError::NonMonotonicRotation { .. })
-        ));
+        ), "expected Err(NonMonotonicRotation)");
         prop_assert_eq!(lineage.rotate(vk1, rotate_at, overlap), Err(LifecycleError::DuplicateKey));
 
         prop_assert_eq!(lineage.rotate(vk2, rotate_at, overlap), Ok(2));
@@ -64,7 +64,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.verify_at(&vk1, &msg, &sig1, rotate_at + overlap),
             Err(LifecycleError::KeyNotValidAtTime { generation: 1, .. })
-        ));
+        ), "expected Err(KeyNotValidAtTime)");
 
         // Gen 2 verifies at rotate_at and rejects before rotate_at.
         let sig2 = k2.sign(&msg).to_bytes();
@@ -72,7 +72,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.verify_at(&vk2, &msg, &sig2, rotate_at - 1),
             Err(LifecycleError::KeyNotValidAtTime { generation: 2, .. })
-        ));
+        ), "expected Err(KeyNotValidAtTime)");
     }
 
     #[test]
@@ -107,11 +107,11 @@ proptest! {
         // Pre-effective record is Flagged (releasable); post-effective record is Quarantined (not releasable).
         let before = reg.find_record("rec-before").unwrap();
         let after = reg.find_record("rec-after").unwrap();
-        prop_assert!(matches!(before.status, RecordStatus::Flagged { .. }));
+        prop_assert!(matches!(before.status, RecordStatus::Flagged { .. }), "expected Flagged");
         prop_assert!(before.status.is_releasable());
         prop_assert_eq!(&before.signed_bytes, &bytes_before);
 
-        prop_assert!(matches!(after.status, RecordStatus::Quarantined { .. }));
+        prop_assert!(matches!(after.status, RecordStatus::Quarantined { .. }), "expected Quarantined");
         prop_assert!(!after.status.is_releasable());
         prop_assert_eq!(&after.signed_bytes, &bytes_after);
     }
@@ -137,7 +137,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, &id_a, &vka, &preimage, &siga),
             Err(BindingError::UnboundKey { .. })
-        ));
+        ), "expected Err(UnboundKey)");
 
         reg.bind(&id_a, vka).unwrap();
         reg.bind(&id_b, vkb).unwrap();
@@ -150,14 +150,14 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, &id_a, &vkb, &preimage, &sigb),
             Err(BindingError::IdentityMismatch { .. })
-        ));
+        ), "expected Err(IdentityMismatch)");
 
         // Retiring id_a immediately makes vka unbound.
         prop_assert_eq!(reg.retire_identity(&id_a), 1);
         prop_assert!(matches!(
             verify_bound_signature(&reg, &id_a, &vka, &preimage, &siga),
             Err(BindingError::UnboundKey { .. })
-        ));
+        ), "expected Err(UnboundKey)");
     }
 
     #[test]

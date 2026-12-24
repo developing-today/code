@@ -164,7 +164,7 @@ proptest! {
         );
 
         let summary = coord.summary();
-        prop_assert_eq!(summary.total, 2);
+        prop_assert_eq!(summary.saved + summary.pending + summary.accepted + summary.retained_until, 2);
         prop_assert_eq!(summary.saved, 0);
         prop_assert_eq!(summary.pending, 1);
         prop_assert_eq!(summary.accepted, 1);

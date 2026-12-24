@@ -82,6 +82,8 @@ fn group_op(
         checkpoint: None,
         rotation: None,
         chat: None,
+        anchor: None,
+        thread: None,
     };
     let event = sign(key, seq, backlink, Some(&body), ext).unwrap();
     (event, body)
@@ -181,7 +183,7 @@ proptest! {
         };
         let (rem_ev, rem_body) = group_op(&alice, 1, Some(group), vec![group], Some(group), &remove);
         shared
-            .write(|s| s.ingest_with_body(&rem_ev.bytes, Some(&rem_body), 0))
+            .write(|s| Ok(s.ingest_with_body(&rem_ev.bytes, Some(&rem_body), 0)?))
             .unwrap();
         prop_assert!(cloned.is_authorized(&pkey_id(&alice), &group_text));
         prop_assert!(!cloned.is_authorized(&pkey_id(&bob), &group_text));
@@ -208,21 +210,21 @@ proptest! {
         prop_assert_eq!(verified.content_address, expected_addr);
         prop_assert_eq!(verified.world_id(), listed.announcement.world_id);
         prop_assert_eq!(verified.subject, ListingSubject::World { node_id: [node_seed; 32] });
-        prop_assert_eq!(verified.facts, ListingFacts::Verified(facts.clone()));
+        prop_assert_eq!(verified.facts.clone(), ListingFacts::Verified(facts.clone()));
         prop_assert_eq!(verified.operator(), Some(&facts.facts.operator));
 
         // Missing bound facts refuses with FactsMissing.
         let missing = verify_listing(&listed, None, ListingSource::Direct, NOW).unwrap_err();
-        prop_assert_eq!(missing, ListingRefusal::FactsMissing);
         prop_assert_eq!(missing.code(), "listing.facts_missing");
+        prop_assert_eq!(missing, ListingRefusal::FactsMissing);
 
         // Unlisted world is refused as a Registry listing, accepted Direct.
         let unlisted = make_announcement(world_seed, Visibility::Unlisted, world_subject, None);
         let reg_err = verify_listing(&unlisted, None, ListingSource::Registry, NOW).unwrap_err();
-        prop_assert_eq!(reg_err, ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(reg_err.code(), "listing.unlisted_in_registry");
+        prop_assert_eq!(reg_err, ListingRefusal::UnlistedInRegistry);
         let direct = verify_listing(&unlisted, None, ListingSource::Direct, NOW).unwrap();
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(direct.facts.clone(), ListingFacts::Unbound);
         prop_assert!(direct.operator().is_none());
 
         // Supplying facts for an unbound announcement refuses with FactsMismatch.
@@ -237,8 +239,8 @@ proptest! {
             Some(bound),
         );
         let app_err = verify_listing(&app_ann, Some(&facts), ListingSource::Registry, NOW).unwrap_err();
-        prop_assert_eq!(app_err, ListingRefusal::FactsOnApp);
         prop_assert_eq!(app_err.code(), "listing.facts_on_app");
+        prop_assert_eq!(app_err, ListingRefusal::FactsOnApp);
     }
 
     #[test]
@@ -285,7 +287,7 @@ proptest! {
             Some(bound),
         );
         let absent = facts_state(&ann.announcement, None);
-        prop_assert_eq!(absent, FactsState::Absent);
+        prop_assert_eq!(absent.clone(), FactsState::Absent);
         prop_assert!(!absent.is_verified());
         prop_assert_eq!(absent.disclosure(), FACTS_ABSENT_DISCLOSURE);
 

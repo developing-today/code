@@ -248,7 +248,7 @@ proptest! {
             prop_assert!(matches!(
                 limited,
                 Err(ServingRefusal::RateLimited { retry_after_ms }) if retry_after_ms == RATE_WINDOW_MS - 1
-            ));
+            ), "expected Err(RateLimited)");
 
             // Concurrency ceiling enforces max_concurrent and recovers on end_owner_fetch.
             for _ in 0..max_concurrent {
@@ -323,7 +323,7 @@ proptest! {
         prop_assert!(matches!(
             rl.check("s", "r", &share_limits, base_ms),
             Err(ServingRefusal::RateLimited { .. })
-        ));
+        ), "expected Err(RateLimited)");
         rl.prune(base_ms + RATE_WINDOW_MS);
         prop_assert_eq!(
             rl.check("s", "r", &share_limits, base_ms + RATE_WINDOW_MS),

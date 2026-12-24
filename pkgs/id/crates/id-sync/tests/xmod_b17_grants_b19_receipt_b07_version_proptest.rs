@@ -61,7 +61,7 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&query, &[widened], issued_at),
             Err(ChainError::ExpiryWidened { .. })
-        ));
+        ), "expected Err(ExpiryWidened)");
 
         let mut response = SignedResponse {
             request_id: query.request_id,

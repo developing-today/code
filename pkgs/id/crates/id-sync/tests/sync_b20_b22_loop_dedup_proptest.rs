@@ -64,7 +64,7 @@ proptest! {
 
         let mut identity = RequestIdentity::new(origin, nonce, binding.clone());
         prop_assert!(identity.binding_is_valid());
-        prop_assert_eq!(identity.request_id, id1);
+        prop_assert_eq!(identity.id, id1);
 
         // Flipping one bit of nonce changes the derived RequestId.
         let mut alt_nonce = nonce;
@@ -73,7 +73,7 @@ proptest! {
         prop_assert_ne!(alt_id, id1);
 
         // Mutating request_id breaks binding_is_valid.
-        identity.request_id.0[0] ^= 0x80;
+        identity.id.0[0] ^= 0x80;
         prop_assert!(!identity.binding_is_valid());
     }
 
@@ -112,7 +112,7 @@ proptest! {
                 prop_assert_eq!(completed, Some(outcome));
                 if inform_dups {
                     let mut n = notice.expect("duplicate notice expected");
-                    prop_assert_eq!(n.kind, NoticeKind::Duplicate);
+                    prop_assert_eq!(n.kind, NoticeKind::DuplicateCompleted { outcome });
                     prop_assert_eq!(verify_notice(&query, &n), Ok(()));
                     // Tampering with signature fails verification.
                     n.signature[0] ^= 0xff;

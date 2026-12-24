@@ -181,7 +181,7 @@ proptest! {
         prop_assert!(plan.retire_local.windows(2).all(|w| w[0] <= w[1]));
         prop_assert!(plan.divergence.windows(2).all(|w| {
             (&w[0].record_id, w[0].kind) <= (&w[1].record_id, w[1].kind)
-        }));
+        }), "condition must hold");
 
         // First-occurrence index matching plan_exchange semantics.
         let mut local_idx: BTreeMap<&str, &ScopedRecord> = BTreeMap::new();

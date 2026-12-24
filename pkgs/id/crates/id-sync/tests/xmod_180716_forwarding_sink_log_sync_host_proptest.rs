@@ -41,7 +41,7 @@ proptest! {
         };
         let cloned = tally;
         prop_assert_eq!(tally, cloned);
-        prop_assert!(!format!("{tally:?}").is_empty());
+        prop_assert!(!format!("{tally:?}").is_empty(), "condition must hold");
 
         prop_assert!(!SYNC_ALPN.is_empty());
         prop_assert!(!SYNC_ALPN_V2.is_empty());
@@ -72,7 +72,7 @@ proptest! {
 
         let busy: Availability<EnvelopeReceived> = Availability::Busy;
         prop_assert!(matches!(busy, Availability::Busy));
-        prop_assert!(!format!("{busy:?}").is_empty());
+        prop_assert!(!format!("{busy:?}").is_empty(), "condition must hold");
     }
 
     #[test]
@@ -97,6 +97,6 @@ proptest! {
 
         let drop_local = DropLocal;
         let copy = drop_local;
-        prop_assert!(!format!("{copy:?}").is_empty());
+        prop_assert!(!format!("{copy:?}").is_empty(), "condition must hold");
     }
 }

@@ -220,7 +220,7 @@ proptest! {
             room_id: room_id.clone(),
             resume_token: Some(vec![0xAA; THIN_MAX_RESUME_TOKEN_BYTES + extra_tok]),
         };
-        prop_assert!(matches!(bad_sub.validate(), Err(ThinCodecError::Invalid(_))));
+        prop_assert!(matches!(bad_sub.validate(), Err(id_wire::ThinWireError::Invalid(_))));
 
         let bad_head = ThinMessage::JournalHead {
             room_id: room_id.clone(),
@@ -228,7 +228,7 @@ proptest! {
             head_seq: 1,
             sync_state: bad_sync_state,
         };
-        prop_assert!(matches!(bad_head.validate(), Err(ThinCodecError::Invalid(_))));
+        prop_assert!(matches!(bad_head.validate(), Err(id_wire::ThinWireError::Invalid(_))));
 
         let bad_strip_idx = ThinMessage::DisplayStrip {
             room_id: room_id.clone(),
@@ -240,7 +240,7 @@ proptest! {
             height: 2,
             rgb565_bytes: vec![0; 8],
         };
-        prop_assert!(matches!(bad_strip_idx.validate(), Err(ThinCodecError::Invalid(_))));
+        prop_assert!(matches!(bad_strip_idx.validate(), Err(id_wire::ThinWireError::Invalid(_))));
 
         let oversized_strip = ThinMessage::DisplayStrip {
             room_id: room_id.clone(),
@@ -254,7 +254,7 @@ proptest! {
         };
         prop_assert!(matches!(
             oversized_strip.validate(),
-            Err(ThinCodecError::Oversized(_))
+            Err(id_wire::ThinWireError::Oversized(_))
         ));
 
         let too_many_presence = ThinMessage::SnapshotJoin {
@@ -268,7 +268,7 @@ proptest! {
         };
         prop_assert!(matches!(
             too_many_presence.validate(),
-            Err(ThinCodecError::Invalid(_))
+            Err(id_wire::ThinWireError::Invalid(_))
         ));
     }
 

@@ -221,18 +221,18 @@ proptest! {
 
         let policy_res = PrivacyPolicy::new(scopes);
         if retention_secs == 0 {
-            prop_assert!(matches!(policy_res, Err(PolicyError::ZeroRetention { .. })));
+            prop_assert!(matches!(policy_res, Err(PolicyError::ZeroRetention { .. })), "expected Err(ZeroRetention)");
             return Ok(());
         }
         if retention_secs > MAX_RETENTION_SECS {
             prop_assert!(matches!(
                 policy_res,
                 Err(PolicyError::RetentionAboveCeiling { .. })
-            ));
+            ), "expected Err(RetentionAboveCeiling)");
             return Ok(());
         }
         if relay && !include_origin {
-            prop_assert!(matches!(policy_res, Err(PolicyError::RelayNeedsOrigin { .. })));
+            prop_assert!(matches!(policy_res, Err(PolicyError::RelayNeedsOrigin { .. })), "expected Err(RelayNeedsOrigin)");
             return Ok(());
         }
 

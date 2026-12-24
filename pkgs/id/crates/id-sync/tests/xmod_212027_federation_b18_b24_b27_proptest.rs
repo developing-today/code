@@ -446,7 +446,7 @@ proptest! {
         prop_assert!(matches!(
             log.append(&registry, &wrong_subject_reply.encode()),
             Err(ClaimError::SubjectMismatch { .. })
-        ));
+        ), "expected Err(SubjectMismatch)");
 
         // Reply naming the same subject is admitted; all evidence has zero reputation delta.
         let valid_reply = sign_event(

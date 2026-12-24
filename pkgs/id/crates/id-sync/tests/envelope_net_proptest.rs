@@ -12,8 +12,8 @@ use proptest::prelude::*;
 
 fn arb_reply() -> impl Strategy<Value = Reply> {
     prop_oneof![
-        Just(Reply::Applied),
-        Just(Reply::Duplicate),
+        any::<()>().prop_map(|()| Reply::Applied),
+        any::<()>().prop_map(|()| Reply::Duplicate),
         "\\PC{0,128}".prop_map(|message| Reply::Refused { message }),
         "\\PC{0,128}".prop_map(|message| Reply::Retry { message }),
     ]

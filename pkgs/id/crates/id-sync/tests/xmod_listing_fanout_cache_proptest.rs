@@ -67,7 +67,7 @@ fn signed_announcement(
         seq,
         facts_hash,
     };
-    SignedAnnouncement::sign(ann, &key).expect("announcement signs")
+    SignedAnnouncement::sign(&key, ann).expect("announcement signs")
 }
 
 fn arb_hop_status() -> impl Strategy<Value = HopStatus> {
@@ -149,7 +149,7 @@ proptest! {
             (false, false, false) => {
                 let listing = verdict.expect("unbound world without facts verifies");
                 prop_assert_eq!(listing.world_id(), key);
-                prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+                prop_assert_eq!(listing.facts.clone(), ListingFacts::Unbound);
                 prop_assert!(listing.operator().is_none());
             }
         }
@@ -317,8 +317,8 @@ proptest! {
         );
         let refusal = verify_listing(&app_with_facts, Some(&facts), ListingSource::Direct, NOW)
             .expect_err("app with facts must be refused");
-        prop_assert_eq!(refusal, ListingRefusal::FactsOnApp);
         prop_assert_eq!(refusal.code(), "listing.facts_on_app");
+        prop_assert_eq!(refusal, ListingRefusal::FactsOnApp);
 
         let app_clean = signed_announcement(
             world_seed,

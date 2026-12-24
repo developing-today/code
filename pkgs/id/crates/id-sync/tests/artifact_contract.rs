@@ -18,9 +18,11 @@ fn artifact_constants_and_signed_bytes_determinism() {
     assert!(MAX_AFTER > 0);
     assert!(MAX_DOCUMENT_BYTES > 0);
 
-    let a = signed_bytes("acct-1", 1, b"hello");
-    let b = signed_bytes("acct-1", 1, b"hello");
-    let c = signed_bytes("acct-1", 2, b"hello");
+    // Current signature: (author, seq, prev, kind, body, after) -> Result<Vec<u8>>.
+    let body = serde_json::json!({"msg": "hello"});
+    let a = signed_bytes("acct-1", 1, "", "test", &body, &[]).unwrap();
+    let b = signed_bytes("acct-1", 1, "", "test", &body, &[]).unwrap();
+    let c = signed_bytes("acct-1", 2, "", "test", &body, &[]).unwrap();
     assert_eq!(a, b);
     assert_ne!(a, c);
 }

@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use b15::{Answer, Next, RemoteEntry, Search, SearchError, SkipReason, StopReason};
 use b16::{AllocError, BudgetError, ChildAllocator, Dimension, Grant, Scope, ScopedLedger, Vector};
 use b17::{HOP_CEILING, OriginQuery, QueryError, RelayGrant, verify_chain};
-use b20_request_identity::QueryBinding;
+use b20_request_identity::{QueryBinding, RequestId};
 use b31_peer_classes::{Operation, PeerClass, PeerPolicy};
 use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
@@ -82,8 +82,8 @@ proptest! {
         let mut disabled = BTreeSet::new();
         disabled.insert("p-disabled".to_owned());
 
-        let plan1 = b15::plan(req_id, &remotes, &policies, &disabled, None, now);
-        let plan2 = b15::plan(req_id, &remotes, &policies, &disabled, None, now);
+        let plan1 = b15::plan(RequestId(req_id), &remotes, &policies, &disabled, None, now);
+        let plan2 = b15::plan(RequestId(req_id), &remotes, &policies, &disabled, None, now);
         prop_assert_eq!(plan1.order.clone(), plan2.order);
         prop_assert_eq!(plan1.skipped.clone(), plan2.skipped);
         prop_assert_eq!(plan1.order.len(), 2);
@@ -108,13 +108,13 @@ proptest! {
 
         let first = match search.next(now).expect("first remote") {
             Next::Ask(peer) => peer,
-            Next::Stop(reason) => prop_assert!(false, "unexpected stop {reason:?}").map(|()| String::new())?,
+            Next::Stop(reason) => return Err(proptest::test_runner::TestCaseError::fail(format!("unexpected stop {reason:?}"))),
         };
         search.record_remote(&first, Answer::NotFound).expect("first remote answers");
 
         let second = match search.next(now).expect("second remote") {
             Next::Ask(peer) => peer,
-            Next::Stop(reason) => prop_assert!(false, "unexpected stop {reason:?}").map(|()| String::new())?,
+            Next::Stop(reason) => return Err(proptest::test_runner::TestCaseError::fail(format!("unexpected stop {reason:?}"))),
         };
         prop_assert_ne!(first, second);
         search.record_remote(&second, Answer::NotFound).expect("second remote answers");
@@ -132,7 +132,7 @@ proptest! {
     ) {
         let mut limits = BTreeMap::new();
         limits.insert((Scope::Node, Dimension::PeerSlots), cap_slots);
-        limits.insert((Scope::Query(req_id), Dimension::PeerSlots), cap_slots);
+        limits.insert((Scope::Query(RequestId(req_id)), Dimension::PeerSlots), cap_slots);
         let mut ledger = ScopedLedger::new(limits, 60);
 
         let mut vec_req = Vector::new();
@@ -140,7 +140,7 @@ proptest! {
 
         // Missing Scope::Node fails closed.
         prop_assert_eq!(
-            ledger.reserve(res_id, vec_req.clone(), vec![Scope::Query(req_id)], now + 100, now),
+            ledger.reserve(res_id, vec_req.clone(), vec![Scope::Query(RequestId(req_id))], now + 100, now),
             Err(BudgetError::MissingNodeScope)
         );
 
@@ -150,7 +150,7 @@ proptest! {
             Err(BudgetError::DuplicateScope(Scope::Node))
         );
 
-        let scopes = vec![Scope::Node, Scope::Query(req_id)];
+        let scopes = vec![Scope::Node, Scope::Query(RequestId(req_id))];
         if reserve_slots > cap_slots {
             prop_assert!(matches!(
                 ledger.reserve(res_id, vec_req, scopes, now + 100, now),
@@ -190,7 +190,7 @@ proptest! {
         grant_vec.insert(Dimension::Hops, parent_hops);
         grant_vec.insert(Dimension::PeerSlots, cap_slots);
         let mut alloc = ChildAllocator::new(Grant {
-            request_id: req_id,
+            request_id: RequestId(req_id),
             vector: grant_vec,
             deadline: now + 100,
         });
@@ -219,7 +219,7 @@ proptest! {
         relay_a_seed in 51u8..=100u8,
         relay_b_seed in 101u8..=150u8,
         child_seed in 151u8..=200u8,
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         query_digest in any::<[u8; 32]>(),
         max_hops in 1u32..=HOP_CEILING,
         issued_at in 100u64..=10_000u64,

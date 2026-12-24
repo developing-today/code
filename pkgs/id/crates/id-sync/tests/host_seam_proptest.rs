@@ -115,7 +115,7 @@ proptest! {
                     | (EnvelopeReceived::Duplicate, EnvelopeReceived::Duplicate)
             )
         );
-        prop_assert!(!format!("{a:?}").is_empty());
+        prop_assert!(!format!("{a:?}").is_empty(), "condition must hold");
     }
 
     /// `Availability<T>` cleanly distinguishes `Available(v)` from `Busy` and

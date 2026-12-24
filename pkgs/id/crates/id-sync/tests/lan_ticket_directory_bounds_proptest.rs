@@ -175,7 +175,7 @@ proptest! {
         prop_assert!(matches!(
             dir.upsert_ticket(spoof_ticket, "Spoof", 1, 4, sample.issued_at_ms + 1),
             Err(LanTicketError::SignerMismatch { .. })
-        ));
+        ), "expected Err(SignerMismatch)");
 
         // Same signer with an older issued_at_ms must be refused as StaleTicket.
         let mut stale_payload = build_payload(
@@ -193,7 +193,7 @@ proptest! {
         prop_assert!(matches!(
             dir.upsert_ticket(stale_ticket, "Stale", 1, 4, sample.issued_at_ms + 1),
             Err(LanTicketError::StaleTicket { .. })
-        ));
+        ), "expected Err(StaleTicket)");
 
         // Advancing past all TTLs evicts every entry.
         let far_future = base_time + (count as u64) * 10 + 10_000;

@@ -37,7 +37,7 @@ fn snapshot_serving_paginates_and_enforces_concurrency() {
     serving.begin_owner_fetch("owner-1").unwrap();
     assert_eq!(
         serving.begin_owner_fetch("owner-1"),
-        Err(ServingRefusal::OwnerConcurrencyLimit)
+        Err(ServingRefusal::OwnerConcurrencyExceeded)
     );
     serving.end_owner_fetch("owner-1");
 }

@@ -137,7 +137,7 @@ proptest! {
         prop_assert!(matches!(
             reg.apply_revocation(inverted),
             Err(RevocationError::InvertedInterval { .. })
-        ));
+        ), "expected Err(InvertedInterval)");
 
         let rev = RevocationRecord {
             record_id: "rev-1".to_owned(),
@@ -174,7 +174,7 @@ proptest! {
                 cause: AffectCause::AdmittedBeforeRevocation,
                 ..
             }
-        ));
+        ), "expected AdmittedBeforeRevocation");
         prop_assert!(before_rec.status.is_releasable());
         prop_assert_eq!(
             before_rec.status.historical_validity(),
@@ -188,7 +188,7 @@ proptest! {
                 cause: AffectCause::AdmittedUnderRevocation,
                 ..
             }
-        ));
+        ), "expected AdmittedUnderRevocation");
         prop_assert!(!during_rec.status.is_releasable());
 
         // Insufficient witness fails; valid re-attestation under unrevoked key clears quarantine.
@@ -201,7 +201,7 @@ proptest! {
                 eff_until + 10,
             ),
             Err(RevocationError::InsufficientWitness { .. })
-        ));
+        ), "expected Err(InsufficientWitness)");
         let attest_sig = attest_key.sign(&payload).to_bytes();
         let method = reg
             .revalidate(

@@ -57,10 +57,10 @@ proptest! {
 
         for (name, seed) in &items {
             let t = make_tag(name, *seed);
-            unbounded_lower.push(t.clone()).unwrap();
-            unbounded_upper.push(t.clone()).unwrap();
-            count_only.push(t.clone()).unwrap();
-            first_win.push(t.clone()).unwrap();
+            unbounded_lower.push(make_tag(name, *seed)).unwrap();
+            unbounded_upper.push(make_tag(name, *seed)).unwrap();
+            count_only.push(make_tag(name, *seed)).unwrap();
+            first_win.push(make_tag(name, *seed)).unwrap();
             last_win.push(t).unwrap();
         }
 
@@ -112,7 +112,7 @@ proptest! {
 
         for (name, seed) in &items {
             let t = make_tag(name, *seed);
-            base.push(t.clone()).unwrap();
+            base.push(make_tag(name, *seed)).unwrap();
             filtered.push(t).unwrap();
         }
 

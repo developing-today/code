@@ -178,7 +178,7 @@ proptest! {
             "rec-suspect",
             &RevalidationEvidence::Reattested {
                 key: subject_vk,
-                proof: b"self-attest".to_vec(),
+                signature: [7u8; 64],
             },
             detected_at + 1,
         );

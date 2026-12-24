@@ -134,9 +134,10 @@ proptest! {
         let avail = Availability::Available(recv);
         let busy: Availability<EnvelopeReceived> = Availability::Busy;
 
-        prop_assert_eq!(avail.clone(), Availability::Available(recv));
-        prop_assert_ne!(avail, busy);
-        prop_assert!(!format!("{busy:?}").is_empty());
-        prop_assert!(!format!("{recv:?}").is_empty());
+        // Availability<T> has no Clone/PartialEq: assert by pattern instead.
+        prop_assert!(matches!(avail, Availability::Available(r) if r == recv), "expected Available");
+        prop_assert!(matches!(busy, Availability::Busy), "expected Busy");
+        prop_assert!(!format!("{busy:?}").is_empty(), "condition must hold");
+        prop_assert!(!format!("{recv:?}").is_empty(), "condition must hold");
     }
 }

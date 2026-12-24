@@ -246,8 +246,8 @@ proptest! {
             match code {
                 Some(s) if (200..300).contains(s) => prop_assert_eq!(outcome, &SinkOutcome::Accepted),
                 Some(409) => prop_assert_eq!(outcome, &SinkOutcome::Stale),
-                Some(s) => prop_assert!(matches!(outcome, SinkOutcome::Refused { status, .. } if status == s)),
-                None => prop_assert!(matches!(outcome, SinkOutcome::Unreachable { .. })),
+                Some(s) => prop_assert!(matches!(outcome, SinkOutcome::Refused { status, .. } if status == s), "expected Refused"),
+                None => prop_assert!(matches!(outcome, SinkOutcome::Unreachable { .. }), "expected Unreachable"),
             }
         }
     }

@@ -102,15 +102,15 @@ proptest! {
         prop_assert!(matches!(
             FileOps::validate_name(&format!(" {stem}")),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected Err(InvalidName)");
         prop_assert!(matches!(
             FileOps::validate_name(&format!("/{stem}")),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected Err(InvalidName)");
         prop_assert!(matches!(
             FileOps::validate_name(&format!("{stem}/../other")),
             Err(FileOpError::InvalidName(_))
-        ));
+        ), "expected Err(InvalidName)");
     }
 
     #[test]

@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::SigningKey;
+use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b15_peer_priority::{
     Answer, Next, RemoteEntry, RoutingAdvice, Search, StopReason, plan,
 };
@@ -61,7 +62,7 @@ proptest! {
         }
 
         let disabled = BTreeSet::new();
-        let planned = plan(req_id, &remotes, &policies, &disabled, Some(&advice), 100);
+        let planned = plan(RequestId(req_id), &remotes, &policies, &disabled, Some(&advice), 100);
         prop_assert_eq!(planned.order.len(), count);
         prop_assert!(planned.skipped.is_empty());
 
@@ -94,7 +95,7 @@ proptest! {
             policies.insert(peer.clone(), make_policy(&peer, PeerClass::FullyTrusted, None, None));
         }
 
-        let planned = plan(req_id, &remotes, &policies, &BTreeSet::new(), None, 100);
+        let planned = plan(RequestId(req_id), &remotes, &policies, &BTreeSet::new(), None, 100);
         let mut search = Search::new(planned, limit, true, 1_000);
         search.record_local(Answer::NotFound).unwrap();
 
@@ -173,7 +174,7 @@ proptest! {
         let mut state = RoutingState::new("scope-route".to_owned(), gate, policy);
         let before = state.topology(observed_at);
         let env = sign_envelope(&key, "peer-obs", "scope-route", &encoded, event_id, observed_at);
-        state.ingest(IngressPath::Direct, &env, observed_at).unwrap();
+        state.ingest(IngressPath::Remote, &env, observed_at).unwrap();
 
         let active = state.topology(observed_at);
         if reachable {
@@ -202,7 +203,7 @@ proptest! {
             observed_at,
         );
         prop_assert_eq!(
-            state.ingest(IngressPath::Direct, &bad_env, observed_at),
+            state.ingest(IngressPath::Remote, &bad_env, observed_at),
             Err(RoutingRefusal::TtlTooLong)
         );
     }

@@ -348,7 +348,7 @@ proptest! {
         prop_assert!(matches!(
             fc.try_consume(1),
             Err(ServerProfileError::Paused { .. })
-        ));
+        ), "expected Err(Paused)");
 
         // Unpause without adding credit.
         let resume_credit = BackpressureCredit {
@@ -369,7 +369,7 @@ proptest! {
             prop_assert!(matches!(
                 res,
                 Err(ServerProfileError::WindowExhausted { .. })
-            ));
+            ), "expected Err(WindowExhausted)");
             prop_assert_eq!(fc.available_credit(), before_avail);
         }
         prop_assert!(fc.total_consumed() <= fc.total_granted());

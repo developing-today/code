@@ -356,7 +356,7 @@ proptest! {
                 start_ms,
             ),
             Err(ServingRefusal::RateLimited { .. })
-        ));
+        ), "expected Err(RateLimited)");
 
         // JSON serde round-trip for FetchPage, FetchCap, and ServingRefusal.
         let Ok(page_json) = serde_json::to_string(&page) else {

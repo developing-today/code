@@ -247,7 +247,7 @@ proptest! {
         let expect_contested = status_a == Some(409) || status_b == Some(409);
         prop_assert_eq!(report.succeeded(), expect_succeeded);
         prop_assert_eq!(report.contested(), expect_contested);
-        prop_assert!(matches!(report.outcomes[2].1, SinkOutcome::Unreachable { .. }));
+        prop_assert!(matches!(report.outcomes[2].1, SinkOutcome::Unreachable { .. }), "expected Unreachable");
 
         // Fetch skips the corrupted relay and returns the higher-seq valid announcement.
         let fetched = rt

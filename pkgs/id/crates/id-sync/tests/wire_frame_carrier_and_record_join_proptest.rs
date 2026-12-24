@@ -83,8 +83,8 @@ proptest! {
         let mut with_trailing = encoded.clone();
         with_trailing.extend_from_slice(&trailing);
         let err = FrameV1::decode(&with_trailing).unwrap_err();
-        prop_assert_eq!(err, FrameError::Trailing(trailing.len()));
         prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
+        prop_assert_eq!(err, FrameError::Trailing(trailing.len()));
 
         // Truncated bytes are rejected cleanly without panicking.
         if !encoded.is_empty() {
@@ -97,8 +97,8 @@ proptest! {
         bad_major_frame.major = bad_major;
         let bad_major_bytes = bad_major_frame.encode().unwrap();
         let major_err = FrameV1::decode(&bad_major_bytes).unwrap_err();
-        prop_assert_eq!(major_err, FrameError::UnsupportedMajor(bad_major));
         prop_assert_eq!(major_err.code(), ErrorCode::UnsupportedVersion);
+        prop_assert_eq!(major_err, FrameError::UnsupportedMajor(bad_major));
 
         // Reserved extension type 0x0000 is refused on encode.
         let mut reserved = frame.clone();

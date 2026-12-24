@@ -121,7 +121,7 @@ proptest! {
         prop_assert!(!prober.in_flight("node-b"));
 
         let ev = prober.evidence("node-b", t0 + 2).unwrap();
-        prop_assert_eq!(ev.status, LinkStatus::Up);
+        prop_assert_eq!(ev.status, LinkStatus::Reachable);
         prop_assert!(prober.evidence("node-b", ev.expires_at).is_none());
     }
 

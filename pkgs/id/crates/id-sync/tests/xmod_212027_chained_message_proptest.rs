@@ -127,7 +127,7 @@ proptest! {
                 at,
             )
             .is_err()
-        );
+        , "expected Err");
         prop_assert!(
             ChainedEnvelope::signed(
                 &key,
@@ -139,7 +139,7 @@ proptest! {
                 at,
             )
             .is_err()
-        );
+        , "expected Err");
         prop_assert!(
             ChainedEnvelope::signed(
                 &key,
@@ -151,7 +151,7 @@ proptest! {
                 at,
             )
             .is_err()
-        );
+        , "expected Err");
 
         // Exceeding MAX_PREDECESSORS is rejected.
         let too_many_preds: Vec<String> = (0..=MAX_PREDECESSORS)
@@ -168,7 +168,7 @@ proptest! {
                 at,
             )
             .is_err()
-        );
+        , "expected Err");
     }
 
     #[test]

@@ -99,8 +99,8 @@ proptest! {
         let signed = fields.sign(&key).unwrap();
         let encoded = signed.encode().unwrap();
         let decoded = CanonicalEnvelopeV1::decode(&encoded).unwrap();
-        prop_assert_eq!(decoded, signed.clone());
         prop_assert_eq!(decoded.content_hash().unwrap(), signed.content_hash().unwrap());
+        prop_assert_eq!(decoded, signed.clone());
 
         let frame_bytes = signed
             .to_frame(outer_frame(issuer, 1, replay_nonce, 1_000), route.as_ref())
@@ -227,9 +227,7 @@ proptest! {
         if !chain_contains_relay(&relayed.hops, &fresh_relay) {
             prop_assert_eq!(
                 relay_refusal(&relayed.hops, &fresh_relay, relayed.hops.len()),
-                Some(RelayRefusal::MaxHopsReached {
-                    limit: relayed.hops.len(),
-                })
+Some(RelayRefusal::CapReached)
             );
         }
     }

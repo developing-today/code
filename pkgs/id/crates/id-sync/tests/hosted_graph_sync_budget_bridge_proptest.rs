@@ -48,8 +48,8 @@ proptest! {
 
         prop_assert_eq!(metrics.total_pauses(), expected_pauses);
         prop_assert_eq!(
-            metrics.receive_pause_count(ReceivePause::ObjectBudgetExhausted)
-                + metrics.receive_pause_count(ReceivePause::ByteBudgetExhausted),
+            metrics.receive_pause_count(ReceivePause::ObjectLimit)
+                + metrics.receive_pause_count(ReceivePause::ByteLimit),
             expected_pauses
         );
     }
@@ -126,7 +126,7 @@ proptest! {
         prop_assert_eq!(coord.p2p_peer_frontiers().get("peer-alpha").copied(), Some(expected_max));
 
         // Backup manifest enqueue + accept transitions cleanly.
-        let _ = coord.enqueue_backup_manifest(manifest_digest, vec![1, 2, 3], 3_000);
+        let _ = coord.enqueue_backup_manifest(manifest_digest, 3_000);
         let manifest_rec = coord.custody_of_manifest(&manifest_digest).unwrap();
         prop_assert_eq!(manifest_rec.kind, TrackedItemKind::BackupManifest);
         let accepted = coord
@@ -138,6 +138,6 @@ proptest! {
         prop_assert!(coord.record_retention_commitment("nonexistent-item", "host", 9_999, 4_000).is_none());
 
         let summary = coord.summary();
-        prop_assert_eq!(summary.total, coord.all_custody().len());
+        prop_assert_eq!(summary.saved + summary.pending + summary.accepted + summary.retained_until, coord.all_custody().len());
     }
 }

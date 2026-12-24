@@ -183,7 +183,7 @@ proptest! {
         if min_tier <= tier {
             prop_assert_eq!(route_res, Ok(()));
         } else {
-            prop_assert!(matches!(route_res, Err(EnvelopeError::CarrierDowngrade { .. })));
+            prop_assert!(matches!(route_res, Err(EnvelopeError::CarrierDowngrade { .. })), "expected Err(CarrierDowngrade)");
         }
 
         let unknown = format!("unknown-{unknown_suffix}");

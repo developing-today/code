@@ -139,20 +139,21 @@ proptest! {
 
             ob.record(&id, at, Outcome::Retry("transient".to_string()))
                 .unwrap();
+            let next_at = ob.entry(&id).unwrap().next_at;
             let entry = ob.entry(&id).unwrap();
             prop_assert_eq!(entry.attempts, 1);
             prop_assert!(entry.finish.is_none());
             prop_assert!(entry.next_at > at);
 
             if deliver {
-                ob.record(&id, entry.next_at, Outcome::Delivered).unwrap();
+                ob.record(&id, next_at, Outcome::Delivered).unwrap();
                 prop_assert_eq!(ob.entry(&id).unwrap().finish, Some(Finish::Delivered));
             } else {
-                ob.record(&id, entry.next_at, Outcome::Refused("no".to_string()))
+                ob.record(&id, next_at, Outcome::Refused("no".to_string()))
                     .unwrap();
                 prop_assert_eq!(ob.entry(&id).unwrap().finish, Some(Finish::Refused));
             }
-            prop_assert!(ob.due(entry.next_at + 10_000).is_empty());
+            prop_assert!(ob.due(next_at + 10_000).is_empty());
         }
 
         // Reopen from disk and verify durable state.

@@ -68,7 +68,7 @@ proptest! {
         prop_assert!(matches!(
             gate.admit(path, &wrong_identity, now),
             Err(RejectReason::SignerMismatch { .. })
-        ));
+        ), "expected Err(SignerMismatch)");
         prop_assert_eq!(gate.admitted_count(), 0);
 
         // Unknown signer key fails closed with UnknownSigner.

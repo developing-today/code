@@ -186,14 +186,14 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, "bob", &pk_a, &preimage, &sig_a),
             Err(BindingError::IdentityMismatch { .. })
-        ));
+        ), "expected Err(IdentityMismatch)");
 
         // Unbound key B passes signature presence, but fails bound verification.
         prop_assert!(verify_signature_presence(&pk_b, &preimage, &sig_b));
         prop_assert!(matches!(
             verify_bound_signature(&reg, "bob", &pk_b, &preimage, &sig_b),
             Err(BindingError::UnboundKey { .. })
-        ));
+        ), "expected Err(UnboundKey)");
 
         // Retiring "alice" removes the binding and causes subsequent checks to fail.
         prop_assert_eq!(reg.retire_identity("alice"), 1);
@@ -201,7 +201,7 @@ proptest! {
         prop_assert!(matches!(
             verify_bound_signature(&reg, "alice", &pk_a, &preimage, &sig_a),
             Err(BindingError::UnboundKey { .. })
-        ));
+        ), "expected Err(UnboundKey)");
     }
 
     /// B08: `exclusion` enforces scope, trust_domain, authorization, retention,

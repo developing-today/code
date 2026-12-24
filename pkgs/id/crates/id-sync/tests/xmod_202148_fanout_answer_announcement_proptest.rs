@@ -73,7 +73,7 @@ proptest! {
             deadline,
         )
         .finish();
-        prop_assert_eq!(local_only.results, local_items);
+        prop_assert_eq!(local_only.results, local_items.clone());
         prop_assert_eq!(local_only.completeness, None);
         prop_assert!(local_only.provenance.is_empty());
         prop_assert!(local_only.unanswered_peers.is_empty());
@@ -141,11 +141,11 @@ proptest! {
 
         if arrive_late {
             prop_assert_eq!(answer.provenance[1].status, HopStatus::Timeout);
-            prop_assert_eq!(answer.results, local_items);
+            prop_assert_eq!(answer.results.clone(), local_items);
         } else {
             let mut expected_results = local_items;
             expected_results.extend(remote_a_items);
-            prop_assert_eq!(answer.results, expected_results);
+            prop_assert_eq!(answer.results.clone(), expected_results);
         }
 
         // JSON round-trip preserves exact FanoutAnswer equality.

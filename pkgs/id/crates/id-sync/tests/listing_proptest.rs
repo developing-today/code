@@ -123,7 +123,7 @@ proptest! {
         prop_assert_eq!(listing_orig.world_id(), world_sk.verifying_key().to_bytes());
         prop_assert_eq!(listing_orig.content_address, *blake3::hash(&wire).as_bytes());
         prop_assert_eq!(listing_orig.subject, ListingSubject::World { node_id });
-        prop_assert_eq!(listing_orig.facts, ListingFacts::Verified(record));
+        prop_assert_eq!(listing_orig.facts.clone(), ListingFacts::Verified(record));
         prop_assert_eq!(
             listing_orig.operator(),
             Some(&ProviderIdentity::from_verifying_key(&op_sk.verifying_key()))
@@ -157,11 +157,11 @@ proptest! {
         );
 
         let err = verify_listing(&signed, None, ListingSource::Registry, now).unwrap_err();
-        prop_assert_eq!(err, ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(err.code(), "listing.unlisted_in_registry");
+        prop_assert_eq!(err, ListingRefusal::UnlistedInRegistry);
 
         let direct = verify_listing(&signed, None, ListingSource::Direct, now).unwrap();
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(direct.facts.clone(), ListingFacts::Unbound);
         prop_assert_eq!(direct.operator(), None);
         prop_assert_eq!(direct.subject, ListingSubject::World { node_id });
     }
@@ -192,7 +192,7 @@ proptest! {
         );
         let listing = verify_listing(&unbound_app, None, ListingSource::Registry, now).unwrap();
         prop_assert_eq!(listing.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(listing.facts.clone(), ListingFacts::Unbound);
         prop_assert_eq!(listing.operator(), None);
 
         // Supplying extra facts when unbound returns FactsMismatch.
@@ -214,9 +214,9 @@ proptest! {
         );
         let err_with = verify_listing(&bound_app, Some(&record), ListingSource::Registry, now).unwrap_err();
         let err_without = verify_listing(&bound_app, None, ListingSource::Registry, now).unwrap_err();
+        prop_assert_eq!(err_with.code(), "listing.facts_on_app");
         prop_assert_eq!(err_with, ListingRefusal::FactsOnApp);
         prop_assert_eq!(err_without, ListingRefusal::FactsOnApp);
-        prop_assert_eq!(err_with.code(), "listing.facts_on_app");
     }
 
     /// Facts binding errors (`FactsMissing`, `FactsMismatch`, `FactsSignature`)
@@ -253,22 +253,22 @@ proptest! {
 
         // Missing bound facts -> FactsMissing.
         let err_missing = verify_listing(&bound, None, ListingSource::Registry, now).unwrap_err();
-        prop_assert_eq!(err_missing, ListingRefusal::FactsMissing);
         prop_assert_eq!(err_missing.code(), "listing.facts_missing");
+        prop_assert_eq!(err_missing, ListingRefusal::FactsMissing);
 
         // Digest mismatch -> FactsMismatch.
         let err_mismatch =
             verify_listing(&bound, Some(&record_b), ListingSource::Registry, now).unwrap_err();
-        prop_assert_eq!(err_mismatch, ListingRefusal::FactsMismatch);
         prop_assert_eq!(err_mismatch.code(), "listing.facts_mismatch");
+        prop_assert_eq!(err_mismatch, ListingRefusal::FactsMismatch);
 
         // Wrong operator signature over matching digest -> FactsSignature.
         let mut forged_facts = record_a.clone();
         forged_facts.signature = SignedWorldFacts::sign(forged_facts.facts.clone(), &op_b).signature;
         let err_sig =
             verify_listing(&bound, Some(&forged_facts), ListingSource::Registry, now).unwrap_err();
-        prop_assert_eq!(err_sig, ListingRefusal::FactsSignature);
         prop_assert_eq!(err_sig.code(), "listing.facts_signature");
+        prop_assert_eq!(err_sig, ListingRefusal::FactsSignature);
 
         // Expired announcement (now >= expires_at) -> Announcement refusal.
         let expired_now = issued_at.saturating_add(lifetime).saturating_add(expire_extra);

@@ -256,7 +256,7 @@ proptest! {
         prop_assert!(matches!(
             PrivacyPolicy::new(bad_scopes),
             Err(PolicyError::DecisionMismatch { .. })
-        ));
+        ), "expected Err(DecisionMismatch)");
 
         // Valid mitigated policy withholding Origin (relay = false).
         let fields = BTreeSet::from([Field::Terms, Field::Scope, Field::Limit, Field::Deadline]);

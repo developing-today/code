@@ -173,7 +173,7 @@ proptest! {
         })
         .unwrap();
         prop_assert!(fc.is_paused());
-        prop_assert!(matches!(fc.try_consume(1), Err(ServerProfileError::Paused { .. })));
+        prop_assert!(matches!(fc.try_consume(1), Err(ServerProfileError::Paused { .. })), "expected Err(Paused)");
 
         // GPU commit signing, verification, and strictly monotonic ledger.
         let key = SigningKey::from_bytes(&[worker_seed; 32]);

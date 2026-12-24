@@ -95,10 +95,10 @@ proptest! {
         upper_name in "[A-Z][a-z0-9_-]{0,15}",
         too_long_name in "[a-z0-9]{65,90}",
     ) {
-        prop_assert!(validate_dht_selector(&format!("{bad_kind}:{valid_name}")).is_err());
-        prop_assert!(validate_dht_selector(&format!("{valid_kind}:{upper_name}")).is_err());
-        prop_assert!(validate_dht_selector(&format!("{valid_kind}:{too_long_name}")).is_err());
-        prop_assert!(validate_dht_selector(&format!("{valid_kind}:")).is_err());
+        prop_assert!(validate_dht_selector(&format!("{bad_kind}:{valid_name}")).is_err(), "expected Err");
+        prop_assert!(validate_dht_selector(&format!("{valid_kind}:{upper_name}")).is_err(), "expected Err");
+        prop_assert!(validate_dht_selector(&format!("{valid_kind}:{too_long_name}")).is_err(), "expected Err");
+        prop_assert!(validate_dht_selector(&format!("{valid_kind}:")).is_err(), "expected Err");
         prop_assert!(validate_dht_selector(&valid_name).is_err());
     }
 
@@ -152,7 +152,7 @@ proptest! {
         prop_assert_eq!(resolved_facts.facts.digest_bytes(), facts.facts.digest_bytes());
         prop_assert_eq!(
             facts_state(&signed.announcement, Some(&resolved_facts)),
-            FactsState::Verified
+            FactsState::Verified(resolved_facts)
         );
 
         // Wrong world key fails closed.
