@@ -537,25 +537,27 @@ function normalizeParticipants(list, strict = false) {
 
 function normalizeHeader(opts, { strict = false } = {}) {
   checkRun(isPlainObj(opts), "Run header must be an object");
-  if (opts.consent?.replicate !== undefined) {
-    checkRun(typeof opts.consent.replicate === "boolean", "Invalid consent.replicate");
+  if (opts.consent !== undefined) {
+    checkRun(isPlainObj(opts.consent), "Header consent must be a plain object");
+    if (opts.consent.privateArchive !== undefined) {
+      checkRun(typeof opts.consent.privateArchive === "boolean", "Invalid consent.privateArchive");
+    }
+    if (opts.consent.publicGraph !== undefined) {
+      checkRun(typeof opts.consent.publicGraph === "boolean", "Invalid consent.publicGraph");
+    }
+    if (opts.consent.replicate !== undefined) {
+      checkRun(typeof opts.consent.replicate === "boolean", "Invalid consent.replicate");
+    }
   }
   if (strict) {
     checkRun(opts.runId != null && opts.startedAt != null, "Missing run identity or start time");
     checkRun(opts.format === RUN_FORMAT, "Expected id.run/v1 header");
     checkRun(Object.getOwnPropertyNames(opts).every((k) => HEADER_ALLOWED_KEYS.has(k)), "Unexpected run header field");
     if (opts.consent !== undefined) {
-      checkRun(isPlainObj(opts.consent), "Header consent must be a plain object");
       checkRun(
         Object.getOwnPropertyNames(opts.consent).every((k) => CONSENT_ALLOWED_KEYS.has(k)),
         "Unexpected header consent field",
       );
-      if (opts.consent.privateArchive !== undefined) {
-        checkRun(typeof opts.consent.privateArchive === "boolean", "Invalid consent.privateArchive");
-      }
-      if (opts.consent.publicGraph !== undefined) {
-        checkRun(typeof opts.consent.publicGraph === "boolean", "Invalid consent.publicGraph");
-      }
     }
     if (opts.offline !== undefined) checkRun(typeof opts.offline === "boolean", "Invalid header offline flag");
   }
@@ -574,6 +576,23 @@ function normalizeHeader(opts, { strict = false } = {}) {
   }
   const startedAt = opts.startedAt ?? Date.now();
   checkRun(Number.isSafeInteger(startedAt) && startedAt >= 0, "Invalid startedAt timestamp");
+  const poolExcluded = (() => {
+    const raw = String(opts.appId ?? "").normalize("NFKC").toLowerCase().replace(/[\s_./\\:\-+]+/g, "-").replace(/^-+|-+$/g, "");
+    const flat = raw.replace(/-/g, "");
+    const ids = [
+      "pool",
+      "super-backroom-pool",
+      "backroom-pool",
+      "super-pool",
+      "pool-table",
+      "backroom-pool-table",
+      "super-pool-table",
+      "super-backroom-pool-table",
+    ];
+    return ids.includes(raw) || ids.some((id) => id.replace(/-/g, "") === flat);
+  })();
+  const privateArchive = opts.consent?.privateArchive !== false;
+  const publicGraph = privateArchive && !poolExcluded && opts.consent?.publicGraph !== false;
   const header = {
     format: RUN_FORMAT,
     runId,
@@ -591,8 +610,8 @@ function normalizeHeader(opts, { strict = false } = {}) {
     participants: normalizeParticipants(opts.participants, strict),
     offline: Boolean(opts.offline),
     consent: {
-      privateArchive: Boolean(opts.consent?.privateArchive),
-      publicGraph: Boolean(opts.consent?.publicGraph),
+      privateArchive,
+      publicGraph,
       ...(opts.consent?.replicate !== undefined ? { replicate: opts.consent.replicate } : {}),
     },
   };

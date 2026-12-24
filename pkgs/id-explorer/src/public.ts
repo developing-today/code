@@ -1654,7 +1654,9 @@ export default {
           rewrite.on(discussionHost, {
             element(el) {
               el.append(
-                '<a data-discuss-app target="_blank" rel="noopener noreferrer" href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
+                '<a data-discuss-app' +
+                  (localOnly ? ' target="_blank" rel="noopener noreferrer"' : "") +
+                  ' href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
                   room +
                   '">Discuss this app ↗</a>',
                 { html: true },

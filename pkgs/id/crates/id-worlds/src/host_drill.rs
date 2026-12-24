@@ -281,8 +281,13 @@ pub fn read_drill_records(root: &Path) -> Result<Vec<DrillRecord>> {
         if line.is_empty() {
             continue;
         }
-        let record: DrillRecord = serde_json::from_str(line)
-            .with_context(|| format!("parsing {} line {}", path.display(), index.saturating_add(1)))?;
+        let record: DrillRecord = serde_json::from_str(line).with_context(|| {
+            format!(
+                "parsing {} line {}",
+                path.display(),
+                index.saturating_add(1)
+            )
+        })?;
         records.push(record);
     }
     Ok(records)
@@ -1614,7 +1619,14 @@ mod tests {
                 proptest::option::of(any::<u64>()),
             )
                 .prop_map(
-                    move |(at_secs, outcome, journal_identical, source, restored, export_entries)| {
+                    move |(
+                        at_secs,
+                        outcome,
+                        journal_identical,
+                        source,
+                        restored,
+                        export_entries,
+                    )| {
                         DrillRecord {
                             kind: DrillRecordKind::Drill,
                             tombstone: None,

@@ -13,8 +13,14 @@ function field(label, opts) {
   return el("input",null,{"aria-label":label, placeholder:label, autocomplete:"off", ...opts});
 }
 
+function isCrossOrigin(href) {
+  try { return new URL(href, location.href).origin !== location.origin; }
+  catch { return false; }
+}
+
 function link(text, href) {
-  return el("a",text,{href,target:"_blank",rel:"noopener noreferrer"});
+  const attrs = isCrossOrigin(href) ? { href, target: "_blank", rel: "noopener noreferrer" } : { href };
+  return el("a", text, attrs);
 }
 
 function action(text, fn) {
@@ -46,7 +52,7 @@ export function linkTools(app, forum) {
     try {
       const href = discussionURL(input.value,forum);
       status.replaceChildren(link("Go to discussion ↗",href));
-      window.open(href,"_blank","noopener,noreferrer");
+      location.assign(href);
     } catch (error) { status.textContent = error.message; }
   };
   return box;

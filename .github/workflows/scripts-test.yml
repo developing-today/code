@@ -35,6 +35,106 @@ jobs:
           python3 scripts/cargo_add_dryrun_guard.py --self-check
           python3 scripts/cargo_remove_prune_guard.py --self-check
           python3 scripts/csi_storage_capacity_guard.py --self-check
+      - name: Run t3-proxy/openclaw-picker/push-registry-d1/nixos-autorebuild guard tests (#17171 #9551 #15561 #18338 lane-KF)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_t3_proxy_provisioning_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_openclaw_picker_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_push_registry_d1_move_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_nixos_autorebuild_health_gate.py' -v
+          python3 scripts/t3_proxy_provisioning_guard.py
+          python3 scripts/openclaw_picker_policy.py
+          python3 scripts/push_registry_d1_move_guard.py
+          python3 scripts/nixos_autorebuild_health_gate.py
+      - name: Run bidi-isolation/metadata-readback/ledger-continuation/parked-revalidation guard tests (#22028 #16096 #26732 #16006 lane-KI)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_bidi_isolation_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_metadata_restart_readback_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ledger_continuation_reconcile_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_parked_revalidation_activation_guard.py' -v
+          python3 scripts/bidi_isolation_guard.py
+          python3 scripts/metadata_restart_readback_guard.py
+          python3 scripts/ledger_continuation_reconcile_guard.py
+          python3 scripts/parked_revalidation_activation_guard.py
+      - name: Run pod-resize/via-loop/postcard-serde/tls-cbc-etm tests (#25688 #25687 #25682 #25681 lane-KD)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_pod_resize_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_via_loop_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_postcard_serde_hygiene_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls_cbc_etm_lint.py' -v
+          python3 scripts/k8s_pod_resize_lint.py
+          python3 scripts/http_via_loop_lint.py
+          python3 scripts/postcard_serde_hygiene_lint.py
+          python3 scripts/tls_cbc_etm_lint.py
+      - name: Run idp-sso/pm-console-edge/pm-push/pm-cloudflare tests (#13658 #12518 #14084 #14107 lane-KK)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_idp_sso_onboarding_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_console_edge_offline_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_push_unification_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_cloudflare_migration_guard.py' -v
+          python3 scripts/idp_sso_onboarding_guard.py
+          python3 scripts/pm_console_edge_offline_guard.py
+          python3 scripts/pm_push_unification_guard.py
+          python3 scripts/pm_cloudflare_migration_guard.py
+      - name: Run shell-capability/writer-lease/atlas-cache/two-factor policy tests (#6279 #12831 #9092 #13974 lane-KL)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_shell_capability_conformance.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_writer_lease_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_search_cache_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_two_factor_policy.py' -v
+          python3 scripts/shell_capability_conformance.py
+          python3 scripts/writer_lease_policy.py
+          python3 scripts/atlas_search_cache_policy.py
+          python3 scripts/two_factor_policy.py
+      - name: lane-KG effort/m tranche 14 checks
+        run: |
+          python3 scripts/mcpx_plugin_core_guard.py
+          python3 scripts/repo_hygiene_census_guard.py
+          python3 scripts/append_stream_migration_guard.py
+          python3 scripts/multiplexed_stream_pool_guard.py
+          python3 scripts/test_mcpx_plugin_core_guard.py -v
+          python3 scripts/test_repo_hygiene_census_guard.py -v
+          python3 scripts/test_append_stream_migration_guard.py -v
+          python3 scripts/test_multiplexed_stream_pool_guard.py -v
+      - name: Run update-channel/semantic-degradation/conformance-shortfall/android-client tests (#8546 #21537 #21467 #7938 lane-JX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_program_update_channel_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_semantic_component_degradation.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_platform_conformance_shortfall.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_android_client_policy.py' -v
+          python3 scripts/program_update_channel_policy.py
+          python3 scripts/semantic_component_degradation.py
+          python3 scripts/platform_conformance_shortfall.py
+          python3 scripts/android_client_policy.py
+      - name: lane-JP effort/m tranche 13 checks
+        run: |
+          python3 scripts/h2_window_reset_budget.py
+          python3 scripts/channel_rollback_decision.py
+          python3 scripts/standing_approval_policy.py
+          python3 scripts/source_map_sidecar.py
+          python3 scripts/test_h2_window_reset_budget.py -v
+          python3 scripts/test_channel_rollback_decision.py -v
+          python3 scripts/test_standing_approval_policy.py -v
+          python3 scripts/test_source_map_sidecar.py -v
+      - name: Run awscli-pairing/earnin-verdict/fleet-gh-census/override-readiness tests (#4167 #19433 #10974 #5447 lane-JY)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_awscli_pin_pairing_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_quota_earnin_verdict_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_gh_consumer_census.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_override_removal_readiness_guard.py' -v
+          python3 scripts/awscli_pin_pairing_guard.py
+          python3 scripts/quota_earnin_verdict_gate.py
+          python3 scripts/fleet_gh_consumer_census.py
+          python3 scripts/override_removal_readiness_guard.py
+      - name: Run update-channel/semantic-degradation/conformance-shortfall/android-client tests (#8546 #21537 #21467 #7938 lane-JX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_program_update_channel_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_semantic_component_degradation.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_platform_conformance_shortfall.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_android_client_policy.py' -v
+          python3 scripts/program_update_channel_policy.py
+          python3 scripts/semantic_component_degradation.py
+          python3 scripts/platform_conformance_shortfall.py
+          python3 scripts/android_client_policy.py
       - name: lane-JP effort/m tranche 13 checks
         run: |
           python3 scripts/h2_window_reset_budget.py
@@ -48,6 +148,36 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run dispatch-duplicate-launch/metadata-stamp-durability/ledger-receipt-coverage/push-delivery-ledger guard tests (#19567 #16096 #26732 #14048 lane-JZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_dispatch_duplicate_launch_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_metadata_stamp_durability_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ledger_receipt_coverage_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_push_delivery_ledger_guard.py' -v
+          python3 scripts/dispatch_duplicate_launch_guard.py
+          python3 scripts/metadata_stamp_durability_guard.py
+          python3 scripts/ledger_receipt_coverage_guard.py
+          python3 scripts/push_delivery_ledger_guard.py
+      - name: Run observability-flags/relocation-code-model/readiness-gates/coverage-pipeline tests (#27279 #27268 #27229 #27199 lane-JS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_observability_flags_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_relocation_code_model_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_readiness_gates_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_coverage_pipeline_guard.py' -v
+          python3 scripts/rust_observability_flags_guard.py
+          python3 scripts/rust_relocation_code_model_guard.py
+          python3 scripts/k8s_readiness_gates_guard.py
+          python3 scripts/rust_coverage_pipeline_guard.py
+      - name: Run firmware-matrix/KVM-drift/dashboard/inventory-schema tests (#1099 #1102 #1184 #1810 lane-JQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_firmware_matrix.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_kvm_drift_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_dashboard_coherence.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cluster_inventory_schema.py' -v
+          python3 scripts/cluster_firmware_matrix.py
+          python3 scripts/cluster_kvm_drift_check.py
+          python3 scripts/pm_dashboard_coherence.py
+          python3 scripts/cluster_inventory_schema.py
       - name: Run typed-cap-migration/server-switch-wiring/card-deck-variant/three-pane-focus tests (#26114 #26243 #26157 #26048 lane-KA)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_typed_cap_migration_ratchet.py' -v
