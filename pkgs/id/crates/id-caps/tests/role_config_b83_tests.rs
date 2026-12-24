@@ -47,6 +47,7 @@ fn role_registry_installs_starters_and_tracks_world_name() {
     assert!(!reg.events().is_empty());
 
     let custom = RoleDefinition {
+            powers: WorldPowers::EMPTY,
         name: "auditor".to_owned(),
         ceiling: WorldScopes::JOIN,
         lifetime_min_secs: 60,

@@ -90,8 +90,8 @@ proptest! {
 
         let (lease1, tok1) = mint_lease_and_token(&root_key, &grantor_key, &h1, "t1", pool, 10_000, 1, 1);
         let (lease2, tok2) = mint_lease_and_token(&root_key, &grantor_key, &h2, "t2", pool, 10_000, 1, 2);
-        let w1 = LocalLeaseWindow::from_grant(&lease1, 0).unwrap();
-        let w2 = LocalLeaseWindow::from_grant(&lease2, 0).unwrap();
+        let w1 = LocalLeaseWindow::from_token(&lease1, 0).unwrap();
+        let w2 = LocalLeaseWindow::from_token(&lease2, 0).unwrap();
 
         sched.register_tenant(
             "t1",
@@ -145,7 +145,7 @@ proptest! {
         let grantor_pk = grantor_key.verifying_key().to_bytes();
 
         let (lease, tok) = mint_lease_and_token(&root_key, &grantor_key, &holder, "t-rev", pool, 5_000, 1, 7);
-        let window = LocalLeaseWindow::from_grant(&lease, 0).unwrap();
+        let window = LocalLeaseWindow::from_token(&lease, 0).unwrap();
         sched.register_tenant(
             "t-rev",
             &[tok],
@@ -198,7 +198,7 @@ proptest! {
         let grantor_pk = grantor_key.verifying_key().to_bytes();
 
         let (lease, tok) = mint_lease_and_token(&root_key, &grantor_key, &holder, "t-exp", pool, ttl_ms, 1, 9);
-        let window = LocalLeaseWindow::from_grant(&lease, 0).unwrap();
+        let window = LocalLeaseWindow::from_token(&lease, 0).unwrap();
         sched.register_tenant(
             "t-exp",
             &[tok],

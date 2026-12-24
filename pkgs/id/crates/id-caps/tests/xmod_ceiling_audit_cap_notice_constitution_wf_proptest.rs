@@ -34,7 +34,7 @@ proptest! {
             PROVIDER_REGISTRY.default_ceiling_names().len()
         );
 
-        let strict = audit_default_registry_with_purity_ceiling(PurityLevel::Pure);
+        let strict = audit_default_registry_with_purity_ceiling(PurityLevel::L1Pure);
         prop_assert_eq!(strict.entries.len(), a.entries.len());
     }
 

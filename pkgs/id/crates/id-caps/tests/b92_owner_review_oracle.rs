@@ -90,7 +90,7 @@ fn queue_expires_stale_requests_and_world_review_renders() {
     let expired = queue.expire(1_050);
     assert_eq!(expired, vec![req_id]);
 
-    let review = WorldReview::from_audit("arena", sess.audit_events(), 5);
+    let review = WorldReview::from_audit("arena", [sess.audit_events()], 5);
     assert!(review.agent(&[9u8; 32]).is_some());
     assert!(!short_key(&[9u8; 32]).is_empty());
     assert!(!review.render().is_empty());

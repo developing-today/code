@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::cap_profile::CapabilityProfile;
+use id_caps::composition_purity::CapabilityProfile;
 use id_caps::embed_coupling::{
     CouplingDirection, EmbedChannel, EmbedDisclosure, EmbedKind, EmbedRefusal, evaluate_embed,
     unannotated_names,
@@ -22,14 +22,14 @@ fn arb_known_cap() -> impl Strategy<Value = String> {
 }
 
 fn arb_unknown_cap() -> impl Strategy<Value = String> {
-    "[a-z]{3,6}\.unregistered_[a-z]{3,6}"
+    r"[a-z]{3,6}\.unregistered_[a-z]{3,6}"
 }
 
 fn arb_direction() -> impl Strategy<Value = CouplingDirection> {
     prop_oneof![
         Just(CouplingDirection::HostToChild),
         Just(CouplingDirection::ChildToHost),
-        Just(CouplingDirection::Bidirectional),
+        Just(CouplingDirection::Both),
     ]
 }
 
@@ -71,7 +71,7 @@ proptest! {
 
         prop_assert_eq!(eval.kind, EmbedKind::DataCoupled);
         prop_assert_eq!(eval.host_reducer_level, eval.envelope_level);
-        prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Merged(_)));
+        prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }));
 
         let expected_warn = direction.carries_host_data() && has_egress;
         prop_assert_eq!(!eval.exfiltration_warnings.is_empty(), expected_warn);

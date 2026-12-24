@@ -16,7 +16,7 @@ struct MapRegistry {
 }
 
 impl ManifestRegistry for MapRegistry {
-    fn lookup(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
+    fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
         self.manifests.get(manifest_hash).map(|m| RegistryEntry {
             manifest: m,
             dependencies: &[],
@@ -58,7 +58,6 @@ library "pure_math" version="1.0.0" {
         library_version: "1.0.0".to_owned(),
         manifest_hash: "blake3:pure1".to_owned(),
         source: ImportSource::Registry,
-        url_bytes_verified: true,
     };
     let record = resolve_import(
         &reg,
@@ -69,10 +68,11 @@ library "pure_math" version="1.0.0" {
         }),
     );
     let inputs = GateInputs {
+            discovered_used_certified: true,
+            require_checked: false,
         platform_surface: BTreeSet::new(),
         world_requested: BTreeSet::new(),
         discovered_used: BTreeSet::new(),
-        require_verified_url: false,
     };
     let verdict = check_import(&record, &ProviderRegistry::default(), &inputs);
     assert!(matches!(verdict.outcome, GateOutcome::Accepted));
@@ -105,14 +105,14 @@ library "clock_lib" version="1.0.0" {
         library_version: "1.0.0".to_owned(),
         manifest_hash: "blake3:clock1".to_owned(),
         source: ImportSource::Registry,
-        url_bytes_verified: true,
     };
     let record = resolve_import(&reg, &req, None);
     let inputs = GateInputs {
+            discovered_used_certified: true,
+            require_checked: false,
         platform_surface: BTreeSet::new(),
         world_requested: BTreeSet::new(),
         discovered_used: BTreeSet::new(),
-        require_verified_url: false,
     };
     let verdict = check_import(&record, &ProviderRegistry::default(), &inputs);
     assert!(matches!(verdict.outcome, GateOutcome::Refused(_)));

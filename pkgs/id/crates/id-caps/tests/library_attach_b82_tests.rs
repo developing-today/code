@@ -39,7 +39,7 @@ fn registry_stages_attach_and_commits_on_begin_tick() {
         requirements: BTreeSet::from(["Screen".to_owned()]),
         declares_migration: false,
     };
-    reg.attach("alice", "ent-1", &offer).unwrap();
+    reg.attach("alice", "ent-1", offer.clone()).unwrap();
     assert!(reg.attachment("ent-1", "lib-hash-1").is_none());
 
     let snap = reg.begin_tick();
@@ -65,5 +65,5 @@ fn registry_refuses_attach_from_unauthorized_actor() {
         requirements: BTreeSet::new(),
         declares_migration: false,
     };
-    assert!(reg.attach("mallory", "ent-2", &offer).is_err());
+    assert!(reg.attach("mallory", "ent-2", offer.clone()).is_err());
 }

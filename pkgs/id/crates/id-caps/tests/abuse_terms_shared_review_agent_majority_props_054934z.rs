@@ -42,7 +42,7 @@ proptest! {
         prop_assert!(queue.expire(now).is_empty());
 
         let err = queue.deny(req_id, "owner-1", now).unwrap_err();
-        prop_assert_eq!(err, DecideError::NotPending);
+        prop_assert_eq!(err.clone(), DecideError::NotPending);
         prop_assert_eq!(err.code(), "not_pending");
     }
 

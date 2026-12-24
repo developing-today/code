@@ -3,12 +3,12 @@
 use id_caps::query_ceiling::{
     serve_within_ceiling, CeilingAttenuateError, CeilingQueryCap, CeilingServeError,
 };
-use id_core::freshness::{FreshnessFrontier, InputFrontier, InputId};
+use id_core::freshness::{Frontier, InputFrontier, InputId};
 use id_core::graph::query::{
     Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
 };
 use id_core::graph::term::{Term, Triple};
-use id_core::graph::LogicalGraphId;
+use id_core::signed_envelope::LogicalGraphId;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
 
@@ -16,8 +16,8 @@ fn graph(n: u8) -> LogicalGraphId {
     LogicalGraphId::new([n; 32])
 }
 
-fn frontier(head_seq: u64) -> FreshnessFrontier {
-    FreshnessFrontier::from_inputs([(InputId::new("feed"), InputFrontier::list(head_seq, 0))])
+fn frontier(head_seq: u64) -> Frontier {
+    Frontier::from_inputs([(InputId::new("feed"), InputFrontier::list(head_seq, 0))])
 }
 
 fn query_for(graph_id: u8) -> Query {

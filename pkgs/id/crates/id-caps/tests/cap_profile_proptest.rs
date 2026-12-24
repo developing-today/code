@@ -113,7 +113,7 @@ proptest! {
             optional: vec![],
         };
         let err = TypedCapProfile::from_doc(&doc).unwrap_err();
-        prop_assert_eq!(err, CapProfileError::UnknownCapability { name: raw.clone() });
+        prop_assert_eq!(err.clone(), CapProfileError::UnknownCapability { name: raw.clone() });
         prop_assert!(err.to_string().contains(&raw));
     }
 

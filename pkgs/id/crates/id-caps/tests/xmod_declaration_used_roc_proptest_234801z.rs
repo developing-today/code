@@ -224,8 +224,8 @@ proptest! {
         } else {
             prop_assert_eq!(req_res.is_ok(), comp_res.is_ok());
             if let (Ok(req), Ok(res), Ok(Some(comp))) = (req_res, res_res, comp_res) {
-                prop_assert_eq!(comp.cap_req_module, req);
-                prop_assert_eq!(comp.cap_result_module, res);
+                prop_assert_eq!(comp.cap_req, req);
+                prop_assert_eq!(comp.cap_result, res);
             }
         }
     }

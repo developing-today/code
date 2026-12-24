@@ -19,8 +19,6 @@ fn pure_record() -> ResolutionRecord {
         source: ImportSource::Registry,
         checked_surface: Some(CheckedSurface {
             platform: "roc-world".to_owned(),
-            requirements: BTreeSet::new(),
-            declared_not_checked: false,
         }),
         closure: vec![],
         outcome: ResolutionOutcome::Resolved,
@@ -48,6 +46,7 @@ fn gate_subreason_wire_names_and_constant() {
 fn pure_resolved_import_is_accepted_by_gate() {
     let record = pure_record();
     let inputs = GateInputs {
+            discovered_used_certified: true,
         platform_surface: BTreeSet::new(),
         world_requested: BTreeSet::new(),
         discovered_used: BTreeSet::new(),
@@ -62,6 +61,7 @@ fn pure_resolved_import_is_accepted_by_gate() {
 fn undeclared_discovered_usage_triggers_declaration_mismatch() {
     let record = pure_record();
     let inputs = GateInputs {
+            discovered_used_certified: true,
         platform_surface: BTreeSet::from(["Screen".to_owned()]),
         world_requested: BTreeSet::from(["Screen".to_owned()]),
         discovered_used: BTreeSet::from(["Screen".to_owned()]),

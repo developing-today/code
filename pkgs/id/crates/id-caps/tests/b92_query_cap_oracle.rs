@@ -5,7 +5,7 @@ use id_core::graph::query::{
     Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
 };
 use id_core::graph::term::{Term, Triple};
-use id_core::graph::LogicalGraphId;
+use id_core::signed_envelope::LogicalGraphId;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
 
