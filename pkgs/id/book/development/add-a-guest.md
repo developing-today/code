@@ -86,6 +86,7 @@ In the store's player, a guest that returns a semantic view (`Ui.button`, `Ui.fo
 
 - Add an entry under the app's id to `puzzles.mjs`, `arcade.mjs` or `tables.mjs`. It is a pure function from the guest's records and text to a screen: a status line, a board, and groups of buttons whose `do` is a command the guest already reads. `view.mjs` lists the fields and does the drawing.
 - Read boards and state from `records` rather than from the text, so that rewording a message never breaks the buttons. Publish what the screen needs there: Shogi lists its `legal_moves`, Cage Sudoku its `cells` and `cages`.
+- A tool that waits for a command such as `split 42.50 3 18` gets labelled fields instead: one line per job in `tools.mjs`, like `"Split a bill: split {Bill|42.50} {People|3} {Tip, %|18}"`. The starting values must be a working example, because the build submits them.
 - `node test/play-catalog.mjs built/try <app-id>` plays the staged game with nothing but its touch screen. It fails when a state has nothing to press, or when a button sends something the game does not understand. The store's build runs it for every game.
 
 ## The Plaza ABI v1 contract

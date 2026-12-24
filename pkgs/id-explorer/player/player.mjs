@@ -48,6 +48,7 @@ import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
+import { createToolForm } from "./touch/tool-form.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -3187,17 +3188,26 @@ $("leave").onclick = () => {
   if (replayActive) return;
   update(()=>{cancelHold(); if (seated.delete(player)) presence("left");},false,false,"seat");
 };
-$("line").onsubmit = e=>{
-  e.preventDefault();
-  if (replayActive) return;
-  const text = $("command").value;
+// Send one typed command, whether from the command box or a tool's form.
+function typed(text) {
   if (id === "jira" && /^create\s+\S/i.test(text)) {
     const issues = app.records().issues;
     const next = issues.reduce((n,issue)=>Math.max(n,Number(issue.id)||0),0)+1;
     input(JSON.stringify({kind:"Create",id:next,title:text.replace(/^create\s+/i,"")}));
   } else input(text);
+}
+$("line").onsubmit = e=>{
+  e.preventDefault();
+  if (replayActive) return;
+  typed($("command").value);
   $("command").select();
 };
+const toolForm = createToolForm(id, list=>{
+  if (replayActive) return;
+  if (pad || list.length === 1) list.forEach(typed);
+  else sendCommands(list);
+});
+if (toolForm) surface.before(toolForm);
 $("pause").onclick = () => {
   if (replayActive) return;
   cancelHold();

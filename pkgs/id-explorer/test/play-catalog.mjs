@@ -6,6 +6,8 @@
 //   back as it was: a game that refuses its own save is lost on reload;
 // - play every game that has a touch screen with that screen alone. There must
 //   always be something to press, and no button may do nothing;
+// - submit every input form of a tool with its starting values. The tool must
+//   understand each one and show something new;
 // - weigh its largest function. A browser needs gigabytes of memory to compile
 //   a function with too many locals and blocks, and a phone closes the tab.
 // Every run presses the same keys, so a failure can be repeated by app id.
@@ -14,7 +16,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { WebWasmApp, parseTickIntervals } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { midway } from "../../id/examples/roc-web-wasm/web/midway.mjs";
-import { commandPad } from "../player/commands.mjs";
+import { commandPad, commands } from "../player/commands.mjs";
+import { jobCommands, readJob, tools } from "../player/touch/tools.mjs";
 import { itemCommands, touchBoards, touchItems, touchScreen, usesTouchScreen } from "../player/touch/view.mjs";
 
 // Chrome used 5 GB on a function of 358 million and stayed under 450 MB at 6.
@@ -137,6 +140,21 @@ function presses(screen, below) {
   return found;
 }
 
+/** Submit each of a tool's forms as it first appears. Throws when the tool refuses one or shows nothing new. */
+export async function submitForms(id, bytes) {
+  const app = await WebWasmApp.fromModule(await WebAssembly.compile(bytes), CLOCK);
+  for (const job of tools[id].map(readJob)) {
+    const before = app.view(), list = jobCommands(job);
+    for (const text of list) {
+      const typed = id === "jira" ? JSON.stringify({ kind: "Create", id: 1, title: text.replace("create ", "") }) : text;
+      for (const event of commandPad(id) ? commands(id, typed, app.records()) : [typed]) app.update(1, event);
+    }
+    const now = app.view(), complaint = /[^"\n]*(?:unknown (?:command|cmd)|usage:|previous result|outcome=refused)[^"\n]*/i.exec(now)?.[0];
+    if (now === before || complaint) throw new Error(`its form "${job.name}" sent "${list.join(" / ").slice(0, 120)}", ${complaint ? `which the tool refused: ${complaint.slice(0, 120)}` : "which changed nothing"}`);
+  }
+  return tools[id].length;
+}
+
 /** Play one game with nothing but its touch screen. Throws when a state offers no button, or a button never works. */
 export async function pressScreen(id, bytes, { runs = 2, steps = 120 } = {}) {
   const module = await WebAssembly.compile(bytes), tried = new Map();
@@ -172,7 +190,7 @@ export async function pressScreen(id, bytes, { runs = 2, steps = 120 } = {}) {
 export async function playCatalog(root, only = []) {
   const catalog = JSON.parse(await readFile(join(root, "player", "catalog.json"), "utf8"));
   const failures = [];
-  let played = 0, saves = 0, pressed = 0, heaviest = { weight: 0 };
+  let played = 0, saves = 0, pressed = 0, forms = 0, heaviest = { weight: 0 };
   for (const { id } of catalog) {
     if (only.length && !only.includes(id)) continue;
     const bytes = await readFile(join(root, "player", "apps", id + "-web.wasm"));
@@ -183,12 +201,13 @@ export async function playCatalog(root, only = []) {
     else try {
       saves += (await playModule(id, bytes)).checked;
       if (usesTouchScreen(id)) pressed += await pressScreen(id, bytes);
+      if (Object.hasOwn(tools, id)) forms += await submitForms(id, bytes);
       played++;
     }
     catch (error) { failures.push(`${id}: ${error.message}`); }
   }
   if (failures.length) throw new Error("Playing the catalog failed:\n" + failures.join("\n"));
-  return { played, saves, pressed, heaviest: `${heaviest.id} ${heaviest.weight}` };
+  return { played, saves, pressed, forms, heaviest: `${heaviest.id} ${heaviest.weight}` };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
