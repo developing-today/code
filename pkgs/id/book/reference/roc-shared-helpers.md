@@ -40,20 +40,28 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 
 ## Seeds, hashes and games
 
-| Need                                           | Call                                                                                           | Alias                                                   |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Deal an unbiased index from a seed             | `Rng.park_miller_draw(state, count)`                                                           | `rng: "../../../packages/id-rng/package.roc"`           |
-| Advance a xorshift state                       | `Rng.step(state)`                                                                              | `rng`                                                   |
-| SHA-256 as lowercase hex                       | `Sha256.hash_bytes(bytes)`                                                                     | `hash: "../../../packages/id-hash/package.roc"`         |
-| Deal a deck by drawing without replacement     | `Cards.draw_shuffle(state)`, `Cards.draw_order(cards, state)`                                  | `cards: "../../../packages/id-cards/package.roc"`       |
-| Write or read a card in the app's own letters  | `Cards.name_in(card, ranks, suits)`, `Cards.parse_in(text, ranks, suits)`                      | `cards`                                                 |
-| Save, replay and report a seeded Midway game   | `Tape.write`, `Tape.replay`, `Record.completion`                                               | `kit: "../../../packages/id-midway-kit/package.roc"`    |
-| A Midway game's whole `stdio/main.roc`         | `program = Inspect.stdio(Game.program)`, or `Inspect.stdio_resettable` for `state` and `reset` | `midway: "../../../packages/id-midway-kit/package.roc"` |
-| Save every command, or the history with a hash | `CommandLog.write`/`restore`, `HistorySave.write`/`restore`                                    | `midway`                                                |
-| The level word, and the key-path cap           | `Record.level_name(difficulty)`, `Tape.capped(model, max_path)`                                | `midway`                                                |
+| Need                                                          | Call                                                                                           | Alias                                                   |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| Deal an unbiased index from a seed                            | `Rng.park_miller_draw(state, count)`                                                           | `rng: "../../../packages/id-rng/package.roc"`           |
+| Advance a xorshift state                                      | `Rng.step(state)`                                                                              | `rng`                                                   |
+| SHA-256 as lowercase hex                                      | `Sha256.hash_bytes(bytes)`                                                                     | `hash: "../../../packages/id-hash/package.roc"`         |
+| Deal a deck by drawing without replacement                    | `Cards.draw_shuffle(state)`, `Cards.draw_order(cards, state)`                                  | `cards: "../../../packages/id-cards/package.roc"`       |
+| Write or read a card in the app's own letters                 | `Cards.name_in(card, ranks, suits)`, `Cards.parse_in(text, ranks, suits)`                      | `cards`                                                 |
+| Save, replay and report a seeded Midway game                  | `Tape.write`, `Tape.replay`, `Record.completion`                                               | `kit: "../../../packages/id-midway-kit/package.roc"`    |
+| A Midway game's whole `stdio/main.roc`                        | `program = Inspect.stdio(Game.program)`, or `Inspect.stdio_resettable` for `state` and `reset` | `midway: "../../../packages/id-midway-kit/package.roc"` |
+| The same with saves: `snapshot`, `restore`, `view` and `quit` | `Inspect.stdio_full(Game.program, app_id)`                                                     | `midway`                                                |
+| Save every command, or the history with a hash                | `CommandLog.write`/`restore`, `HistorySave.write`/`restore`                                    | `midway`                                                |
+| The level word, and the key-path cap                          | `Record.level_name(difficulty)`, `Tape.capped(model, max_path)`                                | `midway`                                                |
 
 The book's [app development guide](../development/app-development.md) walks
 through the Midway kit.
+
+## App commands (`kit`)
+
+Alias: `kit: "../../../packages/id-app-kit/package.roc"`. A one-calculation
+app's whole `update` is
+`Commands.dispatch(model, raw, limit, help_message, { reset, example, apply })`,
+which answers over-long lines, multi-line pastes and `help` itself.
 
 ## Utility workspaces (`util`)
 
