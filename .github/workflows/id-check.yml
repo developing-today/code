@@ -258,6 +258,21 @@ jobs:
             # half as many rustc processes resident.
             max-jobs = 2
             cores = 2
+            # #29822: the full check still dies ENOSPC (runs
+            # 51497557289, 51619207337: ld exit 135, runner diag log
+            # "No space left on device") even after the reclaim and
+            # swap below — watchdog disk avail swung 71G -> 3.5G
+            # inside one run as parallel Rust derivations filled
+            # their build dirs, then recovered when they finished.
+            # Auto-GC during the build: when free space drops under
+            # 24 GiB, collect unreferenced store paths back up to
+            # 48 GiB instead of letting the peak hit zero. Outputs
+            # and derivations of finished checks are not kept as GC
+            # roots, so there is something to collect.
+            min-free = 25769803776
+            max-free = 51539607552
+            keep-outputs = false
+            keep-derivations = false
       # #20442: drop preinstalled toolchains this job never uses (the
       # same reclaim as id-e2e-nightly.yml, ~20-30 GB) so the swap file
       # below and the full check's store do not run the disk short; this
