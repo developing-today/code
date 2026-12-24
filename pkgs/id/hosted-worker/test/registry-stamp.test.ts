@@ -220,3 +220,164 @@ test("an object without the registry binding serves as before", async () => {
   assert.equal(response.status, 200);
   assert.equal(registry.reads(), 1);
 });
+
+test("a verified stamp is read again once it is older than the maximum age", async () => {
+  let clock = 1_000;
+  const check = new RegistryStampCheck(10_000, () => clock);
+  const stamp = await registryStamp(ROW);
+  let row: RegistryBinding = ROW;
+  let reads = 0;
+  const read = async () => {
+    reads++;
+    return row;
+  };
+  await check.check(stamp, read);
+  clock += 9_999;
+  await check.check(stamp, read);
+  assert.equal(reads, 1);
+  // The row changes and nobody drops the stamp: the object notices
+  // within the maximum age.
+  row = { ...ROW, bindingStatus: "superseded" };
+  clock += 1;
+  await assert.rejects(check.check(stamp, read), { code: "registry_stale" });
+  assert.equal(reads, 2);
+});
+
+test("with the cache on, a bodyless request routes on the cached row", async () => {
+  const rows = { current: { ...ACTIVE } };
+  const registry = switchableRegistry(rows);
+  const { env, forwarded } = world(registry.db);
+  const cached = { ...env, REGISTRY_CACHE_TTL_MS: "60000" };
+  for (let i = 0; i < 3; i++) {
+    const response = await worker.fetch(front("/v1/state"), cached as never);
+    assert.equal(response.status, 200);
+  }
+  // One front-door read fills the cache, the object verifies once,
+  // and the next two requests read nothing central.
+  assert.equal(registry.reads(), 2);
+  assert.equal(new Set(forwarded).size, 1);
+});
+
+test("a stale cached row is refused by the object and retried once on a fresh read", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const rows = { current: { ...ACTIVE, binding_id: A } };
+  const registry = switchableRegistry(rows);
+  const { env } = world(registry.db);
+  const cached = { ...env, REGISTRY_CACHE_TTL_MS: "60000" };
+  // Warm the cache, possibly from an earlier test: the row may already be cached.
+  assert.equal((await worker.fetch(front("/v1/state"), cached as never)).status, 200);
+  // The row changes centrally: the cached copy no longer matches.
+  rows.current = { ...ACTIVE, account_state: "suspended" };
+  // Within the object's verify age a cached row is still served: that
+  // is the bounded window. Past it, the object reads the row again.
+  t.mock.timers.tick(10_001);
+  const before = registry.reads();
+  const response = await worker.fetch(front("/v1/state"), cached as never);
+  // The object read the new row and refused, the front door dropped
+  // its copy, reread and refused the suspended account itself.
+  assert.equal(response.status, 403);
+  assert.equal(((await response.json()) as { error: string }).error, "registry_account_inactive");
+  assert.equal(registry.reads() - before, 2);
+  // The refusal is not cached: once the account is active again it is served.
+  rows.current = { ...ACTIVE };
+  assert.equal((await worker.fetch(front("/v1/state"), cached as never)).status, 200);
+});
+
+test("requests with a body and tenancy routes always read the registry fresh", async () => {
+  const rows = { current: { ...ACTIVE } };
+  const registry = switchableRegistry(rows);
+  const { env } = world(registry.db);
+  const cached = { ...env, REGISTRY_CACHE_TTL_MS: "60000" };
+  await worker.fetch(front("/v1/state"), cached as never);
+  const before = registry.reads();
+  const put = new Request("https://hosted.example/v1/kv/k", {
+    method: "PUT",
+    headers: { authorization: `Bearer ${CALLER_TOKEN}` },
+    body: "v",
+  });
+  await worker.fetch(put, cached as never);
+  assert.ok(registry.reads() - before >= 1, "a write reads the registry");
+  const mid = registry.reads();
+  await worker.fetch(front("/v1/tenant"), cached as never);
+  assert.equal(registry.reads() - mid, 1, "a tenancy route reads the registry");
+});
+
+test("the cache TTL must be a bounded whole number of milliseconds", async () => {
+  const { registryCacheTtl } = await import("../src/registry-stamp.ts");
+  assert.equal(registryCacheTtl(undefined), 0);
+  assert.equal(registryCacheTtl(""), 0);
+  assert.equal(registryCacheTtl("0"), 0);
+  assert.equal(registryCacheTtl("5000"), 5000);
+  assert.throws(() => registryCacheTtl("-1"), { code: "invalid_registry_cache_ttl" });
+  assert.throws(() => registryCacheTtl("3600001"), { code: "invalid_registry_cache_ttl" });
+});
+
+test("the row cache expires entries and evicts the oldest when full", async () => {
+  const { RegistryRowCache } = await import("../src/registry-stamp.ts");
+  let clock = 0;
+  const cache = new RegistryRowCache(2, () => clock);
+  cache.set("a", ROW, "s1");
+  cache.set("b", ROW, "s2");
+  cache.set("c", ROW, "s3");
+  assert.equal(cache.size, 2);
+  assert.equal(cache.get("a", 1000), null);
+  assert.equal(cache.get("b", 1000)?.stamp, "s2");
+  clock = 1000;
+  assert.equal(cache.get("b", 1000), null);
+});
+
+test("a drop makes the object read its row again on the next stamped request", async () => {
+  const rows = { current: { ...ACTIVE } };
+  const registry = switchableRegistry(rows);
+  const { env, drop } = worldWithDrop(registry.db);
+  assert.equal((await worker.fetch(front("/v1/state"), env as never)).status, 200);
+  assert.equal((await worker.fetch(front("/v1/state"), env as never)).status, 200);
+  const before = registry.reads();
+  assert.equal((await drop()).status, 204);
+  assert.equal((await worker.fetch(front("/v1/state"), env as never)).status, 200);
+  // One front-door read and one object read after the drop.
+  assert.equal(registry.reads() - before, 2);
+});
+
+test("a client cannot reach the drop route through the front door", async () => {
+  const rows = { current: { ...ACTIVE } };
+  const { env } = world(switchableRegistry(rows).db);
+  const request = new Request("https://hosted.example/v1/registry/drop", {
+    method: "POST",
+    headers: { authorization: `Bearer ${CALLER_TOKEN}`, "x-hosted-registry-drop": "1" },
+  });
+  const response = await worker.fetch(request, env as never);
+  assert.notEqual(response.status, 204);
+});
+
+function worldWithDrop(tenancyDb: TenancyDatabase) {
+  const userDO = new UserDO(
+    {
+      id: { name: A },
+      storage: { sql: fakeSql() },
+      blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+    } as never,
+    { TENANCY_DB: tenancyDb } as never,
+  );
+  const ns = {
+    jurisdiction() {
+      return ns;
+    },
+    idFromName(name: string) {
+      return { name };
+    },
+    get() {
+      return { fetch: (r: Request) => userDO.fetch(r) };
+    },
+  };
+  return {
+    env: { USERS: ns, TENANCY_DB: tenancyDb, FRONT_DOOR_CALLERS: CALLERS },
+    drop: () =>
+      userDO.fetch(
+        new Request("https://user.internal/v1/registry/drop", {
+          method: "POST",
+          headers: { "x-hosted-registry-drop": "1" },
+        }),
+      ),
+  };
+}

@@ -1484,3 +1484,13 @@ test("a refused registry read does not leave the directory read unhandled", asyn
     process.off("unhandledRejection", onRejection);
   }
 });
+
+test("the front door parses its caller directory once per isolate, not per request", async () => {
+  const { clearFrontDoorCallerCache, frontDoorCallerCacheStats } = await import("../src/front-door-auth.ts");
+  clearFrontDoorCallerCache();
+  const { env } = makeEnv();
+  for (let i = 0; i < 3; i++) assert.equal((await worker.fetch(front("/v1/state"), env)).status, 200);
+  const stats = frontDoorCallerCacheStats();
+  assert.equal(stats.misses, 1);
+  assert.equal(stats.hits, 2);
+});
