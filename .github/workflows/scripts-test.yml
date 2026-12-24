@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-NC priority/high tranche 24 guards (#9570 #13948 #10389 #9093)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_event_pipeline_hook_drain_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_secrets_plane_delta_refresh_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_design_mill_surface_parity_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_backup_mesh_restore_proof_guard.py' -v
+          python3 scripts/event_pipeline_hook_drain_guard.py
+          python3 scripts/secrets_plane_delta_refresh_guard.py
+          python3 scripts/design_mill_surface_parity_guard.py
+          python3 scripts/backup_mesh_restore_proof_guard.py
+          echo LANE-NC-VERIFY-PASS
       - name: lane-MW kind/bug tranche 34 guards (#3860 #19725 #8925 #23208)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_supabase_backup_multipart_guard.py' -v
