@@ -636,6 +636,40 @@ test("a WebSocket session rewrites its watermark only when the heads change (#30
   });
 });
 
+test("a WebSocket client with more than 256 authors can say HELLO and sync (#30578)", async () => {
+  await withWorkerdGlobals(async () => {
+    const key = await importIdKey(new Uint8Array(32).fill(68));
+    const host = makeHibernatingDO({ evict: true });
+    const clientSql = memorySql();
+    for (const statement of BRIDGE_SCHEMA) clientSql.exec(statement);
+    const clientStore = new BridgeStore(clientSql as never);
+    const events: SignedEvent[] = [];
+    for (let n = 0; n < 300; n++) {
+      const seed = new Uint8Array(32);
+      new DataView(seed.buffer).setUint32(0, 7000 + n);
+      events.push(...(await chainOf(await importIdKey(seed), 1)));
+    }
+    clientStore.ingestBatch(events, Date.now());
+    const { client: socket, server } = await openWs(host.doA(), key.publicHex);
+    const result = await new BridgeClient(clientTransport(socket), {
+      store: clientStore,
+      key,
+      bindingId: BINDING,
+    }).sync();
+    assert.ok(result.token);
+    const doStore = new BridgeStore(host.sql as never);
+    assert.equal(doStore.heads().length, 300);
+    assert.deepEqual(doStore.canonical(), clientStore.canonical());
+    // The stored session state does not carry the client's 300 heads.
+    const rows = host.sql.exec("SELECT state FROM bridge_ws_sessions").toArray() as { state: string }[];
+    assert.ok(rows.length > 0);
+    for (const row of rows) assert.deepEqual((JSON.parse(row.state) as { announced: unknown[] }).announced, []);
+    socket.close();
+    await new Promise((r) => setTimeout(r, 0));
+    await server.settled();
+  });
+});
+
 async function runWsSession(opts: { evict: boolean }): Promise<void> {
   const key = await importIdKey(new Uint8Array(32).fill(61));
   const author = await importIdKey(new Uint8Array(32).fill(65));
