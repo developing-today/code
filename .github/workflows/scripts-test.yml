@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run continuation-ledger/pool-expiry/metadata-canary/needs-drew tests (#26732 #18656 #16096 #8605 lane-IP)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_continuation_ledger_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pool_expiry_order_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_metadata_durable_canary_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_needs_drew_incident_guard.py' -v
+          python3 scripts/continuation_ledger_guard.py
+          python3 scripts/pool_expiry_order_guard.py
+          python3 scripts/metadata_durable_canary_guard.py
+          python3 scripts/needs_drew_incident_guard.py
       - name: Run usage-collector/pm-url/conversion/registrar tests (#1111 #1182 #5536 #8808 lane-IQ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_usage_collector_policy.py' -v
