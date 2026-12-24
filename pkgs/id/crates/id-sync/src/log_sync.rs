@@ -55,9 +55,7 @@ use id_core::frames::{read_frame, write_frame};
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_core::sync_history::SyncHistory;
-use id_core::sync_method::{
-    Answer, Estimate, Request, SyncMethod, SyncStats, SyncSupport, choose,
-};
+use id_core::sync_method::{Answer, Estimate, Request, SyncMethod, SyncStats, SyncSupport, choose};
 use id_core::time::unix_ms;
 use id_events::event_store::sync::RangeStore;
 use id_events::event_store::{BlockLookup, Ingest};
@@ -2494,14 +2492,32 @@ mod tests {
         let client = endpoint().await;
         let mut initiator = Initiator::new();
         let peer = server.id();
-        assert_eq!(initiator.estimate(topic, peer, 1_000, 0).last_completed_sync_ms, None);
+        assert_eq!(
+            initiator
+                .estimate(topic, peer, 1_000, 0)
+                .last_completed_sync_ms,
+            None
+        );
 
         let first = initiator
-            .sync(&client, loopback(&server), &store_b, topic, 1_000, 1_000, DEADLINE, None)
+            .sync(
+                &client,
+                loopback(&server),
+                &store_b,
+                topic,
+                1_000,
+                1_000,
+                DEADLINE,
+                None,
+            )
             .await
             .unwrap();
         results.recv().await.unwrap().unwrap();
-        assert_eq!(first.method, SyncMethod::Log, "an unknown peer starts with LogSync");
+        assert_eq!(
+            first.method,
+            SyncMethod::Log,
+            "an unknown peer starts with LogSync"
+        );
         assert_eq!(first.received.accepted, 3);
         let record = initiator
             .history()
@@ -2515,13 +2531,25 @@ mod tests {
         // for 1,000 chains, so the next session runs Range.
         ingest_all(&store_a, &alice_events[3..]);
         let second = initiator
-            .sync(&client, loopback(&server), &store_b, topic, 1_000, 2_000, DEADLINE, None)
+            .sync(
+                &client,
+                loopback(&server),
+                &store_b,
+                topic,
+                1_000,
+                2_000,
+                DEADLINE,
+                None,
+            )
             .await
             .unwrap();
         results.recv().await.unwrap().unwrap();
         assert_eq!(second.method, SyncMethod::Range);
         assert_eq!(second.received.accepted, 1);
-        assert_eq!(applied(&store_a, &[&alice], 4), applied(&store_b, &[&alice], 4));
+        assert_eq!(
+            applied(&store_a, &[&alice], 4),
+            applied(&store_b, &[&alice], 4)
+        );
 
         let restored = SyncHistory::from_bytes(&initiator.history().to_bytes().unwrap()).unwrap();
         assert_eq!(&restored, initiator.history());
