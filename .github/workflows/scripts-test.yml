@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run steward-ledger/orchestration-freshness/catalogue-regen/turso-mode tests (#4921 #5715 #22117 #6827 lane-OC)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_steward_ledger_two_read_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_orchestration_freshness_notice_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_catalogue_regeneration_discipline_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_turso_mode_conversion_guard.py' -v
+          python3 scripts/steward_ledger_two_read_guard.py
+          python3 scripts/orchestration_freshness_notice_guard.py
+          python3 scripts/catalogue_regeneration_discipline_guard.py
+          python3 scripts/turso_mode_conversion_guard.py
       - name: lane-OT priority/high tranche 30 guards (#27581 #26532 #25201 #24498)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_boot_timer_restore_guard.py' -v
