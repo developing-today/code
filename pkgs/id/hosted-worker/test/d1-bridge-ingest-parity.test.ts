@@ -362,3 +362,49 @@ test("a D1 ingest reads an accepted event's decision in one round trip (#29749)"
   // read its proof and head together (#29755).
   assert.ok(trips <= 9 * 4 + 1, `${trips} round trips for 9 accepted events`);
 });
+
+test("parity: a pull page over many authors reads them in groups and matches the DO store (#29765)", async () => {
+  const p = await pair();
+  const keys = await Promise.all(Array.from({ length: 30 }, (_, i) => importIdKey(new Uint8Array(32).fill(100 + i))));
+  const chains: SignedEvent[][] = [];
+  for (let i = 0; i < keys.length; i++) chains.push(await chainOf(keys[i], 1 + (i % 4)));
+  await p.ingest(chains.flat(), NOW);
+  // A fork at one author and a waiting event at another: the sync
+  // set's extra rows past the sequence tops. One rival only: with a
+  // second, the stores disagree on whether a superseded proof header
+  // is still in the sync set (#29766), which this change leaves alone.
+  const [r1] = await rivalsAt1(keys[3], chains[3][0], ["x"]);
+  await p.ingest([r1], NOW);
+  const orphan = await signEvent(keys[5], { seq: 9, backlink: chains[5][0].idBytes, kind: "message" });
+  await p.ingest([orphan], NOW);
+
+  const authors = keys.map((k) => k.publicHex).sort();
+  const shape = (page: { events: { author: string; seq: number; id: string }[]; more: boolean }) => ({
+    events: page.events.map((e) => [e.author, e.seq, e.id]),
+    more: page.more,
+  });
+  let seed = 7;
+  const rand = (n: number) => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return seed % n;
+  };
+  for (let round = 0; round < 40; round++) {
+    const positions = new Map<string, number>();
+    for (const author of authors) if (rand(3) > 0) positions.set(author, rand(6));
+    const max = 1 + rand(25);
+    assert.deepEqual(
+      shape(await p.d1.eventsFrom(positions, max)),
+      shape(p.durable.eventsFrom(positions, max)),
+      `round ${round}, max ${max}`,
+    );
+  }
+  // A full replay pages through every author and ends where the DO does.
+  let positions = new Map<string, number>();
+  for (;;) {
+    const page = await p.d1.eventsFrom(positions, 7);
+    assert.deepEqual(shape(page), shape(p.durable.eventsFrom(positions, 7)));
+    for (const e of page.events) positions.set(e.author, Math.max(positions.get(e.author) ?? 0, e.seq + 1));
+    if (!page.more) break;
+    positions = new Map(positions);
+  }
+});

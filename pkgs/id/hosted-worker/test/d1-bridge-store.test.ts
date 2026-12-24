@@ -589,3 +589,32 @@ test("heldEventsById reads a whole want with its bytes, as heldEvent would (#297
   for (const id of asked) assert.deepEqual(found.get(id) ?? null, await store.heldEvent(id), id);
   assert.deepEqual([...(found.get("e3".repeat(32))?.bytes ?? [])], [9]);
 });
+
+test("a pull page over 30 authors is one tops read and three group reads, not 31 (#29765)", async () => {
+  const inner = fakeD1Binding();
+  let prepares = 0;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      prepares += 1;
+      return inner.prepare(query);
+    },
+    batch<T>(statements: D1BoundStatement[]) {
+      return inner.batch<T>(statements);
+    },
+  };
+  const store = new D1BridgeStore(counting);
+  await store.ensureSchema();
+  const authors = Array.from({ length: 30 }, (_, i) => (i + 16).toString(16).repeat(32));
+  for (const author of authors) {
+    await store.appendEvent({ author, seq: 0, id: eventId(author, 0), bytes: EVENT_BYTES });
+  }
+  prepares = 0;
+  const page = await store.eventsFrom(new Map(), 64);
+  assert.equal(page.events.length, 30);
+  assert.equal(page.more, false);
+  assert.deepEqual(
+    page.events.map((e) => e.author),
+    [...authors].sort(),
+  );
+  assert.equal(prepares, 4);
+});
