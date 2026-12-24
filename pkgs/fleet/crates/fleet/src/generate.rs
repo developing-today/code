@@ -5178,8 +5178,10 @@ mod tests {
         assert_eq!(encoding.encode(&[]), "");
         assert_eq!(encoding.decode("").unwrap(), Vec::<u8>::new());
         assert_eq!(encoding.decode("0"), Ok(vec![0x00]));
-        // A redundant leading zero digit is not canonical.
-        assert_eq!(encoding.decode("01"), Err(IdEncodingError::NonCanonical));
+        // Leading zero digits are leading zero bytes, so they are
+        // canonical and round-trip.
+        assert_eq!(encoding.decode("01"), Ok(vec![0x00, 0x01]));
+        assert_eq!(encoding.decode("00"), Ok(vec![0x00, 0x00]));
         assert_eq!(encoding.decode("-"), Err(IdEncodingError::InvalidDigit));
         assert_eq!(encoding.decode("+"), Err(IdEncodingError::InvalidDigit));
     }
