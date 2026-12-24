@@ -4,6 +4,8 @@
 //   the commands it names on screen, and some noise. It must never crash;
 // - save as play goes on and load each save into a second copy. It must come
 //   back as it was: a game that refuses its own save is lost on reload;
+// - play every game that has a touch screen with that screen alone. There must
+//   always be something to press, and no button may do nothing;
 // - weigh its largest function. A browser needs gigabytes of memory to compile
 //   a function with too many locals and blocks, and a phone closes the tab.
 // Every run presses the same keys, so a failure can be repeated by app id.
@@ -13,6 +15,7 @@ import { pathToFileURL } from "node:url";
 import { WebWasmApp, parseTickIntervals } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { midway } from "../../id/examples/roc-web-wasm/web/midway.mjs";
 import { commandPad } from "../player/commands.mjs";
+import { itemCommands, touchBoards, touchItems, touchScreen, usesTouchScreen } from "../player/touch/view.mjs";
 
 // Chrome used 5 GB on a function of 358 million and stayed under 450 MB at 6.
 export const WEIGHT_LIMIT = 12_000_000;
@@ -80,8 +83,7 @@ export async function playModule(id, bytes, { runs = 3, steps = 120 } = {}) {
   const saves = { checked: 0 };
   for (let run = 1; run <= runs; run++) {
     const seed = CLOCK + BigInt(run * 7919);
-    let state = run * 7919;
-    const below = n => { state = Math.imul(state, 1103515245) + 12345 >>> 0; return Math.floor(state / 2 ** 32 * n); };
+    const below = dice(run * 7919);
     const pick = list => list[below(list.length)];
     const app = await WebWasmApp.fromModule(module, seed), copy = await WebWasmApp.fromModule(module, 1n);
     const pressed = [];
@@ -120,10 +122,56 @@ export async function playModule(id, bytes, { runs = 3, steps = 120 } = {}) {
   return saves;
 }
 
+const dice = seed => { let state = seed; return n => { state = Math.imul(state, 1103515245) + 12345 >>> 0; return Math.floor(state / 2 ** 32 * n); }; };
+
+/** Everything a finger could do on a touch screen now: its buttons, some spots on its boards, its text field. */
+function presses(screen, below) {
+  const found = touchItems(screen).map(item => ({ name: item.t || item.name, act: item.do, then: item.then }));
+  for (const board of touchBoards(screen)) if (board.tap) for (let k = 0; k < 5; k++) {
+    const spot = board.rows ? [below(board.rows[0].length), below(board.rows.length)] : ["hv"[k % 2], below(board.n), below(board.n)];
+    const act = board.tap(...spot);
+    if (act) found.push({ name: `the board at ${spot}`, act });
+  }
+  const said = screen.field?.send("Harbor");
+  if (said) found.push({ name: "the text field", act: [said].flat() });
+  return found;
+}
+
+/** Play one game with nothing but its touch screen. Throws when a state offers no button, or a button never works. */
+export async function pressScreen(id, bytes, { runs = 2, steps = 120 } = {}) {
+  const module = await WebAssembly.compile(bytes), tried = new Map();
+  let pressed = 0;
+  for (let run = 1; run <= runs; run++) {
+    const below = dice(run * 7919), state = {};
+    const app = await WebWasmApp.fromModule(module, CLOCK + BigInt(run * 7919));
+    for (let step = 0; step < steps; step++) {
+      const text = app.view(), records = app.recordsRaw(), choices = presses(touchScreen(id, JSON.parse(records), text, state) ?? {}, below);
+      if (!choices.length) throw new Error(`nothing to press on its touch screen after ${step} presses: ${text.slice(0, 200)}`);
+      const { name, act, then } = choices[below(choices.length)];
+      if (typeof act === "object" && !Array.isArray(act)) { Object.assign(state, act); continue; }
+      const before = app.snapshot(), commands = itemCommands({ do: act }), word = commands.at(-1).split(" ")[0].replace(/^\{.*/, "{}");
+      for (const command of commands) app.update(1, command);
+      Object.assign(state, then);
+      pressed++;
+      const now = app.view(), entry = tried.get(word) ?? { name, presses: 0, worked: 0 };
+      tried.set(word, entry);
+      entry.presses++;
+      if (now !== text || app.snapshot() !== before || app.recordsRaw() !== records) entry.worked++;
+      const complaint = /[^\n]*(?:unknown (?:command|cmd)|usage:|unknown_command)[^\n]*/i;
+      if (!complaint.test(text) && complaint.test(now)) throw new Error(`its button "${name}" sent "${commands.join(" / ")}", which the game does not know: ${complaint.exec(now)[0].slice(0, 120)}`);
+      const [interval] = parseTickIntervals(app.wants());
+      if (interval && below(2)) app.sendHostEvent({ cap: "time.tick", interval, now: Number(CLOCK) + step * interval });
+    }
+  }
+  for (const [word, { name, presses: count, worked }] of tried)
+    if (count > 3 && !worked) throw new Error(`its button "${name}" (${word}) did nothing in ${count} presses`);
+  return pressed;
+}
+
 export async function playCatalog(root, only = []) {
   const catalog = JSON.parse(await readFile(join(root, "player", "catalog.json"), "utf8"));
   const failures = [];
-  let played = 0, saves = 0, heaviest = { weight: 0 };
+  let played = 0, saves = 0, pressed = 0, heaviest = { weight: 0 };
   for (const { id } of catalog) {
     if (only.length && !only.includes(id)) continue;
     const bytes = await readFile(join(root, "player", "apps", id + "-web.wasm"));
@@ -131,11 +179,15 @@ export async function playCatalog(root, only = []) {
     if (weight > heaviest.weight) heaviest = { id, weight };
     if (weight > WEIGHT_LIMIT) failures.push(`${id}: one function of ${size} bytes is too heavy for a browser to compile ` +
       `(weight ${weight}, limit ${WEIGHT_LIMIT}). Keep its largest steps apart with RocApart.run.`);
-    else try { saves += (await playModule(id, bytes)).checked; played++; }
+    else try {
+      saves += (await playModule(id, bytes)).checked;
+      if (usesTouchScreen(id)) pressed += await pressScreen(id, bytes);
+      played++;
+    }
     catch (error) { failures.push(`${id}: ${error.message}`); }
   }
   if (failures.length) throw new Error("Playing the catalog failed:\n" + failures.join("\n"));
-  return { played, saves, heaviest: `${heaviest.id} ${heaviest.weight}` };
+  return { played, saves, pressed, heaviest: `${heaviest.id} ${heaviest.weight}` };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
