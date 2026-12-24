@@ -16,8 +16,7 @@
 use ed25519_dalek::SigningKey;
 use id_store::name_lens::{CandidateEvidence, LensEvidence};
 use id_store::related_links::{
-    LinkResolution, LinkTarget, PathComparison, PathRef, RelatedLink, canonical_links,
-    resolve_link,
+    LinkResolution, LinkTarget, PathComparison, PathRef, RelatedLink, canonical_links, resolve_link,
 };
 use id_store::talk_page::{BodyMaterial, PostDraft, TalkPost};
 use proptest::prelude::*;

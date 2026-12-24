@@ -1230,3 +1230,31 @@ test("a pull from a store with many authors leaves its heads out of the header (
   assert.ok(p2.headers.get("x-bridge-heads"));
   assert.equal(p2.headers.get("x-bridge-heads-omitted"), null);
 });
+
+test("a push can answer with its batch's authors' heads alone (#29956)", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(92));
+  const { doA } = makeDO();
+  const [a, b, c] = await Promise.all([93, 94, 95].map((fill) => importIdKey(new Uint8Array(32).fill(fill))));
+  const push = async (events: SignedEvent[], extra: Record<string, string> = {}) => {
+    const batch = encodeBatch(events.map((e) => e.bytes));
+    const nonce = await challenge(doA, key.publicHex);
+    const res = await doA.fetch(
+      routed("/v1/bridge/push", key.publicHex, {
+        method: "POST",
+        headers: { ...(await proofHeaders(key, nonce, "push", batch)), ...extra },
+        body: batch as BodyInit,
+      }),
+    );
+    assert.equal(res.status, 200);
+    return ((await res.json()) as { heads: { author: string }[] }).heads.map((h) => h.author).sort();
+  };
+  const as = await chainOf(a, 2);
+  const bs = await chainOf(b, 1);
+  const cs = await chainOf(c, 1);
+  assert.deepEqual(await push([...as.slice(0, 1), ...bs]), [a.publicHex, b.publicHex].sort());
+  // Asked for the batch's authors: only c, though a and b are held.
+  assert.deepEqual(await push(cs, { "x-bridge-heads-for": "batch" }), [c.publicHex]);
+  assert.deepEqual(await push(as.slice(1), { "x-bridge-heads-for": "batch" }), [a.publicHex]);
+  // Not asked: every author, as before.
+  assert.deepEqual(await push(as.slice(1)), [a.publicHex, b.publicHex, c.publicHex].sort());
+});

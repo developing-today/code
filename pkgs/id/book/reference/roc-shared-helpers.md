@@ -25,6 +25,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | Keep any text on one saved line                       | `RocText.escape_line(text)`, `RocText.unescape_line(text)`        |
 | The indices `0` to `n - 1`, or a run of integers      | `RocList.indices(n)`, `RocList.range(start, end)`                 |
 | Replace one list item, ignoring an index past the end | `RocList.replace_at(items, index, item)`                          |
+| Keep a step out of a dispatcher that compiles too big | `RocApart.run(either, value, step)`                               |
 
 ## JSON (`lib` and `json`)
 
@@ -80,6 +81,8 @@ A seated table game's whole `layout` is
 `Panel.seated_table({ title, app_id, viewer, message, table, journal, status, width, height })`,
 which shows the viewer's table, the last 12 journal lines and the viewport
 size, with New match and Help actions.
+Its terminal view is `Panel.table_text(status, rows, message)`: the status
+line, each row indented by two spaces, then the last message.
 
 ## Utility workspaces (`util`)
 

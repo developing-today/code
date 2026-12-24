@@ -3000,3 +3000,53 @@ body[data-cabinet="play"][data-midway="pacifism"] :is(.thumbstick, .direction-pa
   color: #ffda88;
   padding-top: 4px;
 }
+
+#surface .wire-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 42rem;
+}
+#surface .wire-form :is(label, input, select) {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+#surface .wire-form label {
+  display: grid;
+  gap: 5px;
+  align-content: end;
+}
+#surface .wire-form :is(input, select) {
+  min-height: 46px;
+  padding: 6px;
+  font-size: 1rem;
+}
+#surface .wire-length {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3.6rem;
+  align-items: end;
+  gap: 4px;
+  min-width: 0;
+}
+#surface .wire-form :is(button, output) {
+  grid-column: 1 / -1;
+}
+#surface .wire-form button {
+  min-height: 46px;
+  background: var(--accent);
+  color: var(--bg);
+}
+#surface .wire-result {
+  font-weight: 650;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+#surface .wire-error {
+  color: var(--text);
+}
+@media (max-width: 340px) {
+  #surface .wire-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

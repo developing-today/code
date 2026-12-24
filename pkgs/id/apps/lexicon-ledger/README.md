@@ -86,3 +86,10 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app lexicon-ledger
 ## Featured Status
 
 Built as a **featured** multi-chapter puzzle entry in the `roc-world` arcade catalog.
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/lexicon-ledger/app.toml` (`id = "lexicon-ledger"`, `version = "0.1.0"`, `route = "/lexicon-ledger"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lexicon-ledger-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` `wants` returns the empty v1 envelope `{"v":1,"subscribe":[],"requests":[]}`; graph triples are emitted passively in `records` JSON)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (34 `expect` checks via `roc test pkgs/id/apps/lexicon-ledger/game/main.roc`)

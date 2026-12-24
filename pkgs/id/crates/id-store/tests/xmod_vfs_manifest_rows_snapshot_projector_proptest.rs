@@ -32,9 +32,7 @@ use proptest::prelude::*;
 use serde_json::Value as Json;
 
 use id_store::location_index::{AccessClass, LocationState, TombstoneKind};
-use id_store::vfs_manifest::{
-    EpochKey, Layout, Manifest, ManifestError, verify_chain,
-};
+use id_store::vfs_manifest::{EpochKey, Layout, Manifest, ManifestError, verify_chain};
 use id_store::vfs_projector::{
     FoldRecord, MemoryStore, ScopeStore, audit, folded_records, publish, run, seal_scope,
 };
@@ -61,7 +59,12 @@ enum StepOp {
 }
 
 fn arb_assertion() -> impl Strategy<Value = (usize, usize, u64, bool)> {
-    (0usize..10, 0usize..3, 1_700_000_000u64..1_700_100_000u64, any::<bool>())
+    (
+        0usize..10,
+        0usize..3,
+        1_700_000_000u64..1_700_100_000u64,
+        any::<bool>(),
+    )
 }
 
 fn arb_stream(min_steps: usize, max_steps: usize) -> impl Strategy<Value = Vec<StepOp>> {
@@ -70,14 +73,20 @@ fn arb_stream(min_steps: usize, max_steps: usize) -> impl Strategy<Value = Vec<S
         prop::collection::vec(
             prop_oneof![
                 prop::collection::vec(arb_assertion(), 1..=4).prop_map(StepOp::Snapshot),
-                (any::<bool>(), 0usize..10, 0usize..3, 1_700_000_000u64..1_700_100_000u64).prop_map(
-                    |(delete, slot, class, observed_at)| StepOp::Tombstone {
-                        delete,
-                        slot,
-                        class,
-                        observed_at,
-                    }
-                ),
+                (
+                    any::<bool>(),
+                    0usize..10,
+                    0usize..3,
+                    1_700_000_000u64..1_700_100_000u64
+                )
+                    .prop_map(|(delete, slot, class, observed_at)| {
+                        StepOp::Tombstone {
+                            delete,
+                            slot,
+                            class,
+                            observed_at,
+                        }
+                    }),
             ],
             min_steps..=max_steps,
         ),

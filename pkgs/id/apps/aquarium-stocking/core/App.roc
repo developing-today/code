@@ -101,16 +101,13 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "${help} ${extra_help} ${workspace_help}" }
-    Reset => init(0)
-    Example => apply(model, ["change", "75", "40", "20"])
-    Submit(words) => match apply_workspace(model, words) {
-        Handled(next) => next
-        NotWorkspace => apply(model, words)
-    }
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "${help} ${extra_help} ${workspace_help}", { reset: init, example: |m| apply(m, ["change", "75", "40", "20"]), apply: route })
+
+## Workspace commands first, then the app's own.
+route : Model, List(Str) -> Model
+route = |model, words| match apply_workspace(model, words) {
+    Handled(next) => next
+    NotWorkspace => apply(model, words)
 }
 
 apply : Model, List(Str) -> Model

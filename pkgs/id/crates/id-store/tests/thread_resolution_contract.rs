@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_store::chat_anchor::ObjectRef;
 use id_core::waiting::AuthorKey;
+use id_store::chat_anchor::ObjectRef;
 use id_store::thread_resolution::{
     CHAT_PROPOSAL_KIND, CHAT_PROPOSAL_REJECTION_KIND, CHAT_PROPOSAL_WITHDRAWAL_KIND,
     CHAT_RESOLUTION_KIND, ChatResolution, ResolutionKind, ThreadAuthority, ThreadEvent,

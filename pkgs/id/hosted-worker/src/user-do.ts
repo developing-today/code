@@ -2311,6 +2311,8 @@ export class UserDO {
             const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
             const store: SyncEventStore = this.eventLog().store;
             const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
+            const batchHeadsOnly = req.headers.get("x-bridge-heads-for") === "batch";
+            const batchAuthors = new Set<string>();
             const receipt = mintVerifiedBridgeBatch(peer, body);
             const admission = await admitHostedBridgeBatch({
               journal: this.bridgeStore(),
@@ -2325,6 +2327,7 @@ export class UserDO {
               prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
               outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
               preflight: async (events) => {
+                for (const event of events) batchAuthors.add(event.authorHex);
                 // The storage ceiling is checked after strict whole-batch
                 // decode, still before prepare hooks or any retained write.
                 let newBytes = 0;
@@ -2351,7 +2354,10 @@ export class UserDO {
             // durable conflict reports; this path never selects a branch.
             return json({
               outcomes: outcomes.map(serializeOutcome),
-              heads: await store.heads(),
+              // A caller that already holds the heads asks for its
+              // batch's authors only (#29956), and is spared every
+              // author's chain on every batch.
+              heads: batchHeadsOnly ? await store.heads([...batchAuthors]) : await store.heads(),
               conflicts: await store.conflictReports(),
             });
           }),

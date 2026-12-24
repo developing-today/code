@@ -136,8 +136,11 @@ excluded }`).
   `is_valid(text)`, `is_equal(left, right)`, `is_newer(left, right)`,
   `is_older(left, right)`, `max(left, right)`, `min(left, right)`,
   `is_compatible_major(left, right)` (false for `0.x.y`),
-  `strip_prerelease(version)`, and `prerelease_tag(text)` (returns the leading
-  prerelease identifier or `Err(NoPrerelease)`).
+  `is_compatible_minor(left, right)` (matches same major and minor including
+  `0.x.y`), `build_metadata(text)` (returns validated dot-separated build
+  metadata identifiers or `[]` when absent), `strip_prerelease(version)`, and
+  `prerelease_tag(text)` (returns the leading prerelease identifier or
+  `Err(NoPrerelease)`).
 - Additional `VersionRange` single-range and query helpers:
   `satisfies(range, candidate)`, `lowest(range, candidates)`,
   `is_valid_range(range)` (validates single expressions and `" || "`

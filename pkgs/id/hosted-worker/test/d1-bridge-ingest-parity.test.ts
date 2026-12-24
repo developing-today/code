@@ -387,8 +387,9 @@ test("a D1 ingest reads an accepted event's decision in one round trip (#29749)"
   // the run and one guarded write stores it (#29908), plus the batch's
   // own reads. Before the probe this was 91 (#29749), 46 before the
   // append read its proof and head together (#29755), 37 before the
-  // append reused the probe's read (#29880), and 19 before runs.
-  assert.ok(trips <= 4, `${trips} round trips for 9 accepted events`);
+  // append reused the probe's read (#29880), 19 before runs, and 4
+  // before the batch read its readiness and expiry together (#29993).
+  assert.ok(trips <= 3, `${trips} round trips for 9 accepted events`);
 });
 
 test("a D1 ingest writes an in-order run a chunk per batch (#29908)", async () => {
@@ -480,6 +481,88 @@ test("parity: in-order runs broken by another author, a dependency and a gap (#2
   const c = await importIdKey(new Uint8Array(32).fill(64));
   const cs = await chainOf(c, 6);
   await stores.ingest([cs[0], cs[1], cs[3], cs[2], cs[4], cs[5]], NOW + 3);
+});
+
+test("a D1 ingest writes a run across many authors a chunk per batch (#29978)", async () => {
+  const inner = fakeD1Binding();
+  let trips = 0;
+  let batching = false;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      const statement = inner.prepare(query);
+      const wrap: D1BoundStatement = {
+        bind(...bound) {
+          statement.bind(...bound);
+          return wrap;
+        },
+        async run() {
+          if (!batching) trips += 1;
+          return statement.run();
+        },
+        async all<T extends Record<string, unknown>>() {
+          trips += 1;
+          return statement.all<T>();
+        },
+        async first<T extends Record<string, unknown>>() {
+          trips += 1;
+          return statement.first<T>();
+        },
+      };
+      return wrap;
+    },
+    async batch<T>(statements: D1BoundStatement[]) {
+      trips += 1;
+      batching = true;
+      try {
+        return await inner.batch<T>(statements);
+      } finally {
+        batching = false;
+      }
+    },
+  };
+  // Thirty authors: ten already hold a first event, so each sends its
+  // second; twenty send their first.
+  const keys = await Promise.all(Array.from({ length: 30 }, (_, i) => importIdKey(new Uint8Array(32).fill(100 + i))));
+  const firsts = await Promise.all(keys.map((key) => signEvent(key, { seq: 0, kind: "message" })));
+  const d1 = new D1BridgeStore(counting);
+  await d1.ingestBatch(firsts.slice(0, 10), 1_000);
+  const seconds = await Promise.all(
+    keys.slice(0, 10).map((key, i) => signEvent(key, { seq: 1, backlink: firsts[i].idBytes, kind: "message" })),
+  );
+  trips = 0;
+  const outcomes = await d1.ingestBatch([...seconds, ...firsts.slice(10)], 1_000);
+  assert.deepEqual(
+    outcomes.map((o) => o.kind),
+    Array(30).fill("accepted"),
+  );
+  // The first event's probe, one read of the other authors' chains,
+  // three writes of ten, plus the batch's own reads. One at a time this
+  // was 61.
+  assert.ok(trips <= 1 + 1 + 3 + 2, `${trips} round trips for 30 events across 30 authors`);
+  for (let i = 0; i < 10; i++) {
+    assert.deepEqual(await d1.chainHead(keys[i].publicHex), { next_seq: 2, head: seconds[i].id });
+  }
+});
+
+test("parity: runs across authors stop at a fork, a gap, a wrong link and a missing dependency (#29978)", async () => {
+  const stores = await pair();
+  const keys = await Promise.all([140, 141, 142, 143, 144].map((fill) => importIdKey(new Uint8Array(32).fill(fill))));
+  const [a, b, c, d, e] = keys;
+  const a0 = await signEvent(a, { seq: 0, kind: "message" });
+  const a0b = await signEvent(a, { seq: 0, kind: "message", body: new TextEncoder().encode("rival") });
+  const b0 = await signEvent(b, { seq: 0, kind: "message" });
+  const b1 = await signEvent(b, { seq: 1, backlink: b0.idBytes, kind: "message" });
+  const c0 = await signEvent(c, { seq: 0, kind: "message" });
+  const c2 = await signEvent(c, { seq: 2, backlink: c0.idBytes, kind: "message" });
+  const d0 = await signEvent(d, { seq: 0, kind: "message" });
+  const d1x = await signEvent(d, { seq: 1, backlink: c0.idBytes, kind: "message" });
+  const e0 = await signEvent(e, { seq: 0, after: [d0.idBytes, b1.idBytes], kind: "message" });
+  const e1 = await signEvent(e, { seq: 1, backlink: e0.idBytes, after: [c2.idBytes], kind: "message" });
+  // a forks first; then a mixed batch: b's chain, a's frozen chain, c's
+  // gap, d's wrong link, and e's dependencies in and out of the run.
+  await stores.ingest([a0, a0b], NOW);
+  await stores.ingest([b0, b1, d0, e0, e1, c0, c2, d1x], NOW + 1);
+  await stores.ingest([b0, d0, e0, b1], NOW + 2);
 });
 
 test("a D1 run whose chunk finds the store moved writes nothing and goes one at a time (#29908)", async () => {

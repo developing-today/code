@@ -37,7 +37,10 @@ fn role_for_gives_owner_admin_and_denies_unlisted_scoped_reader() {
     let groups = GroupRoles::none();
     let scoped = NoteAccess::Scoped(vec![]);
 
-    assert_eq!(role_for(owner, &scoped, owner, &groups), Some(NoteRole::Admin));
+    assert_eq!(
+        role_for(owner, &scoped, owner, &groups),
+        Some(NoteRole::Admin)
+    );
     assert_eq!(role_for(owner, &scoped, other, &groups), None);
     assert!(role_for(owner, &NoteAccess::Public, other, &groups).is_some());
 }
@@ -54,12 +57,21 @@ fn note_reader_applies_owner_default_when_note_has_no_explicit_policy() {
     let groups = GroupRoles::none();
 
     let private_default = ReadDefaults::user(NoteAccess::Scoped(vec![]));
-    assert!(!may_read(&store, note_id, reader, &groups, &private_default));
+    assert!(!may_read(
+        &store,
+        note_id,
+        reader,
+        &groups,
+        &private_default
+    ));
     assert!(may_read(&store, note_id, owner, &groups, &private_default));
 
     let mut owner_defaults = BTreeMap::new();
     owner_defaults.insert(owner, NoteAccess::Scoped(vec![]));
     let nr = NoteReader::new(&store, reader, &groups, &owner_defaults, None);
     assert!(!nr.may_read(&note_id));
-    assert_eq!(nr.resolve(note_id).map(|r| r.level), Some(ReadLevel::UserDefault));
+    assert_eq!(
+        nr.resolve(note_id).map(|r| r.level),
+        Some(ReadLevel::UserDefault)
+    );
 }

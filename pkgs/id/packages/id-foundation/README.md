@@ -34,7 +34,9 @@ expect Duration.format(3661) == "1:01:01"
   0–59 with overflow checking (`InvalidDuration` / `Overflow`). `parse` requires
   unsigned hours and two digits each for minutes and seconds in 00–59, up to 26
   total bytes. Hours can exceed 23. Also exposes `is_zero`, `add_saturating`,
-  `sub_saturating`, `from_minutes` (`Overflow`), and `from_hours` (`Overflow`).
+  `sub_saturating`, `scale_saturating`, `diff`, `clamp`, `from_minutes`
+  (`Overflow`), `from_hours` (`Overflow`), `from_days` (`Overflow`), and
+  `format_human` (concise unit suffixes such as `"0s"` or `"1h 2m 3s"`).
 - **Tokens** splits literal spaces via `words`, dropping empty runs. Quotes and
   tabs are ordinary characters. `arg` returns an empty string for missing
   arguments. `command` checks the raw UTF-8 byte budget before splitting and

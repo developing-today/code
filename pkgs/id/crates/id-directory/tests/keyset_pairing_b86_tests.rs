@@ -55,5 +55,14 @@ fn device_qr_round_trips_and_rejects_malformed_payload() {
 fn enrol_offer_rejects_invalid_prev_hash_or_empty_label() {
     let admin = key(53);
     assert!(EnrolOffer::mint(&hex_pub(&admin), &hex_pub(&admin), "short", 1, "phone").is_err());
-    assert!(EnrolOffer::mint(&hex_pub(&admin), &hex_pub(&admin), &"cd".repeat(32), 1, "   ").is_err());
+    assert!(
+        EnrolOffer::mint(
+            &hex_pub(&admin),
+            &hex_pub(&admin),
+            &"cd".repeat(32),
+            1,
+            "   "
+        )
+        .is_err()
+    );
 }
