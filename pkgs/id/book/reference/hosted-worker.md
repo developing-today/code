@@ -153,7 +153,7 @@ The routes above are sized to cost the same whatever the size of the tenant's lo
 
 The front door reads the central tenancy registry once per request, at the same time as the migration directory when that is bound (#29653). It forwards a stamp of the row it routed on in `x-hosted-registry-stamp`. The UserDO trusts a stamp it has verified for up to 10 seconds. Otherwise it reads its own row and refuses a request routed on a stale one with `409 registry_stale` (#29658).
 
-Setting `REGISTRY_CACHE_TTL_MS` (milliseconds, at most an hour) lets the front door route bodyless data-plane requests on a cached row. Tenancy, publication, world-session and internal routes, and every request with a body, still read fresh. When the UserDO refuses a cached row, the front door drops it and retries once on a fresh read. A changed row can be served for at most the UserDO's 10-second verify age. The cache is off unless the variable is set. #29625 tracks turning it on.
+Setting `REGISTRY_CACHE_TTL_MS` (milliseconds, at most an hour) lets the front door route bodyless data-plane requests on a cached row. Tenancy, publication, world-session and internal routes, and every request with a body, still read fresh. When the UserDO refuses a cached row, the front door drops it and retries once on a fresh read. A changed row can be served for at most the UserDO's 10-second verify age. A committed rebind drops the stamp in the binding's UserDO at once, so a new ID key takes effect on the next request. The cache is off unless the variable is set. Production sets it to 30 seconds in `wrangler.deploy.toml`.
 
 ### Migration-control routes
 

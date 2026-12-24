@@ -44,7 +44,14 @@ import {
   type WorldCallerContextConfig,
 } from "./world-caller-context.ts";
 import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
-import { HDR_REGISTRY_STAMP, RegistryRowCache, registryCacheTtl, registryStamp } from "./registry-stamp.ts";
+import {
+  HDR_REGISTRY_DROP,
+  HDR_REGISTRY_STAMP,
+  RegistryRowCache,
+  dropRegistryStamp,
+  registryCacheTtl,
+  registryStamp,
+} from "./registry-stamp.ts";
 import { PersistentHostedAccountDirectory, type HostedDirectoryDatabase } from "./persistent-account-directory.ts";
 import { handleMigrationOperatorRequest, migrationOperatorEnabled } from "./migration-operator.ts";
 import { workerMigrationPorts } from "./migration-coordinator.ts";
@@ -419,6 +426,24 @@ async function isRegistryStale(response: Response): Promise<boolean> {
   }
 }
 
+/** After a rebind commits (#29625), forget this isolate's cached row
+ * and tell the binding's UserDO to verify its next request against the
+ * central row, so the new ID key takes effect at once rather than
+ * after the verify age. Only the jurisdiction the central tenant row
+ * names is called, so no object is created anywhere else. A failure
+ * here leaves the verify age as the bound; the rebind stands. */
+async function dropRegistryStampAfterRebind(env: Env, response: Response): Promise<void> {
+  try {
+    const bindingId = ((await response.clone().json()) as { binding_id?: unknown }).binding_id;
+    if (typeof bindingId !== "string") return;
+    registryRows.delete(bindingId);
+    const row = await new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
+    await dropRegistryStamp(env.USERS, bindingId, row?.tenantJurisdiction);
+  } catch (e) {
+    console.error("registry stamp drop failed", e instanceof Error ? e.message : String(e));
+  }
+}
+
 const frontDoor = {
   async fetch(req: Request, env: Env): Promise<Response> {
     try {
@@ -437,7 +462,9 @@ const frontDoor = {
         });
       }
       if (url.pathname.startsWith("/v1/internal/bindings/")) {
-        return await handleRebindRequest(req, env);
+        const response = await handleRebindRequest(req, env);
+        if (response.status === 200) await dropRegistryStampAfterRebind(env, response);
+        return response;
       }
       if (url.pathname.startsWith("/v1/internal/tenancy/")) {
         return await handleInitialBindingRequest(req, env);
@@ -671,6 +698,7 @@ const frontDoor = {
       // from, for the UserDO to verify. Tenant Worker scripts cannot
       // read the central registry, so they get none.
       headers.delete(HDR_REGISTRY_STAMP);
+      headers.delete(HDR_REGISTRY_DROP);
       const stamp = useTenantWorker ? null : (cachedRow?.stamp ?? (await registryStamp(binding)));
       if (stamp !== null) headers.set(HDR_REGISTRY_STAMP, stamp);
       if (stamp !== null && registryCacheable && !cachedRow) registryRows.set(bindingId, binding, stamp);

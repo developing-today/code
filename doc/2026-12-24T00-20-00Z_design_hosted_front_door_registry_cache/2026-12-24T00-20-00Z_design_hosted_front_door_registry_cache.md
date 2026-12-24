@@ -90,3 +90,9 @@ The windows table is unchanged. Tenant Worker scripts have no `TENANCY_DB` bindi
 - The UserDO trusts a verified stamp for at most 10 seconds (`REGISTRY_VERIFY_MAX_AGE_MS`), then reads its row again. That bounds the window when no writer drops the stamp, so writer drops shorten the window but are no longer needed for correctness.
 - The front door cache has landed, off by default. Setting `REGISTRY_CACHE_TTL_MS` turns it on for bodyless data-plane requests only, and only when `HOSTED_DIRECTORY` is not bound. A request with a body is never replayed, so it always reads fresh. On `409 registry_stale` the front door drops its entry and retries once on a fresh read.
 - Before the cache is turned on in production, the rebind route should drop the stamp. The ID key is the one fact where a 10-second window matters to a caller whose old key leaked.
+
+## 2026-12-24T02:10:00Z Update: rebind drops the stamp, and the cache is on
+
+- After a rebind commits, the front door forgets its cached row and posts to the binding's UserDO, in the jurisdiction its tenant row names, to drop the verified stamp. A new ID key takes effect on the next request.
+- Tenant lifecycle writes do not drop yet. `TenantOpsDO` may reach the user namespace only from its platform transfer, and a routing-boundary test enforces that. Lifecycle changes rely on the 10-second verify age, and writes always read fresh, so a suspended or export-only tenant's writes are refused at once.
+- Production turns the cache on at 30 seconds (`REGISTRY_CACHE_TTL_MS` in `wrangler.deploy.toml`). With no `HOSTED_DIRECTORY` and no tenant Worker namespace bound there, a cached GET or HEAD reaches its UserDO without a central read.
