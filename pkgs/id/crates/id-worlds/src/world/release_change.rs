@@ -183,11 +183,11 @@ pub fn plan_downgrade(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use proptest::prelude::*;
     use super::{
         ActivationRecord, DowngradePlan, DowngradeRefusal, ReleaseChange, ReleaseId,
         classify_release_change, plan_downgrade,
     };
+    use proptest::prelude::*;
 
     fn release(publisher: &str, hash: &str, version: &str) -> ReleaseId {
         ReleaseId {
@@ -329,24 +329,22 @@ mod tests {
             prop_oneof![Just(0u64), Just(u64::MAX - 1), Just(u64::MAX), any::<u64>()],
             any::<bool>(),
         )
-            .prop_map(|(active, prior, activated_at_seq, prior_checkpoint_retained)| {
-                ActivationRecord {
+            .prop_map(
+                |(active, prior, activated_at_seq, prior_checkpoint_retained)| ActivationRecord {
                     active,
                     prior,
                     activated_at_seq,
                     prior_checkpoint_retained,
-                }
-            })
+                },
+            )
     }
 
     fn arb_downgrade_plan() -> impl Strategy<Value = DowngradePlan> {
         prop_oneof![
-            any::<u64>().prop_map(|checkpoint_seq| DowngradePlan::RestoreCheckpoint {
-                checkpoint_seq,
-            }),
-            any::<u64>().prop_map(|carried_entries| DowngradePlan::ReverseMigrate {
-                carried_entries,
-            }),
+            any::<u64>()
+                .prop_map(|checkpoint_seq| DowngradePlan::RestoreCheckpoint { checkpoint_seq }),
+            any::<u64>()
+                .prop_map(|carried_entries| DowngradePlan::ReverseMigrate { carried_entries }),
             (any::<u64>(), any::<u64>(), any::<u64>()).prop_map(
                 |(checkpoint_seq, branch_first_seq, branch_last_seq)| {
                     DowngradePlan::RestoreCheckpointAndBranch {
@@ -372,7 +370,8 @@ mod tests {
 
     #[test]
     fn deny_unknown_fields_rejects_extra_keys() {
-        let bad_release = r#"{"publisher":"p","content_hash":"h","display_version":"1.0","extra":true}"#;
+        let bad_release =
+            r#"{"publisher":"p","content_hash":"h","display_version":"1.0","extra":true}"#;
         assert!(serde_json::from_str::<ReleaseId>(bad_release).is_err());
 
         let bad_record = r#"{"active":{"publisher":"p","content_hash":"h","display_version":"1.0"},"prior":null,"activated_at_seq":1,"prior_checkpoint_retained":true,"extra":1}"#;

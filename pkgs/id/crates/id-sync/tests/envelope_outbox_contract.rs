@@ -3,7 +3,7 @@
 use ed25519_dalek::SigningKey;
 use id_sync::envelope::{Envelope, EnvelopeKind};
 use id_sync::envelope_outbox::{
-    Finish, MAX_ATTEMPTS, MAX_FINISHED_ENTRIES, Outcome, Outbox, Payload,
+    Finish, MAX_ATTEMPTS, MAX_FINISHED_ENTRIES, Outbox, Outcome, Payload,
 };
 
 fn hex_encode(bytes: &[u8]) -> String {

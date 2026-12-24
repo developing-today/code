@@ -1342,7 +1342,10 @@ mod tests {
         assert_eq!(cache.capacity(), 16);
         assert_eq!(cache.per_key_limit(), 4);
         assert_eq!(cache.live_count(100), 0);
-        assert_eq!(cache.check_and_record("key-a", [1_u8; 16], 200, 100), Ok(()));
+        assert_eq!(
+            cache.check_and_record("key-a", [1_u8; 16], 200, 100),
+            Ok(())
+        );
         assert_eq!(cache.live_count(100), 1);
         assert_eq!(cache.live_count(200), 0);
     }
