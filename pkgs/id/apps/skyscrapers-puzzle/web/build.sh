@@ -17,3 +17,5 @@ $WASM_TOOLS strip skyscrapers-puzzle-web.wasm -o skyscrapers-puzzle-web.wasm.str
 mv skyscrapers-puzzle-web.wasm.stripped skyscrapers-puzzle-web.wasm
 $WASM_TOOLS validate skyscrapers-puzzle-web.wasm
 echo "Built skyscrapers-puzzle-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget skyscrapers-puzzle skyscrapers-puzzle-web.wasm

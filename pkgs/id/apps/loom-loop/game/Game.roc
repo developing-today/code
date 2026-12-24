@@ -133,8 +133,8 @@ click_row = |event| match RocJson.decode(event) {
             and RocJson.get_string_or(doc, "event", "") == "release"
             and RocJson.get_string_or(doc, "button", "") == "primary"
             and RocJson.get_bool_or(doc, "is_click", Bool.False)
-        row = u64_field(doc, "y")
-        column = u64_field(doc, "x")
+        row = RocJson.get_number_u64_or(doc, "y", 255)
+        column = RocJson.get_number_u64_or(doc, "x", 255)
         if is_click and row < 3 and column < 28 { row } else { 255 }
     }
     Err(_) => 255
@@ -143,16 +143,6 @@ click_row = |event| match RocJson.decode(event) {
 field = |value, key| match RocJson.get(value, key) {
     Ok(found) => found
     Err(_) => RocJson.Null
-}
-
-u64_field : RocJson, Str -> U64
-u64_field = |value, key| match RocJson.as_number(field(value, key)) {
-    Ok(text) =>
-        match U64.from_str(text) {
-            Ok(number) => number
-            Err(_) => 255
-        }
-    Err(_) => 255
 }
 
 records : Model -> Str

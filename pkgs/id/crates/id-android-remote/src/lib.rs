@@ -12,6 +12,9 @@ pub mod resume;
 /// Typed text, keys and the cell grid from the Android shell (#29615).
 pub mod text_input;
 
+/// Screen surface colors and bold for the Android shell (#29663).
+pub mod styled;
+
 pub use resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };

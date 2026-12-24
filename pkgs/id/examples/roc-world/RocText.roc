@@ -232,6 +232,30 @@ RocText := {}.{
 	skip_until_space = |bytes, index, len|
 		if index < len and byte_at(bytes, index) != 32 { skip_until_space(bytes, index + 1, len) } else { index }
 
+	## `text` with ASCII spaces added in front until it is `width` bytes
+	## long. Text that is already that long or longer is unchanged.
+	pad_left : Str, U64 -> Str
+	pad_left = |text, width| {
+		len = Str.count_utf8_bytes(text)
+		if len >= width { text } else { Str.concat(Str.repeat(" ", width - len), text) }
+	}
+
+	## `text` with ASCII spaces added after it until it is `width` bytes long.
+	pad_right : Str, U64 -> Str
+	pad_right = |text, width| {
+		len = Str.count_utf8_bytes(text)
+		if len >= width { text } else { Str.concat(text, Str.repeat(" ", width - len)) }
+	}
+
+	## `n` in decimal with zeros in front until it is `width` digits long, as
+	## `zero_pad(7, 3) == "007"`. A longer number is written in full.
+	zero_pad : U64, U64 -> Str
+	zero_pad = |n, width| {
+		text = n.to_str()
+		len = Str.count_utf8_bytes(text)
+		if len >= width { text } else { Str.concat(Str.repeat("0", width - len), text) }
+	}
+
 	## The UTF-8 text of `bytes`, or `""` when they are not valid UTF-8.
 	text_of : List(U8) -> Str
 	text_of = |bytes| match Str.from_utf8(bytes) {
@@ -303,3 +327,6 @@ expect RocText.split_first_word("  join   #roc now ") == { first: "join", rest: 
 expect RocText.split_first_word("quit") == { first: "quit", rest: "" }
 expect RocText.split_first_word("   ") == { first: "", rest: "" }
 expect RocText.split_first_word("a\tb c") == { first: "a\tb", rest: "c" }
+expect RocText.pad_left("7", 3) == "  7" and RocText.pad_left("1234", 3) == "1234"
+expect RocText.pad_right("ab", 4) == "ab  " and RocText.pad_right("abcd", 2) == "abcd"
+expect RocText.zero_pad(7, 3) == "007" and RocText.zero_pad(12345, 3) == "12345" and RocText.zero_pad(0, 1) == "0"

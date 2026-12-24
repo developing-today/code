@@ -16,3 +16,5 @@ mv chord-scale-finder-web.wasm.opt chord-scale-finder-web.wasm
 $WASM_TOOLS strip chord-scale-finder-web.wasm -o chord-scale-finder-web.wasm.stripped
 mv chord-scale-finder-web.wasm.stripped chord-scale-finder-web.wasm
 $WASM_TOOLS validate chord-scale-finder-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget chord-scale-finder chord-scale-finder-web.wasm

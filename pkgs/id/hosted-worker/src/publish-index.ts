@@ -417,27 +417,27 @@ export type RetractResult =
  * commit in one transaction; every refusal writes nothing.
  */
 export function retract(sql: PublishIndexSql, input: RetractInput, deps: PublishIndexDeps = {}): RetractResult {
-  const record = one(sql, "SELECT tenant_id, retracted_at FROM publish_record WHERE publish_id = ?", input.publishId);
-  if (!record) return { ok: false, reason: "not_found" };
-  if (record.retracted_at !== null) return { ok: false, reason: "already_retracted" };
-  const grant = one(
-    sql,
-    "SELECT binding_id FROM role_grant WHERE binding_id = ? AND role = 'publisher' AND revoked_at IS NULL AND (scope = ? OR scope = '*') LIMIT 1",
-    input.publisherBindingId,
-    record.tenant_id as string,
-  );
-  if (!grant) return { ok: false, reason: "not_publisher" };
+  return atomically(sql, (): RetractResult => {
+    const record = one(sql, "SELECT tenant_id, retracted_at FROM publish_record WHERE publish_id = ?", input.publishId);
+    if (!record) return { ok: false, reason: "not_found" };
+    if (record.retracted_at !== null) return { ok: false, reason: "already_retracted" };
+    const grant = one(
+      sql,
+      "SELECT binding_id FROM role_grant WHERE binding_id = ? AND role = 'publisher' AND revoked_at IS NULL AND (scope = ? OR scope = '*') LIMIT 1",
+      input.publisherBindingId,
+      record.tenant_id as string,
+    );
+    if (!grant) return { ok: false, reason: "not_publisher" };
 
-  const nowIso = (deps.now ?? (() => new Date()))().toISOString();
-  atomically(sql, () => {
+    const nowIso = (deps.now ?? (() => new Date()))().toISOString();
     sql.exec(
       "UPDATE publish_record SET retracted_at = ? WHERE publish_id = ? AND retracted_at IS NULL",
       nowIso,
       input.publishId,
     );
     sql.exec("DELETE FROM publish_index_entry WHERE publish_id = ?", input.publishId);
+    return { ok: true, publishId: input.publishId, retractedAt: nowIso };
   });
-  return { ok: true, publishId: input.publishId, retractedAt: nowIso };
 }
 
 /**
@@ -547,34 +547,31 @@ export function listPublishedByTenant(
   return { items, hasMore, nextCursor };
 }
 
-/** Aggregate live entry telemetry for public-plane observability. */
+/** Aggregate live entry telemetry for public-plane observability in a single join scan. */
 export function publishIndexStats(sql: PublishIndexSql): PublishIndexStats {
-  const kindRows = sql
+  const rows = sql
     .exec(
-      `SELECT e.kind, COUNT(*) AS n
+      `SELECT e.tenant_id, e.kind, COUNT(*) AS n
        FROM publish_index_entry e
        JOIN publish_record r ON r.publish_id = e.publish_id
        WHERE r.retracted_at IS NULL
-       GROUP BY e.kind`,
+       GROUP BY e.tenant_id, e.kind`,
     )
     .toArray();
   const byKind: Record<string, number> = {};
+  const tenants = new Set<string>();
   let liveEntries = 0;
-  for (const row of kindRows) {
+  for (const row of rows) {
     const n = Number(row.n ?? 0);
-    byKind[String(row.kind)] = n;
+    if (n <= 0) continue;
+    const kind = String(row.kind);
+    tenants.add(String(row.tenant_id));
+    byKind[kind] = (byKind[kind] ?? 0) + n;
     liveEntries += n;
   }
-  const tenantRow = one(
-    sql,
-    `SELECT COUNT(DISTINCT e.tenant_id) AS n
-     FROM publish_index_entry e
-     JOIN publish_record r ON r.publish_id = e.publish_id
-     WHERE r.retracted_at IS NULL`,
-  );
   return {
     liveEntries,
-    distinctTenants: Number(tenantRow?.n ?? 0),
+    distinctTenants: tenants.size,
     byKind,
   };
 }

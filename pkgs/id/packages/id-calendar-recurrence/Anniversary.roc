@@ -3,10 +3,36 @@ import Recurrence
 ## Pure annual countdown. Every call supplies today's civil date; no
 ## machine time, timezone, locale, state or side effect is consulted.
 Anniversary := {}.{
-    Feb29Policy := [LeapDayOnly, Feb28, Mar1].{}
-    Annual := { month : U64, day : U64, feb29 : Feb29Policy }.{}
-    Countdown := { occurrence : Recurrence.Date, days : U64 }.{}
-    Failure := [InvalidToday, InvalidRule, NoLaterDate].{}
+    Feb29Policy := [LeapDayOnly, Feb28, Mar1].{
+        is_eq : Feb29Policy, Feb29Policy -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : Feb29Policy -> U64
+        rank = |value| match value {
+            LeapDayOnly => 0
+            Feb28 => 1
+            Mar1 => 2
+        }
+    }
+    Annual := { month : U64, day : U64, feb29 : Feb29Policy }.{
+        is_eq : Annual, Annual -> Bool
+        is_eq = |a, b| a.month == b.month and a.day == b.day and a.feb29 == b.feb29
+    }
+    Countdown := { occurrence : Recurrence.Date, days : U64 }.{
+        is_eq : Countdown, Countdown -> Bool
+        is_eq = |a, b| a.occurrence == b.occurrence and a.days == b.days
+    }
+    Failure := [InvalidToday, InvalidRule, NoLaterDate].{
+        is_eq : Failure, Failure -> Bool
+        is_eq = |a, b| rank(a) == rank(b)
+
+        rank : Failure -> U64
+        rank = |value| match value {
+            InvalidToday => 0
+            InvalidRule => 1
+            NoLaterDate => 2
+        }
+    }
 
     ## True when month and day form a valid Gregorian calendar date (including Feb 29).
     is_valid_rule : Annual -> Bool

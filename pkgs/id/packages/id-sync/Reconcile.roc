@@ -1,6 +1,9 @@
 ## Reconcile offline text edits against a saved base and surface divergent drafts.
 Reconcile := {}.{
-    Conflict := { base : Str, local : Str, remote : Str }.{}
+    Conflict := { base : Str, local : Str, remote : Str }.{
+        is_eq : Conflict, Conflict -> Bool
+        is_eq = |a, b| a.base == b.base and a.local == b.local and a.remote == b.remote
+    }
 
     ## Merge one field at a time. An empty string is ordinary content.
     field : Str, Str, Str -> Try(Str, Conflict)

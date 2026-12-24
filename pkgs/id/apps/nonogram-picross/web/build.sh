@@ -17,3 +17,5 @@ $WASM_TOOLS strip nonogram-picross-web.wasm -o nonogram-picross-web.wasm.strippe
 mv nonogram-picross-web.wasm.stripped nonogram-picross-web.wasm
 $WASM_TOOLS validate nonogram-picross-web.wasm
 echo "Built nonogram-picross-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget nonogram-picross nonogram-picross-web.wasm

@@ -1,0 +1,93 @@
+## The text commands that utility apps built on `Workspace` share: `export`,
+## `history`, `presets`, `undo` and `redo`, with one wording for each outcome.
+##
+## Each function takes the app's own model and returns it updated. The model
+## only needs the fields these commands touch: `workspace : Workspace.State`,
+## `ok : Bool`, `message : Str` and `extra_lines : List(Str)`; any other
+## fields pass through unchanged. The functions carry no type annotations so
+## that Roc infers them for any model with those fields.
+import Workspace
+
+WorkspaceCommands := {}.{
+    ## `export csv`, `export md`, `export json` or `export graph`: the
+    ## exported text goes into `extra_lines`, one line per entry.
+    export = |model, words, app_id| {
+        usage = { ..model, ok: Bool.False, extra_lines: [], message: "Use export csv, export md, export json, or export graph." }
+        if List.len(words) != 2 {
+            usage
+        } else {
+            match word(words, 1) {
+                "csv" => { ..model, ok: Bool.True, extra_lines: Str.split_on(Workspace.to_csv(model.workspace), "\n"), message: "Exported workspace as CSV." }
+                "md" => { ..model, ok: Bool.True, extra_lines: Str.split_on(Workspace.to_markdown(model.workspace), "\n"), message: "Exported workspace as Markdown." }
+                "json" => { ..model, ok: Bool.True, extra_lines: Str.split_on(Workspace.to_json(model.workspace), "\n"), message: "Exported workspace as JSON." }
+                "graph" => {
+                    out = Workspace.to_graph_records(model.workspace, app_id)
+                    rows = if out == "" { ["(no graph records)"] } else { Str.split_on(out, "\n") }
+                    { ..model, ok: Bool.True, extra_lines: rows, message: "Exported workspace as ID-graph records." }
+                }
+                _ => usage
+            }
+        }
+    }
+
+    ## `history` lists recent calculations newest first; `history clear`
+    ## empties the list.
+    history = |model, words| {
+        if List.len(words) == 1 {
+            recent = Workspace.recent_entries(model.workspace)
+            if List.is_empty(recent) {
+                { ..model, ok: Bool.True, extra_lines: ["No history entries."], message: "Run a calculation to record history." }
+            } else {
+                rows = List.map(recent, |e| "#${U64.to_str(e.seq)} ${e.input} -> ${e.summary}")
+                { ..model, ok: Bool.True, extra_lines: rows, message: "${U64.to_str(List.len(recent))} history entry(ies), newest first." }
+            }
+        } else if List.len(words) == 2 and word(words, 1) == "clear" {
+            { ..model, workspace: Workspace.clear_history(model.workspace), ok: Bool.True, extra_lines: [], message: "Cleared history." }
+        } else {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Use history or history clear." }
+        }
+    }
+
+    ## `presets` lists the saved presets.
+    presets = |model, words| {
+        if List.len(words) != 1 {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Use presets with no arguments." }
+        } else {
+            saved = Workspace.list_presets(model.workspace)
+            if List.is_empty(saved) {
+                { ..model, ok: Bool.True, extra_lines: ["No saved presets."], message: "Use preset save <name> to save the current calculation." }
+            } else {
+                rows = List.map(saved, |p| "${p.name}: ${p.input} -> ${p.summary}")
+                { ..model, ok: Bool.True, extra_lines: rows, message: "${U64.to_str(List.len(saved))} saved preset(s)." }
+            }
+        }
+    }
+
+    ## `undo`. `restore(model, workspace, message)` is the app's step that
+    ## re-runs its calculation for the restored input.
+    undo = |model, words, restore| {
+        if List.len(words) != 1 {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Use undo with no arguments." }
+        } else {
+            match Workspace.undo(model.workspace) {
+                Err(NothingToUndo) => { ..model, ok: Bool.False, extra_lines: [], message: "Nothing to undo." }
+                Ok(workspace) => restore(model, workspace, if workspace.active.input == "" { "Undid to empty state." } else { "Undid to ${workspace.active.input}." })
+            }
+        }
+    }
+
+    ## `redo`, the mirror of `undo`.
+    redo = |model, words, restore| {
+        if List.len(words) != 1 {
+            { ..model, ok: Bool.False, extra_lines: [], message: "Use redo with no arguments." }
+        } else {
+            match Workspace.redo(model.workspace) {
+                Err(NothingToRedo) => { ..model, ok: Bool.False, extra_lines: [], message: "Nothing to redo." }
+                Ok(workspace) => restore(model, workspace, if workspace.active.input == "" { "Redid to empty state." } else { "Redid to ${workspace.active.input}." })
+            }
+        }
+    }
+}
+
+word : List(Str), U64 -> Str
+word = |words, index| List.get(words, index) ?? ""

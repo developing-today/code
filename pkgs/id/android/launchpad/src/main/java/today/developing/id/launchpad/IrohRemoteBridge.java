@@ -10,6 +10,7 @@ import org.developingtoday.id.NativeBridge;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -25,8 +26,9 @@ import java.util.regex.Pattern;
 final class IrohRemoteBridge {
     static final String PROTOCOL = "id.iroh/v1";
     static final int MAX_SESSIONS = 4;
-    static final int MAX_MESSAGE_CHARS = 4096;
+    static final int MAX_MESSAGE_CHARS = 8192;
     static final int MAX_FIELD_CHARS = 512;
+    static final int MAX_TEXT_BYTES = 4096;
 
     private static final Pattern FALLBACK_ID_URI =
             Pattern.compile("^id://[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}(?:/[a-zA-Z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]*)?$");
@@ -39,6 +41,9 @@ final class IrohRemoteBridge {
         String validateIdUri(String candidate);
         boolean touch(long sessionId, int action, int pointerId, int x, int y);
         boolean fling(long sessionId, int x, int y, double vx, double vy);
+        boolean text(long sessionId, String text);
+        boolean key(long sessionId, int key);
+        boolean resize(long sessionId, double widthPx, double heightPx, double cellWidthPx, double cellHeightPx);
     }
 
     private static final class NativeTransport implements Transport {
@@ -70,6 +75,24 @@ final class IrohRemoteBridge {
 
         @Override public boolean fling(long sessionId, int x, int y, double vx, double vy) {
             return bridge != null && bridge.nativeFling(sessionId, x, y, vx, vy);
+        }
+
+        @Override public boolean text(long sessionId, String text) {
+            return bridge != null && bridge.nativeText(sessionId, text);
+        }
+
+        @Override public boolean key(long sessionId, int key) {
+            return bridge != null && bridge.nativeKey(sessionId, key);
+        }
+
+        @Override public boolean resize(
+                long sessionId,
+                double widthPx,
+                double heightPx,
+                double cellWidthPx,
+                double cellHeightPx) {
+            return bridge != null
+                    && bridge.nativeResize(sessionId, widthPx, heightPx, cellWidthPx, cellHeightPx);
         }
     }
 
@@ -201,6 +224,9 @@ final class IrohRemoteBridge {
                 case "snapshot" -> handleSnapshot(msg, available);
                 case "touch" -> handleTouch(msg, available);
                 case "fling" -> handleFling(msg, available);
+                case "text" -> handleText(msg, available);
+                case "key" -> handleKey(msg, available);
+                case "resize" -> handleResize(msg, available);
                 case "stop" -> handleStop(msg, available);
                 default -> error("unknown_type");
             };
@@ -306,6 +332,61 @@ final class IrohRemoteBridge {
         boolean accepted = transport.fling(sessionId, x, y, vx, vy);
         return new JSONObject()
                 .put("type", "fling")
+                .put("sessionId", sessionId)
+                .put("accepted", accepted);
+    }
+
+    private JSONObject handleText(JSONObject msg, boolean available) throws JSONException {
+        long sessionId = msg.optLong("sessionId", 0L);
+        if (!available || !activeSessions.contains(sessionId)) {
+            return error("unknown_session");
+        }
+        String text = msg.isNull("text") ? "" : msg.optString("text", "");
+        int utf8Bytes = text.getBytes(StandardCharsets.UTF_8).length;
+        if (utf8Bytes == 0 || utf8Bytes > MAX_TEXT_BYTES) {
+            return error("invalid_text");
+        }
+        boolean accepted = transport.text(sessionId, text);
+        return new JSONObject()
+                .put("type", "text")
+                .put("sessionId", sessionId)
+                .put("accepted", accepted);
+    }
+
+    private JSONObject handleKey(JSONObject msg, boolean available) throws JSONException {
+        long sessionId = msg.optLong("sessionId", 0L);
+        if (!available || !activeSessions.contains(sessionId)) {
+            return error("unknown_session");
+        }
+        int key = msg.optInt("key", -1);
+        if (key < NativeBridge.KEY_ENTER || key > NativeBridge.KEY_LEFT) {
+            return error("invalid_key");
+        }
+        boolean accepted = transport.key(sessionId, key);
+        return new JSONObject()
+                .put("type", "key")
+                .put("sessionId", sessionId)
+                .put("accepted", accepted);
+    }
+
+    private JSONObject handleResize(JSONObject msg, boolean available) throws JSONException {
+        long sessionId = msg.optLong("sessionId", 0L);
+        if (!available || !activeSessions.contains(sessionId)) {
+            return error("unknown_session");
+        }
+        double widthPx = msg.optDouble("widthPx", Double.NaN);
+        double heightPx = msg.optDouble("heightPx", Double.NaN);
+        double cellWidthPx = msg.optDouble("cellWidthPx", Double.NaN);
+        double cellHeightPx = msg.optDouble("cellHeightPx", Double.NaN);
+        if (!Double.isFinite(widthPx) || widthPx <= 0.0
+                || !Double.isFinite(heightPx) || heightPx <= 0.0
+                || !Double.isFinite(cellWidthPx) || cellWidthPx <= 0.0
+                || !Double.isFinite(cellHeightPx) || cellHeightPx <= 0.0) {
+            return error("invalid_resize");
+        }
+        boolean accepted = transport.resize(sessionId, widthPx, heightPx, cellWidthPx, cellHeightPx);
+        return new JSONObject()
+                .put("type", "resize")
                 .put("sessionId", sessionId)
                 .put("accepted", accepted);
     }

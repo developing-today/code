@@ -16,3 +16,5 @@ mv data-schema-format-web.wasm.opt data-schema-format-web.wasm
 $WASM_TOOLS strip data-schema-format-web.wasm -o data-schema-format-web.wasm.stripped
 mv data-schema-format-web.wasm.stripped data-schema-format-web.wasm
 $WASM_TOOLS validate data-schema-format-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget data-schema-format data-schema-format-web.wasm

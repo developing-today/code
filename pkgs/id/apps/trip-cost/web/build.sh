@@ -16,3 +16,5 @@ mv trip-cost-web.wasm.opt trip-cost-web.wasm
 $WASM_TOOLS strip trip-cost-web.wasm -o trip-cost-web.wasm.stripped
 mv trip-cost-web.wasm.stripped trip-cost-web.wasm
 $WASM_TOOLS validate trip-cost-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget trip-cost trip-cost-web.wasm
