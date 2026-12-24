@@ -30,8 +30,9 @@ def adb(*args, **kwargs):
 
 
 def dump(name):
-    out = adb("exec-out", "uiautomator", "dump", "/dev/tty",
-              capture_output=True, text=True).stdout
+    out = adb(
+        "exec-out", "uiautomator", "dump", "/dev/tty", capture_output=True, text=True
+    ).stdout
     with open(os.path.join(WORKSPACE, name), "w") as fh:
         fh.write(out)
     return out
@@ -39,7 +40,8 @@ def dump(name):
 
 def center(xml, pred):
     for match in re.finditer(
-            r'<node[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*>', xml):
+        r'<node[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"[^>]*>', xml
+    ):
         if pred(match.group(0)):
             x1, y1, x2, y2 = (int(match.group(i)) for i in range(1, 5))
             return (x1 + x2) // 2, (y1 + y2) // 2
@@ -52,14 +54,32 @@ def tap(point):
 
 def main():
     if len(sys.argv) != 2:
-        print("usage: emulator_search_check.py \"<query>\"")
+        print('usage: emulator_search_check.py "<query>"')
         return 1
     query = sys.argv[1]
 
-    xml = dump("ui-step1.xml")
-    field = center(xml, lambda n: "android.widget.EditText" in n)
+    deadline = time.time() + 60
+    field = None
+    while time.time() < deadline:
+        xml = dump("ui-step1.xml")
+        field = center(xml, lambda n: "android.widget.EditText" in n)
+        if field:
+            break
+
+        wait_button = center(
+            xml,
+            lambda n: (
+                "android:id/aerr_wait" in n
+                or ("android.widget.Button" in n and 'text="wait"' in n.lower())
+            ),
+        )
+        if wait_button:
+            print("Emulator launcher is not responding; asking Android to wait.")
+            tap(wait_button)
+        time.sleep(2)
+
     if not field:
-        print("EditText not found")
+        print("EditText not found after waiting for the app screen")
         return 1
     tap(field)
     adb("shell", "input", "text", query.replace(" ", "%s"), check=True)
@@ -70,8 +90,11 @@ def main():
     # reports the transformed text ("SEARCH"), so match loosely.
     button = center(
         xml,
-        lambda n: "android.widget.Button" in n
-        and re.search(r'text="search"', n, re.IGNORECASE) is not None)
+        lambda n: (
+            "android.widget.Button" in n
+            and re.search(r'text="search"', n, re.IGNORECASE) is not None
+        ),
+    )
     if not button:
         print("Search button not found")
         return 1
