@@ -200,7 +200,7 @@ proptest! {
         if let Some(first) = tree.blocks.first() {
             let hoisted = hoisted_entries(&tree, &first.id).unwrap();
             prop_assert_eq!(hoisted[0].depth, 0);
-            prop_assert_eq!(hoisted[0].block.id, first.id);
+            prop_assert_eq!(&hoisted[0].block.id, &first.id);
             prop_assert_eq!(hoisted.len(), 1 + first.children.len());
         }
     }
