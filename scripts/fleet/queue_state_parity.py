@@ -141,11 +141,23 @@ def task_status_counts(
         if type(task_id) is not int or task_id not in expected or task_id in found:
             raise ParityError("task status query returned an unexpected task key")
         found.add(task_id)
-        label = status if isinstance(status, str) and status else "unknown"
+        label = status if status in (
+            "queued", "claimed", "parked", "blocked", "done", "failed", "cancelled"
+        ) else "unknown"
         counts[label] = counts.get(label, 0) + 1
     if found != expected:
         counts["missing"] = len(expected - found)
     return counts
+
+
+def read_status_counts(
+    ids: list[int], read: Callable[[str], list[dict[str, object]]]
+) -> dict[str, int]:
+    """Keep IN lists bounded and avoid queries for empty differences."""
+    rows = []
+    for i in range(0, len(ids), 500):
+        rows.extend(read(status_query(ids[i : i + 500])))
+    return task_status_counts(ids, rows)
 
 
 def application_tables(names: list[str]) -> list[str]:
@@ -367,7 +379,9 @@ def _keys_from_turso(rows: list[list[object]]) -> list[int]:
 
 
 def _task_statuses_from_d1(rows: list[dict[str, object]]) -> list[dict[str, object]]:
-    return [row for row in rows if "task_id" in row and "status" in row]
+    if any("task_id" not in row or "status" not in row for row in rows):
+        raise ParityError("D1 task status query returned a malformed row")
+    return rows
 
 
 def _task_statuses_from_turso(rows: list[list[object]]) -> list[dict[str, object]]:
@@ -375,12 +389,11 @@ def _task_statuses_from_turso(rows: list[list[object]]) -> list[dict[str, object
         raise ParityError("Turso task status query returned a malformed row")
     out = []
     for task_id, status in rows:
-        try:
-            parsed_id = int(task_id)
-        except (TypeError, ValueError):
-            raise ParityError(
-                "Turso task status query returned a malformed key"
-            ) from None
+        if type(task_id) is not int and not (
+            isinstance(task_id, str) and re.fullmatch(r"[0-9]{1,19}", task_id)
+        ):
+            raise ParityError("Turso task status query returned a malformed key")
+        parsed_id = int(task_id)
         out.append({"task_id": parsed_id, "status": status})
     return out
 
@@ -523,23 +536,22 @@ def build_report(
         d1_lease_set, turso_lease_set = set(d1_lease_ids), set(turso_lease_ids)
         d1_only_ids = sorted(d1_lease_set - turso_lease_set)
         turso_only_ids = sorted(turso_lease_set - d1_lease_set)
-        d1_rows = (
-            _task_statuses_from_d1(_read_d1(status_query(d1_only_ids), d1_token, post))
-            if d1_only_ids
-            else []
-        )
-        turso_rows = (
-            _task_statuses_from_turso(
-                _read_turso(status_query(turso_only_ids), turso_token, post)
-            )
-            if turso_only_ids
-            else []
-        )
+
+        def d1_statuses(sql: str) -> list[dict[str, object]]:
+            return _task_statuses_from_d1(_read_d1(sql, d1_token, post))
+
+        def turso_statuses(sql: str) -> list[dict[str, object]]:
+            return _task_statuses_from_turso(_read_turso(sql, turso_token, post))
+
         lease_identity = compare_lease_identity(
             d1_lease_ids,
             turso_lease_ids,
-            task_status_counts(d1_only_ids, d1_rows),
-            task_status_counts(turso_only_ids, turso_rows),
+            read_status_counts(d1_only_ids, d1_statuses),
+            read_status_counts(turso_only_ids, turso_statuses),
+        )
+        # A stale Turso lease may reference a task already completed on D1.
+        lease_identity["turso_only_task_statuses_on_d1"] = read_status_counts(
+            turso_only_ids, d1_statuses
         )
     else:
         lease_identity = None
