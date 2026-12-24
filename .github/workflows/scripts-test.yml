@@ -164,6 +164,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run fleet-feed-db-first/pm-workers-edition/sso-relying-party/atlas-benchmark-harness tests (#5006 #9079 #9086 #9133 lane-MX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_fleet_feed_db_first_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_workers_edition_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_sso_relying_party_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_benchmark_harness_guard.py' -v
+          python3 scripts/pm_fleet_feed_db_first_guard.py
+          python3 scripts/pm_workers_edition_guard.py
+          python3 scripts/sso_relying_party_guard.py
+          python3 scripts/atlas_benchmark_harness_guard.py
       - name: Run server-switch-probe/conformance-completeness/typed-cap-version/three-pane-resize tests (#26243 #26124 #26114 #26048 lane-MT)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_server_switch_probe_guard.py' -v
