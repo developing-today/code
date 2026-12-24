@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-LW priority/low tranche 26 guards (#1888 #1890 #3142 #8821)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_mcpx_docs_book_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_mcpx_docs_platform_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_supabase_migration_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_ai_gateway_scope_guard.py' -v
+          python3 scripts/mcpx_docs_book_guard.py
+          python3 scripts/mcpx_docs_platform_guard.py
+          python3 scripts/pm_supabase_migration_guard.py
+          python3 scripts/ai_gateway_scope_guard.py
+          echo LANE-LW-VERIFY-PASS
       - name: lane-MO priority/high tranche 23 guards (#9209 #9208 #9517 #9465)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_lease_renewal_expiry_guard.py' -v
