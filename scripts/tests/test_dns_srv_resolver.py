@@ -49,7 +49,7 @@ class SrvResolverTests(unittest.TestCase):
             record(0, 0, "zero.example."),
             record(0, 100, "weighted.example."),
         ]
-        ordered = order_targets(records, randbelow=lambda n: 1)
+        ordered = order_targets(records, randbelow=lambda n: min(1, n - 1))
         self.assertEqual(ordered[0]["target"], "weighted.example.")
 
     def test_all_zero_weights_still_order(self):
