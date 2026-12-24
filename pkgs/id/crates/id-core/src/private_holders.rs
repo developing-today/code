@@ -230,7 +230,7 @@ impl Wire {
             self.truncated,
             self.timestamp_secs,
         ))
-        .map_err(|_| PrivateHolderError::Malformed)
+        .map_err(|_error| PrivateHolderError::Malformed)
     }
 
     fn sign(&mut self, signer: &SigningKey) -> Result<(), PrivateHolderError> {
@@ -239,7 +239,7 @@ impl Wire {
     }
 
     fn encode(&self) -> Result<Vec<u8>, PrivateHolderError> {
-        let payload = postcard::to_allocvec(self).map_err(|_| PrivateHolderError::Malformed)?;
+        let payload = postcard::to_allocvec(self).map_err(|_error| PrivateHolderError::Malformed)?;
         let mut frame = Vec::with_capacity(PRIVATE_HOLDER_FRAME_MAGIC.len() + payload.len());
         frame.extend_from_slice(PRIVATE_HOLDER_FRAME_MAGIC);
         frame.extend_from_slice(&payload);
@@ -262,8 +262,8 @@ impl Wire {
         let payload = frame
             .strip_prefix(PRIVATE_HOLDER_FRAME_MAGIC)
             .ok_or(PrivateHolderError::NotAFrame)?;
-        let (wire, rest) =
-            postcard::take_from_bytes::<Self>(payload).map_err(|_| PrivateHolderError::Malformed)?;
+        let (wire, rest) = postcard::take_from_bytes::<Self>(payload)
+            .map_err(|_error| PrivateHolderError::Malformed)?;
         if !rest.is_empty() {
             return Err(PrivateHolderError::Malformed);
         }
@@ -365,12 +365,12 @@ pub fn open(
         });
     }
     let verifying_key = VerifyingKey::from_bytes(wire.node_id.as_bytes())
-        .map_err(|_| PrivateHolderError::BadSignature)?;
+        .map_err(|_error| PrivateHolderError::BadSignature)?;
     let signature =
-        Signature::from_slice(&wire.signature).map_err(|_| PrivateHolderError::BadSignature)?;
+        Signature::from_slice(&wire.signature).map_err(|_error| PrivateHolderError::BadSignature)?;
     verifying_key
         .verify_strict(&wire.signing_bytes()?, &signature)
-        .map_err(|_| PrivateHolderError::BadSignature)?;
+        .map_err(|_error| PrivateHolderError::BadSignature)?;
 
     let ranges: Vec<(Hash, HeldRanges)> = wire
         .entries
@@ -389,7 +389,11 @@ pub fn open(
 
 /// The holders of `hash` in the private world `key` names, freshest first.
 #[must_use]
-pub fn private_holders(table: &ProviderTable, key: &WorldHolderKey, hash: &Hash) -> Vec<HolderEntry> {
+pub fn private_holders(
+    table: &ProviderTable,
+    key: &WorldHolderKey,
+    hash: &Hash,
+) -> Vec<HolderEntry> {
     table.holders(Some(&key.world_label()), &key.blind(hash))
 }
 
@@ -418,7 +422,7 @@ pub struct PrivateHolderInbox {
 impl PrivateHolderInbox {
     /// An inbox for the world `current` names, feeding `table`.
     #[must_use]
-    pub fn new(current: WorldHolderKey, table: ProviderTable) -> Self {
+    pub const fn new(current: WorldHolderKey, table: ProviderTable) -> Self {
         Self {
             current,
             previous: None,
@@ -456,7 +460,7 @@ impl PrivateHolderInbox {
         if let Some(previous) = &self.previous {
             found.extend(private_holders(&self.table, previous, hash));
         }
-        found.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
+        found.sort_by_key(|entry| std::cmp::Reverse(entry.last_seen));
         found
     }
 
@@ -475,20 +479,12 @@ impl PrivateHolderInbox {
         now_secs: u64,
         now: Instant,
     ) -> Result<Ingested, PrivateHolderError> {
-        let announcement = match open(&self.current, frame, now_secs) {
-            Ok(announcement) => announcement,
-            Err(PrivateHolderError::NotForThisWorld) if self.previous.is_some() => {
-                let previous = self.previous.as_ref().ok_or(PrivateHolderError::NotForThisWorld)?;
-                open(previous, frame, now_secs)?
+        let (announcement, epoch) = match (open(&self.current, frame, now_secs), &self.previous) {
+            (Ok(announcement), _) => (announcement, self.current.epoch()),
+            (Err(PrivateHolderError::NotForThisWorld), Some(previous)) => {
+                (open(previous, frame, now_secs)?, previous.epoch())
             }
-            Err(error) => return Err(error),
-        };
-        let epoch = if announcement.world.as_deref() == Some(self.current.world_label().as_str()) {
-            self.current.epoch()
-        } else {
-            self.previous
-                .as_ref()
-                .map_or(self.current.epoch(), WorldHolderKey::epoch)
+            (Err(error), _) => return Err(error),
         };
         let slot = (epoch, *announcement.node_id.as_bytes());
         if let Some(last) = self.last_seen.get(&slot) {
@@ -556,7 +552,10 @@ mod tests {
         let frame = seal(
             &key,
             &signer(7),
-            [(hash(1), HeldRanges::Complete), (hash(2), HeldRanges::Ranges(vec![(0, 64)]))],
+            [
+                (hash(1), HeldRanges::Complete),
+                (hash(2), HeldRanges::Ranges(vec![(0, 64)])),
+            ],
             NOW,
         )
         .unwrap();
@@ -596,9 +595,15 @@ mod tests {
         assert!(!format!("{one:?}").contains(&format!("{:?}", one.epoch_key)));
 
         let frame = seal(&one, &signer(7), [(hash(1), HeldRanges::Complete)], NOW).unwrap();
-        assert_eq!(open(&two, &frame, NOW), Err(PrivateHolderError::NotForThisWorld));
+        assert_eq!(
+            open(&two, &frame, NOW),
+            Err(PrivateHolderError::NotForThisWorld)
+        );
         let stranger = WorldHolderKey::derive(&[43; 32], 1);
-        assert_eq!(open(&stranger, &frame, NOW), Err(PrivateHolderError::NotForThisWorld));
+        assert_eq!(
+            open(&stranger, &frame, NOW),
+            Err(PrivateHolderError::NotForThisWorld)
+        );
     }
 
     #[test]
@@ -610,21 +615,36 @@ mod tests {
         forged.node_id = node(8);
         let mut bytes = PRIVATE_HOLDER_FRAME_MAGIC.to_vec();
         bytes.extend(postcard::to_allocvec(&forged).unwrap());
-        assert_eq!(open(&key, &bytes, NOW), Err(PrivateHolderError::BadSignature));
+        assert_eq!(
+            open(&key, &bytes, NOW),
+            Err(PrivateHolderError::BadSignature)
+        );
 
         let mut moved = wire(&frame);
         moved.timestamp_secs += 1;
         moved.truncated = true;
         let mut bytes = PRIVATE_HOLDER_FRAME_MAGIC.to_vec();
         bytes.extend(postcard::to_allocvec(&moved).unwrap());
-        assert_eq!(open(&key, &bytes, NOW), Err(PrivateHolderError::BadSignature));
+        assert_eq!(
+            open(&key, &bytes, NOW),
+            Err(PrivateHolderError::BadSignature)
+        );
 
         let mut trailing = frame.clone();
         trailing.push(0);
-        assert_eq!(open(&key, &trailing, NOW), Err(PrivateHolderError::Malformed));
-        assert_eq!(open(&key, &frame[1..], NOW), Err(PrivateHolderError::NotAFrame));
+        assert_eq!(
+            open(&key, &trailing, NOW),
+            Err(PrivateHolderError::Malformed)
+        );
+        assert_eq!(
+            open(&key, &frame[1..], NOW),
+            Err(PrivateHolderError::NotAFrame)
+        );
         let huge = vec![0; MAX_PRIVATE_HOLDER_FRAME_BYTES + 1];
-        assert!(matches!(open(&key, &huge, NOW), Err(PrivateHolderError::FrameTooLarge { .. })));
+        assert!(matches!(
+            open(&key, &huge, NOW),
+            Err(PrivateHolderError::FrameTooLarge { .. })
+        ));
 
         let mut future = wire(&frame);
         future.version = 2;
@@ -640,7 +660,10 @@ mod tests {
         let frame = seal(
             &key,
             &signer(7),
-            [(hash(1), HeldRanges::Complete), (hash(2), HeldRanges::Complete)],
+            [
+                (hash(1), HeldRanges::Complete),
+                (hash(2), HeldRanges::Complete),
+            ],
             NOW,
         )
         .unwrap();
@@ -659,14 +682,25 @@ mod tests {
             Err(PrivateHolderError::BadRanges)
         );
         assert_eq!(
-            seal(&key, &signer(7), [(hash(1), HeldRanges::Ranges(Vec::new()))], NOW),
+            seal(
+                &key,
+                &signer(7),
+                [(hash(1), HeldRanges::Ranges(Vec::new()))],
+                NOW
+            ),
             Err(PrivateHolderError::BadRanges)
         );
 
         let skew = STALE_THRESHOLD.as_secs();
         assert!(open(&key, &frame, NOW + skew).is_ok());
-        assert!(matches!(open(&key, &frame, NOW + skew + 1), Err(PrivateHolderError::NotFresh { .. })));
-        assert!(matches!(open(&key, &frame, NOW - skew - 1), Err(PrivateHolderError::NotFresh { .. })));
+        assert!(matches!(
+            open(&key, &frame, NOW + skew + 1),
+            Err(PrivateHolderError::NotFresh { .. })
+        ));
+        assert!(matches!(
+            open(&key, &frame, NOW - skew - 1),
+            Err(PrivateHolderError::NotFresh { .. })
+        ));
     }
 
     #[test]
@@ -686,7 +720,10 @@ mod tests {
         let twice = seal(
             &key,
             &signer(7),
-            [(hash(1), HeldRanges::Unknown), (hash(1), HeldRanges::Complete)],
+            [
+                (hash(1), HeldRanges::Unknown),
+                (hash(1), HeldRanges::Complete),
+            ],
             NOW,
         )
         .unwrap();
@@ -699,23 +736,59 @@ mod tests {
         let first = seal(&key(1), &signer(7), [(hash(1), HeldRanges::Complete)], NOW).unwrap();
         let got = inbox.ingest(&first, NOW, Instant::now()).unwrap();
         assert_eq!((got.node_id, got.epoch, got.entries), (node(7), 1, 1));
-        assert_eq!(inbox.ingest(&first, NOW, Instant::now()), Err(PrivateHolderError::Replay));
+        assert_eq!(
+            inbox.ingest(&first, NOW, Instant::now()),
+            Err(PrivateHolderError::Replay)
+        );
 
-        let newer = seal(&key(1), &signer(7), [(hash(2), HeldRanges::Complete)], NOW + 1).unwrap();
+        let newer = seal(
+            &key(1),
+            &signer(7),
+            [(hash(2), HeldRanges::Complete)],
+            NOW + 1,
+        )
+        .unwrap();
         inbox.ingest(&newer, NOW + 1, Instant::now()).unwrap();
-        assert!(inbox.holders(&hash(1)).is_empty(), "a complete frame replaces holdings");
+        assert!(
+            inbox.holders(&hash(1)).is_empty(),
+            "a complete frame replaces holdings"
+        );
         assert_eq!(inbox.holders(&hash(2)).len(), 1);
 
         inbox.rotate(key(2));
         assert_eq!(inbox.current().epoch(), 2);
-        let late = seal(&key(1), &signer(8), [(hash(3), HeldRanges::Complete)], NOW + 2).unwrap();
-        assert_eq!(inbox.ingest(&late, NOW + 2, Instant::now()).unwrap().epoch, 1);
-        let fresh = seal(&key(2), &signer(9), [(hash(3), HeldRanges::Complete)], NOW + 2).unwrap();
-        assert_eq!(inbox.ingest(&fresh, NOW + 2, Instant::now()).unwrap().epoch, 2);
+        let late = seal(
+            &key(1),
+            &signer(8),
+            [(hash(3), HeldRanges::Complete)],
+            NOW + 2,
+        )
+        .unwrap();
+        assert_eq!(
+            inbox.ingest(&late, NOW + 2, Instant::now()).unwrap().epoch,
+            1
+        );
+        let fresh = seal(
+            &key(2),
+            &signer(9),
+            [(hash(3), HeldRanges::Complete)],
+            NOW + 2,
+        )
+        .unwrap();
+        assert_eq!(
+            inbox.ingest(&fresh, NOW + 2, Instant::now()).unwrap().epoch,
+            2
+        );
         assert_eq!(inbox.holders(&hash(3)).len(), 2);
 
         inbox.rotate(key(3));
-        let old = seal(&key(1), &signer(10), [(hash(4), HeldRanges::Complete)], NOW + 3).unwrap();
+        let old = seal(
+            &key(1),
+            &signer(10),
+            [(hash(4), HeldRanges::Complete)],
+            NOW + 3,
+        )
+        .unwrap();
         assert_eq!(
             inbox.ingest(&old, NOW + 3, Instant::now()),
             Err(PrivateHolderError::NotForThisWorld)
@@ -731,10 +804,21 @@ mod tests {
             inbox.last_seen.insert(slot, NOW);
         }
         let newcomer = seal(&key(1), &signer(7), [(hash(1), HeldRanges::Complete)], NOW).unwrap();
-        assert_eq!(inbox.ingest(&newcomer, NOW, Instant::now()), Err(PrivateHolderError::InboxFull));
+        assert_eq!(
+            inbox.ingest(&newcomer, NOW, Instant::now()),
+            Err(PrivateHolderError::InboxFull)
+        );
 
-        let later = seal(&key(1), &signer(7), [(hash(1), HeldRanges::Complete)], NOW + skew + 1).unwrap();
-        inbox.ingest(&later, NOW + skew + 1, Instant::now()).unwrap();
+        let later = seal(
+            &key(1),
+            &signer(7),
+            [(hash(1), HeldRanges::Complete)],
+            NOW + skew + 1,
+        )
+        .unwrap();
+        inbox
+            .ingest(&later, NOW + skew + 1, Instant::now())
+            .unwrap();
         assert_eq!(inbox.tracked(), MAX_PEERS);
     }
 
