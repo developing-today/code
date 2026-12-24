@@ -362,11 +362,53 @@ test("a D1 ingest reads an accepted event's decision in one round trip (#29749)"
     outcomes.map((o) => o.kind),
     Array(9).fill("accepted"),
   );
-  // Per event: the decision probe, the append's state read and its
-  // write batch, and the release check, plus one for the batch.
-  // Before the probe this was 91 (#29749), and 46 before the append
-  // read its proof and head together (#29755).
-  assert.ok(trips <= 9 * 4 + 1, `${trips} round trips for 9 accepted events`);
+  // Per event: the decision probe and the guarded write, plus one for
+  // the batch. Before the probe this was 91 (#29749), 46 before the
+  // append read its proof and head together (#29755), and 37 before
+  // the append reused the probe's read and skipped an empty release
+  // drain (#29880).
+  assert.ok(trips <= 9 * 2 + 1, `${trips} round trips for 9 accepted events`);
+});
+
+test("a D1 append decided from its probe notices the store moved and still releases (#29880)", async () => {
+  const inner = fakeD1Binding();
+  const queries = new WeakMap<D1BoundStatement, string>();
+  const other = new D1BridgeStore(inner);
+  let interleave: (() => Promise<void>) | null = null;
+  let guarded = 0;
+  const racing: D1Binding = {
+    prepare(query: string) {
+      const statement = inner.prepare(query);
+      queries.set(statement, query);
+      return statement;
+    },
+    async batch<T>(statements: D1BoundStatement[]) {
+      if (queries.get(statements[0])?.includes("INSERT INTO bridge_append_guard")) {
+        guarded += 1;
+        const run = interleave;
+        interleave = null;
+        // Another writer lands between the probe and the write.
+        if (run) await run();
+      }
+      return inner.batch<T>(statements);
+    },
+  };
+  const key = await importIdKey(new Uint8Array(32).fill(49));
+  const first = await signEvent(key, { seq: 0, kind: "message" });
+  const second = await signEvent(key, { seq: 1, backlink: first.idBytes, kind: "message" });
+  const d1 = new D1BridgeStore(racing);
+  await d1.ensureSchema();
+  // While the first event is being written, its successor arrives
+  // and waits for it: the write must see that and release it.
+  interleave = async () => {
+    assert.equal((await other.ingestBatch([second], 1_000))[0].kind, "waiting");
+  };
+  const [outcome] = await d1.ingestBatch([first], 1_000);
+  assert.ok(guarded >= 1);
+  assert.equal(outcome.kind, "accepted");
+  assert.deepEqual(outcome.kind === "accepted" ? outcome.released : null, [second.id]);
+  assert.deepEqual(await d1.chainHead(key.publicHex), { next_seq: 2, head: second.id });
+  assert.equal(await d1.waitingCount(), 0);
 });
 
 test("parity: a pull page over many authors reads them in groups and matches the DO store (#29765)", async () => {
