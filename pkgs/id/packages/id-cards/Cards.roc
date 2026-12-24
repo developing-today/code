@@ -91,8 +91,8 @@ Cards := {}.{
     ## Read a card written with `name_in`'s alphabets, in either case, with
     ## `10` accepted for the rank letter `T`.
     parse_in : Str, List(U8), List(U8) -> Try(U64, [NotACard])
-    parse_in = |text, ranks, suits| {
-        bytes = List.map(Str.to_utf8(text), |b| if b >= 97 and b <= 122 { b - 32 } else { b })
+    parse_in = |written, ranks, suits| {
+        bytes = List.map(Str.to_utf8(written), |b| if b >= 97 and b <= 122 { b - 32 } else { b })
         len = List.len(bytes)
         rank_bytes = List.take_first(bytes, if len > 0 { len - 1 } else { 0 })
         st = position(suits, List.last(bytes) ?? 0)
