@@ -9,7 +9,7 @@ const record=points=>({phase:'lost',score:points,app_result:{app_id:appId,result
   score:points,players:['pilot'],outcome:'game_over'}})
 function completed(points){
   const session=new RunSession({appId,buildSha256:'a'.repeat(64),seed:7n,
-    participants:[{seat:1,playerId:owner}],guest:{records:()=>record(points)}})
+    participants:[{seat:1,playerId:owner}],getRecords:()=>record(points)})
   session.start()
   session.end({reason:'game_over'})
   const bundle=session.exportBundle()
