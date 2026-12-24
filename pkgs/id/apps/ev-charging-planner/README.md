@@ -20,3 +20,9 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Manifest Metadata (`app.toml`)
+
+- **App ID & Route:** `ev-charging-planner` (`version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/ev-charging-planner`, `wasm_bundle = "web/ev-charging-planner-web.wasm"`).
+- **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
+- **Purity, Wants & Tests:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and includes 24 inline `expect` tests).

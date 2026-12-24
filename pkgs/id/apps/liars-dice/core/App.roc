@@ -1,6 +1,9 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
+import lib.RocList
+import hash.Sha256
 
 ## liars-dice: Liar's Dice for 2 to 6 seats with per-viewer views and
 ## committed dice.
@@ -161,7 +164,7 @@ handle_as = |model, who| {
 
 handle_seats : Model, Str -> Model
 handle_seats = |model, text| {
-    n = parse_u64_or(text, 0)
+    n = RocText.digits_u64_or(text, 19, 0)
     if model.round != 1 or model.phase != "roll" or List.any(model.seats, |s| s.commit != "") {
         fail(model, "seats_fixed_once_rolling_starts")
     } else if n < 2 or n > max_seats {
@@ -212,8 +215,8 @@ handle_roll = |model, salt| {
 
 handle_bid : Model, Str, Str -> Model
 handle_bid = |model, qty_text, face_text| {
-    qty = parse_u64_or(qty_text, 0)
-    face = parse_u64_or(face_text, 0)
+    qty = RocText.digits_u64_or(qty_text, 19, 0)
+    face = RocText.digits_u64_or(face_text, 19, 0)
     bidder = seat_at(model, model.turn)
     if model.phase != "bid" {
         fail(model, "not_bidding")
@@ -341,7 +344,7 @@ dice_from = |bytes, count, acc, idx| {
 }
 
 commitment : Str, U64, List(U64) -> Str
-commitment = |salt, round, dice| sha256_hex(Str.to_utf8("${salt}|${U64.to_str(round)}|${dice_text(dice)}"))
+commitment = |salt, round, dice| Sha256.hash_bytes(Str.to_utf8("${salt}|${U64.to_str(round)}|${dice_text(dice)}"))
 
 dice_text : List(U64) -> Str
 dice_text = |dice| Str.join_with(List.map(dice, |d| U64.to_str(d)), ",")
@@ -697,18 +700,6 @@ sha_blocks = |hs, padded, offset| {
     }
 }
 
-hex_digits : List(U8)
-hex_digits = Str.to_utf8("0123456789abcdef")
-
-word_hex : U64 -> List(U8)
-word_hex = |word| List.map([28, 24, 20, 16, 12, 8, 4, 0], |s| List.get(hex_digits, U64.bitwise_and(U64.shr_zf_wrap(word, s), 15)) ?? 48)
-
-sha256_hex : List(U8) -> Str
-sha256_hex = |bytes| {
-    hs = sha_blocks(sha_h0, sha_pad(bytes), 0)
-    bytes_to_str(List.fold(hs, [], |acc, w| List.concat(acc, word_hex(w))))
-}
-
 ## The 32 digest bytes of SHA-256.
 sha256_bytes : List(U8) -> List(U8)
 sha256_bytes = |bytes| {
@@ -720,61 +711,16 @@ sha256_bytes = |bytes| {
 
 ## The numbers 0 to n - 1.
 seq : U64 -> List(U64)
-seq = |n| seq_into([], n)
-
-seq_into : List(U64), U64 -> List(U64)
-seq_into = |acc, n| {
-    i = List.len(acc)
-    if i >= n { acc } else { seq_into(List.append(acc, i), n) }
-}
+seq = |n| RocList.indices(n)
 
 short_commit : Str -> Str
-short_commit = |commit| bytes_to_str(List.take_first(Str.to_utf8(commit), 16))
+short_commit = |commit| RocText.text_of(List.take_first(Str.to_utf8(commit), 16))
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
 
-digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
-digits = |bytes, start, count| {
-    if count > 19 or start + count > List.len(bytes) {
-        { ok: Bool.False, value: 0 }
-    } else {
-        List.fold(List.sublist(bytes, { start: start, len: count }), { ok: Bool.True, value: 0 }, |acc, b| {
-            if acc.ok and b >= 48 and b <= 57 {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
-            } else {
-                { ok: Bool.False, value: 0 }
-            }
-        })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 19 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
-    }
-}
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_array_or : RocJson, Str -> List(RocJson)
 json_array_or = |obj, key| match RocJson.get(obj, key) {
@@ -824,8 +770,8 @@ play_out = |model, fuel| {
 }
 
 # SHA-256 matches the FIPS 180-2 vectors.
-expect sha256_hex(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-expect sha256_hex([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+expect Sha256.hash_bytes(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+expect Sha256.hash_bytes([]) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 expect List.len(sha256_bytes(Str.to_utf8("abc"))) == 32 and List.first(sha256_bytes(Str.to_utf8("abc"))) == Ok(186)
 
 # Rolling needs a valid salt, a seat, and happens once per round.
@@ -846,7 +792,7 @@ expect {
     and List.len(p1.dice) == 5
     and List.all(List.concat(p1.dice, p2.dice), |d| d >= 1 and d <= 6)
     and p1.dice == roll_dice(0, 1, "p1", "salt-one-11", 5)
-    and p1.commit == sha256_hex(Str.to_utf8("salt-one-11|1|${dice_text(p1.dice)}"))
+    and p1.commit == Sha256.hash_bytes(Str.to_utf8("salt-one-11|1|${dice_text(p1.dice)}"))
     and p2.commit == commitment("salt-two-22", 1, p2.dice)
     and Str.ends_with(rolled.last_msg, " BID p1 opens")
     and List.any(rolled.journal, |e| e == "p1 committed ${p1.commit}")

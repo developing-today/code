@@ -2,6 +2,7 @@ import lib.RocCap
 import kit.Record
 import kit.Tape
 import rng.Rng
+import lib.RocList
 
 # Maze Race: beat the solver ghost through a seeded perfect maze.
 #
@@ -47,17 +48,11 @@ max_path = 1200
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## ---- maze ------------------------------------------------------------------------
 
@@ -113,7 +108,7 @@ carve = |difficulty, s|
         s
     } else {
         top = List.last(s.stack) ?? 0
-        fresh = List.keep_if(List.map(indices(4), |dir| neighbour(difficulty, top, dir)), |n| n != missing and !(List.get(s.seen, n) ?? Bool.True))
+        fresh = List.keep_if(List.map(RocList.indices(4), |dir| neighbour(difficulty, top, dir)), |n| n != missing and !(List.get(s.seen, n) ?? Bool.True))
         if List.is_empty(fresh) {
             carve(difficulty, { ..s, stack: List.take_first(s.stack, List.len(s.stack) - 1) })
         } else {
@@ -153,7 +148,7 @@ spread = |difficulty, clear, s|
     } else {
         grown = List.fold(s.frontier, { dist: s.dist, frontier: [] }, |acc, f| {
             here = List.get(acc.dist, f) ?? 0
-            List.fold(indices(4), acc, |inner, dir| {
+            List.fold(RocList.indices(4), acc, |inner, dir| {
                 n = reach(difficulty, clear, f, dir)
                 if n != missing and (List.get(inner.dist, n) ?? 0) == missing {
                     { dist: List.set(inner.dist, n, here + 1) ?? inner.dist, frontier: List.append(inner.frontier, n) }
@@ -178,7 +173,7 @@ walk = |difficulty, clear, dist, from_cell, acc| {
     if here == 0 or here == missing {
         acc
     } else {
-        ahead = List.keep_if(List.map(indices(4), |dir| reach(difficulty, clear, from_cell, dir)), |n| n != missing and (List.get(dist, n) ?? missing) + 1 == here)
+        ahead = List.keep_if(List.map(RocList.indices(4), |dir| reach(difficulty, clear, from_cell, dir)), |n| n != missing and (List.get(dist, n) ?? missing) + 1 == here)
         n = List.first(ahead) ?? from_cell
         if n == from_cell { acc } else { walk(difficulty, clear, dist, n, List.append(acc, n)) }
     }
@@ -215,7 +210,7 @@ init = |seed| start(seed, 2)
 ## ---- play ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ghost_steps : Model -> U64
 ghost_steps = |m| {
@@ -248,7 +243,7 @@ stride = |m, key| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -290,7 +285,7 @@ glyph = |m, i| {
 board : Model -> Str
 board = |m| {
     w = map_width(m.difficulty)
-    Str.join_with(List.map(indices(map_height(m.difficulty)), |y| Str.join_with(List.map(indices(w), |x| glyph(m, y * w + x)), "")), "\n")
+    Str.join_with(List.map(RocList.indices(map_height(m.difficulty)), |y| Str.join_with(List.map(RocList.indices(w), |x| glyph(m, y * w + x)), "")), "\n")
 }
 
 ## The message line is worked out from the state, so a replay shows the same.

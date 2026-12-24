@@ -1,10 +1,12 @@
 app [program] {
     pf: platform "../../../examples/roc-stdio/platform.roc",
     game: "../game/main.roc",
+    midway: "../../../packages/id-midway-kit/package.roc",
     lib: "../../../examples/roc-world/package.roc",
 }
 
 import game.Game
+import midway.Inspect
 import lib.RocText
 
 # Line-oriented native `roc-stdio` entrypoint for go.
@@ -17,46 +19,22 @@ Model : {
     reply : Str,
 }
 
-program = { init, update, view }
-
 g_turn : Game.State -> Str
 g_turn = |g| g.turn
 
 summary : Game.State -> Str
 summary = |g| "turn=${g.turn} plays=${g.plays.to_str()}"
 
+seat : Game.State -> U64
+seat = |g| if g_turn(g) == "X" { 1 } else { 2 }
+
+program = Inspect.stdio_turns(Game.program, "go", summary, seat)
+
 init : U64 -> Model
-init = |seed| {
-    g = (Game.program.init)(seed)
-    { game: g, reply: "READY go ${summary(g)}" }
-}
+init = |seed| (program.init)(seed)
 
 update : Model, Str -> Model
-update = |model, raw_line| {
-    line = RocText.trim(raw_line)
-    if line == "" {
-        { game: model.game, reply: "OK go ${summary(model.game)}" }
-    } else if line == "quit" or line == "exit" {
-        { game: model.game, reply: "BYE go ${summary(model.game)}" }
-    } else if line == "records" or line == "state" {
-        { game: model.game, reply: (Game.program.records)(model.game) }
-    } else if line == "reset" or line == "RESET" {
-        next = (Game.program.update)(model.game, 1, "reset")
-        { game: next, reply: "RESET go ${summary(next)}" }
-    } else {
-        pid = if g_turn(model.game) == "X" { 1 } else { 2 }
-        before = (Game.program.snapshot)(model.game)
-        next = (Game.program.update)(model.game, pid, line)
-        if (Game.program.snapshot)(next) != before {
-            { game: next, reply: "OK go move=${line} ${summary(next)}" }
-        } else {
-            { game: next, reply: "ERR: move refused ${line} ${summary(next)}" }
-        }
-    }
-}
-
-view : Model -> Str
-view = |model| model.reply
+update = |model, line| (program.update)(model, line)
 
 # --- expects: adapter command handling -------------------------------------
 

@@ -35,6 +35,14 @@ Rng := {}.{
         else { park_miller_balanced(state, count, 2147483646 - 2147483646 % count, 64) }
     }
 
+    ## `park_miller_draw` for games that keep going on a refused draw: the
+    ## next state as `rng` and the index, or the same state and index 0.
+    park_miller_sample : U64, U64 -> { rng : U64, index : U64 }
+    park_miller_sample = |state, count| {
+        drawn = park_miller_draw(state, count) ?? { state, index: 0 }
+        { rng: drawn.state, index: drawn.index }
+    }
+
     park_miller_balanced : U64, U64, U64, U64 -> Try({ state : U64, index : U64 }, [EmptyRange, ZeroState, RejectionLimit])
     park_miller_balanced = |state, count, accept_limit, remaining| {
         next = park_miller_step(state)
@@ -299,6 +307,46 @@ Rng := {}.{
         }
     }
 
+    ## Pick one element from a non-empty list using `draw_balanced_index`.
+    choose_balanced : U64, List(a) -> Try({ state : U64, item : a }, [EmptyList, RejectionLimit])
+    choose_balanced = |state, items| match List.get(items, 0) {
+        Err(_) => Err(EmptyList)
+        Ok(fallback) => match draw_balanced_index(state, List.len(items)) {
+            Err(EmptyRange) => Err(EmptyList)
+            Err(RejectionLimit) => Err(RejectionLimit)
+            Ok(draw) => Ok({ state: draw.state, item: List.get(items, draw.index) ?? fallback })
+        }
+    }
+
+    ## Flip up to 64 coins using the existing replay stream and return results in draw order.
+    ## Zero flips preserve even a raw zero state.
+    flip_coins : U64, U64 -> Try({ state : U64, flips : List(Bool) }, [TooManyFlips])
+    flip_coins = |state, count| {
+        if count > 64 {
+            Err(TooManyFlips)
+        } else {
+            Ok(List.fold(List.repeat(0.U8, count), { state, flips: [] }, |acc, _| {
+                flipped = flip_coin(acc.state)
+                { state: flipped.state, flips: List.append(acc.flips, flipped.heads) }
+            }))
+        }
+    }
+
+    ## Roll an N-sided die (`1..=sides`) using the legacy modulo stream.
+    roll_die : U64, U64 -> Try({ state : U64, face : U64 }, [InvalidSides])
+    roll_die = |state, sides| match draw_index(state, sides) {
+        Err(EmptyRange) => Err(InvalidSides)
+        Ok(draw) => Ok({ state: draw.state, face: draw.index + 1 })
+    }
+
+    ## Roll an N-sided die (`1..=sides`) using balanced rejection sampling.
+    roll_balanced_die : U64, U64 -> Try({ state : U64, face : U64 }, [InvalidSides, RejectionLimit])
+    roll_balanced_die = |state, sides| match draw_balanced_index(state, sides) {
+        Err(EmptyRange) => Err(InvalidSides)
+        Err(RejectionLimit) => Err(RejectionLimit)
+        Ok(draw) => Ok({ state: draw.state, face: draw.index + 1 })
+    }
+
     draw_legacy_prefix : U64, List(a), U64 -> { state : U64, cards : List(a), left : List(a) }
     draw_legacy_prefix = |state, deck, count| {
         List.fold(List.take_first(deck, count), { state, left: deck, cards: List.with_capacity(count) }, |acc, fallback| {
@@ -335,5 +383,33 @@ expect match Rng.choose(Rng.initialize(11), []) {
 }
 expect match Rng.choose(Rng.initialize(11), ["north", "east", "south", "west"]) {
     Ok(res) => res.item == "north" or res.item == "east" or res.item == "south" or res.item == "west"
+    Err(_) => Bool.False
+}
+expect match Rng.choose_balanced(Rng.initialize(13), []) {
+    Err(EmptyList) => Bool.True
+    _ => Bool.False
+}
+expect match Rng.choose_balanced(Rng.initialize(13), ["a", "b", "c"]) {
+    Ok(res) => res.item == "a" or res.item == "b" or res.item == "c"
+    Err(_) => Bool.False
+}
+expect match Rng.flip_coins(0, 0) {
+    Ok(res) => res.state == 0 and List.is_empty(res.flips)
+    Err(_) => Bool.False
+}
+expect match Rng.flip_coins(Rng.initialize(5), 65) {
+    Err(TooManyFlips) => Bool.True
+    _ => Bool.False
+}
+expect match Rng.roll_die(Rng.initialize(17), 0) {
+    Err(InvalidSides) => Bool.True
+    _ => Bool.False
+}
+expect match Rng.roll_die(Rng.initialize(17), 20) {
+    Ok(res) => res.face >= 1 and res.face <= 20
+    Err(_) => Bool.False
+}
+expect match Rng.roll_balanced_die(Rng.initialize(19), 12) {
+    Ok(res) => res.face >= 1 and res.face <= 12
     Err(_) => Bool.False
 }

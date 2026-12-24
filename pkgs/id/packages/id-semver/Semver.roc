@@ -168,6 +168,30 @@ Semver := {}.{
             Err(_) => Err(NoPrerelease)
         }
     }
+
+    ## Return validated dot-separated build metadata identifiers, or `[]` when absent.
+    build_metadata : Str -> Try(List(Str), [InvalidVersion])
+    build_metadata = |text| match parse_version(text) {
+        Err(_) => Err(InvalidVersion)
+        Ok(_) => {
+            parts = Str.split_on(text, "+")
+            match List.get(parts, 1) {
+                Ok(meta) => Ok(Str.split_on(meta, "."))
+                Err(_) => Ok([])
+            }
+        }
+    }
+
+    ## True when two valid versions share the same major and minor numbers.
+    ## Unlike `is_compatible_major`, this also matches `0.x.y` development series.
+    is_compatible_minor : Str, Str -> Try(Bool, [InvalidLeft, InvalidRight])
+    is_compatible_minor = |left, right| match parse_version(left) {
+        Err(_) => Err(InvalidLeft)
+        Ok(a) => match parse_version(right) {
+            Err(_) => Err(InvalidRight)
+            Ok(b) => Ok(a.major == b.major and a.minor == b.minor)
+        }
+    }
 }
 
 format_core : Version -> Str
@@ -334,3 +358,9 @@ expect Semver.prerelease_tag("1.0.0-rc.2+build.9") == Ok("rc")
 expect Semver.prerelease_tag("1.0.0-0.3.7") == Ok("0")
 expect Semver.prerelease_tag("1.0.0") == Err(NoPrerelease)
 expect Semver.prerelease_tag("01.0.0") == Err(InvalidVersion)
+expect Semver.build_metadata("1.2.3+exp.sha.5114f85") == Ok(["exp", "sha", "5114f85"])
+expect Semver.build_metadata("1.2.3-rc.1") == Ok([])
+expect Semver.build_metadata("1.2.3+bad!") == Err(InvalidVersion)
+expect Semver.is_compatible_minor("0.5.0", "0.5.9") == Ok(Bool.True)
+expect Semver.is_compatible_minor("0.5.0", "0.6.0") == Ok(Bool.False)
+expect Semver.is_compatible_minor("bad", "0.5.0") == Err(InvalidLeft)

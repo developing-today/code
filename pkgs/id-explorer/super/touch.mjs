@@ -62,7 +62,7 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
   function release(){
     for(const [el,id] of owners){
       owners.delete(el)
-      if(el.hasPointerCapture(id))el.releasePointerCapture(id)
+      if(el.hasPointerCapture?.(id))el.releasePointerCapture(id)
     }
     use.classList.remove('active')
     leap.classList.remove('active')
@@ -152,19 +152,29 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
   configure(settings)
   doc.defaultView?.addEventListener('resize',release)
   doc.defaultView?.addEventListener('pagehide',release)
-  return {sprinting:()=>sprint,edgeActive:()=>edge,running:()=>fast,release,configure,context}
+  doc.defaultView?.addEventListener('blur',release)
+  function destroy(){
+    release()
+    doc.defaultView?.removeEventListener?.('resize',release)
+    doc.defaultView?.removeEventListener?.('pagehide',release)
+    doc.defaultView?.removeEventListener?.('blur',release)
+  }
+  return {sprinting:()=>sprint,edgeActive:()=>edge,running:()=>fast,release,destroy,configure,context}
 }
 
 // Coordinates are fractions of the free travel area, not screen pixels.
 // Leave thumb clearance below the stick even at its lowest setting.
 export function controlBox(id,value,w,h){
+  const v=value&&typeof value==='object'?value:{}
+  const vw=Number.isFinite(w)&&w>0?w:320
+  const vh=Number.isFinite(h)&&h>0?h:568
   const min=id==='stick'?76:id==='act'?56:46
-  const rawSize=Number.isFinite(value.size)?value.size:min
-  const size=Math.max(1,Math.min(Math.max(min,rawSize),id==='stick'?190:124,w-24,h-120))
+  const rawSize=Number.isFinite(v.size)?v.size:min
+  const size=Math.max(1,Math.min(Math.max(min,rawSize),id==='stick'?190:124,vw-24,vh-120))
   const bottom=id==='stick'?32:16
-  const dx=Math.max(0,w-size-24),dy=Math.max(0,h-size-bottom-84)
+  const dx=Math.max(0,vw-size-24),dy=Math.max(0,vh-size-bottom-84)
   const clamp=n=>Number.isFinite(n)?Math.max(0,Math.min(1,n)):0
-  return {left:12+dx*clamp(value.x),top:84+dy*clamp(value.y),size,dx,dy}
+  return {left:12+dx*clamp(v.x),top:84+dy*clamp(v.y),size,dx,dy}
 }
 
 export function layoutControls(api,prefs){

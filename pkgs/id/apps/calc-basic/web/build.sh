@@ -19,3 +19,5 @@ mv calc-basic-web.wasm.opt calc-basic-web.wasm
 mv calc-basic-web.wasm.s calc-basic-web.wasm
 "$WASM_TOOLS" validate calc-basic-web.wasm
 echo "Built calc-basic-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget calc-basic calc-basic-web.wasm

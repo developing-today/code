@@ -15,6 +15,7 @@
 **Memgraph** is a C++ property-graph database speaking **openCypher** and **Bolt** wire protocol (drop-in compatible with Neo4j Bolt drivers), engineered for low-latency real-time graph traversal, streaming ingestion, and GraphRAG ([Memgraph Release Notes](https://memgraph.com/docs/release-notes); [Memgraph Blog](https://memgraph.com/blog)).
 
 Across 2025–2026, Memgraph shipped rapid monthly releases from **`v3.0`** (Feb 2025) through **`v3.15.0`** (December 9, 2026):
+
 - **`v3.8` (Feb 12, 2026) — Parallel Runtime, Supernode Concurrency & Vector Single Store**: Added a parallel execution runtime, **concurrent edge writes on supernodes** (removing a classic graph-DB write bottleneck during high-fan-in ingestion), atomic GraphRAG + vector single-store pipelines, and vendor-reported `85%` vector memory savings ([Memgraph Blog](https://memgraph.com/blog/categories/product)).
 - **`Memgraph Zero` & `MemGQL` (May 5, 2026)**: Introduced a **federated ISO GQL engine** (`MemGQL`) capable of querying live external data sources in place using standard GQL over Bolt-compatible drivers without full ETL duplication ([Memgraph Blog](https://memgraph.com/blog)).
 - **`v3.10`–`v3.11` (May–Jul 2026) — Multi-Tenancy & HA**: Hardened high-availability replication and simplified cross-database multi-tenant querying, observability, and access controls ([Memgraph Blog](https://memgraph.com/blog)).
@@ -23,12 +24,12 @@ Across 2025–2026, Memgraph shipped rapid monthly releases from **`v3.0`** (Feb
 
 ## 2. Design Trade-Offs & Failure Modes
 
-| Dimension | Memgraph (`3.15`) | Neo4j (`2025`–`2026`) | Spanner Graph |
-| :--- | :--- | :--- | :--- |
-| **Runtime & Memory Model** | C++ in-memory-first (no JVM GC pauses) | JVM + off-heap page cache | Managed multi-shard Google cloud |
-| **Query Language** | openCypher + `MemGQL` (federated GQL) | Cypher 25 + ISO GQL | ISO GQL + SQL interop |
-| **Supernode Ingestion** | Concurrent edge writes on supernodes (`v3.8+`) | Lock contention requires careful modeling | Distributed split interleaving |
-| **Licensing & Packaging** | BSL / Enterprise features for HA/multi-tenancy | GPLv3 Community / Enterprise gating | Managed GCP Enterprise edition |
+| Dimension                  | Memgraph (`3.15`)                              | Neo4j (`2025`–`2026`)                     | Spanner Graph                    |
+| :------------------------- | :--------------------------------------------- | :---------------------------------------- | :------------------------------- |
+| **Runtime & Memory Model** | C++ in-memory-first (no JVM GC pauses)         | JVM + off-heap page cache                 | Managed multi-shard Google cloud |
+| **Query Language**         | openCypher + `MemGQL` (federated GQL)          | Cypher 25 + ISO GQL                       | ISO GQL + SQL interop            |
+| **Supernode Ingestion**    | Concurrent edge writes on supernodes (`v3.8+`) | Lock contention requires careful modeling | Distributed split interleaving   |
+| **Licensing & Packaging**  | BSL / Enterprise features for HA/multi-tenancy | GPLv3 Community / Enterprise gating       | Managed GCP Enterprise edition   |
 
 - **Failure Modes & Constraints**:
   1. **RAM-Bound Cost Profile**: Memgraph's flagship latency comes from its in-memory storage engine; graphs exceeding host RAM require on-disk mode (trading away in-memory latency) or larger Threadripper memory allocations.

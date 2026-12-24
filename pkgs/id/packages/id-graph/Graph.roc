@@ -50,6 +50,18 @@ Graph := {}.{
     pages_frame_count : List(GraphPage) -> U64
     pages_frame_count = |pages| List.fold(pages, 0, |total, page| total + List.len(page.frames))
 
+    ## Total payload byte cost across a list of pages without running any row decoder.
+    pages_payload_bytes : List(GraphPage) -> U64
+    pages_payload_bytes = |pages| List.fold(pages, 0, |total, page| total + batch_payload_bytes(page.frames))
+
+    ## Return Bool.True when any page in `pages` contains a Reset frame.
+    pages_has_reset : List(GraphPage) -> Bool
+    pages_has_reset = |pages| List.any(pages, |page| batch_has_reset(page.frames))
+
+    ## Return Bool.True when `page` carries no frames (e.g. a filtered empty interval).
+    is_empty_page : GraphPage -> Bool
+    is_empty_page = |page| List.is_empty(page.frames)
+
     ## A reset anywhere invalidates the entire batch; no decoded row
     ## from this batch should be applied to the caller's former view.
     decode_batch : GraphQuery(row), List(GraphFrame) -> Try(GraphBatch(row), [InvalidRow])
@@ -352,6 +364,31 @@ Graph := {}.{
             "{\"op\":\"property\",\"subject\":${Line.json_quote(subject)},\"key\":${Line.json_quote(key)},\"value\":${flag}}"
         }
     }
+
+    ## The `id.workspace/v1` proposal that a tool app offers for its saved
+    ## workspace: the active snapshot as a document with its schema, app id,
+    ## persistence hint, revision and pinned flag, then one document and
+    ## `has_preset` link per saved preset. At most 64 operations and 64 KiB;
+    ## a larger proposal becomes `{"operations":[]}`.
+    workspace_proposal : { app_id : Str, snapshot : Str, persistence_hint : Str, rev : U64, pinned : Bool, presets : List({ name : Str, command : Str }) } -> Str
+    workspace_proposal = |ws| {
+        base_ops = [
+            Document("id.workspace/v1:${ws.app_id}:active", ws.snapshot),
+            TextProperty("$0", "schema", "id.workspace/v1"),
+            TextProperty("$0", "app_id", ws.app_id),
+            TextProperty("$0", "persistence_hint", ws.persistence_hint),
+            IntProperty("$0", "rev", ws.rev.to_i64_wrap()),
+            BoolProperty("$0", "pinned", ws.pinned),
+        ]
+        preset_ops = List.fold(ws.presets, [], |acc, p| {
+            label = "id.workspace/v1:${ws.app_id}:preset:${p.name}"
+            List.concat(acc, [Document(label, p.command), Link("$0", "has_preset", label, p.name, Bool.False)])
+        })
+        match plan_with_limits(List.concat(base_ops, preset_ops), { operations: 64, bytes: 65536 }) {
+            Ok(text) => text
+            Err(_) => "{\"operations\":[]}"
+        }
+    }
 }
 
 expect Graph.remaining_frame_budget([{ prior: 0, through: 1, frames: [Reset] }, { prior: 1, through: 2, frames: [Reset, Reset] }], 2) == Err(FrameBudgetExceeded)
@@ -359,3 +396,9 @@ expect Graph.remaining_frame_budget([{ prior: 0, through: 1, frames: [Reset] }],
 expect Graph.remaining_payload_budget([RowRemoved("abc"), Reset], 3) == Ok(0)
 expect Graph.plan_with_budget([], 16) == Err(RequestTooLarge)
 expect Graph.plan_with_budget([], 17) == Ok("{\"operations\":[]}")
+expect Graph.pages_payload_bytes([{ prior: 0, through: 1, frames: [RowAdded([1, 2]), Reset] }, { prior: 1, through: 2, frames: [RowRemoved("abc")] }]) == 5
+expect Graph.pages_payload_bytes([]) == 0
+expect Graph.pages_has_reset([{ prior: 0, through: 1, frames: [RowRemoved("a")] }, { prior: 1, through: 2, frames: [Reset] }]) == Bool.True
+expect Graph.pages_has_reset([{ prior: 0, through: 1, frames: [RowRemoved("a")] }]) == Bool.False
+expect Graph.is_empty_page({ prior: 0, through: 1, frames: [] }) == Bool.True
+expect Graph.is_empty_page({ prior: 0, through: 1, frames: [Reset] }) == Bool.False

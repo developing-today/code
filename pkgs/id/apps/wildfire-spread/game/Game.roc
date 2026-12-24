@@ -21,6 +21,7 @@
 import kit.Record
 import kit.Tape
 import rng.Rng
+import lib.RocList
 
 Land : { fuel : U64, damp : U64, threshold : U64 }
 Model : {
@@ -61,17 +62,11 @@ firebreak = 8
 ash : U64
 ash = 9
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## ---- the map -------------------------------------------------------------------
 
@@ -172,7 +167,7 @@ source = |m, c, dir| {
 
 incoming : Model, U64 -> U64
 incoming = |m, c|
-    List.fold(indices(4), 0, |sum, dir| {
+    List.fold(RocList.indices(4), 0, |sum, dir| {
         q = source(m, c, dir)
         if q == missing or !burning(state_at(m, q)) {
             sum
@@ -206,7 +201,7 @@ burnable : Model -> U64
 burnable = |m| List.count_if(m.land, |spot| spot.fuel > 0)
 
 saved : Model -> U64
-saved = |m| List.count_if(indices(List.len(m.state)), |c| state_at(m, c) == 0 and fuel_at(m.land, c) > 0)
+saved = |m| List.count_if(RocList.indices(List.len(m.state)), |c| state_at(m, c) == 0 and fuel_at(m.land, c) > 0)
 
 burnt : Model -> U64
 burnt = |m| List.count_if(m.state, |s| s == ash)
@@ -228,7 +223,7 @@ too_close = |m, c| {
     w = width(m.difficulty)
     x = c % w
     y = c / w
-    List.any(indices(List.len(m.state)), |q| {
+    List.any(RocList.indices(List.len(m.state)), |q| {
         qx = q % w
         qy = q / w
         burning(state_at(m, q)) and qx + 2 >= x and x + 2 >= qx and qy + 2 >= y and y + 2 >= qy
@@ -284,7 +279,7 @@ points = |m|
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 ## Rock o, grass , brush " forest T, fire *, ash . and firebreak =. The
 ## cursor is a > before its square.
@@ -307,7 +302,7 @@ glyph = |m, c| {
 board : Model -> Str
 board = |m| {
     w = width(m.difficulty)
-    Str.join_with(List.map(indices(height(m.difficulty)), |y| Str.join_with(List.map(indices(w), |x| glyph(m, y * w + x)), "")), "\n")
+    Str.join_with(List.map(RocList.indices(height(m.difficulty)), |y| Str.join_with(List.map(RocList.indices(w), |x| glyph(m, y * w + x)), "")), "\n")
 }
 
 wind_text : Model -> Str
