@@ -4,6 +4,7 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import kit.Panel
 
 ## kakuro: a cross-sum puzzle. Black clue cells give the sum of the white
 ## run to their right and the run below them; fill each white cell with a
@@ -511,10 +512,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 
