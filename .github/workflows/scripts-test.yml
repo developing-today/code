@@ -28,6 +28,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run lane BT helper tests (#5065 #4921 #5715 #22117)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_bt_helpers.py' -v
       - name: Run Rust refactor audit tests (#27038 #27064 #27091)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_refactor_audit.py' -v
@@ -52,6 +55,15 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rust_namespace_spec.py' -v
           python3 scripts/rust_rpit_capture_audit.py pkgs
           python3 scripts/rfc9525_tls_identity.py pkgs
+      - name: Run build-profile/linker/TLS/PRW guardrail tests (#27449 #27431 #26581 #27478 lane-BX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_build_profile_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_linker_guardrail.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls13_floor_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_prw_exporter_lint.py' -v
+          python3 scripts/rustc_build_profile_audit.py .
+          python3 scripts/rustc_linker_guardrail.py .
+          python3 scripts/tls13_floor_audit.py .
       - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
