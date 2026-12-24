@@ -82,6 +82,9 @@ class NativeBridge {
      */
     external fun nativeFormResult(sessionId: Long, actionId: String, valuesJson: String): Boolean
 
+    /** Send one chat line to the joined world (#30232); false when refused (the snapshot notice says why). */
+    external fun nativeChat(sessionId: Long, text: String): Boolean
+
     /** Tell the host the surface's cell grid, measured in pixels. */
     external fun nativeResize(
         sessionId: Long,

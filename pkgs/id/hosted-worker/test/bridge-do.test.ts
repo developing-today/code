@@ -670,6 +670,65 @@ test("a WebSocket client with more than 256 authors can say HELLO and sync (#305
   });
 });
 
+test("paged HELLO and RESUME keep every frame small with thousands of authors (#30609)", async () => {
+  await withWorkerdGlobals(async () => {
+    const key = await importIdKey(new Uint8Array(32).fill(69));
+    const host = makeHibernatingDO({ evict: true });
+    // The object knows 5,000 authors' chains: one plain HELLO answer
+    // would carry all of them in one frame.
+    const insert = host.sql;
+    for (let n = 0; n < 5000; n++) {
+      insert.exec(
+        "INSERT INTO bridge_chains (author, next_seq, head, frozen) VALUES (?, 0, NULL, 0)",
+        n.toString(16).padStart(64, "0"),
+      );
+    }
+    const clientSql = memorySql();
+    for (const statement of BRIDGE_SCHEMA) clientSql.exec(statement);
+    const clientStore = new BridgeStore(clientSql as never);
+    const author = await importIdKey(new Uint8Array(32).fill(70));
+    const events = await chainOf(author, 3);
+    clientStore.ingestBatch(events, Date.now());
+    const sync = async (resumeToken: string | null) => {
+      const { client: socket, server } = await openWs(host.doA(), key.publicHex);
+      const sizes: number[] = [];
+      const base = clientTransport(socket);
+      const transport: FrameTransport = {
+        ...base,
+        onMessage: (cb) =>
+          base.onMessage((d) => {
+            sizes.push(d.length);
+            cb(d);
+          }),
+      };
+      const result = await new BridgeClient(transport, {
+        store: clientStore,
+        key,
+        bindingId: BINDING,
+        pagedHeads: true,
+        resumeToken,
+      }).sync();
+      socket.close();
+      await new Promise((r) => setTimeout(r, 0));
+      await server.settled();
+      return { result, sizes };
+    };
+    const first = await sync(null);
+    assert.ok(first.result.token);
+    // Read at HELLO, before this session's events arrived.
+    assert.equal(first.result.serverHeads.length, 5000);
+    assert.ok(Math.max(...first.sizes) < 512 * 1024, `largest frame ${Math.max(...first.sizes)} bytes`);
+    const doStore = new BridgeStore(host.sql as never);
+    assert.equal(doStore.chainOf(author.publicHex).next_seq, 3);
+    // A paged RESUME by token alone answers with the same heads.
+    const again = await sync(first.result.token);
+    assert.equal(again.result.serverHeads.length, 5001);
+    assert.ok(Math.max(...again.sizes) < 512 * 1024);
+    // A RESUME with an unknown token is refused as before.
+    await assert.rejects(() => sync("not-a-token"), /resume_rejected/);
+  });
+});
+
 async function runWsSession(opts: { evict: boolean }): Promise<void> {
   const key = await importIdKey(new Uint8Array(32).fill(61));
   const author = await importIdKey(new Uint8Array(32).fill(65));

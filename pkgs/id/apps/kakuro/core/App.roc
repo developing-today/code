@@ -162,7 +162,7 @@ shape = |k| {
     width = List.len(Str.to_utf8(List.first(rows) ?? ""))
     cells = flat_map(rows, |row| List.map(Str.to_utf8(row), |b| b == 46))
     if k % 3 == 2 {
-        { width: height, height: width, white: List.map(seq(width * height), |i| bool_at(cells, (i % height) * width + i / height)) }
+        { width: height, height: width, white: List.map(RocList.indices(width * height), |i| bool_at(cells, (i % height) * width + i / height)) }
     } else {
         { width: width, height: height, white: cells }
     }
@@ -187,8 +187,8 @@ runs_in_line = |white, line| {
 ## each with the clue cell before it. Sums are filled in by `deal`.
 find_runs : U64, U64, List(Bool) -> List(Run)
 find_runs = |width, height, white| {
-    across = flat_map(seq(height), |r| List.map(runs_in_line(white, List.map(seq(width), |c| r * width + c)), |cells| { cells: cells, clue: (List.first(cells) ?? 1) - 1, across: Bool.True, sum: 0 }))
-    down = flat_map(seq(width), |c| List.map(runs_in_line(white, List.map(seq(height), |r| r * width + c)), |cells| { cells: cells, clue: (List.first(cells) ?? width) - width, across: Bool.False, sum: 0 }))
+    across = flat_map(RocList.indices(height), |r| List.map(runs_in_line(white, List.map(RocList.indices(width), |c| r * width + c)), |cells| { cells: cells, clue: (List.first(cells) ?? 1) - 1, across: Bool.True, sum: 0 }))
+    down = flat_map(RocList.indices(width), |c| List.map(runs_in_line(white, List.map(RocList.indices(height), |r| r * width + c)), |cells| { cells: cells, clue: (List.first(cells) ?? width) - width, across: Bool.False, sum: 0 }))
     List.concat(across, down)
 }
 
@@ -197,13 +197,13 @@ find_runs = |width, height, white| {
 fill : U64, U64, List(Bool), List(Run) -> List(U64)
 fill = |seed, salt, white, runs| {
     start = { digits: List.repeat(0, List.len(white)), rng: Rng.step(seed * 2654435761 + salt * 40503 + 3) }
-    filled = List.fold(seq(List.len(white)), start, |acc, i| {
+    filled = List.fold(RocList.indices(List.len(white)), start, |acc, i| {
         if !(bool_at(white, i)) {
             acc
         } else {
             mine = List.keep_if(runs, |run| holds(run.cells, i))
             used = flat_map(mine, |run| List.map(run.cells, |j| at(acc.digits, j)))
-            free = List.keep_if(List.map(seq(9), |d| d + 1), |d| !(holds(used, d)))
+            free = List.keep_if(List.map(RocList.indices(9), |d| d + 1), |d| !(holds(used, d)))
             next = Rng.step(acc.rng)
             pick = if List.is_empty(free) { 1 } else { List.get(free, (next / 1024) % List.len(free)) ?? 1 }
             { digits: RocList.replace_at(acc.digits, i, pick), rng: next }
@@ -368,7 +368,7 @@ do_mark = |model, row_text, col_text, digits_text| {
 
 marks_text : U64 -> Str
 marks_text = |bits| {
-    on = List.keep_if(List.map(seq(9), |d| d + 1), |d| (bits / bit(d)) % 2 == 1)
+    on = List.keep_if(List.map(RocList.indices(9), |d| d + 1), |d| (bits / bit(d)) % 2 == 1)
     if List.is_empty(on) { "none" } else { Str.join_with(List.map(on, U64.to_str), " ") }
 }
 
@@ -420,7 +420,7 @@ do_check = |model| {
 
 do_hint : Model -> Model
 do_hint = |model| {
-    target = List.fold(seq(List.len(model.white)), 9999, |found, i| if found == 9999 and bool_at(model.white, i) and at(model.entries, i) != at(model.digits, i) { i } else { found })
+    target = List.fold(RocList.indices(List.len(model.white)), 9999, |found, i| if found == 9999 and bool_at(model.white, i) and at(model.entries, i) != at(model.digits, i) { i } else { found })
     if model.phase != "solve" {
         fail(model, "solved_say_next")
     } else if target == 9999 {
@@ -460,14 +460,14 @@ cell_text = |model, i| {
 
 grid_lines : Model -> List(Str)
 grid_lines = |model| {
-    header = Str.join_with(List.map(seq(model.width), |c| "${RocText.pad_left(U64.to_str(c), 3)}  "), "|")
-    rows = List.map(seq(model.height), |r| "${RocText.pad_left(U64.to_str(r), 2)} ${Str.join_with(List.map(seq(model.width), |c| cell_text(model, r * model.width + c)), "|")}")
+    header = Str.join_with(List.map(RocList.indices(model.width), |c| "${RocText.pad_left(U64.to_str(c), 3)}  "), "|")
+    rows = List.map(RocList.indices(model.height), |r| "${RocText.pad_left(U64.to_str(r), 2)} ${Str.join_with(List.map(RocList.indices(model.width), |c| cell_text(model, r * model.width + c)), "|")}")
     List.prepend(rows, "   ${header}")
 }
 
 pencil_lines : Model -> List(Str)
 pencil_lines = |model| {
-    marked = List.keep_if(seq(List.len(model.marks)), |i| at(model.marks, i) != 0)
+    marked = List.keep_if(RocList.indices(List.len(model.marks)), |i| at(model.marks, i) != 0)
     List.map(marked, |i| "pencil ${spot(model, i)}: ${marks_text(at(model.marks, i))}")
 }
 
@@ -477,7 +477,7 @@ tally = |model| "solved ${U64.to_str(model.solved)}, hints ${U64.to_str(model.hi
 ## The lines anyone may see: clues, entries and pencil marks.
 projection : Model -> List(Str)
 projection = |model| {
-    state = if model.phase == "solved" { "solved; say next for another puzzle" } else { "${U64.to_str(List.len(List.keep_if(seq(List.len(model.white)), |i| bool_at(model.white, i) and at(model.entries, i) == 0)))} cells to fill" }
+    state = if model.phase == "solved" { "solved; say next for another puzzle" } else { "${U64.to_str(List.len(List.keep_if(RocList.indices(List.len(model.white)), |i| bool_at(model.white, i) and at(model.entries, i) == 0)))} cells to fill" }
     List.concat(List.concat(["puzzle ${U64.to_str(model.puzzle)}: ${state}", "tally: ${tally(model)}"], grid_lines(model)), pencil_lines(model))
 }
 
@@ -526,13 +526,13 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "phase", value: RocJson.String(model.phase) },
     { key: "width", value: num(model.width) },
     { key: "height", value: num(model.height) },
-    { key: "shape", value: RocJson.Array(List.map(seq(model.height), |r| RocJson.String(RocText.text_of(List.map(seq(model.width), |c| if bool_at(model.white, r * model.width + c) { 46 } else { 35 }))))) },
+    { key: "shape", value: RocJson.Array(List.map(RocList.indices(model.height), |r| RocJson.String(RocText.text_of(List.map(RocList.indices(model.width), |c| if bool_at(model.white, r * model.width + c) { 46 } else { 35 }))))) },
     { key: "clues", value: RocJson.Array(List.map(model.runs, |run| RocJson.String("${run_name(model, run)} ${U64.to_str(run.sum)}"))) },
     { key: "entries", value: RocJson.Array(List.map(model.entries, num)) },
     { key: "marks", value: RocJson.Array(List.map(model.marks, num)) },
     { key: "solved", value: num(model.solved) },
     { key: "hints", value: num(model.hints) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -556,7 +556,7 @@ snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "v", value: RocJson.String("KAKURO-1") },
     { key: "seed", value: num(model.seed) },
-    { key: "moves", value: RocJson.Array(List.map(model.moves, |m| RocJson.String(m))) },
+    { key: "moves", value: RocJson.from_strings(model.moves) },
     { key: "viewer", value: RocJson.String(model.viewer) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
@@ -574,7 +574,7 @@ restore = |raw| match RocJson.decode(raw) {
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
             viewer = RocJson.get_string_or(obj, "viewer", "p1")
-            moves = List.map(RocJson.get_array_or(obj, "moves", []), json_as_str)
+            moves = RocJson.get_strings_or(obj, "moves", [])
             steps = RocJson.get_u64_or(obj, "steps", 0)
             if seed == 0 or seed >= 1000000007 or List.len(moves) > max_moves or !(List.any(viewers, |v| v == viewer)) {
                 init(0)
@@ -592,7 +592,7 @@ restore = |raw| match RocJson.decode(raw) {
 # --- Small helpers -------------------------------------------------------------
 
 log : Model, Str -> Model
-log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
+log = |model, line| { ..model, journal: Panel.journal_append(model.journal, line, max_journal) }
 
 at : List(U64), U64 -> U64
 at = |list, idx| List.get(list, idx) ?? 0
@@ -609,10 +609,6 @@ flat_map = |list, f| List.fold(list, [], |acc, x| List.concat(acc, f(x)))
 
 holds : List(U64), U64 -> Bool
 holds = |list, value| List.any(list, |x| x == value)
-
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
@@ -632,9 +628,6 @@ digits = |bytes, start, count| {
     }
 }
 
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
-
 
 # --- Tests ---------------------------------------------------------------------
 
@@ -646,7 +639,7 @@ has_text = |hay, needle| List.len(Str.split_on(hay, needle)) > 1
 
 ## The white cells of the puzzle in play.
 whites : Model -> List(U64)
-whites = |model| List.keep_if(seq(List.len(model.white)), |i| bool_at(model.white, i))
+whites = |model| List.keep_if(RocList.indices(List.len(model.white)), |i| bool_at(model.white, i))
 
 rc : Model, U64 -> Str
 rc = |model, i| "${U64.to_str(i / model.width)} ${U64.to_str(i % model.width)}"
@@ -661,7 +654,7 @@ good_shape : U64 -> Bool
 good_shape = |k| {
     g = shape(k)
     found = find_runs(g.width, g.height, g.white)
-    cells = List.keep_if(seq(List.len(g.white)), |i| bool_at(g.white, i))
+    cells = List.keep_if(RocList.indices(List.len(g.white)), |i| bool_at(g.white, i))
     List.len(g.white) == g.width * g.height
     and List.all(found, |r| List.len(r.cells) >= 2 and !(bool_at(g.white, r.clue)))
     and List.all(cells, |i| List.len(List.keep_if(found, |r| r.across and holds(r.cells, i))) == 1 and List.len(List.keep_if(found, |r| !(r.across) and holds(r.cells, i))) == 1)
@@ -678,13 +671,13 @@ good_fill = |model| List.all(model.runs, |r| {
 })
 
 # Shapes: three grids, the third turned on its diagonal so it differs from the second.
-expect List.all(seq(6), good_shape)
+expect List.all(RocList.indices(6), good_shape)
 expect shape(0).width == 6 and shape(1).width == 7 and shape(2).height == 7 and shape(1).white != shape(2).white
 expect List.len(find_runs(6, 6, shape(0).white)) == 14
 
 # Deals: digits obey every run, the same seed deals the same puzzle.
-expect List.all(seq(40), |s| good_fill(init(s + 1)))
-expect List.all(seq(12), |s| good_fill(run(init(s + 3), List.concat(solution(init(s + 3)), ["next"]))))
+expect List.all(RocList.indices(40), |s| good_fill(init(s + 1)))
+expect List.all(RocList.indices(12), |s| good_fill(run(init(s + 3), List.concat(solution(init(s + 3)), ["next"]))))
 expect {
     m = init(42)
     m.puzzle == 1 and m.phase == "solve" and init(42).digits == m.digits and Str.starts_with(m.last_msg, "DEAL puzzle 1")

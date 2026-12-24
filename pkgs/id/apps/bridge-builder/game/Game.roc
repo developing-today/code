@@ -74,12 +74,6 @@ broken = 3
 deck : U64
 deck = 4
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 ## ---- the gap -------------------------------------------------------------------
 
 span : U64 -> U64
@@ -106,7 +100,7 @@ start = |seed, difficulty| {
     n = span(difficulty)
     joints = (n + 1) * rows
     laid = List.map(RocList.indices(joints * 4), |i| if i / 4 < n and i % 4 == 0 { deck } else { nothing })
-    spot = sample(s + 1, n - 3)
+    spot = Rng.park_miller_sample(s + 1, n - 3)
     {
         seed: s, difficulty, members: laid, stress: List.repeat(0, joints * 4), spire: (rows - 1) * (n + 1) + spot.index + 2,
         cursor: 1, truck: 0, clock: 0, used: 0, running: Bool.False, phase: "in_progress", path: "",

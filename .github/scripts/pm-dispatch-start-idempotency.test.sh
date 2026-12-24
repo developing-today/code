@@ -11,11 +11,20 @@ mkdir -p "$TMP/bin"
 
 cat >"$TMP/bin/curl" <<'EOF'
 #!/usr/bin/env bash
+for arg in "$@"; do
+  if [[ "$arg" == *"audience=pm-dispatch"* ]]; then
+    printf '{"value":"fresh-token"}'
+    exit 0
+  fi
+done
 n=$(($(cat "$FAKE_CURL_STATE" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$FAKE_CURL_STATE"
 key=""
 while (($#)); do
   if [[ "$1" == "-H" && "${2:-}" == Idempotency-Key:* ]]; then key="${2#Idempotency-Key: }"; fi
+  if [[ "$1" == "-H" && "${2:-}" == Authorization:* && -n ${FAKE_CURL_AUTHS:-} ]]; then
+    printf '%s\n' "${2#Authorization: Bearer }" >>"$FAKE_CURL_AUTHS"
+  fi
   shift
 done
 printf '%s\n' "$key" >>"$FAKE_CURL_KEYS"
@@ -108,3 +117,30 @@ grep -Fq 'IDEMPOTENCY_KEY="$idempotency_key"' "$ACTION_YML" || {
   exit 1
 }
 echo "pass: action accepts or creates one key before calling the retry helper"
+
+# Slow 502s outlive the pre-minted OIDC token (runs 51634442508 /
+# 51641388718 ended 401 "oidc: token expired"): a 401 token-expired
+# response retries with a re-minted token, same idempotency key.
+rm -f "$TMP/state" "$TMP/keys" "$TMP/auths"
+printf '%s\n' '401|{"error":"oidc: token expired"}' '201|{"task_id":17,"issue_number":19}' >"$TMP/seq"
+response="$(PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP/state" \
+  FAKE_CURL_KEYS="$TMP/keys" FAKE_CURL_AUTHS="$TMP/auths" \
+  ACTIONS_ID_TOKEN_REQUEST_URL='https://example.invalid/token?x=1' \
+  ACTIONS_ID_TOKEN_REQUEST_TOKEN=request-token \
+  OIDC_TOKEN=stale-token PAYLOAD='{}' \
+  IDEMPOTENCY_KEY=run-789-job-dispatch bash "$SCRIPT")"
+[[ $response == $'{"task_id":17,"issue_number":19}\n201' ]] || {
+  echo "unexpected 401-retry response: $response" >&2
+  exit 1
+}
+[[ "$(cat "$TMP/auths")" == $'stale-token\nfresh-token' ]] || {
+  echo "401 retry did not re-mint the OIDC token" >&2
+  cat "$TMP/auths" >&2
+  exit 1
+}
+[[ "$(cat "$TMP/keys")" == $'run-789-job-dispatch\nrun-789-job-dispatch' ]] || {
+  echo "401 retry did not reuse one idempotency key" >&2
+  cat "$TMP/keys" >&2
+  exit 1
+}
+echo "pass: HTTP 401 token-expired retries with a re-minted token"

@@ -24,11 +24,29 @@ fi
 # edge failure class as 502/503/504 (runs 49380865250 / 49404489603 failed
 # whole scheduled workflows on a single 530 with no retry; #25767/#25773).
 # The idempotency key is created by the action once and is constant here.
+# Slow gateway failures outlive the OIDC token minted before the first
+# attempt: runs 51634442508 / 51641388718 spent ~110s per 502 attempt and
+# the final attempt failed 401 "oidc: token expired" instead of reaching
+# the service. Re-mint before every retry when the job's token-request
+# env is present (the calling job grants id-token: write), and treat a
+# 401 token-expired response as retryable on the same terms.
+remint_oidc() {
+  [[ -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} && -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]] || return 1
+  local fresh
+  fresh="$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+    "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=pm-dispatch" | jq -r '.value // empty')" || return 1
+  [[ -n $fresh ]] || return 1
+  OIDC_TOKEN="$fresh"
+}
+
 http_code=""
 body=""
 attempt=1
 max_attempts=4
 while :; do
+  if [ "$attempt" -gt 1 ]; then
+    remint_oidc || true
+  fi
   curl_rc=0
   response="$(curl -sS -w $'\n%{http_code}' -X POST "https://dispatch.security.cab/v1/sessions" \
     -H "Authorization: Bearer $OIDC_TOKEN" \
@@ -47,6 +65,9 @@ while :; do
   fi
   case "$http_code" in
   000 | 429 | 502 | 503 | 504 | 530) ;;
+  401)
+    [[ $body == *"token expired"* && -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} ]] || break
+    ;;
   *) break ;;
   esac
   if [ "$attempt" -ge "$max_attempts" ]; then

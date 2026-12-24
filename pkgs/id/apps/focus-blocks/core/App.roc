@@ -50,9 +50,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Use a 24-hour clock and 1 to 12 blocks. Breaks go between blocks only. ${help} ${ws_help}", { reset: init, example, apply: run_words })
 
@@ -102,8 +99,8 @@ example = |model| apply(model, ["focus", "09:00", "25", "5", "4"])
 clock : Str -> U64
 clock = |text| {
     parts = Str.split_on(text, ":")
-    hh = arg(parts, 0)
-    mm = arg(parts, 1)
+    hh = Commands.arg(parts, 0)
+    mm = Commands.arg(parts, 1)
     hour = Portions.amount(hh, 0)
     minute = Portions.amount(mm, 0)
     if List.len(parts) != 2 or Str.count_utf8_bytes(hh) != 2 or Str.count_utf8_bytes(mm) != 2 or hour > 23 or minute > 59 {
@@ -115,11 +112,11 @@ clock = |text| {
 
 parse_calc : Model, List(Str) -> Model
 parse_calc = |model, words| {
-    start = clock(arg(words, 1))
-    work = Portions.amount(arg(words, 2), 0)
-    rest = Portions.amount(arg(words, 3), 0)
-    blocks = Portions.amount(arg(words, 4), 0)
-    if arg(words, 0) != "focus" or List.len(words) != 5 {
+    start = clock(Commands.arg(words, 1))
+    work = Portions.amount(Commands.arg(words, 2), 0)
+    rest = Portions.amount(Commands.arg(words, 3), 0)
+    blocks = Portions.amount(Commands.arg(words, 4), 0)
+    if Commands.arg(words, 0) != "focus" or List.len(words) != 5 {
         { ..model, ok: Bool.False, message: help }
     } else if start == Portions.invalid {
         { ..model, ok: Bool.False, message: "Enter a start time from 00:00 to 23:59." }
@@ -152,7 +149,7 @@ handle_workspace : Model, List(Str) -> [Handled(Model), NotWorkspace]
 handle_workspace = |model, words| WorkspaceView.apply(model, words, { app_id, snapshot, summary: summary_line, entry: current_entry, restore: apply_snapshot })
 
 summary_line : Model -> Str
-summary_line = |model| arg(calc_lines(model), 0)
+summary_line = |model| Commands.arg(calc_lines(model), 0)
 
 apply_snapshot : Model, Workspace.State, Str, Str -> Model
 apply_snapshot = |model, next_ws, input, msg| {
@@ -178,13 +175,10 @@ current_entry = |model, cmd| {
     }
 }
 
-pair : U64 -> Str
-pair = |n| RocText.zero_pad(n, 2)
-
 stamp : U64 -> Str
 stamp = |n| {
     day = n / 1440
-    text = "${pair((n / 60) % 24)}:${pair(n % 60)}"
+    text = "${RocText.zero_pad((n / 60) % 24, 2)}:${RocText.zero_pad(n % 60, 2)}"
     if day == 0 { text }
     else if day == 1 { "${text} (+1 day)" }
     else { "${text} (+${day.to_str()} days)" }
@@ -243,7 +237,7 @@ expect lines(restore("focus 00:00 1 120 1")) == [
     "Finish at 00:01", "Focus for 1 min and rest for 0 min", "Block 1 from 00:00 to 00:01",
 ]
 expect stamp(4919) == "09:59 (+3 days)"
-expect arg(lines(restore("focus 23:59 180 120 12")), 0) == "Finish at 09:59 (+3 days)"
+expect Commands.arg(lines(restore("focus 23:59 180 120 12")), 0) == "Finish at 09:59 (+3 days)"
 expect List.all(["focus 1:30 1 0 1", "focus 24:00 1 0 1", "focus 00:60 1 0 1", "focus 00:00 181 0 1", "focus 00:00 1 121 1", "focus 00:00 1 0 13", "focus 00:00 0 0 1", "focus 00:00 1 0 0", "focus 00:00 1 0 3 x"], |text| !restore(text).ok)
 expect List.all([1, 2, 3, 6, 12], |n| {
     m = restore("focus 07:30 25 0 ${n.to_str()}")
@@ -271,9 +265,9 @@ expect {
     empty_list = update(deleted, 1, "presets")
     missing = update(empty_list, 1, "preset load morning")
     m2.ok
-    and arg(lines(listed), 0) == "morning: focus 09:00 25 5 4 (Finish at 10:55)"
+    and Commands.arg(lines(listed), 0) == "morning: focus 09:00 25 5 4 (Finish at 10:55)"
     and loaded.ok
-    and arg(lines(loaded), 0) == "Finish at 10:55"
+    and Commands.arg(lines(loaded), 0) == "Finish at 10:55"
     and deleted.ok
     and lines(empty_list) == []
     and !missing.ok
@@ -287,8 +281,8 @@ expect {
     cleared = update(hist, 1, "history clear")
     after_clear = update(cleared, 1, "history")
     List.len(lines(hist)) == 2
-    and Str.starts_with(arg(lines(hist), 0), "#2 focus 14:00 50 10 2")
-    and Str.starts_with(arg(lines(hist), 1), "#1 focus 09:00 25 5 4")
+    and Str.starts_with(Commands.arg(lines(hist), 0), "#2 focus 14:00 50 10 2")
+    and Str.starts_with(Commands.arg(lines(hist), 1), "#1 focus 09:00 25 5 4")
     and cleared.ok
     and lines(after_clear) == []
 }
@@ -302,9 +296,9 @@ expect {
     cmp = update(m4, 1, "compare")
     m2.ok and m4.ok and cmp.ok
     and Workspace.has_comparison(m4.workspace)
-    and arg(lines(cmp), 0) == "Slot A: focus 09:00 25 5 4 -> Finish at 10:55"
-    and arg(lines(cmp), 1) == "Slot B: focus 14:00 50 10 2 -> Finish at 15:50"
-    and arg(lines(cmp), 2) == "Status: Different inputs"
+    and Commands.arg(lines(cmp), 0) == "Slot A: focus 09:00 25 5 4 -> Finish at 10:55"
+    and Commands.arg(lines(cmp), 1) == "Slot B: focus 14:00 50 10 2 -> Finish at 15:50"
+    and Commands.arg(lines(cmp), 2) == "Status: Different inputs"
 }
 
 ## Workspace: undo and redo including empty state boundary.
@@ -338,8 +332,8 @@ expect {
     legacy = restore("focus 09:00 25 5 4")
     Str.contains(Str.join_with(lines(csv), "\n"), "kind,seq,name_or_label,input,summary")
     and Str.contains(Str.join_with(lines(md), "\n"), "## Presets")
-    and Str.contains(arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
+    and Str.contains(Commands.arg(lines(json), 0), "\"schema\":\"id.utility-workspace/v1\"")
     and Str.contains(Str.join_with(lines(graph), "\n"), "id.utility/v1:focus-blocks:preset:base")
-    and arg(lines(legacy), 0) == "Finish at 10:55"
+    and Commands.arg(lines(legacy), 0) == "Finish at 10:55"
     and snapshot(legacy) == "focus 09:00 25 5 4"
 }
