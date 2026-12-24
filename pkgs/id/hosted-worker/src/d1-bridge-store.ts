@@ -317,6 +317,10 @@ const SYNC_FROM = `
 
 const syncBinds = (author: string, from: number) => [author, from, author, from, author, from];
 
+/** Authors one page query reads: each binds its six frontier values,
+ * its group tag and its limit, under D1's 100 bound parameters. */
+const SYNC_AUTHORS_PER_QUERY = 12;
+
 /** Every author the log knows, sorted. See knownAuthors. */
 const KNOWN_AUTHORS =
   "SELECT author FROM bridge_chains UNION SELECT author FROM bridge_proof_headers UNION SELECT author FROM bridge_waiting ORDER BY author";
@@ -761,25 +765,54 @@ export class D1BridgeStore {
     }
     const events: D1StoredEvent[] = [];
     const tops = await this.syncTops();
+    // An author the caller already holds through its highest entry
+    // has nothing to send: it is not read at all (#22870's sync note).
+    const wanted: { author: string; from: number; estimate: number }[] = [];
     for (const [author, top] of tops) {
-      const from = positions.get(author) ?? 0;
-      // An author the caller already holds through its highest entry
-      // has nothing to send: skip its query (#22870's sync note).
-      if (top < Math.max(0, from)) continue;
+      const from = Math.max(0, positions.get(author) ?? 0);
+      if (top >= from) wanted.push({ author, from, estimate: top - from + 1 });
+    }
+    // Authors are read a group per query (#29765): D1 runs a database's
+    // queries one at a time, so a page spread over many authors was
+    // one round trip each. A group takes authors until their entries
+    // (as the sequence tops count them) would fill the page. Each
+    // author's part is the query it used to run alone, bounded by the
+    // page's room at the group's start, which only ever reads as far
+    // as the old per-author query or further; the walk below takes
+    // exactly what that query would have.
+    let next = 0;
+    while (next < wanted.length) {
       const remaining = maxEvents - events.length;
-      // One row past the page tells us whether more remain.
-      const { results } = await this.db
-        .prepare(`${SYNC_FROM} LIMIT ?`)
-        .bind(...syncBinds(author, Math.max(0, from)), remaining + 1)
-        .all<{ seq: unknown; id: unknown; bytes: unknown }>();
-      for (const row of results) {
-        if (events.length === maxEvents) return { events, more: true };
-        events.push({ author, seq: Number(row.seq), id: String(row.id), bytes: blobToBytes(row.bytes) });
+      const group: typeof wanted = [];
+      let estimated = 0;
+      while (
+        next < wanted.length &&
+        group.length < SYNC_AUTHORS_PER_QUERY &&
+        (group.length === 0 || estimated < remaining)
+      ) {
+        estimated += wanted[next].estimate;
+        group.push(wanted[next]);
+        next += 1;
       }
-      if (events.length === maxEvents) {
-        // The page is full exactly at this author's end; anything a
-        // later author holds beyond its frontier is still more.
-        return { events, more: anyBeyond(tops, positions, author) };
+      const parts = group.map(() => `SELECT ? AS g, seq, id, bytes FROM (${SYNC_FROM} LIMIT ?)`);
+      const binds = group.flatMap((w, g) => [g, ...syncBinds(w.author, w.from), remaining + 1]);
+      const { results } = await this.db
+        .prepare(`${parts.join(" UNION ALL ")} ORDER BY g, seq, id`)
+        .bind(...binds)
+        .all<{ g: unknown; seq: unknown; id: unknown; bytes: unknown }>();
+      const byGroup = group.map(() => [] as { seq: unknown; id: unknown; bytes: unknown }[]);
+      for (const row of results) byGroup[Number(row.g)].push(row);
+      for (let g = 0; g < group.length; g++) {
+        const { author } = group[g];
+        for (const row of byGroup[g]) {
+          if (events.length === maxEvents) return { events, more: true };
+          events.push({ author, seq: Number(row.seq), id: String(row.id), bytes: blobToBytes(row.bytes) });
+        }
+        if (events.length === maxEvents) {
+          // The page is full exactly at this author's end; anything a
+          // later author holds beyond its frontier is still more.
+          return { events, more: anyBeyond(tops, positions, author) };
+        }
       }
     }
     return { events, more: false };
