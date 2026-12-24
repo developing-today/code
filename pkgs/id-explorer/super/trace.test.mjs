@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {setTimeout as wait} from 'node:timers/promises'
-import {connect} from './sync.mjs'
-import {validateTrace} from './world.mjs'
+import {connect,movementOnly} from './sync.mjs'
+import {validateTrace,SuperWorld} from './world.mjs'
 import {spawn} from './floor.mjs'
 
 const home={...spawn,n:0}
@@ -190,9 +190,9 @@ test('Journal boundary oracle • all 1024 samples survive reload and eight exac
   assert.deepEqual(d.cache().motion.points,[])
 })
 
-test('Capacity oracle • no partial acceptance after movement 1025 or an oversized cached array',async t=>{
+test('Capacity oracle • no partial acceptance after exceeding the wider journal or an oversized cached array',async t=>{
   const d=device(t)
-  await d.walk('guest',1025)
+  await d.walk('guest',3073)
   assert.deepEqual(d.cache().motion.points,[])
   assert.equal(d.cache().motion.hold,true)
   const held=await d.start()
@@ -204,7 +204,7 @@ test('Capacity oracle • no partial acceptance after movement 1025 or an oversi
   const snapshot=d.cache()
   // Exercise the length check independently of the rejected route's hold.
   snapshot.motion.hold=false
-  snapshot.motion.points=Array.from({length:1025},(_,i)=>({...snapshot.anchor,n:snapshot.anchor.n+i+1,ms:150}))
+  snapshot.motion.points=Array.from({length:3073},(_,i)=>({...snapshot.anchor,n:snapshot.anchor.n+i+1,ms:150}))
   d.save('room.v1',snapshot)
   const malformed=await d.start()
   assert.equal((await d.join()).sent.length,1)
@@ -248,4 +248,109 @@ test('Transit oracle • a predicted tube arrival never replaces the confirmed c
   d.offline()
   const tab=await d.start()
   assert.equal(tab.player.x,0)
+})
+
+
+test('Locked account oracle • only movement for the same actor can update the frozen room',()=>{
+  const old={state:{door:false},people:[{id:'A'}],anchor:home,motion:{actor:'A',points:[]}}
+  const update={state:{door:true},people:[],anchor:{x:0,y:-1800,n:4},motion:{actor:'A',points:[{x:0,y:-1801,n:5,ms:150}]}}
+  assert.deepEqual(movementOnly(old,update),{...old,anchor:update.anchor,motion:update.motion})
+  assert.equal(movementOnly({...old,motion:{actor:'B'}},update),null)
+})
+
+test('Warehouse path oracle • preserve turns, unsampled last step and minutes of continuous walking across reload',async t=>{
+  const d=device(t)
+  const begin={x:4352,y:-3584,n:10}
+  const {sync,player}=await d.start(actor('a'))
+  await d.join(begin)
+  d.offline()
+  for(let i=0;i<6000;i++){
+    player.x+=10
+    sync.pose(.04)
+  }
+  const turn=player.x
+  for(let i=0;i<4;i++){
+    player.y-=8
+    sync.pose(.04)
+  }
+  d.emit('pagehide')
+  const path=d.cache().motion.points
+  assert.ok(path.length>128&&path.length<1024)
+  assert.equal(path.at(-2).x,turn)
+  assert.equal(path.at(-2).y,begin.y)
+  const tab=await d.start(actor('a'))
+  assert.equal(tab.player.x,turn)
+  const ws=await d.join(begin)
+  let start=begin,credit=240000
+  for(let i=1;i<16&&!tab.sync.online();i++){
+    const packet=ws.sent[i]
+    const result=validateTrace(start,packet.points,credit,()=>false,packet.more,true)
+    assert.ok(result)
+    start=result
+    credit=result.credit
+    ws.receive({...result,type:'ack'})
+  }
+  assert.equal(tab.sync.online(),true)
+  assert.equal(start.x,turn)
+  assert.equal(start.y,begin.y-32)
+  d.offline()
+  tab.player.y--
+  const joined=await d.join(start)
+  assert.equal(joined.sent[1].points.at(-1).y,begin.y-33)
+  assert.equal(tab.player.y,begin.y-33)
+  assert.equal(validateTrace(begin,path.slice(0,128),1,()=>false,true,true),null)
+})
+
+test('Warehouse collision oracle • an offline right angle stays out of the blocked chord',async t=>{
+  const d=device(t)
+  const begin={x:0,y:-100,n:2}
+  const {sync,player}=await d.start()
+  await d.join(begin)
+  d.offline()
+  for(let i=0;i<4;i++){player.x+=10;sync.pose(.04)}
+  for(let i=0;i<4;i++){player.y-=10;sync.pose(.04)}
+  const ws=await d.join(begin)
+  const points=ws.sent[1].points
+  const blocked=p=>p.x>12&&p.x<28&&p.y< -112&&p.y> -128
+  assert.equal(validateTrace(begin,[{...points.at(-1),ms:320}],320,blocked),null)
+  assert.deepEqual(points.map(p=>[p.x,p.y]),[[40,-100],[40,-140]])
+  assert.ok(validateTrace(begin,points,320,blocked))
+})
+
+test('Durable anchor oracle • legal tabletop support survives rejoin and a solo Warehouse replay spends only real elapsed time',async t=>{
+  const {DatabaseSync}=await import('node:sqlite')
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const world=new SuperWorld({storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>[]})
+  async function join(id,x,y,elapsed){
+    const now=Date.now()
+    sql.exec('INSERT OR REPLACE INTO anchors VALUES(?,?,?,?,?)',id,x,y,5,now-elapsed)
+    let att={user:id,tokens:35,at:now}
+    const packets=[]
+    const ws={readyState:1,close(){this.readyState=3},send:raw=>packets.push(JSON.parse(raw)),
+      serializeAttachment:v=>att=structuredClone(v),deserializeAttachment:()=>structuredClone(att)}
+    const post=m=>world.webSocketMessage(ws,JSON.stringify(m))
+    await post({type:'hi',key:'a'.repeat(36)})
+    return {post,packets}
+  }
+  const table=await join('table',-1130,3120,5000)
+  assert.equal(table.packets[0].player.x,-1130)
+  assert.equal(table.packets[0].player.jump,25)
+  assert.equal(table.packets[0].n,5)
+  const origin={x:2176,y:-1792}
+  const run=async (id,time)=>{
+    const {post,packets}=await join(id,origin.x,origin.y,time)
+    for(let i=0;i<2;i++){
+      const points=Array.from({length:128},(_,j)=>({...origin,x:origin.x+(i*128+j+1)*250,n:6+i*128+j,ms:700}))
+      await post({type:'pose',points,catchUp:true,more:i===0})
+      if(packets.at(-1).type==='recover')break
+    }
+    return packets.at(-1)
+  }
+  const end=await run('solo',180000)
+  assert.equal(end.type,'ack')
+  assert.equal(end.x,origin.x+64000)
+  assert.equal(end.n,261)
+  assert.equal((await run('too-fast',119000)).type,'recover')
 })

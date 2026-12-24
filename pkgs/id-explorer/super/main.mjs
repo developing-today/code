@@ -19,7 +19,7 @@ import {art,seatedActor} from './art.mjs'
 import {warehouse,WAREHOUSE_HALF_W,WAREHOUSE_W,WAREHOUSE_H,directory as warehouseDirectory,layoutForStation,address as warehouseAddress} from './tube.mjs'
 import {atmosphere,alcoholStage,CHAT_CHANNELS,parseChatChannel,canHearMessage} from './atmosphere.mjs'
 import {backroom,createPoolAnimator,shoot} from './backroom.mjs'
-import {connect} from './sync.mjs'
+import {connect,movementOnly} from './sync.mjs'
 import {history as journal, createIdentityWatcher, privatePage} from './history.mjs'
 import {wardrobe,skin,visit} from './wardrobe.mjs'
 import {boards,isPoolGame,resolveBoardSource,resultArchive} from './boards.mjs'
@@ -1059,7 +1059,15 @@ if (HAS_DOM) {
     return identityWatcher
   }
   function local(k,fallback){try{return JSON.parse(localStorage.getItem(storageKey(scope,place,k)))??fallback}catch{return fallback}}
-  function save(k,v){if(identityLocked&&scope!=='guest')return;try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}catch{say('Device storage full')}}
+  function save(k,v){
+    if(identityLocked&&scope!=='guest'){
+      if(roomClosed||k!=='room.v1')return false
+      v=movementOnly(local(k,null),v)
+      if(!v)return false
+    }
+    try{localStorage.setItem(storageKey(scope,place,k),JSON.stringify(v))}
+    catch{say('Device storage full');return false}
+  }
   function clearIdlePoll(){if(idleTimer){clearTimeout(idleTimer);idleTimer=0}}
   function scheduleIdlePoll(){
     if(!idleTimer&&!rafId&&!roomClosed&&!document.hidden&&scheduler){
@@ -1887,6 +1895,9 @@ if (HAS_DOM) {
     if(!tube.step(dt,effectiveInput)&&!tube.riding()&&!api.validating()&&!dialog.open&&compose.hidden){
       if(!walker.active())atmo.approachDoor(effectiveInput)
       travel.step(dt,effectiveInput,nearby)
+      // Sample offline corners before the next 150 ms network tick can
+      // replace a valid turn around an obstacle with a chord through it.
+      if(!api.online())api.pose(dt)
     }else p.moving=false
     if(p.emote==='fall'||p.emote==='sit')emoteUntil=0
     else if((emoteUntil&&now>=emoteUntil)||interrupt(p.emote,p.moving,p.jump>0)||tube.riding()){

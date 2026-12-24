@@ -357,9 +357,12 @@ function matchesInterest(interest,kind,meta={}){
 
 // A time budget based on the server clock constrains the entire trace.
 // Each sample also spends its own tick budget. Never grant a free jump per packet.
-export function validateTrace(start,points,elapsed,blocked=()=>false,continuing=false) {
+export function validateTrace(start,points,elapsed,blocked=()=>false,continuing=false,replay=false) {
   if(!Array.isArray(points)||points.length>256||!bounds(start)) return null
-  let remaining=Math.min(120000,Math.max(0,elapsed))*SPEED/1000
+  // Reserve the longer window for a bounded offline journal. Every
+  // metre is still paid for by real time since the durable checkpoint.
+  const windowMs=replay?30*60*1000:120000
+  let remaining=Math.min(windowMs,Math.max(0,elapsed))*SPEED/1000
   let p=start
   for(const q of points) {
     if(!bounds(q)||!Number.isFinite(q.ms)||q.ms<0||!Number.isSafeInteger(q.n)||q.n<=p.n) return null
@@ -379,7 +382,7 @@ export function validateTrace(start,points,elapsed,blocked=()=>false,continuing=
     remaining-=d
     p=q
   }
-  return {x:p.x,y:p.y,n:p.n,credit:Math.min(continuing?120000:500,remaining*1000/SPEED)}
+  return {x:p.x,y:p.y,n:p.n,credit:Math.min(continuing?windowMs:500,remaining*1000/SPEED)}
 }
 
 async function digest(s) {
@@ -569,6 +572,13 @@ export function controls(read) {
   }
   return {
     blocked,
+    // An accepted foot position can be on a raised surface. Restore its
+    // actual support height without persisting arbitrary airborne state.
+    support(p){
+      let jump=0
+      for(const o of objects)if(o.solid&&o.surfaceHeight&&gap(p,o)===0)jump=Math.max(jump,o.surfaceHeight)
+      return jump
+    },
     reachable,
     seat(actor,requested) {
       const o=chairAt(actor,chairs,requested)
@@ -1888,8 +1898,11 @@ export class SuperWorld {
         if(oa?.player?.id===id)try{other.close(4001,'Another window joined')}catch{}
       }
       const [anchor]=this.sql.exec('SELECT * FROM anchors WHERE id=?',id)
-      const {x,y,n,updated}=anchor&&!this.blocked(anchor)?anchor:{...home,n:0,updated:now}
+      const jump=anchor?this.controls.support(anchor):0
+      const resume=anchor&&!this.blocked({...anchor,jump})
+      const {x,y,n,updated}=resume?anchor:{...home,n:0,updated:now}
       a.player={...profile(m,{x,y},this.controls),id,x,y,view:''}
+      if(resume&&jump)a.player.jump=jump
       const refusal=this.claimSeat(ws,a.player,m,Date.now())
       if(m.batch===1)a.batch=1
       if(a.batch===1&&m.commit===1)a.commit=1
@@ -2209,9 +2222,10 @@ export class SuperWorld {
     const replay=m.catchUp===true&&now<=a.replayUntil&&Array.isArray(m.points)&&m.points.length>0
     const continuing=replay&&m.more===true&&m.points.length===128
     const credit=replay?a.credit:Math.min(500,a.credit)
-    const result=validateTrace({...p,n:a.n},m.points,now-a.time+credit,this.blocked,continuing)
+    const result=validateTrace({...p,n:a.n},m.points,now-a.time+credit,this.blocked,continuing,replay)
     if(!continuing)delete a.replayUntil
     if(!result) return reject()
+    if(continuing)a.replayUntil=now+15000
     a.time=now
     a.credit=result.credit
     a.n=result.n
