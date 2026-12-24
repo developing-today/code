@@ -26,8 +26,12 @@ F12.7 conformance suite (`pkgs/id/crates/id-worlds/src/sandbox.rs`) loads as the
 id serve --world --world-admin-token "$WORLD_ADMIN" --world-module counter.wasm
 ```
 
-The module has no Wasm imports and exports the full Plaza ABI v1
-surface (see `../roc-world/ABI.md`). The Zig guest SDK and twin example
+The module has no Wasm imports and exports the 14 core Plaza ABI v1
+`plaza_*` functions plus `memory` (via `rust-world`'s `plaza_guest!`;
+see `../roc-world/ABI.md`). It omits the two optional paired
+guest-profile getters (`plaza_compiler_dialect_version`,
+`plaza_state_codec_version`), so `sandbox.rs` (`validate_guest_profile`)
+admits it under the legacy unprofiled rule. The Zig guest SDK and twin example
 live in `../zig-sdk` and `../zig-counter` (#12596), and cross-guest host
 execution is covered by `id-worlds`' `program_sdk_counter_parity` test.
 

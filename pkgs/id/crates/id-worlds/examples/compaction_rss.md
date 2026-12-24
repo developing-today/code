@@ -14,9 +14,18 @@ for old in 2000 100000; do
 done
 ```
 
-The command takes exactly two integers (1–1,000,000): old committed-entry
-count and replacement committed-entry count, excluding the Created header.
-Each chat entry has a fixed 256-byte payload. The output is one JSON row.
+The command takes exactly two positional integers (`OLD_ENTRIES
+REPLACEMENT_ENTRIES`, each in `1..=1_000_000`): old committed-entry count and
+replacement committed-entry count, excluding the `JournalEntry::Created`
+header (`world_id = "compaction-rss"`, `JOURNAL_VERSION`). Each committed
+entry uses `participant_id = 1` and `WorldEventKind::Chat` with a fixed
+256-byte `"x"` payload. Running on a non-Linux target fails before touching
+files (`cfg!(target_os = "linux")`). The output is one 14-field JSON row on
+stdout (`metric`: `"file_journal_rewrite_rss_v1"`, `pid`, `old_entries`,
+`replacement_entries`, `old_bytes`, `replacement_bytes`, `baseline_rss_bytes`,
+`reset_peak_bytes`, `after_rss_bytes`, `peak_rss_bytes`,
+`additional_peak_bytes`, `elapsed_us`, `replacement_blake3`, and `oracle`:
+`"canonical JSONL digest and reopened JournalEntry equality"`).
 Use Fleet dispatch for builds and execution; do not build in a sandbox.
 
 ## What is measured

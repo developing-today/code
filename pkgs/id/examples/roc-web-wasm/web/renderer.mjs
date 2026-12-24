@@ -8,6 +8,10 @@
  * string injection).
  */
 
+// ABI contract (`../ABI.md`, `web_view`/`web_layout`; `../../roc-world/ABI.md`,
+// `plaza_view`/`plaza_layout`): consumes UTF-8 view payloads parsed by
+// `./runtime.mjs` (`parseView`) and caps nested semantic trees at
+// `MAX_SEMANTIC_DEPTH = 64` (matching `RocJson.max_nesting_depth`).
 import { parseView } from "./runtime.mjs";
 
 const MAX_SEMANTIC_DEPTH = 64;

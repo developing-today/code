@@ -102,3 +102,13 @@ expect Sprites.bind(stock, spare.name, { ..response, id: "content/raw-blake3-256
 expect Sprites.bind(stock, spare.name, { ..response, asset: { ..spare, slot: "tile" } }) == stock
 expect Sprites.bind(stock, spare.name, { ..response, asset: { ..spare, width: 2 } }) == stock
 expect Sprites.bind(stock, spare.name, { ..response, asset: { ..spare, frames: [{ ms: 110, pixels: [33] }] } }) == stock
+
+# Oracle: sprite asset metric helpers, transparency checks, and one-shot layer constructor.
+expect Sprites.frame_count(spare) == 1
+expect Sprites.pixel_count(spare) == 1
+expect Sprites.has_transparency({ ms: 100, pixels: [1, 0, 2] })
+expect !Sprites.has_transparency({ ms: 100, pixels: [1, 2, 3] })
+expect {
+    fx = Sprites.once_layer(spare, 4, 7, 250)
+    fx.x == 4 and fx.y == 7 and fx.start_ms == 250 and !fx.looping and fx.asset.name == spare.name
+}

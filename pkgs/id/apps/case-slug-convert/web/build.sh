@@ -16,3 +16,5 @@ mv case-slug-convert-web.wasm.opt case-slug-convert-web.wasm
 $WASM_TOOLS strip case-slug-convert-web.wasm -o case-slug-convert-web.wasm.stripped
 mv case-slug-convert-web.wasm.stripped case-slug-convert-web.wasm
 $WASM_TOOLS validate case-slug-convert-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget case-slug-convert case-slug-convert-web.wasm

@@ -13,3 +13,16 @@ WASD moves the cursor (`>`). X opens the square under it. The mines are laid on 
 The header shows the mine counter (mines minus flags) and the turn count, which stands in for a timer: every open, chord and flag is a turn. A loss shows every mine (`*`), the one that went off (`@`) and any wrong flags (`x`). The score is one point per open safe square, plus 10 per mine on a win.
 
 The mines come from the seed and the first opening, so the same inputs always replay the same way. The result record holds counts only, never where an unopened mine is. Saves replay at most 1800 inputs.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/minesweeper-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

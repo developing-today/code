@@ -40,4 +40,15 @@ Send `xdxddddaa` one letter per input on the default `Sheltered` route. The resu
 
 ## Portability
 
-This pure solo game runs on `roc-world`, `roc-web-wasm`, and `roc-stdio`. Seeds repeat every 6,000 starting positions. The `M1` save format stores the 4-digit offset seed and up to 24 action characters (at most 30 bytes total: one optional route switch plus one pitch action per pitch). Loading replays the choices and verifies the exact canonical encoding; invalid data resets to seed `0`.
+This pure solo game (`purity = "pure"`, `permissions = []`, `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`, 29 inline `expect` tests in `game/Game.roc`) runs on all 8 platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, web route `/summit-dice`, and `wasm_bundle = "web/summit-dice-web.wasm"`. Seeds repeat every 6,000 starting positions. The `M1` save format stores the 4-digit offset seed and up to 24 action characters (at most 30 bytes total: one optional route switch plus one pitch action per pitch). Loading replays the choices and verifies the exact canonical encoding; invalid data resets to seed `0`.
+
+## Build and test
+
+Run these commands in the pinned ID build environment, starting in this app's directory:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

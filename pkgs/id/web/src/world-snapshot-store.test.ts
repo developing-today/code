@@ -18,6 +18,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  clearWorldSnapshot,
   loadWorldSnapshot,
   parseStoredWorldSnapshot,
   saveWorldSnapshot,
@@ -154,6 +155,49 @@ describe("corrupt-entry recovery", () => {
         ...snapshot,
         view: { kind: "surface", surface: { kind: "screen", version: 1, width: 2, height: 2, cells: ["a"] } },
       },
+      {
+        ...snapshot,
+        view: { kind: "surface", surface: { kind: "screen", version: 1, width: 1, height: 1, cells: [null] } },
+      },
+      {
+        ...snapshot,
+        view: {
+          kind: "surface",
+          surface: {
+            kind: "screen",
+            version: 1,
+            width: 1,
+            height: 1,
+            cells: [{ symbol: "a", fg: 0, bg: 0, bold: "yes", columns: 1 }],
+          },
+        },
+      },
+      {
+        ...snapshot,
+        view: {
+          kind: "surface",
+          surface: {
+            kind: "screen",
+            version: 1,
+            width: 1,
+            height: 1,
+            cells: [{ symbol: "a", fg: 0, bg: 0, bold: false, columns: -1 }],
+          },
+        },
+      },
+      {
+        ...snapshot,
+        view: {
+          kind: "surface",
+          surface: {
+            kind: "screen",
+            version: 1,
+            width: 1,
+            height: 1,
+            cells: [{ symbol: "a", fg: 0, bg: 0, bold: false, columns: 1, token: 123 }],
+          },
+        },
+      },
       { ...snapshot, view_revision: "7" },
       { ...snapshot, records: [] },
     ];
@@ -178,5 +222,15 @@ describe("storage failure discipline", () => {
 
   it("load returns null when storage fails", () => {
     expect(loadWorldSnapshot(throwingStorage(), "example.test", "arena")).toBeNull();
+  });
+
+  it("clear removes only the targeted world snapshot and swallows storage errors", () => {
+    const storage = memoryStorage();
+    saveWorldSnapshot(storage, "example.test", "arena", snapshot);
+    saveWorldSnapshot(storage, "example.test", "lobby", { ...snapshot, world_id: "lobby" });
+    clearWorldSnapshot(storage, "example.test", "arena");
+    expect(loadWorldSnapshot(storage, "example.test", "arena")).toBeNull();
+    expect(loadWorldSnapshot(storage, "example.test", "lobby")?.world_id).toBe("lobby");
+    expect(() => clearWorldSnapshot(throwingStorage(), "example.test", "arena")).not.toThrow();
   });
 });

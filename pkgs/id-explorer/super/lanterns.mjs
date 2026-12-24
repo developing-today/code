@@ -381,7 +381,7 @@ export function lanterns(api,mirror=false) {
     run.end()
     saved=run.export()
     const result=record(api,lanternGame,saved)
-    noteText='Best streak '+state.best+(off?' · Offline *':'')+(result.ok&&result.retained?' · Personal record saved':'')
+    noteText='Best streak '+state.best+(off?' · Offline *':'')+(result.ok?' · Saved locally':' · '+result.reason)
     try {
       api.save(slot,saved)
       if(api.local(slot,null)?.head?.id!==run.id)throw Error('No space')

@@ -16,3 +16,5 @@ mv paycheck-estimator-web.wasm.opt paycheck-estimator-web.wasm
 $WASM_TOOLS strip paycheck-estimator-web.wasm -o paycheck-estimator-web.wasm.stripped
 mv paycheck-estimator-web.wasm.stripped paycheck-estimator-web.wasm
 $WASM_TOOLS validate paycheck-estimator-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget paycheck-estimator paycheck-estimator-web.wasm

@@ -60,6 +60,13 @@ $ id serve --web --port 8080 --web-token $ID_WEB_TOKEN
 
 Gallery administration itself is covered in [Gallery, match-audit and walk](cli-gallery-walk.md).
 
+### Registry flags
+
+| Flag | Argument | Default | Meaning |
+| --- | --- | --- | --- |
+| `--registry-list` | `PATH` | none | Serve this signed registry list, or every list in this directory, read-only under `/api/registry` with `--web` (#18467): browse, search, and detail with every list's standing on every row (matching `id registry`). Repeatable; the order given is the attribution order. Every list is verified at startup, and only aggregate request counters are kept. Requires `--web`. |
+| `--registry-key` | `HEX` | none | Serve only registry lists signed by this hex Ed25519 registry key. Repeatable. Requires `--registry-list`. |
+
 ### World hosting flags
 
 Every flag in this section requires `--world`, except `--world` itself, which requires `--world-admin-token`.
@@ -195,9 +202,25 @@ $ id serve --world --world-admin-token $ID_WORLD_ADMIN_TOKEN --world-name toy-lo
 
 Reading names, hashes and tags is public. Writing — `put`, delete, rename, copy, tag changes and blob pushes — requires the writer's node ID to be listed through `--allow-node` or `.iroh-allowed`, or requires `--open-writes`.
 
+### Multi-platform Roc apps and standalone protocol listeners
+
+These flags serve unpacked multi-platform Roc apps (`app.toml` folders) over standalone protocol listeners alongside or independently of `--web`:
+
+| Flag | Argument | Default | Meaning |
+| --- | --- | --- | --- |
+| `--apps-dir` | `DIR` | `./apps`; environment fallback `ID_APPS_DIR` | Directory containing unpacked multi-platform Roc apps (`app.toml` folders). |
+| `--html-port` | `PORT` | none; environment fallback `ID_HTML_PORT` | Serve standalone zero-WASM semantic HTML apps (`roc-html`) on this port (`0` = OS-assigned ephemeral port), bound to `--bind`. |
+| `--gopher-port` | `PORT` | none; environment fallback `ID_GOPHER_PORT` | Serve standalone RFC 1436 Gopher apps (`roc-gopher`) on this port (`0` = OS-assigned ephemeral port), bound to `--bind`. |
+| `--gemini-port` | `PORT` | none; environment fallback `ID_GEMINI_PORT` | Serve standalone TLS Gemini apps (`roc-gemini`) on this port (`0` = OS-assigned ephemeral port), bound to `--bind`. |
+| `--telnet-port` | `PORT` | none; environment fallback `ID_TELNET_PORT` | Serve standalone RFC 854/1073/1091 Telnet apps (`roc-telnet`) on this port (`0` = OS-assigned ephemeral port). |
+| `--telnet-bind` | `IP` | `--bind`; environment fallback `ID_TELNET_BIND` | Bind address override for the standalone Telnet listener. Non-loopback binds are refused under `#13929 Q4` unless `--telnet-allow-encrypted-overlay` is explicitly set. |
+| `--telnet-allow-encrypted-overlay` | none (switch) | off; environment fallback `ID_TELNET_ALLOW_ENCRYPTED_OVERLAY` | Explicitly permit non-loopback plaintext Telnet binds/peers when running inside an encrypted overlay tunnel (`#13929 Q4` opt-in override). |
+| `--telnet-line-mode` | none (switch) | off; environment fallback `ID_TELNET_LINE_MODE` | Run the standalone Telnet listener in escape-free NVT line mode (zero `0x1B` bytes). |
+| `--telnet-app` | `APP_ID` | none; environment fallback `ID_TELNET_APP` | Initial `roc-telnet` app ID selected for newly connected Telnet sessions. |
+
 ### Serve runtime environment
 
-Three environment variables are read by the serve handler outside clap: `ID_WORLD_COMPILE_CACHE_DIR` and `ID_WORLD_COMPILE_CACHE_LRU_BYTES` (the world compile cache), and `ID_APPS_DIR`. The mail variables `ID_MAIL_TO`, `ID_MAIL_SUBJECT` and `ID_MAIL_BODY` are set by `serve` for `--world-mail-command`, not read from the operator's environment. The full environment list is covered in [Configuration and environment](configuration.md).
+Several environment variables are read by the serve path outside clap: `ID_WORLD_COMPILE_CACHE_DIR` and `ID_WORLD_COMPILE_CACHE_LRU_BYTES` (the world compile cache), `ID_PUBLIC_RELAY` and `ID_DHT_BOOTSTRAP` (custom relay and Mainline DHT bootstrap wiring in `commands/serve.rs`), `ID_PUBLIC_SERVICES` (DHT public service directory opt-in in `id-sync::dht::directory`), and `ID_WORLD_SSH_KITTY_KEYBOARD` (kitty keyboard negotiation for the world SSH serve path). `ID_APPS_DIR` is bound directly to `--apps-dir` in clap (with a fail-closed fallback check in `commands/serve/protocols.rs`). The mail variables `ID_MAIL_TO`, `ID_MAIL_SUBJECT` and `ID_MAIL_BODY` are set by `serve` for `--world-mail-command`, not read from the operator's environment. The full environment list is covered in [Configuration and environment](configuration.md).
 
 ### Feature gates
 
@@ -233,7 +256,7 @@ id publish <WORLD> --path <PATH> [--acknowledge-shadow]
 
 Behaviour notes:
 
-- Exactly one of `--listen` and `--path` is required. The requirement is enforced at runtime, not by clap: giving neither, or both, fails with `exactly one placement is required: --listen ADDR or --path PATH` (exit 1). Giving both is not a clap conflict, because `--path` carries no parser-level conflict in `publish`; the runtime check fires instead.
+- Exactly one of `--listen` and `--path` is required. Giving both is a parser-level clap conflict (`#[arg(long, conflicts_with = "path")]` on `--listen`, exit 2). Giving neither passes parsing and fails at runtime with `exactly one placement is required: --listen ADDR or --path PATH` (exit 1).
 
 Worked example (toy data):
 
@@ -264,7 +287,7 @@ id unpublish --path <PATH>
 Behaviour notes:
 
 - Removes a dynamic publication from the running serve without restarting the node: the listener closes, or the Explorer route is restored.
-- Unlike `publish`, `unpublish` declares the `--listen`/`--path` conflict in the parser, so giving both is a clap error (exit 2).
+- Like `publish`, `unpublish` declares `conflicts_with = "path"` on `--listen` in the parser, so giving both is a clap error (exit 2).
 
 Worked example (toy data):
 

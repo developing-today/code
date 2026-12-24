@@ -32,7 +32,7 @@ Rows and columns are numbered from 1 in text commands.
 | ----------- | --------------------------------------------------------------------------------------------- |
 | stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`  |
 | stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate |
-| stdio, text | `reset` repeats the deal; `new <seed> [easy\|medium\|hard]` deals again                       |
+| stdio, text | `reset` repeats the deal; `new <seed> [easy\|medium\|hard]` deals again (defaults to `easy`)  |
 | web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.           |
 
 The text view draws the digits beside a cage map, where each cage has a
@@ -46,14 +46,25 @@ counts as a mistake and is marked `!` until changed. Illegal moves (a given cell
 range, malformed, no change, or any move after the win) leave the state
 unchanged.
 
-## State
+## Platform contract, state, and records
 
-`snapshot` holds the seed, the level, the given digits, the move history, the
-cells, the mistake count and the win flag. `restore` rebuilds the seed's
-solution and cages, checks that the saved givens are digits of it and at least the
-level's count, and replays the history; it restores a fresh seed-zero game
-if any of that fails or a check field disagrees. `records` shows the givens,
-the cage of every cell and each cage's total, your digits and candidates, the conflicting cells and the mistake count. The
+`app.toml` registers `killer-sudoku` on `/killer-sudoku` (`mode = "adapter"`)
+for `roc-world`, `roc-web-wasm` (`wasm_bundle = "web/killer-sudoku-web.wasm"`),
+`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
+`roc-ssh` with `default_surface = "text"`, `line_mode = true`,
+`purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
+
+`snapshot` emits JSON `{"version":1,"seed":...,"level":...,"givens":[...],"history":[...],"cells":[...],"mistakes":...,"won":...}`
+(with `givens` and `cells` as 9-row strings of digits and `.`). `restore`
+rebuilds the seed's solution and cages, checks that the saved givens are digits
+of it and at least the level's count, and replays the history; it restores a
+fresh seed-zero game (`init(0)`) if any of that fails or a check field
+disagrees.
+
+`records` emits JSON with `app_id`, `seed`, `level`, `givens`, `cage_of`,
+`cage_sums`, `cells`, `notes`, `selected`, `conflicts`, `mistakes`, `moves`,
+`won`, and `app_result` (`app_id: "killer-sudoku"`, `result_kind: "completion"`,
+`players: ["player"]`, `outcome: "won" | "in_progress"`, `summary`). The
 solution is never included.
 
 ## Build and test
@@ -68,4 +79,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/killer-sudoku/stdio/build.sh
 node pkgs/id/apps/killer-sudoku/test-web.mjs
 ```
 
-All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+All game rules live in `game/Game.roc` (which includes 21 inline `expect`
+tests); the three entrypoints only expose it. The build scripts emit
+`program/killer-sudoku.wasm`, `web/killer-sudoku-web.wasm`, and
+`stdio/killer-sudoku-stdio`.

@@ -1,6 +1,8 @@
 // Pure ESM additive `id.run/v1` web replay recorder, M2 persistence projector,
-// and independent replay verifier. Zero DOM-only or Node-only imports; relies
-// only on standard Web Crypto (`globalThis.crypto.subtle`) and `TextEncoder`.
+// and independent replay verifier over deterministic `web_*` ABI v1 guests
+// (`../ABI.md`: `web_init`, `web_update`, `web_snapshot`, `web_records`). Zero
+// DOM-only or Node-only imports; relies only on standard Web Crypto
+// (`globalThis.crypto.subtle`) and `TextEncoder`.
 
 export const GAME_RUN_SCHEMA = "id.run/v1";
 

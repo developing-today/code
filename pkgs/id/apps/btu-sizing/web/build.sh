@@ -16,3 +16,5 @@ mv btu-sizing-web.wasm.opt btu-sizing-web.wasm
 $WASM_TOOLS strip btu-sizing-web.wasm -o btu-sizing-web.wasm.stripped
 mv btu-sizing-web.wasm.stripped btu-sizing-web.wasm
 $WASM_TOOLS validate btu-sizing-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget btu-sizing btu-sizing-web.wasm

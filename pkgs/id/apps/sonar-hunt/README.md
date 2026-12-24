@@ -19,3 +19,16 @@ Dual-mode hidden-submarine hunt & 2-player LAN/hosted Ping Duel built for `roc-w
 - `as p1|p2|spectator`: Switch viewer perspective in Duel mode.
 - `reveal` / `r`: Post-match commitment verification & full trajectory reveal.
 - `reset`: Restart on current seed.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["players"]`, and `wasm_bundle = "web/sonar-hunt-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

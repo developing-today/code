@@ -3,6 +3,8 @@ id = "trio-drop"
 name = "Trio Drop"
 version = "0.1.0"
 description = "A one-player Roc world falling-block puzzle of three-square pieces, with held-key auto-repeat on the host tick clock."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

@@ -17,3 +17,5 @@ $WASM_TOOLS strip hashi-bridges-web.wasm -o hashi-bridges-web.wasm.stripped
 mv hashi-bridges-web.wasm.stripped hashi-bridges-web.wasm
 $WASM_TOOLS validate hashi-bridges-web.wasm
 echo "Built hashi-bridges-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget hashi-bridges hashi-bridges-web.wasm

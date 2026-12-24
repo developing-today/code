@@ -56,6 +56,16 @@ expect match Debounce.remaining(Debounce.arm(10, 40), 35) {
     In(15) => Bool.True
     _ => Bool.False
 }
+expect Debounce.deadline(Debounce.arm(10, 40)) == Ok(50)
+expect Debounce.deadline(Debounce.idle) == Err(Idle)
+expect {
+    flushed = Debounce.flush(Debounce.arm(10, 40))
+    flushed.fire and !Debounce.is_armed(flushed.state)
+}
+expect {
+    kept = Debounce.arm_unless_armed(Debounce.arm(10, 40), 25, 40)
+    Debounce.deadline(kept) == Ok(50)
+}
 
 # Oracle: stable partition by deadline after replacement and cancellation.
 jobs : List(Agenda.Job)

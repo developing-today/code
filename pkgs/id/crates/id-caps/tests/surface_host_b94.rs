@@ -46,7 +46,10 @@ fn edit_with_retry_applies_append_and_increments_version() {
             })
         })
         .unwrap();
-    assert!(matches!(outcome, RetryOutcome::Edited { rejections: 0, .. }));
+    assert!(matches!(
+        outcome,
+        RetryOutcome::Edited { rejections: 0, .. }
+    ));
 }
 
 #[test]

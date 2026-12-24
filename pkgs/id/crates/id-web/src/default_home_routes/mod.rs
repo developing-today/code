@@ -15,6 +15,7 @@ pub(crate) mod apps_knowledge_io;
 pub(crate) mod apps_social_feed;
 pub(crate) mod apps_talk_collab;
 pub(crate) mod caps_preflight;
+pub(crate) mod hosting_console;
 pub(crate) mod hosting_pool;
 pub(crate) mod layout_caps;
 pub(crate) mod persistence_backup;
@@ -170,5 +171,6 @@ pub(crate) fn router() -> Router<AppState> {
         .merge(caps_preflight::router())
         .merge(layout_caps::router())
         .merge(hosting_pool::router())
+        .merge(hosting_console::router())
         .merge(persistence_backup::router())
 }

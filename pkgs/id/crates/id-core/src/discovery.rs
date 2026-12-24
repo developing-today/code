@@ -1010,9 +1010,16 @@ mod tests {
                 discovery.update(make_announcement(seed, Some("same label"), u64::from(seed)));
             }
             let snapshot = discovery.all_peers();
-            let ids: Vec<_> = snapshot.iter().map(|peer| peer.announcement.node_id).collect();
+            let ids: Vec<_> = snapshot
+                .iter()
+                .map(|peer| peer.announcement.node_id)
+                .collect();
             assert_eq!(ids, expected);
-            assert!(snapshot.iter().all(|peer| peer.announcement.name.as_deref() == Some("same label")));
+            assert!(
+                snapshot
+                    .iter()
+                    .all(|peer| peer.announcement.name.as_deref() == Some("same label"))
+            );
         }
     }
 
@@ -1030,7 +1037,10 @@ mod tests {
         }
 
         let ids = |snapshot: Vec<PeerInfo>| {
-            snapshot.iter().map(|peer| peer.announcement.node_id).collect::<Vec<_>>()
+            snapshot
+                .iter()
+                .map(|peer| peer.announcement.node_id)
+                .collect::<Vec<_>>()
         };
         let pending = discovery.stale_peers();
         assert!(discovery.refresh(&expected[1]));

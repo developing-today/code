@@ -17,3 +17,5 @@ $WASM_TOOLS strip kenken-web.wasm -o kenken-web.wasm.stripped
 mv kenken-web.wasm.stripped kenken-web.wasm
 $WASM_TOOLS validate kenken-web.wasm
 echo "Built kenken-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget kenken kenken-web.wasm

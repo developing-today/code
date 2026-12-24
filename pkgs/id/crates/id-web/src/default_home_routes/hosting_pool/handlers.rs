@@ -10,8 +10,10 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
 use id_core::connectivity::{ConnectionPathKind, validate_relay_url};
+use id_core::game_persistence::{InstancePersistencePolicy, validate_identifier};
 use id_sync::hosted_graph_sync::TrackedItemKind;
 use id_sync::lan_ticket::endpoint_ticket_for_addr;
+use id_worlds::instance_persistence::assert_policy_ownership_invariant;
 use id_worlds::instance_pool::{
     HostingShape, InstancePersistenceClass, LanGameHostController, LanGameRegistration,
     LanHostError, LanHostRequest, ParticipantRole, PoolError, RouteTarget,
@@ -25,8 +27,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::AppState;
-use crate::default_home_routes::NS_HOSTING_POOL;
 use crate::default_home_routes::apps_common::{hex_decode, hex_encode, json_nosniff, unix_now_ms};
+use crate::default_home_routes::{NS_HOSTING_POOL, NS_PERSISTENCE_BACKUP};
 
 fn error_json(status: StatusCode, code: &str, message: impl Into<String>) -> Response {
     json_nosniff(
@@ -128,6 +130,31 @@ pub(super) struct LanHostReq {
     shape: Option<String>,
     persistence: Option<String>,
     ttl_secs: Option<u64>,
+    #[serde(default)]
+    auto_create_persistence: bool,
+}
+
+fn hosting_class_to_policy(class: &InstancePersistenceClass) -> InstancePersistencePolicy {
+    match class {
+        InstancePersistenceClass::Ephemeral => InstancePersistencePolicy::default_ephemeral(),
+        InstancePersistenceClass::AutoSaved { .. } => InstancePersistencePolicy::AutoSaved {
+            autosave_every_ticks: 30,
+            autosave_interval_ms: 15_000,
+            keep_latest_checkpoints: 5,
+            keep_replay: true,
+            backup_to_hosted: true,
+            retention_grace_ms: 60_000,
+        },
+        InstancePersistenceClass::PinnedPermanent { .. } => {
+            InstancePersistencePolicy::PinnedPermanent {
+                pin_reason: "lan-host-pinned".to_owned(),
+                pinned_by: [0x01_u8; 32],
+                preserve_full_replay: true,
+                preserve_all_checkpoints: true,
+                replicate_to_hosted: true,
+            }
+        }
+    }
 }
 
 /// `POST /api/hosting/lan/host`
@@ -181,9 +208,55 @@ pub(super) async fn api_lan_host_post(
         Ok(p) => p,
         Err(err) => return error_json(StatusCode::BAD_REQUEST, "invalid_persistence", err),
     };
+    if req.auto_create_persistence {
+        if let Err(err) = validate_identifier("app_id", app_id) {
+            return error_json(
+                StatusCode::BAD_REQUEST,
+                "invalid_identifier",
+                err.to_string(),
+            );
+        }
+        if let Some(raw_wid) = req
+            .world_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && let Err(err) = validate_identifier("world_id", raw_wid)
+        {
+            return error_json(
+                StatusCode::BAD_REQUEST,
+                "invalid_identifier",
+                err.to_string(),
+            );
+        }
+        let policy_preview = hosting_class_to_policy(&persistence);
+        if let Err(err) = assert_policy_ownership_invariant(&policy_preview) {
+            return error_json(
+                StatusCode::BAD_REQUEST,
+                "ownership_invariant",
+                err.to_string(),
+            );
+        }
+        let has_store = state
+            .default_home
+            .routes_state()
+            .persistence_backup
+            .inner
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .store
+            .is_some();
+        if !has_store {
+            return error_json(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "store_unavailable",
+                "persistence store unavailable",
+            );
+        }
+    }
 
     let now = unix_now_ms();
-    let hosted = {
+    let (hosted, persistence_created, hp_delta) = {
         let mut hp = state
             .default_home
             .routes_state()
@@ -191,6 +264,7 @@ pub(super) async fn api_lan_host_post(
             .inner
             .write()
             .unwrap_or_else(PoisonError::into_inner);
+        let seq_before = hp.next_instance_seq;
         let signing_key = hp.signing_key();
         let secret = SecretKey::from_bytes(&signing_key.to_bytes());
         let transport_addrs: Vec<TransportAddr> = if parsed_addrs.is_empty() {
@@ -256,7 +330,7 @@ pub(super) async fn api_lan_host_post(
                     app_id.as_bytes(),
                 ),
                 hosting_shape: shape,
-                persistence: Some(persistence),
+                persistence: Some(persistence.clone()),
                 ttl_ms: ttl_secs.saturating_mul(1_000),
                 initial_path,
             },
@@ -276,12 +350,360 @@ pub(super) async fn api_lan_host_post(
             }
         };
 
-        if !hp.registrations.iter().any(|r| r.app_id == reg.app_id) {
-            hp.registrations.push(reg);
-        }
+        let inserted_reg_app_id =
+            (!hp.registrations.iter().any(|r| r.app_id == reg.app_id)).then(|| {
+                let reg_app_id = reg.app_id.clone();
+                hp.registrations.push(reg);
+                reg_app_id
+            });
         hp.sync_instances_from_pool(ctrl.pool());
         hp.hosted_games.push(hosted.clone());
-        hosted
+        let hp_delta = LanHostDelta {
+            seq_before,
+            seq_after: hp.next_instance_seq,
+            inserted_reg_app_id,
+            created_instance_id: hosted.instance.instance_id.clone(),
+        };
+
+        let created_persistence = if req.auto_create_persistence {
+            let policy = hosting_class_to_policy(&persistence);
+            let pb_guard = state
+                .default_home
+                .routes_state()
+                .persistence_backup
+                .inner
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(store) = &pb_guard.store else {
+                apply_hp_rollback(&mut hp, &hp_delta);
+                return error_json(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "store_unavailable",
+                    "persistence store unavailable",
+                );
+            };
+            if let Err(err) = store.create_instance(
+                &hosted.instance.instance_id,
+                &hosted.instance.app_id,
+                &hosted.instance.world_id,
+                policy,
+                1,
+                now.max(1),
+            ) {
+                apply_hp_rollback(&mut hp, &hp_delta);
+                return match err {
+                    id_store::instance_persistence::GamePersistenceStoreError::InstanceAlreadyExists(
+                        ref id,
+                    ) => error_json(
+                        StatusCode::CONFLICT,
+                        "instance_already_exists",
+                        format!("instance `{id}` already exists"),
+                    ),
+                    other => error_json(
+                        StatusCode::BAD_REQUEST,
+                        "persistence_create_failed",
+                        other.to_string(),
+                    ),
+                };
+            }
+            true
+        } else {
+            false
+        };
+        (hosted, created_persistence, hp_delta)
+    };
+
+    // Ordered two-namespace persistence (not single-transaction cross-namespace ACID):
+    // flush NS_PERSISTENCE_BACKUP first so NS_HOSTING_POOL never references an
+    // unpersisted instance on disk. If either flush fails, apply targeted
+    // compensating rollback strictly to this request's delta (preserving any
+    // unrelated concurrent mutations in both namespaces), and attempt a
+    // best-effort rollback persist if the first namespace was already flushed
+    // and the fresh instance was actually removed.
+    if persistence_created
+        && let Err(resp) = state
+            .default_home
+            .persist_route_namespace(NS_PERSISTENCE_BACKUP)
+            .await
+    {
+        rollback_lan_host_in_memory(&state, &hp_delta, persistence_created);
+        return resp;
+    }
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_HOSTING_POOL)
+        .await
+    {
+        let removed_pb = rollback_lan_host_in_memory(&state, &hp_delta, persistence_created);
+        if removed_pb
+            && state
+                .default_home
+                .persist_route_namespace(NS_PERSISTENCE_BACKUP)
+                .await
+                .is_err()
+        {
+            tracing::error!(
+                instance_id = %hosted.instance.instance_id,
+                "best-effort rollback persist of NS_PERSISTENCE_BACKUP failed after NS_HOSTING_POOL persist error"
+            );
+        }
+        return resp;
+    }
+
+    json_nosniff(
+        StatusCode::CREATED,
+        json!({
+            "ok": true,
+            "instance": hosted.instance,
+            "ticket_uri": hosted.ticket_uri,
+            "telemetry": hosted.telemetry,
+            "persistence_created": persistence_created,
+        }),
+    )
+}
+
+/// Exact single-request mutation delta captured by `api_lan_host_post` for
+/// targeted compensating rollback that leaves concurrent mutations intact.
+#[derive(Debug, Clone)]
+pub(super) struct LanHostDelta {
+    pub(super) seq_before: u64,
+    pub(super) seq_after: u64,
+    pub(super) inserted_reg_app_id: Option<String>,
+    pub(super) created_instance_id: String,
+}
+
+fn apply_hp_rollback(hp: &mut super::HostingPoolInner, delta: &LanHostDelta) {
+    hp.hosted_games
+        .retain(|g| g.instance.instance_id != delta.created_instance_id);
+    hp.instances
+        .retain(|i| i.instance_id != delta.created_instance_id);
+    if let Some(reg_app_id) = &delta.inserted_reg_app_id {
+        let still_used = hp.instances.iter().any(|i| i.app_id == *reg_app_id)
+            || hp
+                .hosted_games
+                .iter()
+                .any(|g| g.instance.app_id == *reg_app_id);
+        if !still_used {
+            hp.registrations.retain(|r| r.app_id != *reg_app_id);
+        }
+    }
+    if hp.next_instance_seq == delta.seq_after {
+        hp.next_instance_seq = delta.seq_before;
+    }
+}
+
+/// Roll back only `delta` from `hosting_pool` and, if `created_persistence` is
+/// `true`, remove the matching unmodified instance from `GamePersistenceStore`.
+/// Returns `true` iff the `GamePersistenceStore` row was actually removed.
+pub(super) fn rollback_lan_host_in_memory(
+    state: &AppState,
+    delta: &LanHostDelta,
+    created_persistence: bool,
+) -> bool {
+    let mut hp = state
+        .default_home
+        .routes_state()
+        .hosting_pool
+        .inner
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    apply_hp_rollback(&mut hp, delta);
+
+    if !created_persistence {
+        return false;
+    }
+    let pb_guard = state
+        .default_home
+        .routes_state()
+        .persistence_backup
+        .inner
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    let Some(store) = &pb_guard.store else {
+        return false;
+    };
+    match store.delete_fresh_instance(&delta.created_instance_id) {
+        Ok(removed) => {
+            if !removed {
+                tracing::warn!(
+                    instance_id = %delta.created_instance_id,
+                    "skipped GamePersistenceStore rollback because instance was concurrently modified or already removed"
+                );
+            }
+            removed
+        }
+        Err(err) => {
+            tracing::error!(
+                instance_id = %delta.created_instance_id,
+                error = %err,
+                "failed to roll back fresh instance from GamePersistenceStore after persist failure"
+            );
+            false
+        }
+    }
+}
+
+fn parse_path_kind(raw: &str) -> Result<ConnectionPathKind, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "lan_direct" | "lan-direct" => Ok(ConnectionPathKind::LanDirect),
+        "wan_direct_hole_punched" | "wan-direct-hole-punched" | "wan_direct" => {
+            Ok(ConnectionPathKind::WanDirectHolePunched)
+        }
+        "encrypted_relay" | "encrypted-relay" | "relay" => Ok(ConnectionPathKind::EncryptedRelay),
+        other => Err(format!(
+            "invalid path `{other}`; expected lan_direct|wan_direct_hole_punched|encrypted_relay"
+        )),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct LanTelemetryReq {
+    instance_id: String,
+    target_shape: Option<String>,
+    relay_urls: Option<Vec<String>>,
+    ttl_secs: Option<u64>,
+    path: Option<String>,
+    rtt_ms: Option<u64>,
+    remote_addr: Option<String>,
+}
+
+/// `POST /api/hosting/lan/telemetry`
+pub(super) async fn api_lan_telemetry_post(
+    State(state): State<AppState>,
+    Json(req): Json<LanTelemetryReq>,
+) -> Response {
+    let instance_id = req.instance_id.trim();
+    if instance_id.is_empty() {
+        return error_json(
+            StatusCode::BAD_REQUEST,
+            "invalid_instance_id",
+            "instance_id must not be empty",
+        );
+    }
+    if req.path.is_none() && req.target_shape.is_none() {
+        return error_json(
+            StatusCode::BAD_REQUEST,
+            "missing_telemetry_action",
+            "provide `path` and/or `target_shape`",
+        );
+    }
+    let parsed_path = match req.path.as_deref() {
+        Some(raw) => match parse_path_kind(raw) {
+            Ok(p) => Some(p),
+            Err(err) => return error_json(StatusCode::BAD_REQUEST, "invalid_path", err),
+        },
+        None => None,
+    };
+    let parsed_shape = match req.target_shape.as_deref() {
+        Some(raw) => match HostingShape::from_str(raw) {
+            Ok(s) => Some(s),
+            Err(err) => return error_json(StatusCode::BAD_REQUEST, "invalid_shape", err),
+        },
+        None => None,
+    };
+    let ttl_secs = req.ttl_secs.unwrap_or(300);
+    if parsed_shape.is_some() && (ttl_secs == 0 || ttl_secs > 86_400) {
+        return error_json(
+            StatusCode::BAD_REQUEST,
+            "invalid_ttl",
+            "ttl_secs must be between 1 and 86400",
+        );
+    }
+    if let Some(relays) = &req.relay_urls {
+        for relay in relays {
+            if let Err(err) = validate_relay_url(relay) {
+                return error_json(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_relay_url",
+                    err.to_string(),
+                );
+            }
+        }
+    }
+
+    let now = unix_now_ms();
+    let updated_hosted = {
+        let mut hp = state
+            .default_home
+            .routes_state()
+            .hosting_pool
+            .inner
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let signing_key = hp.signing_key();
+        let mut ctrl = hp.hydrate_lan_controller();
+
+        if let Some(path_kind) = parsed_path
+            && let Err(err) = ctrl.observe_instance_path(
+                instance_id,
+                path_kind,
+                req.rtt_ms,
+                req.remote_addr.clone(),
+                now,
+            )
+        {
+            return match err {
+                LanHostError::HostedInstanceNotFound(id) => error_json(
+                    StatusCode::NOT_FOUND,
+                    "hosted_instance_not_found",
+                    format!("hosted LAN game instance `{id}` not found"),
+                ),
+                other => error_json(
+                    StatusCode::BAD_REQUEST,
+                    "telemetry_failed",
+                    other.to_string(),
+                ),
+            };
+        }
+
+        if let Some(target_shape) = parsed_shape {
+            let relays = req.relay_urls.clone().unwrap_or_else(|| {
+                ctrl.hosted_game(instance_id)
+                    .map(|g| g.ticket.home_relay_urls.clone())
+                    .unwrap_or_default()
+            });
+            if let Err(err) = ctrl.graduate_instance_shape(
+                instance_id,
+                target_shape,
+                relays,
+                ttl_secs.saturating_mul(1_000),
+                &signing_key,
+                now,
+            ) {
+                return match err {
+                    LanHostError::HostedInstanceNotFound(id) => error_json(
+                        StatusCode::NOT_FOUND,
+                        "hosted_instance_not_found",
+                        format!("hosted LAN game instance `{id}` not found"),
+                    ),
+                    LanHostError::InvalidRelayUrl(e) => {
+                        error_json(StatusCode::BAD_REQUEST, "invalid_relay_url", e.to_string())
+                    }
+                    other => error_json(
+                        StatusCode::BAD_REQUEST,
+                        "graduation_failed",
+                        other.to_string(),
+                    ),
+                };
+            }
+        }
+
+        let Some(updated) = ctrl.hosted_game(instance_id).cloned() else {
+            return error_json(
+                StatusCode::NOT_FOUND,
+                "hosted_instance_not_found",
+                format!("hosted LAN game instance `{instance_id}` not found"),
+            );
+        };
+        hp.sync_instances_from_pool(ctrl.pool());
+        if let Some(slot) = hp
+            .hosted_games
+            .iter_mut()
+            .find(|g| g.instance.instance_id == instance_id)
+        {
+            *slot = updated.clone();
+        }
+        updated
     };
 
     if let Err(resp) = state
@@ -293,12 +715,13 @@ pub(super) async fn api_lan_host_post(
     }
 
     json_nosniff(
-        StatusCode::CREATED,
+        StatusCode::OK,
         json!({
             "ok": true,
-            "instance": hosted.instance,
-            "ticket_uri": hosted.ticket_uri,
-            "telemetry": hosted.telemetry,
+            "instance_id": updated_hosted.instance.instance_id,
+            "instance": updated_hosted.instance,
+            "ticket_uri": updated_hosted.ticket_uri,
+            "telemetry": updated_hosted.telemetry,
         }),
     )
 }
@@ -487,6 +910,12 @@ pub(super) async fn api_pool_scale_post(
             Vec::new()
         };
         hp.sync_instances_from_pool(&pool);
+        if !drained_list.is_empty() {
+            let drained_ids: BTreeSet<&str> =
+                drained_list.iter().map(|(id, _)| id.as_str()).collect();
+            hp.hosted_games
+                .retain(|g| !drained_ids.contains(g.instance.instance_id.as_str()));
+        }
         let drained_json: Vec<Value> = drained_list
             .into_iter()
             .map(|(id, hook)| json!({ "instance_id": id, "checkpoint_hook": hook }))
@@ -508,6 +937,151 @@ pub(super) async fn api_pool_scale_post(
             "ok": true,
             "decisions": decisions,
             "drained": drained_json,
+            "remaining_instances": remaining_count,
+        }),
+    )
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct PoolLoadReq {
+    instance_id: String,
+    active_players: Option<u32>,
+    active_spectators: Option<u32>,
+    last_sequence: Option<u64>,
+    graph_head_hex: Option<String>,
+    #[serde(default)]
+    drain: bool,
+}
+
+/// `POST /api/hosting/pool/load`
+pub(super) async fn api_pool_load_post(
+    State(state): State<AppState>,
+    Json(req): Json<PoolLoadReq>,
+) -> Response {
+    let instance_id = req.instance_id.trim();
+    if instance_id.is_empty() {
+        return error_json(
+            StatusCode::BAD_REQUEST,
+            "invalid_instance_id",
+            "instance_id must not be empty",
+        );
+    }
+    let has_load_update = req.active_players.is_some()
+        || req.active_spectators.is_some()
+        || req.last_sequence.is_some()
+        || req.graph_head_hex.is_some();
+    if !has_load_update && !req.drain {
+        return error_json(
+            StatusCode::BAD_REQUEST,
+            "missing_load_action",
+            "provide load fields and/or `drain: true`",
+        );
+    }
+    let parsed_head = match req.graph_head_hex.as_deref() {
+        Some(raw) => {
+            let Some(bytes) = hex_decode(raw.trim()) else {
+                return error_json(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_graph_head",
+                    "graph_head_hex must be valid 64-char hex",
+                );
+            };
+            let Ok(arr) = <[u8; 32]>::try_from(bytes) else {
+                return error_json(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_graph_head",
+                    "graph_head_hex must decode to 32 bytes",
+                );
+            };
+            Some(arr)
+        }
+        None => None,
+    };
+
+    let now = unix_now_ms();
+    let (updated_inst, checkpoint_hook, remaining_count) = {
+        let mut hp = state
+            .default_home
+            .routes_state()
+            .hosting_pool
+            .inner
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut pool = hp.hydrate_pool();
+        let Some(existing) = pool.instance(instance_id).cloned() else {
+            return error_json(
+                StatusCode::NOT_FOUND,
+                "instance_not_found",
+                format!("instance `{instance_id}` not found"),
+            );
+        };
+
+        if has_load_update
+            && let Err(err) = pool.update_instance_load(
+                instance_id,
+                req.active_players.unwrap_or(existing.active_players),
+                req.active_spectators.unwrap_or(existing.active_spectators),
+                req.last_sequence.unwrap_or(existing.last_sequence),
+                parsed_head.unwrap_or(existing.graph_head),
+                now,
+            )
+        {
+            return error_json(
+                StatusCode::BAD_REQUEST,
+                "load_update_failed",
+                err.to_string(),
+            );
+        }
+
+        let (updated_inst, hook) = if req.drain {
+            match pool.drain_instance(instance_id) {
+                Ok(h) => (None, h),
+                Err(PoolError::PinnedPermanentProtected(id)) => {
+                    return error_json(
+                        StatusCode::CONFLICT,
+                        "pinned_permanent_protected",
+                        format!("instance `{id}` is pinned permanent and cannot be drained"),
+                    );
+                }
+                Err(PoolError::InstanceNotFound(id)) => {
+                    return error_json(
+                        StatusCode::NOT_FOUND,
+                        "instance_not_found",
+                        format!("instance `{id}` not found"),
+                    );
+                }
+                Err(err) => {
+                    return error_json(StatusCode::BAD_REQUEST, "drain_failed", err.to_string());
+                }
+            }
+        } else {
+            (pool.instance(instance_id).cloned(), None)
+        };
+
+        hp.sync_instances_from_pool(&pool);
+        if req.drain {
+            hp.hosted_games
+                .retain(|g| g.instance.instance_id != instance_id);
+        }
+        (updated_inst, hook, hp.instances.len())
+    };
+
+    if let Err(resp) = state
+        .default_home
+        .persist_route_namespace(NS_HOSTING_POOL)
+        .await
+    {
+        return resp;
+    }
+
+    json_nosniff(
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "instance_id": instance_id,
+            "drained": req.drain,
+            "checkpoint_hook": checkpoint_hook,
+            "instance": updated_inst,
             "remaining_instances": remaining_count,
         }),
     )
