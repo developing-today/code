@@ -1118,7 +1118,8 @@ mod tests {
         )
         .unwrap();
         let lifecycle = StreamLifecycle::new(desc, b"tenant-a".to_vec(), None).unwrap();
-        let ctx = SubscriberContext::new(b"tenant-a".to_vec(), NamespaceId::new([3u8; 32])).unwrap();
+        let ctx =
+            SubscriberContext::new(b"tenant-a".to_vec(), NamespaceId::new([3u8; 32])).unwrap();
 
         let mut sub = StreamSubscription::subscribe(&lifecycle, &[], 0, ctx, true).unwrap();
         assert_eq!(sub.head(), 0);
