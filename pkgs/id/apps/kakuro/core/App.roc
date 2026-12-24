@@ -806,3 +806,6 @@ expect {
     and run(m, ["new 77"]).seed == 77 and Str.starts_with(run(m, ["new 77"]).last_msg, "NEW match DEAL")
     and run(m, ["", "help"]).steps == 1
 }
+
+spaces : U64 -> Str
+spaces = |n| Str.join_with(List.repeat(" ", n), "")
