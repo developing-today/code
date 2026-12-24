@@ -421,25 +421,10 @@ compare_slots = |model| {
     }
 }
 
-is_empty_ws : Workspace.State -> Bool
-is_empty_ws = |ws| {
-    ws.active.input == "" and
-    ws.active.summary == "" and
-    List.is_empty(ws.presets) and
-    List.is_empty(ws.history) and
-    ws.next_seq == 1 and
-    ws.slot_a == Empty and
-    ws.slot_b == Empty and
-    List.is_empty(ws.undo_stack) and
-    List.is_empty(ws.redo_stack) and
-    ws.history_cap == Workspace.default_history_cap and
-    ws.undo_cap == Workspace.default_undo_cap
-}
-
 is_legacy_ws_ok : Model -> Bool
 is_legacy_ws_ok = |model| {
     ws = model.workspace
-    if is_empty_recipe(model) and is_empty_ws(ws) {
+    if is_empty_recipe(model) and Workspace.is_pristine(ws) {
         Bool.True
     } else {
         legacy = legacy_snapshot(model)

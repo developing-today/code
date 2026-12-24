@@ -460,6 +460,38 @@ Workspace := {}.{
         }
     }
 
+    ## Whether `ws` is still a fresh `initial(default_history_cap)` workspace:
+    ## no input, presets, history, pins, undo or redo, and the default caps.
+    ## Apps use it to save only a short legacy form when nothing has happened.
+    is_pristine : State -> Bool
+    is_pristine = |ws|
+        ws.active.input == ""
+            and ws.active.summary == ""
+            and List.is_empty(ws.presets)
+            and List.is_empty(ws.history)
+            and ws.next_seq == 1
+            and ws.slot_a == Empty
+            and ws.slot_b == Empty
+            and List.is_empty(ws.undo_stack)
+            and List.is_empty(ws.redo_stack)
+            and ws.history_cap == default_history_cap
+            and ws.undo_cap == default_undo_cap
+
+    ## Whether `ws` holds exactly one finished calculation of `command` and
+    ## nothing else, at the default caps.
+    is_single_calculation : State, Str -> Bool
+    is_single_calculation = |ws, command|
+        List.is_empty(ws.presets)
+            and ws.slot_a == Empty
+            and ws.slot_b == Empty
+            and List.is_empty(ws.redo_stack)
+            and List.len(ws.history) == 1
+            and List.len(ws.undo_stack) == 1
+            and ws.next_seq == 2
+            and ws.history_cap == default_history_cap
+            and ws.undo_cap == default_undo_cap
+            and ws.active.input == command
+
     ## The workspace as a line-oriented save: `ws1`, then one tab-separated
     ## line per record (`state`, `caps`, `active`, then each preset, history
     ## entry, pinned slot, undo and redo snapshot). `command` is the app's own
