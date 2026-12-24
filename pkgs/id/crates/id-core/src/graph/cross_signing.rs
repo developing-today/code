@@ -503,7 +503,9 @@ mod tests {
         let env_graph = Envelope::sign(with_graph, payload.clone(), &k1).unwrap();
 
         let mut with_pred = base_body;
-        with_pred.predecessor = Some(EnvelopeId::from_content_id(ContentId::of_bytes(ID_PROFILE, b"prev").unwrap()));
+        with_pred.predecessor = Some(EnvelopeId::from_content_id(
+            ContentId::of_bytes(ID_PROFILE, b"prev").unwrap(),
+        ));
         let env_pred = Envelope::sign(with_pred, payload, &k1).unwrap();
 
         let dispatch = ProfileDispatch::default();

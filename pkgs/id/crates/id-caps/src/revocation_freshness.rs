@@ -800,7 +800,10 @@ mod tests {
     #[test]
     fn decision_refusal_and_namespace_introspection_helpers() {
         let mut contracts = NamespaceContracts::with_default(FreshnessContract::max_age(30));
-        assert_eq!(contracts.default_contract(), &FreshnessContract::max_age(30));
+        assert_eq!(
+            contracts.default_contract(),
+            &FreshnessContract::max_age(30)
+        );
         assert_eq!(contracts.declared_count(), 0);
         assert!(!contracts.is_declared("public"));
 

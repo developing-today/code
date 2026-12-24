@@ -1835,7 +1835,10 @@ mod tests {
         );
         assert!(!child.is_empty());
         assert!(child.contains("time.now"));
-        assert_eq!(child.total_count(), child.pure_count() + child.impure_count());
+        assert_eq!(
+            child.total_count(),
+            child.pure_count() + child.impure_count()
+        );
 
         let embedded = evaluate(CompositionMode::Embed, &empty, &child, &PROVIDER_REGISTRY);
         assert!(embedded.is_isolated());

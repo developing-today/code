@@ -200,12 +200,8 @@ fn envelope_rejects_spurious_subject_field() {
 
     let mut with_subject_body = opened.envelope().body.clone();
     with_subject_body.subject = Some(*opened.envelope().body.payload_id.content_id());
-    let with_subject = Envelope::sign(
-        with_subject_body,
-        opened.envelope().payload.clone(),
-        &key,
-    )
-    .unwrap();
+    let with_subject =
+        Envelope::sign(with_subject_body, opened.envelope().payload.clone(), &key).unwrap();
     assert!(matches!(
         open(with_subject, &dispatch),
         Err(NamespaceBindingError::Invalid {

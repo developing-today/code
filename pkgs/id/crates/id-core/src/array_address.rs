@@ -80,8 +80,7 @@ impl ArrayAddress {
     /// equality and the zero-length empty prefix).
     #[must_use]
     pub fn is_prefix_of(&self, other: &Self) -> bool {
-        self.slots.len() <= other.slots.len()
-            && self.slots == other.slots[..self.slots.len()]
+        self.slots.len() <= other.slots.len() && self.slots == other.slots[..self.slots.len()]
     }
 
     /// Return a new address with `slot` appended at the end, without
@@ -405,7 +404,10 @@ mod tests {
             let parsed: ArrayAddress = sample.to_string().parse()?;
             assert_eq!(parsed, sample);
         }
-        assert_eq!("bad-token".parse::<ArrayAddress>(), Err(DecodeError::BadToken));
+        assert_eq!(
+            "bad-token".parse::<ArrayAddress>(),
+            Err(DecodeError::BadToken)
+        );
         Ok(())
     }
 }

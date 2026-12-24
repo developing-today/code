@@ -741,8 +741,8 @@ mod tests {
             "type": "error",
             "message": "capability expired",
         });
-        let err = super::parse_session_update(&error_frame)
-            .expect_err("error frame must return Err");
+        let err =
+            super::parse_session_update(&error_frame).expect_err("error frame must return Err");
         assert!(err.to_string().contains("capability expired"));
 
         let module_info = json!({

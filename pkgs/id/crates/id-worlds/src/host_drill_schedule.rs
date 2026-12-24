@@ -509,12 +509,8 @@ mod proptests {
     }
 
     fn record_strategy() -> impl Strategy<Value = DrillRecord> {
-        (
-            world_name_strategy(),
-            any::<u64>(),
-            0u8..3u8,
-        )
-            .prop_map(|(world, at_secs, kind_tag)| match kind_tag {
+        (world_name_strategy(), any::<u64>(), 0u8..3u8).prop_map(|(world, at_secs, kind_tag)| {
+            match kind_tag {
                 0 => DrillRecord {
                     kind: DrillRecordKind::Drill,
                     tombstone: None,
@@ -560,7 +556,8 @@ mod proptests {
                     export_entries: None,
                     error: None,
                 },
-            })
+            }
+        })
     }
 
     fn cadence_strategy() -> impl Strategy<Value = DrillCadence> {

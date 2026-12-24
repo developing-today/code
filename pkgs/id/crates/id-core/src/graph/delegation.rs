@@ -1256,7 +1256,11 @@ mod tests {
         let bob = sk(52);
         let space = SpaceAddress::for_key(owner.verifying_key().to_bytes()).unwrap();
         let parent = v2_grant(space.clone(), &owner, &bob, None);
-        let parent_id = parent.sign("owner", &owner).unwrap().id(ID_PROFILE).unwrap();
+        let parent_id = parent
+            .sign("owner", &owner)
+            .unwrap()
+            .id(ID_PROFILE)
+            .unwrap();
 
         let self_child = v2_grant(space.clone(), &bob, &bob, Some(parent_id));
         assert_eq!(

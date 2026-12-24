@@ -642,10 +642,11 @@ impl<'a> Fields<'a> {
     }
 }
 
-
 #[cfg(test)]
 mod helper_tests {
-    use super::{ContentId, CoreKind, DIGEST_BYTES, HashProfile, WorldDefinition, WorldDefinitionError};
+    use super::{
+        ContentId, CoreKind, DIGEST_BYTES, HashProfile, WorldDefinition, WorldDefinitionError,
+    };
 
     fn sample_definition(
         version: u64,

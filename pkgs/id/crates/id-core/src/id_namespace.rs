@@ -943,7 +943,8 @@ mod tests {
     }
 
     #[test]
-    fn namespace_type_authority_path_and_registry_helpers() -> Result<(), Box<dyn std::error::Error>> {
+    fn namespace_type_authority_path_and_registry_helpers() -> Result<(), Box<dyn std::error::Error>>
+    {
         assert!(!CoreType::Hierarchical.is_extension());
         assert!(CoreType::Extension("custom".to_owned()).is_extension());
 

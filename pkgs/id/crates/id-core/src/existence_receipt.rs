@@ -611,7 +611,10 @@ mod tests {
             valid_until: 200,
         };
         let signed = responder.answer_challenge(content, [3u8; 32], "tenant:prod", ctx)?;
-        assert_eq!(signed.body.canonical_len(), signed.body.canonical_bytes().len());
+        assert_eq!(
+            signed.body.canonical_len(),
+            signed.body.canonical_bytes().len()
+        );
         assert!(!signed.body.is_valid_at(99));
         assert!(signed.body.is_valid_at(100));
         assert!(signed.body.is_valid_at(200));

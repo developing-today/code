@@ -524,7 +524,10 @@ mod tests {
         let empty = SnapshotUsage::default();
         assert!(empty.is_empty());
 
-        let a = SnapshotUsage { sets: 2, bytes: 1024 };
+        let a = SnapshotUsage {
+            sets: 2,
+            bytes: 1024,
+        };
         let b = SnapshotUsage {
             sets: 1,
             bytes: u64::MAX,
@@ -536,7 +539,10 @@ mod tests {
 
         let name = set_file_name(1_700_000_000, 42);
         assert_eq!(parse_set_name(&name), Some((1_700_000_000, 42)));
-        assert_eq!(parse_set_name("00000000000000000001-00000000000000000002idexport"), None);
+        assert_eq!(
+            parse_set_name("00000000000000000001-00000000000000000002idexport"),
+            None
+        );
 
         let run = SnapshotRun {
             taken: vec![SnapshotSet {

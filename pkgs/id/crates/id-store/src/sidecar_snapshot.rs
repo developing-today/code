@@ -487,11 +487,9 @@ impl SidecarBodyV1 {
             suite: SUITE_ED25519.to_owned(),
             payload_profile,
             payload_id: *PayloadId::of(payload_profile, payload)?.content_id(),
-            payload_length: u64::try_from(payload.len()).map_err(|_error| {
-                SidecarError::Field {
-                    field: "payload_length",
-                    problem: "exceeds u64",
-                }
+            payload_length: u64::try_from(payload.len()).map_err(|_error| SidecarError::Field {
+                field: "payload_length",
+                problem: "exceeds u64",
             })?,
         })
     }
@@ -897,13 +895,13 @@ impl SidecarHeadV1 {
         {
             return Err(SidecarError::ScopeMismatch);
         }
-        let expected =
-            self.generation
-                .checked_add(1)
-                .ok_or(SidecarError::GenerationMismatch {
-                    expected: self.generation,
-                    actual: next.body.generation,
-                })?;
+        let expected = self
+            .generation
+            .checked_add(1)
+            .ok_or(SidecarError::GenerationMismatch {
+                expected: self.generation,
+                actual: next.body.generation,
+            })?;
         if next.body.generation != expected {
             return Err(SidecarError::GenerationMismatch {
                 expected,
