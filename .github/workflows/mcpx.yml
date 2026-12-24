@@ -177,14 +177,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Fork-safe: on a pull_request run, check out the PR head SHA
-          # (a bare head_ref names a branch in THIS repository, which a
-          # fork's branch is not — the checkout would fail, or worse,
-          # validate a coincidentally same-named branch). On push runs
-          # this falls back to the pushed ref. The vendorhash-repair
-          # job keeps its own writable-branch checkout below.
-          ref: ${{ github.event.pull_request.head.sha || github.head_ref || github.ref }}
+          # A queued push can start hours after main moves. Test the commit
+          # recorded by the seed and release gate. Keep fork PRs on their
+          # head SHA and leave the writable repair checkout separate.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+
+      - name: Verify the push checkout matches the release candidate
+        if: github.event_name == 'push'
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       # OpenCode v2 loads the profile adapter, which imports the packaged V2
       # implementation. V1 plugin entrypoints and their mirrors were retired
