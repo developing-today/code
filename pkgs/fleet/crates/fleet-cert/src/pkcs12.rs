@@ -253,7 +253,7 @@ mod tests {
         let archive = export(
             &certificate,
             &key,
-            &[chain_certificate.clone()],
+            std::slice::from_ref(&chain_certificate),
             "correct horse battery staple",
         )
         .expect("export PKCS#12");

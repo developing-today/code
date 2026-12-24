@@ -124,3 +124,13 @@
     padding: 12px 0;
   }
 }
+@media (max-width: 540px) {
+  #journeys {
+    padding: 10px max(10px, env(safe-area-inset-right, 0px)) 10px max(10px, env(safe-area-inset-left, 0px));
+  }
+  #journeys button,
+  #journeys a {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+}

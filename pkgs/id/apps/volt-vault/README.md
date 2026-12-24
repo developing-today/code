@@ -12,7 +12,7 @@ Your first move starts the clock (`time.tick` via `wants`: 600 ms on Easy, 420 m
 
 ## Platforms, build, and test
 
-Per `app.toml`, this app declares `purity = "impure"` and `permissions = ["time.tick"]` (`default_surface = "text"`, `line_mode = true`, web adapter route `/volt-vault`) and targets `roc-world`, `roc-web-wasm`, and `roc-stdio` from the shared `game/Game.roc` package:
+Per `app.toml` (`id = "volt-vault"`, `name = "Volt Vault"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/volt-vault"`), this app declares `purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "text"`, `line_mode = true`, and `wasm_bundle = "web/volt-vault-web.wasm"`, and targets `roc-world`, `roc-web-wasm`, and `roc-stdio` from the shared `game/Game.roc` package:
 
 ```sh
 roc test game/main.roc        # 31 in-source expect checks in game/Game.roc

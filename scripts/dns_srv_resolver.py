@@ -35,16 +35,13 @@ def _validate_record(record):
         if not isinstance(value, int) or isinstance(value, bool):
             raise SrvError("SRV {} must be an integer".format(field))
         if not 0 <= value <= 65535:
-            raise SrvError(
-                "SRV {} {} out of range 0..65535".format(field, value)
-            )
+            raise SrvError("SRV {} {} out of range 0..65535".format(field, value))
     target = record.get("target")
     if not isinstance(target, str) or not target:
         raise SrvError("SRV target must be a non-empty string")
     if record.get("target_is_cname"):
         raise SrvError(
-            "SRV target {!r} is a CNAME; RFC 2782 forbids alias "
-            "targets".format(target)
+            "SRV target {!r} is a CNAME; RFC 2782 forbids alias targets".format(target)
         )
 
 
@@ -73,13 +70,9 @@ def order_targets(records, randbelow):
     for record in records:
         _validate_record(record)
     if len(records) == 1 and records[0]["target"] == ".":
-        raise SrvUnavailable(
-            "SRV Target '.' : service decidedly not available"
-        )
+        raise SrvUnavailable("SRV Target '.' : service decidedly not available")
     if any(record["target"] == "." for record in records):
-        raise SrvError(
-            "SRV Target '.' is only meaningful as the sole record"
-        )
+        raise SrvError("SRV Target '.' is only meaningful as the sole record")
     ordered = []
     remaining = list(records)
     while remaining:

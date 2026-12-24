@@ -66,18 +66,14 @@ def audit_text(text, path="<text>"):
         body_text = "\n".join(body)
         violations = []
         if language == "ignore" or "ignore" in attrs:
-            violations.append(
-                "bare ignore fence: use no_run, compile_fail, or text"
-            )
+            violations.append("bare ignore fence: use no_run, compile_fail, or text")
         is_rust = language in ("rust", "") or "rust" in attrs
         if is_rust and "standalone_crate" not in attrs:
             for pattern in GLOBAL_STATE_PATTERNS:
                 if pattern.search(body_text):
                     violations.append(
                         "mutates process-global state ({}) without "
-                        "standalone_crate under merged doctests".format(
-                            pattern.pattern
-                        )
+                        "standalone_crate under merged doctests".format(pattern.pattern)
                     )
                     break
         records.append(
@@ -101,9 +97,7 @@ def audit(root):
                 continue
             path = os.path.join(dirpath, name)
             with open(path, encoding="utf-8", errors="replace") as handle:
-                records.extend(
-                    audit_text(handle.read(), os.path.relpath(path, root))
-                )
+                records.extend(audit_text(handle.read(), os.path.relpath(path, root)))
     violations = [r for r in records if r["violations"]]
     return {"doctests": records, "violations": violations}
 

@@ -85,12 +85,6 @@ max_path = 1000
 seed_count : U64
 seed_count = 90
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 hp_at : List(U8), U64 -> U8
 hp_at = |hp, i| List.get(hp, i) ?? 0
 
@@ -109,7 +103,7 @@ start = |seed, difficulty| {
     grown = List.fold(RocList.indices(cell_count), { rng: s + 1, hp: [] }, |acc, i| {
         row = i / cols
         if row >= 1 and row <= rows - 2 and i != player_start {
-            d = sample(acc.rng, 8)
+            d = Rng.park_miller_sample(acc.rng, 8)
             { rng: d.rng, hp: List.append(acc.hp, if d.index == 0 { 3 } else { 0 }) }
         } else {
             { ..acc, hp: List.append(acc.hp, 0) }
@@ -224,12 +218,12 @@ flea_turn = |m| {
         f = m.flea
         row = f / cols
         seeded = if row >= 1 and row <= rows - 2 and hp_at(m.hp, f) == 0 {
-            d = sample(m.rng, 3)
+            d = Rng.park_miller_sample(m.rng, 3)
             { ..m, rng: d.rng, hp: if d.index == 0 { set_hp(m.hp, f, 3) } else { m.hp } }
         } else { m }
         { ..seeded, flea: if row < rows - 1 { f + cols } else { gone } }
     } else if m.beats % 40 == 0 {
-        d = sample(m.rng, cols)
+        d = Rng.park_miller_sample(m.rng, cols)
         { ..m, rng: d.rng, flea: d.index }
     } else { m }
     if moved.flea == moved.at { { ..moved, alive: Bool.False } } else { moved }
@@ -253,7 +247,7 @@ spider_turn = |m| {
             { ..m, spider: gone, spider_down: !turn_up }
         }
     } else if m.beats % 30 == 15 {
-        d = sample(m.rng, 2)
+        d = Rng.park_miller_sample(m.rng, 2)
         cell = (zone_top + 1) * cols + (if d.index == 0 { 0 } else { cols - 1 })
         eat({ ..m, rng: d.rng, spider_right: d.index == 0, spider_down: Bool.True, spider: cell }, cell)
     } else { m }
@@ -272,7 +266,7 @@ scorpion_turn = |m| {
             { ..m, scorpion: gone }
         }
     } else if m.beats % 70 == 35 {
-        d = sample(m.rng, 8)
+        d = Rng.park_miller_sample(m.rng, 8)
         cell = (1 + d.index) * cols
         poison_at({ ..m, rng: d.rng, scorpion: cell }, cell)
     } else { m }

@@ -75,8 +75,7 @@ def validate_pod(
             _finding(
                 "error",
                 "bad-policy-value",
-                f"supplementalGroupsPolicy {policy!r} is not "
-                "Strict or Merge",
+                f"supplementalGroupsPolicy {policy!r} is not Strict or Merge",
             )
         )
     if shared and policy != "Strict":
@@ -107,8 +106,7 @@ def validate_pod(
 
     if status_supplemental_groups is not None:
         implicit = sorted(
-            {int(g) for g in status_supplemental_groups}
-            - declared_groups(pod_spec)
+            {int(g) for g in status_supplemental_groups} - declared_groups(pod_spec)
         )
         if implicit and policy == "Strict":
             findings.append(

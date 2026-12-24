@@ -8,6 +8,7 @@ Widths 100 to 400 mm, aspect ratios 20 to 90, rims 10 to 30 inches, speeds 1 to 
 
 Declared in `app.toml`:
 
+- Identity & program: `id = "tyre-size-compare"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
 - Route: `/tyre-size-compare` (`[interfaces.web]`, `mode = "adapter"`)
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "semantic"`, `line_mode = true`

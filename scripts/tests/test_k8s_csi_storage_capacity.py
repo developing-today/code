@@ -1,4 +1,5 @@
 """CSIStorageCapacity scheduler-fallback tests (#27142)."""
+
 import importlib.util
 import sys
 import unittest
@@ -29,21 +30,24 @@ class CsiCapacityTest(unittest.TestCase):
         self.assertEqual(mod.schedule(100, True, obj), "schedulable")
 
     def test_missing_unset_zero_uniformly_unschedulable(self):
-        for obj in (None, C(), C(capacity_bytes=0),
-                    C(capacity_bytes=None, maximum_volume_bytes=40)):
+        for obj in (
+            None,
+            C(),
+            C(capacity_bytes=0),
+            C(capacity_bytes=None, maximum_volume_bytes=40),
+        ):
             self.assertEqual(mod.schedule(1, True, obj), "unschedulable")
 
     def test_disabled_tracking_falls_back(self):
         self.assertEqual(mod.schedule(10**9, False, None), "fallback")
-        self.assertEqual(
-            mod.schedule(10**9, False, C(capacity_bytes=0)), "fallback")
+        self.assertEqual(mod.schedule(10**9, False, C(capacity_bytes=0)), "fallback")
 
     def test_modelling_errors_flagged(self):
         self.assertTrue(mod.check_object(C(capacity_bytes=-1)))
-        self.assertTrue(mod.check_object(
-            C(capacity_bytes=10, maximum_volume_bytes=20)))
-        self.assertEqual(mod.check_object(
-            C(capacity_bytes=100, maximum_volume_bytes=40)), [])
+        self.assertTrue(mod.check_object(C(capacity_bytes=10, maximum_volume_bytes=20)))
+        self.assertEqual(
+            mod.check_object(C(capacity_bytes=100, maximum_volume_bytes=40)), []
+        )
 
 
 if __name__ == "__main__":

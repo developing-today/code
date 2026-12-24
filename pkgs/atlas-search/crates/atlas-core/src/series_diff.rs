@@ -30,7 +30,7 @@
 //! served entry carries `rank` (array order when absent) and
 //! `chunk_id`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value as Json, json};
 
@@ -62,6 +62,14 @@ pub struct ArchivedAnswer {
 
 fn str_field(obj: &Map<String, Json>, key: &str) -> Option<String> {
     obj.get(key).and_then(Json::as_str).map(str::to_string)
+}
+
+fn non_empty_clean_str(obj: &Map<String, Json>, key: &str) -> Option<String> {
+    let value = str_field(obj, key)?;
+    if value.is_empty() || value != value.trim() || value.chars().any(char::is_control) {
+        return None;
+    }
+    Some(value)
 }
 
 /// The section 6.3 short form rebuilt from a `provenance` block,
@@ -99,20 +107,30 @@ fn versions_from_provenance(provenance: &Map<String, Json>) -> Map<String, Json>
 pub fn parse_archived_answer(value: &Json) -> Option<ArchivedAnswer> {
     let obj = value.as_object()?;
     let head = obj.get("head").and_then(Json::as_object).unwrap_or(obj);
-    let served_raw = obj
-        .get("served")
-        .or_else(|| head.get("served"))
-        .and_then(Json::as_array);
+    let served_field = obj.get("served").or_else(|| head.get("served"));
     let mut served: Vec<(i64, i64)> = Vec::new();
-    if let Some(entries) = served_raw {
-        for (i, entry) in entries.iter().enumerate() {
-            let entry = entry.as_object()?;
-            let chunk_id = entry.get("chunk_id").and_then(Json::as_i64)?;
-            let rank = entry
-                .get("rank")
-                .and_then(Json::as_i64)
-                .unwrap_or(i as i64 + 1);
-            served.push((rank, chunk_id));
+    if let Some(raw) = served_field {
+        if !raw.is_null() {
+            let entries = raw.as_array()?;
+            let mut seen_chunks = BTreeSet::new();
+            for (i, entry) in entries.iter().enumerate() {
+                let entry = entry.as_object()?;
+                let chunk_id = entry.get("chunk_id").and_then(Json::as_i64)?;
+                if !seen_chunks.insert(chunk_id) {
+                    return None;
+                }
+                let rank = match entry.get("rank") {
+                    Some(v) if !v.is_null() => {
+                        let r = v.as_i64()?;
+                        if r < 1 {
+                            return None;
+                        }
+                        r
+                    }
+                    _ => i64::try_from(i).ok()?.checked_add(1)?,
+                };
+                served.push((rank, chunk_id));
+            }
         }
     }
     served.sort_by_key(|(rank, _)| *rank);
@@ -127,11 +145,11 @@ pub fn parse_archived_answer(value: &Json) -> Option<ArchivedAnswer> {
         })
         .unwrap_or_default();
     Some(ArchivedAnswer {
-        query_id: str_field(head, "query_id")?,
+        query_id: non_empty_clean_str(head, "query_id")?,
         ts: str_field(head, "ts").unwrap_or_default(),
-        query_text_hash: str_field(head, "query_text_hash")?,
-        parameters_hash: str_field(head, "parameters_hash")?,
-        served_set_hash: str_field(head, "served_set_hash")?,
+        query_text_hash: non_empty_clean_str(head, "query_text_hash")?,
+        parameters_hash: non_empty_clean_str(head, "parameters_hash")?,
+        served_set_hash: non_empty_clean_str(head, "served_set_hash")?,
         versions,
         served,
     })
@@ -442,5 +460,32 @@ mod tests {
             changes[0]["versions_changed"],
             json!([{"field": "corpus_watermark", "from": "wm-1", "to": "wm-2"}])
         );
+    }
+
+    #[test]
+    fn malformed_or_duplicate_chunk_archive_records_are_rejected() {
+        let mut blank_qid = answer("", "2026-12-01T00:00:00Z", &[10], base_versions());
+        assert!(parse_archived_answer(&blank_qid).is_none());
+        blank_qid["head"]["query_id"] = json!(" q1");
+        assert!(parse_archived_answer(&blank_qid).is_none());
+        blank_qid["head"]["query_id"] = json!("q1\n");
+        assert!(parse_archived_answer(&blank_qid).is_none());
+
+        let mut bad_served_type = answer("q1", "2026-12-01T00:00:00Z", &[10], base_versions());
+        bad_served_type["served"] = json!("corrupt");
+        assert!(parse_archived_answer(&bad_served_type).is_none());
+
+        let mut bad_rank = answer("q1", "2026-12-01T00:00:00Z", &[10], base_versions());
+        bad_rank["served"] = json!([{"rank": 0, "chunk_id": 10}]);
+        assert!(parse_archived_answer(&bad_rank).is_none());
+        bad_rank["served"] = json!([{"rank": "bad", "chunk_id": 10}]);
+        assert!(parse_archived_answer(&bad_rank).is_none());
+
+        let mut dup_chunk = answer("q1", "2026-12-01T00:00:00Z", &[10, 20], base_versions());
+        dup_chunk["served"] = json!([
+            {"rank": 1, "chunk_id": 10},
+            {"rank": 2, "chunk_id": 10},
+        ]);
+        assert!(parse_archived_answer(&dup_chunk).is_none());
     }
 }

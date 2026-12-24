@@ -262,7 +262,7 @@ pub fn sign_list(key: &SigningKey, version: &ListVersion) -> String {
 
 fn decode_signature(id: &str, version: u64, hex: &str) -> Result<Signature, ListStoreError> {
     let malformed = || ListStoreError::MalformedSignature {
-        id: id.to_string(),
+        id: id.to_owned(),
         version,
     };
     if hex.len() != 128 {
@@ -304,15 +304,14 @@ impl ListVersionStore {
                 version: version.version,
             });
         }
-        if let Some(&highest) = versions.keys().next_back() {
-            if version.version <= highest {
+        if let Some(&highest) = versions.keys().next_back()
+            && version.version <= highest {
                 return Err(ListStoreError::NonMonotoneVersion {
                     id: version.id,
                     version: version.version,
                     highest,
                 });
             }
-        }
         versions.insert(
             version.version,
             StoredListVersion {
@@ -344,7 +343,7 @@ impl ListVersionStore {
             let stored = self.stored_mut(id, version)?;
             if stored.state != ListVersionState::Staged {
                 return Err(ListStoreError::WrongState {
-                    id: id.to_string(),
+                    id: id.to_owned(),
                     version,
                     expected: ListVersionState::Staged,
                     actual: stored.state,
@@ -358,14 +357,14 @@ impl ListVersionStore {
                 let key = entry.key();
                 if key.is_empty() {
                     return Err(ListStoreError::Schema {
-                        id: id.to_string(),
+                        id: id.to_owned(),
                         version,
-                        problem: "entry with an empty match key".to_string(),
+                        problem: "entry with an empty match key".to_owned(),
                     });
                 }
-                if !keys.insert(key.to_string()) {
+                if !keys.insert(key.to_owned()) {
                     return Err(ListStoreError::Schema {
-                        id: id.to_string(),
+                        id: id.to_owned(),
                         version,
                         problem: format!("duplicate entry key {key}"),
                     });
@@ -380,14 +379,14 @@ impl ListVersionStore {
         let content = self
             .version(id, version)
             .ok_or_else(|| ListStoreError::UnknownVersion {
-                id: id.to_string(),
+                id: id.to_owned(),
                 version,
             })?
             .clone();
         supplier_key
             .verify_strict(&canonical_list_bytes(&content), &signature)
             .map_err(|_| ListStoreError::BadSignature {
-                id: id.to_string(),
+                id: id.to_owned(),
                 version,
             })?;
         let (previous_version, previous_count) = self
@@ -421,7 +420,7 @@ impl ListVersionStore {
         let stored = self.stored_mut(id, version)?;
         if stored.state != ListVersionState::Validated {
             return Err(ListStoreError::WrongState {
-                id: id.to_string(),
+                id: id.to_owned(),
                 version,
                 expected: ListVersionState::Validated,
                 actual: stored.state,
@@ -528,11 +527,11 @@ impl ListVersionStore {
         let versions = self
             .lists
             .get_mut(id)
-            .ok_or_else(|| ListStoreError::UnknownList { id: id.to_string() })?;
+            .ok_or_else(|| ListStoreError::UnknownList { id: id.to_owned() })?;
         versions
             .get_mut(&version)
             .ok_or_else(|| ListStoreError::UnknownVersion {
-                id: id.to_string(),
+                id: id.to_owned(),
                 version,
             })
     }
@@ -551,10 +550,10 @@ mod tests {
 
     fn signed_list(version: u64, effective_from: u64, entries: Vec<SanctionsEntry>) -> ListVersion {
         let mut list = ListVersion {
-            id: "operator-list".to_string(),
+            id: "operator-list".to_owned(),
             version,
             source: ListSource::OperatorSupplied {
-                derivation: "derived from the operator's chosen published list".to_string(),
+                derivation: "derived from the operator's chosen published list".to_owned(),
             },
             effective_from,
             effective_to: None,
@@ -567,15 +566,15 @@ mod tests {
 
     fn country(code: &str) -> SanctionsEntry {
         SanctionsEntry::Country {
-            code: code.to_string(),
+            code: code.to_owned(),
         }
     }
 
     fn boundary() -> SanctionsBoundary {
         SanctionsBoundary::new(
-            "operator-list".to_string(),
+            "operator-list".to_owned(),
             BTreeSet::from([EnforcementPoint::AccountCreation, EnforcementPoint::Login]),
-            "request review from the server operator".to_string(),
+            "request review from the server operator".to_owned(),
         )
         .unwrap()
     }
@@ -728,7 +727,7 @@ mod tests {
         assert_eq!(
             decision.list,
             ListVersionRef {
-                id: "operator-list".to_string(),
+                id: "operator-list".to_owned(),
                 version: 1
             }
         );

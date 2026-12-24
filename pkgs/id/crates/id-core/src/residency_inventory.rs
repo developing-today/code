@@ -158,12 +158,11 @@ impl Inventory {
         let mut by_id = BTreeMap::new();
         let mut conflicting = BTreeSet::new();
         for record in &self.resources {
-            if let Some(previous) = by_id.insert(&record.id, record.kind) {
-                if previous != record.kind {
+            if let Some(previous) = by_id.insert(&record.id, record.kind)
+                && previous != record.kind {
                     conflicting.insert(previous);
                     conflicting.insert(record.kind);
                 }
-            }
         }
         for kind in conflicting {
             let reason = DenyReason::OutOfPolicy(kind.plane());
@@ -363,7 +362,7 @@ mod tests {
     /// deployment planes; transport is required by the policy too, and must
     /// not block a deployment admission.
     fn policy() -> Policy {
-        let mut p = Policy::new(["root".to_string()]);
+        let mut p = Policy::new(["root".to_owned()]);
         for (plane, resources) in [
             (
                 Plane::Storage,

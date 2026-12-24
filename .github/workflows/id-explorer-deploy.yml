@@ -143,7 +143,7 @@ jobs:
           set -euo pipefail
           python3 catalog.py --write
           for script in store/*.mjs player/*.mjs platforms/*.mjs; do node --check "$script"; done
-          node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
+          node --experimental-transform-types --test test/*.test.mjs super/*.test.mjs ../id/peer-explorer/view.test.ts
           bash ../id/examples/roc-web-wasm/test-build-deadline.sh
           python3 test/browser_shards_test.py
 

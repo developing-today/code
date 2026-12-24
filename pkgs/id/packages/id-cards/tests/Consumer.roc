@@ -104,3 +104,32 @@ expect {
         and Cards.parse_in("", ranks, suits) == Err(NotACard)
         and Cards.name_in(52, ranks, suits) == "2?"
 }
+
+## is_standard_deck, cut, and draw_top (#26157): permutation validation,
+## order-preserving rotation, and short-safe top draws that partition.
+expect Cards.is_standard_deck(Cards.fresh_deck)
+    and Cards.is_standard_deck(Cards.shuffle(Rng.initialize(7)).deck)
+    and !Cards.is_standard_deck(List.drop_first(Cards.fresh_deck, 1))
+    and !Cards.is_standard_deck(List.append(List.drop_first(Cards.fresh_deck, 1), 51))
+    and !Cards.is_standard_deck([])
+expect Cards.cut([1, 2, 3, 4], 2) == [3, 4, 1, 2]
+    and Cards.cut([1, 2, 3], 0) == [1, 2, 3]
+    and Cards.cut([1, 2, 3], 3) == [1, 2, 3]
+    and Cards.cut([1, 2, 3], 99) == [1, 2, 3]
+    and Cards.cut([], 2) == []
+    and is_full_deck(Cards.cut(Cards.shuffle(Rng.initialize(4)).deck, 17))
+expect Cards.draw_top([5, 6, 7], 2) == { drawn: [5, 6], rest: [7] }
+    and Cards.draw_top([5, 6], 9) == { drawn: [5, 6], rest: [] }
+    and Cards.draw_top([5, 6], 0) == { drawn: [], rest: [5, 6] }
+
+## burn, sort_hand, and cards_of_suit (#26157).
+expect Cards.burn([5, 6, 7], 1) == { burned: [5], rest: [6, 7] }
+    and Cards.burn([5], 9) == { burned: [5], rest: [] }
+    and Cards.burn([5, 6], 0) == { burned: [], rest: [5, 6] }
+expect Cards.sort_hand([51, 0, 13, 1, 26]) == [0, 1, 13, 26, 51]
+    and Cards.sort_hand([]) == []
+    and Cards.sort_hand(Cards.shuffle(Rng.initialize(11)).deck) == Cards.fresh_deck
+    and Cards.sort_hand([52, 3, 3]) == [3, 3, 52]
+expect Cards.cards_of_suit([0, 13, 1, 26, 51], 0) == [0, 1]
+    and Cards.cards_of_suit(Cards.fresh_deck, 3) == List.drop_first(Cards.fresh_deck, 39)
+    and Cards.cards_of_suit([0, 1], 9) == []

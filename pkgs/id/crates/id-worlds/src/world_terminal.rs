@@ -258,11 +258,19 @@ impl ProbeDemux {
         let mut input = Vec::new();
         let mut consumed = 0;
         while consumed < self.pending.len() {
-            match scan_step(&self.pending[consumed..], &mut self.evidence) {
-                ScanStep::Reply(len) => consumed += len,
+            let Some(remaining) = self.pending.get(consumed..) else {
+                break;
+            };
+            match scan_step(remaining, &mut self.evidence) {
+                ScanStep::Reply(len) => {
+                    consumed = consumed.saturating_add(len).min(self.pending.len())
+                }
                 ScanStep::Unmatched(len) => {
-                    input.extend_from_slice(&self.pending[consumed..consumed + len]);
-                    consumed += len;
+                    let next = consumed.saturating_add(len).min(self.pending.len());
+                    if let Some(chunk) = self.pending.get(consumed..next) {
+                        input.extend_from_slice(chunk);
+                    }
+                    consumed = next;
                 }
                 ScanStep::Incomplete => break,
             }
@@ -1099,35 +1107,44 @@ fn scan_step(input: &[u8], evidence: &mut Evidence) -> ScanStep {
     if first == 0x1b {
         match input.get(1) {
             None => return ScanStep::Incomplete,
-            Some(&b'P') | Some(&b'_') => {
-                let introducer = input[1];
+            Some(&introducer @ (b'P' | b'_')) => {
                 let Some(end) = find_st(input, 2) else {
                     return ScanStep::Incomplete;
                 };
-                let body = &input[2..end];
+                let Some(body) = input.get(2..end) else {
+                    return ScanStep::Incomplete;
+                };
                 let matched = if introducer == b'P' {
                     parse_xtgettcap(body, evidence)
                 } else {
                     parse_kitty_graphics(body, evidence)
                 };
+                let step = end.saturating_add(2);
                 return if matched {
-                    ScanStep::Reply(end + 2)
+                    ScanStep::Reply(step)
                 } else {
-                    ScanStep::Unmatched(end + 2)
+                    ScanStep::Unmatched(step)
                 };
             }
             Some(&b'[') => {
-                let Some(final_offset) =
-                    (2..input.len()).find(|&index| (0x40..=0x7e).contains(&input[index]))
+                let Some(final_offset) = (2..input.len()).find(|&index| {
+                    input
+                        .get(index)
+                        .is_some_and(|byte| (0x40..=0x7e).contains(byte))
+                }) else {
+                    return ScanStep::Incomplete;
+                };
+                let (Some(body), Some(&final_byte)) =
+                    (input.get(2..final_offset), input.get(final_offset))
                 else {
                     return ScanStep::Incomplete;
                 };
-                let body = &input[2..final_offset];
-                let matched = parse_csi(body, input[final_offset], evidence);
+                let matched = parse_csi(body, final_byte, evidence);
+                let step = final_offset.saturating_add(1);
                 return if matched {
-                    ScanStep::Reply(final_offset + 1)
+                    ScanStep::Reply(step)
                 } else {
-                    ScanStep::Unmatched(final_offset + 1)
+                    ScanStep::Unmatched(step)
                 };
             }
             Some(_) => return ScanStep::Unmatched(2),
@@ -1146,14 +1163,22 @@ fn parse_transcript(transcript: &[u8]) -> ProbeOutcome {
     let mut offset = 0;
 
     while offset < transcript.len() {
-        match scan_step(&transcript[offset..], &mut evidence) {
-            ScanStep::Reply(consumed) => offset += consumed,
+        let Some(remaining) = transcript.get(offset..) else {
+            break;
+        };
+        match scan_step(remaining, &mut evidence) {
+            ScanStep::Reply(consumed) => {
+                offset = offset.saturating_add(consumed).min(transcript.len())
+            }
             ScanStep::Unmatched(consumed) => {
-                replay.extend_from_slice(&transcript[offset..offset + consumed]);
-                offset += consumed;
+                let next = offset.saturating_add(consumed).min(transcript.len());
+                if let Some(chunk) = transcript.get(offset..next) {
+                    replay.extend_from_slice(chunk);
+                }
+                offset = next;
             }
             ScanStep::Incomplete => {
-                replay.extend_from_slice(&transcript[offset..]);
+                replay.extend_from_slice(remaining);
                 break;
             }
         }
@@ -2432,6 +2457,54 @@ mod tests {
             }
             assert_eq!(a.counters(), b.counters(), "{name}: counters differ");
             assert_eq!(a.finish(), b.finish(), "{name}: restore differs");
+        }
+    }
+
+    mod world_terminal_proptests {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #[test]
+            fn parse_transcript_never_panics_and_replay_never_exceeds_input(
+                raw in proptest::collection::vec(any::<u8>(), 0..256),
+            ) {
+                let outcome = parse_transcript(&raw);
+                prop_assert!(outcome.replay.len() <= raw.len());
+            }
+
+            #[test]
+            fn plain_bytes_without_escape_pass_through_parse_transcript_unchanged(
+                raw in proptest::collection::vec(any::<u8>().prop_filter("no ESC", |&b| b != 0x1b), 0..256),
+            ) {
+                let outcome = parse_transcript(&raw);
+                prop_assert_eq!(&outcome.replay, &raw);
+                prop_assert!(!outcome.conflicted);
+            }
+
+            #[test]
+            fn probe_demux_chunking_matches_full_transcript_replay(
+                raw in proptest::collection::vec(any::<u8>(), 0..192),
+                chunk_sizes in proptest::collection::vec(1usize..=24, 1..24),
+            ) {
+                let whole = parse_transcript(&raw);
+                let mut demux = ProbeDemux::new();
+                let mut streamed = Vec::new();
+                let mut pos = 0usize;
+                for &sz in &chunk_sizes {
+                    if pos >= raw.len() {
+                        break;
+                    }
+                    let end = pos.saturating_add(sz).min(raw.len());
+                    streamed.extend_from_slice(&demux.push(&raw[pos..end]));
+                    pos = end;
+                }
+                if pos < raw.len() {
+                    streamed.extend_from_slice(&demux.push(&raw[pos..]));
+                }
+                streamed.extend_from_slice(&demux.expire());
+                prop_assert_eq!(streamed, whole.replay);
+            }
         }
     }
 }

@@ -115,3 +115,35 @@ expect {
     a.digest != b.digest
     and !HiddenView.verify_commitment(a, [1], toy_hash)
 }
+
+## commit_checked refuses short salts; reveal only returns verified
+## payloads (#26103).
+expect {
+    salt16 = List.repeat(7.U8, 16)
+    checked = HiddenView.commit_checked(salt16, [1, 2, 3], toy_hash)
+    HiddenView.commit_checked([], [1], toy_hash) == Err(SaltTooShort)
+    and HiddenView.commit_checked(List.repeat(7.U8, 15), [1], toy_hash) == Err(SaltTooShort)
+    and (match checked {
+        Ok(commitment) =>
+            HiddenView.reveal(commitment, [1, 2, 3], toy_hash) == Ok([1, 2, 3])
+            and HiddenView.reveal(commitment, [1, 2, 4], toy_hash) == Err(RevealMismatch)
+            and HiddenView.reveal({ digest: commitment.digest, salt: List.repeat(8.U8, 16) }, [1, 2, 3], toy_hash) == Err(RevealMismatch)
+        Err(_) => Bool.False
+    })
+}
+
+## commit_checked_all / reveal_all (#26103): all-or-nothing table commits.
+expect {
+    salt_a = List.repeat(7.U8, 16)
+    salt_b = List.repeat(8.U8, 16)
+    entries = [{ salt: salt_a, payload: [1, 2] }, { salt: salt_b, payload: [3] }]
+    HiddenView.commit_checked_all([{ salt: [1], payload: [9] }, { salt: salt_b, payload: [3] }], toy_hash) == Err(SaltTooShort)
+    and (match HiddenView.commit_checked_all(entries, toy_hash) {
+        Ok(commitments) =>
+            HiddenView.reveal_all(commitments, [[1, 2], [3]], toy_hash) == Ok([[1, 2], [3]])
+            and HiddenView.reveal_all(commitments, [[1, 2], [4]], toy_hash) == Err(RevealMismatch)
+            and HiddenView.reveal_all(commitments, [[1, 2]], toy_hash) == Err(RevealMismatch)
+            and HiddenView.reveal_all(commitments, [[3], [1, 2]], toy_hash) == Err(RevealMismatch)
+        Err(_) => Bool.False
+    })
+}
