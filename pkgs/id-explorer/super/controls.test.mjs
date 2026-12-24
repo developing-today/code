@@ -105,9 +105,9 @@ test('a cabinet identifies the game and keeps the guest on this origin',()=>{
   const url=(launch,id='bricks')=>cabinetURL({id,launch},'https://example.org')?.href
   for(const bad of ['https://elsewhere.org/try/player/','//other/try/player/','/try/../api/','javascript:alert(1)','https://person@example.org/try/player/'])
     assert.equal(url(bad),undefined)
-  assert.equal(url('/try/player/?app=bricks'),'https://example.org/try/player/?app=bricks&cabinet=1')
-  assert.equal(url('/try/live/?seed=11'),'https://example.org/try/live/?seed=11&cabinet=1')
-  assert.equal(url('/try/player/?app=irc&room=links','irc'),'https://example.org/try/player/?app=irc&room=links')
+  assert.equal(url('/try/player/?app=bricks'),'https://example.org/try/player/?app=bricks&return=super&cabinet=1')
+  assert.equal(url('/try/live/?seed=11'),'https://example.org/try/live/?seed=11&return=super&cabinet=1')
+  assert.equal(url('/try/player/?app=irc&room=links','irc'),'https://example.org/try/player/?app=irc&room=links&return=super')
 })
 
 import {sample} from './history.mjs'

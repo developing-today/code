@@ -129,11 +129,10 @@ impl TimeRange {
             (None, Some(b)) => Some(b),
             (None, None) => None,
         };
-        if let (Some(s), Some(e)) = (start, end) {
-            if s >= e {
+        if let (Some(s), Some(e)) = (start, end)
+            && s >= e {
                 return None;
             }
-        }
         Some(Self { start, end })
     }
 }
