@@ -550,6 +550,87 @@ async fn account_door_link_flow_binds_new_identity_to_authenticated_account() {
 }
 
 #[tokio::test]
+async fn account_session_unlinks_only_its_own_door_and_keeps_one_active() {
+    let h = harness().await;
+    let cookie = local_session(&h).await;
+    h.identities
+        .link("google", LINK_SUB, "drew", "test")
+        .expect("seed linked Google identity");
+
+    let response = h
+        .client
+        .post(format!("{}/account/doors/google/unlink", h.issuer))
+        .header(header::COOKIE, &cookie)
+        .form(&[("subject", LINK_SUB)])
+        .send()
+        .await
+        .expect("unlink linked Google identity");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: serde_json::Value = response.json().await.expect("unlink response");
+    assert_eq!(body["status"], "unlinked");
+    assert_eq!(
+        h.identities.status("google", LINK_SUB).unwrap().as_deref(),
+        Some("unlinked")
+    );
+    assert!(
+        h.identities
+            .status("devtoday-local", "drew")
+            .unwrap()
+            .is_some()
+    );
+    assert!(audit_has(
+        &h,
+        "account/unlink",
+        "allowed",
+        "identity_unlinked",
+        &format!("google:{LINK_SUB}")
+    ));
+
+    let last = h
+        .client
+        .post(format!("{}/account/doors/devtoday-local/unlink", h.issuer))
+        .header(header::COOKIE, &cookie)
+        .form(&[("subject", "drew")])
+        .send()
+        .await
+        .expect("attempt to unlink final sign-in door");
+    assert_eq!(last.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        h.identities
+            .status("devtoday-local", "drew")
+            .unwrap()
+            .as_deref(),
+        Some("active")
+    );
+}
+
+#[tokio::test]
+async fn account_session_cannot_unlink_another_accounts_door() {
+    let h = harness().await;
+    let cookie = local_session(&h).await;
+    h.identities
+        .link("google", "other-account-sub", "other-account", "test")
+        .expect("seed another account identity");
+
+    let response = h
+        .client
+        .post(format!("{}/account/doors/google/unlink", h.issuer))
+        .header(header::COOKIE, &cookie)
+        .form(&[("subject", "other-account-sub")])
+        .send()
+        .await
+        .expect("attempt to unlink another account's door");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        h.identities
+            .status("google", "other-account-sub")
+            .unwrap()
+            .as_deref(),
+        Some("active")
+    );
+}
+
+#[tokio::test]
 async fn account_door_link_callback_rejects_a_different_account_session() {
     let h = harness().await;
     let drew_cookie = local_session(&h).await;
