@@ -79,6 +79,12 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc7694_accept_encoding.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_http_cache_vary_audit.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_otel_memory_limiter_lint.py' -v
+      - name: Run DPoP/JSONPath/json-seq/ACME tests (#25957 #25958 #25873 #25872 lane-CM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9449_dpop.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9535_jsonpath.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc7464_json_seq.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8737_acme_tls_alpn.py' -v
       - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
