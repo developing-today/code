@@ -128,12 +128,18 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
   }
   if (step) {
     $("h2").textContent = step==="verify" ? "1 · Confirm your signed-in ID" : "2 · Prove your other ID";
-    $("p").textContent = step==="verify"
-      ? "Use the same sign-in method for this account"+accountSuffix(owner)+". This prevents accidental links on shared devices."
-      : "Choose a different account that you own. You’ll review both IDs before they can access each other.";
+    if (step!=="verify") $("p").textContent="Choose a different account that you own. You’ll review both IDs before they can access each other.";
     $("p").style.overflowWrap = "anywhere";
     $("#register").hidden = step==="verify";
   }
+  // Sign-in can remain open while privacy changes in another tab.
+  const instruction=$("p");
+  let refreshDevice;
+  watchAccountPanel(()=>{
+    if (step==="verify") instruction.textContent="Use the same sign-in method for this account"+
+      accountSuffix(owner)+". This prevents accidental links on shared devices.";
+    refreshDevice?.();
+  });
   let current, pending=false;
   const run = fn=>async e=>{
     if (pending) return;
@@ -229,9 +235,12 @@ function proof(step,owner,approval,androidApproval=false,verified,switchFrom) {
         else note.remove();
         return;
       }
-      const deviceTag=accountSuffix(id);
-      device.textContent=androidApproval ? "Use this browser’s ID"+deviceTag
-        : (step ? "Confirm" : "Sign in")+" with device ID"+deviceTag;
+      refreshDevice=()=>{
+        const deviceTag=accountSuffix(id);
+        device.textContent=androidApproval ? "Use this browser’s ID"+deviceTag
+          : (step ? "Confirm" : "Sign in")+" with device ID"+deviceTag;
+      };
+      refreshDevice();
       note.textContent=androidApproval ? "This browser has its own ID, separate from your Android device ID." :
         "Your device ID keeps private saves while signed out. Anyone using this profile can use it. "+
         "Clearing the app or browser data can permanently remove access. Link a second ID for recovery.";
@@ -300,6 +309,7 @@ export async function signOut() {
 
 let accountListeners;
 function watchAccountPanel(syncPrivacy) {
+  accountListeners?.abort();
   const listeners=accountListeners=new AbortController();
   const {signal}=listeners;
   document.querySelector("#modal").addEventListener("close",()=>listeners.abort(),{once:true,signal});
@@ -499,7 +509,10 @@ function pair({ticket,verifier,code},linking,switchFrom) {
   const {add,button,error}=panel(linking ? "Link your device ID" : "Connect this Android app");
   if (linking) {
     add("p","Link only to your own Google, passkey or browser account. You’ll review both IDs before linking.");
-    add("code","u-"+linking.device);
+    const id="u-"+linking.device;
+    add("div","").append(personBadge(id,linking.owner));
+    const deviceCode=add("code","");
+    watchAccountPanel(()=>{deviceCode.textContent=shownId(id);});
   }
   add("p","Choose your account in the browser, then enter this code. It expires in three minutes.");
   const pin=add("h2",code);
