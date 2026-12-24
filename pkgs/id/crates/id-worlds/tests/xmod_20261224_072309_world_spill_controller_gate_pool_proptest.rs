@@ -234,7 +234,7 @@ proptest! {
         holder_count_a in 0_u32..10,
         holder_count_b in 0_u32..10,
     ) {
-        let mut pool = SpillPool::new();
+        let mut pool = SpillPool::default();
         pool.configure("node-a");
         pool.configure("node-b");
 
@@ -265,7 +265,7 @@ proptest! {
             &proof,
         ) {
             Ok(c) => c,
-            Err(err) => return Err(TestCaseError::fail(format!("cursor auth failed: {err}"))),
+            Err(err) => return Err(TestCaseError::fail(format!("cursor auth failed: {err:?}"))),
         };
 
         let mut lease = WriteLease::bootstrap();

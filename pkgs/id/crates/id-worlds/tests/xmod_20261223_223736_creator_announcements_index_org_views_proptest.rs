@@ -106,7 +106,8 @@ proptest! {
         let cancelled = log
             .get(&id)
             .ok_or_else(|| TestCaseError::fail("cancelled entry missing"))?;
-        prop_assert!(cancelled.state == AnnouncementState::Cancelled { at_ms: cancel_at });
+        let __pa = cancelled.state == AnnouncementState::Cancelled { at_ms: cancel_at };
+        prop_assert!(__pa);
     }
 
     #[test]

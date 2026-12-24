@@ -2,7 +2,7 @@
 //! and `world_records` (`id-worlds` audit run `20261224-013932`).
 
 use id_worlds::program_publish_state::RECORD_KEY_PREFIX;
-use id_worlds::world::Records;
+use id_worlds::world::{JournalEntry, Records};
 use id_worlds::world_records::program_publish_facts;
 use id_worlds::world_storage::{
     JOURNAL_FILE, MODULES_DIR, StorageError, WalkLimits, inventory,
@@ -126,7 +126,9 @@ proptest! {
         let Ok((journal, entries)) = FileJournal::open(&journal_path, &world_id) else {
             return Err(TestCaseError::fail("FileJournal::open should succeed"));
         };
-        prop_assert!(entries.is_empty());
+        prop_assert_eq!(entries.len(), 1);
+        let is_header = matches!(entries[0], JournalEntry::Created { .. });
+        prop_assert!(is_header);
         prop_assert_eq!(journal.unsynced_appends(), 0);
     }
 

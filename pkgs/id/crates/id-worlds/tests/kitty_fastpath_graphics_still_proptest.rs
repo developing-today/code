@@ -197,7 +197,7 @@ fn fastpath_sync_placeholder_and_frame_rect_invariants() {
 
     let q = encode_placeholder_query(nz(55));
     assert!(q.contains("i=55"));
-    assert!(parse_placeholder_reply(b"\x1b_Gi=55;OK\x1b\\", nz(55)).is_some());
+    assert!(parse_placeholder_reply(b"\x1b_Gi=55,e=T;OK\x1b\\", nz(55)).is_some());
     assert!(parse_placeholder_reply(b"\x1b_Gi=56;OK\x1b\\", nz(55)).is_none());
 
     let vp = encode_virtual_placement(nz(10), nz(4), nz(3));

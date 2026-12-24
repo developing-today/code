@@ -114,7 +114,7 @@ proptest! {
             })
             .map_err(|err| TestCaseError::fail(format!("search after failed: {err}")))?;
         prop_assert_eq!(after_search.len(), 1);
-        prop_assert_eq!(after_search[0].manifest.content_hash.as_str(), hash.as_str());
+        prop_assert_eq!(after_search[0].manifest().content_hash.as_str(), hash.as_str());
     }
 
     #[test]
@@ -207,10 +207,7 @@ proptest! {
             .author_page(&identity.author)
             .map_err(|err| TestCaseError::fail(format!("author_page failed: {err}")))?;
         prop_assert_eq!(page.records.len(), 1);
-        prop_assert_eq!(
-            page.operator_tags.get(&identity.content_hash),
-            Some(&vec![overlay_tag])
-        );
+        prop_assert!(page.operator_tags.contains(&overlay_tag));
     }
 
     #[test]

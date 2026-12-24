@@ -19,7 +19,9 @@ use id_worlds::safety_transparency::{
     ACTION_HASH_DOMAIN, ReadAuthority, TRANSPARENCY_SCHEMA_VERSION, TransparencyAction,
     TransparencyError, ViewLimits, ViewRequest, WorldActor, action_hash, replay,
 };
-use id_worlds::world::{JoinCapability, WorldCore, WorldHandle, WorldLimits};
+use id_worlds::world::{
+    JoinCapability, JournalEntry, MAX_JOURNAL_VERSION, WorldCore, WorldHandle, WorldLimits,
+};
 use id_worlds::world_blob_authorization::{
     WorldBlobAccessDenied, resolve_world_blob_authorization,
 };
@@ -120,6 +122,12 @@ proptest! {
     ) {
         prop_assume!(allowed_reader != other_reader);
         let auth = ExactReader(allowed_reader.clone());
+        let mut journal_bytes = serde_json::to_vec(&JournalEntry::Created {
+            world_id: world_id.clone(),
+            version: MAX_JOURNAL_VERSION,
+        })
+        .expect("journal header serializes");
+        journal_bytes.push(b'\n');
         let closures = ClosureLog::new();
 
         let denied_req = ViewRequest {
@@ -130,7 +138,7 @@ proptest! {
                 ..ViewLimits::default()
             },
         };
-        let denied = replay(Cursor::new(Vec::<u8>::new()), &closures, &denied_req, &auth);
+        let denied = replay(Cursor::new(journal_bytes.clone()), &closures, &denied_req, &auth);
         prop_assert!(matches!(denied, Err(TransparencyError::NotAuthorized)));
 
         let ok_req = ViewRequest {
@@ -141,7 +149,7 @@ proptest! {
                 ..ViewLimits::default()
             },
         };
-        let view = replay(Cursor::new(Vec::<u8>::new()), &closures, &ok_req, &auth)
+        let view = replay(Cursor::new(journal_bytes.clone()), &closures, &ok_req, &auth)
             .map_err(|e| TestCaseError::fail(format!("empty replay failed: {e}")))?;
         prop_assert_eq!(view.schema_version, TRANSPARENCY_SCHEMA_VERSION);
         prop_assert_eq!(view.world_id.as_str(), world_id.as_str());

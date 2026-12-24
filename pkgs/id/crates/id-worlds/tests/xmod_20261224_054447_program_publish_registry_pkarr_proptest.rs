@@ -153,7 +153,7 @@ proptest! {
         let removed = registry
             .unpublish(&hash, &sig)
             .map_err(|err| TestCaseError::fail(format!("unpublish failed: {err}")))?;
-        prop_assert_eq!(removed.manifest.content_hash, hash);
+        prop_assert_eq!(removed.manifest().content_hash, hash);
         prop_assert!(registry.get(&identity.content_hash).is_none());
         prop_assert!(registry.fetch(&identity.content_hash).is_none());
         prop_assert!(registry.is_empty());
@@ -230,7 +230,7 @@ proptest! {
         };
         let listed_a = registry.list(&query_a);
         prop_assert_eq!(listed_a.len(), 1);
-        prop_assert_eq!(listed_a[0].content_hash.as_str(), bundle_a.identity().content_hash.as_str());
+        prop_assert_eq!(listed_a[0].manifest().content_hash.as_str(), bundle_a.identity().content_hash.as_str());
         prop_assert_ne!(record_key(&bundle_a.identity()), record_key(&bundle_b.identity()));
     }
 }

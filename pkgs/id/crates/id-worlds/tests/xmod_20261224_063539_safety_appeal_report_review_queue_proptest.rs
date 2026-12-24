@@ -15,7 +15,7 @@ use id_worlds::safety_review_queue::{
 use id_worlds::safety_transparency::{
     ReadAuthority, TransparencyEntry, ViewLimits, ViewRequest, replay_with_appeals,
 };
-use id_worlds::world::Records;
+use id_worlds::world::{JournalEntry, MAX_JOURNAL_VERSION, Records};
 use proptest::prelude::*;
 use tempfile::TempDir;
 
@@ -132,8 +132,14 @@ proptest! {
             .close(signed_closure, &mods, &reports, now_ms, None)
             .map_err(|err| TestCaseError::fail(format!("close report failed: {err}")))?;
 
+        let mut journal_bytes = serde_json::to_vec(&JournalEntry::Created {
+            world_id: world_id.clone(),
+            version: MAX_JOURNAL_VERSION,
+        })
+        .map_err(|err| TestCaseError::fail(format!("journal header failed: {err}")))?;
+        journal_bytes.push(b'\n');
         let view = replay_with_appeals(
-            &[][..],
+            journal_bytes.as_slice(),
             &closures,
             &appeals,
             &ViewRequest {

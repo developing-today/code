@@ -274,7 +274,7 @@ proptest! {
         let query = encode_placeholder_query(image_id);
         prop_assert_eq!(query, format!("\x1b_Ga=q,i={image_id},e=T,U=1,C=1\x1b\\"));
 
-        let mut parts = vec![format!("i={image_id}")];
+        let mut parts = vec![format!("i={image_id}"), "e=T".to_owned()];
         if u_flag {
             parts.push("U=1".to_owned());
         }

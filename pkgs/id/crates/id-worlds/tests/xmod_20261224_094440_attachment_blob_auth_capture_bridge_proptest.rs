@@ -193,7 +193,7 @@ proptest! {
         prop_assert_eq!(recovered.next_seq(), expected_seq);
         prop_assert_eq!(recovered.state(), expected_state);
         prop_assert_eq!(recovered.pending(), frames.as_slice());
-        prop_assert_eq!(report.frames_recovered, frames.len());
+        prop_assert_eq!(report.frames_recovered, frames.len() as u32);
         prop_assert_eq!(report.torn_bytes_dropped, 0);
 
         // Wrong MAC key must fail recovery cleanly (zero frames kept or error).

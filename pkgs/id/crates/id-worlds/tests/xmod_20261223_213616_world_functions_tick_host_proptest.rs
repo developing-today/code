@@ -65,7 +65,7 @@ proptest! {
         prop_assert!(reg.resolve(&user, &func).is_none());
         prop_assert!(reg.pending(&user, &func).is_none());
         let outcome = reg.tick_boundary(&user, &func, |_swap| RestoreOutcome::Restored);
-        prop_assert_eq!(outcome, BoundaryOutcome::Idle);
+        prop_assert_eq!(outcome, BoundaryOutcome::NothingPending);
         prop_assert!(reg.rejections(&user, &func).is_empty());
     }
 

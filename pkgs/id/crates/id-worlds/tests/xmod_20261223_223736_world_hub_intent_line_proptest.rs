@@ -108,7 +108,7 @@ proptest! {
                     expires_tick: start_tick,
                 },
             )
-            .map_err(|e| TestCaseError::fail(format!("submit human doc failed: {e}")))?;
+            .map_err(|e| TestCaseError::fail(format!("submit human doc failed: {e:?}")))?;
 
         let closed = resolver.close();
         prop_assert_eq!(closed.tick_id, start_tick);

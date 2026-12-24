@@ -104,8 +104,14 @@ proptest! {
         at_secs in 1_u64..=10_000_000,
         note_len in 0_usize..=32,
     ) {
+        let author_key = SigningKey::from_bytes(&[author_byte; 32]);
         let id = ProgramIdentity {
-            author: hex_of_byte(author_byte),
+            author: author_key
+                .verifying_key()
+                .to_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect(),
             name: "demo-app".to_owned(),
             version: 1,
             content_hash: hex_of_byte(hash_byte),

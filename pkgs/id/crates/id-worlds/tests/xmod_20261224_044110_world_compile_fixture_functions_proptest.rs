@@ -72,7 +72,14 @@ proptest! {
         let count = file_count.min(MAX_COMPILE_FILES);
         let valid = CompileSpec {
             files: (0..count)
-                .map(|i| (format!("mod_{i}.roc"), format!("val_{i} = {i}")))
+                .map(|i| {
+                    let name = if i == 0 {
+                        "main.roc".to_owned()
+                    } else {
+                        format!("mod_{i}.roc")
+                    };
+                    (name, format!("val_{i} = {i}"))
+                })
                 .collect(),
             seed,
             native,

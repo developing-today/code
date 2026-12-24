@@ -145,7 +145,7 @@ proptest! {
     ) {
         let policy = SnapshotPolicy {
             every_secs: MIN_SNAPSHOT_INTERVAL_SECS,
-            keep,
+            keep: keep.try_into().unwrap(),
             max_age_secs: None,
         };
         let sets: Vec<SnapshotSet> = (0..count)

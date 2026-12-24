@@ -122,7 +122,7 @@ proptest! {
             prop_assert_eq!(controller.actions(), expected_level.actions());
             prop_assert_eq!(report.hotness_samples, samples);
             prop_assert_eq!(controller.report_ref(), &report);
-            prop_assert_eq!(controller.report(), report);
+            prop_assert_eq!(controller.report(), report.clone());
 
             if can_update {
                 let has_backlog_sig = report

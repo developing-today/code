@@ -45,8 +45,9 @@ proptest! {
         let d1 = blake3_digest(&bytes);
         let d2 = blake3_digest(&bytes);
         prop_assert_eq!(&d1, &d2);
-        prop_assert_eq!(d1.len(), 64);
-        prop_assert!(d1.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        prop_assert_eq!(d1.len(), 71);
+        prop_assert!(d1.starts_with("blake3:"));
+        prop_assert!(d1["blake3:".len()..].bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
 
         let cd = contract_digest();
         prop_assert_eq!(cd, blake3_digest(SHELL_CONTRACT_JSON.as_bytes()));
