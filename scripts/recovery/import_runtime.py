@@ -211,7 +211,7 @@ def plan_import(db, client, expected):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument("candidate", type=Path)
     p.add_argument("--expected-missing-parents", type=int, required=True)
     p.add_argument("--apply", action="store_true")

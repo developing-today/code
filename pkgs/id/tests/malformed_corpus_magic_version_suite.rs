@@ -69,7 +69,10 @@ fn base_body_map(key: &SigningKey, payload: &[u8]) -> Vec<(Value, Value)> {
             Value::Text("key".into()),
             Value::Bytes(key.verifying_key().to_bytes().to_vec()),
         ),
-        (Value::Text("suite".into()), Value::Text(SUITE_ED25519.into())),
+        (
+            Value::Text("suite".into()),
+            Value::Text(SUITE_ED25519.into()),
+        ),
         (
             Value::Text("payload_id".into()),
             Value::Map(vec![

@@ -3,6 +3,8 @@ id = "sonar-hunt"
 name = "Sonar Hunt"
 version = "0.1.0"
 description = "Dual-mode submarine sonar warfare: solo hidden-submarine patrol hunt with range-band pings, thermal ridges, and depth charges, plus 2-player LAN/hosted Ping Duel with hidden-info projection and commitment reveal."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

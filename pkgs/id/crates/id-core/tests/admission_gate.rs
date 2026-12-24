@@ -253,7 +253,7 @@ struct Model {
 }
 
 impl Model {
-    fn new() -> Self {
+    const fn new() -> Self {
         Self {
             admitted: BTreeSet::new(),
             last_valid: None,

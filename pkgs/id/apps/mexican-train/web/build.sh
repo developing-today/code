@@ -14,3 +14,5 @@ mv mexican-train-web.wasm.opt mexican-train-web.wasm
 $WASM_TOOLS strip mexican-train-web.wasm -o mexican-train-web.wasm.stripped
 mv mexican-train-web.wasm.stripped mexican-train-web.wasm
 $WASM_TOOLS validate mexican-train-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget mexican-train mexican-train-web.wasm

@@ -509,7 +509,7 @@ impl NavGraph {
 
     /// How many edges the graph holds.
     #[must_use]
-    pub fn edge_count(&self) -> usize {
+    pub const fn edge_count(&self) -> usize {
         self.edges.len()
     }
 
@@ -707,7 +707,7 @@ impl Request {
     /// A first-page request for `target` with no filter, both directions
     /// and `page_size` results.
     #[must_use]
-    pub fn new(target: NodeId, page_size: usize) -> Self {
+    pub const fn new(target: NodeId, page_size: usize) -> Self {
         Self {
             target,
             edge_kinds: None,

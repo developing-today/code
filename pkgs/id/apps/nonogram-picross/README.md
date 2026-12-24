@@ -34,14 +34,32 @@ any move after the win) leave the state unchanged.
 
 ## State
 
-`snapshot` holds the seed, the size choice, the move history and the cells;
-`restore` re-deals and replays the history, and restores a fresh seed-zero
-game if any move does not apply or the cells disagree. `records` shows the
-clues and your marks; the picture and its name appear only once you win.
+`snapshot` encodes a JSON `version: 1` object with `version`, `seed`,
+`size_pref` (`0`, `5`, `10`, or `15`), `history`, `cells`, and `won`.
+`restore` validates `version == 1`, numeric `seed`, and a valid `size_pref`,
+re-deals and replays `history`, and checks that both `cells` and `won` match
+the replayed state; otherwise it restores `init(0)`.
+
+`records` emits JSON containing `app_id` (`"nonogram-picross"`), `seed`,
+`size`, `row_clues`, `col_clues`, `cells`, `moves`, `won`, `picture` (empty
+string `""` until won, then the picture's name), and `app_result` (`app_id`,
+`result_kind: "completion"`, `players: ["player"]`, `outcome: "won" |
+"in_progress"`, `summary: "<size>x<size> in <moves> moves"`).
+
+## Manifest and capabilities
+
+In `app.toml`, `nonogram-picross` (`version = "0.1.0"`, `[program] kind =
+"roc-world"`, `source = "program/"`) declares `[interfaces.web]` `mode =
+"adapter"`, `route = "/nonogram-picross"`, `supported = ["roc-world",
+"roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini",
+"roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`,
+`wasm_bundle = "web/nonogram-picross-web.wasm"`, `purity = "pure"`, and
+`permissions = []`. `wants` returns `"{}"`.
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path):
+From the repository root (remote CI is the supported verification path;
+`game/Game.roc` contains 36 `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/nonogram-picross/game/main.roc
@@ -51,4 +69,6 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/nonogram-picross/stdio/build.s
 node pkgs/id/apps/nonogram-picross/test-web.mjs
 ```
 
-All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+The build scripts emit `program/nonogram-picross.wasm`,
+`web/nonogram-picross-web.wasm`, and `stdio/nonogram-picross-stdio`. All
+game rules live in `game/Game.roc`; the three entrypoints only expose it.

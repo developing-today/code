@@ -1,4 +1,8 @@
 //! One desktop shell for the semantic document subset in roc-world/Ui.roc.
+//! ABI reference: renders `../../roc-world/Ui.roc` semantic documents from an
+//! in-process Wasm guest via `id_roc_web_guest::Guest` (`../../roc-web-wasm/ABI.md`,
+//! `../../roc-web-wasm/platform.roc`, 14 `web_*` exports + linear `memory`,
+//! `web_abi_version() -> 1`; peer to `../../roc-world/ABI.md`).
 use anyhow::{Context, Result, ensure};
 use eframe::egui::{self, Color32, Key, RichText};
 use id_roc_web_guest::Guest;

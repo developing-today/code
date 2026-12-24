@@ -43,12 +43,26 @@ that play could not leave (an unknown piece or key, a piece overlapping the
 well, a full row left in it, or a next piece the generator did not draw)
 restores a new game.
 
-## Build and test
+## Platforms, build, and test
+
+Declared in `app.toml` (`id = "trio-drop"`, `name = "Trio Drop"`, `version = "0.1.0"`,
+`primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`,
+`source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/trio-drop"`):
+
+- **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/trio-drop-web.wasm"`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}`)
+- **Tests & build scripts:** 31 inline `expect` tests in `game/Game.roc`; `program/build.sh` and `web/build.sh` are checked in (`stdio/main.roc` is present, while a standalone `stdio/build.sh` script is not checked in yet)
 
 ```sh
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
-roc test main.roc
+# Unit tests (game/Game.roc via game/main.roc)
+roc test game/main.roc
+
+# roc-world module (program/trio-drop.wasm)
+bash program/build.sh
+
+# roc-web-wasm bundle (web/trio-drop-web.wasm)
+bash web/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

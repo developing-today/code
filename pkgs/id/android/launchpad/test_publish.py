@@ -208,8 +208,8 @@ class OfflineBundleTests(unittest.TestCase):
             apk.writestr("assets/packaged.json", json.dumps(self.roster))
             catalog = entries if apk_catalog is None else apk_catalog
             apk.writestr("assets/try/player/catalog.json", json.dumps(catalog))
-            apk.writestr("assets/try/player/apps/demo-web.wasm",
-                         self.module if apk_module is None else apk_module)
+            if apk_module is not None:
+                apk.writestr("assets/try/player/apps/demo-web.wasm", apk_module)
 
     def test_exact_digest_augmented_catalog_excludes_services(self):
         self.stage([self.entry])
@@ -234,9 +234,11 @@ class OfflineBundleTests(unittest.TestCase):
         self.stage([self.entry], apk_catalog=[])
         with self.assertRaisesRegex(ValueError, "Worker catalog"):
             verify_offline.verify(self.apk, self.player)
-        self.stage([self.entry], apk_module=self.module + b"!")
-        with self.assertRaisesRegex(ValueError, "different offline module"):
-            verify_offline.verify(self.apk, self.player)
+        for module in (self.module, self.module + b"!"):
+            with self.subTest(module=module):
+                self.stage([self.entry], apk_module=module)
+                with self.assertRaisesRegex(ValueError, "must not bundle offline modules"):
+                    verify_offline.verify(self.apk, self.player)
 
 class InputValidationTests(unittest.TestCase):
     def test_version_at_validates_strict_properties_and_bounds(self):

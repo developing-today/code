@@ -10,8 +10,8 @@
 //! paths, so no call site outside the moved modules changed.
 //!
 //! Dependencies point one way down, per the design map: this crate
-//! depends on `id-core`, `id-caps`, `id-events` and `id-sync` — never
-//! on `id-worlds`. Its world-presenting surface is the
+//! depends on `id-core`, `id-caps`, `id-events`, `id-grants`, and
+//! `id-sync` — never on `id-worlds`. Its world-presenting surface is the
 //! [`id_caps::world_scopes::WorldScopes`] vocabulary (step 6a moved
 //! it into `id-caps` for exactly this reason). The relationship runs
 //! the other way: `id-worlds` depends on this crate, because

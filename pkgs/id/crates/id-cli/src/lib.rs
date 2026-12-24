@@ -155,7 +155,7 @@ pub fn parse_stdin_items() -> Result<Vec<String>> {
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```rust,no_run
 /// use id_cli::read_input;
 ///
 /// # async fn example() -> anyhow::Result<()> {
@@ -230,7 +230,7 @@ where
 ///
 /// # Example
 ///
-/// ```rust,ignore
+/// ```rust,no_run
 /// use id_cli::{open_store, export_blob};
 /// use iroh_blobs::Hash;
 ///

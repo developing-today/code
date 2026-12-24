@@ -31,3 +31,7 @@ Unlike `archive_command` or `archive_library`, which only archive completed WAL 
 ## 4. Primary Sources
 
 - [PostgreSQL Documentation: pg_receivewal](https://www.postgresql.org/docs/current/app-pgreceivewal.html)
+
+## Follow-up
+
+- [RUNBOOK.md](RUNBOOK.md) — synchronous archiving and slot-retention runbook (#27084).

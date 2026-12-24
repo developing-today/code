@@ -463,6 +463,7 @@ fn operation_of(event: &Event) -> Result<AnyOperation, TraitStoreError> {
 }
 
 /// One author's log, streamed a page at a time.
+#[derive(Debug)]
 pub struct LogEntries<S> {
     store: SharedEventStore<S>,
     author: AuthorKey,
@@ -477,6 +478,7 @@ pub struct LogEntries<S> {
 }
 
 impl<S: EventStoreBackend> LogEntries<S> {
+    /// Creates a paged stream of applied entries for `author` between optional sequence bounds.
     pub const fn new(
         store: SharedEventStore<S>,
         author: AuthorKey,
@@ -670,5 +672,234 @@ impl<S: EventStoreBackend> TopicStore<Hash, VerifyingKey, ChainLog> for SharedEv
         ready(Err(TraitStoreError::Unsupported(
             "listing all topics is not needed by `TopicLogSync`",
         )))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[derive(Debug, Default)]
+    struct MockBackend {
+        chains: BTreeMap<AuthorKey, crate::event_types::Chain>,
+        blocked: BTreeSet<(u8, Vec<u8>)>,
+        block_error: Option<u8>,
+        counter: u64,
+    }
+
+    impl EventStoreBackend for MockBackend {
+        fn ingest_with_body(
+            &mut self,
+            _bytes: &[u8],
+            _body: Option<&[u8]>,
+            _now_ms: u64,
+        ) -> Result<Ingest, StoreError> {
+            Err(StoreError::InUse)
+        }
+
+        fn ingest_batch(
+            &mut self,
+            _batch: &[Vec<u8>],
+            _now_ms: u64,
+        ) -> Result<Vec<Ingest>, StoreError> {
+            Ok(Vec::new())
+        }
+
+        fn ingest_events(
+            &mut self,
+            _events: Vec<Event>,
+            _now_ms: u64,
+        ) -> Result<Vec<Ingest>, StoreError> {
+            Ok(Vec::new())
+        }
+
+        fn ingest_events_with_bodies(
+            &mut self,
+            _events: Vec<(Event, Option<Vec<u8>>)>,
+            _now_ms: u64,
+        ) -> Result<Vec<Ingest>, StoreError> {
+            Ok(Vec::new())
+        }
+
+        fn stored_body(&self, _id: &Hash) -> Result<Option<Vec<u8>>, StoreError> {
+            Ok(None)
+        }
+
+        fn sync_entries(&self) -> Result<Vec<(crate::range::Key, crate::range::Id)>, StoreError> {
+            Ok(Vec::new())
+        }
+
+        fn sync_bytes(&self, _id: &crate::range::Id) -> Result<Option<Vec<u8>>, StoreError> {
+            Ok(None)
+        }
+
+        fn check_invariants(&self) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        fn event(&self, _author: &AuthorKey, _seq: SeqNum) -> Result<Option<Event>, StoreError> {
+            Ok(None)
+        }
+
+        fn applied_events(
+            &self,
+            _author: &AuthorKey,
+            _after: Option<SeqNum>,
+            _until: Option<SeqNum>,
+            _limit: usize,
+        ) -> Result<Vec<Event>, StoreError> {
+            Ok(Vec::new())
+        }
+
+        fn group_members(&self, _group: &Hash) -> Result<Vec<(AuthorKey, SeqNum)>, StoreError> {
+            Ok(Vec::new())
+        }
+
+        fn chain(
+            &self,
+            author: &AuthorKey,
+        ) -> Result<Option<crate::event_types::Chain>, StoreError> {
+            Ok(self.chains.get(author).cloned())
+        }
+
+        fn is_blocked_at(
+            &self,
+            kind: BlockKind,
+            value: &[u8],
+            _now_ms: u64,
+        ) -> Result<bool, StoreError> {
+            match self.block_error {
+                Some(1) => Err(StoreError::InUse),
+                Some(2) => Err(StoreError::Corrupt("injected corruption".to_owned())),
+                _ => Ok(self.blocked.contains(&(kind.tag(), value.to_vec()))),
+            }
+        }
+
+        fn tag_claims(&self) -> Result<Vec<crate::tag_claims::Claim>, StoreError> {
+            Ok(Vec::new())
+        }
+
+        fn event_by_id(&self, _id: &Hash) -> Result<Option<Event>, StoreError> {
+            Ok(None)
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        #[test]
+        fn shared_event_store_clones_observe_same_state(
+            initial in any::<u64>(),
+            delta in any::<u64>(),
+        ) {
+            let store = SharedEventStore::new(MockBackend {
+                counter: initial,
+                ..MockBackend::default()
+            });
+            let clone = store.clone();
+
+            store
+                .write(|backend| {
+                    backend.counter = backend.counter.saturating_add(delta);
+                    Ok(())
+                })
+                .unwrap();
+
+            let observed = clone.read(|backend| Ok(backend.counter)).unwrap();
+            prop_assert_eq!(observed, initial.saturating_add(delta));
+        }
+
+        #[test]
+        fn applied_height_respects_zero_and_positive_next_seq(
+            author in any::<[u8; 32]>(),
+            next_seq in any::<u32>(),
+            frozen in any::<bool>(),
+        ) {
+            let mut backend = MockBackend::default();
+            prop_assert_eq!(applied_height(&backend, &author).unwrap(), None);
+
+            backend.chains.insert(
+                author,
+                crate::event_types::Chain {
+                    next_seq: SeqNum::from(next_seq),
+                    head: None,
+                    frozen,
+                },
+            );
+            let height = applied_height(&backend, &author).unwrap();
+            prop_assert_eq!(height, SeqNum::from(next_seq).checked_sub(1));
+        }
+
+        #[test]
+        fn block_list_lookup_and_fail_open_semantics(
+            value in prop::collection::vec(any::<u8>(), 0..=48),
+            is_present in any::<bool>(),
+            error_mode in 0_u8..=2_u8,
+        ) {
+            let valid_kinds: Vec<BlockKind> = (0_u8..=255_u8)
+                .filter_map(BlockKind::from_tag)
+                .collect();
+            prop_assert!(!valid_kinds.is_empty());
+
+            for kind in valid_kinds {
+                let mut backend = MockBackend::default();
+                if is_present {
+                    backend.blocked.insert((kind.tag(), value.clone()));
+                }
+                backend.block_error = if error_mode == 0 {
+                    None
+                } else {
+                    Some(error_mode)
+                };
+                let store = SharedEventStore::new(backend);
+                let lookup = store.lookup(kind, &value);
+                let blocked_bool = store.is_blocked(kind, &value);
+                match error_mode {
+                    0 if is_present => {
+                        prop_assert_eq!(lookup, BlockLookup::Blocked);
+                        prop_assert!(blocked_bool);
+                    }
+                    0 => {
+                        prop_assert_eq!(lookup, BlockLookup::Unblocked);
+                        prop_assert!(!blocked_bool);
+                    }
+                    1 => {
+                        prop_assert_eq!(
+                            lookup,
+                            BlockLookup::Indeterminate(BlockLookupFailure::Storage)
+                        );
+                        prop_assert!(!blocked_bool);
+                    }
+                    _ => {
+                        prop_assert_eq!(
+                            lookup,
+                            BlockLookup::Indeterminate(BlockLookupFailure::Corrupt)
+                        );
+                        prop_assert!(!blocked_bool);
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn log_entries_debug_format_and_empty_bounds(
+            author in any::<[u8; 32]>(),
+            after in proptest::option::of(any::<u32>()),
+            until in proptest::option::of(any::<u32>()),
+            page_size in 0_usize..=256_usize,
+        ) {
+            let store = SharedEventStore::new(MockBackend::default());
+            let stream = LogEntries::new(
+                store,
+                author,
+                after.map(SeqNum::from),
+                until.map(SeqNum::from),
+                page_size,
+            );
+            let formatted = format!("{stream:?}");
+            prop_assert!(formatted.contains("LogEntries"));
+        }
     }
 }
