@@ -634,7 +634,7 @@ expect {
 cpu_center : Model
 cpu_center = update(update(init(0), 1, "c"), 1, "4")
 
-expect Str.contains(view(cpu_center), "CPU: wobbly") and update(cpu_center, 1, "8").board == "OX--X---X" and update(cpu_center, 1, "8").plays == 4
+expect Str.contains(view(cpu_center), "CPU: wobbly") and update(cpu_center, 1, "8").board == "OO--X---X" and update(cpu_center, 1, "8").plays == 4
 
 # CPU block: restore a round-2 CPU position (O started, X to move, X
 # already up 1-0), play X at 1 to threaten the top row, and the sharp

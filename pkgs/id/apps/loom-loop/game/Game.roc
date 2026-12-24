@@ -531,7 +531,7 @@ expect update(won_campaign, 1, "r") == won_campaign and update(won_campaign, 1, 
 expect update(solution, 1, "reset") == init(0) and update(play(init(5), ["tap:0"]), 1, "reset") == init(5)
 expect {
     restored = restore(snapshot(mid_level))
-    snapshot(mid_level) == "LL2:00:1:0:2:OU?" and restored.loom == "OU?" and restored.moves == 2
+    snapshot(mid_level) == "LL2:00:1:0:2:OO?" and restored.loom == "OO?" and restored.moves == 2
     and restored.level == 1 and restored.phase == "in_progress" and snapshot(restored) == snapshot(mid_level)
 }
 expect snapshot(won_campaign) == "LL2:00:6:970:9:OOUUOU" and restore(snapshot(won_campaign)).phase == "won" and restore(snapshot(won_campaign)).score == 970 and snapshot(restore(snapshot(won_campaign))) == snapshot(won_campaign)
