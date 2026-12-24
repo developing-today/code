@@ -4,7 +4,7 @@
 - **Batch**: `21513-b605` (`code-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Source**:
-  - IETF RFC 8839 (January 2021, obsoletes RFC 5245 and RFC 6336): *Session Description Protocol (SDP) Offer/Answer Procedures for Interactive Connectivity Establishment (ICE)*: https://www.rfc-editor.org/info/rfc8839/
+  - IETF RFC 8839 (January 2021, obsoletes RFC 5245 and RFC 6336): _Session Description Protocol (SDP) Offer/Answer Procedures for Interactive Connectivity Establishment (ICE)_: https://www.rfc-editor.org/info/rfc8839/
 
 ## 1. Scope and Relationship to RFC 8445
 

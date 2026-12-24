@@ -15,10 +15,10 @@
 
 ## 2025–2026 Release Highlights (`4.4.x` -> `4.5.5`)
 
-| Version | Date | Key Capabilities & Fixes |
-| :--- | :--- | :--- |
-| **`4.4.2`–`4.4.4`** | Aug–Nov 2025 | **Android 16 KB page-size native library alignment**; Sound Engine delayed-cut & release export fixes; FDS modulation & N163 <-> FDS conversion fixes; iOS Play/Rewind deadlock fix; NSF import & stereo/delay export on Android |
-| **`4.5.0`** | Apr 5, 2026 | Option to disable DPCM attack (ignore initial DMC value); DPCM sample colors in oscilloscope video export; initial DMC value import for NSF & text export; piano-roll musical scales context menu; per-mode saved export settings |
+| Version             | Date               | Key Capabilities & Fixes                                                                                                                                                                                                                                                                                    |
+| :------------------ | :----------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`4.4.2`–`4.4.4`** | Aug–Nov 2025       | **Android 16 KB page-size native library alignment**; Sound Engine delayed-cut & release export fixes; FDS modulation & N163 <-> FDS conversion fixes; iOS Play/Rewind deadlock fix; NSF import & stereo/delay export on Android                                                                            |
+| **`4.5.0`**         | Apr 5, 2026        | Option to disable DPCM attack (ignore initial DMC value); DPCM sample colors in oscilloscope video export; initial DMC value import for NSF & text export; piano-roll musical scales context menu; per-mode saved export settings                                                                           |
 | **`4.5.1`–`4.5.5`** | Mid – Dec 12, 2026 | VRC7 sustain bit in NSF; dim unsupported channels & make selected patterns unique; PAL VGM timing & periodic noise fixes; NSF/VGM fine-pitch (`-1` and release reset) fixes; mobile piano-roll scroll & tap fixes; macOS `.NET` path detection; Polish translation (`4.5.5` was 100% community-contributed) |
 
 ## Sound Engine & Audio Pipeline Trade-Offs

@@ -141,5 +141,5 @@ lengths choose the earliest start. Fully covered weeks return
   - Position, progress, & timeline queries: `position`, `progress`, `timeline`, `remaining_timeline`, `elapsed_for_work`.
 - **`WeekWindow`**:
   - Nominal types: `Time` (`{ day, minute }`), `Window` (`{ starts, length }`), `Position` (`Open(U64)`, `Closed(U64)`, `Always`), `Failure` (`InvalidStart`, `InvalidLength`, `InvalidNow`), `ManyFailure` (`InvalidCount`, `InvalidWindow(Failure)`, `InvalidCurrent`), `Slot` (`Wait(U64)`, `NoSlot`), `SlotFailure` (`Window(ManyFailure)`, `InvalidDuration`), `Range` (`{ start, stop }`), `Span` (`{ start, length }`), `Gap` (`NoGap`, `ClosedSpan(Span)`).
-  - Constants & civil-time/position helpers: `minutes_per_day` (`1440`), `minutes_per_week` (`10080`), `max_windows` (`64`), `is_valid_time`, `to_week_minute`, `from_week_minute`, `is_open`, `is_always`.
-  - Coverage, ranges, & slot queries: `position`, `combined`, `covered_minutes`, `uncovered_minutes`, `covered_by_day`, `next_slot`, `open_ranges`, `closed_ranges`, `longest_span`, `longest_gap`.
+  - Constants & civil-time/position helpers: `minutes_per_day` (`1440`), `minutes_per_week` (`10080`), `max_windows` (`64`), `is_valid_time`, `to_week_minute`, `from_week_minute`, `shift_time` (`Try(Time, [InvalidTime])`), `is_open`, `is_always`, `minutes_until_change` (`Try(U64, [NoChange])`).
+  - Coverage, ranges, & slot queries: `position`, `combined`, `covered_minutes`, `uncovered_minutes`, `is_fully_covered`, `covered_by_day`, `next_slot`, `open_ranges`, `closed_ranges`, `longest_span`, `longest_gap`.

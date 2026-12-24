@@ -2,10 +2,10 @@
 
 Load a small airship, raise a companion and deliver cargo between the three stations of Drift Haven. A voyage ends when every contract is filled and you have enough credits in hand. A faster finish earns a higher personal score. Credits stay in the simulation.
 
-| Action | 0 | 1 | 2 |
-| --- | --- | --- | --- |
-| `buy` or `sell` one unit | Food | Ore | Prism |
-| `fly` to a station | Fern | Ember | Halo |
+| Action                    | 0     | 1      | 2     |
+| ------------------------- | ----- | ------ | ----- |
+| `buy` or `sell` one unit  | Food  | Ore    | Prism |
+| `fly` to a station        | Fern  | Ember  | Halo  |
 | `pet` to switch companion | First | Second | Third |
 
 The line hosts take one command at a time. On your first voyage, try `buy 0` four times, then `fly 1` and `sell 0` four times. Your 24 credits become 48. Buy four ore on Ember, carry them to Halo and sell them there. Deliver three prisms from Halo to Fern to win with 97 credits and 3,500 points.

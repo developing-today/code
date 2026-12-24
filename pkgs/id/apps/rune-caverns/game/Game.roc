@@ -3,6 +3,7 @@ import roguelike.Progression
 import graph.Graph
 import lib.RocText
 import json.JsonText
+import kit.Tape
 
 # Two-floor dungeon. A deterministic seed chooses gates, wells, key rooms
 # and orientation. All commands consume one lantern turn except invalid
@@ -502,7 +503,7 @@ number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(byt
 }
 
 play : Model, Str -> Model
-play = |start, tape| List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, RocText.text_of([c])))
+play = |start, tape| Tape.play(start, tape, |m, c| update(m, 1, c))
 
 # Two-byte version, seven seed digits and one level digit. Invalid inputs
 # and events past the finish cannot become part of the canonical replay.

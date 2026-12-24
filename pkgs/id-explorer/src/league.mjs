@@ -193,8 +193,14 @@ function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
 }
 
 // Keep each winning row and its proof together.
+// A cached receipt object is reused across board reads, so remember its key.
+const replayKeys = new WeakMap();
 function replayKey(playerId, receipt, cohort, scope = "") {
-  return JSON.stringify([scope, playerId, competitionKey(receipt, cohort)]);
+  const memo = receipt && typeof receipt === "object" ? replayKeys.get(receipt) : undefined;
+  if (memo && memo.playerId === playerId && memo.cohort === cohort && memo.scope === scope) return memo.key;
+  const key = JSON.stringify([scope, playerId, competitionKey(receipt, cohort)]);
+  if (receipt && typeof receipt === "object") replayKeys.set(receipt, { playerId, cohort, scope, key });
+  return key;
 }
 
 function betterReplay(candidate, previous) {
@@ -704,20 +710,27 @@ async function historicalBuild(env, claims) {
 const PROOF_CACHE_MAX = 4096;
 const verifiedProofs = new WeakMap();
 const keyPart = v => (v === null ? "N" : v === undefined ? "U" : typeof v === "number" ? (Object.is(v, -0) ? "D-0" : `D${v}`) : `S${String(v).length}:${v}`);
-function proofCacheKey(issuer, row, release) {
-  return `${keyPart(issuer)}|${keyPart(row.run_id)}|${keyPart(row.owner)}|${keyPart(row.app_id)}|${keyPart(row.trust)}|${keyPart(row.score)}|${keyPart(row.settings_hash)}|${keyPart(row.build_sha256)}|${keyPart(row.final_state_hash)}|${release ? `R${keyPart(release.buildSha256)},${keyPart(release.validatorSha256)}` : "X"}|${keyPart(row.proof_json)}`;
+// One entry per run, compared field by field. A cold board read checks every
+// row, so building and hashing a key with the whole receipt cost more than the
+// rest of the read (#27997).
+const PROOF_FIELDS = ["owner", "app_id", "trust", "settings_hash", "build_sha256", "final_state_hash", "proof_json"];
+function sameProof(entry, issuer, row, release) {
+  if (entry.issuer !== issuer || !Object.is(entry.score, row.score) ||
+      entry.releaseBuild !== release?.buildSha256 || entry.releaseValidator !== release?.validatorSha256 ||
+      entry.hasRelease !== Boolean(release)) return false;
+  for (const field of PROOF_FIELDS) if (entry[field] !== row[field]) return false;
+  return true;
 }
 async function officialProof(row, env) {
   if (!row.proof_json || !env?.verifyRunReceipt || !env.RUN_ISSUER ||
       !["verified", "audited"].includes(row.trust)) return null;
   const release = env.RUN_VALIDATORS?.[row.app_id];
-  const cacheKey = proofCacheKey(env.RUN_ISSUER, row, release);
   let cache = verifiedProofs.get(env);
-  if (cache?.has(cacheKey)) {
-    const hit = cache.get(cacheKey);
-    cache.delete(cacheKey);
-    cache.set(cacheKey, hit);
-    return hit;
+  const hit = cache?.get(row.run_id);
+  if (hit && sameProof(hit, env.RUN_ISSUER, row, release)) {
+    cache.delete(row.run_id);
+    cache.set(row.run_id, hit);
+    return hit.value;
   }
   try {
     const { receipt, receiptObjectId } = JSON.parse(row.proof_json);
@@ -735,8 +748,12 @@ async function officialProof(row, env) {
     if (!installed && !await historicalBuild(env, claims)) return null;
     const value = { receipt, ...(receiptObjectId ? { receiptObjectId } : {}) };
     if (!cache) verifiedProofs.set(env, cache = new Map());
+    cache.delete(row.run_id);
     if (cache.size >= PROOF_CACHE_MAX) cache.delete(cache.keys().next().value);
-    cache.set(cacheKey, value);
+    const entry = { issuer: env.RUN_ISSUER, score: row.score, hasRelease: Boolean(release),
+      releaseBuild: release?.buildSha256, releaseValidator: release?.validatorSha256, value };
+    for (const field of PROOF_FIELDS) entry[field] = row[field];
+    cache.set(row.run_id, entry);
     return value;
   } catch {
     return null;

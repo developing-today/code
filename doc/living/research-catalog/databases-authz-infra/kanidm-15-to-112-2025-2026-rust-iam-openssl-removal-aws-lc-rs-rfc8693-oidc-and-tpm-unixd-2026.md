@@ -15,12 +15,12 @@
 
 ## 2025–2026 Quarterly Release Progression
 
-| Release | Date | Key Engineering & Security Milestones |
-| :--- | :--- | :--- |
-| **`1.5.0`–`1.7.0`** | Feb–Aug 2025 | Hardware TPM support and async tasks in `kanidm-unixd`; `concread` non-blocking read transactions; PIV authentication foundations; enum-based internal attribute representation (lower RAM); max 48 active sessions per account; Axum upgrade |
-| **`1.8.0`–`1.9.0`** | Oct 2025 – Feb 2026 | Persistent `unixd` NSS connections (`#3921`) & offline road-warrior auth (`#3934`); RFC 8693 OIDC Token Exchange for service accounts; SCIM batch migration framework; OpenAPI-generated Python client; OIDC `max-age` and `prompt=login` (`#4336`) |
-| **`1.10.0`–`1.11.0`** | May 1 – Aug 1, 2026 | **Complete OpenSSL removal** (RustCrypto + Rustls with `aws-lc-rs`); `kanidm-unixd` bind-mount home mapping (alternative to symlinks); opt-in email account recovery |
-| **`1.12.0`** | Nov 1, 2026 | Account signup feature (`#4625`); OAuth2 upgraded from AES-128-GCM to **AES-256-GCM** with key-rotation docs (`#4588`); configurable HTTP protocol versions (`#4543`); LDAP abandon request (`#4654`); FreeBSD/macOS `pam.h` fixes (`#4568`); medium-severity security fix resetting LDAP bind state on failure (`#4569`) |
+| Release               | Date                | Key Engineering & Security Milestones                                                                                                                                                                                                                                                                                     |
+| :-------------------- | :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`1.5.0`–`1.7.0`**   | Feb–Aug 2025        | Hardware TPM support and async tasks in `kanidm-unixd`; `concread` non-blocking read transactions; PIV authentication foundations; enum-based internal attribute representation (lower RAM); max 48 active sessions per account; Axum upgrade                                                                             |
+| **`1.8.0`–`1.9.0`**   | Oct 2025 – Feb 2026 | Persistent `unixd` NSS connections (`#3921`) & offline road-warrior auth (`#3934`); RFC 8693 OIDC Token Exchange for service accounts; SCIM batch migration framework; OpenAPI-generated Python client; OIDC `max-age` and `prompt=login` (`#4336`)                                                                       |
+| **`1.10.0`–`1.11.0`** | May 1 – Aug 1, 2026 | **Complete OpenSSL removal** (RustCrypto + Rustls with `aws-lc-rs`); `kanidm-unixd` bind-mount home mapping (alternative to symlinks); opt-in email account recovery                                                                                                                                                      |
+| **`1.12.0`**          | Nov 1, 2026         | Account signup feature (`#4625`); OAuth2 upgraded from AES-128-GCM to **AES-256-GCM** with key-rotation docs (`#4588`); configurable HTTP protocol versions (`#4543`); LDAP abandon request (`#4654`); FreeBSD/macOS `pam.h` fixes (`#4568`); medium-severity security fix resetting LDAP bind state on failure (`#4569`) |
 
 ## Architectural Strengths & Trade-Offs
 

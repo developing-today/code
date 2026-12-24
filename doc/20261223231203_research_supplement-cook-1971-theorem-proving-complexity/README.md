@@ -1,10 +1,10 @@
-# Research Supplement: Stephen A. Cook (1971) -- *The Complexity of Theorem-Proving Procedures*
+# Research Supplement: Stephen A. Cook (1971) -- _The Complexity of Theorem-Proving Procedures_
 
 - **Track / Cells**: Track A (`A802-A804`)
 - **Batch**: `21513-b605` (`code-producer-seat`)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Stephen A. Cook, *The Complexity of Theorem-Proving Procedures*, Proceedings of the Third Annual ACM Symposium on Theory of Computing (STOC '71), May 1971, pp. 151-158: https://www.cs.toronto.edu/~sacook/homepage/1971.pdf
+  - Stephen A. Cook, _The Complexity of Theorem-Proving Procedures_, Proceedings of the Third Annual ACM Symposium on Theory of Computing (STOC '71), May 1971, pp. 151-158: https://www.cs.toronto.edu/~sacook/homepage/1971.pdf
   - ACM Digital Library DOI: https://doi.org/10.1145/800157.805047
 
 ## 1. Historical Context and Core Contribution

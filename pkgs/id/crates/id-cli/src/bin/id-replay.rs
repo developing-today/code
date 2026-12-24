@@ -473,6 +473,7 @@ mod tests {
 
     // Oracle: CLI requires publication consent and exactly one replication scope.
     #[test]
+    #[expect(clippy::unwrap_used)]
     fn test_replay_arguments() {
         let parse = |args: &[&str]| {
             Cli::try_parse_from(

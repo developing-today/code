@@ -1,10 +1,10 @@
 import kit.Commands
 import kit.Panel
 import graph.Graph
-import hash.Blake3
 import lib.Line
 import lib.RocJson
 import lib.RocList
+import graph.Backup
 
 ## Subnet, CIDR & IPv6 Calculator (#26032).
 ##
@@ -79,14 +79,7 @@ init : U64 -> Model
 init = |_seed| { command: "", output: [], rev: 0, pinned: Bool.False, message: help, ok: Bool.True }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 300) {
-    TooLong => fail(model, "Use at most 300 UTF-8 bytes. Enter help for an example.")
-    Multiline => fail(model, Commands.multiline_message)
-    Help => { ..model, ok: Bool.True, message: "A /31 has two usable addresses and no broadcast (RFC 3021); a /32 is one host. IPv6 output follows RFC 5952. ${help}" }
-    Reset => init(0)
-    Example => apply(model, ["192.168.1.0/26"])
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 300, "A /31 has two usable addresses and no broadcast (RFC 3021); a /32 is one host. IPv6 output follows RFC 5952. ${help}", { reset: init, example: |m| apply(m, ["192.168.1.0/26"]), apply })
 
 fail : Model, Str -> Model
 fail = |model, message| { ..model, ok: Bool.False, message }
@@ -599,14 +592,8 @@ persistence_hint = |model|
         "ephemeral"
     }
 
-jq : Str -> Str
-jq = |s| Line.json_quote(s)
-
 jbool : Bool -> Str
 jbool = |b| if b { "true" } else { "false" }
-
-jarr : List(Str) -> Str
-jarr = |items| "[${Str.join_with(items, ",")}]"
 
 jobj : List(Str) -> Str
 jobj = |pairs| "{${Str.join_with(pairs, ",")}}"
@@ -738,83 +725,12 @@ build_graph_proposal = |model, ws_json| {
     }
 }
 
-u64_le : U64 -> List(U8)
-u64_le = |v| List.map([0, 8, 16, 24, 32, 40, 48, 56], |s| U64.shr_zf_wrap(v, s).to_u8_wrap())
-
-len_prefixed_str : Str -> List(U8)
-len_prefixed_str = |s| {
-    bs = Str.to_utf8(s)
-    List.concat(u64_le(List.len(bs)), bs)
-}
-
-str_slice_bytes : List(Str) -> List(U8)
-str_slice_bytes = |items|
-    List.fold(items, u64_le(List.len(items)), |acc, item| List.concat(acc, len_prefixed_str(item)))
-
 build_backup_manifest_json : Model, Str, Str -> Str
-build_backup_manifest_json = |model, gp_str, ws_str| {
-    gp_bs = Str.to_utf8(gp_str)
-    ws_bs = Str.to_utf8(ws_str)
-    e0 = {
-        name: "instances/${app_id}/graph-proposal.json",
-        media_type: "application/json",
-        length: List.len(gp_bs),
-        blake3: Blake3.hash_bytes(gp_bs),
-        kind: "instance_artifact",
-    }
-    e1 = {
-        name: "instances/${app_id}/workspace.json",
-        media_type: "application/json",
-        length: List.len(ws_bs),
-        blake3: Blake3.hash_bytes(ws_bs),
-        kind: "instance_artifact",
-    }
-    entries = [e0, e1]
-    schema = "id.backup/v2"
-    node_id = "local-node"
-    backup_id = "${app_id}-rev-${U64.to_str(model.rev)}"
-    domain = List.append(Str.to_utf8("developing-today/id/node-backup-manifest/v2"), 0)
-    hdr_chunks = [
-        domain,
-        len_prefixed_str(schema),
-        len_prefixed_str(node_id),
-        len_prefixed_str(backup_id),
-        u64_le(0),
-        str_slice_bytes([]),
-        str_slice_bytes([]),
-        str_slice_bytes([app_id]),
-        u64_le(List.len(entries)),
-    ]
-    ent_chunks = List.fold(entries, [], |acc, ent|
-        List.concat(acc, [
-            len_prefixed_str(ent.name),
-            len_prefixed_str(ent.media_type),
-            u64_le(ent.length),
-            len_prefixed_str(ent.blake3),
-            len_prefixed_str(ent.kind),
-        ])
-    )
-    digest_input = List.fold(List.concat(hdr_chunks, ent_chunks), [], |acc, c| List.concat(acc, c))
-    manifest_digest = Blake3.hash_bytes(digest_input)
-    entries_json = jarr(List.map(entries, |ent| jobj([
-        "\"name\":${jq(ent.name)}",
-        "\"media_type\":${jq(ent.media_type)}",
-        "\"length\":${U64.to_str(ent.length)}",
-        "\"blake3\":${jq(ent.blake3)}",
-        "\"kind\":${jq(ent.kind)}",
-    ])))
-    jobj([
-        "\"schema\":${jq(schema)}",
-        "\"node_id\":${jq(node_id)}",
-        "\"backup_id\":${jq(backup_id)}",
-        "\"created_at_ms\":0",
-        "\"stores\":[]",
-        "\"worlds\":[]",
-        "\"instances\":[${jq(app_id)}]",
-        "\"entries\":${entries_json}",
-        "\"manifest_digest\":${jq(manifest_digest)}",
+build_backup_manifest_json = |model, gp_str, ws_str|
+    Backup.manifest_json(app_id, "${app_id}-rev-${U64.to_str(model.rev)}", [
+        Backup.artifact("instances/${app_id}/graph-proposal.json", "application/json", gp_str),
+        Backup.artifact("instances/${app_id}/workspace.json", "application/json", ws_str),
     ])
-}
 
 records : Model -> Str
 records = |model| {
@@ -1002,3 +918,9 @@ expect {
         }
     })
 }
+
+jq : Str -> Str
+jq = |s| Line.json_quote(s)
+
+jarr : List(Str) -> Str
+jarr = |items| "[${Str.join_with(items, ",")}]"

@@ -1,6 +1,7 @@
 import lib.RocJson
 import lib.RocList
 import lib.RocText
+import rng.Rng
 
 ## Lights Out: a 5x5 grid of lights. Pressing a light toggles it and its
 ## orthogonal neighbours; turn every light off to win.
@@ -58,13 +59,6 @@ Game := {}.{
 ## ---- seeded randomness ---------------------------------------------------------
 
 ## Xorshift64; a zero state is replaced so the sequence never sticks at 0.
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## Fisher-Yates shuffle driven by the generator.
 shuffle : List(U64), U64 -> List(U64)
@@ -75,7 +69,7 @@ shuffle = |items, state| {
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             a = List.get(acc.items, i) ?? 0
             b = List.get(acc.items, j) ?? 0
@@ -128,7 +122,7 @@ init = |seed| deal(seed, 3 + seed % 8)
 
 deal : U64, U64 -> Model
 deal = |seed, count| {
-    pressed = List.take_first(shuffle(RocList.range(0, 25), rng_next(U64.bitwise_xor(seed, 11400714819323198485))), count)
+    pressed = List.take_first(shuffle(RocList.range(0, 25), Rng.step(U64.bitwise_xor(seed, 11400714819323198485))), count)
     start = press_all(List.repeat(Bool.False, 25), pressed)
     base = List.keep_if(RocList.range(0, 25), |i| List.contains(pressed, i))
     solution = List.fold(quiet, base, |best, q| {
