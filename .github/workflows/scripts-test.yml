@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run pg-overexplain-runbook/options/rust-v0-symbol/postgres-fdw tests (#26574 #26557 #26530 #26512 lane-FN)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_overexplain_runbook.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_overexplain_options.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_v0_symbol_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_postgres_fdw_pushdown_check.py' -v
+          python3 scripts/pg_overexplain_runbook.py
+          python3 scripts/pg_overexplain_options.py
+          python3 scripts/rust_v0_symbol_audit.py
+          python3 scripts/postgres_fdw_pushdown_check.py
       - name: Run wsopt/opamp/VAC/partition-key tests (#25046 #25093 #25270 #25430 lane-EQ)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_tcp_wsopt_tsopt_check.py' -v
