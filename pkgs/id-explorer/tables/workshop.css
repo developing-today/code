@@ -6,16 +6,15 @@
   display: none;
 }
 :root {
-  color: #142f2a;
-  background: #f7f6ef;
-  font:
-    100% / 1.5 system-ui,
-    sans-serif;
+  color: var(--id-text, #142f2a);
+  background: var(--id-bg, #f7f6ef);
+  font: 100% / 1.5 var(--id-font, system-ui, sans-serif);
   overflow-wrap: anywhere;
 }
 body {
   margin: auto;
-  padding: 0 clamp(1rem, 4vw, 3rem) 3rem;
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(clamp(1rem, 4vw, 3rem), env(safe-area-inset-right, 0px))
+    max(3rem, env(safe-area-inset-bottom, 0px)) max(clamp(1rem, 4vw, 3rem), env(safe-area-inset-left, 0px));
   max-width: 68rem;
 }
 header,

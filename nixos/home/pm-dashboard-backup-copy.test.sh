@@ -69,6 +69,7 @@ key() { printf '%s' "$1" | tr '/:' '__'; }
 cmd="${1:-}"
 shift || true
 case "$cmd" in
+  listremotes) printf 'backupdrive:\ndrive:\n' ;;
   copyto) cp "$1" "$store/$(key "$2")" ;;
   cat)
     f="$store/$(key "$1")"

@@ -46,6 +46,7 @@ pub mod query_budget;
 pub mod reach;
 pub mod record;
 pub mod schema_lineage;
+pub mod schema_migration;
 pub mod social;
 pub mod social_envelope;
 pub mod social_paging;

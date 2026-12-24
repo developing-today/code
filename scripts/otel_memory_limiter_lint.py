@@ -38,6 +38,28 @@ def _check_instance(name, definition, errors, warnings):
     spike_pct = definition.get("spike_limit_percentage")
     if limit_mib is None and limit_pct is None:
         errors.append(f"{name}: no limit_mib/limit_percentage; limiter cannot refuse")
+    if limit_mib is not None and limit_pct is not None:
+        errors.append(
+            f"{name}: both limit_mib and limit_percentage set; exactly one "
+            "limit form is allowed (#25576)"
+        )
+    if (
+        spike_mib is not None
+        and limit_mib is not None
+        and float(spike_mib) >= float(limit_mib)
+    ):
+        errors.append(
+            f"{name}: spike_limit_mib {spike_mib} must be < limit_mib {limit_mib}"
+        )
+    if (
+        spike_pct is not None
+        and limit_pct is not None
+        and float(spike_pct) >= float(limit_pct)
+    ):
+        errors.append(
+            f"{name}: spike_limit_percentage {spike_pct} must be < "
+            f"limit_percentage {limit_pct}"
+        )
     if limit_mib is not None:
         if spike_mib is None:
             errors.append(f"{name}: no spike_limit_mib buffer")
@@ -54,8 +76,16 @@ def _check_instance(name, definition, errors, warnings):
                 f"{name}: spike_limit_percentage {spike_pct} is under "
                 f"20% of limit_percentage {limit_pct}"
             )
-    if not definition.get("check_interval"):
+    interval = definition.get("check_interval")
+    if interval is None or interval == "":
         warnings.append(f"{name}: check_interval unset; refusal may lag")
+    elif str(interval).strip() in ("0", "0s", "0ms", "0.0s") or (
+        isinstance(interval, (int, float)) and interval <= 0
+    ):
+        errors.append(
+            f"{name}: check_interval {interval!r} rejected; a zero interval "
+            "never checks (#25576)"
+        )
 
 
 def validate_config(config):
@@ -104,3 +134,25 @@ def validate_config(config):
             "alert_rules supplied but none references otelcol_processor_refused_*"
         )
     return errors, warnings
+
+
+def _self_check():
+    config = {
+        "processors": {
+            "memory_limiter": {
+                "check_interval": "1s",
+                "limit_mib": 1500,
+                "spike_limit_mib": 300,
+            }
+        },
+        "service": {"pipelines": {"traces": {"processors": ["memory_limiter"]}}},
+        "alert_rules": ["otelcol_processor_refused_spans > 0"],
+    }
+    errors, warnings = validate_config(config)
+    assert errors == [] and warnings == [], (errors, warnings)
+    print("otel_memory_limiter_lint self-check OK")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_self_check())

@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 3888 -- Message Tracking Model and Requirements
 
 - **Batch / Cells**: `21513-b639` (Track E: `E844-E846`)
-- **Primary Source**: T. Hansen, *Message Tracking Model and Requirements*, IETF RFC 3888 (Informational, September 2004, DOI `10.17487/RFC3888`) -- https://www.rfc-editor.org/info/rfc3888/
+- **Primary Source**: T. Hansen, _Message Tracking Model and Requirements_, IETF RFC 3888 (Informational, September 2004, DOI `10.17487/RFC3888`) -- https://www.rfc-editor.org/info/rfc3888/
 - **Companion Suite**: RFC 3885 (`MTRK` ESMTP extension), RFC 3886 (`message/tracking-status`), RFC 3887 (`MTQP`)
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
@@ -10,13 +10,13 @@
 RFC 3888 establishes the shared vocabulary and entity boundaries for the IETF Message Tracking Protocol (`msgtrk`) working group:
 
 - **Originating Mail User Agent (MUA)**: Composes and submits a message.
-- **Message Transfer Agent (MTA)**: Accepts a message and forwards it toward its destination (categorized as *Intermediate MTA* for relay hops and *Final MTA* for local delivery and final DSN generation).
+- **Message Transfer Agent (MTA)**: Accepts a message and forwards it toward its destination (categorized as _Intermediate MTA_ for relay hops and _Final MTA_ for local delivery and final DSN generation).
 - **Tracking User Agent (TUA)**: Initiates message-status queries on behalf of an originator or authorized delegate (may be integrated into the MUA).
 - **Tracking Server**: Repository of per-hop message traversal status exposed to TUAs (typically co-located with or fed by an MTA).
 
 ## 2. Enabling and Request Interaction Models
 
-RFC 3888 separates *how tracking is enabled* from *how tracking status is requested*:
+RFC 3888 separates _how tracking is enabled_ from _how tracking status is requested_:
 
 1. **Enabling Models**:
    - **Passive Enabling**: Tracking is on by default without explicit MUA-to-MSA opt-in at submission.

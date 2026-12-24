@@ -1485,7 +1485,7 @@ encode_output_json = |o| match o {
             { key: "output_type", value: RocJson.String("error") },
             { key: "ename", value: RocJson.String(e.ename) },
             { key: "evalue", value: RocJson.String(e.evalue) },
-            { key: "traceback", value: RocJson.Array(List.map(e.traceback, |s| RocJson.String(s))) },
+            { key: "traceback", value: RocJson.from_strings(e.traceback) },
         ])
 }
 
@@ -1620,8 +1620,8 @@ records = |model| {
             { key: "id", value: RocJson.String(c.id) },
             { key: "cell_type", value: RocJson.String(c.cell_type) },
             { key: "source", value: RocJson.String(c.source) },
-            { key: "deps", value: RocJson.Array(List.map(c.deps, |s| RocJson.String(s))) },
-            { key: "auto_deps", value: RocJson.Array(List.map(c.auto_deps, |s| RocJson.String(s))) },
+            { key: "deps", value: RocJson.from_strings(c.deps) },
+            { key: "auto_deps", value: RocJson.from_strings(c.auto_deps) },
             { key: "execution_count", value: ec_val },
             { key: "outputs", value: RocJson.Array(List.map(c.outputs, encode_output_json)) },
         ])
@@ -1632,9 +1632,9 @@ records = |model| {
             { key: "nbformat", value: RocJson.Number("4") },
             { key: "nbformat_minor", value: RocJson.Number("5") },
             { key: "mode", value: RocJson.String(model.mode) },
-            { key: "execution_order", value: RocJson.Array(List.map(model.execution_order, |s| RocJson.String(s))) },
+            { key: "execution_order", value: RocJson.from_strings(model.execution_order) },
             { key: "cycle_detected", value: RocJson.Bool(model.cycle_detected) },
-            { key: "cycle_nodes", value: RocJson.Array(List.map(model.cycle_nodes, |s| RocJson.String(s))) },
+            { key: "cycle_nodes", value: RocJson.from_strings(model.cycle_nodes) },
             { key: "cells", value: RocJson.Array(cells_j) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
@@ -1694,7 +1694,7 @@ snapshot = |model| {
             { key: "id", value: RocJson.String(c.id) },
             { key: "cell_type", value: RocJson.String(c.cell_type) },
             { key: "source", value: RocJson.String(c.source) },
-            { key: "deps", value: RocJson.Array(List.map(c.deps, |s| RocJson.String(s))) },
+            { key: "deps", value: RocJson.from_strings(c.deps) },
         ])
     })
     RocJson.encode_or(
@@ -1704,7 +1704,7 @@ snapshot = |model| {
             { key: "cells", value: RocJson.Array(cells_j) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
-            { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
+            { key: "stdio_lines", value: RocJson.from_strings(model.stdio_lines) },
         ]),
     "{}")
 }

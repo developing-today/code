@@ -96,3 +96,46 @@ export function planServerSwitch(
   }
   return { ok: true, plan: { targetOrigin, steps } };
 }
+
+/** Shell effects for each planned step, keyed by step (#26243). */
+export type ServerSwitchHooks = Partial<
+  Record<ServerSwitchStep, (targetOrigin: string) => Promise<void> | void>
+>;
+
+export type ServerSwitchOutcome =
+  | { ok: true; completed: ServerSwitchStep[] }
+  | { ok: false; failedStep: ServerSwitchStep; completed: ServerSwitchStep[]; error: unknown };
+
+/**
+ * Execute a planned switch in order (#26243). Fail-closed: if any planned
+ * step has no hook, nothing runs — a half-wired shell must not preserve
+ * drafts and then discover it cannot refresh identity. A hook that throws
+ * or rejects stops the switch at that step; later steps never run, and the
+ * outcome names the failed step plus those already completed so the shell
+ * can report (and, where possible, undo) an honest partial state instead
+ * of claiming the session moved.
+ */
+export async function executeServerSwitch(
+  plan: ServerSwitchPlan,
+  hooks: ServerSwitchHooks,
+): Promise<ServerSwitchOutcome> {
+  const missing = plan.steps.find((step) => hooks[step] === undefined);
+  if (missing !== undefined) {
+    return {
+      ok: false,
+      failedStep: missing,
+      completed: [],
+      error: new Error(`no hook registered for server-switch step: ${missing}`),
+    };
+  }
+  const completed: ServerSwitchStep[] = [];
+  for (const step of plan.steps) {
+    try {
+      await hooks[step]?.(plan.targetOrigin);
+    } catch (error) {
+      return { ok: false, failedStep: step, completed, error };
+    }
+    completed.push(step);
+  }
+  return { ok: true, completed };
+}

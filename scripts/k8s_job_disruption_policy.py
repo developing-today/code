@@ -79,8 +79,9 @@ def validate_job(manifest):
         action = rule.get("action")
         if action not in VALID_ACTIONS:
             findings.append(
-                "Job {!r} podFailurePolicy action {!r} is not one of "
-                "{}".format(_name(manifest), action, sorted(VALID_ACTIONS))
+                "Job {!r} podFailurePolicy action {!r} is not one of {}".format(
+                    _name(manifest), action, sorted(VALID_ACTIONS)
+                )
             )
         conditions = rule.get("onPodConditions") or []
         if isinstance(conditions, list) and any(
@@ -90,8 +91,9 @@ def validate_job(manifest):
             disruption_actions.append(action)
     if not disruption_actions:
         findings.append(
-            "Job {!r} podFailurePolicy has no DisruptionTarget rule; "
-            "add {}".format(_name(manifest), recommended_rule())
+            "Job {!r} podFailurePolicy has no DisruptionTarget rule; add {}".format(
+                _name(manifest), recommended_rule()
+            )
         )
     elif disruption_actions != ["Ignore"]:
         findings.append(
@@ -136,13 +138,9 @@ def validate_alerting(config):
             "them to telemetry/dashboards instead"
         )
     if config.get("counts_toward_retry_budget"):
-        findings.append(
-            "disruptions must not consume the Job retry budget"
-        )
+        findings.append("disruptions must not consume the Job retry budget")
     if not (config.get("metric") or "").strip():
-        findings.append(
-            "disruption telemetry must name the metric it emits"
-        )
+        findings.append("disruption telemetry must name the metric it emits")
     return findings
 
 
@@ -154,14 +152,17 @@ def _self_check():
         "spec": {"podFailurePolicy": {"rules": [recommended_rule()]}},
     }
     assert validate_job(job) == []
-    assert validate_alerting(
-        {
-            "reasons": sorted(DISRUPTION_REASONS),
-            "page_on_disruption": False,
-            "counts_toward_retry_budget": False,
-            "metric": "job_pod_disruptions_total",
-        }
-    ) == []
+    assert (
+        validate_alerting(
+            {
+                "reasons": sorted(DISRUPTION_REASONS),
+                "page_on_disruption": False,
+                "counts_toward_retry_budget": False,
+                "metric": "job_pod_disruptions_total",
+            }
+        )
+        == []
+    )
     print("k8s_job_disruption_policy self-check ok")
     return 0
 

@@ -59,9 +59,6 @@ stdio_view = |model| {
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "The diagonal is the visible panel, not the bezel. Scaling changes the pixel grid, not the panel size. ${help} ${workspace_help}", { reset: init, example, apply: run_words })
 
@@ -98,11 +95,11 @@ example = |model| apply(model, ["screen", "1920", "1080", "24", "50"])
 apply : Model, List(Str) -> Model
 apply = |model, words| {
     count = List.len(words)
-    px = Portions.amount(arg(words, 1), 0)
-    py = Portions.amount(arg(words, 2), 0)
-    diagonal = Portions.amount(arg(words, 3), 2)
-    scale = if count == 4 { 100 } else { Portions.amount(arg(words, 4), 0) }
-    if arg(words, 0) != "screen" or (count != 4 and count != 5) {
+    px = Portions.amount(Commands.arg(words, 1), 0)
+    py = Portions.amount(Commands.arg(words, 2), 0)
+    diagonal = Portions.amount(Commands.arg(words, 3), 2)
+    scale = if count == 4 { 100 } else { Portions.amount(Commands.arg(words, 4), 0) }
+    if Commands.arg(words, 0) != "screen" or (count != 4 and count != 5) {
         { ..model, ok: Bool.False, message: help }
     } else if px < 1 or px > 16384 or py < 1 or py > 16384 {
         { ..model, ok: Bool.False, message: "Width and height must be 1 to 16384 whole pixels." }
@@ -216,11 +213,11 @@ apply_domain_only = |model, text| {
     } else {
         words = Str.split_on(text, " ")
         count = List.len(words)
-        px = Portions.amount(arg(words, 1), 0)
-        py = Portions.amount(arg(words, 2), 0)
-        diagonal = Portions.amount(arg(words, 3), 2)
-        scale = if count == 4 { 100 } else { Portions.amount(arg(words, 4), 0) }
-        if arg(words, 0) != "screen" or (count != 4 and count != 5) or px < 1 or px > 16384 or py < 1 or py > 16384 or diagonal < 1 or diagonal > 100000 or scale < 1 or scale > 400 {
+        px = Portions.amount(Commands.arg(words, 1), 0)
+        py = Portions.amount(Commands.arg(words, 2), 0)
+        diagonal = Portions.amount(Commands.arg(words, 3), 2)
+        scale = if count == 4 { 100 } else { Portions.amount(Commands.arg(words, 4), 0) }
+        if Commands.arg(words, 0) != "screen" or (count != 4 and count != 5) or px < 1 or px > 16384 or py < 1 or py > 16384 or diagonal < 1 or diagonal > 100000 or scale < 1 or scale > 400 {
             Err(BadState)
         } else {
             Ok({
@@ -398,7 +395,7 @@ expect lines(restore("screen 3 4 5")) == [
 ]
 expect lines(init(0)) == [] and snapshot(init(0)) == ""
 expect snapshot(restore("screen 16384 16384 1000.00 400")) == "screen 16384 16384 1000.00 400"
-expect arg(lines(restore("screen 16384 16384 1000 400")), 3) == "At 400%: 65536 by 65536 px (92.7 PPI on this panel)"
+expect Commands.arg(lines(restore("screen 16384 16384 1000 400")), 3) == "At 400%: 65536 by 65536 px (92.7 PPI on this panel)"
 expect List.all(["screen 0 1 1", "screen 1 16385 1", "screen 1.5 12 2", "screen 1 1 0", "screen 1 1 1000.01", "screen 1 1 2.123", "screen 1 1 2 0", "screen 1 1 2 401", "screen 1 nope 2", "screen 1 1"], |text| !restore(text).ok)
 expect {
     m = example(init(3))
@@ -510,4 +507,4 @@ expect !update(init(0), 1, "pin c").ok
 expect !update(init(0), 1, "history extra").ok
 expect !update(init(0), 1, "undo extra").ok
 expect !update(init(0), 1, "redo extra").ok
-expect Str.contains(arg(lines(restore("screen 3840 2160 32 100")), 0), "137.7 PPI")
+expect Str.contains(Commands.arg(lines(restore("screen 3840 2160 32 100")), 0), "137.7 PPI")

@@ -368,11 +368,10 @@ fn validate(body: &BoundaryDeclarationBody) -> Result<(), DeclarationError> {
     if body.declared_by.0.trim().is_empty() {
         return Err(DeclarationError::EmptyIdentity("declared_by"));
     }
-    if let Some(data_ref) = &body.data_ref {
-        if data_ref.id.trim().is_empty() {
+    if let Some(data_ref) = &body.data_ref
+        && data_ref.id.trim().is_empty() {
             return Err(DeclarationError::EmptyIdentity("data_ref"));
         }
-    }
     Ok(())
 }
 
