@@ -1,6 +1,9 @@
 // Usage: node midway.mjs (after building all three Midway targets).
 // Oracles: complete, hand-authored games, cross-host state equality and
 // snapshot idempotence over a repeatable input stream. '.' advances time.
+// ABI contract (`../ABI.md`, `web_*` ABI v1; `../../roc-world/ABI.md`,
+// `plaza_*` ABI v1): compares `web/*-web.wasm` and `program/*.wasm`
+// side-by-side via `plaza_* -> web_*` export remapping over `WebWasmApp`.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";

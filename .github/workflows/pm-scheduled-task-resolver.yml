@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pm-scheduled-task-resolver-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: pm-scheduled-task-resolver-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

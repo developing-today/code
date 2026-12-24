@@ -1,8 +1,9 @@
-//! The request side of the capability protocol, mirroring `RocCap.roc`:
-//! a session reserves `r0`, `r1`, … ids, records each request's
-//! capability, builds the request documents `wants` re-announces after
-//! replay, and routes host result events back to the capability that
-//! asked. See `examples/roc-world/ABI.md` for the wire protocol.
+//! The request side of the Plaza ABI v1 capability protocol, mirroring
+//! `RocCap.roc`: a session reserves `r0`, `r1`, … ids, records each
+//! request's capability, builds the `plaza_wants` request documents
+//! re-announced after replay, and routes `participant == 0` host result
+//! events from `plaza_update` back to the capability that asked. See
+//! `../roc-world/ABI.md` for the wire protocol.
 
 use crate::json::{Value, quote};
 
