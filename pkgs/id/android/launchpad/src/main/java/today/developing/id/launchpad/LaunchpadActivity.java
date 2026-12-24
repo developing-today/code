@@ -185,11 +185,12 @@ public final class LaunchpadActivity extends Activity {
         root.addView(results, fill());
 
         LinearLayout nav = row();
-        ViewerControls.action(nav, "Graph", 1, () -> graph(null));
-        ViewerControls.action(nav, "Chat", 1, () -> app("irc"));
-        ViewerControls.action(nav, "Forums", 1.15f, () -> app("phpbb"));
-        ViewerControls.action(nav, "Pages", 1, () -> hosted(HostedLinks.PAGES));
-        ViewerControls.action(nav, "Store", 1, () -> hosted(Catalog.STORE));
+        ViewerControls.action(nav, "Super", 1f, () -> hosted(CatalogRouting.SUPER_URL));
+        ViewerControls.action(nav, "Graph", 1f, () -> graph(null));
+        ViewerControls.action(nav, "Chat", 0.9f, () -> app("irc"));
+        ViewerControls.action(nav, "Forums", 1.1f, () -> app("phpbb"));
+        ViewerControls.action(nav, "Pages", 1f, () -> hosted(HostedLinks.PAGES));
+        ViewerControls.action(nav, "Store", 1f, () -> hosted(Catalog.STORE));
         root.addView(nav, margin(8));
         query.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}

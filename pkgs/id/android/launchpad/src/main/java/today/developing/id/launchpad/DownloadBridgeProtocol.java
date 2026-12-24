@@ -1,0 +1,205 @@
+package today.developing.id.launchpad;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Strict JSON protocol parser for the {@code id.downloads/v1} {@code WebMessagePort} bridge.
+ * Tested directly on the JVM via {@code org.json}.
+ */
+final class DownloadBridgeProtocol {
+    enum Kind {
+        START,
+        CHUNK,
+        FINISH,
+        ABORT,
+        SAVE_DATA_URL,
+        SAVE_URL,
+        INVALID
+    }
+
+    static final class BridgeMessage {
+        final Kind kind;
+        final int id;
+        final String name;
+        final String mime;
+        final String url;
+        final String dataUrl;
+        final String chunkBase64;
+        final long totalBytes;
+        final String error;
+
+        BridgeMessage(Kind kind, int id, String name, String mime, String url,
+                      String dataUrl, String chunkBase64, long totalBytes, String error) {
+            this.kind = kind;
+            this.id = id;
+            this.name = name;
+            this.mime = mime;
+            this.url = url;
+            this.dataUrl = dataUrl;
+            this.chunkBase64 = chunkBase64;
+            this.totalBytes = totalBytes;
+            this.error = error;
+        }
+
+        static BridgeMessage invalid(int id, String error) {
+            return new BridgeMessage(Kind.INVALID, id, null, null, null, null, null, -1L, error);
+        }
+    }
+
+    private static final long MAX_DATA_URL_CHARS = ((long) DownloadPolicy.MAX_SINGLE_SHOT_BYTES * 4L / 3L) + 4096L;
+    private static final Map<String, String> MIME_EXTENSIONS;
+
+    static {
+        Map<String, String> ext = new HashMap<>();
+        ext.put("application/json", ".json");
+        ext.put("application/pdf", ".pdf");
+        ext.put("application/wasm", ".wasm");
+        ext.put("application/zip", ".zip");
+        ext.put("application/gzip", ".gz");
+        ext.put("text/html", ".html");
+        ext.put("text/plain", ".txt");
+        ext.put("text/csv", ".csv");
+        ext.put("text/markdown", ".md");
+        ext.put("image/png", ".png");
+        ext.put("image/jpeg", ".jpg");
+        ext.put("image/webp", ".webp");
+        ext.put("image/gif", ".gif");
+        ext.put("audio/mpeg", ".mp3");
+        ext.put("audio/ogg", ".ogg");
+        ext.put("audio/wav", ".wav");
+        ext.put("video/mp4", ".mp4");
+        ext.put("video/webm", ".webm");
+        MIME_EXTENSIONS = Collections.unmodifiableMap(ext);
+    }
+
+    private DownloadBridgeProtocol() {}
+
+    static BridgeMessage parse(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return BridgeMessage.invalid(0, "Empty download message.");
+        }
+        // Single-shot saveDataUrl may exceed chunk size, so enforce an exact upper bound per op after parsing
+        // only when it is plausibly a data URL; reject everything else over MAX_BRIDGE_MESSAGE_CHARS.
+        if (raw.length() > DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS
+                && (raw.length() > MAX_DATA_URL_CHARS + 2048L || !raw.contains("\"saveDataUrl\""))) {
+            return BridgeMessage.invalid(0, "Download message exceeds size limit.");
+        }
+        final JSONObject obj;
+        try {
+            obj = new JSONObject(raw);
+        } catch (JSONException malformed) {
+            return BridgeMessage.invalid(0, "Malformed download message.");
+        }
+        int id = parsePositiveInt(obj.opt("id"));
+        if (id <= 0) {
+            return BridgeMessage.invalid(0, "Missing or invalid download request id.");
+        }
+        Object opObj = obj.opt("op");
+        if (!(opObj instanceof String)) {
+            return BridgeMessage.invalid(id, "Missing download operation.");
+        }
+        String op = (String) opObj;
+        switch (op) {
+            case "start": {
+                if (raw.length() > DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS) {
+                    return BridgeMessage.invalid(id, "Start message too large.");
+                }
+                String mime = DownloadPolicy.sanitizeMimeType(optStringOrNull(obj, "mime"));
+                String name = ensureFilenameWithFallback(optStringOrNull(obj, "name"), mime, "download");
+                long totalBytes = -1L;
+                if (obj.has("totalBytes") && !obj.isNull("totalBytes")) {
+                    Object totalObj = obj.opt("totalBytes");
+                    if (!(totalObj instanceof Number)) {
+                        return BridgeMessage.invalid(id, "Invalid totalBytes.");
+                    }
+                    double d = ((Number) totalObj).doubleValue();
+                    if (!Double.isFinite(d) || d < 0 || d > DownloadPolicy.MAX_STREAM_BYTES) {
+                        return BridgeMessage.invalid(id, "Download exceeds 64 MiB limit.");
+                    }
+                    totalBytes = (long) d;
+                }
+                return new BridgeMessage(Kind.START, id, name, mime, null, null, null, totalBytes, null);
+            }
+            case "chunk": {
+                Object dataObj = obj.opt("data");
+                if (!(dataObj instanceof String)) {
+                    return BridgeMessage.invalid(id, "Missing chunk data.");
+                }
+                String data = (String) dataObj;
+                if (data.isEmpty() || data.length() > DownloadPolicy.MAX_BRIDGE_CHUNK_BASE64_CHARS) {
+                    return BridgeMessage.invalid(id, "Chunk size out of range.");
+                }
+                return new BridgeMessage(Kind.CHUNK, id, null, null, null, null, data, -1L, null);
+            }
+            case "finish":
+                return new BridgeMessage(Kind.FINISH, id, null, null, null, null, null, -1L, null);
+            case "abort":
+                return new BridgeMessage(Kind.ABORT, id, null, null, null, null, null, -1L, null);
+            case "saveDataUrl": {
+                Object dataUrlObj = obj.opt("dataUrl");
+                if (!(dataUrlObj instanceof String)) {
+                    return BridgeMessage.invalid(id, "Missing data URL.");
+                }
+                String dataUrl = (String) dataUrlObj;
+                if (dataUrl.isEmpty() || dataUrl.length() > MAX_DATA_URL_CHARS) {
+                    return BridgeMessage.invalid(id, "Data URL exceeds 16 MiB limit.");
+                }
+                String name = DownloadPolicy.sanitizeFilename(optStringOrNull(obj, "name"), "download");
+                return new BridgeMessage(Kind.SAVE_DATA_URL, id, name, null, null, dataUrl, null, -1L, null);
+            }
+            case "saveUrl": {
+                if (raw.length() > DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS) {
+                    return BridgeMessage.invalid(id, "URL message too large.");
+                }
+                Object urlObj = obj.opt("url");
+                if (!(urlObj instanceof String)) {
+                    return BridgeMessage.invalid(id, "Missing download URL.");
+                }
+                String url = (String) urlObj;
+                if (!DownloadPolicy.isAllowedHttpDownload(url)) {
+                    return BridgeMessage.invalid(id, "Only same-origin HTTPS downloads are allowed.");
+                }
+                String name = optStringOrNull(obj, "name");
+                String safeName = name == null ? null : DownloadPolicy.sanitizeFilename(name, "download");
+                return new BridgeMessage(Kind.SAVE_URL, id, safeName, null, url, null, null, -1L, null);
+            }
+            default:
+                return BridgeMessage.invalid(id, "Unsupported download operation.");
+        }
+    }
+
+    static String fallbackExtensionForMime(String mime) {
+        String normalized = DownloadPolicy.sanitizeMimeType(mime);
+        return MIME_EXTENSIONS.getOrDefault(normalized, "");
+    }
+
+    static String ensureFilenameWithFallback(String rawName, String mime, String defaultBase) {
+        String sanitized = DownloadPolicy.sanitizeFilename(rawName, defaultBase);
+        if (sanitized.indexOf('.') >= 0) return sanitized;
+        String ext = fallbackExtensionForMime(mime);
+        if (ext.isEmpty()) return sanitized;
+        return DownloadPolicy.sanitizeFilename(sanitized + ext, defaultBase + ext);
+    }
+
+    private static String optStringOrNull(JSONObject obj, String key) {
+        Object val = obj.opt(key);
+        return val instanceof String ? (String) val : null;
+    }
+
+    private static int parsePositiveInt(Object value) {
+        if (value instanceof Integer) {
+            int i = (Integer) value;
+            return i > 0 ? i : 0;
+        }
+        if (value instanceof Long) {
+            long l = (Long) value;
+            return l > 0 && l <= Integer.MAX_VALUE ? (int) l : 0;
+        }
+        return 0;
+    }
+}

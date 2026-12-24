@@ -41,12 +41,31 @@ public final class AccountBadgeTest {
                 AccountBadge.announcementMode(AppSession.GUEST, null));
     }
 
-    @Test public void contentDescriptionFallsBackToUnverifiedWhenNull() {
+    @Test public void contentDescriptionFallsBackToUnverifiedWhenNull() throws Exception {
         assertEquals(AppSession.GUEST.description + " Open app account",
                 AccountBadge.contentDescription(AppSession.GUEST));
         assertEquals(AppSession.UNVERIFIED.description + " Open app account",
                 AccountBadge.contentDescription(null));
         assertEquals(false, AccountBadge.offerReturning(null, ""));
+
+        AppSession signedIn = AppSession.from(new JSONObject()
+                .put("id", "u-" + "c".repeat(64)).put("name", "Cedar"));
+        assertEquals(signedIn.description + " Open profile",
+                AccountBadge.contentDescription(signedIn));
+        assertEquals(HostedLinks.PROFILE,
+                AccountBadge.accountTargetUrl(signedIn, "d".repeat(64)));
+        assertEquals(HostedActivity.ACCOUNT,
+                AccountBadge.accountTargetUrl(signedIn, ""));
+        assertEquals(HostedActivity.ACCOUNT,
+                AccountBadge.accountTargetUrl(signedIn, null));
+        assertEquals(HostedActivity.ACCOUNT,
+                AccountBadge.accountTargetUrl(AppSession.GUEST, "d".repeat(64)));
+        assertEquals(HostedActivity.ACCOUNT,
+                AccountBadge.accountTargetUrl(null, "d".repeat(64)));
+        AccountBadge.clearSignedInCache();
+        assertEquals(false, AccountBadge.wasSignedInForCookie("d".repeat(64)));
+        assertEquals(false, AccountBadge.wasSignedInForCookie(""));
+        assertEquals(false, AccountBadge.wasSignedInForCookie(null));
     }
 
     @Test public void cookieSessionMappingAndLifecycleNullGuardsAreSafe() {

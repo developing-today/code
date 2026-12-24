@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 
 import javax.net.ssl.HttpsURLConnection;
 
-/** Only the active Launchpad posting ID belongs in the app bar. Local saves have a separate owner. */
+/** Only the active Launchpad posting ID belongs in the app bar. Offline play caches saves locally until synced. */
 final class AppSession {
     static final AppSession GUEST = new AppSession("Sign in", "This app is signed out.", false);
     static final AppSession CHECKING = new AppSession("Checking…", "Checking your app sign-in.", false);

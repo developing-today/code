@@ -177,6 +177,22 @@ final class HostedLinks {
         return url != null && url.startsWith(prefix) && HEX_64.matcher(url.substring(prefix.length())).matches();
     }
 
+    static String handoffTicket(String url) {
+        if (!handoff(url)) return null;
+        return url.substring((Catalog.STORE + "?android=").length());
+    }
+
+    static String sameDeviceApproveTicket(String url) {
+        String prefix = Catalog.STORE + "?approve-link=";
+        if (url == null || !url.startsWith(prefix)) return null;
+        String ticket = url.substring(prefix.length());
+        return HEX_64.matcher(ticket).matches() ? ticket : null;
+    }
+
+    static boolean isSameDeviceApproveUrl(String url) {
+        return sameDeviceApproveTicket(url) != null;
+    }
+
     // A caller can launch an exported activity explicitly, bypassing its manifest filter.
     // Always rebuild from public coordinates before giving the app session a destination.
     static String incoming(String value) {
@@ -187,7 +203,7 @@ final class HostedLinks {
         try {
             Map<String, String> query = Catalog.parameters(uri);
             if (query == null || query.containsKey("android") || query.containsKey("native-google")
-                    || query.containsKey("pair")) return null;
+                    || query.containsKey("pair") || query.containsKey("approve-link")) return null;
             String safe = share(value);
             // A mistyped profile or page ID should never open the viewer’s own profile or list.
             if (query.containsKey("id") && (PROFILE.equals(safe) || PAGES.equals(safe))) return null;

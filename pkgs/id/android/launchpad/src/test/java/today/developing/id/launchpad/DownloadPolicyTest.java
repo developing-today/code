@@ -1,0 +1,171 @@
+package today.developing.id.launchpad;
+
+import org.junit.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+
+import static org.junit.Assert.*;
+
+public final class DownloadPolicyTest {
+    private static final String BASE = Catalog.ORIGIN + "/try/store/";
+
+    @Test public void sanitizeFilenameStripsTraversalBidiControlsAndPreservesExtension() {
+        // Oracle: untrusted filenames never contain path separators, .., control/BiDi chars, or exceed 120 chars.
+        assertEquals("report.pdf", DownloadPolicy.sanitizeFilename("../../etc/report.pdf", "fallback.bin"));
+        assertEquals("secret.txt", DownloadPolicy.sanitizeFilename("..\\..\\windows\\secret.txt", "fallback.bin"));
+        assertEquals("a.b.txt", DownloadPolicy.sanitizeFilename("a..b.txt", "fallback.bin"));
+        assertEquals("fdp.invoice.pdf", DownloadPolicy.sanitizeFilename("\u202Efdp.invoice\u202C\r\n.pdf", "fallback.bin"));
+        assertEquals("name.txt", DownloadPolicy.sanitizeFilename("\u200E\u200F\u2066  ...name.txt...  \u2069", "fallback.bin"));
+        assertEquals("name.txt", DownloadPolicy.sanitizeFilename("..name..txt..", "fallback.bin"));
+        assertEquals("clean name.json", DownloadPolicy.sanitizeFilename("clean\t\n   name.json", "fallback.bin"));
+        assertEquals("download.bin", DownloadPolicy.sanitizeFilename("///...///", "download.bin"));
+        assertEquals("download", DownloadPolicy.sanitizeFilename(null, null));
+        assertEquals("my file.txt", DownloadPolicy.sanitizeFilename("my:*?\"<>| file.txt", "fallback.bin"));
+
+        String longName = "a".repeat(200) + ".wasm";
+        String capped = DownloadPolicy.sanitizeFilename(longName, "fallback.bin");
+        assertEquals(DownloadPolicy.MAX_FILENAME_LENGTH, capped.length());
+        assertTrue(capped.endsWith(".wasm"));
+
+        String longNoExt = "b".repeat(200);
+        assertEquals(DownloadPolicy.MAX_FILENAME_LENGTH,
+                DownloadPolicy.sanitizeFilename(longNoExt, "fallback.bin").length());
+
+        String cleaned = DownloadPolicy.sanitizeFilename("a....b/c/..evil\u202E\u0000name.html", "x.html");
+        assertFalse(cleaned.contains("/"));
+        assertFalse(cleaned.contains("\\"));
+        assertFalse(cleaned.contains(".."));
+        assertFalse(cleaned.contains("\u202E"));
+        assertFalse(cleaned.contains("\0"));
+    }
+
+    @Test public void sanitizeHeaderValueStripsCrLfAndControls() {
+        assertEquals("IDLaunchpad/1.0X-Injected: bad Test",
+                DownloadPolicy.sanitizeHeaderValue("IDLaunchpad/1.0\r\nX-Injected: bad\0 Test\t"));
+        assertEquals("", DownloadPolicy.sanitizeHeaderValue(null));
+        assertEquals(DownloadPolicy.MAX_HEADER_LENGTH,
+                DownloadPolicy.sanitizeHeaderValue("x".repeat(2000)).length());
+    }
+
+    @Test public void sanitizeMimeTypeRejectsInvalidOrParameters() {
+        assertEquals("application/json", DownloadPolicy.sanitizeMimeType("Application/JSON; charset=utf-8"));
+        assertEquals("application/octet-stream", DownloadPolicy.sanitizeMimeType("not a mime"));
+        assertEquals("application/octet-stream", DownloadPolicy.sanitizeMimeType("text/html\r\nX-Evil: 1"));
+        assertEquals("application/octet-stream", DownloadPolicy.sanitizeMimeType(null));
+    }
+
+    @Test public void allowedHttpDownloadAndRedirectsEnforceSameOriginHttps() {
+        // Oracle: only exact same-origin HTTPS URLs without userinfo/control chars may download or redirect.
+        String ok = Catalog.ORIGIN + "/try/flight.download";
+        assertTrue(DownloadPolicy.isAllowedHttpDownload(ok));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload("http://id-launchpad.developing-today.workers.dev/try/flight.download"));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload("https://evil.example/try/flight.download"));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload("https://user@" + Catalog.ORIGIN.substring(8) + "/try/flight.download"));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.ORIGIN + ":8443/try/flight.download"));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.ORIGIN + "/try/flight.download\r\n"));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload(Catalog.STORE + "?android=" + "a".repeat(64)));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload("blob:https://example.com/123"));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload("javascript:alert(1)"));
+        assertFalse(DownloadPolicy.isAllowedHttpDownload(null));
+
+        assertEquals(Catalog.ORIGIN + "/try/files/next.wasm",
+                DownloadPolicy.resolveSameOriginRedirect(ok, "/try/files/next.wasm"));
+        assertEquals(Catalog.ORIGIN + "/try/next.wasm",
+                DownloadPolicy.resolveSameOriginRedirect(ok, "next.wasm"));
+        assertNull(DownloadPolicy.resolveSameOriginRedirect(ok, "https://evil.example/next.wasm"));
+        assertNull(DownloadPolicy.resolveSameOriginRedirect(ok, "//evil.example/next.wasm"));
+        assertNull(DownloadPolicy.resolveSameOriginRedirect(ok, "http://id-launchpad.developing-today.workers.dev/try/next.wasm"));
+        assertNull(DownloadPolicy.resolveSameOriginRedirect(ok, "/try/next.wasm\r\nX-Bad: 1"));
+        assertNull(DownloadPolicy.resolveSameOriginRedirect("https://evil.example/a", "/b"));
+        assertNull(DownloadPolicy.resolveSameOriginRedirect(ok, null));
+    }
+
+    @Test public void isDownloadPathMatchesBareQueryAndFragmentOnly() {
+        assertTrue(DownloadPolicy.isDownloadPath(Catalog.ORIGIN + "/try/flight.download"));
+        assertTrue(DownloadPolicy.isDownloadPath(Catalog.ORIGIN + "/try/flight.download?v=2&ts=9"));
+        assertTrue(DownloadPolicy.isDownloadPath(Catalog.ORIGIN + "/try/flight.download#part"));
+        assertFalse(DownloadPolicy.isDownloadPath(BASE + "?file=flight.download"));
+        assertFalse(DownloadPolicy.isDownloadPath(Catalog.ORIGIN + "/try/flight.download.html"));
+        assertFalse(DownloadPolicy.isDownloadPath("https://evil.example/try/flight.download"));
+        assertFalse(DownloadPolicy.isDownloadPath(null));
+    }
+
+    @Test public void parseDataUrlHandlesBase64PercentEncodedAndEnforcesBounds() {
+        byte[] raw = "Hello, world!+50%".getBytes(StandardCharsets.UTF_8);
+        String b64Url = "data:text/plain;charset=utf-8;base64,"
+                + Base64.getEncoder().encodeToString(raw);
+        DownloadPolicy.ParsedDataUrl parsedB64 = DownloadPolicy.parseDataUrl(b64Url, 1024);
+        assertNotNull(parsedB64);
+        assertEquals("text/plain", parsedB64.mime);
+        assertArrayEquals(raw, parsedB64.bytes);
+
+        String pctUrl = "data:application/json,{\"ok\":true,\"plus\":\"a+b%21\"}";
+        DownloadPolicy.ParsedDataUrl parsedPct = DownloadPolicy.parseDataUrl(pctUrl, 1024);
+        assertNotNull(parsedPct);
+        assertEquals("application/json", parsedPct.mime);
+        assertEquals("{\"ok\":true,\"plus\":\"a+b!\"}", new String(parsedPct.bytes, StandardCharsets.UTF_8));
+
+        assertNull(DownloadPolicy.parseDataUrl(b64Url, 4));
+        assertNull(DownloadPolicy.parseDataUrl("data:text/plain,abcdef", 3));
+        assertNull(DownloadPolicy.parseDataUrl("data:text/plain,%ZZ", 100));
+        assertNull(DownloadPolicy.parseDataUrl("data:text/plain;base64,!!!invalid!!!", 100));
+        assertNull(DownloadPolicy.parseDataUrl("https://example.org/file", 100));
+        assertNull(DownloadPolicy.parseDataUrl("data:text/plain;base64,AA==", DownloadPolicy.MAX_SINGLE_SHOT_BYTES + 1));
+    }
+
+    @Test public void byteLimitChecksDeclaredAndStreamedSizes() {
+        assertTrue(DownloadPolicy.isWithinByteLimit(-1L, 0L, DownloadPolicy.MAX_STREAM_BYTES));
+        assertTrue(DownloadPolicy.isWithinByteLimit(100L, 100L, DownloadPolicy.MAX_STREAM_BYTES));
+        assertFalse(DownloadPolicy.isWithinByteLimit(DownloadPolicy.MAX_STREAM_BYTES + 1L, 0L, DownloadPolicy.MAX_STREAM_BYTES));
+        assertFalse(DownloadPolicy.isWithinByteLimit(-1L, DownloadPolicy.MAX_STREAM_BYTES + 1L, DownloadPolicy.MAX_STREAM_BYTES));
+        assertFalse(DownloadPolicy.isWithinByteLimit(10L, -1L, 100L));
+    }
+
+    @Test public void bridgeProtocolValidatesMessagesAndRejectsMaliciousInputs() {
+        DownloadBridgeProtocol.BridgeMessage start = DownloadBridgeProtocol.parse(
+                "{\"op\":\"start\",\"id\":1,\"name\":\"../save\",\"mime\":\"application/json\",\"totalBytes\":128}");
+        assertEquals(DownloadBridgeProtocol.Kind.START, start.kind);
+        assertEquals(1, start.id);
+        assertEquals("save.json", start.name);
+        assertEquals("application/json", start.mime);
+        assertEquals(128L, start.totalBytes);
+
+        DownloadBridgeProtocol.BridgeMessage tooBig = DownloadBridgeProtocol.parse(
+                "{\"op\":\"start\",\"id\":2,\"name\":\"huge.bin\",\"totalBytes\":"
+                        + (DownloadPolicy.MAX_STREAM_BYTES + 1L) + "}");
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, tooBig.kind);
+
+        DownloadBridgeProtocol.BridgeMessage chunk = DownloadBridgeProtocol.parse(
+                "{\"op\":\"chunk\",\"id\":1,\"data\":\"SGVsbG8=\"}");
+        assertEquals(DownloadBridgeProtocol.Kind.CHUNK, chunk.kind);
+        assertEquals("SGVsbG8=", chunk.chunkBase64);
+
+        DownloadBridgeProtocol.BridgeMessage finish = DownloadBridgeProtocol.parse("{\"op\":\"finish\",\"id\":1}");
+        assertEquals(DownloadBridgeProtocol.Kind.FINISH, finish.kind);
+
+        DownloadBridgeProtocol.BridgeMessage abort = DownloadBridgeProtocol.parse("{\"op\":\"abort\",\"id\":1}");
+        assertEquals(DownloadBridgeProtocol.Kind.ABORT, abort.kind);
+
+        DownloadBridgeProtocol.BridgeMessage saveUrl = DownloadBridgeProtocol.parse(
+                "{\"op\":\"saveUrl\",\"id\":3,\"url\":\"" + Catalog.ORIGIN + "/try/flight.download\"}");
+        assertEquals(DownloadBridgeProtocol.Kind.SAVE_URL, saveUrl.kind);
+
+        DownloadBridgeProtocol.BridgeMessage offOrigin = DownloadBridgeProtocol.parse(
+                "{\"op\":\"saveUrl\",\"id\":4,\"url\":\"https://evil.example/try/flight.download\"}");
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, offOrigin.kind);
+
+        DownloadBridgeProtocol.BridgeMessage dataUrl = DownloadBridgeProtocol.parse(
+                "{\"op\":\"saveDataUrl\",\"id\":5,\"name\":\"notes\",\"dataUrl\":\"data:text/plain,hi\"}");
+        assertEquals(DownloadBridgeProtocol.Kind.SAVE_DATA_URL, dataUrl.kind);
+
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID,
+                DownloadBridgeProtocol.parse("not json").kind);
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID,
+                DownloadBridgeProtocol.parse("{\"op\":\"finish\",\"id\":0}").kind);
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID,
+                DownloadBridgeProtocol.parse("{\"op\":\"finish\",\"id\":true}").kind);
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID,
+                DownloadBridgeProtocol.parse("{\"op\":\"exec\",\"id\":6}").kind);
+    }
+}
