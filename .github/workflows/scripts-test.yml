@@ -28,6 +28,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run lane EE helper tests (#795 #1362 #2295 #4919)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_ee_helpers.py' -v
       - name: Run asset-slot/purity-lattice/namespace-resolution/schema-lens tests (#21983 #21992 #22006 #22021 lane-EG)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_asset_slot_contract.py' -v
