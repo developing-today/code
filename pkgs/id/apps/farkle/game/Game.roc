@@ -222,7 +222,7 @@ snapshot = |model| {
     dice = List.fold(model.dice, "", |acc, d| "${acc}${d.to_str()}")
     padding = RocText.text_of(List.drop_last(twenty_zeros, 14 + List.len(model.dice)))
     farkled = if model.farkled == "" "-" else model.farkled
-    "${model.turn}${phase}${model.left.to_str()}${dice}${padding}${pad(model.turn_points, 5)}${pad(model.x_score, 5)}${pad(model.o_score, 5)}${farkled}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    "${model.turn}${phase}${model.left.to_str()}${dice}${padding}${RocText.zero_pad(model.turn_points, 5)}${RocText.zero_pad(model.x_score, 5)}${RocText.zero_pad(model.o_score, 5)}${farkled}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: a known side and
@@ -439,13 +439,6 @@ number_at = |bytes, start, width| {
 }
 
 ## `n` in decimal, padded with zeros to `width` digits.
-pad : U64, U64 -> Str
-pad = |n, width| {
-    text = n.to_str()
-    short = width - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 

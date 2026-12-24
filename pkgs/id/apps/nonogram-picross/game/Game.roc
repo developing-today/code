@@ -542,17 +542,17 @@ view = |model| {
         cells = List.map(model.col_clues, |clue| {
             shown = if List.is_empty(clue) { [0] } else { clue }
             pad = height - List.len(shown)
-            if line < pad { "   " } else { pad_left((List.get(shown, line - pad) ?? 0).to_str(), 3) }
+            if line < pad { "   " } else { RocText.pad_left((List.get(shown, line - pad) ?? 0).to_str(), 3) }
         })
         "${gutter}${Str.join_with(cells, "")}"
     })
-    numbers = "${gutter}${Str.join_with(List.map(RocList.range(0, n), |c| pad_left((c + 1).to_str(), 3)), "")}"
+    numbers = "${gutter}${Str.join_with(List.map(RocList.range(0, n), |c| RocText.pad_left((c + 1).to_str(), 3)), "")}"
     grid_lines = List.map(RocList.range(0, n), |r| {
         line = List.sublist(model.cells, { start: r * n, len: n })
         clue = List.get(model.row_clues, r) ?? []
         mark = if line_done(line, clue) { " ok" } else { "" }
         cells = Str.join_with(List.map(line, |v| "  ${cell_char(v)}"), "")
-        "${pad_left((r + 1).to_str(), 2)} ${pad_left(List.get(row_texts, r) ?? "", width)} ${cells}${mark}"
+        "${RocText.pad_left((r + 1).to_str(), 2)} ${RocText.pad_left(List.get(row_texts, r) ?? "", width)} ${cells}${mark}"
     })
     col_marks = List.map(RocList.range(0, n), |c| if line_done(col_of(model.cells, n, c), List.get(model.col_clues, c) ?? []) { " ok" } else { "   " })
     filled = List.len(List.keep_if(model.cells, |v| v == 1))
@@ -637,12 +637,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
 
 set_at : List(U8), U64, U8 -> List(U8)
 set_at = |list, i, v| match List.set(list, i, v) {

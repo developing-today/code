@@ -272,7 +272,7 @@ board_row : Str, List(U64) -> Str
 board_row = |label, counts| {
     cells = List.map([5, 4, 3, 2, 1, 0], |i| {
         n = List.get(counts, i) ?? 0
-        if n == 0 { "  ." } else { pad_left(n.to_str(), 3) }
+        if n == 0 { "  ." } else { RocText.pad_left(n.to_str(), 3) }
     })
     "${label}${Str.join_with(cells, "")}  pips ${pips(counts).to_str()}"
 }
@@ -421,12 +421,6 @@ put : List(U64), U64, U64 -> List(U64)
 put = |list, i, v| match List.set(list, i, v) {
     Ok(next) => next
     Err(_) => list
-}
-
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = Str.count_utf8_bytes(text)
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
 }
 
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }

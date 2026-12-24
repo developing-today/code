@@ -12,27 +12,30 @@ as `apps/<app>/game/main.roc`.
 
 Alias: `lib: "../../../examples/roc-world/package.roc"`.
 
-| Need                                                  | Call                                                       |
-| ----------------------------------------------------- | ---------------------------------------------------------- |
-| Bytes to text, or `""` if not UTF-8                   | `RocText.text_of(bytes)`                                   |
-| Trim ASCII space, tab, CR and LF                      | `RocText.trim(text)`                                       |
-| ASCII lower or upper case                             | `RocText.lowercase(text)`, `RocText.uppercase(text)`       |
-| First space-separated word and the rest               | `RocText.split_first_word(text)`                           |
-| A number that must write back as the same text        | `RocText.canonical_u64(text)`                              |
-| One to `n` digits, or a fallback                      | `RocText.digits_u64_or(text, n, fallback)`                 |
-| Keep any text on one saved line                       | `RocText.escape_line(text)`, `RocText.unescape_line(text)` |
-| The indices `0` to `n - 1`, or a run of integers      | `RocList.indices(n)`, `RocList.range(start, end)`          |
-| Replace one list item, ignoring an index past the end | `RocList.replace_at(items, index, item)`                   |
+| Need                                                  | Call                                                              |
+| ----------------------------------------------------- | ----------------------------------------------------------------- |
+| Bytes to text, or `""` if not UTF-8                   | `RocText.text_of(bytes)`                                          |
+| Trim ASCII space, tab, CR and LF                      | `RocText.trim(text)`                                              |
+| ASCII lower or upper case                             | `RocText.lowercase(text)`, `RocText.uppercase(text)`              |
+| First space-separated word and the rest               | `RocText.split_first_word(text)`                                  |
+| Pad text with spaces on the left or right             | `RocText.pad_left(text, width)`, `RocText.pad_right(text, width)` |
+| A number with leading zeros                           | `RocText.zero_pad(n, width)`                                      |
+| A number that must write back as the same text        | `RocText.canonical_u64(text)`                                     |
+| One to `n` digits, or a fallback                      | `RocText.digits_u64_or(text, n, fallback)`                        |
+| Keep any text on one saved line                       | `RocText.escape_line(text)`, `RocText.unescape_line(text)`        |
+| The indices `0` to `n - 1`, or a run of integers      | `RocList.indices(n)`, `RocList.range(start, end)`                 |
+| Replace one list item, ignoring an index past the end | `RocList.replace_at(items, index, item)`                          |
 
 ## JSON (`lib` and `json`)
 
-| Need                                 | Call                                                                        |
-| ------------------------------------ | --------------------------------------------------------------------------- |
-| Read a member with a fallback        | `RocJson.get_string_or`, `get_bool_or`, `get_array_or`, `get_u64_or`        |
-| A member, or `Null`                  | `RocJson.get_or_null(value, key)`                                           |
-| An array of strings                  | `RocJson.from_strings(items)`                                               |
-| Encode, or a fallback when too large | `RocJson.encode_or(value, fallback)`                                        |
-| Quote a string as a JSON token       | `JsonText.quote(text)` with `json: "../../../packages/id-json/package.roc"` |
+| Need                                                      | Call                                                                        |
+| --------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Read a member with a fallback                             | `RocJson.get_string_or`, `get_bool_or`, `get_array_or`, `get_u64_or`        |
+| Read a member's number with `U64.from_str`, or a fallback | `RocJson.get_number_u64_or(value, key, fallback)`                           |
+| A member, or `Null`                                       | `RocJson.get_or_null(value, key)`                                           |
+| An array of strings                                       | `RocJson.from_strings(items)`                                               |
+| Encode, or a fallback when too large                      | `RocJson.encode_or(value, fallback)`                                        |
+| Quote a string as a JSON token                            | `JsonText.quote(text)` with `json: "../../../packages/id-json/package.roc"` |
 
 ## Seeds, hashes and games
 

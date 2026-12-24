@@ -224,7 +224,7 @@ snapshot = |model| {
         "-"
     }
     note = if model.note == "" "-" else model.note
-    "${bet}${pad(model.point, 2)}${model.die_a.to_str()}${model.die_b.to_str()}${pad(model.bank, 3)}${pad(model.wins, 5)}${pad(model.losses, 5)}${note}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    "${bet}${RocText.zero_pad(model.point, 2)}${model.die_a.to_str()}${model.die_b.to_str()}${RocText.zero_pad(model.bank, 3)}${RocText.zero_pad(model.wins, 5)}${RocText.zero_pad(model.losses, 5)}${note}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: a point only with
@@ -349,13 +349,6 @@ number_at = |bytes, start, width| {
 }
 
 ## `n` in decimal, padded with zeros to `width` digits.
-pad : U64, U64 -> Str
-pad = |n, width| {
-    text = n.to_str()
-    short = width - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 

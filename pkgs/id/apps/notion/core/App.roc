@@ -159,7 +159,7 @@ apply_line_cmd = |model, raw_line| {
         "" => model
         "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
         "page" => {
-            title = tail_after_first_space(cmd.raw)
+            title = RocText.split_first_word(cmd.raw).rest
             if title == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: missing_title" }
             } else {
@@ -175,7 +175,7 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "open" => {
-            id = first_word_of(tail_after_first_space(cmd.raw))
+            id = first_word_of(RocText.split_first_word(cmd.raw).rest)
             if id == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage open <page_id>" }
             } else {
@@ -188,7 +188,7 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "block" => {
-            rest = tail_after_first_space(cmd.raw)
+            rest = RocText.split_first_word(cmd.raw).rest
             sp1 = RocText.split_first_word(rest)
             sp2 = RocText.split_first_word(sp1.rest)
             if sp1.first == "" or sp2.first == "" {
@@ -203,7 +203,7 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "row" => {
-            rest = tail_after_first_space(cmd.raw)
+            rest = RocText.split_first_word(cmd.raw).rest
             sp1 = RocText.split_first_word(rest)
             sp2 = RocText.split_first_word(sp1.rest)
             pts = match U64.from_str(first_word_of(sp2.rest)) {
@@ -219,14 +219,14 @@ apply_line_cmd = |model, raw_line| {
             }
         }
         "filter" => {
-            st = first_word_of(tail_after_first_space(cmd.raw))
+            st = first_word_of(RocText.split_first_word(cmd.raw).rest)
             m1 = { ..model, filter_status: st, outcome: "filtered" }
             matched = filtered_rows(m1.rows, st)
             total = rollup_points(matched)
             { ..m1, stdio_reply: "FILTER status=${st} matched=${U64.to_str(List.len(matched))} rollup=${U64.to_str(total)}" }
         }
         "import" => {
-            rest = tail_after_first_space(cmd.raw)
+            rest = RocText.split_first_word(cmd.raw).rest
             sp = RocText.split_first_word(rest)
             if sp.first == "" {
                 { ..model, outcome: "bad_args", stdio_reply: "ERR: usage import <external_id> <markdown>" }
@@ -319,11 +319,11 @@ parse_md_blocks = |md| {
         if s == "" {
             acc
         } else if Str.starts_with(s, "# ") {
-            List.append(acc, { kind: "heading", text: tail_after_first_space(s) })
+            List.append(acc, { kind: "heading", text: RocText.split_first_word(s).rest })
         } else if Str.starts_with(s, "- [ ] ") or Str.starts_with(s, "[ ] ") {
             List.append(acc, { kind: "todo", text: s })
         } else if Str.starts_with(s, "- ") {
-            List.append(acc, { kind: "bullet", text: tail_after_first_space(s) })
+            List.append(acc, { kind: "bullet", text: RocText.split_first_word(s).rest })
         } else {
             List.append(acc, { kind: "text", text: s })
         }
@@ -476,30 +476,8 @@ str_field = |val, key| match RocJson.as_string(RocJson.get_or_null(val, key)) {
     Err(_) => ""
 }
 
-tail_after_first_space : Str -> Str
-tail_after_first_space = |s| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    i0 = skip_spaces(bytes, 0, len)
-    i1 = skip_non_spaces(bytes, i0, len)
-    i2 = skip_spaces(bytes, i1, len)
-    if i2 >= len {
-        ""
-    } else {
-        RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 }))
-    }
-}
-
 first_word_of : Str -> Str
 first_word_of = |s| RocText.split_first_word(s).first
-
-skip_spaces : List(U8), U64, U64 -> U64
-skip_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) == 32 { skip_spaces(bytes, idx + 1, len) } else { idx }
-
-skip_non_spaces : List(U8), U64, U64 -> U64
-skip_non_spaces = |bytes, idx, len|
-    if idx >= len { len } else if byte_at(bytes, idx) != 32 { skip_non_spaces(bytes, idx + 1, len) } else { idx }
 
 clamp_u32 : U64, U32 -> U32
 clamp_u32 = |n, fallback|

@@ -19,6 +19,58 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CANON = {
+    "pad_right_1": (
+        "pad_right : Str, U64 -> Str\npad_right = |s, target| {\n    len = List.len(Str.to_utf8(s))\n    if len >= target {\n        s\n    } else {\n        spaces = List.repeat(32, target - len)\n        match Str.from_utf8(List.concat(Str.to_utf8(s), spaces)) {\n            Ok(out) => out\n            Err(_) => s\n        }\n    }\n}\n",
+        "RocText.pad_right",
+    ),
+    "pad_right_2": (
+        'pad_right : Str, U64 -> Str\npad_right = |s, target| {\n    cur = List.len(Str.to_utf8(s))\n    if cur >= target {\n        s\n    } else {\n        Str.concat(s, match Str.from_utf8(List.repeat(32.U8, target - cur)) {\n            Ok(sp) => sp\n            Err(_) => ""\n        })\n    }\n}\n',
+        "RocText.pad_right",
+    ),
+    "pad_right_3": (
+        'pad_right : Str, U64 -> Str\npad_right = |s, width| {\n    len = List.len(Str.to_utf8(s))\n    if len >= width {\n        s\n    } else {\n        spaces = match Str.from_utf8(List.repeat(32, width - len)) {\n            Ok(sp) => sp\n            Err(_) => ""\n        }\n        "${s}${spaces}"\n    }\n}\n',
+        "RocText.pad_right",
+    ),
+    "pad_right_4": (
+        'pad_right : Str, U64 -> Str\npad_right = |text, width| {\n    len = List.len(Str.to_utf8(text))\n    if len >= width {\n        text\n    } else {\n        pad = List.fold(List.repeat(" ", width - len), "", |acc, sp| "${acc}${sp}")\n        "${text}${pad}"\n    }\n}\n',
+        "RocText.pad_right",
+    ),
+    "pad_right_5": (
+        'pad_right : Str, U64 -> Str\npad_right = |text, width| {\n    len = List.len(Str.to_utf8(text))\n    if len >= width {\n        text\n    } else {\n        pad = Str.repeat(" ", width - len)\n        "${text}${pad}"\n    }\n}\n',
+        "RocText.pad_right",
+    ),
+    "pad_right_6": (
+        'pad_right : Str, U64 -> Str\npad_right = |s, width| {\n    len = Str.count_utf8_bytes(s)\n    if len >= width { s } else { "${s}${repeat_str(" ", width - len)}" }\n}\n',
+        "RocText.pad_right",
+    ),
+    "pad_zero": (
+        'pad : U64, U64 -> Str\npad = |n, count| {\n    text = n.to_str()\n    short = count - List.len(Str.to_utf8(text))\n    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))\n    "${zeros}${text}"\n}\n',
+        "RocText.zero_pad",
+    ),
+    "pad_zero_2": (
+        'pad : U64, U64 -> Str\npad = |n, width| {\n    text = n.to_str()\n    short = width - List.len(Str.to_utf8(text))\n    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))\n    "${zeros}${text}"\n}\n',
+        "RocText.zero_pad",
+    ),
+    "pad_left": (
+        'pad_left : Str, U64 -> Str\npad_left = |text, width| {\n    len = List.len(Str.to_utf8(text))\n    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }\n}\n',
+        "RocText.pad_left",
+    ),
+    "pad_left_2": (
+        'pad_left : Str, U64 -> Str\npad_left = |text, width| {\n    len = Str.count_utf8_bytes(text)\n    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }\n}\n',
+        "RocText.pad_left",
+    ),
+    "pad_spaces": (
+        'pad : Str, U64 -> Str\npad = |text, width| {\n    n = List.len(Str.to_utf8(text))\n    if n >= width { text } else { "${spaces(width - n)}${text}" }\n}\n',
+        "RocText.pad_left",
+    ),
+    "rng_next": (
+        "rng_next : U64 -> U64\nrng_next = |state| {\n    s = if state == 0 { 88172645463325252 } else { state }\n    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))\n    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))\n    U64.bitwise_xor(b, U64.shl_wrap(b, 17))\n}\n",
+        "Rng.step",
+    ),
+    "tail_after_first_space": (
+        'tail_after_first_space : Str -> Str\ntail_after_first_space = |s| {\n    bytes = Str.to_utf8(s)\n    len = List.len(bytes)\n    i0 = skip_spaces(bytes, 0, len)\n    i1 = skip_non_spaces(bytes, i0, len)\n    i2 = skip_spaces(bytes, i1, len)\n    if i2 >= len {\n        ""\n    } else {\n        RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 }))\n    }\n}\n',
+        "RocText.split_first_word(text).rest",
+    ),
     "string_field": (
         'string_field : RocJson, Str -> Str\nstring_field = |value, name|\n    match RocJson.as_string(field(value, name)) {\n        Ok(text) => text\n        Err(_) => ""\n    }\n',
         'RocJson.get_string_or(value, key, "")',
