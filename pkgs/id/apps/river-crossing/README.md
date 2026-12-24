@@ -12,7 +12,7 @@ Declared in `app.toml` (`id = "river-crossing"`, `version = "0.1.0"`, `primary_g
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/river-crossing-web.wasm`), `roc-stdio` (`stdio/main.roc`)
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`
-- **Capabilities & checks:** `game/Game.roc` `wants` delegates to `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)` (`time.tick:500` while a crossing is active, `"{}"` otherwise) and defines 18 `expect` checks
+- **Capabilities & checks:** `game/Game.roc` `wants` delegates to `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)` (`time.tick:500` while a crossing is active, `{"v":1,"subscribe":[],"requests":[]}` otherwise) and defines 18 `expect` checks
 
 ## Build and test
 
