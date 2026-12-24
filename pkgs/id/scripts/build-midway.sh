@@ -41,33 +41,51 @@ id=${BASH_REMATCH[1]}
 target=${BASH_REMATCH[2]}
 cd "$app_dir"
 export ROC="${ROC:-roc}"
+# The pinned nightly can segfault, or build wrong code, when it reuses a
+# cached build: Sonar Hunt's stdio binary builds once and then crashes the
+# compiler on every rebuild (#29667). Every build here starts cold.
 source "$id_root/examples/roc-toolchain.sh"
 case "$target" in
-  web) platform=roc-web-wasm; out="$id-web.wasm" ;;
-  program) platform=roc-world; out="$id.wasm" ;;
-  stdio)
-    if [[ ! -f $id_root/examples/roc-stdio/targets/x64musl/libhost.a ]]; then
-      bash "$id_root/examples/roc-stdio/build-host.sh"
-    fi
-    exec "$ROC" build main.roc --target=x64musl --output="$id-stdio"
-    ;;
+web)
+  platform=roc-web-wasm
+  out="$id-web.wasm"
+  ;;
+program)
+  platform=roc-world
+  out="$id.wasm"
+  ;;
+stdio)
+  if [[ ! -f $id_root/examples/roc-stdio/targets/x64musl/libhost.a ]]; then
+    bash "$id_root/examples/roc-stdio/build-host.sh"
+  fi
+  exec "$ROC" build --no-cache main.roc --target=x64musl --output="$id-stdio"
+  ;;
 esac
 if [[ ! -f $id_root/examples/$platform/targets/wasm32/host.wasm ]]; then
   bash "$id_root/examples/$platform/build-host.sh"
 fi
 # Large generated functions can take hours in LLVM or exhaust the runner in
 # Binaryen -Os. The dev backend needs local simplification before validation.
+# Abyss Ledger exceeds the 129-page default at link time. Reserve headroom
+# only for this guest, including its larger dev-backend data section.
+memory=8454144
+if [[ $id == abyss-ledger ]]; then memory=9437184; fi
 compiler=()
 passes=(-Os)
+# Bloodline Ascent also needs the dev backend. The pinned LLVM build segfaults.
 case "$target/$id" in
-  web/deck-delver|web/star-sector-bbs|web/chomper-maze)
-    compiler=(--opt=dev)
-    passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
-    ;;
+web/abyss-ledger | web/bloodline-ascent | web/deck-delver | web/star-sector-bbs | web/chomper-maze)
+  compiler=(--opt=dev)
+  passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
+  ;;
 esac
-"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 "${compiler[@]}" --output="$out"
-echo "Optimizing $out ($(wc -c < "$out") bytes) with ${passes[*]}"
+"$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory="$memory" "${compiler[@]}" --output="$out"
+echo "Optimizing $out ($(wc -c <"$out") bytes) with ${passes[*]}"
 "${WASM_OPT:-wasm-opt}" "${passes[@]}" --all-features "$out" -o "$out.opt"
 "${WASM_TOOLS:-wasm-tools}" strip "$out.opt" -o "$out"
 rm -f "$out.opt"
 "${WASM_TOOLS:-wasm-tools}" validate "$out"
+if [[ $target == web ]]; then
+  source "$id_root/examples/wasm-size-budget.sh"
+  wasm_size_budget "$id" "$out"
+fi

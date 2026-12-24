@@ -6,7 +6,11 @@ separate page replays the checked-in [Roc plan](../../flock-roc/migration.flock)
 No guest, package dependency or CLI path changes.
 
 For a single offline page, run `bun standalone.mjs /tmp/Flight-Bench.html`
-from this directory with a fresh output name. Open the result in a browser
+from this directory with a fresh `.html` output path. `standalone.mjs`
+requires a `.html` extension, writes with `{ flag: "wx" }` (refusing to
+overwrite existing files), injects a SHA-256 CSP (`default-src 'none';
+script-src 'sha256-<digest>'; style-src 'unsafe-inline'; connect-src blob:`),
+and prints `<sha256_hex> <file>` to stdout. Open the result in a browser
 that permits local scripts. It embeds the trace, kernel and benchmark host.
 The default run uses no graphics. Enable **Draw one tick per frame** for a
 separate paced run. The report includes browser frame gaps between draws
@@ -31,6 +35,10 @@ integer moments, then start a new pass to update independent birds. The old
 positions of other birds are never read in the second pass. A filled grid
 cell holds at most 50,000 birds. With local coordinates below 256, 3×3
 neighborhood sums stay within signed i32 even at an edge.
+
+`new Probe(count, lanes = 64, seed = 7n)` allocates `readback = birds + 16`
+(adding 16 bytes for two optional 8-byte timestamps) and rejects devices
+where `Math.max(readback, grid, 32) > limits.maxBufferSize`.
 
 Compare the candidate with [Flock.step](../flock.mjs) after each tick. On a
 mismatch, failure or device loss, discard the candidate. The same command is
@@ -60,14 +68,21 @@ cd ../examples/flock-view/gpu
 bun check.cjs "$(mktemp -d)/Flight-Bench.html"
 ```
 
+`check.cjs` launches Chromium with `--enable-unsafe-webgpu`,
+`--use-angle=swiftshader`, and `--enable-unsafe-swiftshader` and runs the
+4×2 matrix `count` in `[1, 1000, 10000, 50000]` × `lanes` in `[64, 128]`.
 The runner must produce eight `GPU_SAMPLE` lines, a `GPU_REPLAY_OK` line
-and four `GPU_UI_OK` lines. Each sample averages eight ticks with seed 7.
-It includes the first tick and excludes adapter and pipeline setup.
-`uploadWait` includes the wait after both queue writes. `queueWait` can
-overlap the optional `gpu` timer, which spans the first pass start to the
-second pass end. `readback` includes validation, the copy, mapping and the
-snapshot. `cpu` measures just the reference step. `total` also includes
-packing and comparison. The report uses milliseconds and records an
+and four `GPU_UI_OK` lines. Each sample averages eight ticks with seed 7
+across eight timing keys: `prepare`, `uploadWait`, `submit`, `gpu`,
+`queueWait`, `readback`, `cpu`, and `total`. It includes the first tick
+and excludes adapter and pipeline setup. `prepare` covers input packing
+and command preparation before upload; `uploadWait` includes the wait
+after both queue writes; `submit` covers command encoding and queue
+submission; `queueWait` can overlap the optional `gpu` timer, which spans
+the first pass start to the second pass end; `readback` includes
+validation, the copy, mapping and the snapshot; `cpu` measures just the
+reference step; `total` spans the full tick including packing and
+comparison. The report uses milliseconds and records an
 unavailable device timer as null. Save measurements on the probe page for
 per-tick results. Include the adapter, browser version and commit with any
 hardware report.

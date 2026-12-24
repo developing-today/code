@@ -2,45 +2,71 @@
 
 Build using ID's usual Roc environment with `bash build.sh`, then run
 `./tetromino-stdio`. Enter `drop 0 spawn` to drop the current piece, or
-`help` for all facing names. The board advances one command at a time.
-`restart` repeats the original seed. Use `quit` to exit.
+`help` for all commands and facing names. The board advances one command at
+a time on a 10-column by 20-row well (`#` locked cells, `o` landing preview,
+`.` empty cells). `restart` repeats the original seed. Use `quit` to exit.
 
 This standalone terminal example isn't in the Launchpad catalog. It does
-not implement a clock, scoring, or wall kicks. Run the native transcript
-with `python3 -B smoke.py ./tetromino-stdio` after building.
+not implement a clock or wall kicks (scoring is replay-derived via `score`,
+`breakdown`, and `audit`). Run the native transcript with
+`python3 -B smoke.py ./tetromino-stdio` after building.
 
-Type save to print a copyable checkpoint and load followed by that TET1
-token to reconstruct the board from its seed and accepted commands. A bad
-or impossible checkpoint leaves the current board unchanged. The example
-does not write files, and limits each portable run to 256 accepted turns.
+## Commands and replies
 
-Use preview with the same column and facing as drop to show the landing
-outline (o) and prospective line clears. It does not consume a piece,
-change the locked board, or enter the checkpoint. Hide clears the
-outline; a successful drop, restart, or restore also clears it.
+Blank lines leave the board unchanged. Unknown commands print the `help`
+summary.
 
-Type score to show the replay-derived total, cleared lines and accepted
-turns. The rules award two points per hard-drop row and 100, 300, 500 or
-800 for clearing one through four lines in the same turn. The checkpoint
-does not contain a score; replay computes it again after load.
+- `drop <column 0-9> <spawn|right|reverse|left>` — hard-drop the current
+  piece (`LOCK row=<y> cleared=<n>`, or `ERROR invalid column`,
+  `ERROR invalid drop syntax`, `ERROR invalid placement`,
+  `ERROR game over; type restart`, or
+  `ERROR checkpoint turn limit; type restart`).
+- `preview <column 0-9> <spawn|right|reverse|left>` — render the landing
+  outline (`o`) and prospective line clears (`PREVIEW row=<y> clears=<n>`)
+  without consuming a piece, changing the locked board, or entering the
+  checkpoint. Refused with `ERROR game over; type restart` on ended runs.
+- `hide` — clear the landing preview outline (`HIDDEN`). A successful
+  `drop`, `undo`, `restart`, `challenge`, or `load` also clears it.
+- `next` — show the next three pieces (`NEXT <p1> <p2> <p3>`) without
+  changing the board, preview, score, or checkpoint; ended runs reply
+  `NEXT unavailable; game over`.
+- `undo` — rewind the last accepted drop (`UNDID last drop.`, or
+  `No accepted drop to undo.` on the initial board). Rewinds board, score,
+  next pieces, and save token together, works after `load`, and can be
+  repeated back to the initial board; there is no new save format or ranked
+  undo.
+- `score` — show the replay-derived total (`SCORE points=<p> lines=<l> turns=<t>`):
+  2 points per hard-drop row plus 100, 300, 500, or 800 for clearing 1–4
+  lines in a single turn. Checkpoints do not embed scores; replay recomputes
+  them after `load`.
+- `breakdown` — show points from hard drops and line clears, a clear
+  histogram, and the best clearing streak (`BREAKDOWN points=... drop=... clear=... lines=... turns=... singles=... doubles=... triples=... quads=... streak=...`).
+- `audit <checkpoint>` — verify and score another local `TET1` checkpoint
+  (`AUDIT ...`, or `ERROR invalid checkpoint` / `ERROR checkpoint replay refused`)
+  without loading it or touching the current game. This is a local
+  explanation, not a submitted or published score.
+- `seed` — print the current piece-sequence seed (`CHALLENGE <seed>`).
+- `challenge <seed>` — start a fresh board from a canonical unsigned 64-bit
+  decimal seed (`0`–`18446744073709551615`, no leading zeros or sign;
+  replies `STARTED challenge <seed>` or
+  `ERROR expected a canonical unsigned 64-bit seed`). Replaces the current
+  local run without importing moves, points, or preview; `save` first to
+  keep your current run.
+- `save` / `load <checkpoint>` — emit (`SAVE <token>`) or replay-restore
+  (`RESTORED`) a portable `TET1` checkpoint.
+- `restart` / `help` / `quit` — reset to the current seed (`RESTARTED`),
+  show command syntax, or exit (`BYE tetromino`).
 
-Use `next` to see the next three pieces without committing a drop. It does not
-change the board, landing preview, score or portable checkpoint. Restoring a
-checkpoint reconstructs the same preview; ended runs report it unavailable.
+## Portable `TET1` checkpoints
 
-`undo` removes the last accepted drop in this local practice player. The board,
-score, next pieces and save token all rewind together. It works after loading a
-checkpoint and can be repeated until the initial board. A preview is cleared on
-successful undo; there is no new save format or ranked undo.
+Checkpoints use the wire format `TET1:<seed>:<moves>`, where `<seed>` is a
+canonical unsigned 64-bit decimal integer (at most 20 bytes) and `<moves>`
+is `-` when no drops have been accepted or a comma-separated list of
+`<column 0-9><facing>` pairs (`s` = `spawn`, `r` = `right`, `b` = `reverse`,
+`l` = `left`). Each portable run is capped at 256 accepted turns and 794
+UTF-8 bytes. Malformed tokens (`ERROR invalid checkpoint`) or illegal
+replays (`ERROR checkpoint replay refused`) leave the current board
+unchanged. The example does not write files.
 
-Use `seed` to show the number for your current piece sequence. Give that
-number to another player using the same version: `challenge 42` starts a
-fresh board and reproduces the sequence, without importing any moves,
-points, or preview. Starting a challenge replaces the current local run;
-save a TET1 checkpoint first if you want to return to it.
-
-Use `breakdown` to see points from hard drops and line clears, a clear
-histogram, and the best clearing streak. `audit <TET1 checkpoint>` verifies
-another local replay without loading it or touching the current game.
-The original `score` output and TET1 format remain unchanged. This is a
-local explanation, not a submitted or published score.
+Each rendered frame begins with `TETROMINO piece=<I|J|L|O|S|T|Z> <playing|game_over>`,
+followed by the 20 board rows and the latest reply line.

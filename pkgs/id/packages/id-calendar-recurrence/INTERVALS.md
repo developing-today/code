@@ -12,17 +12,26 @@ and ending rule. The older `Recurrence.preview` API still uses an exclusive
 - `COUNT` counts occurrences before exclusions and before clipping to the
   requested window. `UNTIL` includes a matching occurrence on its date.
 - Use `Unlimited` when there is neither a count nor an end date.
-- The result cap is 1 through 366. `truncated` means another visible
-  occurrence fits the requested window, not that the series continues later.
+- The result cap (`limit`) is `1..=366` (`InvalidLimit`). `truncated`
+  means another visible occurrence fits the requested window, not that
+  the series continues later.
+- `excluded` accepts at most 366 valid civil dates (`TooManyExclusions`
+  or `InvalidDate`). `from > through` returns `ReversedWindow`.
+  `Ending.Count(0)` or `Ending.Until(last)` with `last < start` returns
+  `InvalidEnding` (an invalid `Until` date returns `InvalidDate`).
 - Dates are civil dates. These APIs do not interpret time zones, RRULE
   text, recurrence exceptions keyed by timestamp, or app storage.
 
 ## Weekly: selected weekdays
 
-Weeks start on Monday. The start date must be one of the selected
-weekdays; otherwise the call returns `StartNotSelected`. Duplicate
-weekdays do not create duplicate occurrences. A series starting late in
-a week does not emit the earlier selected dates in that first week.
+Weeks start on Monday. `rule.interval` must be in `1..=521723`
+(`InvalidInterval`), `weekdays` must be non-empty (`NoWeekdays`), and
+the start date must be one of the selected weekdays (`StartNotSelected`).
+`Weekly.Failure` covers `InvalidDate`, `ReversedWindow`,
+`InvalidInterval`, `InvalidLimit`, `InvalidEnding`, `NoWeekdays`,
+`StartNotSelected`, and `TooManyExclusions`. Duplicate weekdays do not
+create duplicate occurrences. A series starting late in a week does not
+emit the earlier selected dates in that first week.
 
 This example begins Friday, January 2, 2026, and selects Monday and
 Friday in every other week. January 12 is excluded but counts toward
@@ -55,9 +64,24 @@ expect match Weekly.preview(rule, date(3), date(31), 2) {
 
 ## Monthly: short months
 
-`SkipMonth` omits a month without the anchor day and does not consume
-`COUNT`. `LastDay` substitutes that month's last day and does consume
-`COUNT`. Neither policy changes the original anchor for later months.
+`rule.interval` must be in `1..=119988` (`InvalidInterval`), and
+`Monthly.Failure` covers `InvalidDate`, `ReversedWindow`,
+`InvalidInterval`, `InvalidLimit`, `InvalidEnding`, and
+`TooManyExclusions`. `SkipMonth` omits a month without the anchor day
+and does not consume `COUNT`. `LastDay` substitutes that month's last
+day and does consume `COUNT`. Neither policy changes the original anchor
+for later months.
+
+`Monthly` also exports two query helpers that share `Monthly.preview`'s
+validation and `Monthly.Failure` errors:
+
+- `Monthly.occurs_on(rule, date)` (`Rule, Recurrence.Date -> Try(Bool, Failure)`):
+  returns `Ok(Bool.True)` when `date` is a non-excluded occurrence of `rule`.
+- `Monthly.next_on_or_after(rule, from, through)`
+  (`Rule, Recurrence.Date, Recurrence.Date -> Try(Next, Failure)`):
+  returns `Ok(Next.On(date))` for the first non-excluded occurrence in the
+  inclusive `[from, through]` window, or `Ok(Next.None)` when none fits
+  (`Next := [On(Recurrence.Date), None]`).
 
 This series begins January 31, 2026. February's substituted day is
 excluded, but it consumes one of the four slots. March returns to the

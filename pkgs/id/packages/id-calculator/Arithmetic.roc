@@ -96,6 +96,38 @@ Arithmetic := {}.{
             Ok({ quotient, remainder })
         }
     }
+
+    ## Clamp any integer into [min_value, max_magnitude].
+    clamp : I64 -> I64
+    clamp = |value| {
+        if value < min_value {
+            min_value
+        } else if value > max_magnitude {
+            max_magnitude
+        } else {
+            value
+        }
+    }
+
+    ## Sign of value as -1, 0, or 1.
+    sign : I64 -> I64
+    sign = |value| {
+        if value < 0 {
+            0 - 1
+        } else if value > 0 {
+            1
+        } else {
+            0
+        }
+    }
+
+    ## True when value is zero.
+    is_zero : I64 -> Bool
+    is_zero = |value| value == 0
+
+    ## Checked square within [min_value, max_magnitude].
+    square : I64 -> Try(I64, ArithmeticError)
+    square = |value| eval(Multiply, value, value)
 }
 
 # The callers above have already applied the signed operand bound.
@@ -182,5 +214,25 @@ expect match Arithmetic.abs(0 - 42) {
 
 expect match Arithmetic.div_rem(0 - 7, 3) {
     Ok({ quotient, remainder }) => quotient == (0 - 2) and remainder == (0 - 1)
+    _ => Bool.False
+}
+
+expect Arithmetic.clamp(1000000005) == Arithmetic.max_magnitude and
+    Arithmetic.clamp(0 - 1000000005) == Arithmetic.min_value and
+    Arithmetic.clamp(42) == 42
+
+expect Arithmetic.sign(0 - 9) == (0 - 1) and
+    Arithmetic.sign(0) == 0 and
+    Arithmetic.sign(9) == 1
+
+expect Arithmetic.is_zero(0) and !Arithmetic.is_zero(1) and !Arithmetic.is_zero(0 - 1)
+
+expect match Arithmetic.square(0 - 12) {
+    Ok(144) => Bool.True
+    _ => Bool.False
+}
+
+expect match Arithmetic.square(100000) {
+    Err(OutOfRange) => Bool.True
     _ => Bool.False
 }

@@ -33,7 +33,9 @@ fn register_and_vest_posts_balance_and_blocks_repeat_resolution() {
         StubLedger::new(),
         GrantConfig::new(86_400),
     );
-    let grant = svc.register(&sample_request("STEAM-VEST-1"), 1_000).unwrap();
+    let grant = svc
+        .register(&sample_request("STEAM-VEST-1"), 1_000)
+        .unwrap();
     assert_eq!(grant.state, GrantState::Pending);
     assert_eq!(svc.ledger().credits_pending(200), 1_000);
 
@@ -58,7 +60,9 @@ fn register_and_void_releases_pending_hold_without_posting() {
         StubLedger::new(),
         GrantConfig::new(86_400),
     );
-    let grant = svc.register(&sample_request("STEAM-VOID-1"), 2_000).unwrap();
+    let grant = svc
+        .register(&sample_request("STEAM-VOID-1"), 2_000)
+        .unwrap();
     let voided = svc.void(grant.id, 3_000).unwrap();
     assert_eq!(voided.state, GrantState::Voided);
     assert!(voided.state.is_resolved());

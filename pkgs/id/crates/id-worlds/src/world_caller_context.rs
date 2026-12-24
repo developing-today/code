@@ -83,6 +83,13 @@ pub struct WorldCallerContextVerifier<'a> {
 
 impl<'a> WorldCallerContextVerifier<'a> {
     /// Create a verifier pinned to one HMAC key, issuer, and audience.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldCallerVerifierConfigError::SecretTooShort`] if `secret`
+    /// is shorter than 32 bytes, or
+    /// [`WorldCallerVerifierConfigError::EmptyIssuerOrAudience`] if either
+    /// `issuer` or `audience` is blank.
     pub fn new(
         secret: &'a [u8],
         issuer: &'a str,
@@ -106,6 +113,11 @@ impl<'a> WorldCallerContextVerifier<'a> {
     /// The algorithm, JWS type, issuer, audience, identity shape, supported
     /// jurisdiction, and exact 30-second time window are all pinned here.
     /// Every invalid token returns the same error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidWorldCallerContext`] if the token is malformed, fails
+    /// HS256 verification, or violates any pinned header, claim, or time rule.
     pub fn verify(
         &self,
         token: &str,
@@ -379,5 +391,178 @@ mod tests {
             WorldCallerContextVerifier::new(&key, ISSUER, "").err(),
             Some(WorldCallerVerifierConfigError::EmptyIssuerOrAudience)
         );
+    }
+
+    #[allow(clippy::panic)]
+    mod proptest_invariants {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn jurisdiction_strategy() -> impl Strategy<Value = WorldCallerJurisdiction> {
+            prop_oneof![
+                Just(WorldCallerJurisdiction::Us),
+                Just(WorldCallerJurisdiction::Eu),
+                Just(WorldCallerJurisdiction::Fedramp),
+            ]
+        }
+
+        proptest! {
+            #[test]
+            fn verifier_config_validation_precedence_and_bounds(
+                secret in proptest::collection::vec(any::<u8>(), 0..=64),
+                issuer in "[a-zA-Z0-9 :/._-]{0,24}",
+                audience in "[a-zA-Z0-9 :/._-]{0,24}",
+            ) {
+                let result = WorldCallerContextVerifier::new(&secret, &issuer, &audience);
+                if secret.len() < MIN_SECRET_BYTES {
+                    prop_assert_eq!(
+                        result.err(),
+                        Some(WorldCallerVerifierConfigError::SecretTooShort)
+                    );
+                } else if issuer.trim().is_empty() || audience.trim().is_empty() {
+                    prop_assert_eq!(
+                        result.err(),
+                        Some(WorldCallerVerifierConfigError::EmptyIssuerOrAudience)
+                    );
+                } else {
+                    prop_assert!(result.is_ok());
+                }
+            }
+
+            #[test]
+            fn valid_tokens_round_trip_across_keys_claims_and_window_bounds(
+                key in proptest::collection::vec(any::<u8>(), 32..=64),
+                issuer in "[a-z0-9._:/-]{1,24}",
+                audience in "[a-z0-9._:/-]{1,24}",
+                binding_id in "[0-9a-f]{32}",
+                jurisdiction in jurisdiction_strategy(),
+                iat in 0u64..=(u64::MAX - WORLD_CALLER_CONTEXT_LIFETIME_SECONDS),
+                offset in 0u64..WORLD_CALLER_CONTEXT_LIFETIME_SECONDS,
+            ) {
+                let verifier = WorldCallerContextVerifier::new(&key, &issuer, &audience)
+                    .expect("valid verifier config");
+                let exp = iat + WORLD_CALLER_CONTEXT_LIFETIME_SECONDS;
+                let token = signed_token(
+                    &key,
+                    header(),
+                    json!({
+                        "iss": issuer,
+                        "aud": audience,
+                        "sub": binding_id,
+                        "jurisdiction": jurisdiction.as_str(),
+                        "iat": iat,
+                        "exp": exp,
+                    }),
+                );
+                let now = iat + offset;
+                prop_assert_eq!(
+                    verifier.verify(&token, now),
+                    Ok(VerifiedWorldCaller {
+                        binding_id,
+                        jurisdiction,
+                    })
+                );
+                prop_assert_eq!(
+                    verifier.verify(&token, exp),
+                    Err(InvalidWorldCallerContext)
+                );
+                if let Some(before_iat) = iat.checked_sub(1) {
+                    prop_assert_eq!(
+                        verifier.verify(&token, before_iat),
+                        Err(InvalidWorldCallerContext)
+                    );
+                }
+            }
+
+            #[test]
+            fn wrong_key_or_any_tampered_segment_always_fails(
+                key in proptest::collection::vec(any::<u8>(), 32..=64),
+                other_key in proptest::collection::vec(any::<u8>(), 32..=64),
+                binding_id in "[0-9a-f]{32}",
+                jurisdiction in jurisdiction_strategy(),
+                segment_idx in 0usize..3,
+            ) {
+                prop_assume!(key != other_key);
+                let token = signed_token(
+                    &key,
+                    header(),
+                    json!({
+                        "iss": ISSUER,
+                        "aud": AUDIENCE,
+                        "sub": binding_id,
+                        "jurisdiction": jurisdiction.as_str(),
+                        "iat": NOW,
+                        "exp": NOW + WORLD_CALLER_CONTEXT_LIFETIME_SECONDS,
+                    }),
+                );
+                let other_verifier = configured_verifier(&other_key);
+                prop_assert_eq!(
+                    other_verifier.verify(&token, NOW),
+                    Err(InvalidWorldCallerContext)
+                );
+
+                let verifier = configured_verifier(&key);
+                let mut parts: Vec<String> = token.split('.').map(str::to_owned).collect();
+                let target = &mut parts[segment_idx];
+                let replacement = if target.starts_with('A') { "B" } else { "A" };
+                target.replace_range(0..1, replacement);
+                prop_assert_eq!(
+                    verifier.verify(&parts.join("."), NOW),
+                    Err(InvalidWorldCallerContext)
+                );
+            }
+
+            #[test]
+            fn non_canonical_binding_id_or_lifetime_is_rejected(
+                bad_sub in "[0-9a-zA-Z_-]{0,40}",
+                lifetime_delta in 1u64..=100,
+                add_delta in any::<bool>(),
+            ) {
+                let key = secret();
+                let verifier = configured_verifier(&key);
+
+                if !is_binding_id(&bad_sub) {
+                    let token = signed_token(
+                        &key,
+                        header(),
+                        json!({
+                            "iss": ISSUER,
+                            "aud": AUDIENCE,
+                            "sub": bad_sub,
+                            "jurisdiction": "us",
+                            "iat": NOW,
+                            "exp": NOW + WORLD_CALLER_CONTEXT_LIFETIME_SECONDS,
+                        }),
+                    );
+                    prop_assert_eq!(
+                        verifier.verify(&token, NOW),
+                        Err(InvalidWorldCallerContext)
+                    );
+                }
+
+                let bad_exp = if add_delta {
+                    NOW + WORLD_CALLER_CONTEXT_LIFETIME_SECONDS + lifetime_delta
+                } else {
+                    (NOW + WORLD_CALLER_CONTEXT_LIFETIME_SECONDS).saturating_sub(lifetime_delta)
+                };
+                let lifetime_token = signed_token(
+                    &key,
+                    header(),
+                    json!({
+                        "iss": ISSUER,
+                        "aud": AUDIENCE,
+                        "sub": BINDING_ID,
+                        "jurisdiction": "eu",
+                        "iat": NOW,
+                        "exp": bad_exp,
+                    }),
+                );
+                prop_assert_eq!(
+                    verifier.verify(&lifetime_token, NOW),
+                    Err(InvalidWorldCallerContext)
+                );
+            }
+        }
     }
 }
