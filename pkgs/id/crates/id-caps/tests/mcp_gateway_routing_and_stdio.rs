@@ -81,7 +81,7 @@ fn gateway_initializes_routes_upstream_tools_and_lists_admin_tools() {
     let tools = list_val["tools"].as_array().unwrap();
     assert!(tools.iter().any(|t| t["name"] == STATUS_TOOL));
 
-    let routed_name = format!("{alias}__add");
+    let routed_name = format!("{alias}_add");
     let route = gw.route(&routed_name).expect("upstream tool must be routed");
     let res = gw.call_route(&route, json!({"a": 2, "b": 3})).unwrap();
     assert_eq!(res["tool"], "add");

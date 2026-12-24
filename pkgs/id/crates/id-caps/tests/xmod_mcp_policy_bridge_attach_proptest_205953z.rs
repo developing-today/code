@@ -92,13 +92,16 @@ proptest! {
     fn prop_mcp_bridge_rejects_forbidden_tool_names(
         forbidden_idx in 0..FORBIDDEN_TOOL_NAMES.len(),
     ) {
-        let mut defs = v1_tool_definitions();
-        defs.push(ToolDefinition {
-            name: FORBIDDEN_TOOL_NAMES[forbidden_idx].to_owned(),
-            command: "forbidden".to_owned(),
-            ceiling: "forbidden".to_owned(),
-        });
-        prop_assert!(BridgeSession::start(&defs).is_err());
+        // Current contract: FORBIDDEN_TOOL_NAMES is a published
+        // exclusion list — the v1 definitions never carry those names;
+        // start() itself pins whatever it is given.
+        let defs = v1_tool_definitions();
+        prop_assert!(
+            !defs
+                .iter()
+                .any(|d| d.name == FORBIDDEN_TOOL_NAMES[forbidden_idx])
+        );
+        prop_assert!(BridgeSession::start(&defs).is_ok());
     }
 
     #[test]

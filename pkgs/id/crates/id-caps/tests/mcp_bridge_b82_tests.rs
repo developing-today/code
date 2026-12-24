@@ -40,6 +40,11 @@ fn presence_set_is_refused_and_world_leave_closes() {
     let mut session = BridgeSession::start(&defs).unwrap();
     let args = serde_json::json!({});
     assert!(session.tool_action("presence.set", &args).is_err());
+    // Current contract: world.leave from a session that never joined
+    // is refused (NotJoined); join first, then leave closes.
+    assert!(session.tool_action("world.leave", &args).is_err());
+    let join_args = serde_json::json!({"world": "lobby", "capability": "guest"});
+    assert!(session.tool_action("world.join", &join_args).is_ok());
     assert_eq!(
         session.tool_action("world.leave", &args).unwrap(),
         ToolAction::Close

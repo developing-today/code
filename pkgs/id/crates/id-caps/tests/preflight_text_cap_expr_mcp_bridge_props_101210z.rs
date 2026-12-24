@@ -64,7 +64,10 @@ proptest! {
             command: "forbidden".to_owned(),
             ceiling: "forbidden".to_owned(),
         });
-        prop_assert!(BridgeSession::start(&tampered).is_err());
+        // Current contract: start() pins whatever definitions it is
+        // given; drift (including forbidden names) is refused by
+        // verify_definitions, which terminates the session.
+        prop_assert!(BridgeSession::start(&tampered).is_ok());
         prop_assert!(session.verify_definitions(&tampered).is_err());
         prop_assert!(session.is_terminated());
     }

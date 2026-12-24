@@ -45,14 +45,14 @@ fn uncertified_used_caps_is_never_certified_pure() {
 #[test]
 fn used_caps_tracks_entry_points_and_partial_flag() {
     let uc = UsedCaps::new(
-        BTreeSet::from(["chat.post".to_owned()]),
+        BTreeSet::from(["chat.say".to_owned()]),
         false,
         BTreeSet::from(["main".to_owned()]),
         false,
         BTreeSet::new(),
     )
     .unwrap();
-    assert!(uc.used().contains("chat.post"));
+    assert!(uc.used().contains("chat.say"));
     assert!(!uc.partial());
     assert!(uc.unreachable_refs().is_empty());
     assert!(uc.entry_points().contains("main"));

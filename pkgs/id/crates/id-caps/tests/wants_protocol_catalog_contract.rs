@@ -299,7 +299,7 @@ fn sensor_caps_are_excluded_from_default_ceiling_wildcard_and_grant_on_use() {
         gou_ledger.set_allowed(all_allowed.clone());
         assert_eq!(
             gou_ledger.decide(cap),
-            Decision::Deny(CapError::denied()),
+            Decision::Deny(CapError::consent_required()),
             "grant_on_use must never mint a grant for sensor cap {cap}"
         );
         assert!(

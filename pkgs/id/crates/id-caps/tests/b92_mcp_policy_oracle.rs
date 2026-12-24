@@ -68,7 +68,7 @@ fn quota_exhaustion_parks_session_with_park_event() {
 #[test]
 fn owner_summary_counts_executed_and_refused_actions() {
     let mut sess = session_with(&["world.join"], 5);
-    let _ = sess.act("world.join", &json!({"world": "arena"}), 1_001);
+    let _ = sess.act("world.join", &json!({"world": "arena", "capability": "guest"}), 1_001);
     let _ = sess.act("chat.post", &json!({}), 1_002);
     let summary = sess.owner_summary(1_003);
     assert_eq!(summary.actions, 2);

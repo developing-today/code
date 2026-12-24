@@ -30,7 +30,7 @@ fn used_caps_record_round_trip_and_purity_partition() {
 #[test]
 fn pair_with_declared_detects_under_and_over_declarations() {
     let used = UsedCaps::new(
-        BTreeSet::from(["time.now".to_owned(), "chat.post".to_owned()]),
+        BTreeSet::from(["time.now".to_owned(), "chat.say".to_owned()]),
         false,
         BTreeSet::from(["main".to_owned()]),
         false,
@@ -41,7 +41,7 @@ fn pair_with_declared_detects_under_and_over_declarations() {
     let declared = BTreeSet::from(["time.now".to_owned(), "records.read".to_owned()]);
     let pairing = used.pair_with_declared(&declared);
     assert!(!pairing.unknown_use);
-    assert!(pairing.under_declared.contains("chat.post"));
+    assert!(pairing.under_declared.contains("chat.say"));
     // over_declared is Some only for certified (analyzer-sealed)
     // records; an uncertified record reports None (#25003).
     assert!(pairing.over_declared.is_none());

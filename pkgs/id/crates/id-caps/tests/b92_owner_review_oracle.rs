@@ -37,7 +37,9 @@ fn refused_session() -> PolicySession {
     };
     let bridge = BridgeSession::start(&v1_tool_definitions()).unwrap();
     let mut sess = PolicySession::new(grant, bridge, SigningKey::from_bytes(&[8u8; 32]), 1_000);
-    let _ = sess.act("world.leave", &json!({}), 1_001);
+    // The queueable refusal must be a ceiling refusal: world.leave is
+    // never refused, so refuse chat.post (outside the ceiling) instead.
+    let _ = sess.act("chat.post", &json!({}), 1_001);
     sess
 }
 
@@ -64,7 +66,7 @@ fn owner_can_deny_pending_request_and_non_owner_is_refused() {
         digest_every_refusals: 0,
     };
     let req_id = queue
-        .offer(&sess, &on, "world.leave", &json!({}), 1_002)
+        .offer(&sess, &on, "chat.post", &json!({}), 1_002)
         .unwrap();
     assert_eq!(queue.pending().len(), 1);
     assert!(matches!(

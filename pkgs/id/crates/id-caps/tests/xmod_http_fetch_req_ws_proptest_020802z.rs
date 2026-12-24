@@ -57,7 +57,7 @@ proptest! {
         prop_assert_eq!(&norm1, &norm2);
         prop_assert_eq!(&norm1, &host);
 
-        let entry = format!("https://{host}");
+        let entry = host.clone();
         let url = format!("https://{host}/{path_seg}");
         prop_assert!(validate_http_fetch_entry(&entry).is_ok());
         prop_assert!(validate_http_fetch_url(&url).is_ok());

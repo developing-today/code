@@ -7,6 +7,7 @@ use id_caps::world_manifest::{
 
 const SAMPLE_MANIFEST: &str = r#"
 seed = 42
+module_hash = "abc123"
 grants = ["time.now"]
 
 [schedules]

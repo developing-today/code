@@ -159,9 +159,18 @@ proptest! {
                 !eval.exfiltration_warnings.is_empty(),
                 direction.carries_host_data()
             );
-            // UnscopedImpure is the lattice top: the host profile's
-            // unscoped caps make the reducer level UnscopedImpure.
-            prop_assert_eq!(eval.host_reducer_level, PurityLevel::UnscopedImpure);
+            // The reducer level is the join of the disclosed levels
+            // when the host scan is certified (here L5FetchImpure from
+            // the child's http.fetch); an uncertified host fails closed
+            // to the lattice top, UnscopedImpure.
+            prop_assert_eq!(
+                eval.host_reducer_level,
+                if host_certified {
+                    PurityLevel::L5FetchImpure
+                } else {
+                    PurityLevel::UnscopedImpure
+                }
+            );
         } else {
             prop_assert_eq!(eval.kind, EmbedKind::ViewportOnly);
             prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }), "expected Separate");

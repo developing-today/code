@@ -142,9 +142,15 @@ proptest! {
             prop_assert!(ledger.allowed().contains(name));
         }
 
-        // Subscription round-trip preserves capability name and spec.
+        // Subscription round-trip preserves capability name and spec,
+        // except bare "loc.watch", which production normalizes to the
+        // default interval (loc.watch:5000).
         let sub = Subscription::parse(cap);
         prop_assert_eq!(sub.cap(), cap);
-        prop_assert_eq!(sub.spec(), cap);
+        if cap == "loc.watch" {
+            prop_assert_eq!(sub.spec(), "loc.watch:5000");
+        } else {
+            prop_assert_eq!(sub.spec(), cap);
+        }
     }
 }

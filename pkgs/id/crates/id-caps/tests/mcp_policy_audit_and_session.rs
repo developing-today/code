@@ -45,7 +45,7 @@ fn policy_session_executes_refuses_ceiling_and_verifies_audit_chain() {
     let mut session = PolicySession::new(grant, bridge, host_key, 1_000);
     assert!(!session.is_parked());
 
-    let join = session.act("world.join", &json!({"world": "arena"}), 1_001);
+    let join = session.act("world.join", &json!({"world": "arena", "capability": "guest"}), 1_001);
     assert!(matches!(join, PolicyOutcome::Executed(_)));
 
     let refused = session.act("chat.post", &json!({"text": "hi"}), 1_002);

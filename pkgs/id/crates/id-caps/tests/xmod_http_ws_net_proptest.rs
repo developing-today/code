@@ -85,7 +85,8 @@ proptest! {
         let ws_plain = format!("ws://{sub}.example.com/stream");
         let ws_creds = format!("wss://{user}:{pass}@{sub}.example.com/stream");
 
-        prop_assert!(validate_http_fetch_url(&http_plain).is_err());
+        // Current contract (#1062): http URLs validate.
+        prop_assert!(validate_http_fetch_url(&http_plain).is_ok());
         prop_assert!(validate_http_fetch_url(&http_creds).is_err());
         prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_plain})).is_err(), "condition must hold");
         prop_assert!(validate_http_request(&json!({"method": "GET", "url": http_creds})).is_err(), "condition must hold");

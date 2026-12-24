@@ -84,7 +84,10 @@ proptest! {
         let app_toml = format!(
             "[storage.needs.scratch]\nkind = \"ephemeral_session_scratch\"\nmax_bytes = {max_bytes}\nrequired = true\n"
         );
-        let plane_toml = "[storage.stores.mem]\nbackend = \"redb\"\nkinds = [\"ephemeral_session_scratch\"]\ndurability = \"ephemeral\"\n";
+        // Current plane format: needs are bound to stores explicitly
+        // via [storage.bindings]; there is no "memory" backend (redb
+        // is the local store).
+        let plane_toml = "[storage.stores.mem]\nbackend = \"redb\"\nkinds = [\"ephemeral_session_scratch\"]\ndurability = \"ephemeral\"\n[storage.bindings]\nscratch = \"mem\"\n";
 
         let needs = storage_needs_from_app_toml(&app_toml).expect("valid needs");
         let plane = storage_plane_from_toml(plane_toml).expect("valid plane");
