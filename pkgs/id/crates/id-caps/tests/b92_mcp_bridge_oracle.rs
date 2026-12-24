@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_caps::mcp_bridge::{
-    v1_tool_definitions, BridgeError, BridgeSession, ToolAction, FORBIDDEN_TOOL_NAMES,
+    BridgeError, BridgeSession, FORBIDDEN_TOOL_NAMES, ToolAction, v1_tool_definitions,
 };
 use serde_json::json;
 
@@ -26,7 +26,9 @@ fn definition_hash_mismatch_terminates_bridge_session() {
     assert!(matches!(err, BridgeError::DefinitionChanged { .. }));
     assert!(session.is_terminated());
     assert_eq!(
-        session.tool_action("world.join", &json!({"world": "w"})).unwrap_err(),
+        session
+            .tool_action("world.join", &json!({"world": "w"}))
+            .unwrap_err(),
         BridgeError::Terminated
     );
 }
@@ -38,7 +40,10 @@ fn join_observe_screen_read_and_leave_roundtrip() {
     assert!(!session.is_joined());
 
     let join = session
-        .tool_action("world.join", &json!({"world": "lobby", "capability": "guest"}))
+        .tool_action(
+            "world.join",
+            &json!({"world": "lobby", "capability": "guest"}),
+        )
         .unwrap();
     assert!(matches!(join, ToolAction::SendFrame(_)));
     assert!(session.is_joined());

@@ -83,7 +83,9 @@ fn gateway_handles_initialize_jsonrpc_request() {
         "method": "initialize",
         "params": { "protocolVersion": PROTOCOL_VERSIONS[0] }
     });
-    let resp = gw.handle_line(&req.to_string()).expect("initialize returns response");
+    let resp = gw
+        .handle_line(&req.to_string())
+        .expect("initialize returns response");
     assert_eq!(resp["id"], 1);
     assert!(resp.get("result").is_some());
 }

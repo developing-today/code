@@ -249,7 +249,9 @@ fn platform_block_enforces_catalog_membership_pins_wildcards_and_purity() {
         // Unknown entry
         "    platform { requires \"definitely.not.in.catalog\" }\n".to_owned(),
         // Duplicate requirement
-        format!("    platform {{\n        requires \"{first}\"\n        requires \"{first}\"\n    }}\n"),
+        format!(
+            "    platform {{\n        requires \"{first}\"\n        requires \"{first}\"\n    }}\n"
+        ),
         // Unknown child inside platform block
         format!("    platform {{ allows \"{first}\" }}\n"),
         // Negative version pin

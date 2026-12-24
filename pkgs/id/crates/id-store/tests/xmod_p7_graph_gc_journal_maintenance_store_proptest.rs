@@ -4,9 +4,7 @@
 
 use id_core::graph::journal::JournalId;
 use id_core::id_shape::{ContentId, HashProfile};
-use id_store::graph_gc::{
-    GcError, PHYSICAL_DELETION_ENABLED, ReferenceIndex, RetentionPolicy,
-};
+use id_store::graph_gc::{GcError, PHYSICAL_DELETION_ENABLED, ReferenceIndex, RetentionPolicy};
 use id_store::graph_journal_maintenance::{
     JournalPinReason, JournalRetentionPin, MAX_RETENTION_PIN_ID_BYTES,
 };
@@ -15,8 +13,11 @@ use proptest::prelude::*;
 use tempfile::tempdir;
 
 fn safe_pin_id(min: usize, max: usize) -> impl Strategy<Value = String> {
-    proptest::collection::vec(prop_oneof![b'a'..=b'z', b'0'..=b'9', Just(b'-'), Just(b'_')], min..=max)
-        .prop_map(|bytes| String::from_utf8(bytes).unwrap())
+    proptest::collection::vec(
+        prop_oneof![b'a'..=b'z', b'0'..=b'9', Just(b'-'), Just(b'_')],
+        min..=max,
+    )
+    .prop_map(|bytes| String::from_utf8(bytes).unwrap())
 }
 
 proptest! {

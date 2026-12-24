@@ -11,9 +11,7 @@ use id_store::gc::{
     KeepReason, MANIFEST_SCHEMA, MemoryObjectStore, ObjectStore, StoreFault,
 };
 use id_store::instance_persistence::GamePersistenceStore;
-use id_store::reference_generation::{
-    CanonicalId, GenerationAuthority, PhysicalKey,
-};
+use id_store::reference_generation::{CanonicalId, GenerationAuthority, PhysicalKey};
 use id_store::turso::{HttpTransport, STORE_TABLES, SqlValue, Statement, TENANT_STORE_FORMAT};
 
 proptest! {

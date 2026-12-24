@@ -237,7 +237,10 @@ mod tests {
         assert_eq!(cache.entry_count(), 1);
         assert!(!cache.contains(&key(1), 15));
         assert!(cache.contains(&key(2), 15));
-        assert_eq!(cache.remaining_budget_bytes(), 2 * ACCOUNTED_BYTES_PER_ENTRY);
+        assert_eq!(
+            cache.remaining_budget_bytes(),
+            2 * ACCOUNTED_BYTES_PER_ENTRY
+        );
 
         cache.clear();
         assert!(cache.is_empty());

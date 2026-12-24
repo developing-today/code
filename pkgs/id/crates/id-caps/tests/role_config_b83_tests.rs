@@ -1,11 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_caps::mcp_policy::Quota;
-use id_caps::world_powers::WorldPowers;
 use id_caps::role_config::{
     QuotaClass, ROLE_CONFIG_SCHEMA_VERSION, Replenishment, ReviewPolicy, RoleConfigError,
     RoleDefinition, RoleRegistry, starter_roles,
 };
+use id_caps::world_powers::WorldPowers;
 use id_caps::world_scopes::WorldScopes;
 
 #[test]
@@ -48,7 +48,7 @@ fn role_registry_installs_starters_and_tracks_world_name() {
     assert!(!reg.events().is_empty());
 
     let custom = RoleDefinition {
-            powers: WorldPowers::EMPTY,
+        powers: WorldPowers::EMPTY,
         name: "auditor".to_owned(),
         ceiling: WorldScopes::JOIN,
         // validate() bounds lifetimes to

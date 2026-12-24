@@ -21,7 +21,9 @@ fn create_checkpoint_and_read_heads() {
     assert_eq!(rec.id, note_id);
     assert_eq!(store.heads(note_id).unwrap(), vec![note_id]);
 
-    store.checkpoint(note_id, rev1, owner, doc(b"v1"), vec![note_id]).unwrap();
+    store
+        .checkpoint(note_id, rev1, owner, doc(b"v1"), vec![note_id])
+        .unwrap();
     assert_eq!(store.heads(note_id).unwrap(), vec![rev1]);
     assert_eq!(store.notes().unwrap().len(), 1);
 }
@@ -54,11 +56,25 @@ fn scoped_access_enforces_writer_and_admin_roles() {
     assert!(store.may_append(note_id, writer, &groups));
 
     assert!(matches!(
-        store.checkpoint_checked(note_id, Hash::digest(b"r-fail"), reader, doc(b"no"), vec![note_id], &groups),
+        store.checkpoint_checked(
+            note_id,
+            Hash::digest(b"r-fail"),
+            reader,
+            doc(b"no"),
+            vec![note_id],
+            &groups
+        ),
         Err(CheckpointError::NotAuthorized { .. })
     ));
     store
-        .checkpoint_checked(note_id, Hash::digest(b"w-ok"), writer, doc(b"yes"), vec![note_id], &groups)
+        .checkpoint_checked(
+            note_id,
+            Hash::digest(b"w-ok"),
+            writer,
+            doc(b"yes"),
+            vec![note_id],
+            &groups,
+        )
         .unwrap();
 }
 

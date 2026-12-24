@@ -17,6 +17,7 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
+use id_caps::cap_agreement::PreflightRefusal;
 use id_caps::cap_expr::{ShortfallNode, ShortfallReason};
 use id_caps::constitution::{Charter, Power};
 use id_caps::constitution_workflow::{
@@ -24,7 +25,6 @@ use id_caps::constitution_workflow::{
 };
 use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::roc_world_platform_declaration;
-use id_caps::cap_agreement::PreflightRefusal;
 use id_caps::preflight::{DeclaredSide, OfferedSide, ScannedSide, preflight};
 use id_caps::preflight_text::{render_compatibility, render_refusal};
 use id_caps::world_facts::{

@@ -31,7 +31,9 @@ fn board_item_create_claim_and_lease_expiry_roundtrip() {
             1_005,
         )
         .unwrap();
-    surfaces.claim(&reg, &owner, "backlog", id, 1, 1_010).unwrap();
+    surfaces
+        .claim(&reg, &owner, "backlog", id, 1, 1_010)
+        .unwrap();
     let expired = surfaces.expire_claims(1_050);
     assert_eq!(expired, vec![("backlog".to_owned(), id)]);
 }

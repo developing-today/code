@@ -13,9 +13,7 @@ use id_caps::constitution::{
 use id_caps::governance::GovernanceScopes;
 use id_caps::mcp_bridge::{BridgeSession, v1_tool_definitions};
 use id_caps::mcp_policy::{CapabilityCeiling, PolicyOutcome, PolicySession, Quota, RoleGrant};
-use id_caps::owner_review::{
-    OfferRefusal, ReviewDecision, ReviewError, ReviewQueue, short_key,
-};
+use id_caps::owner_review::{OfferRefusal, ReviewDecision, ReviewError, ReviewQueue, short_key};
 use id_caps::role_config::{QuotaClass, ReviewPolicy};
 use proptest::prelude::*;
 use serde_json::json;

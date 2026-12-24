@@ -20,9 +20,7 @@ use id_caps::http_fetch_url::{
 use id_caps::http_request::{
     HttpMethod, MAX_HTTP_RESPONSE_HEADERS, SAFE_RESPONSE_HEADERS, filter_response_headers,
 };
-use id_caps::ws_connect::{
-    check_negotiated_protocol, validate_ws_url, ws_entry_admits,
-};
+use id_caps::ws_connect::{check_negotiated_protocol, validate_ws_url, ws_entry_admits};
 use proptest::prelude::*;
 
 fn arb_host_label() -> impl Strategy<Value = String> {

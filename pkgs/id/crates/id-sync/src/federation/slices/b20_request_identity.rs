@@ -475,9 +475,7 @@ impl DedupLedger {
         let utilization_bps = if self.capacity == 0 {
             0
         } else {
-            let scaled = (total_entries as u128)
-                .saturating_mul(10_000)
-                / (self.capacity as u128);
+            let scaled = (total_entries as u128).saturating_mul(10_000) / (self.capacity as u128);
             u16::try_from(scaled.min(10_000)).unwrap_or(10_000)
         };
 

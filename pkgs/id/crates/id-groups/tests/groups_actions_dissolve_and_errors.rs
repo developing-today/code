@@ -2,9 +2,7 @@
 
 use id_groups::groups::actions::NewGroup;
 use id_groups::groups::log::{FILE_NAME, GroupLog};
-use id_groups::groups::{
-    Body, OnMemberRemoved, Outcome, Policy, Refusal, RemoveMode, Role,
-};
+use id_groups::groups::{Body, OnMemberRemoved, Outcome, Policy, Refusal, RemoveMode, Role};
 use p2panda_core::Hash;
 
 #[test]
@@ -46,7 +44,9 @@ fn last_member_leaving_dissolves_group_and_blocks_further_adds() {
     assert!(view.dissolved_by.is_some());
     assert!(!view.is_active());
 
-    let after = log.add(alice, created.group, bob, Role::Read).expect("recorded");
+    let after = log
+        .add(alice, created.group, bob, Role::Read)
+        .expect("recorded");
     assert_eq!(after.outcome, Outcome::Refused(Refusal::Dissolved));
 }
 

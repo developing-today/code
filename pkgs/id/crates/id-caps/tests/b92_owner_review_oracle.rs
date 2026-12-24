@@ -3,10 +3,10 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
-use id_caps::mcp_bridge::{v1_tool_definitions, BridgeSession};
+use id_caps::mcp_bridge::{BridgeSession, v1_tool_definitions};
 use id_caps::mcp_policy::{CapabilityCeiling, PolicySession, Quota, RoleGrant};
 use id_caps::owner_review::{
-    short_key, OfferRefusal, ReviewDecision, ReviewError, ReviewQueue, WorldReview,
+    OfferRefusal, ReviewDecision, ReviewError, ReviewQueue, WorldReview, short_key,
 };
 use id_caps::role_config::{QuotaClass, ReviewPolicy};
 use serde_json::json;
@@ -52,7 +52,9 @@ fn queue_refuses_offer_when_queueing_is_disabled() {
         digest_every_refusals: 0,
     };
     assert_eq!(
-        queue.offer(&sess, &off, "world.leave", &json!({}), 1_002).unwrap_err(),
+        queue
+            .offer(&sess, &off, "world.leave", &json!({}), 1_002)
+            .unwrap_err(),
         OfferRefusal::QueueingOff
     );
 }

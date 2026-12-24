@@ -5,8 +5,7 @@ use id_caps::quota_cap::{
     DrfScheduler, QuotaCapError, QuotaCapToken, ReclaimReason, ResourceVector,
 };
 use id_core::jini_lease::{
-    LEASE_WIRE_VERSION, LeaseDomain, LeaseFence, LeaseGrant, LeaseId, LeaseToken,
-    LocalLeaseWindow,
+    LEASE_WIRE_VERSION, LeaseDomain, LeaseFence, LeaseGrant, LeaseId, LeaseToken, LocalLeaseWindow,
 };
 use proptest::prelude::*;
 
@@ -33,7 +32,8 @@ fn mint_lease_and_token(
 ) -> (LeaseToken, QuotaCapToken) {
     let grantor_pk = grantor.verifying_key().to_bytes();
     let holder_pk = holder.verifying_key().to_bytes();
-    let lease_id = LeaseId::derive_deterministic(&grantor_pk, LeaseDomain::Capability, "hub", nonce);
+    let lease_id =
+        LeaseId::derive_deterministic(&grantor_pk, LeaseDomain::Capability, "hub", nonce);
     let grant = LeaseGrant {
         version: LEASE_WIRE_VERSION,
         lease_id,

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
-use id_caps::mcp_bridge::{v1_tool_definitions, BridgeSession};
+use id_caps::mcp_bridge::{BridgeSession, v1_tool_definitions};
 use id_caps::mcp_policy::{
     CapabilityCeiling, PolicyOutcome, PolicySession, Quota, RefusalKind, RoleGrant,
 };
@@ -68,7 +68,11 @@ fn quota_exhaustion_parks_session_with_park_event() {
 #[test]
 fn owner_summary_counts_executed_and_refused_actions() {
     let mut sess = session_with(&["world.join"], 5);
-    let _ = sess.act("world.join", &json!({"world": "arena", "capability": "guest"}), 1_001);
+    let _ = sess.act(
+        "world.join",
+        &json!({"world": "arena", "capability": "guest"}),
+        1_001,
+    );
     let _ = sess.act("chat.post", &json!({}), 1_002);
     let summary = sess.owner_summary(1_003);
     assert_eq!(summary.actions, 2);

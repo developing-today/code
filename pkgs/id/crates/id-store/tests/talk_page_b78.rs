@@ -4,9 +4,9 @@
 
 use ed25519_dalek::SigningKey;
 use id_store::talk_page::{
-    CHANGELOG_ENTRY_DOMAIN, ChangeKind, EntryDraft, MAX_BODY_BYTES, MAX_OBJECT_ID_BYTES,
-    MAX_REFS, MAX_SUMMARY_BYTES, PostDraft, RECORD_VERSION, SignedEntry, TALK_POST_DOMAIN,
-    TALK_POST_KIND, TalkPost, verify_chain,
+    CHANGELOG_ENTRY_DOMAIN, ChangeKind, EntryDraft, MAX_BODY_BYTES, MAX_OBJECT_ID_BYTES, MAX_REFS,
+    MAX_SUMMARY_BYTES, PostDraft, RECORD_VERSION, SignedEntry, TALK_POST_DOMAIN, TALK_POST_KIND,
+    TalkPost, verify_chain,
 };
 
 #[test]
@@ -50,11 +50,17 @@ fn talk_post_and_changelog_chain_verify() {
     assert_eq!(decoded, post);
     assert_eq!(decoded.post_id().unwrap(), post.post_id().unwrap());
 
-    let e0 = SignedEntry::sign(EntryDraft::genesis(b"doc-b78".to_vec(), ChangeKind::Edit, 10), &key)
-        .unwrap()
-        .receive(11);
-    let e1 = SignedEntry::sign(EntryDraft::after(&e0, ChangeKind::Approval, 12).unwrap(), &key)
-        .unwrap()
-        .receive(13);
+    let e0 = SignedEntry::sign(
+        EntryDraft::genesis(b"doc-b78".to_vec(), ChangeKind::Edit, 10),
+        &key,
+    )
+    .unwrap()
+    .receive(11);
+    let e1 = SignedEntry::sign(
+        EntryDraft::after(&e0, ChangeKind::Approval, 12).unwrap(),
+        &key,
+    )
+    .unwrap()
+    .receive(13);
     verify_chain(b"doc-b78", None, &[e0, e1]).unwrap();
 }

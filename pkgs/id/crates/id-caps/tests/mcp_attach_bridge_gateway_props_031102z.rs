@@ -7,9 +7,7 @@ use id_caps::mcp_attach::{
     AttachOrigin, McpAttachRegistry, McpDetachRefusal, McpPublicationResolver, McpResolution,
     RemovabilityPolicy,
 };
-use id_caps::mcp_bridge::{
-    BridgeError, BridgeSession, FORBIDDEN_TOOL_NAMES, v1_tool_definitions,
-};
+use id_caps::mcp_bridge::{BridgeError, BridgeSession, FORBIDDEN_TOOL_NAMES, v1_tool_definitions};
 use id_caps::mcp_gateway::{
     McpEndpointClient, McpGateway, McpUpstreamError, PROTOCOL_VERSIONS, alias_for,
 };
