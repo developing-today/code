@@ -498,10 +498,8 @@ pub fn verify(
     // reconverges must not cut the comparison short.
     let mut first_run = CollectingReplay::new(runner, seed, fixture, allow_partial)?;
     let mut second_run = CollectingReplay::new(runner, seed, fixture, allow_partial)?;
-    let (steps, divergence) = compare_snapshot_streams(
-        || first_run.next_snapshot(),
-        || second_run.next_snapshot(),
-    )?;
+    let (steps, divergence) =
+        compare_snapshot_streams(|| first_run.next_snapshot(), || second_run.next_snapshot())?;
     let first = first_run.finish()?;
     let second = second_run.finish()?;
     Ok(Verification {
@@ -1280,9 +1278,8 @@ mod tests {
         let produced_first = Cell::new(0u64);
         let produced_second = Cell::new(0u64);
         let max_skew = Cell::new(0u64);
-        let make = |sequence: u64, plays: u64| {
-            snapshot(sequence, &format!(r#"{{"plays":{plays}}}"#))
-        };
+        let make =
+            |sequence: u64, plays: u64| snapshot(sequence, &format!(r#"{{"plays":{plays}}}"#));
         let (steps, divergence) = compare_snapshot_streams(
             || {
                 let next = produced_first.get() + 1;
@@ -1304,7 +1301,11 @@ mod tests {
                 }
                 produced_second.set(next);
                 // Diverge early (step 3), reconverge, diverge again late.
-                let plays = if next == 3 || next == N { next + 100 } else { next };
+                let plays = if next == 3 || next == N {
+                    next + 100
+                } else {
+                    next
+                };
                 Ok(Some(make(next, plays)))
             },
         )

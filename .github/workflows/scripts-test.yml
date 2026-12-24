@@ -28,6 +28,36 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run lane DV helper tests (#1047 #1091 #1672 #1891)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_dv_helpers.py' -v
+      - name: Run 408-retry/Maglev/414/501-505 tests (#25960 #25956 #25951 #25893 lane-DS)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_http_408_retry.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_maglev_table.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_414.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_501_505.py' -v
+      - name: Run EDNS0-padding/SET-delivery/trust-bundle/PVC-retention tests (#27288 #27285 #27162 #27093 lane-DT)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_edns0_padding_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc8935_set_delivery.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_cluster_trust_bundle.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_statefulset_pvc_retention.py' -v
+          python3 scripts/edns0_padding_policy.py
+          python3 scripts/rfc8935_set_delivery.py
+      - name: Run farm/cargo-public-dep/expect-lint/privacy-pass tests (#26580 #26575 #26566 #26537 lane-DF)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_farm_versioned_read.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_public_dep_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_expect_lint_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_privacy_pass_batch.py' -v
+      - name: Run atomic-ordering/oci-volume/hpa/sending-queue tests (#26508 #26531 #26510 #26511 lane-DJ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_atomic_ordering_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_oci_image_volume_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_hpa_antithrash_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_sending_queue_batch_check.py' -v
+          python3 scripts/rust_atomic_ordering_audit.py pkgs
       - name: Run kangaroo/waldump/forward/CSI-capacity tests (#27146 #27144 #27143 #27142 lane-CS)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_kangaroo_flash_cache.py' -v
@@ -43,6 +73,9 @@ jobs:
       - name: Run lane CY helper tests (#4604 #5685 #6759 #8575)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_lane_cy_helpers.py' -v
+      - name: Run lane DP helper tests (#1342 #5670 #7079 #9572)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_dp_helpers.py' -v
       - name: Run installer symlink-anchor tests (#24251)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_install_units_symlink_anchor.py' -v
@@ -103,6 +136,12 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc7694_accept_encoding.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_http_cache_vary_audit.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_otel_memory_limiter_lint.py' -v
+      - name: Run PKIX/FDS/k8sevents/NXDOMAIN tests (#27329 #27328 #27322 #27320 lane-CQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pkix_path_validation.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fds_storage_architecture.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_k8sevents_receiver.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_nxdomain_synthesis.py' -v
       - name: Run DPoP/JSONPath/json-seq/ACME tests (#25957 #25958 #25873 #25872 lane-CM)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9449_dpop.py' -v
@@ -114,6 +153,15 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_otel_nop_exporter_guard.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_namespace_lint.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_dns_srv_resolver.py' -v
+      - name: Run FFI/sys-crate/condvar/toleration audit tests (#26942 #26939 #24736 #27321 lane-CZ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_ffi_unwind_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_sys_crate_link_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_condvar_rwlock_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_toleration_lint.py' -v
+          python3 scripts/ffi_unwind_audit.py pkgs | grep '^count '
+          python3 scripts/sys_crate_link_audit.py pkgs | grep '^count '
+          python3 scripts/condvar_rwlock_audit.py pkgs | grep '^count '
       - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
@@ -632,6 +680,24 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_pg_stat_statements_eviction_check.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_k8s_topology_spread_lint.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_pg_trgm_threshold_guard.py' -v
+
+      - name: Run reserve burn guard tests (#8925 lane-DL)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_reserve_burn_guard.py' -v
+
+      - name: Run performance-rank/transport/specialization/deprecation tests (#21481 #21549 #21464 #22041 lane-DM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_performance_rank.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_transport_suitability.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_specialization_manifest.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_deprecation_lifecycle.py' -v
+
+
+      - name: Run linkset/qname-minimisation/EAT/error-reporting tests (#27037 #27039 #27036 #27004 lane-DE)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9264_linkset.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9156_qname_minimisation.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9711_eat.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9567_dns_error_reporting.py' -v
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"
