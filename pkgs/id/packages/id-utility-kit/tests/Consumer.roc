@@ -556,3 +556,24 @@ expect {
         and !Workspace.is_single_calculation(done, "13 m")
         and !Workspace.is_single_calculation(base, "")
 }
+
+## preset saves, loads through the app's own step, and deletes by name.
+expect {
+    base = Workspace.initial(Workspace.default_history_cap)
+    model = { workspace: base, ok: Bool.False, message: "", extra_lines: [] }
+    restore = |m, next, msg| { ..m, workspace: next, ok: Bool.True, message: msg }
+    nothing = WorkspaceCommands.preset(model, ["preset", "save", "a"], "", "", restore)
+    saved = WorkspaceCommands.preset(model, ["preset", "save", "back", "yard"], "12 m", "7 posts", restore)
+    loaded = WorkspaceCommands.preset(saved, ["preset", "load", "back", "yard"], "", "", restore)
+    missing = WorkspaceCommands.preset(saved, ["preset", "del", "front"], "", "", restore)
+    gone = WorkspaceCommands.preset(saved, ["preset", "del", "back", "yard"], "", "", restore)
+    usage = WorkspaceCommands.preset(model, ["preset", "load"], "", "", restore)
+    other = WorkspaceCommands.preset(model, ["preset", "rename"], "", "", restore)
+    !nothing.ok and nothing.message == "Run a calculation before saving a preset."
+        and saved.ok and saved.message == "Saved preset back yard."
+        and loaded.ok and loaded.message == "Loaded preset back yard."
+        and !missing.ok and missing.message == "Preset not found: front."
+        and gone.ok and List.is_empty(Workspace.list_presets(gone.workspace))
+        and usage.message == "Usage: preset load <name>"
+        and other.message == "Use preset save <name>, preset load <name>, preset del <name>, or presets."
+}
