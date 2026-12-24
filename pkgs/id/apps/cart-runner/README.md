@@ -4,9 +4,9 @@ A deterministic, pure integer fixed-tick fantasy-console runner built on `id-rng
 
 ## Controls
 
-- `jump` (`j` / `w`) — leap over low (`#`) and double obstacles.
+- `jump` (`j` / `w` / `x`) — leap over low (`#`) and double obstacles.
 - `slide` (`s`) — duck under high obstacles.
-- `tick` (or `{"cap":"time.tick"}`) — advance one deterministic tick.
+- `tick` (or `{"cap":"time.tick"}`) — advance one deterministic tick. The clock asks for one every 120 ms at speed level 1, and 15 ms sooner at each level up to 75 ms.
 - `reset` (`r` / `restart`) — start a fresh run while preserving `best_score`.
 
 ## Features

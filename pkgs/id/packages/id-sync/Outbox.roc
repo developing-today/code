@@ -1,8 +1,14 @@
 ## Queue typed writes for bounded replay and trim only a confirmed contiguous prefix.
 Outbox := {}.{
-    Queue(payload) := { through : U64, pending : List(payload), capacity : U64 }.{}
+    Queue(payload) := { through : U64, pending : List(payload), capacity : U64 }.{
+        is_eq : Queue(payload), Queue(payload) -> Bool where [payload.is_eq : payload, payload -> Bool]
+        is_eq = |a, b| a.through == b.through and a.pending == b.pending and a.capacity == b.capacity
+    }
     Batch(payload) := { first : U64, items : List(payload) }.{}
-    Entry(payload) := { sequence : U64, item : payload }.{}
+    Entry(payload) := { sequence : U64, item : payload }.{
+        is_eq : Entry(payload), Entry(payload) -> Bool where [payload.is_eq : payload, payload -> Bool]
+        is_eq = |a, b| a.sequence == b.sequence and a.item == b.item
+    }
 
     ## Pending items have contiguous sequence numbers starting after through.
     restore : U64, List(payload), U64 -> Try(Queue(payload), [Full, Exhausted])
