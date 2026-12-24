@@ -3962,6 +3962,23 @@ mod proptests {
             let db_path = dir.path().join("dh-proptest.redb");
             let expected_seq = {
                 let store = DefaultHomeStore::open(&db_path, None).unwrap();
+                store
+                    .load_or_seed(DefaultHomeSnapshot {
+                        qotd_quotes: Vec::new(),
+                        stream_entries: Vec::new(),
+                        next_stream_id: 1,
+                        sessions: Vec::new(),
+                        next_session_num: 1,
+                        scoped_hashes: BTreeMap::new(),
+                        carrier_signing_key_bytes: [0; 32],
+                        tofu_pins: BTreeMap::new(),
+                        revoked_caps: BTreeSet::new(),
+                        recommendation_edges: Vec::new(),
+                        route_states: BTreeMap::new(),
+                        journal_seq: 0,
+                        journal_head_hash: [0; 32],
+                    })
+                    .unwrap();
                 store.save_route_state(&route, &payload).unwrap();
                 prop_assert_eq!(store.load_route_state(&route).unwrap(), Some(payload.clone()));
                 store.verify_journal().unwrap()

@@ -895,12 +895,12 @@ mod proptests {
             sort in arb_sort(),
             sub in "[a-z0-9.+-]{1,24}",
             bytes in prop::collection::vec(any::<u8>(), 0..=256),
-            w in prop::option::of(1_u32..=8192),
-            h in prop::option::of(1_u32..=8192),
+            dims in prop::option::of((1_u32..=8192, 1_u32..=8192)),
             dur in prop::option::of(0_u64..=3_600_000),
             created_at in any::<u64>(),
         ) {
             let mime = media_type_for(sort, &sub);
+            let (w, h) = dims.map_or((None, None), |(w, h)| (Some(w), Some(h)));
             let (width, height, duration_ms) = match sort {
                 MediaSort::Image => (w, h, None),
                 MediaSort::Audio => (None, None, dur),
