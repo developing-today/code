@@ -826,7 +826,7 @@ function isPublicArcadeCabinet(o) {
   if (Number.isFinite(o.x) && Number.isFinite(o.y)) {
     // Exclude Backroom, Den, and Locked Office footprints.
     if (o.x >= -72 && o.x < 840 && o.y >= 220 && o.y < 1840) return false
-    if (o.x >= 1900 && o.x <= 3072 && o.y >= 220 && o.y < 1300) return false
+    if (o.x >= 840 && o.x <= 3072 && o.y >= 220 && o.y < 1300) return false
   }
   return true
 }
@@ -1632,8 +1632,10 @@ if (HAS_DOM) {
     ctx.setTransform(scale,0,0,scale,dx+swayDx,dy+swayDy)
     ctx.imageSmoothingEnabled=false;ctx.fillStyle='#130e22';ctx.fillRect(x-w/2-2,y-h/2-2,w+4,h+4)
     const scene=[ctx,x,y,w,h]
+    const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
+    const hideBackroom=shroudAlpha>=1
     const showWarehouse=shouldDrawWarehouse(player)&&y-h/2<=220&&x+w/2> -WAREHOUSE_HALF_W
-    if(y+h/2>=220)hotel.draw(...scene)
+    if(y+h/2>=220)hotel.draw(...scene,{hideBackroom})
     const wh=showWarehouse?collectWarehouseProps(tube,x,y,w,h):{floor:[],props:[]}
     const timeSec=time/1000
     if(showWarehouse){
@@ -1642,7 +1644,7 @@ if (HAS_DOM) {
     }
     const visible=o=>Math.abs(x-o.x)<w/2+(o.w||0)/2+110&&Math.abs(y-o.y)<h/2+(o.h||0)/2+160
     const actors=[...(!api.online()&&hide?[]:api.people().filter(visible)),player].map(o=>seatedActor(o,hotel.objects))
-    const drawables=y+h/2>=180?hotel.objects.filter(visible):[]
+    const drawables=y+h/2>=180?hotel.objects.filter(o=>visible(o)&&(!hideBackroom||!o.backroomOnly)):[]
     const warehouseProps=wh.props.map(o=>({...o,_warehouse:true}))
     // Always draw atmo.draw() so loose soccer balls north of y=220 render in the Warehouse (#27723).
     // Skylights, weather, and indoor light stay strictly behind y>=220 in atmo.effects().
@@ -1680,14 +1682,14 @@ if (HAS_DOM) {
         continue
       }
       if(o.id===player.id&&tube.riding())continue
+      if(o.id!==player.id&&isBackroomShrouded(o,shroudAlpha))continue
       const syncState=o.id===player.id?'live':resolveSyncState(o,api.online())
       ctx.save()
       if(syncState!=='live')applyGrayscale(ctx)
       if(o.id!==player.id&&o.ride){tube.drawRemote(ctx,o,sprites.avatar);ctx.restore();continue}
       sprites.avatar(ctx,{...o,syncState,stride:o===player?travel.stride():undefined});ctx.restore()
     }
-    const shroudAlpha=backroomShroudAlpha({playerX:player.x,playerY:player.y,camX:x,viewW:w,reducedMotion:reduced})
-    if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>230&&y-h/2<1830){
+    if(shroudAlpha>0&&x+w/2>-62&&x-w/2<830&&y+h/2>154&&y-h/2<1852){
       hotel.coverInterior(...scene,shroudAlpha)
     }
     if(tube.riding())tube.drawRide(ctx,(c,px,py)=>sprites.avatar(c,{...player,x:px,y:py}))

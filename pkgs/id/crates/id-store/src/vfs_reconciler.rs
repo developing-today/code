@@ -187,7 +187,7 @@ pub fn reconcile(
         )
         .map_err(ReconcileError::Run)?;
         report.snapshots_folded = outcome.folded;
-        report.signals += outcome.signals;
+        report.signals = report.signals.saturating_add(outcome.signals);
     }
 
     // Step 2: missed tombstones; the ones behind the cursor are
@@ -205,7 +205,7 @@ pub fn reconcile(
         )
         .map_err(ReconcileError::Run)?;
         report.tombstones_folded = outcome.folded;
-        report.signals += outcome.signals;
+        report.signals = report.signals.saturating_add(outcome.signals);
     }
 
     // Step 3: seal when the unsealed records reach the threshold.
@@ -249,9 +249,9 @@ fn missed_snapshots(
         };
         by_id.insert(id.content_id().to_string(), envelope);
     }
-    let Some(head) = by_id
-        .values()
-        .max_by_key(|envelope| envelope.body.generation)
+    let Some((head_id, head)) = by_id
+        .iter()
+        .max_by_key(|(_, envelope)| envelope.body.generation)
     else {
         return Ok(Vec::new());
     };
@@ -261,7 +261,11 @@ fn missed_snapshots(
     let head_generation = head.body.generation;
 
     // Walk parents back from the head until the folded head (or
-    // genesis, when nothing has folded).
+    // genesis, when nothing has folded). Track visited snapshot IDs
+    // so a cyclic parent chain fails closed as `BrokenChain` rather
+    // than looping until OOM.
+    let mut visited: BTreeSet<String> = BTreeSet::new();
+    visited.insert(head_id.clone());
     let mut missing: Vec<SidecarEnvelopeV1> = Vec::new();
     let mut current = head.clone();
     loop {
@@ -278,6 +282,9 @@ fn missed_snapshots(
                 let parent_text = parent_id.content_id().to_string();
                 if folded_head.as_deref() == Some(parent_text.as_str()) {
                     break;
+                }
+                if !visited.insert(parent_text.clone()) {
+                    return Err(ReconcileError::BrokenChain { head_generation });
                 }
                 let Some(parent_envelope) = by_id.get(&parent_text) else {
                     return Err(ReconcileError::BrokenChain { head_generation });

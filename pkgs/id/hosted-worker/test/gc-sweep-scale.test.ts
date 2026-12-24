@@ -113,3 +113,50 @@ test("GcSweeper creates grace-deadline index and reports candidateCounts / dueCa
     assert.deepEqual(a.dbsReverified, ["db-a", "db-b"]);
   }
 });
+
+test("GcSweeper.mark uses a single batched gc_candidate SELECT regardless of unreferenced count", () => {
+  const gcDb = makeDbSql();
+  const idxDb = makeDbSql();
+  const refDb = makeDbSql();
+
+  let candidateSelects = 0;
+  const countingSql = {
+    exec(query: string, ...params: unknown[]) {
+      if (/^\s*select\b/i.test(query) && /\bgc_candidate\b/i.test(query)) {
+        candidateSelects++;
+      }
+      return gcDb.sql.exec(query, ...params);
+    },
+  };
+
+  const store = new ReferenceStore(refDb.sql, { dbId: "db-a", partition: US_PRIVATE });
+  const index = new ReferenceIndex(idxDb.sql, { partition: US_PRIVATE });
+  const adapter = makeAdapter();
+  const sweeper = new GcSweeper(countingSql, {
+    partition: US_PRIVATE,
+    locator: "r2/us-private",
+    index,
+    adapter,
+  });
+  store.ensureSchema();
+  index.ensureSchema();
+  sweeper.ensureSchema();
+
+  for (let i = 0; i < 25; i++) {
+    const cid = i.toString(16).padStart(2, "0").repeat(32);
+    index.notePublished(cid, "r2/us-private", { now: T0 });
+    const { row } = store.createReference({ contentId: cid, refClass: "standard", createdBy: WRITER, now: T0 });
+    store.removeReference(row.reference_id, { actor: WRITER, now: at(1000) });
+  }
+  index.consume(store, { now: at(1000) });
+
+  candidateSelects = 0;
+  const first = sweeper.mark({ now: at(2000) });
+  assert.equal(first.marked.length, 25);
+  assert.equal(candidateSelects, 1, "first mark pass should issue exactly one gc_candidate SELECT");
+
+  candidateSelects = 0;
+  const second = sweeper.mark({ now: at(3000) });
+  assert.equal(second.marked.length, 0);
+  assert.equal(candidateSelects, 1, "repeat mark pass should issue exactly one gc_candidate SELECT");
+});

@@ -44,7 +44,7 @@ changing state.
 While running, `wants(model)` subscribes to a 10 Hz host tick:
 
 ```json
-{"v":1,"subscribe":["time.tick:100"],"requests":[]}
+{ "v": 1, "subscribe": ["time.tick:100"], "requests": [] }
 ```
 
 While paused, `wants(model)` returns `{"v":1,"subscribe":[],"requests":[]}`.

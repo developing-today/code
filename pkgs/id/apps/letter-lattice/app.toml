@@ -2,7 +2,7 @@
 id = "letter-lattice"
 name = "Letter Lattice"
 version = "0.1.0"
-description = "Seeded 4x4 Letter Lattice: chain touching letter dice into words of three or more letters against a bundled word list, with typed or traced words, length scoring, a 3-minute clock and a missed-words reveal, on web, stdio and roc-world."
+description = "Seeded 4x4 Letter Lattice: chain touching letter dice into words of three or more letters against a bundled word list, with typed or traced words, length scoring, a 3-minute clock and a missed-words reveal, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
 primary_genre = "indie"
 genres = ["indie", "strategy"]
 

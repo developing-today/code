@@ -31,15 +31,16 @@ One security boundary is mandatory for any repository adopting nextest in late 2
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | `cargo-nextest` | Built-in `cargo test` (`libtest`) | Engineering Trade-Off |
-| :--- | :--- | :--- | :--- |
-| Isolation | Process-per-test | Thread-per-test inside 1 binary process | Eliminates cross-test global state & env races, but breaks tests assuming shared in-process singletons |
-| Doctests | Not supported natively | Supported (`cargo test --doc`) | CI must run `cargo test --doc` as a separate step ([CheckOps](https://checkops.com/tools/cargo-nextest)) |
-| Startup overhead | Higher per tiny unit test (`fork`/`exec`) | Near-zero per test | Net win on large workspaces/slow integration tests; slight overhead on thousands of sub-millisecond unit tests |
-| Cross-machine CI | `.tar.zst` archives + `slice:m/n` or `hash:m/n` | Manual target copying / ad-hoc filters | Eliminates redundant compilation on GPU/ARM/Nix test runners |
-| Security boundary | `RUSTSEC-2026-0412` in `0.9.125–0.9.149` | No portable rerun archive surface | Must pin `nextest-version = "0.9.150"`+ in `.config/nextest.toml` |
+| Dimension         | `cargo-nextest`                                 | Built-in `cargo test` (`libtest`)       | Engineering Trade-Off                                                                                          |
+| :---------------- | :---------------------------------------------- | :-------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
+| Isolation         | Process-per-test                                | Thread-per-test inside 1 binary process | Eliminates cross-test global state & env races, but breaks tests assuming shared in-process singletons         |
+| Doctests          | Not supported natively                          | Supported (`cargo test --doc`)          | CI must run `cargo test --doc` as a separate step ([CheckOps](https://checkops.com/tools/cargo-nextest))       |
+| Startup overhead  | Higher per tiny unit test (`fork`/`exec`)       | Near-zero per test                      | Net win on large workspaces/slow integration tests; slight overhead on thousands of sub-millisecond unit tests |
+| Cross-machine CI  | `.tar.zst` archives + `slice:m/n` or `hash:m/n` | Manual target copying / ad-hoc filters  | Eliminates redundant compilation on GPU/ARM/Nix test runners                                                   |
+| Security boundary | `RUSTSEC-2026-0412` in `0.9.125–0.9.149`        | No portable rerun archive surface       | Must pin `nextest-version = "0.9.150"`+ in `.config/nextest.toml`                                              |
 
 ### Key Failure Modes
+
 - **Argument Injection via Untrusted Portable Recordings (`RUSTSEC-2026-0412`)**: Versions `0.9.125–0.9.149` stored build scope arguments verbatim and passed them directly to Cargo on `--rerun`, exposing `--config` keys (`build.rustc-wrapper`, `target.*.runner`, `env.*`, `source.*.replace-with`) before any test executed—even on warm caches. `0.9.150` replaced raw argument forwarding with structured build-scope fields joined to explicit flags (`--package=<value>`) and invalidated pre-`0.9.150` recordings ([RUSTSEC-2026-0412](https://rustsec.org/advisories/RUSTSEC-2026-0412.html)).
 - **Shared In-Process Fixture Breakage**: Integration suites that initialize a process-wide lazy static DB pool or port registry once per binary will re-initialize it in every test process under nextest; use nextest's `setup-scripts` or test groups (`max-threads`) to serialize external resources.
 - **Hidden Doctest Blind Spot**: Switching CI from `cargo test` to `cargo nextest run` silently drops doctests unless `cargo test --doc` is preserved.

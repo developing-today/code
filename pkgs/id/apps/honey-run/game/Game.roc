@@ -1,5 +1,6 @@
 import lib.RocJson
 import lib.RocText
+import kit.Tape
 
 # A chain is the ordered list of fresh blooms since the last deposit.
 Model : {
@@ -196,8 +197,7 @@ snapshot : Model -> Str
 snapshot = |m| "H1${m.shift.to_str()}${m.pending}${m.tape}"
 
 play : Model, Str -> Model
-play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |m, b| tick(queue(m, RocText.text_of([b]))))
+play = |start, tape| Tape.play(start, tape, |m, key| tick(queue(m, key)))
 
 restore : Str -> Model
 restore = |text| {

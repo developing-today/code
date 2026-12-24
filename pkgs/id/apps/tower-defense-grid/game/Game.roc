@@ -2,6 +2,7 @@ import lib.RocCap
 import kit.Record
 import kit.Tape
 import rng.Rng
+import lib.RocList
 
 # Tower Defense: hold a grid against six waves of walkers.
 #
@@ -83,9 +84,6 @@ max_path = 900
 seed_count : U64
 seed_count = 90
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
 ## ---- routing -------------------------------------------------------------------
 
 ## Up, right, down, left: the order walkers try their next square in.
@@ -145,10 +143,7 @@ blockers = |m| List.concat(m.rocks, List.map(m.towers, |t| t.cell))
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 place_rocks : U64, List(U64) -> List(U64)
 place_rocks = |rng, rocks|
@@ -212,7 +207,7 @@ near : U64, U64, U64 -> Bool
 near = |a, b, r| gap(a % columns, b % columns) <= r and gap(a / columns, b / columns) <= r
 
 tower_slot : Model, U64 -> U64
-tower_slot = |m, c| List.fold(indices(List.len(m.towers)), missing, |found, i| {
+tower_slot = |m, c| List.fold(RocList.indices(List.len(m.towers)), missing, |found, i| {
     t = List.get(m.towers, i) ?? { cell: far, level: 0 }
     if found == missing and t.cell == c { i } else { found }
 })
@@ -268,7 +263,7 @@ shoot = |acc, t, beat, dist|
     if t.level == 1 and beat % 2 == 1 {
         acc
     } else {
-        aim = List.fold(indices(List.len(acc.foes)), missing, |best, i| {
+        aim = List.fold(RocList.indices(List.len(acc.foes)), missing, |best, i| {
             f = List.get(acc.foes, i) ?? { cell: 0, hp: 0 }
             closer = best == missing or distance(dist, f.cell) < distance(dist, (List.get(acc.foes, best) ?? f).cell)
             if near(t.cell, f.cell, reach(t.level)) and closer { i } else { best }
@@ -278,7 +273,7 @@ shoot = |acc, t, beat, dist|
         } else {
             hit = List.get(acc.foes, aim) ?? { cell: 0, hp: 0 }
             if hit.hp <= damage(t.level) {
-                rest = List.fold(indices(List.len(acc.foes)), [], |kept, i| if i == aim { kept } else { List.append(kept, List.get(acc.foes, i) ?? hit) })
+                rest = List.fold(RocList.indices(List.len(acc.foes)), [], |kept, i| if i == aim { kept } else { List.append(kept, List.get(acc.foes, i) ?? hit) })
                 { foes: rest, gold: acc.gold + 3, kills: acc.kills + 1 }
             } else {
                 foes = List.set(acc.foes, aim, { ..hit, hp: hit.hp - damage(t.level) }) ?? acc.foes
@@ -380,7 +375,7 @@ square = |m, path_cells, p| {
 board : Model -> Str
 board = |m| {
     path_cells = route(m)
-    Str.join_with(List.map(indices(rows), |y| Str.join_with(List.map(indices(columns), |x| square(m, path_cells, y * columns + x)), "")), "\n")
+    Str.join_with(List.map(RocList.indices(rows), |y| Str.join_with(List.map(RocList.indices(columns), |x| square(m, path_cells, y * columns + x)), "")), "\n")
 }
 
 under_cursor : Model -> Str

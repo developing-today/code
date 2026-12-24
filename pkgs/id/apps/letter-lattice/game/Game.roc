@@ -1,5 +1,6 @@
 import lib.RocJson
 import rng.Rng
+import midway.HistorySave
 
 # Letter Lattice: a seeded 4x4 grid of letter dice. Players find words of three
 # or more letters by chaining dice that touch (sideways or diagonally), using
@@ -379,9 +380,6 @@ hash = |model| {
     List.fold(words, Rng.step(U64.bitwise_xor(model.puzzle, 6364136223846793005)), |h, w| Rng.step(U64.bitwise_xor(h, w)))
 }
 
-json_strings : List(Str) -> RocJson
-json_strings = |items| RocJson.Array(List.map(items, |item| RocJson.String(item)))
-
 ## Public records hold the board and the round; the word list for the board
 ## appears only once the round is over.
 records : Model -> Str
@@ -392,16 +390,16 @@ records = |model| {
         { key: "app_id", value: RocJson.String("letter-lattice") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "board", value: RocJson.String(model.puzzle.to_str()) },
-        { key: "grid", value: json_strings(rows) },
+        { key: "grid", value: RocJson.from_strings(rows) },
         { key: "path", value: RocJson.String(path_word(model)) },
-        { key: "path_cells", value: json_strings(List.map(model.path, die_name)) },
-        { key: "found", value: json_strings(model.found) },
+        { key: "path_cells", value: RocJson.from_strings(List.map(model.path, die_name)) },
+        { key: "found", value: RocJson.from_strings(model.found) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
         { key: "seconds_left", value: RocJson.Number(model.seconds.to_str()) },
         { key: "misses", value: RocJson.Number(model.misses.to_str()) },
         { key: "over", value: RocJson.Bool(model.over) },
         { key: "words_total", value: RocJson.Number(List.len(model.words).to_str()) },
-        { key: "missed_words", value: json_strings(missed(model)) },
+        { key: "missed_words", value: RocJson.from_strings(missed(model)) },
         { key: "message", value: RocJson.String(model.message) },
         { key: "view_grid", value: RocJson.String(Str.join_with(grid_lines(model), "\n")) },
         { key: "hash", value: RocJson.String(hash(model).to_str()) },
@@ -419,29 +417,10 @@ records = |model| {
 ## Canonical complete state: the seed and every accepted command, plus the
 ## hash, which must agree with a replay of the commands.
 snapshot : Model -> Str
-snapshot = |model| encode(RocJson.Object([
-    { key: "version", value: RocJson.Number("1") },
-    { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-    { key: "history", value: RocJson.Array(List.map(model.history, |step| RocJson.String(step))) },
-    { key: "hash", value: RocJson.String(hash(model).to_str()) },
-]))
+snapshot = |model| HistorySave.write(model.seed, model.history, hash(model))
 
 restore : Str -> Model
-restore = |text| match RocJson.decode(text) {
-    Ok(doc) => {
-        fields_valid = List.all(["version", "seed", "history", "hash"], |key| has_field(doc, key))
-        numbers_valid = has_numeric_field(doc, "version") and has_numeric_field(doc, "seed")
-        history = strings_field(doc, "history")
-        replay = List.fold(history, { model: init(number_field(doc, "seed")), ok: Bool.True }, |acc, step| {
-            next = update(acc.model, 0, step)
-            { model: next, ok: acc.ok and next != acc.model }
-        })
-        rebuilt = replay.model
-        valid = fields_valid and numbers_valid and has_array_field(doc, "history") and number_field(doc, "version") == 1 and replay.ok and rebuilt.history == history and hash(rebuilt).to_str() == string_field(doc, "hash")
-        if valid { rebuilt } else { init(0) }
-    }
-    Err(_) => init(0)
-}
+restore = |text| HistorySave.restore(text, init, |m, line| update(m, 0, line), |m| m.history, hash)
 
 # --- small helpers -------------------------------------------------------------------
 
@@ -450,7 +429,6 @@ lower_ascii = |text| bytes_to_str(List.map(Str.to_utf8(text), |b| if b >= 65 and
 
 encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
-has_field = |json, key| match RocJson.get(json, key) { Ok(_) => Bool.True Err(_) => Bool.False }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
 string_field = |json, key| string_value(field(json, key))
 bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
@@ -458,11 +436,8 @@ has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
     Err(_) => Bool.False
 }
-has_array_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(_) => Bool.True Err(_) => Bool.False }
 number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
 number_field = |json, key| number_value(field(json, key))
-strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
-
 
 # --- tests -------------------------------------------------------------------------
 
@@ -549,7 +524,6 @@ expect {
     m = init(0)
     List.all(["", "e1", "a5", "ab", "a1 b2", "x7y", "enter", "back", "clear", "reset", "fly!", "abcdefghijklmnopq", "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"primary\",\"is_click\":true,\"x\":1,\"y\":3}"], |bad| update(m, 0, bad) == m)
 }
-
 
 ## The bundled word list: 3158 common English words of three to seven letters,
 ## in upper case and sorted. Command words (new, end, back, clear, reset)

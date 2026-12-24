@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## whiteboard: a shared board of sticky notes, frames and labelled links.
 ##
@@ -158,7 +159,7 @@ stdio_update : Model, Str -> Model
 stdio_update = |model, raw| {
     cmd = Line.parse_line(raw)
     if cmd.command == "as" {
-        n = parse_u64_or(arg(words(cmd.raw), 1), 0)
+        n = RocText.digits_u64_or(arg(words(cmd.raw), 1), 12, 0)
         if n >= 1 and n <= 99 {
             { ..model, me: n, steps: model.steps + 1, last_msg: "VIEWER p${U64.to_str(n)}" }
         } else {
@@ -203,8 +204,8 @@ local_op = |model, pid, ws| {
 ## times, and rebuild the board from the whole log.
 handle_ingest : Model, List(Str) -> Model
 handle_ingest = |model, ws| {
-    clock = parse_u64_or(arg(ws, 1), 0)
-    pid = parse_u64_or(arg(ws, 2), 0)
+    clock = RocText.digits_u64_or(arg(ws, 1), 12, 0)
+    pid = RocText.digits_u64_or(arg(ws, 2), 12, 0)
     line = rest_text(ws, 3)
     op = { clock: clock, pid: pid, line: line }
     if !op_ok(clock, pid, line) {
@@ -586,8 +587,8 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
 parse_op : Str -> { ok : Bool, op : Op }
 parse_op = |text| {
     ws = words(Line.format_line(text))
-    clock = parse_u64_or(arg(ws, 0), 0)
-    pid = parse_u64_or(arg(ws, 1), 0)
+    clock = RocText.digits_u64_or(arg(ws, 0), 12, 0)
+    pid = RocText.digits_u64_or(arg(ws, 1), 12, 0)
     line = rest_text(ws, 2)
     { ok: op_ok(clock, pid, line), op: { clock: clock, pid: pid, line: line } }
 }
@@ -630,19 +631,13 @@ restore = |raw| match RocJson.decode(raw) {
 # --- Helpers -------------------------------------------------------------------
 
 shout : Str -> Str
-shout = |word| bytes_to_str(List.map(Str.to_utf8(word), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
+shout = |word| RocText.text_of(List.map(Str.to_utf8(word), |b| if b >= 97 and b <= 122 { b - 32 } else { b }))
 
 holds_str : List(Str), Str -> Bool
 holds_str = |list, x| List.any(list, |y| y == x)
 
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
@@ -656,18 +651,6 @@ digits = |bytes, start, count| {
                 { ok: Bool.False, value: 0 }
             }
         })
-    }
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |text, fallback| {
-    bytes = Str.to_utf8(text)
-    len = List.len(bytes)
-    if len == 0 or len > 12 {
-        fallback
-    } else {
-        parsed = digits(bytes, 0, len)
-        if parsed.ok { parsed.value } else { fallback }
     }
 }
 

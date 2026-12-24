@@ -1,6 +1,7 @@
 import lib.Ui
 import lib.Line
 import lib.RocJson
+import lib.RocText
 
 ## Lynx/w3m-Style Semantic TUI & Sanitized HTML Viewer.
 ##
@@ -191,7 +192,7 @@ cmd_open = |model, raw_path| {
 
 cmd_follow : Model, Str -> Model
 cmd_follow = |model, raw_idx| {
-    n = parse_u64_or(trim_str(Line.sanitize(raw_idx)), 0)
+    n = RocText.digits_u64_or(trim_str(Line.sanitize(raw_idx)), 19, 0)
     if n < 1 or n > 9 or n > List.len(model.doc.links) {
         with_msg(model, "ERR invalid_link_index=${U64.to_str(n)}")
     } else {
@@ -580,7 +581,7 @@ handle_open_tag = |tag, attrs, acc| {
 handle_close_tag : Str, SanitizeAcc -> SanitizeAcc
 handle_close_tag = |tag, acc| {
     if tag == "a" and acc.in_anchor {
-        label = collapse_spaces(Line.sanitize(bytes_to_str(acc.anchor_buf)))
+        label = collapse_spaces(Line.sanitize(RocText.text_of(acc.anchor_buf)))
         final_label = if label == "" { acc.anchor_href } else { label }
         next_idx = List.len(acc.links) + 1
         lnk : HtmlLink
@@ -614,7 +615,7 @@ handle_close_tag = |tag, acc| {
             neutralized_urls: acc.neutralized_urls,
         }
     } else if tag == "h1" and acc.in_h1 {
-        h1_text = collapse_spaces(Line.sanitize(bytes_to_str(acc.h1_buf)))
+        h1_text = collapse_spaces(Line.sanitize(RocText.text_of(acc.h1_buf)))
         next_title = if acc.title == "" and h1_text != "" { h1_text } else { acc.title }
         next_lines = if h1_text == "" { acc.lines } else { List.append(acc.lines, "# ${h1_text}") }
         {
@@ -718,7 +719,7 @@ append_text_bytes = |acc, seg| {
 
 flush_line : List(Str), List(U8) -> List(Str)
 flush_line = |lines, cur| {
-    text = collapse_spaces(Line.sanitize(bytes_to_str(cur)))
+    text = collapse_spaces(Line.sanitize(RocText.text_of(cur)))
     if text == "" { lines } else { List.append(lines, text) }
 }
 
@@ -784,7 +785,7 @@ parse_tag = |raw_bytes| {
         attrs = if is_close { [] } else { parse_attrs(trimmed, name_end, tlen, []) }
         {
             is_close: is_close,
-            name: bytes_to_str(lowercase_bytes(name_bytes)),
+            name: RocText.text_of(lowercase_bytes(name_bytes)),
             attrs: attrs,
         }
     }
@@ -816,7 +817,7 @@ parse_attrs = |bytes, idx, len, acc| {
         if k_end == s {
             parse_attrs(bytes, s + 1, len, acc)
         } else {
-            key_s = bytes_to_str(lowercase_bytes(List.sublist(bytes, { start: s, len: k_end - s })))
+            key_s = RocText.text_of(lowercase_bytes(List.sublist(bytes, { start: s, len: k_end - s })))
             after_k = skip_ws(bytes, k_end, len)
             if after_k < len and byte_at(bytes, after_k) == 61 {
                 v_start = skip_ws(bytes, after_k + 1, len)
@@ -905,7 +906,7 @@ find_close_tag_pos = |bytes, idx, len, target_lower| {
 }
 
 decode_entities_to_str : List(U8) -> Str
-decode_entities_to_str = |bytes| bytes_to_str(decode_entities_bytes(bytes))
+decode_entities_to_str = |bytes| RocText.text_of(decode_entities_bytes(bytes))
 
 decode_entities_bytes : List(U8) -> List(U8)
 decode_entities_bytes = |bytes| decode_ent_loop(bytes, 0, List.len(bytes), [])
@@ -1052,7 +1053,7 @@ scan_unnamed_loop = |bytes, idx, len| {
             aria = trim_str(find_attr(parsed.attrs, "aria-label", ""))
             lbl = trim_str(find_attr(parsed.attrs, "label", ""))
             extracted = extract_until_close_tag(bytes, next_pos, len, [98, 117, 116, 116, 111, 110])
-            inner_txt = collapse_spaces(Line.sanitize(bytes_to_str(extracted.inner)))
+            inner_txt = collapse_spaces(Line.sanitize(RocText.text_of(extracted.inner)))
             if aria == "" and lbl == "" and inner_txt == "" {
                 Bool.True
             } else {
@@ -1082,7 +1083,7 @@ extract_contrast_clamp = |low| {
             { clamped: Bool.False, requested: "", effective: "" }
         } else {
             tenths = parse_tenths(num_bytes)
-            req_s = bytes_to_str(num_bytes)
+            req_s = RocText.text_of(num_bytes)
             if tenths < 45 {
                 { clamped: Bool.True, requested: req_s, effective: "4.5" }
             } else {
@@ -1347,8 +1348,8 @@ split_command_and_rest = |raw| {
             List.sublist(bytes, { start: rest_start, len: len - rest_start })
         }
         {
-            cmd: bytes_to_str(lowercase_bytes(cmd_clean)),
-            rest: bytes_to_str(rest_bytes),
+            cmd: RocText.text_of(lowercase_bytes(cmd_clean)),
+            rest: RocText.text_of(rest_bytes),
         }
     }
 }
@@ -1465,7 +1466,7 @@ collapse_spaces : Str -> Str
 collapse_spaces = |s| {
     bytes = Str.to_utf8(s)
     out = collapse_loop(bytes, 0, List.len(bytes), Bool.True, [])
-    bytes_to_str(trim_ascii_bytes(out))
+    RocText.text_of(trim_ascii_bytes(out))
 }
 
 collapse_loop : List(U8), U64, U64, Bool, List(U8) -> List(U8)
@@ -1488,7 +1489,7 @@ collapse_loop = |bytes, idx, len, prev_sp, acc| {
 }
 
 trim_str : Str -> Str
-trim_str = |s| bytes_to_str(trim_ascii_bytes(Str.to_utf8(s)))
+trim_str = |s| RocText.text_of(trim_ascii_bytes(Str.to_utf8(s)))
 
 trim_ascii_bytes : List(U8) -> List(U8)
 trim_ascii_bytes = |bytes| {
@@ -1509,7 +1510,7 @@ trim_end_idx = |bytes, end| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
@@ -1518,13 +1519,7 @@ bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
 
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 json_str_list_or : RocJson, Str -> List(Str)
 json_str_list_or = |obj, key| match RocJson.get(obj, key) {
@@ -1538,35 +1533,8 @@ json_str_list_or = |obj, key| match RocJson.get(obj, key) {
     Err(_) => []
 }
 
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 { fallback } else { parse_u64_loop(bytes, 0, len, 0, fallback) }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = byte_at(bytes, idx)
-        if b >= 48 and b <= 57 {
-            parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-        } else {
-            fallback
-        }
-    }
-}
-
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Inline expect tests ---
 

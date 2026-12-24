@@ -99,7 +99,7 @@ update = |model, pid, event|
 
 apply_json : Model, RocJson -> Model
 apply_json = |model, doc| {
-    kind = string_field(doc, "kind")
+    kind = RocJson.get_string_or(doc, "kind", "")
     if kind == "Retry" {
         start_with(model.stage, model.stars, model.seed, model.endless, model.adjusted)
     } else if kind == "Descend" {
@@ -413,7 +413,7 @@ move_to = |model, target|
 
 order_stair : Model, RocJson -> Model
 order_stair = |model, doc| {
-    stair = string_field(doc, "stair")
+    stair = RocJson.get_string_or(doc, "stair", "")
     known = stair == "stair_01" or stair == "stair_12"
     already_ordered = List.any(model.work_orders, |order| order.stair == stair)
     already_built = stair_is_built(model, stair)
@@ -424,7 +424,7 @@ order_stair = |model, doc| {
             id: model.next_order_id,
             stair: stair,
             priority: u64_field(doc, "priority"),
-            ready: bool_field(doc, "ready"),
+            ready: RocJson.get_bool_or(doc, "ready", Bool.False),
             completed: Bool.False,
         }
         {
@@ -685,9 +685,9 @@ snapshot = |model| {
 
 restore_order : Model, RocJson -> Model
 restore_order = |model, doc| {
-    status = string_field(doc, "status")
+    status = RocJson.get_string_or(doc, "status", "")
     built = status == "built"
-    stair = string_field(doc, "stair")
+    stair = RocJson.get_string_or(doc, "stair", "")
     order = {
         id: model.next_order_id,
         stair: stair,
@@ -739,8 +739,8 @@ restore = |text| {
                     }
                 } else if ver == 2 {
                     seed = u64_field_or(doc, "seed", 0)
-                    endless = bool_field(doc, "endless")
-                    adjusted = bool_field(doc, "adjusted")
+                    endless = RocJson.get_bool_or(doc, "endless", Bool.False)
+                    adjusted = RocJson.get_bool_or(doc, "adjusted", Bool.False)
                     stage = u64_field(doc, "stage")
                     stars = u64_field(doc, "stars")
                     max_stage = if endless { 999 } else { 12 }
@@ -760,7 +760,7 @@ restore = |text| {
 
 rebuild : Model, RocJson -> Model
 rebuild = |base, doc| {
-    model = match field(doc, "orders") {
+    model = match RocJson.get_or_null(doc, "orders") {
         RocJson.Array(entries) => List.fold(entries, base, restore_order)
         _ => base
     }
@@ -770,7 +770,7 @@ rebuild = |base, doc| {
     clock = u64_field(doc, "clock")
     depth = u64_field(doc, "depth")
     slot = u64_field(doc, "slot")
-    outcome = string_field(doc, "outcome")
+    outcome = RocJson.get_string_or(doc, "outcome", "")
     supply = model.basalt_initial + 2 * count_marks(mined)
     spent = model.basalt_spent + count_marks(lights)
     inaccessible = List.any([0, 1, 2], |d| {
@@ -807,33 +807,12 @@ range_go : U64, U64, List(U64) -> List(U64)
 range_go = |cur, stop_i, acc|
     if cur >= stop_i { acc } else { range_go(cur + 1, stop_i, List.append(acc, cur)) }
 
-field : RocJson, Str -> RocJson
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
-string_field : RocJson, Str -> Str
-string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
-        Ok(text) => text
-        Err(_) => ""
-    }
-
-bool_field : RocJson, Str -> Bool
-bool_field = |value, key|
-    match RocJson.as_bool(field(value, key)) {
-        Ok(found) => found
-        Err(_) => Bool.False
-    }
-
 u64_field : RocJson, Str -> U64
 u64_field = |value, key| u64_field_or(value, key, 255)
 
 u64_field_or : RocJson, Str, U64 -> U64
 u64_field_or = |value, key, fallback|
-    match RocJson.as_number(field(value, key)) {
+    match RocJson.as_number(RocJson.get_or_null(value, key)) {
         Ok(text) =>
             match U64.from_str(text) {
                 Ok(number) => number

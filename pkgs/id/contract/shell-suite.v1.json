@@ -68,8 +68,8 @@
       "statement": {
         "presents": ["event", "module_info", "snapshot", "view"],
         "providers": [],
-        "sends": ["info", "join", "pointer"],
-        "workflow": ["join", "pointer"]
+        "sends": ["info", "input", "join", "paste", "pointer", "resize"],
+        "workflow": ["join", "pointer", "resize", "paste"]
       }
     }
   ],
