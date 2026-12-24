@@ -119,7 +119,7 @@ samples for inspection and do not gate correctness.
   - Functions: `inspect`, `contiguous_through`, `contiguous_in_window`, `advance`, `resume`, `replay_window`, `lag`, `is_caught_up`, `needs_snapshot`, `window_len`.
 - `LogicalClock`
   - Types: `Stamp := { tick : U64, writer : U64 }`.
-  - Functions: `zero`, `advance`, `reserve`, `receive`, `compare`, `is_before`, `is_after`, `max`, `min`, `same_writer`, `is_zero`, `tick_delta`.
+  - Functions: `zero`, `advance`, `reserve`, `receive`, `receive_all` (batch receive strictly after `local` and every remote stamp), `compare`, `is_before`, `is_after`, `max`, `max_all`, `min`, `min_all`, `same_writer`, `is_concurrent_tick` (same tick from distinct writers), `is_zero`, `tick_delta`.
 - `OrderedLog`
   - Functions: `normalize`, `merge`, `merge_all`, `high_water`, `contains_key`, `unique_keys`, `is_sorted`.
 - `Outbox`

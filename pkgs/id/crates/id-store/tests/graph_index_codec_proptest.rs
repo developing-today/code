@@ -3,10 +3,10 @@
 //! (slice A-GRAPH-9125-02, #10234; Track C §1.4, #18437; #4405).
 
 use id_store::graph_index::{
-    AssertionKey, AuthorSeqEntry, IndexError, IndexedTriple, MAX_SUMMARY_BYTES,
-    MAX_TYPE_TAG_BYTES, MAX_WILLOW_PATH_BYTES, Order, Pattern, RetractionEntry, TypeTimeEntry,
-    WILLOW_VALUE_BYTES, WillowEntry, author_seq_key, decode_author_seq, decode_retraction,
-    decode_row, decode_type_time, decode_willow_3d, plan, retraction_key, row_key, type_time_key,
+    AssertionKey, AuthorSeqEntry, IndexError, IndexedTriple, MAX_SUMMARY_BYTES, MAX_TYPE_TAG_BYTES,
+    MAX_WILLOW_PATH_BYTES, Order, Pattern, RetractionEntry, TypeTimeEntry, WILLOW_VALUE_BYTES,
+    WillowEntry, author_seq_key, decode_author_seq, decode_retraction, decode_row,
+    decode_type_time, decode_willow_3d, plan, retraction_key, row_key, type_time_key,
     willow_3d_key, willow_3d_value,
 };
 use proptest::prelude::*;

@@ -26,6 +26,7 @@ pub mod announcement_pkarr;
 pub mod announcement_relay;
 pub mod artifact;
 pub mod bridge;
+pub mod bridge_export;
 pub mod bridge_http;
 pub mod canonical_envelope;
 pub mod chained_message;

@@ -31,7 +31,9 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 async function setup() {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
-  for (const file of readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort()) {
+  for (const file of readdirSync(migrationsDir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort()) {
     db.exec(readFileSync(join(migrationsDir, file), "utf8"));
   }
   for (const statement of PUBLISH_INDEX_SCHEMA_STATEMENTS) db.exec(statement);
@@ -65,19 +67,21 @@ async function setup() {
       return { toArray: () => [] };
     },
   };
-  return { db, sql, key, digest: await sha256Hex(ARTIFACT_BYTES), resetSelects: () => (selectQueries = 0), getSelects: () => selectQueries };
+  return {
+    db,
+    sql,
+    key,
+    digest: await sha256Hex(ARTIFACT_BYTES),
+    resetSelects: () => (selectQueries = 0),
+    getSelects: () => selectQueries,
+  };
 }
 
 function hashOf(n: number): string {
   return n.toString(16).padStart(64, "0");
 }
 
-async function publishOne(
-  s: Awaited<ReturnType<typeof setup>>,
-  n: number,
-  kind: string,
-  ts: string,
-) {
+async function publishOne(s: Awaited<ReturnType<typeof setup>>, n: number, kind: string, ts: string) {
   const input: PublishInput = {
     tenantId: TENANT,
     publisherBindingId: BINDING,
@@ -179,4 +183,86 @@ test("publish consolidates replay probes and short-circuits malformed digests", 
   badInput.artifact.signatureHex = bytesToHex(await s.key.sign(publishPreimage(badInput)));
   const badRes = await publish(s.sql, badInput, { now: () => new Date("2026-12-23T00:11:00.000Z") });
   assert.deepEqual(badRes, { ok: false, reason: "invalid_artifact" });
+});
+
+test("publishIndexStats uses a single SELECT across multiple tenants and retract executes atomically", async () => {
+  const s = await setup();
+  const bindingB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const keyB = await importIdKey(new Uint8Array(32).fill(7));
+  const at = "2026-12-23T00:00:00.000Z";
+  s.db
+    .prepare(
+      "INSERT INTO account (account_id, sub, created_at, state, tier) VALUES ('b', 'sub-b', ?, 'active', 'standard')",
+    )
+    .run(at);
+  s.db
+    .prepare("INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'b', ?, 'active', ?)")
+    .run(bindingB, keyB.publicHex, at);
+  s.db
+    .prepare(
+      "INSERT INTO tenant_db (tenant_id, participant_kind, turso_db_id, turso_db_url, jurisdiction, backend, state, schema_version, created_at) VALUES (?, 'user_hosted', 'db-b', 'https://db-b.turso.io', 'us', 'turso', 'active', 1, ?)",
+    )
+    .run(bindingB, at);
+  s.db
+    .prepare(
+      "INSERT INTO role_grant (binding_id, role, scope, granted_at, granted_by, revoked_at) VALUES (?, 'publisher', ?, ?, 'test', NULL)",
+    )
+    .run(bindingB, bindingB, at);
+  s.db
+    .prepare(
+      "INSERT INTO peer_policy (peer_id, tenant_id, class, operations, relay_granted, scope, policy_version, valid_from, expires_at) VALUES (?, ?, 'fully_trusted', '[\"accept_data\"]', 0, ?, 1, NULL, NULL)",
+    )
+    .run(bindingB, bindingB, bindingB);
+
+  await publishOne(s, 20, "document", "2026-12-23T00:20:00.000Z");
+  await publishOne(s, 21, "note", "2026-12-23T00:21:00.000Z");
+
+  const inputB: PublishInput = {
+    tenantId: bindingB,
+    publisherBindingId: bindingB,
+    contentHash: hashOf(22),
+    kind: "document",
+    artifact: {
+      envelopeId: "env-22",
+      digest: s.digest,
+      artifactBytes: ARTIFACT_BYTES,
+      signerKeyHex: keyB.publicHex,
+      signatureHex: "",
+    },
+  };
+  inputB.artifact.signatureHex = bytesToHex(await keyB.sign(publishPreimage(inputB)));
+  assert.equal((await publish(s.sql, inputB, { now: () => new Date("2026-12-23T00:22:00.000Z") })).ok, true);
+
+  s.resetSelects();
+  const stats = publishIndexStats(s.sql);
+  assert.equal(s.getSelects(), 1);
+  assert.deepEqual(stats, {
+    liveEntries: 3,
+    distinctTenants: 2,
+    byKind: { document: 2, note: 1 },
+  });
+
+  let txCount = 0;
+  const txSql: PublishIndexSql = {
+    exec: s.sql.exec,
+    transaction(fn) {
+      txCount++;
+      return fn();
+    },
+  };
+  const firstRetract = retract(txSql, { publishId: "env-21", publisherBindingId: BINDING });
+  assert.equal(firstRetract.ok, true);
+  assert.equal(txCount, 1);
+
+  const secondRetract = retract(txSql, { publishId: "env-21", publisherBindingId: BINDING });
+  assert.deepEqual(secondRetract, { ok: false, reason: "already_retracted" });
+  assert.equal(txCount, 2);
+
+  s.resetSelects();
+  assert.deepEqual(publishIndexStats(s.sql), {
+    liveEntries: 2,
+    distinctTenants: 2,
+    byKind: { document: 2 },
+  });
+  assert.equal(s.getSelects(), 1);
 });

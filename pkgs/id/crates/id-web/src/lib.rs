@@ -758,9 +758,15 @@ mod blob_upload_limiter_tests {
         assert_eq!(parse_optional_u64_bound("X", None, 4096), Some(4096));
         assert_eq!(parse_optional_u64_bound("X", Some("none"), 4096), None);
         assert_eq!(parse_optional_u64_bound("X", Some(" NONE "), 4096), None);
-        assert_eq!(parse_optional_u64_bound("X", Some("8192"), 4096), Some(8192));
+        assert_eq!(
+            parse_optional_u64_bound("X", Some("8192"), 4096),
+            Some(8192)
+        );
         assert_eq!(parse_optional_u64_bound("X", Some("0"), 4096), Some(4096));
-        assert_eq!(parse_optional_u64_bound("X", Some("bogus"), 4096), Some(4096));
+        assert_eq!(
+            parse_optional_u64_bound("X", Some("bogus"), 4096),
+            Some(4096)
+        );
 
         assert_eq!(parse_positive_usize_env("Y", None, 16), 16);
         assert_eq!(parse_positive_usize_env("Y", Some("32"), 16), 32);

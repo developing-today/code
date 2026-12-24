@@ -1785,7 +1785,10 @@ mod tests {
             first, markdown,
             "linked-image outer destination was not preserved on save"
         );
-        assert_eq!(second, first, "linked-image destination has no save/reopen fixpoint");
+        assert_eq!(
+            second, first,
+            "linked-image destination has no save/reopen fixpoint"
+        );
         let reopened = markdown_to_prosemirror(&first);
         assert_eq!(
             reopened["content"][0]["content"][0]["attrs"]["linkHref"],

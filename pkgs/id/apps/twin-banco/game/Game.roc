@@ -1,5 +1,9 @@
 # Twin Banco. The cards follow the standard third-card tableau.
 # A Bank win on six returns a Bank stake without profit.
+import lib.RocText
+import rng.Rng
+import kit.Tape
+
 Model : {
     seed : U64, rng : U64, chips : U64, rounds : U64,
     player : List(U64), bank : List(U64), trail : Str,
@@ -28,13 +32,8 @@ Draw : { rng : U64, index : U64 }
 
 sample : U64, U64 -> Draw
 sample = |rng, width| {
-    next = (rng * 48271) % 2147483647
-    raw = next - 1
-    if raw >= 2147483646 - (2147483646 % width) {
-        sample(next, width)
-    } else {
-        { rng: next, index: raw % width }
-    }
+    drawn = Rng.park_miller_draw(rng, width) ?? { state: rng, index: 0 }
+    { rng: drawn.state, index: drawn.index }
 }
 
 text_at : List(Str), U64 -> Str
@@ -190,17 +189,11 @@ records = |m| {
     "{\"chips\":${chips},\"rounds\":${rounds},\"app_result\":{\"app_id\":\"twin-banco\",\"result_kind\":\"completion\",\"players\":[\"guest\"],\"outcome\":\"${result}\",\"score\":${chips},\"summary\":\"${chips} fictional chips, ${result}\"}}"
 }
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, as_text([b])))
+play = |m, keys| Tape.play(m, keys, |acc, b| update(acc, 1, b))
 
 seed_value : List(U8) -> U64
-seed_value = |bytes| match U64.from_str(as_text(List.sublist(bytes, { start: 2, len: 11 }))) {
+seed_value = |bytes| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: 2, len: 11 }))) {
     Ok(n) => if n >= 10000000000 { n - 10000000000 } else { 0 }
     Err(_) => 0
 }
@@ -209,7 +202,7 @@ seed_value = |bytes| match U64.from_str(as_text(List.sublist(bytes, { start: 2, 
 # Free cursor motion never extends this log. Rebuild chips by replay.
 digit : U64 -> Str
 digit = |n| match List.get(Str.to_utf8("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_"), n) {
-    Ok(b) => as_text([b])
+    Ok(b) => RocText.text_of([b])
     Err(_) => "?"
 }
 

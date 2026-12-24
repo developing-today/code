@@ -14,8 +14,14 @@ fn in_memory_store_tracks_allocations_and_produces_snapshot() {
         owner_ref: "cur-1".to_owned(),
     };
     store.insert_allocation(alloc.clone()).unwrap();
-    assert_eq!(store.highest_in_range(LedgerKind::Currency), Some(CURRENCY_RANGE_START));
-    assert_eq!(store.allocation(CURRENCY_RANGE_START).unwrap().owner_ref, "cur-1");
+    assert_eq!(
+        store.highest_in_range(LedgerKind::Currency),
+        Some(CURRENCY_RANGE_START)
+    );
+    assert_eq!(
+        store.allocation(CURRENCY_RANGE_START).unwrap().owner_ref,
+        "cur-1"
+    );
     assert!(!store.symbol_taken("issuer-1", "GLD"));
 
     let dup = store.insert_allocation(alloc).unwrap_err();

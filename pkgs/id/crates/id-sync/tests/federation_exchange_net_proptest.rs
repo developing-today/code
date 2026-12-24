@@ -33,7 +33,16 @@ fn arb_envelope() -> impl Strategy<Value = Envelope> {
         any::<u64>(),
     )
         .prop_map(
-            |(signer, verifying_key, signature, scope, payload, payload_digest, event_id, issued_at)| {
+            |(
+                signer,
+                verifying_key,
+                signature,
+                scope,
+                payload,
+                payload_digest,
+                event_id,
+                issued_at,
+            )| {
                 Envelope {
                     signer,
                     verifying_key,
@@ -52,9 +61,8 @@ fn arb_reject_reason() -> impl Strategy<Value = RejectReason> {
     prop_oneof![
         Just(RejectReason::Unsigned),
         Just(RejectReason::UnknownSigner),
-        ("[a-z0-9_-]{1,16}", "[a-z0-9_-]{1,16}").prop_map(|(claimed, bound_to)| {
-            RejectReason::SignerMismatch { claimed, bound_to }
-        }),
+        ("[a-z0-9_-]{1,16}", "[a-z0-9_-]{1,16}")
+            .prop_map(|(claimed, bound_to)| { RejectReason::SignerMismatch { claimed, bound_to } }),
         Just(RejectReason::InvalidSignature),
         Just(RejectReason::SemanticInvalid),
         "[a-z0-9/_-]{1,16}".prop_map(|scope| RejectReason::NotAuthorized { scope }),

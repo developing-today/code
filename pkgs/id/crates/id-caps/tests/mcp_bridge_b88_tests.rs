@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_caps::mcp_bridge::{
-    BridgeError, BridgeSession, FORBIDDEN_TOOL_NAMES, v1_tool_definitions,
-};
+use id_caps::mcp_bridge::{BridgeError, BridgeSession, FORBIDDEN_TOOL_NAMES, v1_tool_definitions};
 
 #[test]
 fn v1_tool_definitions_are_non_empty_and_exclude_forbidden_names() {

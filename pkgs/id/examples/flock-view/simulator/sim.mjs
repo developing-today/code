@@ -1,3 +1,5 @@
+// Pure-JS browser UI controller for `engine.mjs`/`render.mjs`/`saves.mjs`/`thread.mjs`;
+// invokes no Wasm guest ABI exports (see `../../roc-web-wasm/ABI.md` for ABI v1).
 import {createFlock,resetFlock,resizeFlock,stepScene,settleScene,WIDTH,HEIGHT,MAX_BIRDS,MAX_FLOCKS,MAX_CENTERS} from "./engine.mjs";
 import {renderer} from "./render.mjs";
 import {encode,decode,MAX_BYTES,getSave,listSaves,deleteSave,putSave} from "./saves.mjs";

@@ -45,13 +45,19 @@ fn enforces_author_admission_and_provenance_uniqueness() {
     // Publishing a different payload under the same (author, name, version) triggers ProvenanceViolation.
     let v1b = build(&allowed, "app", 1, b"\0asm\x01\0\0\0 a2");
     let conflict = reg.publish(&v1b).unwrap_err();
-    assert!(matches!(conflict, RegistryError::ProvenanceViolation { .. }));
+    assert!(matches!(
+        conflict,
+        RegistryError::ProvenanceViolation { .. }
+    ));
 
     // Unpublish with valid author signature prevents republishing the withdrawn hash.
     let sig = sign_unpublish(&m1.content_hash, &allowed);
     reg.unpublish(&m1.content_hash, &sig).unwrap();
     assert!(reg.is_empty());
-    assert!(matches!(reg.publish(&v1a), Err(RegistryError::Withdrawn(_))));
+    assert!(matches!(
+        reg.publish(&v1a),
+        Err(RegistryError::Withdrawn(_))
+    ));
 }
 
 #[test]
@@ -59,9 +65,20 @@ fn detects_provenance_conflicts_across_records() {
     let author = SigningKey::from_bytes(&[29_u8; 32]);
     let mut r1 = Registry::in_memory(AdmitAll);
     let mut r2 = Registry::in_memory(AdmitAll);
-    let a = r1.publish(&build(&author, "dup", 2, b"\0asm\x01\0\0\0 x")).unwrap();
-    let b = r2.publish(&build(&author, "dup", 2, b"\0asm\x01\0\0\0 y")).unwrap();
+    let a = r1
+        .publish(&build(&author, "dup", 2, b"\0asm\x01\0\0\0 x"))
+        .unwrap();
+    let b = r2
+        .publish(&build(&author, "dup", 2, b"\0asm\x01\0\0\0 y"))
+        .unwrap();
     let conflicts = provenance_conflicts(&[a, b]);
     assert_eq!(conflicts.len(), 1);
-    assert_eq!(r1.list(&ListQuery { author: None, name: Some("dup".to_owned()) }).len(), 1);
+    assert_eq!(
+        r1.list(&ListQuery {
+            author: None,
+            name: Some("dup".to_owned())
+        })
+        .len(),
+        1
+    );
 }

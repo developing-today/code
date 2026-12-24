@@ -17,10 +17,14 @@ fn export_only_manifest_marks_degraded_and_carries_identities() {
     assert!(!IdentityGuarantee::DegradedContentHashPath.is_full());
 
     let mut files = BTreeMap::new();
-    files.insert("Notes.md".to_owned(), b"# Notes
+    files.insert(
+        "Notes.md".to_owned(),
+        b"# Notes
 
 Body
-".to_vec());
+"
+        .to_vec(),
+    );
     let archive = ExportArchive::from_files(files).unwrap();
 
     let mut first = export_only_manifest("ws-exp".to_owned(), &archive).unwrap();
