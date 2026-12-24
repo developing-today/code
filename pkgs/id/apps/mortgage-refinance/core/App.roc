@@ -46,9 +46,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Both loans are fixed-rate with monthly payments of principal and interest; taxes and insurance are left out. ${help}", { reset: init, example, apply })
 
@@ -69,7 +66,7 @@ fail : Model, Str -> Model
 fail = |model, message| { ..model, ok: Bool.False, message }
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match arg(words, 0) {
+apply = |model, words| match Commands.arg(words, 0) {
     "refi" => refi(model, words)
     _ => fail(model, help)
 }
@@ -78,12 +75,12 @@ apply = |model, words| match arg(words, 0) {
 refi : Model, List(Str) -> Model
 refi = |model, words| {
     count = List.len(words)
-    balance = money(arg(words, 1))
-    old_rate = number(arg(words, 2), 3)
-    new_rate = number(arg(words, 3), 3)
-    costs = money(arg(words, 4))
-    years_left = if count >= 6 { number(arg(words, 5), 0) } else { 30 }
-    new_years = if count == 7 { number(arg(words, 6), 0) } else { years_left }
+    balance = money(Commands.arg(words, 1))
+    old_rate = number(Commands.arg(words, 2), 3)
+    new_rate = number(Commands.arg(words, 3), 3)
+    costs = money(Commands.arg(words, 4))
+    years_left = if count >= 6 { number(Commands.arg(words, 5), 0) } else { 30 }
+    new_years = if count == 7 { number(Commands.arg(words, 6), 0) } else { years_left }
     if count < 5 or count > 7 {
         fail(model, help)
     } else if balance < 100 or balance > 1000000000 {

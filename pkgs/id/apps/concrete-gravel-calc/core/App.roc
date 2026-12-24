@@ -47,9 +47,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Lengths are metres, depths, widths and diameters are millimetres. For a bag count, add the litres of mixed concrete one bag makes, from its label. ${help}", { reset: init, example, apply })
 
@@ -76,7 +73,7 @@ within : U64, U64, U64 -> Bool
 within = |value, low, high| value != Portions.invalid and value >= low and value <= high
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match arg(words, 0) {
+apply = |model, words| match Commands.arg(words, 0) {
     "slab" => slab(model, words)
     "footing" => footing(model, words)
     "post" => post(model, words)
@@ -90,14 +87,14 @@ yield_message = "Use the litres one bag makes, from 0.1 to 1000 L, as printed on
 
 ## The litres per bag in tenths, or 0 when the command leaves it out.
 bag_yield : List(Str), U64 -> U64
-bag_yield = |words, index| if List.len(words) > index { Portions.amount(arg(words, index), 1) } else { 0 }
+bag_yield = |words, index| if List.len(words) > index { Portions.amount(Commands.arg(words, index), 1) } else { 0 }
 
 slab : Model, List(Str) -> Model
 slab = |model, words| {
     count = List.len(words)
-    length = Portions.amount(arg(words, 1), 3)
-    width = Portions.amount(arg(words, 2), 3)
-    depth = Portions.amount(arg(words, 3), 0)
+    length = Portions.amount(Commands.arg(words, 1), 3)
+    width = Portions.amount(Commands.arg(words, 2), 3)
+    depth = Portions.amount(Commands.arg(words, 3), 0)
     per_bag = bag_yield(words, 4)
     if count < 4 or count > 5 {
         fail(model, help)
@@ -116,9 +113,9 @@ slab = |model, words| {
 footing : Model, List(Str) -> Model
 footing = |model, words| {
     count = List.len(words)
-    length = Portions.amount(arg(words, 1), 3)
-    width = Portions.amount(arg(words, 2), 0)
-    depth = Portions.amount(arg(words, 3), 0)
+    length = Portions.amount(Commands.arg(words, 1), 3)
+    width = Portions.amount(Commands.arg(words, 2), 0)
+    depth = Portions.amount(Commands.arg(words, 3), 0)
     per_bag = bag_yield(words, 4)
     if count < 4 or count > 5 {
         fail(model, help)
@@ -139,9 +136,9 @@ footing = |model, words| {
 post : Model, List(Str) -> Model
 post = |model, words| {
     count = List.len(words)
-    across = Portions.amount(arg(words, 1), 0)
-    depth = Portions.amount(arg(words, 2), 0)
-    holes = Portions.amount(arg(words, 3), 0)
+    across = Portions.amount(Commands.arg(words, 1), 0)
+    depth = Portions.amount(Commands.arg(words, 2), 0)
+    holes = Portions.amount(Commands.arg(words, 3), 0)
     per_bag = bag_yield(words, 4)
     if count < 4 or count > 5 {
         fail(model, help)
@@ -165,9 +162,9 @@ post = |model, words| {
 gravel : Model, List(Str) -> Model
 gravel = |model, words| {
     count = List.len(words)
-    area = Portions.amount(arg(words, 1), 2)
-    depth = Portions.amount(arg(words, 2), 0)
-    density = if count == 4 { Portions.amount(arg(words, 3), 0) } else { 1600 }
+    area = Portions.amount(Commands.arg(words, 1), 2)
+    depth = Portions.amount(Commands.arg(words, 2), 0)
+    density = if count == 4 { Portions.amount(Commands.arg(words, 3), 0) } else { 1600 }
     if count < 3 or count > 4 {
         fail(model, help)
     } else if !within(area, 1, 10000000) {

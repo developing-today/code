@@ -47,9 +47,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Board sizes are nominal inches and feet, so a 2x6 is 2 by 6. Deck sizes are metres, and board width and gap are whole millimetres. ${help}", { reset: init, example, apply })
 
@@ -77,7 +74,7 @@ within : U64, U64, U64 -> Bool
 within = |value, low, high| value != Portions.invalid and value >= low and value <= high
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match arg(words, 0) {
+apply = |model, words| match Commands.arg(words, 0) {
     "board" => board(model, words)
     "deck" => deck(model, words)
     _ => fail(model, help)
@@ -86,11 +83,11 @@ apply = |model, words| match arg(words, 0) {
 board : Model, List(Str) -> Model
 board = |model, words| {
     count = List.len(words)
-    thick = Portions.amount(arg(words, 1), 2)
-    wide = Portions.amount(arg(words, 2), 2)
-    long = Portions.amount(arg(words, 3), 2)
-    pieces = if count >= 5 { whole(arg(words, 4)) } else { 1 }
-    price = if count == 6 { Portions.amount(arg(words, 5), 2) } else { 0 }
+    thick = Portions.amount(Commands.arg(words, 1), 2)
+    wide = Portions.amount(Commands.arg(words, 2), 2)
+    long = Portions.amount(Commands.arg(words, 3), 2)
+    pieces = if count >= 5 { whole(Commands.arg(words, 4)) } else { 1 }
+    price = if count == 6 { Portions.amount(Commands.arg(words, 5), 2) } else { 0 }
     if count < 4 or count > 6 {
         fail(model, help)
     } else if !within(thick, 1, 2400) {
@@ -121,10 +118,10 @@ board = |model, words| {
 
 deck : Model, List(Str) -> Model
 deck = |model, words| {
-    long = Portions.amount(arg(words, 1), 2)
-    wide = Portions.amount(arg(words, 2), 2)
-    face = whole(arg(words, 3))
-    gap = whole(arg(words, 4))
+    long = Portions.amount(Commands.arg(words, 1), 2)
+    wide = Portions.amount(Commands.arg(words, 2), 2)
+    face = whole(Commands.arg(words, 3))
+    gap = whole(Commands.arg(words, 4))
     if List.len(words) != 5 {
         fail(model, help)
     } else if !within(long, 1, 99999) or !within(wide, 1, 99999) {

@@ -115,9 +115,6 @@ stdio_view = |model| Panel.text(panel(model))
 lines : Model -> List(Str)
 lines = |model| model.lines
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
 init = |_seed| {
     drops: [],
@@ -176,7 +173,7 @@ show : Model, List(Str), Str -> Model
 show = |model, result, message| { ..model, lines: result, ok: Bool.True, message }
 
 apply_cmd : Model, List(Str), U64 -> Model
-apply_cmd = |model, words, depth| match arg(words, 0) {
+apply_cmd = |model, words, depth| match Commands.arg(words, 0) {
     "drop" => drop_fixture(model, words)
     "text" => drop_text(model, words)
     "get" => get(model, words)
@@ -200,9 +197,9 @@ apply_cmd = |model, words, depth| match arg(words, 0) {
 drop_fixture : Model, List(Str) -> Model
 drop_fixture = |model, words| {
     count = List.len(words)
-    size = parse_size(arg(words, 2))
-    ttl = if count >= 4 { parse_duration(arg(words, 3)) } else { Ok(3600) }
-    limit = if count == 5 { parse_count(arg(words, 4)) } else { Ok(3) }
+    size = parse_size(Commands.arg(words, 2))
+    ttl = if count >= 4 { parse_duration(Commands.arg(words, 3)) } else { Ok(3600) }
+    limit = if count == 5 { parse_count(Commands.arg(words, 4)) } else { Ok(3) }
     if count < 3 or count > 5 {
         fail(model, "Enter drop, a file name and its size, then optionally a lifetime and a download limit, like drop report.bin 1MB 1h 3.")
     } else {
@@ -212,7 +209,7 @@ drop_fixture = |model, words| {
                 Err(_) => fail(model, "Give a lifetime from 1m to 7d, like 30m, 1h or 2d.")
                 Ok(seconds) => match limit {
                     Err(_) => fail(model, "Give a download limit from 1 to 100.")
-                    Ok(most) => add_drop(model, arg(words, 1), bytes, "", seconds, most)
+                    Ok(most) => add_drop(model, Commands.arg(words, 1), bytes, "", seconds, most)
                 }
             }
         }
@@ -224,7 +221,7 @@ drop_text = |model, words| {
     if List.len(words) < 3 {
         fail(model, "Enter text, a file name and the words to share, like text note.txt meet at noon.")
     } else {
-        add_drop(model, arg(words, 1), 0, Str.join_with(List.drop_first(words, 2), " "), 3600, 3)
+        add_drop(model, Commands.arg(words, 1), 0, Str.join_with(List.drop_first(words, 2), " "), 3600, 3)
     }
 }
 
@@ -311,7 +308,7 @@ duration_compact = |s| {
 
 bundle_add : Model, List(Str) -> Model
 bundle_add = |model, words| {
-    ticket = arg(words, 1)
+    ticket = Commands.arg(words, 1)
     if List.len(words) != 2 {
         fail(model, "Use bundle-add <ticket> to add a drop to the backup bundle.")
     } else {
@@ -374,7 +371,7 @@ is_valid_name = |name| {
 
 save_preset : Model, List(Str) -> Model
 save_preset = |model, words| {
-    pname = arg(words, 1)
+    pname = Commands.arg(words, 1)
     if List.len(words) != 2 or !is_valid_name(pname) {
         fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or ..")
     } else {
@@ -399,7 +396,7 @@ save_preset = |model, words| {
 
 load_preset : Model, List(Str), U64 -> Model
 load_preset = |model, words, depth| {
-    pname = arg(words, 1)
+    pname = Commands.arg(words, 1)
     if List.len(words) != 2 {
         fail(model, "Use load <name> to replay a saved drop preset.")
     } else if depth > 0 {
@@ -429,7 +426,7 @@ list_presets = |model, words| {
 
 unsave_preset : Model, List(Str) -> Model
 unsave_preset = |model, words| {
-    pname = arg(words, 1)
+    pname = Commands.arg(words, 1)
     if List.len(words) != 2 {
         fail(model, "Use unsave <name> to remove a preset.")
     } else if !List.any(model.presets, |p| p.name == pname) {
@@ -508,8 +505,8 @@ refusal = |model, ticket, item| {
 
 get : Model, List(Str) -> Model
 get = |model, words| {
-    ticket = arg(words, 1)
-    expected = arg(words, 2)
+    ticket = Commands.arg(words, 1)
+    expected = Commands.arg(words, 2)
     if List.len(words) < 2 or List.len(words) > 3 {
         fail(model, "Enter get and a ticket, optionally followed by the BLAKE3 digest you expect, like get d1-5e82c663.")
     } else {
@@ -550,7 +547,7 @@ wait = |model, words| {
     if List.len(words) != 2 {
         fail(model, "Enter wait and a time, like wait 30m.")
     } else {
-        match parse_span(arg(words, 1)) {
+        match parse_span(Commands.arg(words, 1)) {
             Ok(seconds) if model.clock + seconds <= max_clock => {
                 moved = { ..model, clock: model.clock + seconds }
                 show(moved, list_lines(moved), "Session time is now ${duration_or_zero(moved.clock)}.")
@@ -563,7 +560,7 @@ wait = |model, words| {
 
 revoke : Model, List(Str) -> Model
 revoke = |model, words| {
-    ticket = arg(words, 1)
+    ticket = Commands.arg(words, 1)
     if List.len(words) != 2 {
         fail(model, "Enter revoke and a ticket, like revoke d1-5e82c663.")
     } else {
@@ -584,7 +581,7 @@ revoke = |model, words| {
 
 show_qr : Model, List(Str) -> Model
 show_qr = |model, words| {
-    ticket = arg(words, 1)
+    ticket = Commands.arg(words, 1)
     if List.len(words) != 2 {
         fail(model, "Enter qr and a ticket, like qr d1-5e82c663.")
     } else {
@@ -1026,13 +1023,13 @@ restore_row : Model, Str -> Try(Model, [BadSnapshot])
 restore_row = |model, row| {
     words = Str.split_on(row, " ")
     rest = Str.join_with(List.drop_first(words, 1), " ")
-    match arg(words, 0) {
+    match Commands.arg(words, 0) {
         "clock" => match U64.from_str(rest) {
             Ok(n) if n <= max_clock => Ok({ ..model, clock: n })
             _ => Err(BadSnapshot)
         }
-        "drop" => restore_drop(model, arg(words, 1), arg(words, 2), List.drop_first(words, 3), "")
-        "text" => restore_drop(model, arg(words, 1), "0", List.take_first(List.drop_first(words, 2), 6), Str.join_with(List.drop_first(words, 8), " "))
+        "drop" => restore_drop(model, Commands.arg(words, 1), Commands.arg(words, 2), List.drop_first(words, 3), "")
+        "text" => restore_drop(model, Commands.arg(words, 1), "0", List.take_first(List.drop_first(words, 2), 6), Str.join_with(List.drop_first(words, 8), " "))
         "ok" => Ok({ ..model, ok: rest == "1" })
         "message" => Ok({ ..model, message: rest })
         "line" => Ok({ ..model, lines: List.append(model.lines, rest) })
@@ -1049,12 +1046,12 @@ restore_drop = |model, name, size_text, fields, text| {
     limit = List.get(values, 2) ?? 0
     downloads = List.get(values, 3) ?? max_clock
     size = if fixture { U64.from_str(size_text) ?? (max_size + 1) } else { Str.count_utf8_bytes(text) }
-    digest = arg(fields, 5)
+    digest = Commands.arg(fields, 5)
     sane = List.len(fields) == 6 and created <= model.clock and ttl >= 60 and ttl <= 604800 and limit >= 1 and limit <= 100 and downloads <= limit and size <= max_size
     if !sane or !is_safe_drop_name(name) or List.len(model.drops) >= max_drops or content_digest(fixture, size, text) != digest {
         Err(BadSnapshot)
     } else {
-        item = { name, size, fixture, text, digest, created, ttl, limit, downloads, revoked: arg(fields, 4) == "1" }
+        item = { name, size, fixture, text, digest, created, ttl, limit, downloads, revoked: Commands.arg(fields, 4) == "1" }
         Ok({ ..model, drops: List.append(model.drops, item) })
     }
 }

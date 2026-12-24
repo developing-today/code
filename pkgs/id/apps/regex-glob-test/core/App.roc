@@ -113,9 +113,6 @@ layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
 init = |_seed| {
     lines: [],
@@ -180,7 +177,7 @@ done_plain = |model, words, result, message| {
 }
 
 apply_plain : Model, List(Str) -> Model
-apply_plain = |model, words| match arg(words, 0) {
+apply_plain = |model, words| match Commands.arg(words, 0) {
     "match" => regex_match(model, words)
     "glob" => glob(model, words)
     "explain" => explain_command(model, words)
@@ -188,7 +185,7 @@ apply_plain = |model, words| match arg(words, 0) {
 }
 
 apply_cmd : Model, Str, List(Str), U64 -> Model
-apply_cmd = |model, line, words, depth| match arg(words, 0) {
+apply_cmd = |model, line, words, depth| match Commands.arg(words, 0) {
     "match" | "glob" | "explain" => apply_plain(model, words)
     "set-pattern" => set_pattern(model, words)
     "set-glob" => set_glob(model, words)
@@ -213,7 +210,7 @@ apply_cmd = |model, line, words, depth| match arg(words, 0) {
 
 regex_match : Model, List(Str) -> Model
 regex_match = |model, words| {
-    pattern = arg(words, 1)
+    pattern = Commands.arg(words, 1)
     if List.len(words) < 2 {
         fail(model, "Enter a pattern and the text to search, like match a+ banana")
     } else if Str.count_utf8_bytes(pattern) > max_pattern_bytes {
@@ -228,7 +225,7 @@ regex_match = |model, words| {
 
 glob : Model, List(Str) -> Model
 glob = |model, words| {
-    pattern = arg(words, 1)
+    pattern = Commands.arg(words, 1)
     paths = List.drop_first(words, 2)
     count = List.len(paths)
     if count == 0 {
@@ -253,7 +250,7 @@ glob = |model, words| {
 
 explain_command : Model, List(Str) -> Model
 explain_command = |model, words| {
-    pattern = arg(words, 1)
+    pattern = Commands.arg(words, 1)
     if List.len(words) != 2 {
         fail(model, "Enter explain and one pattern, like explain ^(\\w+)@(\\w+)\\.com$")
     } else if Str.count_utf8_bytes(pattern) > max_pattern_bytes {
@@ -310,7 +307,7 @@ is_valid_name = |name| {
 
 set_pattern : Model, List(Str) -> Model
 set_pattern = |model, words| {
-    pat = arg(words, 1)
+    pat = Commands.arg(words, 1)
     if List.len(words) != 2 {
         fail(model, "Use set-pattern <regex>.")
     } else if Str.count_utf8_bytes(pat) > max_pattern_bytes {
@@ -325,7 +322,7 @@ set_pattern = |model, words| {
 
 set_glob : Model, List(Str) -> Model
 set_glob = |model, words| {
-    pat = arg(words, 1)
+    pat = Commands.arg(words, 1)
     if List.len(words) != 2 {
         fail(model, "Use set-glob <glob>.")
     } else if Str.count_utf8_bytes(pat) > max_pattern_bytes {
@@ -520,7 +517,7 @@ run_suite = |model, words| {
 
 save_preset : Model, List(Str) -> Model
 save_preset = |model, words| {
-    pname = arg(words, 1)
+    pname = Commands.arg(words, 1)
     saved_cmd = if model.wb_pattern != "" {
         match model.wb_kind {
             GlobPat => "set-glob ${model.wb_pattern}"
@@ -547,7 +544,7 @@ save_preset = |model, words| {
 
 load_preset : Model, List(Str), U64 -> Model
 load_preset = |model, words, depth| {
-    pname = arg(words, 1)
+    pname = Commands.arg(words, 1)
     if List.len(words) != 2 {
         fail(model, "Use load <name> to load a saved preset.")
     } else if depth > 0 {
@@ -577,7 +574,7 @@ list_presets = |model, words| {
 
 unsave_preset : Model, List(Str) -> Model
 unsave_preset = |model, words| {
-    pname = arg(words, 1)
+    pname = Commands.arg(words, 1)
     if List.len(words) != 2 {
         fail(model, "Use unsave <name> to remove a preset.")
     } else if !List.any(model.presets, |p| p.name == pname) {

@@ -101,7 +101,7 @@ deal = |seed| {
 ## The gap never steps straight back to the cell it just left.
 walk : U64 -> List(U64)
 walk = |seed| {
-    done = List.fold(seq(walk_length), { state: seed, gap: cell_count - 1, prev: 99, path: [] }, |acc, _| {
+    done = List.fold(RocList.indices(walk_length), { state: seed, gap: cell_count - 1, prev: 99, path: [] }, |acc, _| {
         state = (acc.state * 1103515245 + 12345) % 2147483648
         options = List.keep_if(neighbours(acc.gap), |c| c != acc.prev)
         stepped = List.get(options, (state / 65536) % List.len(options)) ?? acc.gap
@@ -131,10 +131,10 @@ slid = |tiles, cell| {
 }
 
 gap_of : List(U64) -> U64
-gap_of = |tiles| List.fold(seq(cell_count), 99, |found, i| if at(tiles, i) == 0 { i } else { found })
+gap_of = |tiles| List.fold(RocList.indices(cell_count), 99, |found, i| if at(tiles, i) == 0 { i } else { found })
 
 cell_of : List(U64), U64 -> U64
-cell_of = |tiles, tile| List.fold(seq(cell_count), 99, |found, i| if at(tiles, i) == tile { i } else { found })
+cell_of = |tiles, tile| List.fold(RocList.indices(cell_count), 99, |found, i| if at(tiles, i) == tile { i } else { found })
 
 ## A 4x4 frame can be solved when the inversions among the tiles, plus the
 ## gap's row counted from the bottom starting at 1, come to an odd number.
@@ -148,7 +148,7 @@ solvable = |tiles| {
 
 ## Each of 0 to 15 exactly once.
 is_frame : List(U64) -> Bool
-is_frame = |tiles| List.len(tiles) == cell_count and List.all(seq(cell_count), |t| List.len(List.keep_if(tiles, |u| u == t)) == 1)
+is_frame = |tiles| List.len(tiles) == cell_count and List.all(RocList.indices(cell_count), |t| List.len(List.keep_if(tiles, |u| u == t)) == 1)
 
 solved : Model -> Bool
 solved = |model| model.tiles == solved_tiles
@@ -265,11 +265,11 @@ tile_text : U64 -> Str
 tile_text = |t| if t == 0 { ".." } else if t < 10 { " ${U64.to_str(t)}" } else { U64.to_str(t) }
 
 rows_text : List(U64) -> List(Str)
-rows_text = |tiles| List.map(seq(width), |r| Str.join_with(List.map(List.sublist(tiles, { start: r * width, len: width }), tile_text), " "))
+rows_text = |tiles| List.map(RocList.indices(width), |r| Str.join_with(List.map(List.sublist(tiles, { start: r * width, len: width }), tile_text), " "))
 
 ## How many tiles already sit in their solved cells.
 in_place : Model -> U64
-in_place = |model| List.len(List.keep_if(seq(cell_count - 1), |i| at(model.tiles, i) == i + 1))
+in_place = |model| List.len(List.keep_if(RocList.indices(cell_count - 1), |i| at(model.tiles, i) == i + 1))
 
 status_line : Model -> Str
 status_line = |model| {
@@ -320,11 +320,11 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "app_id", value: RocJson.String("fifteen-puzzle") },
     { key: "deal", value: num(model.seed) },
     { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
-    { key: "rows", value: RocJson.Array(List.map(rows_text(model.tiles), |l| RocJson.String(l))) },
+    { key: "rows", value: RocJson.from_strings(rows_text(model.tiles)) },
     { key: "moves", value: num(model.moves) },
     { key: "in_place", value: num(in_place(model)) },
     { key: "solved", value: RocJson.Bool(solved(model)) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -348,7 +348,7 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "seed", value: num(model.seed) },
     { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
     { key: "moves", value: num(model.moves) },
-    { key: "journal", value: RocJson.Array(List.map(model.journal, |e| RocJson.String(e))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
 ]), "{}")
@@ -371,7 +371,7 @@ restore = |raw| match RocJson.decode(raw) {
                     seed: seed,
                     tiles: tiles,
                     moves: RocJson.get_u64_or(obj, "moves", 0),
-                    journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(json_as_str(v))), max_journal),
+                    journal: List.take_last(List.map(RocJson.get_array_or(obj, "journal", []), |v| Line.format_line(RocJson.as_string_or(v, ""))), max_journal),
                     steps: RocJson.get_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY fifteen-puzzle")),
                 }
@@ -388,15 +388,8 @@ at = |list, idx| List.get(list, idx) ?? 0
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
 
-## The numbers 0 to n - 1.
-seq : U64 -> List(U64)
-seq = |n| RocList.indices(n)
-
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
-
-json_as_str : RocJson -> Str
-json_as_str = |v| RocJson.as_string_or(v, "")
 
 json_num : RocJson -> U64
 json_num = |v| match RocJson.as_number(v) {
@@ -435,7 +428,7 @@ expect {
 }
 
 # Every deal holds each tile once, can be solved and is not solved already.
-expect List.all(List.map(seq(200), |s| init(s + 1)), |m| is_frame(m.tiles) and solvable(m.tiles) and !solved(m))
+expect List.all(List.map(RocList.indices(200), |s| init(s + 1)), |m| is_frame(m.tiles) and solvable(m.tiles) and !solved(m))
 
 # The parity check: the solved frame can be solved, and swapping two tiles
 # makes it impossible.
@@ -496,7 +489,7 @@ expect {
     start = init(3)
     script = ["up", "help", "left", "move 99", "down", "right", "restart", "up", "up", "left"]
     finish = play(start, script)
-    List.all(seq(List.len(script) + 1), |k| {
+    List.all(RocList.indices(List.len(script) + 1), |k| {
         s = play(start, List.take_first(script, k))
         restore(snapshot(s)) == s
     })

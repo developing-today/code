@@ -231,7 +231,10 @@ mod tests {
             "server:has space",
             "handle:has\ttab",
         ] {
-            assert!(RegistryRef::parse(bad).is_err(), "expected error for {bad:?}");
+            assert!(
+                RegistryRef::parse(bad).is_err(),
+                "expected error for {bad:?}"
+            );
         }
         let overlong = format!("server:{}", "a".repeat(MAX_NAMESPACE_REGISTRY_ID_LEN + 1));
         assert!(RegistryRef::parse(&overlong).is_err());

@@ -47,9 +47,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "The first gear or pulley drives the second. Teeth are whole numbers; pulley diameters and the centre distance are millimetres. ${help}", { reset: init, example, apply })
 
@@ -73,7 +70,7 @@ within : U64, U64, U64 -> Bool
 within = |value, low, high| value != Portions.invalid and value >= low and value <= high
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match arg(words, 0) {
+apply = |model, words| match Commands.arg(words, 0) {
     "gear" => gear(model, words)
     "pulley" => pulley(model, words)
     _ => fail(model, help)
@@ -81,9 +78,9 @@ apply = |model, words| match arg(words, 0) {
 
 gear : Model, List(Str) -> Model
 gear = |model, words| {
-    driver = Portions.amount(arg(words, 1), 0)
-    driven = Portions.amount(arg(words, 2), 0)
-    rpm = Portions.amount(arg(words, 3), 2)
+    driver = Portions.amount(Commands.arg(words, 1), 0)
+    driven = Portions.amount(Commands.arg(words, 2), 0)
+    rpm = Portions.amount(Commands.arg(words, 3), 2)
     if List.len(words) != 4 {
         fail(model, help)
     } else if !within(driver, 1, 10000) or !within(driven, 1, 10000) {
@@ -98,10 +95,10 @@ gear = |model, words| {
 pulley : Model, List(Str) -> Model
 pulley = |model, words| {
     count = List.len(words)
-    driver = Portions.amount(arg(words, 1), 1)
-    driven = Portions.amount(arg(words, 2), 1)
-    rpm = Portions.amount(arg(words, 3), 2)
-    centre = if count == 5 { Portions.amount(arg(words, 4), 1) } else { 0 }
+    driver = Portions.amount(Commands.arg(words, 1), 1)
+    driven = Portions.amount(Commands.arg(words, 2), 1)
+    rpm = Portions.amount(Commands.arg(words, 3), 2)
+    centre = if count == 5 { Portions.amount(Commands.arg(words, 4), 1) } else { 0 }
     if count < 4 or count > 5 {
         fail(model, help)
     } else if !within(driver, 1, 99999) or !within(driven, 1, 99999) {

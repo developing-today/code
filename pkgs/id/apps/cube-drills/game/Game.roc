@@ -391,7 +391,7 @@ snapshot = |model| RocJson.encode_or(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "answers", value: RocJson.Array(List.map(model.answers, |a| RocJson.String(a))) },
+        { key: "answers", value: RocJson.from_strings(model.answers) },
         { key: "score", value: RocJson.Number(model.score.to_str()) },
         { key: "streak", value: RocJson.Number(model.streak.to_str()) },
         { key: "best_streak", value: RocJson.Number(model.best_streak.to_str()) },

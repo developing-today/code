@@ -46,9 +46,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, help, { reset: init, example, apply })
 
@@ -184,12 +181,12 @@ bands = |model, words, count| {
     if List.len(words) != count + 1 {
         fail(model, "Enter exactly ${count.to_str()} colours after bands${count.to_str()}.")
     } else {
-        d1 = digit(arg(words, 1))
-        d2 = digit(arg(words, 2))
-        d3 = if digits == 3 { digit(arg(words, 3)) } else { 0 }
-        mult = power(arg(words, digits + 1))
-        tol = tolerance(arg(words, digits + 2))
-        ppm = if count == 6 { tempco(arg(words, 6)) } else { 0 }
+        d1 = digit(Commands.arg(words, 1))
+        d2 = digit(Commands.arg(words, 2))
+        d3 = if digits == 3 { digit(Commands.arg(words, 3)) } else { 0 }
+        mult = power(Commands.arg(words, digits + 1))
+        tol = tolerance(Commands.arg(words, digits + 2))
+        ppm = if count == 6 { tempco(Commands.arg(words, 6)) } else { 0 }
         significand = if digits == 3 { d1 * 100 + d2 * 10 + d3 } else { d1 * 10 + d2 }
         if d1 < 0 or d2 < 0 or (digits == 3 and d3 < 0) {
             fail(model, "The first bands must be digit colours: black to white.")
@@ -210,7 +207,7 @@ bands = |model, words, count| {
 ## Three-digit SMD: two significant digits and a power of ten, in ohms.
 smd : Model, List(Str) -> Model
 smd = |model, words| {
-    code = arg(words, 1)
+    code = Commands.arg(words, 1)
     bytes = Str.to_utf8(code)
     if List.len(words) != 2 or List.len(bytes) != 3 or List.any(bytes, |b| b < 48 or b > 57) {
         fail(model, "Enter a three-digit SMD code like smd 473.")
@@ -242,7 +239,7 @@ eia_power = |letter| match letter {
 
 eia96 : Model, List(Str) -> Model
 eia96 = |model, words| {
-    code = arg(words, 1)
+    code = Commands.arg(words, 1)
     bytes = Str.to_utf8(code)
     if List.len(words) != 2 or List.len(bytes) != 3 {
         fail(model, "Enter an EIA-96 code like eia96 01B: two digits and a letter.")
@@ -316,7 +313,7 @@ parse_ohms = |text| {
 ## Encode milliohms as four bands when an exact two-digit code exists.
 encode : Model, List(Str) -> Model
 encode = |model, words| {
-    milliohms = parse_ohms(arg(words, 1))
+    milliohms = parse_ohms(Commands.arg(words, 1))
     if List.len(words) != 2 or milliohms == 0 {
         fail(model, "Enter a resistance like encode 4700 or encode 4.7, above 0 and below 1000000000 ohms.")
     } else {
@@ -325,7 +322,7 @@ encode = |model, words| {
         sig = stripped.0
         exp = stripped.1.to_i64_wrap() - 3
         if sig < 10 or sig > 99 or exp < -2 or exp > 9 {
-            fail(model, "${arg(words, 1)} ohms has no exact four-band code; try two significant digits times a power of ten.")
+            fail(model, "${Commands.arg(words, 1)} ohms has no exact four-band code; try two significant digits times a power of ten.")
         } else {
             saved = "bands4 ${color_name(sig / 10)} ${color_name(sig % 10)} ${mult_name(exp)} gold"
             next = { milliohms, tol: 500, tempco: 0, saved, message: "", ok: Bool.True }
@@ -338,7 +335,7 @@ strip : U64, U64 -> (U64, U64)
 strip = |value, zeros| if value % 10 == 0 and value >= 10 { strip(value / 10, zeros + 1) } else { (value, zeros) }
 
 apply : Model, List(Str) -> Model
-apply = |model, words| match arg(words, 0) {
+apply = |model, words| match Commands.arg(words, 0) {
     "bands4" => bands(model, words, 4)
     "bands5" => bands(model, words, 5)
     "bands6" => bands(model, words, 6)

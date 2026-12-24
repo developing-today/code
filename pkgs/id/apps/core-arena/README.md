@@ -103,6 +103,9 @@ MOVE E;FIRE E;MOVE E;FIRE E;HACK;MOVE N;FIRE E;MOVE S;FIRE E
 ## Verification
 
 ```sh
+# Run the 30 inline `expect` tests in game/Game.roc
+roc test game/main.roc
+bash web/build.sh
 python3 -I ../../scripts/roc_app_census.py --check --app core-arena
 ```
 

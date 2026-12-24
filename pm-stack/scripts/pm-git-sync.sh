@@ -188,14 +188,20 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
         [ "$(git rev-parse "refs/tags/$candidate^{commit}")" = "$commit" ] && tag="$candidate" && break
         continue
       fi
-      tag="$candidate"
-      break
+      # Creation can still fail when the name is free but blocked,
+      # e.g. a refs/tags/rebuild-marker/<slug>/sub tag makes the
+      # slug a directory/file conflict. Walk to the next candidate
+      # instead of failing with main unmoved.
+      if git tag "$candidate" "$commit" >/dev/null 2>&1; then
+        tag="$candidate"
+        break
+      fi
     done
     if [ -z "$tag" ]; then
-      echo "pm-git-sync: ALERT (#12520) FAIL every rebuild-marker tag name for $(git log -1 --format='%h %s' "$commit") already keeps another commit — main not moved"
+      echo "pm-git-sync: ALERT (#12520) FAIL every rebuild-marker tag name for $(git log -1 --format='%h %s' "$commit") already keeps another commit or cannot be created — main not moved"
       exit 1
     fi
-    if { ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null && ! git tag "$tag" "$commit" >/dev/null; } || [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$commit" ]; then
+    if [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$commit" ]; then
       echo "pm-git-sync: ALERT (#12520) FAIL could not keep $(git log -1 --format='%h %s' "$commit") under tag $tag — main not moved"
       exit 1
     fi
@@ -219,9 +225,22 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
   # kept under a tag, and this run fails so that someone looks at it.
   moved_from="$(git rev-parse -q --verify ORIG_HEAD || true)"
   if [ -n "$moved_from" ] && [ "$moved_from" != "$current" ]; then
-    tag="rebuild-marker/unexpected-$(git rev-parse --short=12 "$moved_from")"
-    git tag -f "$tag" "$moved_from" >/dev/null
-    echo "pm-git-sync: ALERT (#12520) FAIL a commit landed on main while it was being moved: $(git log -1 --format='%h "%s"' "$moved_from") is kept under tag $tag and is NOT on main — check it"
+    # Same rule as the marker tags above: a name already keeping
+    # another commit is never force-moved. Walk short sha -> full
+    # sha; if both are taken, say so instead of orphaning a commit.
+    tag=""
+    for candidate in "rebuild-marker/unexpected-$(git rev-parse --short=12 "$moved_from")" "rebuild-marker/unexpected-$moved_from"; do
+      if git rev-parse -q --verify "refs/tags/$candidate" >/dev/null; then
+        [ "$(git rev-parse "refs/tags/$candidate^{commit}")" = "$moved_from" ] && tag="$candidate" && break
+        continue
+      fi
+      git tag "$candidate" "$moved_from" >/dev/null && tag="$candidate" && break
+    done
+    if [ -n "$tag" ]; then
+      echo "pm-git-sync: ALERT (#12520) FAIL a commit landed on main while it was being moved: $(git log -1 --format='%h "%s"' "$moved_from") is kept under tag $tag and is NOT on main — check it"
+    else
+      echo "pm-git-sync: ALERT (#12520) FAIL a commit landed on main while it was being moved: $(git log -1 --format='%h "%s"' "$moved_from") could not be kept under a tag (both names keep other commits) and is NOT on main — check it"
+    fi
     exit 1
   fi
   echo "pm-git-sync: moved $ahead empty commit(s) aside; updated $current -> $remote"
