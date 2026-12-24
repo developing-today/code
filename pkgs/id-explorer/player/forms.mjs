@@ -28,3 +28,68 @@ export function toolbarForm(app, action) {
   if (app === "obsidian" && action === "save_note") return "save_note";
   return null;
 }
+
+// Preserve Roc's validation and sizing rules. The unit picker uses the
+// same length suffix as the terminal and accepts decimal-comma keyboards.
+export function wireEnvelope(values) {
+  const {lengthUnit,...fields}=values;
+  for(const name of ["run","current","volts","max"]){
+    if(typeof fields[name]==="string")fields[name]=fields[name].trim().replace(/^(\d+),(\d+)$/, "$1.$2");
+  }
+  if(lengthUnit==="ft" && /^\d*\.?\d+$/.test(fields.run))fields.run+="ft";
+  return JSON.stringify({form_id:"calculate",action_id:"calculate",kind:"submit",values:fields});
+}
+
+export function wireCalculator(surface,draft) {
+  const form=surface.querySelector('form[data-form-id="calculate"]');
+  const run=form?.elements.namedItem("run");
+  if(!run)return;
+  form.classList.add("wire-form");
+  for(const input of form.querySelectorAll("input")){
+    input.inputMode="decimal";
+    input.required=true;
+  }
+  const unit=document.createElement("select");
+  unit.name="lengthUnit";
+  unit.setAttribute("aria-label","Length unit");
+  unit.append(new Option("m","m"),new Option("ft","ft"));
+  const label=run.closest("label");
+  label.querySelector(".sem-field-label").textContent="One-way run";
+  const distance=document.createElement("div");
+  distance.className="wire-length";
+  label.before(distance);
+  distance.append(label,unit);
+  for(const field of form.elements){
+    if(field.name && typeof draft?.[field.name]==="string")field.value=draft[field.name];
+  }
+  const result=document.createElement("output");
+  result.className="wire-result";
+  result.setAttribute("aria-live","polite");
+  const error=surface.querySelector(".sem-alert");
+  const lines=Array.from(surface.querySelectorAll(".sem-text"));
+  const roundTrip=lines.find(el=>el.textContent.startsWith("Out and back ("));
+  const value=roundTrip?.textContent.match(/circuit drops (.+)$/)?.[1];
+  if(error){
+    result.textContent=error.textContent;
+    result.classList.add("wire-error");
+    error.remove();
+  }else if(value){
+    result.textContent="Circuit drop · "+value;
+  }else{
+    result.textContent="Choose a wire and enter the one-way distance.";
+  }
+  form.append(result);
+  for(const el of lines) {
+    if(el.textContent.startsWith("Enter wire <gauge>")){
+      const help=document.createElement("details");
+      const title=document.createElement("summary");
+      title.textContent="Input examples and assumptions";
+      el.before(help);
+      help.append(title,el);
+    }
+  }
+  form.addEventListener("input",()=>{
+    result.textContent="Calculate to update the result.";
+    result.classList.remove("wire-error");
+  },{once:true});
+}

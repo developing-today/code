@@ -6,7 +6,7 @@ Enter `rafter 6 12 2` to add a horizontal overhang: the slope length per unit ru
 
 ## Hosts and checks
 
-Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which contains the original inputs in plain text.
+Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`) across all eight declared platforms in `app.toml`: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, with `default_surface = "semantic"`, `line_mode = true`, web route `/roof-pitch-calc`, and `wasm_bundle = "web/roof-pitch-calc-web.wasm"`. A host can save the snapshot string, which contains the original inputs in plain text.
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 

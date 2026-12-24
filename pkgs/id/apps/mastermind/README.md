@@ -1,6 +1,6 @@
 # Mastermind (mastermind)
 
-Mastermind, the code-breaking game, for `roc-world`, `roc-web-wasm` and `roc-stdio` (#26143).
+Mastermind, the code-breaking game, declaring all eight platforms in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` (#26143).
 
 The app is pure: it reads no clock and no random source. A seed from 1 to 1000000 sets the secret code, so code 3 is always `PGGY`. The same seed and guesses give the same game on every platform.
 
@@ -43,3 +43,10 @@ bash apps/mastermind/stdio/build.sh
 ```
 
 The layout follows the other games here: the game lives in `core/App.roc`, and the `program/`, `web/` and `stdio/` adapters each wrap it.
+
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/mastermind/app.toml` (`id = "mastermind"`, `version = "0.1.0"`, `route = "/mastermind"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/mastermind-web.wasm"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (20 `expect` checks via `roc test pkgs/id/apps/mastermind/core/main.roc`)

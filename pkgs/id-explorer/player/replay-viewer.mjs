@@ -477,9 +477,11 @@ function privateConsent(value) {
   return { privateArchive: value?.privateArchive === true, publicGraph: false };
 }
 
-export function readRunConsent({ storage = safeStorage(), prefix = "" } = {}) {
+export function readRunConsent({ storage = safeStorage(), prefix = "", defaultPrivate = false } = {}) {
   try {
-    return privateConsent(JSON.parse(storage?.getItem(prefix + CONSENT_KEY) ?? "null"));
+    const value = storage?.getItem(prefix + CONSENT_KEY);
+    if (value===null && defaultPrivate===true) return privateConsent({privateArchive:true});
+    return privateConsent(JSON.parse(value ?? "null"));
   } catch {
     return privateConsent(null);
   }
@@ -498,12 +500,14 @@ export function createRunSyncClient({
   origin = globalThis.location?.origin ?? "https://id.test",
   enabled = () => true,
   ownerId = () => null,
+  requireOwner = false,
 } = {}) {
   async function postJson(path, bodyObj, { keepalive = false } = {}) {
     if (!enabled() || !fetchFn) return { skipped: true };
     const body = JSON.stringify(bodyObj);
     const headers = { "content-type": "application/json" };
     const viewer = ownerId();
+    if (requireOwner && !viewer) return { skipped: true };
     if (viewer) headers["x-id-viewer"] = viewer;
     const res = await fetchFn(origin + path, {
       method: "POST",
@@ -566,6 +570,7 @@ export function createRunSyncClient({
       if (!enabled() || !fetchFn) return { ok: false };
       const headers = {};
       const viewer = ownerId();
+      if (requireOwner && !viewer) return { skipped: true };
       if (viewer) headers["x-id-viewer"] = viewer;
       const res = await fetchFn(`${origin}/try/runs/${encodeURIComponent(runId)}`, {
         method: "DELETE",
@@ -619,12 +624,14 @@ async function readGraphPack(root, signal) {
 
 const proofModulePath = "/try/player/club/score-proof.mjs";
 async function replayKeys(signal) {
-  const res = await fetch("/.well-known/id-run-keys.json", {
-    mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal,
+  const { matchesRunIssuer, readRunKeys } = await import(proofModulePath);
+  const keys = await readRunKeys(async path => {
+    const res = await fetch(path, {
+      mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store", signal,
+    });
+    if (!res.ok) throw Error("Receipt key unavailable.");
+    return res.json();
   });
-  if (!res.ok) throw Error("Receipt key unavailable.");
-  const keys = await res.json();
-  const { matchesRunIssuer } = await import(proofModulePath);
   if (!matchesRunIssuer(keys?.issuer, globalThis.location?.origin)) throw Error("Unsupported issuer.");
   return keys;
 }
@@ -784,7 +791,7 @@ export function classifyRunTrust(bundle, verification = null) {
   if (offline) {
     return { key: "offline", label: "Offline / self-reported", tone: "warn" };
   }
-  return { key: "self_reported", label: "Offline / self-reported", tone: "neutral" };
+  return { key: "self_reported", label: "Unverified score", tone: "neutral" };
 }
 
 export function buildValidatorVersionOptions(bundle, extraVersions = []) {
@@ -863,6 +870,20 @@ function replayDetails(bundle) {
 }
 
 let cachedDepsPromise;
+// First-party JS reducers have no Wasm to fetch, so a standalone page could
+// only check their structure. Replay them in the page instead, but only for
+// the exact build the server re-simulates (#27951 C3C).
+// Resolve the module at run time: the offline player bundle has no Super files,
+// and there the import fails and the page keeps its structural check.
+const superModule = path => import(new URL(path, import.meta.url).href);
+const JS_REDUCERS = { rally: () => superModule("../super/rally.mjs").then(m => m.rallyGame) };
+export async function jsReducerFor(header) {
+  const load = typeof header?.appId === "string" && Object.hasOwn(JS_REDUCERS, header.appId) ? JS_REDUCERS[header.appId] : null;
+  if (!load) return null;
+  const reducer = await load();
+  return reducer?.build !== undefined && header.buildSha256 === `${header.appId}-${reducer.build}` ? reducer : null;
+}
+
 async function resolveDeps(explicit) {
   if (explicit) return explicit;
   if (!cachedDepsPromise) {
@@ -880,6 +901,108 @@ function el(doc, tag, className = "", text = "") {
   if (className) node.className = className;
   if (text !== "") node.textContent = text;
   return node;
+}
+
+// This function is embedded verbatim in the download. Keep it self-contained.
+// Only the archived first-party worker is executable. All replay data is inert.
+async function offlineReplay(pins) {
+  const byId = id => document.getElementById(id);
+  const status = byId("result");
+  let worker, timer;
+  try {
+    const read = async id => {
+      const encoded = byId(id).textContent;
+      const data = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+      const hex = Array.from(digest, n => n.toString(16).padStart(2, "0")).join("");
+      if (hex !== pins[id]) throw Error("Changed or missing " + id);
+      return id === "worker" ? encoded : data;
+    };
+    const [source, bytes, evidence] = await Promise.all(["worker", "guest", "evidence"].map(read));
+    const {bundle, peerPin} = JSON.parse(new TextDecoder().decode(evidence));
+    const receipt = bundle.summary.receipt;
+    byId("identity").textContent = [receipt.appId, "Claimed host " + receipt.issuer,
+      peerPin ? "Pinned peer key " + peerPin : "Host key checked at export", "Revision " + receipt.revision,
+      "Guest " + pins.guest, "Worker " + pins.worker, "Evidence " + receipt.evidenceSha256].join("\n");
+    // Chromium cannot load blob module workers from opaque file origins.
+    worker = new Worker("data:text/javascript;base64," + source, {type:"module"});
+    const result = await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(Error("Simulation timed out")), 15000);
+      worker.onerror = worker.onmessageerror = event => reject(Error("Archived worker unavailable. " + (event.message || event.type)));
+      worker.onmessage = ({data}) => resolve(data);
+      worker.postMessage({bundle, bytes, digest:pins.guest, validatorRevision:receipt.revision,
+        validatorObjectId:pins.guest}, [bytes.buffer]);
+    });
+    if (result.error) throw Error(result.error);
+    const v = result.verification;
+    if (v?.verified !== true || v.original !== true || v.digest !== pins.guest ||
+        v.validatorRevision !== receipt.revision || v.score !== receipt.score ||
+        !Array.isArray(result.views) || !result.views.length) throw Error("Simulation did not match. " + (v?.error || v?.status || ""));
+    const slider = byId("frame");
+    slider.max = result.views.length - 1;
+    slider.oninput = () => {
+      byId("position").textContent = "Frame " + (+slider.value + 1) + " of " + result.views.length;
+      byId("view").textContent = result.views[+slider.value];
+    };
+    slider.value = 0;
+    slider.oninput();
+    slider.hidden = false;
+    status.textContent = "Locally reproduced score " + v.score;
+  } catch (error) {
+    status.textContent = "Unverified. " + error.message;
+  } finally {
+    clearTimeout(timer);
+    worker?.terminate();
+  }
+}
+
+function encodeReplayBytes(bytes) {
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += 24576) {
+    chunks.push(btoa(String.fromCharCode(...bytes.subarray(i, i + 24576))));
+  }
+  return chunks.join("");
+}
+
+export async function offlineReplayHtml(input, deps, peerPin = null) {
+  const signal = AbortSignal.timeout(30000);
+  const bundle = structuredClone({header:input.header, frames:input.frames,
+    summary:{receipt:input.summary?.receipt}});
+  const proof = await replayReceiptStatus(bundle, deps, signal, peerPin);
+  if (!proof.receiptChecked) throw Error("Select a run with a signed receipt.");
+  const receipt = bundle.summary.receipt;
+  const root = "/try/validators/v1/release/" + proof.revision;
+  const read = async path => archiveBytes(await fetch(path, {mode:"same-origin",
+    credentials:"omit", redirect:"error", signal}));
+  const [manifestBytes, worker, guest] = await Promise.all([
+    read(root + ".json"), read(root + "/player/replay-worker.mjs"),
+    resolveReplayValidator({header:bundle.header, source:"archive",
+      computeWasmSha256:deps.computeWasmSha256, signal}),
+  ]);
+  const manifest = JSON.parse(new TextDecoder().decode(manifestBytes));
+  const workerHash = await deps.computeWasmSha256(worker);
+  if (manifest.schema !== "id.validator.release/v1" || manifest.revision !== proof.revision ||
+      manifest.abi !== receipt.abi || !workerHash || manifest.workerSha256 !== workerHash ||
+      !manifest.apps?.some(a => a.appId === receipt.appId && a.buildSha256 === guest.digest &&
+        a.validatorSha256 === guest.digest)) throw Error("Archived release does not match this receipt.");
+  const encode = value => new TextEncoder().encode(value);
+  const evidence = encode(JSON.stringify({bundle, peerPin}));
+  const pins = {worker:workerHash, guest:guest.digest, evidence:await deps.computeWasmSha256(evidence)};
+  const script = "(" + offlineReplay.toString() + ")(" + JSON.stringify(pins) + ");";
+  const hash = encodeReplayBytes(new Uint8Array(await crypto.subtle.digest("SHA-256", encode(script))));
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}' 'wasm-unsafe-eval'; worker-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline replay</title>
+<style>body{color:#e8f2ff;background:#101926;font:1rem system-ui;max-width:54rem;margin:auto;padding:1rem}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}input{width:100%}h1{color:#7be8cc;font-size:1.45rem}</style>
+<h1 id="result">Checking the recorded simulation…</h1>
+<p>${peerPin ? "Peer signature checked against the supplied key at export. The claimed host is unconfirmed." : "Launchpad checked the host signature at export."} This file checks the simulation locally. Only open files from sources you trust.</p>
+<details><summary>Run details</summary><pre id="identity"></pre></details>
+<p id="position"></p><input hidden id="frame" aria-label="Replay frame" type="range" min="0"><pre id="view"></pre>
+<script type="application/octet-stream" id="worker">${encodeReplayBytes(worker)}</script>
+<script type="application/octet-stream" id="guest">${encodeReplayBytes(guest.bytes)}</script>
+<script type="application/octet-stream" id="evidence">${encodeReplayBytes(evidence)}</script>
+<script>${script}</script></html>`;
 }
 
 function downloadBlob(doc, filename, content, type) {
@@ -1080,6 +1203,7 @@ export function mountReplayPanel({
   syncClient = null,
   storage = safeStorage(),
   consentPrefix = "",
+  defaultPrivate = false,
   hosted = false,
   canSync = () => false,
   getActiveBundle = null,
@@ -1102,7 +1226,7 @@ export function mountReplayPanel({
 
   // Consent toggles when hosted
   const consentRow = el(doc, "div", "replay-row");
-  let consent = readRunConsent({ storage, prefix: consentPrefix });
+  let consent = readRunConsent({ storage, prefix: consentPrefix, defaultPrivate });
   const privLabel = el(doc, "label");
   const privCheck = el(doc, "input");
   privCheck.type = "checkbox";
@@ -1245,7 +1369,8 @@ export function mountReplayPanel({
   const serverVerifyBtn = el(doc, "button", "", "Upload privately & verify");
   serverVerifyBtn.type = "button";
   serverVerifyBtn.id = "replay-server-verify";
-  serverVerifyBtn.hidden = !hosted;
+  // A standalone run page that cannot sync has nothing private to upload.
+  serverVerifyBtn.hidden = !hosted || Boolean(standaloneRoot && !canSync());
   const exitBtn = el(doc, "button", "", "Back to live");
   exitBtn.type = "button";
   exitBtn.id = "replay-exit";
@@ -1274,7 +1399,11 @@ export function mountReplayPanel({
   const dlPackBtn = el(doc, "button", "", "Export .idpack");
   dlPackBtn.type = "button";
   dlPackBtn.id = "replay-export-pack";
-  const dlHtmlBtn = el(doc, "button", "", "Export bundle.html");
+  const offlineBtn = el(doc, "button", "", "Save offline verifier");
+  offlineBtn.type = "button";
+  offlineBtn.id = "replay-offline-verifier";
+  offlineBtn.title = "Download this signed run with its original game and replay worker.";
+  const dlHtmlBtn = el(doc, "button", "", "Export transcript HTML");
   dlHtmlBtn.type = "button";
   dlHtmlBtn.id = "replay-export-html";
   const overlayBtn = el(doc, "button", "", "Overlay all runs");
@@ -1309,7 +1438,7 @@ export function mountReplayPanel({
       title: "Simultaneous attempts overlay",
     });
   };
-  exportRow.append(dlJsonBtn, dlPackBtn, dlHtmlBtn, overlayBtn);
+  exportRow.append(dlJsonBtn, dlPackBtn, dlHtmlBtn, offlineBtn, overlayBtn);
 
   const timelineEl = el(doc, "div", "replay-timeline");
   timelineEl.id = "replay-timeline";
@@ -1393,7 +1522,12 @@ export function mountReplayPanel({
   }
 
   let controller = null;
+  // Each open or exit takes a new generation, so an open still waiting on
+  // its dependencies or structural check cannot bring a replay back after
+  // the viewer exited or a newer open began.
+  let openGeneration = 0;
   let activeViewerBundle = null;
+  let activePeerPin = null;
   let availableRuns = [];
   let inReplayMode = false;
 
@@ -1596,15 +1730,22 @@ export function mountReplayPanel({
   }
 
   async function openBundle(bundle, { enterPlayerReplay = !standaloneRoot, autoVerify = true, peerPin = null, compareRuntime = false } = {}) {
+    const generation = ++openGeneration;
+    const superseded = { ok: false, status: "superseded" };
     const resolvedDeps = await resolveDeps(deps);
+    if (generation !== openGeneration) return superseded;
     const structural = await resolvedDeps.verifyRunTranscript(bundle, { yieldAsync: false });
+    if (generation !== openGeneration) return superseded;
     if (!structural.ok) {
       if (!controller) statusEl.dataset.verifyState = "error";
       statusEl.textContent = "Could not open replay: " + (structural.error || structural.status);
       return structural;
     }
+    const reducer = !getCreateGuest && standaloneRoot ? await jsReducerFor(bundle.header).catch(() => null) : null;
+    if (generation !== openGeneration) return superseded;
     controller?.close();
     activeViewerBundle = bundle;
+    activePeerPin = peerPin;
     renderedBundleRef = null;
     renderedDivergedSeq = null;
     timelineButtons = [];
@@ -1615,8 +1756,9 @@ export function mountReplayPanel({
       if (banner) banner.hidden = false;
       exitBtn.hidden = false;
     }
-    const createGuest = getCreateGuest ? getCreateGuest(bundle.header) : null;
-    const expectedBuild = getExpectedBuildSha256 ? getExpectedBuildSha256(bundle.header) : null;
+    const createGuest = getCreateGuest ? getCreateGuest(bundle.header) : reducer ? () => reducer : null;
+    const expectedBuild = getExpectedBuildSha256 ? getExpectedBuildSha256(bundle.header)
+      : reducer ? bundle.header.buildSha256 : null;
 
     evidence.textContent = replayDetails(bundle);
     receiptStatus.textContent = "";
@@ -1625,7 +1767,7 @@ export function mountReplayPanel({
     validator.value = "original";
     wasmFile.value = digestInput.value = packInput.value = "";
     validator.onchange();
-    const isolated = hosted && (getWasmBytes || !getCreateGuest);
+    const isolated = hosted && (getWasmBytes || !getCreateGuest) && !reducer;
     const simulate = async signal => {
       const source = validator.value;
       const selectedEntry = versionOptions.find((e) => e.key === versionSelect.value) ?? null;
@@ -1661,7 +1803,8 @@ export function mountReplayPanel({
       return result;
     };
 
-    controller = createReplayController(bundle, {
+    let session = null;
+    session = createReplayController(bundle, {
       simulate: isolated ? simulate : null,
       deps: resolvedDeps,
       createGuest,
@@ -1720,20 +1863,26 @@ export function mountReplayPanel({
           statusEl.textContent = `Frame #${f.seq}/${state.total} · ${f.kind}${f.mode ? " (" + f.mode + ")" : ""}`;
         }
         void renderStageFrame(state, resolvedDeps).catch((err) => {
+          // A late failure from a session that was closed or replaced must
+          // not overwrite the newer session's status.
+          if (session && controller !== session) return;
           if (!controller) statusEl.dataset.verifyState = "error";
           statusEl.textContent = "Could not render replay frame: " + (err?.message || "render error");
         });
       },
     });
+    controller = session;
     if (autoVerify) {
-      await controller.verify();
+      await session.verify();
     }
   }
 
   function exitReplay() {
+    openGeneration++;
     controller?.close();
     controller = null;
     activeViewerBundle = null;
+    activePeerPin = null;
     evidence.textContent = receiptStatus.textContent = comparison.textContent = "";
     if (inReplayMode) {
       inReplayMode = false;
@@ -1837,6 +1986,23 @@ export function mountReplayPanel({
       statusEl.textContent = err.message;
     }
   };
+  offlineBtn.onclick = async () => {
+    if (offlineBtn.disabled) return;
+    offlineBtn.disabled = true;
+    offlineBtn.textContent = "Preparing verifier…";
+    try {
+      const bundle = await requireExportBundle();
+      const pin = bundle === activeViewerBundle ? activePeerPin : null;
+      const content = await offlineReplayHtml(bundle, await resolveDeps(deps), pin);
+      downloadBlob(doc, "offline-replay.html", content, "text/html");
+    } catch (err) {
+      statusEl.textContent = "Offline export unavailable. " + err.message;
+    } finally {
+      offlineBtn.disabled = false;
+      offlineBtn.textContent = "Save offline verifier";
+    }
+  };
+
   dlHtmlBtn.onclick = async () => {
     try {
       const resolvedDeps = await resolveDeps(deps);

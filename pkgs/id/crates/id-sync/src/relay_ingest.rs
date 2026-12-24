@@ -458,7 +458,9 @@ mod tests {
         let sink = CollectSink::default();
         let protocol = ChainedRelayProtocol::new(RelayGate::new(&key(7), frontier), sink.clone());
         assert!(!protocol.has_boundary_gate());
-        let with_boundary = protocol.clone().with_boundary_gate(Arc::new(DenyRelayBoundary));
+        let with_boundary = protocol
+            .clone()
+            .with_boundary_gate(Arc::new(DenyRelayBoundary));
         assert!(with_boundary.has_boundary_gate());
 
         // Malformed JSON -> decode_refused
@@ -948,5 +950,237 @@ mod tests {
         }
         assert_eq!(bridge_sink.received().len(), 1);
         assert_eq!(bridge_protocol.forwarded(), 1);
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod proptests {
+    use std::sync::{Arc, Mutex};
+
+    use ed25519_dalek::SigningKey;
+    use id_core::boundary_surfaces::FrameworkOutcome;
+    use proptest::prelude::*;
+
+    use super::{
+        ChainedSink, RelayBoundaryGate, RelayIngestCounters, RelayIngestMetrics,
+        receive_with_boundary_gate_counted,
+    };
+    use crate::chained_message::{ChainedContent, ChainedEnvelope, RelayedMessage};
+    use crate::envelope_net::Reply;
+    use crate::hex::hex_encode;
+    use crate::relay_gate::{AllowlistFrontier, RelayGate};
+
+    #[derive(Clone, Default)]
+    struct PropSink(Arc<Mutex<Vec<RelayedMessage>>>);
+
+    impl PropSink {
+        fn len(&self) -> usize {
+            self.0.lock().unwrap().len()
+        }
+    }
+
+    impl ChainedSink for PropSink {
+        fn deliver(&self, forwarded: &RelayedMessage) {
+            self.0.lock().unwrap().push(forwarded.clone());
+        }
+    }
+
+    struct PropDenyBoundary;
+
+    impl RelayBoundaryGate for PropDenyBoundary {
+        fn check_relay(&self, _: &str) -> FrameworkOutcome {
+            FrameworkOutcome::Deny {
+                placement: Vec::new(),
+                assurance: Vec::new(),
+            }
+        }
+    }
+
+    fn key(seed: u8) -> SigningKey {
+        SigningKey::from_bytes(&[seed; 32])
+    }
+
+    fn key_id(seed: u8) -> String {
+        hex_encode(&key(seed).verifying_key().to_bytes())
+    }
+
+    fn arb_counter() -> impl Strategy<Value = u64> {
+        prop_oneof![
+            Just(0u64),
+            Just(1u64),
+            Just(u64::MAX / 2),
+            Just(u64::MAX - 1),
+            Just(u64::MAX),
+            any::<u64>(),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn relay_ingest_metrics_totals_saturate_and_stay_monotonic(
+            forwarded in arb_counter(),
+            duplicates in arb_counter(),
+            decode_refused in arb_counter(),
+            boundary_refused in arb_counter(),
+            gate_refused in arb_counter(),
+        ) {
+            let m = RelayIngestMetrics {
+                forwarded,
+                duplicates,
+                decode_refused,
+                boundary_refused,
+                gate_refused,
+            };
+
+            let expected_refused = u128::from(decode_refused)
+                + u128::from(boundary_refused)
+                + u128::from(gate_refused);
+            let expected_refused_u64 = u64::try_from(expected_refused).unwrap_or(u64::MAX);
+            prop_assert_eq!(m.total_refused(), expected_refused_u64);
+
+            let expected_received = u128::from(forwarded)
+                + u128::from(duplicates)
+                + expected_refused;
+            let expected_received_u64 = u64::try_from(expected_received).unwrap_or(u64::MAX);
+            prop_assert_eq!(m.total_received(), expected_received_u64);
+            prop_assert!(m.total_received() >= m.total_refused());
+
+            let bumped = RelayIngestMetrics {
+                forwarded: forwarded.saturating_add(1),
+                ..m
+            };
+            prop_assert!(bumped.total_received() >= m.total_received());
+        }
+
+        #[test]
+        fn receive_with_boundary_gate_counted_rejects_arbitrary_bytes_without_panic(
+            body in proptest::collection::vec(any::<u8>(), 0..=256),
+        ) {
+            prop_assume!(crate::checked_json::from_slice_unique::<RelayedMessage>(&body).is_err());
+
+            let frontier = AllowlistFrontier::new();
+            let gate = Mutex::new(RelayGate::new(&key(7), frontier));
+            let sink = PropSink::default();
+            let counters = RelayIngestCounters::default();
+
+            let reply = receive_with_boundary_gate_counted(
+                &gate,
+                None,
+                &sink,
+                &body,
+                Some(&counters),
+            );
+            prop_assert!(matches!(reply, Reply::Refused { .. }), "expected Reply::Refused");
+            prop_assert_eq!(sink.len(), 0);
+            prop_assert_eq!(gate.lock().unwrap().forwarded(), 0);
+
+            let snap = counters.snapshot();
+            prop_assert_eq!(snap.decode_refused, 1);
+            prop_assert_eq!(snap.forwarded, 0);
+            prop_assert_eq!(snap.duplicates, 0);
+            prop_assert_eq!(snap.boundary_refused, 0);
+            prop_assert_eq!(snap.gate_refused, 0);
+            prop_assert_eq!(snap.total_received(), 1);
+            prop_assert_eq!(snap.total_refused(), 1);
+        }
+
+        #[test]
+        fn receive_with_boundary_gate_counted_boundary_denial_blocks_gate_and_sink(
+            payload in proptest::collection::vec(any::<u8>(), 0..=64),
+            sequence in 0u64..10_000,
+        ) {
+            let mut frontier = AllowlistFrontier::new();
+            frontier.allow("group-1", &key_id(1));
+            let gate = Mutex::new(RelayGate::new(&key(7), frontier));
+            let sink = PropSink::default();
+            let counters = RelayIngestCounters::default();
+
+            let env = ChainedEnvelope::signed(
+                &key(1),
+                "group-1",
+                sequence,
+                Vec::new(),
+                "durable",
+                ChainedContent::Inline { bytes: payload },
+                1_000,
+            )
+            .unwrap();
+            let body = serde_json::to_vec(&RelayedMessage::new(env)).unwrap();
+
+            let reply = receive_with_boundary_gate_counted(
+                &gate,
+                Some(&PropDenyBoundary),
+                &sink,
+                &body,
+                Some(&counters),
+            );
+            match reply {
+                Reply::Refused { message } => prop_assert!(message.contains("deny")),
+                other => prop_assert!(false, "expected Reply::Refused, got {other:?}"),
+            }
+            prop_assert_eq!(sink.len(), 0);
+            prop_assert_eq!(gate.lock().unwrap().forwarded(), 0);
+
+            let snap = counters.snapshot();
+            prop_assert_eq!(snap.boundary_refused, 1);
+            prop_assert_eq!(snap.forwarded, 0);
+            prop_assert_eq!(snap.total_refused(), 1);
+            prop_assert_eq!(snap.total_received(), 1);
+        }
+
+        #[test]
+        fn receive_with_boundary_gate_counted_forward_and_duplicate_accounting(
+            payload in proptest::collection::vec(any::<u8>(), 0..=64),
+            sequence in 0u64..10_000,
+            repeats in 1usize..=5,
+        ) {
+            let mut frontier = AllowlistFrontier::new();
+            frontier.allow("group-1", &key_id(1));
+            let gate = Mutex::new(RelayGate::new(&key(7), frontier));
+            let sink = PropSink::default();
+            let counters = RelayIngestCounters::default();
+
+            let env = ChainedEnvelope::signed(
+                &key(1),
+                "group-1",
+                sequence,
+                Vec::new(),
+                "durable",
+                ChainedContent::Inline { bytes: payload },
+                1_000,
+            )
+            .unwrap();
+            let body = serde_json::to_vec(&RelayedMessage::new(env)).unwrap();
+
+            let first = receive_with_boundary_gate_counted(
+                &gate,
+                None,
+                &sink,
+                &body,
+                Some(&counters),
+            );
+            prop_assert!(matches!(first, Reply::Applied), "expected Reply::Applied");
+            prop_assert_eq!(sink.len(), 1);
+
+            for _ in 0..repeats {
+                let dup = receive_with_boundary_gate_counted(
+                    &gate,
+                    None,
+                    &sink,
+                    &body,
+                    Some(&counters),
+                );
+                prop_assert!(matches!(dup, Reply::Duplicate), "expected Reply::Duplicate");
+            }
+
+            prop_assert_eq!(sink.len(), 1);
+            prop_assert_eq!(gate.lock().unwrap().forwarded(), 1);
+
+            let snap = counters.snapshot();
+            prop_assert_eq!(snap.forwarded, 1);
+            prop_assert_eq!(snap.duplicates, repeats as u64);
+            prop_assert_eq!(snap.total_refused(), 0);
+            prop_assert_eq!(snap.total_received(), 1 + repeats as u64);
+        }
     }
 }

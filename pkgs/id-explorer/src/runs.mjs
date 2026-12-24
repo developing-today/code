@@ -97,6 +97,10 @@ export const runsPublicSchemaSql = [
     updated_at INTEGER NOT NULL
   )`,
   "CREATE INDEX IF NOT EXISTS runs_public_board ON runs_public(app_id, settings_hash, trust, replayed, offline, score DESC)",
+  // Rank finished scores for one settings cohort without sorting unrelated trust groups.
+  "CREATE INDEX IF NOT EXISTS runs_public_board_rank ON runs_public(app_id, settings_hash, score DESC, updated_at ASC) WHERE status='ended' AND score IS NOT NULL",
+  // Rank all/default cohort rows without a temporary SQLite sort.
+  "CREATE INDEX IF NOT EXISTS runs_public_board_all_rank ON runs_public(app_id, score DESC, updated_at ASC) WHERE status='ended' AND score IS NOT NULL",
   "CREATE INDEX IF NOT EXISTS runs_public_recent ON runs_public(started_at DESC, run_id DESC)",
   "CREATE INDEX IF NOT EXISTS runs_public_app ON runs_public(app_id, started_at DESC, run_id DESC)",
   "CREATE INDEX IF NOT EXISTS runs_public_owner ON runs_public(owner, started_at DESC, run_id DESC)",
@@ -976,7 +980,12 @@ export async function verifyServerRun(bundle, env, verifyContext = {}) {
     expectedBuildSha256: expectedBuildSha256 ?? undefined,
     createGuest,
     maxSteps,
-    maxCpuMs: 35,
+    // No wall-clock budget: the verdict must depend on the transcript alone.
+    // workerd freezes performance.now() during synchronous work, so a CPU
+    // budget never trips there, and under Node it tripped only when the host
+    // was busy, turning the same run unverified (#27951 item 8). maxSteps
+    // bounds the work deterministically; the platform's own CPU limit is the
+    // backstop for a guest that stalls inside one step.
     yieldAsync: false,
   });
 

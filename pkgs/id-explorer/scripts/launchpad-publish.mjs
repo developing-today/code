@@ -4,7 +4,7 @@
 // grammar before touching the filesystem, reading env secrets, or calling fetch().
 //
 // Usage:
-//   launchpad-publish.mjs publish [--endpoint URL] [--token-env VAR] --manifest FILE --file FILE [--dry-run]
+//   launchpad-publish.mjs publish [--endpoint URL] [--token-env VAR] --manifest FILE --file FILE [--primary-genre SLUG] [--genres LIST] [--dry-run]
 //   launchpad-publish.mjs releases [--endpoint URL] [--token-env VAR] --id ID [--dry-run]
 //   launchpad-publish.mjs rollback [--endpoint URL] [--token-env VAR] --id ID --seq N [--dry-run]
 //   launchpad-publish.mjs tokens [--endpoint URL] [--cookie-env VAR] [--action list|create|revoke] [--label TEXT] [--scopes LIST] [--prefix PREFIX] [--dry-run]
@@ -17,6 +17,13 @@ const DEFAULT_ENDPOINT = "https://id-launchpad.developing-today.workers.dev";
 const DEFAULT_TOKEN_ENV = "LAUNCHPAD_TOKEN";
 const DEFAULT_COOKIE_ENV = "LAUNCHPAD_COOKIE";
 const MAX_INLINE_BYTES = 1048576;
+const GENRE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const RESERVED_PROTO = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+
+function isValidGenreSlug(value) {
+  return typeof value === "string" && value.length >= 1 && value.length <= 32 &&
+    GENRE_SLUG_RE.test(value) && !RESERVED_PROTO.has(value);
+}
 
 const SUBCOMMANDS = new Set(["publish", "releases", "rollback", "tokens"]);
 const VALUE_OPTIONS = new Set([
@@ -25,6 +32,8 @@ const VALUE_OPTIONS = new Set([
   "--cookie-env",
   "--manifest",
   "--file",
+  "--primary-genre",
+  "--genres",
   "--id",
   "--seq",
   "--action",
@@ -34,7 +43,7 @@ const VALUE_OPTIONS = new Set([
 ]);
 const BOOL_FLAGS = new Set(["--dry-run", "--help", "-h"]);
 const ALLOWED_BY_SUBCOMMAND = {
-  publish: new Set(["--endpoint", "--token-env", "--manifest", "--file", "--dry-run", "--help", "-h"]),
+  publish: new Set(["--endpoint", "--token-env", "--manifest", "--file", "--primary-genre", "--genres", "--dry-run", "--help", "-h"]),
   releases: new Set(["--endpoint", "--token-env", "--id", "--dry-run", "--help", "-h"]),
   rollback: new Set(["--endpoint", "--token-env", "--id", "--seq", "--dry-run", "--help", "-h"]),
   tokens: new Set([
@@ -53,7 +62,7 @@ const ALLOWED_BY_SUBCOMMAND = {
 export function usageText() {
   return [
     "Usage:",
-    "  launchpad-publish.mjs publish [--endpoint URL] [--token-env VAR] --manifest FILE --file FILE [--dry-run]",
+    "  launchpad-publish.mjs publish [--endpoint URL] [--token-env VAR] --manifest FILE --file FILE [--primary-genre SLUG] [--genres LIST] [--dry-run]",
     "  launchpad-publish.mjs releases [--endpoint URL] [--token-env VAR] --id ID [--dry-run]",
     "  launchpad-publish.mjs rollback [--endpoint URL] [--token-env VAR] --id ID --seq N [--dry-run]",
     "  launchpad-publish.mjs tokens [--endpoint URL] [--cookie-env VAR] [--action list|create|revoke] [--label TEXT] [--scopes LIST] [--prefix PREFIX] [--dry-run]",
@@ -133,6 +142,8 @@ export function parseArgs(argv) {
     else if (flag === "--cookie-env") parsed.cookieEnv = val;
     else if (flag === "--manifest") parsed.manifest = val;
     else if (flag === "--file") parsed.file = val;
+    else if (flag === "--primary-genre") parsed.primaryGenre = val;
+    else if (flag === "--genres") parsed.genres = val;
     else if (flag === "--id") parsed.id = val;
     else if (flag === "--seq") parsed.seq = val;
     else if (flag === "--action") parsed.action = val;
@@ -157,6 +168,22 @@ export function parseArgs(argv) {
   if (subcommand === "publish") {
     if (!parsed.manifest) throw usageError("publish requires --manifest FILE");
     if (!parsed.file) throw usageError("publish requires --file FILE");
+    if (parsed.primaryGenre !== undefined) {
+      if (!isValidGenreSlug(parsed.primaryGenre)) {
+        throw usageError(`Invalid --primary-genre slug: ${parsed.primaryGenre}`);
+      }
+    }
+    if (parsed.genres !== undefined) {
+      const items = parsed.genres.split(",").map((s) => s.trim()).filter(Boolean);
+      if (!items.length || !items.every(isValidGenreSlug)) {
+        throw usageError(`Invalid --genres list: ${parsed.genres}`);
+      }
+      const unique = [...new Set(items)];
+      if (unique.length > 8) {
+        throw usageError(`--genres allows at most 8 unique slugs (got ${unique.length})`);
+      }
+      parsed.genreList = unique;
+    }
   } else if (subcommand === "releases") {
     if (!parsed.id) throw usageError("releases requires --id ID");
   } else if (subcommand === "rollback") {
@@ -196,6 +223,27 @@ export async function runCli(argv, { fetchImpl = globalThis.fetch, env = process
   const apiUrl = opts.endpoint + "/try/store/api";
   if (opts.subcommand === "publish") {
     const manifestObj = JSON.parse(readFile(opts.manifest, "utf8"));
+    if (opts.primaryGenre !== undefined) {
+      manifestObj.primaryGenre = opts.primaryGenre;
+    }
+    if (opts.genreList !== undefined) {
+      const primary = opts.primaryGenre ?? manifestObj.primaryGenre;
+      if (primary && isValidGenreSlug(primary)) {
+        const merged = [primary, ...opts.genreList.filter((g) => g !== primary)];
+        if (merged.length > 8) {
+          throw usageError(`Combined primaryGenre and --genres allows at most 8 unique slugs (got ${merged.length})`);
+        }
+        manifestObj.genres = merged;
+      } else {
+        manifestObj.genres = opts.genreList;
+      }
+    } else if (opts.primaryGenre !== undefined && Array.isArray(manifestObj.genres)) {
+      const merged = [opts.primaryGenre, ...manifestObj.genres.filter((g) => g !== opts.primaryGenre)];
+      if (merged.length > 8) {
+        throw usageError(`Combined --primary-genre and manifest.genres allows at most 8 unique slugs (got ${merged.length})`);
+      }
+      manifestObj.genres = merged;
+    }
     const bytes = readFile(opts.file);
     const filename = basename(opts.file);
     const sha256 = hex(await crypto.subtle.digest("SHA-256", bytes));
