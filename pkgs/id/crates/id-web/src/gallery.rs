@@ -540,10 +540,10 @@ mod tests {
         );
         assert_eq!(headers[header::CACHE_CONTROL], BUNDLE_CACHE);
         assert_eq!(headers[header::ETAG], format!("\"{hash}\"").as_str());
-        // Oracle: gallery ProgramBundle downloads use attachment filename id-gallery-bundle-<hash>.bundle with nosniff.
+        // Oracle: gallery bundle downloads use attachment filename id-bundle-<hash>.idbundle with nosniff.
         assert_eq!(
             headers[header::CONTENT_DISPOSITION],
-            format!("attachment; filename=\"id-gallery-bundle-{hash}.bundle\"").as_str()
+            format!("attachment; filename=\"id-bundle-{hash}.idbundle\"").as_str()
         );
         assert_eq!(headers["x-content-type-options"], "nosniff");
 
