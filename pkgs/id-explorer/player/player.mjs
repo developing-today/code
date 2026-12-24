@@ -13,7 +13,7 @@ import { boroughTools, renderBorough } from "./borough.mjs";
 import { commandPad, commands, formatControlHint, gamepadEdges } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
 import { createAppServices, eligibleRun, hasSoloBoard, soloFinished } from "./club/app-services.mjs";
-import { mountScorebook } from "./club/scores.mjs";
+import { cabinetHistoryRow, mountScorebook } from "./club/scores.mjs";
 import { clubBoard } from "./club/view.mjs";
 import { identity } from "./club/profile.mjs";
 import { atlas } from "./club/atlas.mjs";
@@ -47,6 +47,8 @@ import { recordAppGraphSnapshot } from "./graph-sync.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
+import { createTouch } from "./touch/view.mjs";
+import { createToolForm } from "./touch/tool-form.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -318,6 +320,20 @@ const isTouchUI = () => {
       (matchMedia("(any-pointer: coarse)").matches && !matchMedia("(hover: hover)").matches);
   } catch { return false; }
 };
+// Narrow layout (#26274): drive it from the visual viewport width so
+// pinch-zoom / split-screen narrowings count, not only the layout viewport
+// the CSS media queries see. player.css keys 44px targets and fluid widths
+// off .narrow-viewport as well as its max-width media queries.
+export function isNarrowViewport(width) {
+  return Number.isFinite(width) && width > 0 && width <= 480;
+}
+function syncNarrowViewport() {
+  const width = window.visualViewport?.width ?? innerWidth;
+  document.documentElement.classList.toggle("narrow-viewport", isNarrowViewport(width));
+}
+syncNarrowViewport();
+window.visualViewport?.addEventListener?.("resize", syncNarrowViewport);
+addEventListener("resize", syncNarrowViewport);
 let holdMode = getHoldMode();
 function syncRetryEmphasis() {
   const btn = keyPad?.querySelector?.('[data-key="reset"], [data-key="restart"]');
@@ -368,12 +384,23 @@ function sendKeys(keys) {
   });
   surface.focus({preventScroll:true});
 }
+// A touch screen's button can stand for several commands. Deliver them as one
+// move, and let the first press start a game that is waiting for its player.
+function sendCommands(list) {
+  if (!list.length || replayActive || browsing || restoring || pair?.input(list)) return;
+  if (awaitingStart) $("pause").click();
+  playerAudio?.onInput(list[0], { isCalculator: false, isNote: false });
+  update(()=>{
+    join();
+    for (const command of list) moveGuest(player,command);
+  });
+}
 const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
 const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true, guided = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
-let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization, playerAudio, rhythmView, gridCanvas;
+let app, catalog, meta, scorebook, cpuTimer, table, checklistLocalization, playerAudio, rhythmView, gridCanvas, touch;
 let player = 1;
 let pilotChoice = 0, skinPicker;
 function clearSharedPilot() {
@@ -454,7 +481,12 @@ async function persistLocalRun(finalized = false) {
     frames: bundle.frames,
     summary: bundle.summary,
   }).catch(() => null);
-  if (finalized) void replayPanel?.refreshRunList?.();
+  if (finalized) {
+    void replayPanel?.refreshRunList?.();
+    if (immersive && bundle.summary.lifecycle==="ended") {
+      window.dispatchEvent(new Event("id-cabinet-finished"));
+    }
+  }
   void replayPanel?.refreshCacheMeter?.();
 }
 
@@ -1702,7 +1734,9 @@ function paint(preserve = false, steering = false) {
     const form=surface.querySelector(".wire-form");
     if(form)wireDraft=Object.fromEntries(new FormData(form));
   }
-  const kind = renderSurface(surface,parsed,{
+  // A game with a touch screen keeps its text one tap away, under Text.
+  if (touch) $("graphics").hidden = false;
+  const kind = illustrated && touch?.paint(surface,app.records(),parsed.text || view) ? "text" : renderSurface(surface,parsed,{
     onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
   });
@@ -2921,7 +2955,8 @@ async function start() {
   }
   const studio = createRhythmStudio(id, { send: input, audioPrefs: () => playerAudio?.getPrefs() });
   rhythmView = studio.supported ? studio : null;
-  gridCanvas = (!classic && !table && !rhythmView && id !== "loomdeep" && id !== "cloud-cobbler")
+  touch = createTouch(id, { send: sendCommands, active: ()=>!replayActive && !browsing && !restoring && !paused });
+  gridCanvas = (!classic && !table && !rhythmView && !touch && id !== "loomdeep" && id !== "cloud-cobbler")
     ? createGridCanvas(id, input)
     : null;
   if (id==="tunnel-digger" && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
@@ -3071,6 +3106,33 @@ async function start() {
       renderSurface(surface, parseView(state.view), { preserveFormState: false });
     },
   });
+  if (immersive && !isNonGameUtility) {
+    // Same-origin Super cabinets can request a bounded summary, never the
+    // participant list or raw inputs. Re-check identity after async reads.
+    const current=()=>locked || restoring || pair?.live ? null : recoveryOwner || "local";
+    window.idCabinetHistory={
+      review:scorebook && !edition ? (appId,owner)=>{
+        if (appId!==id || !owner || owner!==current() || replayActive) return false;
+        if (document.body.dataset.cabinet==="play") $("cabinet-tools")?.click();
+        return scorebook.openStandings();
+      } : null,
+      async recent(appId,owner) {
+        if (appId!==id || !owner || owner!==current()) return [];
+        const list=await runStore.listRuns({appId:id,limit:100});
+        if (owner!==current()) return [];
+        return list.map(row=>cabinetHistoryRow(row,id,owner)).filter(Boolean);
+      },
+      async watch(appId,owner,runId) {
+        if (appId!==id || !owner || owner!==current()) return false;
+        const record=await runStore.getRun(runId);
+        if (owner!==current() || !cabinetHistoryRow(record,id,owner)?.replayable) return false;
+        replayPanel.details.open=true;
+        await replayPanel.openBundle({format:"id.run/v1",header:record.header,frames:record.frames,summary:record.summary});
+        return replayPanel.isReplaying();
+      },
+    };
+    window.dispatchEvent(new Event("id-cabinet-ready"));
+  }
   if (isNonGameUtility && $("replay-panel")) $("replay-panel").hidden = true;
   void replayPanel?.refreshCacheMeter?.().then(m => {
     const statusEl = $("cache-status");
@@ -3172,17 +3234,26 @@ $("leave").onclick = () => {
   if (replayActive) return;
   update(()=>{cancelHold(); if (seated.delete(player)) presence("left");},false,false,"seat");
 };
-$("line").onsubmit = e=>{
-  e.preventDefault();
-  if (replayActive) return;
-  const text = $("command").value;
+// Send one typed command, whether from the command box or a tool's form.
+function typed(text) {
   if (id === "jira" && /^create\s+\S/i.test(text)) {
     const issues = app.records().issues;
     const next = issues.reduce((n,issue)=>Math.max(n,Number(issue.id)||0),0)+1;
     input(JSON.stringify({kind:"Create",id:next,title:text.replace(/^create\s+/i,"")}));
   } else input(text);
+}
+$("line").onsubmit = e=>{
+  e.preventDefault();
+  if (replayActive) return;
+  typed($("command").value);
   $("command").select();
 };
+const toolForm = createToolForm(id, list=>{
+  if (replayActive) return;
+  if (pad || list.length === 1) list.forEach(typed);
+  else sendCommands(list);
+});
+if (toolForm) surface.before(toolForm);
 $("pause").onclick = () => {
   if (replayActive) return;
   cancelHold();
@@ -3227,6 +3298,7 @@ surface.onkeydown = e=>{
       return;
     }
   }
+  if (touch && illustrated && touch.key(e.key)) { e.preventDefault(); return; }
   // The vault interprets unstructured key input as a replacement note.
   if (notebook || id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;
   const text = pad ? e.key : encode(e.key);

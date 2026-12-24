@@ -33,6 +33,29 @@ pub enum SyncMethod {
     Range,
 }
 
+impl SyncMethod {
+    /// Stable machine-readable method name (`"log"` or `"range"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Log => "log",
+            Self::Range => "range",
+        }
+    }
+
+    /// Whether this method is [`SyncMethod::Log`].
+    #[must_use]
+    pub const fn is_log(self) -> bool {
+        matches!(self, Self::Log)
+    }
+
+    /// Whether this method is [`SyncMethod::Range`].
+    #[must_use]
+    pub const fn is_range(self) -> bool {
+        matches!(self, Self::Range)
+    }
+}
+
 /// The `LogSync` crossover, in thousandths: `LogSync` when `1000 * D > CROSSOVER_PER_THOUSAND * C`.
 /// 35 is 0.035, measured in round 2. The integer form is exact, so 0.035 has no rounding edge.
 pub const CROSSOVER_PER_THOUSAND: u128 = 35;
@@ -78,6 +101,27 @@ pub struct Estimate {
     pub difference: u64,
     /// When the last sync with the peer completed, or `None` before the first.
     pub last_completed_sync_ms: Option<u64>,
+}
+
+impl Estimate {
+    /// Whether at least one sync with this peer has completed previously.
+    #[must_use]
+    pub const fn is_bootstrapped(self) -> bool {
+        self.last_completed_sync_ms.is_some()
+    }
+
+    /// Whether the estimated difference strictly exceeds the `0.035 * chains`
+    /// crossover threshold ([`CROSSOVER_PER_THOUSAND`]).
+    #[must_use]
+    pub const fn exceeds_crossover(self) -> bool {
+        (self.difference as u128) * 1000 > (self.chains as u128) * CROSSOVER_PER_THOUSAND
+    }
+
+    /// Select the [`SyncMethod`] for this estimate using [`choose`].
+    #[must_use]
+    pub fn choose(self) -> SyncMethod {
+        choose(&self)
+    }
 }
 
 impl SyncStats for Estimate {
@@ -138,6 +182,41 @@ pub enum Answer {
     Agree(SyncMethod),
     /// The responder does not run the method. Nothing else is sent on the stream.
     Refuse,
+}
+
+impl Answer {
+    /// Whether the responder agreed to run a sync method.
+    #[must_use]
+    pub const fn is_agreed(self) -> bool {
+        matches!(self, Self::Agree(_))
+    }
+
+    /// Whether the responder refused the requested sync method.
+    #[must_use]
+    pub const fn is_refused(self) -> bool {
+        matches!(self, Self::Refuse)
+    }
+
+    /// The agreed [`SyncMethod`], or `None` if refused.
+    #[must_use]
+    pub const fn agreed_method(self) -> Option<SyncMethod> {
+        match self {
+            Self::Agree(method) => Some(method),
+            Self::Refuse => None,
+        }
+    }
+
+    /// Whether this answer agrees with the exact method proposed in `request`.
+    #[must_use]
+    pub const fn matches_request(self, request: Request) -> bool {
+        match self {
+            Self::Agree(method) => matches!(
+                (method, request.method),
+                (SyncMethod::Log, SyncMethod::Log) | (SyncMethod::Range, SyncMethod::Range)
+            ),
+            Self::Refuse => false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -238,5 +317,48 @@ mod tests {
     fn test_log_and_range_supports_both() {
         assert!(LogAndRange.supports(SyncMethod::Log));
         assert!(LogAndRange.supports(SyncMethod::Range));
+    }
+
+    #[test]
+    fn test_method_estimate_and_answer_classification_helpers() {
+        assert_eq!(SyncMethod::Log.as_str(), "log");
+        assert!(SyncMethod::Log.is_log());
+        assert!(!SyncMethod::Log.is_range());
+
+        assert_eq!(SyncMethod::Range.as_str(), "range");
+        assert!(SyncMethod::Range.is_range());
+        assert!(!SyncMethod::Range.is_log());
+
+        let unbootstrapped = Estimate {
+            chains: 1000,
+            difference: 0,
+            last_completed_sync_ms: None,
+        };
+        assert!(!unbootstrapped.is_bootstrapped());
+        assert!(!unbootstrapped.exceeds_crossover());
+        assert_eq!(unbootstrapped.choose(), SyncMethod::Log);
+
+        let low_diff = synced(1000, 35);
+        assert!(low_diff.is_bootstrapped());
+        assert!(!low_diff.exceeds_crossover());
+        assert_eq!(low_diff.choose(), SyncMethod::Range);
+
+        let high_diff = synced(1000, 36);
+        assert!(high_diff.exceeds_crossover());
+        assert_eq!(high_diff.choose(), SyncMethod::Log);
+
+        let req = Request {
+            topic: Hash::digest([3_u8]),
+            method: SyncMethod::Range,
+        };
+        let ok = Answer::Agree(SyncMethod::Range);
+        assert!(ok.is_agreed());
+        assert!(!ok.is_refused());
+        assert_eq!(ok.agreed_method(), Some(SyncMethod::Range));
+        assert!(ok.matches_request(req));
+        assert!(!Answer::Agree(SyncMethod::Log).matches_request(req));
+        assert!(Answer::Refuse.is_refused());
+        assert_eq!(Answer::Refuse.agreed_method(), None);
+        assert!(!Answer::Refuse.matches_request(req));
     }
 }

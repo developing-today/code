@@ -2,7 +2,8 @@
 //!
 //! The caller supplies paths and bytes after its own permission check. This
 //! crate performs no filesystem or network access and never retains file
-//! contents in the returned manifest.
+//! contents in the returned manifest. In-memory paper-inbox labels and
+//! reversible confirmation receipts live in [`filing`].
 
 pub mod filing;
 
@@ -18,6 +19,31 @@ pub struct ManifestEntry {
     pub byte_length: u64,
     pub blake3_digest: [u8; 32],
     pub duplicate_group: String,
+}
+
+impl ManifestEntry {
+    /// Returns the lowercase 64-character hexadecimal representation of
+    /// `blake3_digest`.
+    #[must_use]
+    pub fn digest_hex(&self) -> String {
+        hex_digest(&self.blake3_digest)
+    }
+
+    /// Returns `true` when `duplicate_group` carries a collision-disambiguation
+    /// suffix (`:collision-`).
+    #[must_use]
+    pub fn is_collision_group(&self) -> bool {
+        self.duplicate_group.contains(":collision-")
+    }
+
+    /// Returns the final path segment (file name) of `relative_path`.
+    #[must_use]
+    pub fn file_name(&self) -> &str {
+        self.relative_path
+            .rsplit('/')
+            .next()
+            .unwrap_or(self.relative_path.as_str())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -40,6 +66,45 @@ impl std::fmt::Display for ManifestError {
 }
 
 impl std::error::Error for ManifestError {}
+
+impl ManifestError {
+    /// Returns a stable, snake_case machine-readable error code for this error.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidPath { .. } => "invalid_path",
+            Self::DuplicatePath(_) => "duplicate_path",
+        }
+    }
+
+    /// Returns the offending input or normalized path associated with this error.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        match self {
+            Self::InvalidPath { path, .. } | Self::DuplicatePath(path) => path.as_str(),
+        }
+    }
+}
+
+/// Counts the number of distinct `duplicate_group` identifiers across `entries`.
+#[must_use]
+pub fn unique_duplicate_group_count(entries: &[ManifestEntry]) -> usize {
+    use std::collections::BTreeSet;
+
+    let groups: BTreeSet<&str> = entries
+        .iter()
+        .map(|entry| entry.duplicate_group.as_str())
+        .collect();
+    groups.len()
+}
+
+/// Returns the saturating sum of `byte_length` across all `entries`.
+#[must_use]
+pub fn total_byte_length(entries: &[ManifestEntry]) -> u64 {
+    entries
+        .iter()
+        .fold(0u64, |acc, entry| acc.saturating_add(entry.byte_length))
+}
 
 /// Build a deterministic, metadata-only manifest for caller-provided files.
 pub fn local_intake_manifest(
@@ -303,5 +368,61 @@ mod tests {
                 local_intake_manifest(&reversed).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn manifest_entry_error_and_summary_helpers_work_consistently() {
+        let records = [
+            LocalTextCompanion {
+                relative_path: "notes/a.txt",
+                bytes: b"hello",
+            },
+            LocalTextCompanion {
+                relative_path: "copies/b.txt",
+                bytes: b"hello",
+            },
+            LocalTextCompanion {
+                relative_path: "root.md",
+                bytes: b"world!",
+            },
+        ];
+        let manifest_res = local_intake_manifest(&records);
+        assert!(manifest_res.is_ok());
+        if let Ok(entries) = manifest_res {
+            assert_eq!(entries.len(), 3);
+            assert_eq!(unique_duplicate_group_count(&entries), 2);
+            assert_eq!(total_byte_length(&entries), 16);
+
+            let first = &entries[0];
+            assert_eq!(first.file_name(), "b.txt");
+            assert_eq!(first.digest_hex().len(), 64);
+            assert!(!first.is_collision_group());
+            assert_eq!(
+                first.duplicate_group,
+                format!("blake3:{}", first.digest_hex())
+            );
+
+            let root = &entries[2];
+            assert_eq!(root.file_name(), "root.md");
+        }
+
+        let collision_entry = ManifestEntry {
+            relative_path: "dir/col.txt".to_string(),
+            byte_length: 4,
+            blake3_digest: [0u8; 32],
+            duplicate_group: "blake3:0000:collision-0".to_string(),
+        };
+        assert!(collision_entry.is_collision_group());
+
+        let invalid = ManifestError::InvalidPath {
+            path: "../bad.txt".to_string(),
+            reason: "parent path segments are not allowed",
+        };
+        assert_eq!(invalid.code(), "invalid_path");
+        assert_eq!(invalid.path(), "../bad.txt");
+
+        let dup = ManifestError::DuplicatePath("dup.txt".to_string());
+        assert_eq!(dup.code(), "duplicate_path");
+        assert_eq!(dup.path(), "dup.txt");
     }
 }

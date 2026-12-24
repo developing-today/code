@@ -48,9 +48,6 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "Rates are yearly percentages, like 7 or 4.5. Omit currency signs and commas. The yearly contribution is optional. ${help}", { reset: init, example, apply })
 
@@ -76,11 +73,11 @@ example = |model| apply(model, ["grow", "10000", "7", "10"])
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    principal = Portions.amount(arg(words, 1), 2)
-    rate = Portions.amount(arg(words, 2), 2)
-    years = Portions.amount(arg(words, 3), 0)
-    yearly = if List.len(words) == 5 { Portions.amount(arg(words, 4), 2) } else { 0 }
-    if arg(words, 0) != "grow" or List.len(words) < 4 or List.len(words) > 5 {
+    principal = Portions.amount(Commands.arg(words, 1), 2)
+    rate = Portions.amount(Commands.arg(words, 2), 2)
+    years = Portions.amount(Commands.arg(words, 3), 0)
+    yearly = if List.len(words) == 5 { Portions.amount(Commands.arg(words, 4), 2) } else { 0 }
+    if Commands.arg(words, 0) != "grow" or List.len(words) < 4 or List.len(words) > 5 {
         { ..model, ok: Bool.False, message: help }
     } else if principal == Portions.invalid or yearly == Portions.invalid {
         { ..model, ok: Bool.False, message: "Use amounts from $0 to $999999.99, without currency signs or commas." }

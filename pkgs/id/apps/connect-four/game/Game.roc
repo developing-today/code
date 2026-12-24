@@ -618,18 +618,12 @@ click_column = |ev| match RocJson.decode(ev) {
     Err(_) => 255
 }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 u64_field : RocJson, Str -> U64
 u64_field = |value, key| u64_field_or(value, key, 255)
 
 u64_field_or : RocJson, Str, U64 -> U64
 u64_field_or = |value, key, fallback|
-    match RocJson.as_number(field(value, key)) {
+    match RocJson.as_number(RocJson.get_or_null(value, key)) {
         Ok(text) =>
             match U64.from_str(text) {
                 Ok(n) => n

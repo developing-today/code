@@ -297,7 +297,7 @@ pub enum NamespacePath {
 impl NamespacePath {
     /// Number of decoded path segments.
     #[must_use]
-    pub fn segment_count(&self) -> usize {
+    pub const fn segment_count(&self) -> usize {
         match self {
             Self::Text(segments) => segments.len(),
             Self::Bytes(segments) => segments.len(),
@@ -306,7 +306,7 @@ impl NamespacePath {
 
     /// Returns `true` when there are no decoded path segments.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.segment_count() == 0
     }
 

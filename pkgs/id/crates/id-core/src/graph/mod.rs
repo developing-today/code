@@ -42,6 +42,7 @@ pub mod namespace_delegation;
 pub mod navigation;
 pub mod navigation_wire;
 pub mod query;
+pub mod query_budget;
 pub mod reach;
 pub mod record;
 pub mod schema_lineage;

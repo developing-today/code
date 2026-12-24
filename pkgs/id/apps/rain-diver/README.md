@@ -19,14 +19,15 @@ The seed-zero route `s.s.s.x.s.s.s.x.s.s.x.s.s.s.` uses a period for each tick. 
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "rain-diver"`, `version = "0.1.0"`, web route `/rain-diver`):
+Declared in `app.toml` (`id = "rain-diver"`, `name = "Rain Diver"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/rain-diver`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/rain-diver-web.wasm`), `roc-stdio` (`stdio/main.roc`)
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`):** `game/Game.roc` returns `"{}"` when `m.phase != "in_progress"` or `(m.ticks == 0 and m.pending == ".")`, and `{"v":1,"subscribe":["time.tick:510"],"requests":[]}` while a run is active.
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path):
+`game/Game.roc` includes 16 inline `expect` tests. From the repository root (remote CI is the supported verification path):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/rain-diver/game/main.roc

@@ -137,6 +137,95 @@ LogicalClock := {}.{
         else if is_after(stamp, high) { high }
         else { stamp }
     }
+
+    ## True when `stamp` falls within the inclusive `[low, high]` range under `compare`.
+    ## Returns `Bool.False` when `low` strictly follows `high`.
+    is_between : Stamp, Stamp, Stamp -> Bool
+    is_between = |stamp, low, high| {
+        !is_after(low, high) and !is_before(stamp, low) and !is_after(stamp, high)
+    }
+
+    ## True when `stamp.tick` has reached `U64` max and `advance` would return `Err(Exhausted)`.
+    is_exhausted : Stamp -> Bool
+    is_exhausted = |stamp| stamp.tick == 18446744073709551615
+
+    ## Return a copy of `stamp` carrying `writer` while preserving `stamp.tick`.
+    with_writer : Stamp, U64 -> Stamp
+    with_writer = |stamp, writer| { ..stamp, writer }
+
+    ## Advance `stamp.tick` by one, saturating at `U64` max instead of failing.
+    advance_saturating : Stamp -> Stamp
+    advance_saturating = |local| {
+        if local.tick == 18446744073709551615 { local }
+        else { { ..local, tick: local.tick + 1 } }
+    }
+
+    ## Advance `local.tick` by `delta`, preserving `local.writer` and failing on U64 overflow.
+    advance_by : Stamp, U64 -> Try(Stamp, [Exhausted])
+    advance_by = |local, delta| {
+        if delta > 18446744073709551615 - local.tick {
+            Err(Exhausted)
+        } else {
+            Ok({ ..local, tick: local.tick + delta })
+        }
+    }
+
+    ## Advance `local.tick` by `delta`, saturating at U64 max instead of failing.
+    advance_by_saturating : Stamp, U64 -> Stamp
+    advance_by_saturating = |local, delta| {
+        if delta > 18446744073709551615 - local.tick {
+            { ..local, tick: 18446744073709551615 }
+        } else {
+            { ..local, tick: local.tick + delta }
+        }
+    }
+
+    ## True when `a` precedes or equals `b` under the total order.
+    precedes_or_equal : Stamp, Stamp -> Bool
+    precedes_or_equal = |a, b| compare(a, b) != Later
+
+    ## True when `a` follows or equals `b` under the total order.
+    follows_or_equal : Stamp, Stamp -> Bool
+    follows_or_equal = |a, b| compare(a, b) != Earlier
+
+    ## Return the greatest stamp in a non-empty list, or `Err(Empty)` when empty.
+    latest_of : List(Stamp) -> Try(Stamp, [Empty])
+    latest_of = |stamps| match List.get(stamps, 0) {
+        Err(_) => Err(Empty)
+        Ok(first) => Ok(max_all(first, stamps))
+    }
+
+    ## Return the least stamp in a non-empty list, or `Err(Empty)` when empty.
+    earliest_of : List(Stamp) -> Try(Stamp, [Empty])
+    earliest_of = |stamps| match List.get(stamps, 0) {
+        Err(_) => Err(Empty)
+        Ok(first) => Ok(min_all(first, stamps))
+    }
+
+    ## Return both the earliest and latest stamps in a non-empty list in one pass.
+    span : List(Stamp) -> Try({ earliest : Stamp, latest : Stamp }, [Empty])
+    span = |stamps| match List.get(stamps, 0) {
+        Err(_) => Err(Empty)
+        Ok(first) => Ok(List.fold(stamps, { earliest: first, latest: first }, |acc, stamp| {
+            earliest: min(acc.earliest, stamp),
+            latest: max(acc.latest, stamp),
+        }))
+    }
+
+    ## Subtract `delta` from `local.tick`, saturating at 0 while preserving `local.writer`.
+    retreat_saturating : Stamp, U64 -> Stamp
+    retreat_saturating = |local, delta| {
+        if delta >= local.tick { { ..local, tick: 0 } }
+        else { { ..local, tick: local.tick - delta } }
+    }
+
+    ## True when both stamps carry the same tick regardless of writer ID.
+    has_same_tick : Stamp, Stamp -> Bool
+    has_same_tick = |a, b| a.tick == b.tick
+
+    ## Observe a remote stamp and advance by one, saturating at U64 max instead of failing.
+    receive_saturating : Stamp, Stamp -> Stamp
+    receive_saturating = |local, remote| advance_saturating(merge(local, remote))
 }
 
 expect {
@@ -209,4 +298,97 @@ expect {
         and clamped_mid.tick == 8 and clamped_mid.writer == 4
         and clamped_hi.tick == 12 and clamped_hi.writer == 1
         and clamped_inv.tick == 12 and clamped_inv.writer == 1
+}
+expect {
+    low = { tick: 5, writer: 2 }
+    mid = { tick: 8, writer: 4 }
+    high = { tick: 12, writer: 1 }
+    max_s = { tick: 18446744073709551615, writer: 9 }
+    retagged = LogicalClock.with_writer(mid, 42)
+    adv_mid = LogicalClock.advance_saturating(mid)
+    adv_max = LogicalClock.advance_saturating(max_s)
+    LogicalClock.is_between(mid, low, high)
+        and LogicalClock.is_between(low, low, high)
+        and !LogicalClock.is_between({ tick: 4, writer: 9 }, low, high)
+        and !LogicalClock.is_between(mid, high, low)
+        and !LogicalClock.is_exhausted(mid)
+        and LogicalClock.is_exhausted(max_s)
+        and retagged.tick == 8 and retagged.writer == 42
+        and adv_mid.tick == 9 and adv_mid.writer == 4
+        and adv_max.tick == 18446744073709551615 and adv_max.writer == 9
+}
+expect {
+    base = { tick: 10, writer: 4 }
+    same = { tick: 10, writer: 4 }
+    higher = { tick: 10, writer: 9 }
+    near_max = { tick: 18446744073709551610, writer: 4 }
+    adv_zero = match LogicalClock.advance_by(base, 0) {
+        Ok(s) => s.tick == 10 and s.writer == 4
+        Err(_) => Bool.False
+    }
+    adv_five = match LogicalClock.advance_by(base, 5) {
+        Ok(s) => s.tick == 15 and s.writer == 4
+        Err(_) => Bool.False
+    }
+    adv_err = match LogicalClock.advance_by(near_max, 6) {
+        Err(Exhausted) => Bool.True
+        _ => Bool.False
+    }
+    sat = LogicalClock.advance_by_saturating(near_max, 99)
+    latest_empty = match LogicalClock.latest_of([]) {
+        Err(Empty) => Bool.True
+        _ => Bool.False
+    }
+    latest_ok = match LogicalClock.latest_of([base, higher, { tick: 3, writer: 99 }]) {
+        Ok(s) => s.tick == 10 and s.writer == 9
+        Err(_) => Bool.False
+    }
+    adv_zero
+        and adv_five
+        and adv_err
+        and sat.tick == 18446744073709551615 and sat.writer == 4
+        and LogicalClock.precedes_or_equal(base, same)
+        and LogicalClock.precedes_or_equal(base, higher)
+        and !LogicalClock.precedes_or_equal(higher, base)
+        and LogicalClock.follows_or_equal(base, same)
+        and LogicalClock.follows_or_equal(higher, base)
+        and !LogicalClock.follows_or_equal(base, higher)
+        and latest_empty
+        and latest_ok
+}
+expect {
+    a = { tick: 3, writer: 9 }
+    b = { tick: 3, writer: 2 }
+    c = { tick: 12, writer: 5 }
+    max_remote = { tick: 18446744073709551615, writer: 1 }
+    earliest_empty = match LogicalClock.earliest_of([]) {
+        Err(Empty) => Bool.True
+        _ => Bool.False
+    }
+    earliest_ok = match LogicalClock.earliest_of([c, a, b]) {
+        Ok(s) => s.tick == 3 and s.writer == 2
+        Err(_) => Bool.False
+    }
+    span_empty = match LogicalClock.span([]) {
+        Err(Empty) => Bool.True
+        _ => Bool.False
+    }
+    span_ok = match LogicalClock.span([a, c, b]) {
+        Ok(r) => r.earliest.tick == 3 and r.earliest.writer == 2 and r.latest.tick == 12 and r.latest.writer == 5
+        Err(_) => Bool.False
+    }
+    ret_ok = LogicalClock.retreat_saturating(c, 5)
+    ret_zero = LogicalClock.retreat_saturating(a, 10)
+    rec_ok = LogicalClock.receive_saturating(a, c)
+    rec_sat = LogicalClock.receive_saturating(a, max_remote)
+    earliest_empty
+        and earliest_ok
+        and span_empty
+        and span_ok
+        and ret_ok.tick == 7 and ret_ok.writer == 5
+        and ret_zero.tick == 0 and ret_zero.writer == 9
+        and LogicalClock.has_same_tick(a, b)
+        and !LogicalClock.has_same_tick(a, c)
+        and rec_ok.tick == 13 and rec_ok.writer == 9
+        and rec_sat.tick == 18446744073709551615 and rec_sat.writer == 9
 }

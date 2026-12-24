@@ -1,3 +1,4 @@
+import {accountSuffix} from "./identity.mjs";
 import { competitionKey } from "./competition.mjs";
 // The local scorebook is a personal-best table. Reloading a save or
 // drawing a frame twice cannot duplicate a win. Private backup never
@@ -92,6 +93,30 @@ export function finalScores(id,r) {
     scores = result.players.map(p=>result.outcome==="draw" ? 1 : result.outcome===p ? 2 : 0);
   }
   return scores?.every(validScore) ? scores : [];
+}
+
+// The hotel only receives a summary for this game and the active owner.
+// A personal score is never a league receipt. Keep partial runs watchable.
+export function cabinetHistoryRow(run, appId, owner) {
+  const header=run?.header, summary=run?.summary;
+  if (!owner || header?.appId!==appId || run.appId!==appId || header.runId!==run.runId ||
+      !/^[A-Za-z0-9_-]{8,128}$/.test(run.runId) ||
+      header.participants?.[0]?.playerId!==owner || !Array.isArray(run.frames) ||
+      run.frames.length<2 || !summary || summary.frameCount!==run.frames.length) return null;
+  const ended=summary.lifecycle==="ended";
+  const records=summary.records;
+  let score=null;
+  if (ended && records) {
+    try {
+      const points=finalScores(appId,records)[0];
+      if (validScore(points)) score=points;
+      // Personal practice scores can be ineligible for public verification.
+      else if (hasSoloBoard(appId) && soloFinished(appId,records) && validScore(records.score)) score=records.score;
+    } catch { /* An unrecognized record cannot supply points. */ }
+  }
+  return {runId:run.runId,appId,owner,startedAt:run.startedAt,endedAt:ended?summary.endedAt:null,
+    frameCount:run.frames.length,score,offline:!!run.offline,local:true,
+    replayable:!summary.truncated && run.frames[0]?.kind==="start"};
 }
 
 export function recordBest(book,id,r) {
@@ -623,7 +648,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
         if (row.id===viewer) return node("span","You");
         const active=following.some(other=>other.id===row.id);
         const control=button(active?"Unfollow":"Follow",()=>load(friends,{action:"follow",id:row.id,follow:!active}));
-        control.setAttribute("aria-label",control.textContent+" "+row.name+" · "+row.id.slice(-8));
+        control.setAttribute("aria-label",control.textContent+" "+row.name+accountSuffix(row.id));
         return control;
       };
       const scope=friends?"Following + you":"Public top 100";
@@ -658,7 +683,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
           for (const person of following) {
             const entry=node("div");
             entry.className="row";
-            entry.append(face(person.avatar),node("bdi",person.name),node("small",person.id.slice(-8)),follow(person));
+            entry.append(face(person.avatar),node("bdi",person.name),node("small",accountSuffix(person.id)),follow(person));
             people.append(entry);
           }
           publicPanel.append(people);
@@ -741,6 +766,14 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
   // Checkpoints refer to local slots, never names or public account IDs.
   return {
     style,sync,
+    openStandings() {
+      if (!services?.online) return false;
+      host.open=true;
+      if (verified) void loadVerified();
+      else void load(false);
+      publicPanel.scrollIntoView({block:"start"});
+      return true;
+    },
     seats:()=>[...book.order],
     restoreSeats(order) {
       if (!Array.isArray(order) || order.length!==4 || new Set(order).size!==4 ||

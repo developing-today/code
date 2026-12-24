@@ -162,6 +162,9 @@ impl CommitRef {
         if self.branch.trim().is_empty() || self.head_sha.trim().is_empty() {
             return Err(CheckpointError::MissingCommitIdentity);
         }
+        if self.branch.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return Err(invalid("branch must not contain ASCII control characters"));
+        }
         let sha_ok = (self.head_sha.len() == 40 || self.head_sha.len() == 64)
             && self
                 .head_sha
@@ -172,6 +175,9 @@ impl CommitRef {
                 "head_sha is not a lowercase hex commit SHA: {:?}",
                 self.head_sha
             )));
+        }
+        if self.head_sha.bytes().all(|b| b == b'0') {
+            return Err(invalid("head_sha must not be the all-zero null commit SHA"));
         }
         Ok(())
     }
@@ -244,8 +250,28 @@ pub struct TestState {
 }
 
 impl TestState {
-    /// Validate bucket disjointness.
+    /// Validate bucket disjointness, non-blank names, and intra-bucket uniqueness.
     pub fn validate(&self) -> Result<(), CheckpointError> {
+        for (bucket_name, bucket) in [
+            ("passed", &self.passed),
+            ("pending", &self.pending),
+            ("failed", &self.failed),
+        ] {
+            let mut seen: Vec<&str> = Vec::with_capacity(bucket.len());
+            for name in bucket {
+                if name.trim().is_empty() {
+                    return Err(invalid(format!(
+                        "test name in {bucket_name} bucket must not be empty"
+                    )));
+                }
+                if seen.contains(&name.as_str()) {
+                    return Err(invalid(format!(
+                        "duplicate test name in {bucket_name} bucket: {name:?}"
+                    )));
+                }
+                seen.push(name.as_str());
+            }
+        }
         for name in &self.passed {
             if self.pending.contains(name) || self.failed.contains(name) {
                 return Err(CheckpointError::ConflictingTestState { name: name.clone() });
@@ -441,12 +467,19 @@ impl CheckpointRef {
                     hydration.generation
                 )));
             }
+            if let Some(digest) = &hydration.manifest_digest {
+                if digest.trim().is_empty() {
+                    return Err(invalid(
+                        "hydration manifest_digest must not be empty when present",
+                    ));
+                }
+            }
         }
         if let Some(superseded) = &self.supersedes {
             if superseded.trim().is_empty() {
                 return Err(invalid("supersedes must not be empty when present"));
             }
-            if superseded == &self.checkpoint_id {
+            if superseded.trim() == self.checkpoint_id.trim() {
                 return Err(invalid("a checkpoint cannot supersede itself"));
             }
         }
@@ -625,6 +658,14 @@ impl HandoffRef {
         self.work.validate()?;
         if self.to_owner.trim().is_empty() {
             return Err(invalid("to_owner must not be empty"));
+        }
+        if let Some(from_owner) = &self.from_owner {
+            if from_owner.trim().is_empty() {
+                return Err(invalid("from_owner must not be empty when present"));
+            }
+            if from_owner.trim() == self.to_owner.trim() {
+                return Err(invalid("handoff from_owner and to_owner must differ"));
+            }
         }
         if self.created_at.trim().is_empty() {
             return Err(invalid("created_at must not be empty"));
@@ -1000,6 +1041,61 @@ mod tests {
             lease: LeaseTransfer::Pending,
             created_at: "2026-11-24T12:31:46Z".to_string(),
         };
+        assert_eq!(handoff.validate().unwrap_err().code(), "invalid_schema");
+    }
+
+    #[test]
+    fn commit_ref_rejects_all_zero_sha_and_control_char_branch() {
+        let zero = CommitRef {
+            branch: "main".to_string(),
+            head_sha: "0".repeat(40),
+        };
+        assert_eq!(zero.validate().unwrap_err().code(), "invalid_schema");
+
+        let ctrl = CommitRef {
+            branch: "main\nevil".to_string(),
+            head_sha: "a".repeat(40),
+        };
+        assert_eq!(ctrl.validate().unwrap_err().code(), "invalid_schema");
+    }
+
+    #[test]
+    fn test_state_rejects_blank_and_duplicate_passed_names() {
+        let dup = TestState {
+            run_ref: None,
+            passed: vec!["unit_a".to_string(), "unit_a".to_string()],
+            pending: Vec::new(),
+            failed: Vec::new(),
+        };
+        assert_eq!(dup.validate().unwrap_err().code(), "invalid_schema");
+
+        let blank = TestState {
+            run_ref: None,
+            passed: vec!["   ".to_string()],
+            pending: Vec::new(),
+            failed: Vec::new(),
+        };
+        assert_eq!(blank.validate().unwrap_err().code(), "invalid_schema");
+    }
+
+    #[test]
+    fn handoff_rejects_blank_or_self_from_owner() {
+        let mut handoff = HandoffRef {
+            schema_version: HANDOFF_SCHEMA_VERSION.to_string(),
+            handoff_id: "h-1".to_string(),
+            work: WorkRef {
+                work_id: "fleet:9465".to_string(),
+                authority_id: "github".to_string(),
+            },
+            checkpoint_id: "ckpt-1".to_string(),
+            from_owner: Some("   ".to_string()),
+            to_owner: "worker-b".to_string(),
+            lease: LeaseTransfer::Released,
+            created_at: "2026-12-23T00:00:00Z".to_string(),
+        };
+        assert_eq!(handoff.validate().unwrap_err().code(), "invalid_schema");
+
+        handoff.from_owner = Some(" worker-b ".to_string());
         assert_eq!(handoff.validate().unwrap_err().code(), "invalid_schema");
     }
 }

@@ -95,12 +95,6 @@ max_path = 1000
 seed_count : U64
 seed_count = 90
 
-# Park-Miller states 1..2147483646. Reject the short last block so every
-# value is equally likely.
-Draw : { rng : U64, index : U64 }
-sample : U64, U64 -> Draw
-sample = |rng, span| Rng.park_miller_sample(rng, span)
-
 on_border : U64 -> Bool
 on_border = |i| {
     row = i / cols
@@ -168,7 +162,7 @@ layout_room : U64, U64 -> Layout
 layout_room = |rng, entry| {
     shell = List.map(RocList.indices(cell_count), |i| if (on_border(i) and !(is_door(i))) or i == pick(doors, entry) { wall_c } else { floor_c })
     drawn = List.fold(posts, { rng, cells: shell }, |acc, post| {
-        d = sample(acc.rng, 4)
+        d = Rng.park_miller_sample(acc.rng, 4)
         { rng: d.rng, cells: set_walls(acc.cells, List.map([0, 1, 2], |k| if k == 0 { post } else if k == 1 { step(post, d.index) } else { step(step(post, d.index), d.index) })) }
     })
     way_in = pick(inside, entry)
@@ -192,7 +186,7 @@ place_robots = |cells, at, want, rng, placed, tries| {
     if List.len(placed) >= want or tries >= 400 {
         placed
     } else {
-        d = sample(rng, cell_count)
+        d = Rng.park_miller_sample(rng, cell_count)
         k = d.index
         fits = kind_at(cells, k) == floor_c and !(on_border(k)) and dist(k, at) >= 6 and !(List.any(placed, |p| p == k))
         place_robots(cells, at, want, d.rng, if fits { List.append(placed, k) } else { placed }, tries + 1)

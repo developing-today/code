@@ -207,7 +207,7 @@ separately. Preserve focused local tests, property/model-based invariants,
 manual workflow dispatch and existing main/nightly coverage. Historical
 PR-tier coverage promises are superseded, not represented as passing.
 
-Concurrency, schedules and main failure reporting are unchanged. Existing
+Concurrency, schedules (cataloged across all scheduled workflows in [`doc/fleet-schedule-registry.md`](../doc/fleet-schedule-registry.md), Surface 4), and main failure reporting are unchanged. Existing
 cache fallbacks remain performance optimizations, not correctness verdicts.
 The empty `.gitlab-ci.yml` defines no GitLab pipeline here; no cross-provider
 settings or other repositories were changed.

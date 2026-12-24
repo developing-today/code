@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 use atlas_core::error::Result;
 use atlas_core::filters::Sensitivity;
 use atlas_core::remediation::{
-    DestinationChunk, InventoryReport, MappingStatus, SourceChunk, build_purge_dry_run_plan,
-    build_report, inventory, read_destination, read_run, read_source, validate_resume, write_run,
+    DestinationChunk, InventoryReport, MappingStatus, PurgeSafeguards, SourceChunk,
+    build_purge_dry_run_plan, build_report, inventory, read_destination, read_run, read_source,
+    validate_purge_dry_run_plan, validate_resume, with_revalidated_purge_candidates, write_run,
 };
 use atlas_core::shards::LocalShardTransport;
 use atlas_core::turso::PipelineTransport;
@@ -158,6 +159,120 @@ fn dry_run_plan_rejects_inconsistent_or_non_secret_inventory_reports() {
     )
     .expect("valid fixture hashes");
     assert!(build_purge_dry_run_plan(&personal).is_err());
+}
+
+#[test]
+fn purge_candidates_require_a_fresh_inventory_identical_to_the_dry_run() {
+    // Oracle: a plan is reusable only when rebuilding it from the fresh
+    // source/destination inventory yields the exact same plan and candidate ids.
+    let source = vec![s(1, "a"), s(2, "b")];
+    let destination = vec![d(1, "a", true), d(2, "b", true)];
+    let report = build_report(
+        "monolith",
+        "secret",
+        Sensitivity::Sensitive,
+        &source,
+        &destination,
+    )
+    .expect("valid fixture hashes");
+    let plan = build_purge_dry_run_plan(&report).expect("complete dry-run plan");
+
+    assert_eq!(
+        validate_purge_dry_run_plan(&plan, &report).expect("unchanged inventory"),
+        vec![1, 2]
+    );
+
+    let changed_source = build_report(
+        "monolith",
+        "secret",
+        Sensitivity::Sensitive,
+        &[s(1, "changed"), s(2, "b")],
+        &destination,
+    )
+    .expect("valid changed source fixture");
+    assert!(
+        validate_purge_dry_run_plan(&plan, &changed_source).is_err(),
+        "source drift must invalidate the candidate list"
+    );
+
+    let changed_destination = build_report(
+        "monolith",
+        "secret",
+        Sensitivity::Sensitive,
+        &source,
+        &[d(1, "a", true), d(2, "b", true), d(3, "extra", true)],
+    )
+    .expect("valid changed destination fixture");
+    assert!(
+        validate_purge_dry_run_plan(&plan, &changed_destination).is_err(),
+        "destination drift must invalidate the candidate list"
+    );
+
+    let mut changed_candidates = plan.clone();
+    changed_candidates.candidate_source_ids.reverse();
+    assert!(
+        validate_purge_dry_run_plan(&changed_candidates, &report).is_err(),
+        "candidate-list edits must invalidate the dry-run plan"
+    );
+}
+
+#[test]
+fn mutation_boundary_rechecks_all_safeguards_and_fresh_inventory_before_apply() {
+    // Oracle: the hand-built source/destination fixture yields the exact
+    // candidate ids; the apply callback is reachable only after all four
+    // prerequisite checks and a fresh inventory identical to the plan.
+    let source = vec![s(1, "a"), s(2, "b")];
+    let destination = vec![d(1, "a", true), d(2, "b", true)];
+    let report = build_report(
+        "monolith",
+        "secret",
+        Sensitivity::Sensitive,
+        &source,
+        &destination,
+    )
+    .expect("valid fixture hashes");
+    let plan = build_purge_dry_run_plan(&report).expect("complete dry-run plan");
+    let safeguards = PurgeSafeguards::from_verified_issue_acceptance(&[5670, 12406, 14131, 14132])
+        .expect("all safeguard acceptance evidence is verified");
+
+    let mut applied = false;
+    let result = with_revalidated_purge_candidates(
+        &plan,
+        safeguards,
+        || Ok(report.clone()),
+        |candidate_ids| {
+            applied = true;
+            Ok(candidate_ids.to_vec())
+        },
+    )
+    .expect("verified boundary");
+    assert!(applied);
+    assert_eq!(result, vec![1, 2]);
+
+    assert!(PurgeSafeguards::from_verified_issue_acceptance(&[5670, 12406, 14131]).is_err());
+
+    let changed_destination = build_report(
+        "monolith",
+        "secret",
+        Sensitivity::Sensitive,
+        &source,
+        &[d(1, "a", true), d(2, "b", true), d(3, "extra", true)],
+    )
+    .expect("valid changed fixture hashes");
+    applied = false;
+    assert!(
+        with_revalidated_purge_candidates(
+            &plan,
+            safeguards,
+            || Ok(changed_destination),
+            |_| {
+                applied = true;
+                Ok(())
+            },
+        )
+        .is_err()
+    );
+    assert!(!applied, "fresh destination drift must refuse before apply");
 }
 
 #[test]

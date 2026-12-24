@@ -107,7 +107,7 @@ const FORBIDDEN_QUERY_KEYS: &[&str] = &["cap", "capability", "token", "secret", 
 const DECLARED_QUERY_KEYS: &[&str] = &["via"];
 
 fn decode_query_key(raw: &str) -> Result<String, IdUriV2Error> {
-    fn hex_value(byte: u8) -> Option<u8> {
+    const fn hex_value(byte: u8) -> Option<u8> {
         match byte {
             b'0'..=b'9' => Some(byte - b'0'),
             b'a'..=b'f' => Some(byte - b'a' + 10),

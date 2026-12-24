@@ -992,7 +992,7 @@ restore = |text|
         match RocJson.decode(text) {
             Err(_) => initial
             Ok(doc) =>
-                match RocJson.as_array(field(doc, "digger")) {
+                match RocJson.as_array(RocJson.get_or_null(doc, "digger")) {
                     Err(_) => initial
                     Ok(_) => {
                         v = number_field(doc, "v")
@@ -1089,7 +1089,7 @@ pos_of = |doc, key| pos_of_default(doc, key, { x: 0, y: 1 })
 
 pos_of_default : RocJson, Str, Pos -> Pos
 pos_of_default = |doc, key, fallback|
-    match RocJson.as_array(field(doc, key)) {
+    match RocJson.as_array(RocJson.get_or_null(doc, key)) {
         Ok(items) => { x: item_number(items, 0), y: item_number(items, 1) }
         Err(_) => fallback
     }
@@ -1108,25 +1108,19 @@ item_number = |items, index|
         Err(_) => 0
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
+    match RocJson.as_string(RocJson.get_or_null(value, key)) {
         Ok(text) => text
         Err(_) => ""
     }
 
 array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
+    match RocJson.as_array(RocJson.get_or_null(value, key)) {
         Ok(items) => items
         Err(_) => []
     }
 
-number_field = |value, key| number(field(value, key))
+number_field = |value, key| number(RocJson.get_or_null(value, key))
 
 number = |value|
     match RocJson.as_number(value) {

@@ -116,10 +116,10 @@ samples for inspection and do not gate correctness.
 ## Exported functions and nominal types
 
 - `Cursor`
-  - Functions: `inspect`, `contiguous_through`, `contiguous_in_window`, `advance`, `resume`, `replay_window`, `lag`, `is_caught_up`, `needs_snapshot`, `window_len`.
+  - Functions: `inspect`, `contiguous_through`, `contiguous_in_window`, `advance`, `resume`, `replay_window`, `lag`, `is_caught_up`, `needs_snapshot`, `window_len`, `next_expected` (saturating `committed + 1`), `is_in_window` (inclusive `[first, last]` check), `replay_pages` (ceiling replay page count, `0` when caught up or `limit == 0`).
 - `LogicalClock`
   - Types: `Stamp := { tick : U64, writer : U64 }`.
-  - Functions: `zero`, `advance`, `reserve`, `receive`, `receive_all` (batch receive strictly after `local` and every remote stamp), `compare`, `is_before`, `is_after`, `max`, `max_all`, `min`, `min_all`, `same_writer`, `is_concurrent_tick` (same tick from distinct writers), `is_zero`, `tick_delta`.
+  - Functions: `zero`, `advance`, `reserve`, `receive`, `receive_all` (batch receive strictly after `local` and every remote stamp), `compare`, `is_before`, `is_after`, `max`, `max_all`, `min`, `min_all`, `same_writer`, `is_concurrent_tick` (same tick from distinct writers), `is_zero`, `tick_delta`, `remaining_ticks` (ticks left before `U64` exhaustion), `can_reserve` (O(1) pre-flight check matching `reserve`), `clamp` (clamps stamp into `[low, high]`, returning `low` if inverted).
 - `OrderedLog`
   - Functions: `normalize`, `merge`, `merge_all`, `high_water`, `contains_key`, `unique_keys`, `is_sorted`.
 - `Outbox`
