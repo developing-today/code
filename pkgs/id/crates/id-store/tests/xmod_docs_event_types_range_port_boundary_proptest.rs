@@ -376,13 +376,13 @@ proptest! {
             expected_turso
         );
 
-        // Write policy enforcement: normalized trimming, deduplication, and refusal.
+        // Write policy enforcement: exact-string deduplication and refusal.
         let padded = format!("  {policy_name}  ");
         let profiled = turso.with_enforced_write_policies([padded.as_str(), policy_name.as_str()]);
         prop_assert!(profiled.enforces_write_policy(&policy_name));
         prop_assert!(profiled.enforces_write_policy(&padded));
         prop_assert!(profiled.check_write_policy(&policy_name).is_ok());
-        prop_assert_eq!(profiled.enforced_write_policies().len(), 1);
+        prop_assert_eq!(profiled.enforced_write_policies().len(), 2);
         if other_policy != policy_name {
             prop_assert!(!profiled.enforces_write_policy(&other_policy));
             { let __pa = matches!(

@@ -111,7 +111,7 @@ proptest! {
         let mut view = BTreeMap::new();
         view.insert(k, Value::Text(v));
         let payload = encode_view(&view).unwrap();
-        prop_assert_eq!(decode_view(&payload).unwrap(), view);
+        prop_assert_eq!(decode_view(&payload).unwrap(), view.clone());
 
         let signing_key = SigningKey::from_bytes(&seed);
         let subject_id = ContentId::of_bytes(HashProfile::RawBlake3_256, &subject_bytes).unwrap();

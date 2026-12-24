@@ -84,6 +84,7 @@ proptest! {
         let row = Row {
             key: garbage,
             value: Vec::new(),
+            support: Vec::new(),
         };
         // Arbitrary short byte slices either fail postcard decoding with CorruptRow or decode to a valid 4-tuple.
         if let Err(err) = decode_row_triple(&row) {
