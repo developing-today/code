@@ -1,3 +1,4 @@
+import lib.RocJson
 import kit.Commands
 import kit.Panel
 import kit.Settings
@@ -386,4 +387,23 @@ expect {
     help = Commands.dispatch_rows(m, "help", 40, "How to.", steps)
     ran = Commands.dispatch_rows(m, "a b", 40, "How to.", steps)
     help.extra_lines == [] and help.message == "How to." and ran.extra_lines == ["a", "b"]
+}
+
+Viewer : { events : U64, last_participant : U64, last_payload : Str, seen : Str }
+
+viewer_json : Viewer, RocJson -> Viewer
+viewer_json = |m, _doc| { ..m, seen: "json" }
+
+viewer_line : Viewer, Str -> Viewer
+viewer_line = |m, text| { ..m, seen: "line ${text}" }
+
+## route_event counts every event, ignores the host and splits JSON from text.
+expect {
+    m = { events: 0, last_participant: 0, last_payload: "", seen: "" }
+    steps = { json: viewer_json, line: viewer_line }
+    host = Commands.route_event(m, 0, "{}", steps)
+    j = Commands.route_event(host, 2, "{\"cmd\":\"x\"}", steps)
+    t = Commands.route_event(j, 3, "hello", steps)
+    host.events == 1 and host.seen == "" and j.seen == "json" and j.last_participant == 2
+        and t.seen == "line hello" and t.events == 3 and t.last_payload == "hello"
 }

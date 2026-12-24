@@ -40,6 +40,12 @@ is their whole `update`: it reports `TooLong` and `Multiline` on the model's
 `Commands.dispatch_rows` does the same for apps that list results in
 `extra_lines`, and clears them on those answers.
 
+Apps that take events from a host rather than typed lines use
+`Commands.route_event(model, pid, event, { json, line })`: it counts the
+event in `events`, records `last_participant` and `last_payload`, ignores
+participant 0 (the host), and hands JSON to `json(model, doc)` and anything
+else to `line(model, text)`.
+
 The original `Commands.parse` remains available for hosts that already enforce
 a single line. It delivers help as ordinary words and removes line breaks
 during sanitization, so use `read` for pasted input.
