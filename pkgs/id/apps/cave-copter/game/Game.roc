@@ -80,10 +80,7 @@ total = |xs| List.fold(xs, 0, |acc, x| acc + x)
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 narrowest : U64 -> U64
 narrowest = |difficulty| if difficulty == 1 { 5 } else if difficulty == 2 { 4 } else { 3 }

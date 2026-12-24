@@ -82,8 +82,11 @@ async function pair(limits?: WaitingLimits) {
   for (const statement of BRIDGE_SCHEMA) sql.exec(statement);
   sql.exec("CREATE TABLE IF NOT EXISTS bridge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   const durable = new BridgeStore(sql as never, limits);
-  const d1 = new D1BridgeStore(fakeD1Binding(), limits);
+  const binding = fakeD1Binding();
+  const d1 = new D1BridgeStore(binding, limits);
   await d1.ensureSchema();
+  const ids = async (query: string) =>
+    (await binding.prepare(query).bind().all<{ id: unknown }>()).results.map((row) => String(row.id));
   return {
     durable,
     d1,
@@ -92,6 +95,15 @@ async function pair(limits?: WaitingLimits) {
       const actual = await d1.ingestBatch(entries, nowMs);
       assert.deepEqual(actual, expected, "the D1 store decides exactly as the Durable Object store");
       assert.deepEqual(await d1.canonical(), durable.canonical(), "and lands on the same canonical shape");
+      // The trigger-kept ready set is exactly the releasable rows (#29890).
+      assert.deepEqual(
+        await ids("SELECT id FROM bridge_waiting_ready ORDER BY id"),
+        await ids(
+          `SELECT id FROM bridge_waiting w WHERE w.parked = 0
+             AND NOT EXISTS (SELECT 1 FROM bridge_waiting_by_dep d WHERE d.id = w.id) ORDER BY id`,
+        ),
+        "the ready set matches the waiting set",
+      );
       return actual;
     },
   };
@@ -362,11 +374,53 @@ test("a D1 ingest reads an accepted event's decision in one round trip (#29749)"
     outcomes.map((o) => o.kind),
     Array(9).fill("accepted"),
   );
-  // Per event: the decision probe, the append's state read and its
-  // write batch, and the release check, plus one for the batch.
-  // Before the probe this was 91 (#29749), and 46 before the append
-  // read its proof and head together (#29755).
-  assert.ok(trips <= 9 * 4 + 1, `${trips} round trips for 9 accepted events`);
+  // Per event: the decision probe and the guarded write, plus one for
+  // the batch. Before the probe this was 91 (#29749), 46 before the
+  // append read its proof and head together (#29755), and 37 before
+  // the append reused the probe's read and skipped an empty release
+  // drain (#29880).
+  assert.ok(trips <= 9 * 2 + 1, `${trips} round trips for 9 accepted events`);
+});
+
+test("a D1 append decided from its probe notices the store moved and still releases (#29880)", async () => {
+  const inner = fakeD1Binding();
+  const queries = new WeakMap<D1BoundStatement, string>();
+  const other = new D1BridgeStore(inner);
+  let interleave: (() => Promise<void>) | null = null;
+  let guarded = 0;
+  const racing: D1Binding = {
+    prepare(query: string) {
+      const statement = inner.prepare(query);
+      queries.set(statement, query);
+      return statement;
+    },
+    async batch<T>(statements: D1BoundStatement[]) {
+      if (queries.get(statements[0])?.includes("INSERT INTO bridge_append_guard")) {
+        guarded += 1;
+        const run = interleave;
+        interleave = null;
+        // Another writer lands between the probe and the write.
+        if (run) await run();
+      }
+      return inner.batch<T>(statements);
+    },
+  };
+  const key = await importIdKey(new Uint8Array(32).fill(49));
+  const first = await signEvent(key, { seq: 0, kind: "message" });
+  const second = await signEvent(key, { seq: 1, backlink: first.idBytes, kind: "message" });
+  const d1 = new D1BridgeStore(racing);
+  await d1.ensureSchema();
+  // While the first event is being written, its successor arrives
+  // and waits for it: the write must see that and release it.
+  interleave = async () => {
+    assert.equal((await other.ingestBatch([second], 1_000))[0].kind, "waiting");
+  };
+  const [outcome] = await d1.ingestBatch([first], 1_000);
+  assert.ok(guarded >= 1);
+  assert.equal(outcome.kind, "accepted");
+  assert.deepEqual(outcome.kind === "accepted" ? outcome.released : null, [second.id]);
+  assert.deepEqual(await d1.chainHead(key.publicHex), { next_seq: 2, head: second.id });
+  assert.equal(await d1.waitingCount(), 0);
 });
 
 test("parity: a pull page over many authors reads them in groups and matches the DO store (#29765)", async () => {
@@ -434,7 +488,6 @@ test("parity: the D1 range index equals the DO's and a recomputation (#29782)", 
   const orphan = await signEvent(key, { seq: 900, backlink: new Uint8Array(32).fill(3), kind: "message" });
   await p.ingest([orphan], NOW);
   const index = await p.d1.rangeIndex();
-  assert.ok(index !== null, "a store set up empty has a ready index");
   const d1Buckets = await index.rangeBuckets();
   assert.deepEqual(d1Buckets, computeRangeBuckets(await p.d1.syncEntries()), "the D1 triggers kept the index");
   assert.deepEqual(d1Buckets, p.durable.rangeIndex().rangeBuckets(), "and it is the DO's");
@@ -444,14 +497,48 @@ test("parity: the D1 range index equals the DO's and a recomputation (#29782)", 
   assert.deepEqual(p.durable.checkRangeIndex(), []);
 });
 
-test("a D1 store that held a sync set before its index answers without it (#29782)", async () => {
+test("a D1 store that held a sync set before its index is rebuilt to the exact index (#29782)", async () => {
   const inner = fakeD1Binding();
   const d1 = new D1BridgeStore(inner);
   await d1.ensureSchema();
-  const key = await importIdKey(new Uint8Array(32).fill(142));
-  await d1.ingestBatch(await chainOf(key, 3), NOW);
-  // As if the index arrived after these events: no ready row.
+  const keys = await Promise.all([150, 151, 152].map((n) => importIdKey(new Uint8Array(32).fill(n))));
+  for (const key of keys) await d1.ingestBatch(await chainOf(key, 280), NOW);
+  // As if the index arrived after these events: no ready row, and
+  // buckets that do not add up.
   await inner.prepare("DELETE FROM bridge_range_index_state").bind().run();
+  await inner.prepare("UPDATE bridge_range_buckets SET count = count + 7, fa = 1").bind().run();
   await d1.ensureSchema();
-  assert.equal(await d1.rangeIndex(), null, "a store that is not empty is not marked ready later");
+  const index = await d1.rangeIndex();
+  const want = computeRangeBuckets(await d1.syncEntries());
+  assert.deepEqual(await index.rangeBuckets(), want);
+  // In runs of one author at a time, the same.
+  await inner.prepare("UPDATE bridge_range_buckets SET count = count + 7, fa = 1").bind().run();
+  await d1.rebuildRangeIndex(100);
+  assert.deepEqual(await d1.rangeBuckets(), want);
+});
+
+test("parity: applied events page in (author, seq) order on both stores (#29830)", async () => {
+  const p = await pair();
+  const keys = await Promise.all([160, 161, 162].map((n) => importIdKey(new Uint8Array(32).fill(n))));
+  for (const [i, key] of keys.entries()) await p.ingest(await chainOf(key, 3 + i), NOW);
+  const all = p.durable.appliedEvents().map((e) => `${e.author}:${e.seq}`);
+  assert.equal(await p.d1.appliedCount(), all.length);
+  assert.equal(p.durable.appliedCount(), all.length);
+  for (const limit of [1, 4, 100]) {
+    for (const store of ["durable", "d1"] as const) {
+      const seen: string[] = [];
+      let cursor: { author: string; seq: number } | null = null;
+      for (;;) {
+        const page =
+          store === "durable"
+            ? p.durable.appliedEventsAfter(cursor, limit)
+            : await p.d1.appliedEventsAfter(cursor, limit);
+        seen.push(...page.map((e) => `${e.author}:${e.seq}`));
+        if (page.length < limit) break;
+        const last = page[page.length - 1];
+        cursor = { author: last.author, seq: last.seq };
+      }
+      assert.deepEqual(seen, all, `${store}, limit ${limit}`);
+    }
+  }
 });

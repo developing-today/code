@@ -37,7 +37,14 @@ test("drainRehomedEventLog caps sampleMissingIds at 5 on large delta gaps", asyn
   };
 
   await assert.rejects(
-    () => drainRehomedEventLog(source as never, target as never, { eventLog: "d1", rehomedAt }, Date.parse(rehomedAt) + 5_000, 1_000),
+    () =>
+      drainRehomedEventLog(
+        source as never,
+        target as never,
+        { eventLog: "d1", rehomedAt },
+        Date.parse(rehomedAt) + 5_000,
+        1_000,
+      ),
     (err: unknown) => {
       assert.ok(err instanceof DrainError);
       assert.equal(err.code, "drain_target_missing");
