@@ -434,7 +434,6 @@ test("parity: the D1 range index equals the DO's and a recomputation (#29782)", 
   const orphan = await signEvent(key, { seq: 900, backlink: new Uint8Array(32).fill(3), kind: "message" });
   await p.ingest([orphan], NOW);
   const index = await p.d1.rangeIndex();
-  assert.ok(index !== null, "a store set up empty has a ready index");
   const d1Buckets = await index.rangeBuckets();
   assert.deepEqual(d1Buckets, computeRangeBuckets(await p.d1.syncEntries()), "the D1 triggers kept the index");
   assert.deepEqual(d1Buckets, p.durable.rangeIndex().rangeBuckets(), "and it is the DO's");
@@ -444,14 +443,22 @@ test("parity: the D1 range index equals the DO's and a recomputation (#29782)", 
   assert.deepEqual(p.durable.checkRangeIndex(), []);
 });
 
-test("a D1 store that held a sync set before its index answers without it (#29782)", async () => {
+test("a D1 store that held a sync set before its index is rebuilt to the exact index (#29782)", async () => {
   const inner = fakeD1Binding();
   const d1 = new D1BridgeStore(inner);
   await d1.ensureSchema();
-  const key = await importIdKey(new Uint8Array(32).fill(142));
-  await d1.ingestBatch(await chainOf(key, 3), NOW);
-  // As if the index arrived after these events: no ready row.
+  const keys = await Promise.all([150, 151, 152].map((n) => importIdKey(new Uint8Array(32).fill(n))));
+  for (const key of keys) await d1.ingestBatch(await chainOf(key, 280), NOW);
+  // As if the index arrived after these events: no ready row, and
+  // buckets that do not add up.
   await inner.prepare("DELETE FROM bridge_range_index_state").bind().run();
+  await inner.prepare("UPDATE bridge_range_buckets SET count = count + 7, fa = 1").bind().run();
   await d1.ensureSchema();
-  assert.equal(await d1.rangeIndex(), null, "a store that is not empty is not marked ready later");
+  const index = await d1.rangeIndex();
+  const want = computeRangeBuckets(await d1.syncEntries());
+  assert.deepEqual(await index.rangeBuckets(), want);
+  // In runs of one author at a time, the same.
+  await inner.prepare("UPDATE bridge_range_buckets SET count = count + 7, fa = 1").bind().run();
+  await d1.rebuildRangeIndex(100);
+  assert.deepEqual(await d1.rangeBuckets(), want);
 });

@@ -29,6 +29,7 @@
 import { CONSUMER_SCHEMA } from "./log-consumers.ts";
 import {
   D1_RANGE_INDEX_SCHEMA,
+  RANGE_REBUILD_AUTHORS,
   DEFAULT_WAITING_LIMITS,
   RANGE_BUCKET_SHIFT,
   type HeldEvent,
@@ -277,6 +278,10 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
      SELECT 'ready' WHERE NOT EXISTS (SELECT 1 FROM bridge_events) AND NOT EXISTS (SELECT 1 FROM bridge_proof_headers)
        AND NOT EXISTS (SELECT 1 FROM bridge_waiting)`,
 ];
+
+/** About how many sync-set rows one range-index rebuild statement
+ * recomputes (#29782 slice 3b). */
+const RANGE_REBUILD_ROWS = 20_000;
 
 /** Buckets one `bucketKeysMany` query reads: twelve bound values a
  * bucket, under D1's 100. */
@@ -999,22 +1004,46 @@ export class D1BridgeStore {
     return out;
   }
 
-  /** The range index as `AsyncIndexedRangeParty` reads it (#29782),
-   * or null while it does not cover the sync set. A store is ready
-   * when its schema was set up empty (every new tenant database, a
-   * rehome target included); one that held a sync set before the
-   * index existed answers from `syncEntries` until a rebuild that is
-   * serialized with its writes exists, because a rebuild here could
-   * lose a write that lands between its read and its write. */
-  async rangeIndex(): Promise<AsyncRangeIndexSource | null> {
+  /** The range index as `AsyncIndexedRangeParty` reads it (#29782).
+   * A store whose schema was set up empty is ready from the start (new
+   * tenants, rehome targets); one that held a sync set before the
+   * index existed is rebuilt first, once. */
+  async rangeIndex(): Promise<AsyncRangeIndexSource> {
     await this.ensureSchemaOnce();
     const ready = await this.db.prepare("SELECT 1 AS x FROM bridge_range_index_state WHERE k = 'ready'").bind().first();
-    if (ready === null) return null;
+    if (ready === null) await this.rebuildRangeIndex();
     return {
       async: true,
       rangeBuckets: () => this.rangeBuckets(),
       bucketKeysMany: (pairs) => this.bucketKeysMany(pairs),
     };
+  }
+
+  /** Rebuilds the range index (#29782 slice 3b) a run of authors at a
+   * time, each run's delete and recomputation in one transaction and
+   * the recomputation one statement, so a write from another request
+   * is either in it or applied after it by the triggers. Two rebuilds
+   * at once agree. Marks the index ready when every run is done. */
+  async rebuildRangeIndex(rowsPerRun = RANGE_REBUILD_ROWS): Promise<void> {
+    const tops = await this.syncTops();
+    const authors = [...tops.keys()];
+    let start = 0;
+    while (start < authors.length) {
+      let end = start;
+      let rows = 0;
+      while (end < authors.length && (end === start || rows < rowsPerRun)) {
+        rows += (tops.get(authors[end]) ?? 0) + 1;
+        end += 1;
+      }
+      const from = start === 0 ? "" : authors[start];
+      const to = end < authors.length ? authors[end] : "~";
+      await this.db.batch([
+        this.db.prepare("DELETE FROM bridge_range_buckets WHERE author >= ? AND author < ?").bind(from, to),
+        this.db.prepare(RANGE_REBUILD_AUTHORS).bind(from, to),
+      ]);
+      start = end;
+    }
+    await this.db.prepare("INSERT OR IGNORE INTO bridge_range_index_state (k) VALUES ('ready')").bind().run();
   }
 
   /** The range index's buckets with entries, in key order. */
