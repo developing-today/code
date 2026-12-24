@@ -441,7 +441,7 @@ presence = |model, ev|
                 model
             } else {
                 event_name = string_field(event, "event")
-                part = field(event, "participant")
+                part = RocJson.get_or_null(event, "participant")
                 pid = RocJson.get_number_u64_or(part, "id", 0)
                 name = sanitize(string_field(part, "name"))
                 if event_name == "joined" {
@@ -1101,20 +1101,14 @@ encode_or_crash = |value|
         Err(_) => crash "territory attempted to encode an invalid JSON value"
     }
 
-field = |value, key|
-    match RocJson.get(value, key) {
-        Ok(found) => found
-        Err(_) => RocJson.Null
-    }
-
 string_field = |value, key|
-    match RocJson.as_string(field(value, key)) {
+    match RocJson.as_string(RocJson.get_or_null(value, key)) {
         Ok(text) => text
         Err(_) => ""
     }
 
 array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
+    match RocJson.as_array(RocJson.get_or_null(value, key)) {
         Ok(items) => items
         Err(_) => []
     }

@@ -81,7 +81,7 @@ impl ScopeRef {
     /// The identifier inside the reference, whatever its kind.
     pub fn id(&self) -> &str {
         match self {
-            ScopeRef::Server(id) | ScopeRef::World(id) | ScopeRef::Account(id) => id,
+            Self::Server(id) | Self::World(id) | Self::Account(id) => id,
         }
     }
 }
@@ -137,10 +137,10 @@ impl FailureBehaviour {
     /// the strongest action): higher wins in an intersection.
     pub const fn severity(self) -> u8 {
         match self {
-            FailureBehaviour::Warn => 0,
-            FailureBehaviour::StepUp => 1,
-            FailureBehaviour::Quarantine => 2,
-            FailureBehaviour::Deny => 3,
+            Self::Warn => 0,
+            Self::StepUp => 1,
+            Self::Quarantine => 2,
+            Self::Deny => 3,
         }
     }
 }
@@ -327,7 +327,7 @@ impl BoundaryDeclaration {
 
     /// Whether this declaration is in force. Disabled is the default state
     /// of every boundary (§2.3).
-    pub fn is_enabled(&self) -> bool {
+    pub const fn is_enabled(&self) -> bool {
         self.body.enabled
     }
 
@@ -365,11 +365,10 @@ fn validate(body: &BoundaryDeclarationBody) -> Result<(), DeclarationError> {
     if body.declared_by.0.trim().is_empty() {
         return Err(DeclarationError::EmptyIdentity("declared_by"));
     }
-    if let Some(data_ref) = &body.data_ref {
-        if data_ref.id.trim().is_empty() {
+    if let Some(data_ref) = &body.data_ref
+        && data_ref.id.trim().is_empty() {
             return Err(DeclarationError::EmptyIdentity("data_ref"));
         }
-    }
     Ok(())
 }
 
@@ -717,7 +716,7 @@ mod tests {
     fn evidence_requirement_checks_level_and_source() {
         let req = EvidenceRequirement {
             minimum_assurance: AssuranceLevel::OrgAttested,
-            accepted_sources: ["org-roster".to_string()].into_iter().collect(),
+            accepted_sources: ["org-roster".to_owned()].into_iter().collect(),
         };
         assert!(!req.accepts(AssuranceLevel::SelfDeclared, "org-roster"));
         assert!(!req.accepts(AssuranceLevel::OrgAttested, "self-form"));
@@ -846,7 +845,7 @@ mod tests {
 
         fn sources_strategy() -> impl Strategy<Value = BTreeSet<String>> {
             prop::collection::vec(prop::sample::select(vec!["a", "b", "c"]), 0..=3)
-                .prop_map(|sources| sources.into_iter().map(str::to_string).collect())
+                .prop_map(|sources| sources.into_iter().map(str::to_owned).collect())
         }
 
         fn data_ref_strategy() -> impl Strategy<Value = Option<ListVersionRef>> {
@@ -1083,7 +1082,7 @@ mod tests {
 
         fn sources_strategy() -> impl Strategy<Value = BTreeSet<String>> {
             prop::collection::vec(prop::sample::select(vec!["a", "b", "c"]), 0..=3)
-                .prop_map(|sources| sources.into_iter().map(str::to_string).collect())
+                .prop_map(|sources| sources.into_iter().map(str::to_owned).collect())
         }
 
         fn declaration_strategy(scope: ScopeRef) -> impl Strategy<Value = BoundaryDeclaration> {

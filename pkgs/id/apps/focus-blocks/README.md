@@ -18,13 +18,15 @@ The web, world and line hosts share the same pure Roc logic. Use `example` to lo
 
 ## Platforms and build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/focus-blocks` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/focus-blocks-web.wasm"`.
+Declared in `app.toml` (`id = "focus-blocks"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/focus-blocks"`):
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/focus-blocks-web.wasm"`).
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
+- **Build & test:** From `pkgs/id/apps/focus-blocks/` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+roc test core/main.roc  # 13 inline expect checks in core/App.roc
+bash program/build.sh   # outputs program/focus-blocks.wasm
+bash web/build.sh       # outputs web/focus-blocks-web.wasm
+bash stdio/build.sh     # outputs stdio/focus-blocks-stdio
 ```

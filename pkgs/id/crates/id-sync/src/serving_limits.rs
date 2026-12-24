@@ -1084,7 +1084,10 @@ mod tests {
         assert!(rl.is_rate_limited());
         assert_eq!(rl.retry_after_ms(), Some(42));
         assert!(!ServingRefusal::OwnerAggregateExceeded.is_rate_limited());
-        assert_eq!(ServingRefusal::OwnerAggregateExceeded.retry_after_ms(), None);
+        assert_eq!(
+            ServingRefusal::OwnerAggregateExceeded.retry_after_ms(),
+            None
+        );
         assert_eq!(
             ServingRefusal::OwnerConcurrencyExceeded.retry_after_ms(),
             None

@@ -163,13 +163,19 @@ impl Invite {
         window: Duration,
     ) -> Result<Admitted, Reject> {
         let fields = accept::parse(&proof.message)?;
+        if fields.uid.trim().is_empty() {
+            return Err(Reject::Malformed);
+        }
         if fields.invite_id != self.id {
             return Err(Reject::UnknownInvite);
         }
         if self.revoked {
             return Err(Reject::Revoked);
         }
-        if now_ms > self.expires_ms || fields.ctime_ms > self.expires_ms {
+        if self.expires_ms < self.created_ms
+            || now_ms > self.expires_ms
+            || fields.ctime_ms > self.expires_ms
+        {
             return Err(Reject::Expired);
         }
         if self.used.is_some() {
@@ -189,5 +195,52 @@ impl Invite {
         };
         self.used = Some(admitted.clone());
         Ok(admitted)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn test_token() -> Token {
+        Token::parse("abcdef+ghjkmnpqrsu").expect("valid test token")
+    }
+
+    #[test]
+    fn inverted_validity_window_always_rejects_as_expired() {
+        let token = test_token();
+        let mut invite = Invite::create(&token, 10_000, 9_000).expect("create invite");
+        let proof = accept::sign(&token, "alice", 1, 8_500).expect("sign proof");
+        assert_eq!(
+            invite.admit(&proof, 8_500, Duration::from_secs(60)),
+            Err(Reject::Expired)
+        );
+        assert!(invite.admitted().is_none());
+    }
+
+    #[test]
+    fn blank_uid_is_rejected_without_consuming_invite() {
+        let token = test_token();
+        let mut invite = Invite::create(&token, 10_000, 20_000).expect("create invite");
+        for bad_uid in ["", "   ", "\t\n"] {
+            let proof = accept::sign(&token, bad_uid, 1, 12_000).expect("sign proof");
+            assert_eq!(
+                invite.admit(&proof, 12_000, Duration::from_secs(60)),
+                Err(Reject::Malformed)
+            );
+            assert!(invite.admitted().is_none());
+        }
+        let good = accept::sign(&token, "alice", 1, 12_000).expect("sign valid proof");
+        let admitted = invite
+            .admit(&good, 12_000, Duration::from_secs(60))
+            .expect("valid joiner admitted");
+        assert_eq!(
+            admitted,
+            Admitted {
+                uid: "alice".to_owned(),
+                eldest_seqno: 1,
+            }
+        );
     }
 }

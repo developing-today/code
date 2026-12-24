@@ -13,20 +13,20 @@ fn parse_bootstrap_hints_extracts_dedups_and_ignores_unknown_tokens() {
     assert_eq!(parse_bootstrap_hints(&[]), BootstrapHints::default());
 
     let records = vec![
-        "v=1 well-known=a.example rendezvous=https://r1.example unknown=foo".to_string(),
-        "well-known=b.example well-known=a.example well-known= rendezvous=".to_string(),
-        "rendezvous=https://r2.example rendezvous=https://r1.example".to_string(),
+        "v=1 well-known=a.example rendezvous=https://r1.example unknown=foo".to_owned(),
+        "well-known=b.example well-known=a.example well-known= rendezvous=".to_owned(),
+        "rendezvous=https://r2.example rendezvous=https://r1.example".to_owned(),
     ];
     let hints = parse_bootstrap_hints(&records);
     assert_eq!(
         hints.well_known_hosts,
-        vec!["a.example".to_string(), "b.example".to_string()]
+        vec!["a.example".to_owned(), "b.example".to_owned()]
     );
     assert_eq!(
         hints.rendezvous_bases,
         vec![
-            "https://r1.example".to_string(),
-            "https://r2.example".to_string()
+            "https://r1.example".to_owned(),
+            "https://r2.example".to_owned()
         ]
     );
 }

@@ -6,7 +6,7 @@ A shared Roc graphics package and portable sprite editor. The original collectio
 
 1. Run `bash packages/id-sprites/ensure-gallery.sh` (takes no arguments; exits `2` on unexpected arguments) from `pkgs/id` in the pinned build environment. This generates the ignored `Gallery.roc` module (`Gallery`) from `generate.mjs`, `web/art.mjs`, `web/assets.mjs`, and `web/codec.mjs`. App build scripts do this automatically.
 2. Import `sprites: "../../../packages/id-sprites/package.roc"` (which exposes `Sprites` and `Gallery`) in an app's core package and `import sprites.Sprites` in its module.
-3. Load once with `Sprites.lookup("hero/scout")`. Select a compatible skin with `Sprites.skin(scout, "hero/ranger")`, then draw `Sprites.pose(actor, elapsed_ms)`. Use the [Roc guide](ROC.md) for a complete selection, timeline and layer example. [Pacifism](../../apps/pacifism/) is a working integration target. Additional `Sprites` helpers cover hash lookup (`by_hash`), geometry and frame inspection (`frame_count`, `pixel_count`, `is_animated`, `opaque_pixel_count`, `has_transparency`), timeline editing (`clip`, `hold`, `chain`, `shift`), composition and text rendering (`scene`, `once_layer`, `icon_rows`), and theme pack / manifest interop (`resolve_slot`, `label_for`, `encode_slot_manifest`).
+3. Load once with `Sprites.lookup("hero/scout")`. Select a compatible skin with `Sprites.skin(scout, "hero/ranger")`, then draw `Sprites.pose(actor, elapsed_ms)`. Use the [Roc guide](ROC.md) for a complete selection, timeline and layer example. [Pacifism](../../apps/pacifism/) is a working integration target. Additional `Sprites` helpers cover catalog discovery and hash lookup (`for_slot`, `variants`, `by_hash`), auto-tiling and structural validation (`mask` for 4-bit N/E/S/W neighbor masks 1/2/4/8, `tile` for terrain/path lookup by edge mask `0..=15`, `valid` for host-supplied asset bounds `1..=512` px, `1..=256` frames, `<= 1,048,576` total pixels, non-empty `slot`, `1..=60,000` ms frame delay, and palette indices `<= 32`, and `compatible` for slot/size/frame-count checks), geometry and frame inspection (`frame_count`, `pixel_count`, `is_animated`, `opaque_pixel_count`, `has_transparency`), timeline editing (`clip`, `hold`, `chain`, `sequence`, `shift`), composition and text rendering (`scene`, `once_layer`, `rows`, `tint_rows`, `icon_rows`, `thumbnails`), and theme pack / manifest interop (`resolve_slot`, `label_for`, `encode_slot_manifest`).
 4. Open [Sprite Studio](../../apps/sprite-studio/) to edit a base. Native users can type `open hero/pilot`, `dot 0 0 17`, `dupe`, `delay 160` and `export`. Web users can paint directly, preview a swap, and export a patch, full sprite, PNG or graph proposal. The editor does not publish on export.
 
 ### Launchpad apps
@@ -34,7 +34,11 @@ const candidate = await library.resolve({
 await library.add(candidate);
 library.swap(base.name, candidate.name, { exactTiming: true });
 const art = library.draw(base.name);
-paint(canvas, art, frameIndex(art, elapsed), { theme: "tide", effect: "glint", time: elapsed });
+paint(canvas, art, frameIndex(art, elapsed), {
+  theme: "tide",
+  effect: "glint",
+  time: elapsed,
+});
 ```
 
 `readApprovedFile` is a host callback returning a Uint8Array. Use a map of user-selected files, an authorized graph reader, or a pack manifest. File access is never inferred from a sprite name. Call `library.resolve("sha256:"+digest)` to find installed content. A source descriptor uses `source` set to `file`, `graph`, `url` or `bytes`, a `key` (name, digest, HTTPS address or byte buffer), and an optional SHA-256 `pin`. Only trusted hosts choose network endpoints. Remote servers must allow the browser origin. The standalone browser editor can use HTTPS. Launchpad accepts local files and [public graph artwork](../../apps/sprite-studio/README.md#launchpad-public-gallery). A dedicated import worker can also download a user-entered HTTPS URL without credentials, redirects or referrer. Other editor requests stay on the Launchpad origin. [Graph adapters and materialization](web/GRAPH.md) cover native and same-origin ID stores. Hosts must opt into writes.

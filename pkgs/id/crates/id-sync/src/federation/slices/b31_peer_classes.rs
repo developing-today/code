@@ -360,7 +360,6 @@ fn decide_send(policy: &PeerPolicy) -> Decision {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,7 +374,10 @@ mod tests {
         assert_eq!(Operation::AcceptData.as_str(), "accept_data");
         assert_eq!(Operation::SendData.as_str(), "send_data");
         assert_eq!(Operation::QueryRelay.as_str(), "query_relay");
-        assert_eq!(Operation::CompletenessAuthority.as_str(), "completeness_authority");
+        assert_eq!(
+            Operation::CompletenessAuthority.as_str(),
+            "completeness_authority"
+        );
         assert_eq!(Operation::CrossTenantAccess.as_str(), "cross_tenant_access");
 
         assert_eq!(GateEvidence::all_pass().failed_count(), 0);
@@ -392,7 +394,13 @@ mod tests {
         assert!(allow.is_allowed());
         assert_eq!(allow.deny_reason(), None);
 
-        let deny = decide(None, Operation::AcceptData, Direction::Inbound, &GateEvidence::all_pass(), 100);
+        let deny = decide(
+            None,
+            Operation::AcceptData,
+            Direction::Inbound,
+            &GateEvidence::all_pass(),
+            100,
+        );
         assert!(!deny.is_allowed());
         assert_eq!(deny.deny_reason(), Some(DenyReason::UnknownPeer));
         assert_eq!(DenyReason::UnknownPeer.as_str(), "unknown_peer");

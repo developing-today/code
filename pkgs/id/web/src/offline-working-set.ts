@@ -27,6 +27,43 @@ export type OfflineWorkingSetItem = {
 
 export type OfflineWorkingSetMode = "live" | "offline";
 
+/** Per-document offline readiness shown to the user (#26251). */
+export type DocumentOfflineReadiness = "ready" | "partial" | "not-cached";
+
+/**
+ * Derive one document's offline readiness from a working-set plan.
+ * `ready` only when every requested object for the document is ready;
+ * `partial` when some but not all are; `not-cached` when none are (or
+ * the document was never requested). Denied/missing/over-budget and
+ * unverified objects never count toward readiness, so the indicator
+ * cannot claim a document is safe to edit offline on stale evidence.
+ */
+export function documentOfflineReadiness(
+  plan: OfflineWorkingSetPlan,
+  documentIds: readonly string[],
+): DocumentOfflineReadiness {
+  if (documentIds.length === 0) return "not-cached";
+  const byId = new Map(plan.items.map((item) => [item.id, item.status]));
+  let ready = 0;
+  for (const id of documentIds) {
+    if (byId.get(id) === "ready") ready += 1;
+  }
+  if (ready === 0) return "not-cached";
+  return ready === documentIds.length ? "ready" : "partial";
+}
+
+/** Human label for the readiness indicator; never overstates readiness. */
+export function offlineReadinessLabel(readiness: DocumentOfflineReadiness): string {
+  switch (readiness) {
+    case "ready":
+      return "Available offline";
+    case "partial":
+      return "Partially available offline";
+    case "not-cached":
+      return "Not available offline";
+  }
+}
+
 export type OfflineWorkingSetOutcome = {
   id: string;
   status: "granted" | "missing" | "denied" | "over_budget";

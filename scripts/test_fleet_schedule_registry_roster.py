@@ -182,5 +182,149 @@ class OpenChamberScheduleRegistryTest(unittest.TestCase):
         )
 
 
+# --- GFM table structure validation (#29450) -------------------------------
+#
+# Every table in the registry must be contiguous (no stray blank lines
+# splitting its rows into two blocks), carry identical column counts
+# across header, delimiter, and data rows, and match any bare entry
+# count its section heading states ("(90 entries)", "(33 tasks, ...)").
+# Headings that state a historical or broken-down count instead
+# ("131 jobs at 2026-11-03 full count", "102 listed: 83 enabled; ...")
+# are not bare counts and are not enforced here; the Verification
+# section records why those numbers lag the rows.
+
+_BARE_COUNT_RE = re.compile(r"\((\d+) (?:entries|entry|tasks|jobs)(?:\)|,)")
+_DELIMITER_CELL_RE = re.compile(r"^:?-{3,}:?$")
+
+
+def _table_cells(line):
+    """Cells of one GFM table row, honouring backslash-escaped pipes."""
+    parts = re.split(r"(?<!\\)\|", line.strip())
+    if parts and parts[0] == "":
+        parts = parts[1:]
+    if parts and parts[-1] == "":
+        parts = parts[:-1]
+    return [part.strip() for part in parts]
+
+
+def registry_table_errors(text):
+    """Structural errors in the registry's tables, each with its line."""
+    errors = []
+    heading = ""
+    heading_line = 0
+    block = []  # (line number, cells) rows of the table being read
+    block_heading = ("", 0)
+    split_from = None  # line where a blank-line-split table resumed
+
+    def finish_block():
+        if not block:
+            return
+        header_line, header = block[0]
+        width = len(header)
+        if len(block) < 2:
+            errors.append(
+                f"line {header_line}: table has a header but no delimiter row"
+            )
+        else:
+            delimiter_line, delimiter = block[1]
+            if len(delimiter) != width or not all(
+                _DELIMITER_CELL_RE.match(cell) for cell in delimiter
+            ):
+                errors.append(
+                    f"line {delimiter_line}: delimiter row has "
+                    f"{len(delimiter)} cells, expected {width} delimiter cells"
+                )
+            for line_no, cells in block[2:]:
+                if len(cells) != width:
+                    errors.append(
+                        f"line {line_no}: row has {len(cells)} columns, "
+                        f"expected {width} (header at line {header_line})"
+                    )
+        name, name_line = block_heading
+        match = _BARE_COUNT_RE.search(name)
+        if match:
+            stated = int(match.group(1))
+            actual = len(block) - 2
+            if stated != actual:
+                errors.append(
+                    f"line {name_line}: heading states {stated} entries "
+                    f"but the table at line {header_line} has {actual} data rows"
+                )
+
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        line_no = index + 1
+        if line.startswith("#"):
+            finish_block()
+            block = []
+            split_from = None
+            heading, heading_line = line, line_no
+            continue
+        if line.strip().startswith("|"):
+            if not block:
+                if split_from is not None:
+                    errors.append(
+                        f"line {line_no}: table rows resume after blank "
+                        f"line(s) following line {split_from}; a table must "
+                        f"be contiguous"
+                    )
+                    split_from = None
+                block_heading = (heading, heading_line)
+            block.append((line_no, _table_cells(line)))
+            continue
+        if block and line.strip() == "":
+            # A blank line ends the block; if rows resume before any
+            # prose or heading, the table was split by the blank line.
+            finish_block()
+            split_from = block[-1][0]
+            block = []
+            continue
+        if line.strip():
+            finish_block()
+            block = []
+            split_from = None
+    finish_block()
+    return errors
+
+
+class RegistryTableStructureTest(unittest.TestCase):
+    def test_registry_tables_are_structurally_sound(self):
+        text = Path(REGISTRY).read_text(encoding="utf-8")
+        self.assertEqual(registry_table_errors(text), [])
+
+    def test_column_count_mismatch_names_line_and_counts(self):
+        text = "## S (2 entries)\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 |\n"
+        errors = registry_table_errors(text)
+        self.assertTrue(
+            any(
+                "line 6" in e and "1 columns" in e and "expected 2" in e for e in errors
+            ),
+            errors,
+        )
+
+    def test_blank_line_split_is_rejected(self):
+        text = "## S (2 entries)\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n| 3 | 4 |\n"
+        errors = registry_table_errors(text)
+        self.assertTrue(any("contiguous" in e for e in errors), errors)
+
+    def test_heading_count_mismatch_is_rejected(self):
+        text = "## S (3 entries)\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n"
+        errors = registry_table_errors(text)
+        self.assertTrue(
+            any("states 3" in e and "1 data rows" in e for e in errors), errors
+        )
+
+    def test_historical_heading_count_is_not_enforced(self):
+        text = (
+            "## S (131 jobs at 2026-11-03 full count; +2 rows since)\n\n"
+            "| a | b |\n| --- | --- |\n| 1 | 2 |\n"
+        )
+        self.assertEqual(registry_table_errors(text), [])
+
+    def test_escaped_pipe_does_not_split_a_cell(self):
+        text = "## S (1 entry)\n\n| a | b |\n| --- | --- |\n| x \\| y | 2 |\n"
+        self.assertEqual(registry_table_errors(text), [])
+
+
 if __name__ == "__main__":
     unittest.main()

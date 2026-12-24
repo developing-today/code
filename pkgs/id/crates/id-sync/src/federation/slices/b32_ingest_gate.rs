@@ -407,7 +407,10 @@ mod tests {
     #[test]
     fn ingress_path_labels_and_freshness_bounds() {
         let labels: Vec<&str> = IngressPath::ALL.iter().map(|p| p.as_str()).collect();
-        assert_eq!(labels, vec!["local", "loopback", "internal", "hosted", "remote"]);
+        assert_eq!(
+            labels,
+            vec!["local", "loopback", "internal", "hosted", "remote"]
+        );
 
         let win = FreshnessWindow {
             max_age: 60,

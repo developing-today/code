@@ -6,7 +6,7 @@ use id_core::graph::social::{
 use id_core::graph::term::ObjectRef;
 use id_core::id_shape::{ContentId, HashProfile};
 
-fn obj_ref(n: u8) -> ObjectRef {
+const fn obj_ref(n: u8) -> ObjectRef {
     ObjectRef::Content(ContentId::new(HashProfile::RawBlake3_256, [n; 32]))
 }
 

@@ -65,6 +65,13 @@ Emits a single valid JSON object containing:
 `snapshot` produces `OM1:<seed>:<count>:<tape>`, where `<tape>` is `;`-separated canonical commands.
 `restore` strictly validates the `OM1` prefix, canonical decimal `seed` (`< 1_000_000`) and `count` (`<= 512`), replays every command from `init(seed)`, and verifies `snapshot(replayed) == raw`. Any malformed or tampered input falls back cleanly to `init(0)`.
 
+## Manifest (`app.toml`)
+
+- **App**: `id = "orb-merge"`, `version = "0.1.0"`, `primary_genre = "casual"`, `genres = ["casual", "physics", "merge", "replay-overlay"]`
+- **Program**: `kind = "roc-world"`, `source = "program/"`
+- **Web Interface**: `mode = "adapter"`, `route = "/orb-merge"`, `wasm_bundle = "web/orb-merge-web.wasm"`
+- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
+
 ## Verification
 
 ```bash

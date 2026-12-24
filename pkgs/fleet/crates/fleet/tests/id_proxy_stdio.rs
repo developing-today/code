@@ -8,6 +8,15 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+/// Resolves the `fleet` binary under test (#24851): a runtime
+/// `CARGO_BIN_EXE_fleet` (set when the test package has been
+/// relocated) wins over the compile-time path Cargo baked in.
+fn fleet_bin() -> std::path::PathBuf {
+    std::env::var_os("CARGO_BIN_EXE_fleet")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_fleet")))
+}
+
 const LIMIT: Duration = Duration::from_secs(10);
 
 struct Proxy(Child);
@@ -21,7 +30,7 @@ impl Drop for Proxy {
 
 fn proxy(listener: &TcpListener) -> Proxy {
     Proxy(
-        Command::new(env!("CARGO_BIN_EXE_fleet"))
+        Command::new(fleet_bin())
             .args([
                 "id",
                 "proxy",

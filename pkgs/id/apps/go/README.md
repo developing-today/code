@@ -27,13 +27,15 @@ move after two passes) restores a new game.
 
 ## Platforms, build, and test
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+`app.toml` declares `id = "go"` (`version = "0.1.0"`), `[interfaces.web]`
+(`mode = "adapter"`, `route = "/go"`), and `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/go-web.wasm"`,
-`purity = "pure"`, `permissions = []`). All 37 `expect` tests live in `game/Game.roc`.
+`purity = "pure"`, `permissions = []`, `wants` returns `"{}"`). `game/Game.roc` contains 37 `expect` tests and `stdio/main.roc` contains 6 `expect` tests (43 total).
 
 ```sh
-# Unit tests (game/Game.roc via game/main.roc)
+# Unit tests (37 in game/Game.roc via game/main.roc; 6 in stdio/main.roc)
 roc test game/main.roc
+roc test stdio/main.roc
 
 # roc-world module (program/go.wasm)
 bash program/build.sh

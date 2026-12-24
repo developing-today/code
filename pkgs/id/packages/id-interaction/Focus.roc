@@ -141,6 +141,29 @@ Focus := {}.{
             }
         }
     }
+
+    ## Return Bool.True when every control in `enabled` is enabled (vacuously true when empty).
+    all_enabled : List(Bool) -> Bool
+    all_enabled = |enabled| List.fold(enabled, Bool.True, |acc, active| acc and active)
+
+    ## Return Bool.True when no control in `enabled` is enabled.
+    all_disabled : List(Bool) -> Bool
+    all_disabled = |enabled| !Focus.has_enabled(enabled)
+
+    ## Reconcile `current` against `enabled`, falling back to the first enabled control
+    ## when no cursor existed.
+    ensure_focused : List(Bool), [None, At(U64)] -> [None, At(U64)]
+    ensure_focused = |enabled, current| match Focus.reconcile(enabled, current) {
+        At(found) => At(found)
+        None => Focus.first_enabled(enabled)
+    }
+
+    ## Focus `index` when in bounds and enabled, otherwise fall back to the first enabled control.
+    focus_or_first : List(Bool), U64 -> [None, At(U64)]
+    focus_or_first = |enabled, index| match Focus.focus_at(enabled, index) {
+        At(found) => At(found)
+        None => Focus.first_enabled(enabled)
+    }
 }
 
 retain : List(Bool), U64 -> [None, At(U64)]
@@ -226,3 +249,15 @@ expect Focus.nth_enabled([Bool.False, Bool.True, Bool.False, Bool.True], 2) == N
 expect Focus.position_in_enabled([Bool.False, Bool.True, Bool.False, Bool.True], At(3)) == At(1)
 expect Focus.position_in_enabled([Bool.False, Bool.True, Bool.False, Bool.True], At(0)) == None
 expect Focus.position_in_enabled([Bool.False, Bool.True, Bool.False, Bool.True], None) == None
+expect Focus.all_enabled([]) == Bool.True
+expect Focus.all_enabled([Bool.True, Bool.True]) == Bool.True
+expect Focus.all_enabled([Bool.True, Bool.False]) == Bool.False
+expect Focus.all_disabled([]) == Bool.True
+expect Focus.all_disabled([Bool.False, Bool.False]) == Bool.True
+expect Focus.all_disabled([Bool.False, Bool.True]) == Bool.False
+expect Focus.ensure_focused([Bool.False, Bool.True, Bool.True], None) == At(1)
+expect Focus.ensure_focused([Bool.False, Bool.True, Bool.True], At(2)) == At(2)
+expect Focus.ensure_focused([Bool.False, Bool.False], None) == None
+expect Focus.focus_or_first([Bool.False, Bool.True, Bool.True], 2) == At(2)
+expect Focus.focus_or_first([Bool.False, Bool.True, Bool.True], 0) == At(1)
+expect Focus.focus_or_first([Bool.False, Bool.False], 0) == None

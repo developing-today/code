@@ -35,10 +35,7 @@ pub enum DeletionState {
     /// The request is in the bounded moderation queue.
     ModerationQueued { request_id: u64, ticket_id: u64 },
     /// Serving is hidden locally while evidence and bytes remain.
-    HiddenInProjection {
-        prior: Box<DeletionState>,
-        ticket_id: u64,
-    },
+    HiddenInProjection { prior: Box<Self>, ticket_id: u64 },
     /// A delete request was declined by an authority holder; the decline
     /// is recorded and the object was NOT deleted (#14232).
     DeleteDeclined { request_id: u64 },
@@ -241,8 +238,7 @@ pub enum DeletionError {
 impl fmt::Display for DeletionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Invalid(problem) => f.write_str(problem),
-            Self::InvalidTransition(problem) => f.write_str(problem),
+            Self::Invalid(problem) | Self::InvalidTransition(problem) => f.write_str(problem),
             Self::AlreadyDeleted => f.write_str("object is true-deleted on this server"),
             Self::BadKey => f.write_str("deletion signer key is invalid"),
             Self::BadSignature => f.write_str("deletion evidence signature is invalid"),
@@ -816,7 +812,7 @@ impl DeletionStateMachine {
     }
 }
 
-fn action_ticket(action: &DeletionAction) -> u64 {
+const fn action_ticket(action: &DeletionAction) -> u64 {
     match action {
         DeletionAction::Request { request_id }
         | DeletionAction::RequestReasoned { request_id, .. }
