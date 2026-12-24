@@ -259,6 +259,11 @@ pub(super) async fn open_in_root_with_jurisdiction(
 /// does not parse is reported in [`WorldInspection::journal_error`], not
 /// as an error, so a damaged world can still be inspected.
 pub fn inspect_world(root: &Path, file: &HostFile, name: &str) -> Result<WorldInspection> {
+    // A recorded name that is not a plain directory name must never
+    // reach the `root.join(name)` below (#25201): a host file carrying
+    // `../elsewhere` would otherwise make inspection read outside
+    // `root`.
+    validate_name(name)?;
     let record = file
         .worlds
         .get(name)
