@@ -490,10 +490,11 @@ export class BridgeStore {
     for (const r of this.sql.exec("SELECT author, seq, id FROM bridge_events").toArray()) {
       add(r.author as string, Number(r.seq), r.id as string);
     }
-    for (const r of this.sql.exec("SELECT author, seq, first_id, second_id FROM bridge_forks").toArray()) {
-      add(r.author as string, Number(r.seq), r.first_id as string);
-      add(r.author as string, Number(r.seq), r.second_id as string);
-    }
+    // Every proof header, a superseded one included, as the native
+    // sync set has it (#29766): a fork replaced by a lower pair keeps
+    // the earlier pair's header, and a peer that advertises it must
+    // find it here too, or the range never agrees.
+    for (const h of this.proofHeaders()) add(h.author, h.seq, h.id);
     for (const r of this.sql.exec("SELECT author, seq, id FROM bridge_waiting").toArray()) {
       add(r.author as string, Number(r.seq), r.id as string);
     }
@@ -532,13 +533,15 @@ export class BridgeStore {
       const remaining = maxEvents - events.length;
       // Each id once, with its bytes from the table heldEvent would
       // read it from first: stored, then proof header, then waiting.
-      const rows = this.sql
+      // Proof headers carry their seq only in their bytes, and an
+      // author has few, so they are read whole and merged in (#29766).
+      const headers = this.proofHeaders(author).filter(
+        (h) =>
+          h.seq >= from && this.sql.exec("SELECT 1 AS x FROM bridge_events WHERE id = ?", h.id).toArray().length === 0,
+      );
+      const rows: Record<string, unknown>[] = this.sql
         .exec(
           `SELECT seq, id, bytes FROM bridge_events WHERE author = ? AND seq >= ?
-           UNION ALL
-           SELECT f.seq AS seq, h.id AS id, h.bytes AS bytes
-             FROM bridge_forks f JOIN bridge_proof_headers h ON h.id IN (f.first_id, f.second_id)
-            WHERE f.author = ? AND f.seq >= ? AND h.id NOT IN (SELECT id FROM bridge_events)
            UNION ALL
            SELECT seq, id, bytes FROM bridge_waiting
             WHERE author = ? AND seq >= ?
@@ -549,11 +552,14 @@ export class BridgeStore {
           from,
           author,
           from,
-          author,
-          from,
-          remaining + 1,
+          remaining + 1 + headers.length,
         )
         .toArray();
+      if (headers.length > 0) {
+        rows.push(...headers.map((h) => ({ seq: h.seq, id: h.id, bytes: h.bytes })));
+        rows.sort((a, b) => Number(a.seq) - Number(b.seq) || (String(a.id) < String(b.id) ? -1 : 1));
+        rows.length = Math.min(rows.length, remaining + 1);
+      }
       for (const row of rows) {
         if (events.length === maxEvents) return { events, more: true };
         events.push({ author, seq: Number(row.seq), id: String(row.id), bytes: blobBytes(row.bytes) });
@@ -564,6 +570,28 @@ export class BridgeStore {
       }
     }
     return { events, more: false };
+  }
+
+  /** Every proof header (an author's alone, given one) with the
+   * position its signed bytes name. */
+  private proofHeaders(author?: string): { author: string; seq: number; id: string; bytes: Uint8Array }[] {
+    const rows =
+      author === undefined
+        ? this.sql
+            .exec(
+              "SELECT p.author AS author, h.id AS id, h.bytes AS bytes FROM bridge_proof_headers h JOIN bridge_proof_ids p ON p.id = h.id",
+            )
+            .toArray()
+        : this.sql
+            .exec(
+              "SELECT p.author AS author, h.id AS id, h.bytes AS bytes FROM bridge_proof_headers h JOIN bridge_proof_ids p ON p.id = h.id WHERE p.author = ?",
+              author,
+            )
+            .toArray();
+    return rows.map((r) => {
+      const bytes = blobBytes(r.bytes);
+      return { author: String(r.author), seq: parseEvent(bytes).seq, id: String(r.id), bytes };
+    });
   }
 
   heldEvent(id: string): HeldEvent | null {

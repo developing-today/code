@@ -370,11 +370,11 @@ test("parity: a pull page over many authors reads them in groups and matches the
   for (let i = 0; i < keys.length; i++) chains.push(await chainOf(keys[i], 1 + (i % 4)));
   await p.ingest(chains.flat(), NOW);
   // A fork at one author and a waiting event at another: the sync
-  // set's extra rows past the sequence tops. One rival only: with a
-  // second, the stores disagree on whether a superseded proof header
-  // is still in the sync set (#29766), which this change leaves alone.
-  const [r1] = await rivalsAt1(keys[3], chains[3][0], ["x"]);
-  await p.ingest([r1], NOW);
+  // set's extra rows past the sequence tops. Two rivals beside the
+  // stored event, so a superseded proof header stays behind; both
+  // stores keep it in the sync set, as the native store does (#29766).
+  const [r1, r2] = await rivalsAt1(keys[3], chains[3][0], ["x", "y"]);
+  await p.ingest([r1, r2], NOW);
   const orphan = await signEvent(keys[5], { seq: 9, backlink: chains[5][0].idBytes, kind: "message" });
   await p.ingest([orphan], NOW);
 
@@ -398,6 +398,9 @@ test("parity: a pull page over many authors reads them in groups and matches the
       `round ${round}, max ${max}`,
     );
   }
+  const keyed = (entries: { author: string; seq: number; id: string }[]) =>
+    entries.map((e) => `${e.author}/${e.seq}/${e.id}`).sort();
+  assert.deepEqual(keyed(await p.d1.syncEntries()), keyed(p.durable.syncEntries()), "the same sync set");
   // A full replay pages through every author and ends where the DO does.
   let positions = new Map<string, number>();
   for (;;) {
