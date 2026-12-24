@@ -197,6 +197,17 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run dispatch-journal/telemetry-order/stamp-atomicity/model-inventory tests (#19567 #16904 #16096 #1241 lane-NL)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_dispatch_launch_journal_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_telemetry_event_order_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_metadata_stamp_write_atomicity_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_provider_model_inventory_diff_guard.py' -v
+          python3 scripts/dispatch_launch_journal_guard.py
+          python3 scripts/queue_telemetry_event_order_guard.py
+          python3 scripts/metadata_stamp_write_atomicity_guard.py
+          python3 scripts/provider_model_inventory_diff_guard.py
+          echo LANE-NL-VERIFY-PASS
       - name: Run hub tier, backup mesh, turso rotation, event drain tests (#15056 #13457 #13456 #17077 lane-ND)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_hub_tier_limit_guard.py' -v
