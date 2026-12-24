@@ -748,6 +748,7 @@ mod tests {
         let module_info = json!({
             "type": "module_info",
             "active_module_hash": "deadbeef",
+            "world_id": "w",
             "current_sequence": 0,
         });
         assert_eq!(
