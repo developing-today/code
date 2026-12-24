@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-LI priority/high tranche 18 guards (#8976 #8990 #9196 #9077)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_main_broken_epic_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_tool_epic_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_orchestration_mill_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_sso_guard.py' -v
+          python3 scripts/main_broken_epic_guard.py
+          python3 scripts/fleet_tool_epic_guard.py
+          python3 scripts/pm_orchestration_mill_guard.py
+          python3 scripts/fleet_sso_guard.py
+          echo LANE-LI-VERIFY-PASS
       - name: Run pool-expiry/restic-diagnostic/needs-drew-close/pm-console-freshness guard tests (#18656 #19725 #8605 #13126 lane-LK)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pool_expiry_reserve_guard.py' -v
