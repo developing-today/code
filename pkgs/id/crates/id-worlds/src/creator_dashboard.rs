@@ -270,8 +270,12 @@ impl DashboardBuilder {
                 continue;
             }
             match fact.state {
-                ProgramPublishState::Draft => world.draft_programs += 1,
-                ProgramPublishState::Published => world.published_programs += 1,
+                ProgramPublishState::Draft => {
+                    world.draft_programs = world.draft_programs.saturating_add(1);
+                }
+                ProgramPublishState::Published => {
+                    world.published_programs = world.published_programs.saturating_add(1);
+                }
             }
         }
         self.worlds.insert(world_id.to_owned(), world);
@@ -293,14 +297,14 @@ impl DashboardBuilder {
             for item in queue.open() {
                 if let Some(world_id) = target_world(&item.report.target) {
                     if let Some(world) = worlds.iter_mut().find(|w| w.world_id == world_id) {
-                        world.queue_open += 1;
+                        world.queue_open = world.queue_open.saturating_add(1);
                     }
                 }
             }
             for item in queue.closed() {
                 if let Some(world_id) = target_world(&item.report.target) {
                     if let Some(world) = worlds.iter_mut().find(|w| w.world_id == world_id) {
-                        world.queue_closed += 1;
+                        world.queue_closed = world.queue_closed.saturating_add(1);
                     }
                 }
             }
@@ -310,11 +314,13 @@ impl DashboardBuilder {
             ..DashboardTotals::default()
         };
         for world in &worlds {
-            totals.joins_issued += world.joins_issued;
-            totals.joins_revoked += world.joins_revoked;
-            totals.program_runs += world.program_runs;
-            totals.draft_programs += world.draft_programs;
-            totals.published_programs += world.published_programs;
+            totals.joins_issued = totals.joins_issued.saturating_add(world.joins_issued);
+            totals.joins_revoked = totals.joins_revoked.saturating_add(world.joins_revoked);
+            totals.program_runs = totals.program_runs.saturating_add(world.program_runs);
+            totals.draft_programs = totals.draft_programs.saturating_add(world.draft_programs);
+            totals.published_programs = totals
+                .published_programs
+                .saturating_add(world.published_programs);
         }
         AuthorDashboard {
             schema_version: DASHBOARD_SCHEMA_VERSION,
@@ -367,7 +373,7 @@ fn read_journal<R: BufRead>(
         .unwrap_or(u64::MAX)
         .saturating_add(1);
     loop {
-        line += 1;
+        line = line.saturating_add(1);
         buf.clear();
         let read = journal.by_ref().take(cap).read_until(b'\n', &mut buf)?;
         if read == 0 {
@@ -394,7 +400,7 @@ fn read_journal<R: BufRead>(
                 world_id: world_id.to_owned(),
                 line,
             })?;
-        world.journal_entries += 1;
+        world.journal_entries = world.journal_entries.saturating_add(1);
         if !header {
             let JournalEntry::Created {
                 world_id: found,
@@ -423,20 +429,20 @@ fn read_journal<R: BufRead>(
         }
         match entry {
             JournalEntry::Issued { issued_at, .. } => {
-                world.joins_issued += 1;
+                world.joins_issued = world.joins_issued.saturating_add(1);
                 if let Some(at) = issued_at {
                     world.last_activity_ms = Some(world.last_activity_ms.map_or(at, |t| t.max(at)));
                 }
             }
             JournalEntry::Revoked { revoked_at, .. } => {
-                world.joins_revoked += 1;
+                world.joins_revoked = world.joins_revoked.saturating_add(1);
                 if let Some(at) = revoked_at {
                     world.last_activity_ms = Some(world.last_activity_ms.map_or(at, |t| t.max(at)));
                 }
             }
             JournalEntry::Committed { event } | JournalEntry::System { event } => {
                 if let WorldEventKind::ProgramInstalled { module_hash, .. } = event.kind {
-                    world.program_runs += 1;
+                    world.program_runs = world.program_runs.saturating_add(1);
                     world.active_module = Some(module_hash);
                 }
             }
@@ -791,5 +797,234 @@ mod tests {
             serde_json::from_str(&dashboard.to_json().unwrap()).unwrap();
         value["schema_version"] = serde_json::json!(999);
         assert!(AuthorDashboard::from_json(&value.to_string()).is_none());
+    }
+
+    mod proptests {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        fn arb_world_dashboard() -> impl Strategy<Value = WorldDashboard> {
+            // Split into two sub-tuples: a flat 14-tuple exceeds proptest's
+            // tuple Strategy arity (12).
+            (
+                (
+                    "[a-z0-9-]{1,24}",
+                    any::<u64>(),
+                    any::<u64>(),
+                    1_u32..=MAX_JOURNAL_VERSION,
+                    any::<bool>(),
+                    any::<u64>(),
+                    any::<u64>(),
+                ),
+                (
+                    any::<u64>(),
+                    proptest::option::of("[0-9a-f]{64}"),
+                    any::<u64>(),
+                    any::<u64>(),
+                    any::<u64>(),
+                    any::<u64>(),
+                    proptest::option::of(any::<u64>()),
+                ),
+            )
+                .prop_map(
+                    |(
+                        (
+                            world_id,
+                            journal_bytes,
+                            journal_entries,
+                            journal_version,
+                            torn_tail,
+                            joins_issued,
+                            joins_revoked,
+                        ),
+                        (
+                            program_runs,
+                            active_module,
+                            draft_programs,
+                            published_programs,
+                            queue_open,
+                            queue_closed,
+                            last_activity_ms,
+                        ),
+                    )| WorldDashboard {
+                        world_id,
+                        journal_bytes,
+                        journal_entries,
+                        journal_version,
+                        torn_tail,
+                        joins_issued,
+                        joins_revoked,
+                        program_runs,
+                        active_module,
+                        draft_programs,
+                        published_programs,
+                        queue_open,
+                        queue_closed,
+                        last_activity_ms,
+                    },
+                )
+        }
+
+        fn arb_queue_counts() -> impl Strategy<Value = QueueCounts> {
+            (any::<u64>(), any::<u64>(), any::<u64>(), any::<u64>()).prop_map(
+                |(open_reports, closed_reports, open_appeals, closed_appeals)| QueueCounts {
+                    open_reports,
+                    closed_reports,
+                    open_appeals,
+                    closed_appeals,
+                },
+            )
+        }
+
+        fn arb_totals() -> impl Strategy<Value = DashboardTotals> {
+            (
+                any::<u64>(),
+                any::<u64>(),
+                any::<u64>(),
+                any::<u64>(),
+                any::<u64>(),
+                any::<u64>(),
+            )
+                .prop_map(
+                    |(
+                        worlds,
+                        joins_issued,
+                        joins_revoked,
+                        program_runs,
+                        draft_programs,
+                        published_programs,
+                    )| DashboardTotals {
+                        worlds,
+                        joins_issued,
+                        joins_revoked,
+                        program_runs,
+                        draft_programs,
+                        published_programs,
+                    },
+                )
+        }
+
+        proptest! {
+            #[test]
+            fn author_dashboard_json_round_trips(
+                author in "[0-9a-f]{64}",
+                built_at_ms in any::<u64>(),
+                worlds in proptest::collection::vec(arb_world_dashboard(), 0..6),
+                queue in arb_queue_counts(),
+                totals in arb_totals(),
+            ) {
+                let dashboard = AuthorDashboard {
+                    schema_version: DASHBOARD_SCHEMA_VERSION,
+                    author,
+                    built_at_ms,
+                    worlds,
+                    queue,
+                    totals,
+                };
+                let encoded = dashboard.to_json().unwrap();
+                let decoded = AuthorDashboard::from_json(&encoded);
+                prop_assert_eq!(decoded, Some(dashboard));
+            }
+
+            #[test]
+            fn author_dashboard_rejects_non_current_schema_versions(
+                version in any::<u32>().prop_filter("non-current schema", |&v| v != DASHBOARD_SCHEMA_VERSION),
+                built_at_ms in any::<u64>(),
+            ) {
+                let dashboard = AuthorDashboard {
+                    schema_version: version,
+                    author: my_key(),
+                    built_at_ms,
+                    worlds: Vec::new(),
+                    queue: QueueCounts::default(),
+                    totals: DashboardTotals::default(),
+                };
+                let encoded = dashboard.to_json().unwrap();
+                prop_assert_eq!(AuthorDashboard::from_json(&encoded), None);
+            }
+
+            #[test]
+            fn author_dashboard_rejects_unknown_fields(extra_key in "[a-z_]{1,12}") {
+                prop_assume!(![
+                    "schema_version",
+                    "author",
+                    "built_at_ms",
+                    "worlds",
+                    "queue",
+                    "totals"
+                ].contains(&extra_key.as_str()));
+                let dashboard = build(None);
+                let mut value: serde_json::Value =
+                    serde_json::from_str(&dashboard.to_json().unwrap()).unwrap();
+                value
+                    .as_object_mut()
+                    .unwrap()
+                    .insert(extra_key, serde_json::json!(true));
+                prop_assert_eq!(AuthorDashboard::from_json(&value.to_string()), None);
+            }
+
+            #[test]
+            fn dashboard_builder_rejects_invalid_author_hex(
+                bad_author in ".*",
+                built_at_ms in any::<u64>(),
+            ) {
+                let is_valid = bad_author.len() == 64
+                    && bad_author
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+                prop_assume!(!is_valid);
+                let err = DashboardBuilder::new(&bad_author, built_at_ms).unwrap_err();
+                prop_assert!(matches!(err, DashboardError::Author));
+            }
+
+            #[test]
+            fn multi_world_totals_match_sum_and_last_activity_is_max(
+                world_specs in proptest::collection::btree_map(
+                    "[a-z][a-z0-9-]{0,10}",
+                    (
+                        proptest::collection::vec(1_u64..1_000_000_000, 0..6),
+                        any::<bool>(),
+                    ),
+                    1..5,
+                ),
+            ) {
+                let mut builder = DashboardBuilder::new(&my_key(), NOW).unwrap();
+                let mut expected_joins = 0_u64;
+                for (world_id, (timestamps, append_torn)) in &world_specs {
+                    let mut journal = header(world_id);
+                    for (idx, &ts) in timestamps.iter().enumerate() {
+                        let seq = u64::try_from(idx).unwrap_or(u64::MAX).saturating_add(1);
+                        journal.push_str(&joined(seq, "visitor", ts));
+                    }
+                    if *append_torn {
+                        let torn_seq = u64::try_from(timestamps.len())
+                            .unwrap_or(u64::MAX)
+                            .saturating_add(1);
+                        journal.push_str(joined(torn_seq, "torn", 999_999_999_999).trim_end());
+                    }
+                    builder
+                        .add_world(world_id, journal.as_bytes(), &Records::new())
+                        .unwrap();
+                    expected_joins = expected_joins
+                        .saturating_add(u64::try_from(timestamps.len()).unwrap_or(u64::MAX));
+                }
+                let dashboard = builder.finish(None);
+                prop_assert_eq!(
+                    dashboard.totals.worlds,
+                    u64::try_from(world_specs.len()).unwrap_or(u64::MAX)
+                );
+                prop_assert_eq!(dashboard.totals.joins_issued, expected_joins);
+                for (world_id, (timestamps, append_torn)) in &world_specs {
+                    let row = dashboard.world(world_id).unwrap();
+                    prop_assert_eq!(row.torn_tail, *append_torn);
+                    prop_assert_eq!(
+                        row.joins_issued,
+                        u64::try_from(timestamps.len()).unwrap_or(u64::MAX)
+                    );
+                    prop_assert_eq!(row.last_activity_ms, timestamps.iter().copied().max());
+                }
+            }
+        }
     }
 }
