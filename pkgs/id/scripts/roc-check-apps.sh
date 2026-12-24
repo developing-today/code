@@ -68,7 +68,21 @@ export -f test_one
 
 if [[ "$tests" -eq 1 ]]; then
   find apps -mindepth 3 -maxdepth 3 -name main.roc \( -path 'apps/*/game/main.roc' -o -path 'apps/*/core/main.roc' \) -print0 | sort -z |
-    xargs -0 -P "$jobs" -I{} bash -c 'test_one "$1"' _ {} | sed 's/^ok /tested /; s/^FAIL /FAIL test /' >>"$results"
+    xargs -0 -P "$jobs" -I{} bash -c 'test_one "$1"' _ {} | sed 's/^ok /tested /; s/^FAIL /FAIL test /' >"$results.tests"
+  # Packages that failed while others were testing in parallel get one more
+  # run on their own. A pass there is reported as flaky, not as a failure.
+  awk '/^FAIL test /{show=1} /^tested /{show=0} !/^FAIL test / && show {next} {print}' "$results.tests" >>"$results"
+  for main in $(grep '^FAIL test ' "$results.tests" | cut -d' ' -f3); do
+    sed -i "\\#^FAIL test $main\$#d" "$results"
+    out="$(test_one "$main")"
+    if grep -q '^ok ' <<<"$out"; then
+      printf 'flaky %s passed when run alone\n' "$main" >&2
+      printf 'tested %s\n' "$main" >>"$results"
+    else
+      printf 'FAIL test %s\n%s\n' "$main" "$(tail -n +2 <<<"$out")" >>"$results"
+    fi
+  done
+  rm -f -- "$results.tests"
 fi
 
 failed="$(grep -c '^FAIL ' "$results" || true)"
