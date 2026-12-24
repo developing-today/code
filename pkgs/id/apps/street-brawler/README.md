@@ -84,8 +84,20 @@ Snapshot: `SB1:0:A:K:d,d,d,e,j,j,k` (strictly validated on `restore`; malformed 
 
 ## Verification
 
+From the repository root inside the `pkgs/id` Nix development shell (with `roc` on `PATH`):
+
 ```sh
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/street-brawler/game/main.roc
+roc test pkgs/id/apps/street-brawler/game/main.roc   # 35 inline expect checks in game/Game.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app street-brawler
 ```
+
+## Platforms & Capabilities
+
+Declared in `app.toml` (`id = "street-brawler"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
+
+- **Route:** `/street-brawler` (`[interfaces.web] mode = "adapter"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & input:** `default_surface = "text"`, `line_mode = true`
+- **Web WASM bundle:** `web/street-brawler-web.wasm`
+- **Capabilities:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in `game/Game.roc`)
+- **Build scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh` (delegating to `pkgs/id/scripts/build-midway.sh`)

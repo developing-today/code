@@ -7,7 +7,7 @@ use id_core::recovery_codes::RecoveryCode;
 
 #[test]
 fn parse_folds_ambiguous_letters_case_and_separators() {
-    let parsed = RecoveryCode::parse(" iLo0 - 1234 5678 - abcd efgh ")
-        .expect("normalized code must parse");
+    let parsed =
+        RecoveryCode::parse(" iLo0 - 1234 5678 - abcd efgh ").expect("normalized code must parse");
     assert_eq!(parsed.canonical(), "110012345678ABCDEFGH");
 }

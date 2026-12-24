@@ -16,3 +16,5 @@ mv concrete-gravel-calc-web.wasm.opt concrete-gravel-calc-web.wasm
 $WASM_TOOLS strip concrete-gravel-calc-web.wasm -o concrete-gravel-calc-web.wasm.stripped
 mv concrete-gravel-calc-web.wasm.stripped concrete-gravel-calc-web.wasm
 $WASM_TOOLS validate concrete-gravel-calc-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget concrete-gravel-calc concrete-gravel-calc-web.wasm

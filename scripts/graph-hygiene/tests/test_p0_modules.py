@@ -122,7 +122,9 @@ class TestP0Modules(unittest.TestCase):
             allow_close=True,
             git_runner=fake_git_ok,
         )
-        self.assertTrue(all(a.action_type == "audit_only" and not a.mutates for a in verified_acts))
+        self.assertTrue(
+            all(a.action_type == "audit_only" and not a.mutates for a in verified_acts)
+        )
         a9434 = next(a for a in verified_acts if a.issue_number == 9434)
         self.assertEqual(a9434.params["direct_unlocks"], [9448])
 

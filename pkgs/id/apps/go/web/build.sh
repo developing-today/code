@@ -16,3 +16,5 @@ mv go-web.wasm.opt go-web.wasm
 $WASM_TOOLS strip go-web.wasm -o go-web.wasm.stripped
 mv go-web.wasm.stripped go-web.wasm
 $WASM_TOOLS validate go-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget go go-web.wasm

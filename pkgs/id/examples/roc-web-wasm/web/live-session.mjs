@@ -1,5 +1,7 @@
 // No DOM, transport or system clock. Both browser and Durable Object own
-// exactly one WebWasmApp. A player's only authority is a control mask.
+// exactly one WebWasmApp (`../ABI.md` / `../../roc-world/ABI.md`), driving
+// it through participant-0 `update`, `records`, and `snapshot` calls. A
+// player's only authority is a 5-bit control mask (0..31).
 const uint = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
 export function newer(previous, incoming) {
   if (!uint(incoming,65535)) return false;
@@ -961,7 +963,8 @@ export class RunSession {
     checkRun(this._lifecycle === "awaiting_start", "Run already started");
     const ts = nowMs ?? this._header.startedAt;
     checkRun(Number.isSafeInteger(ts) && ts >= 0, "Invalid start timestamp");
-    const changeStart = nowMs !== undefined && !this._explicitStartedAt;
+    // A null nowMs means "use the clock", exactly like an omitted one.
+    const changeStart = nowMs != null && !this._explicitStartedAt;
     if (!changeStart) checkRun(ts === this._header.startedAt, "Start frame nowMs must match header.startedAt");
     const nextHeaderBytes = changeStart
       ? utf8.encode(canonicalRunJson({ ...this._header, startedAt: ts })).length : this._headerBytes;
@@ -1033,7 +1036,7 @@ export class RunSession {
     const clonedData = canonicalClone(data);
     const rawNow = nowMs ?? this._clock();
     checkRun(Number.isSafeInteger(rawNow) && rawNow >= 0, "Invalid clock timestamp");
-    if (nowMs !== undefined) {
+    if (nowMs != null) {
       checkRun(rawNow >= this._lastAtMs, "Non-monotonic clock timestamp");
     }
     const actorTypeStr = actorType ? String(actorType) : undefined;
@@ -1964,6 +1967,15 @@ export function fromSuperSdkV1(sdkRecord, extra = {}) {
   return { format: RUN_FORMAT, header, frames };
 }
 
+// A super/sdk frame carries the value the game received. The id.run/v1
+// __idRunRaw wrapper, with its actorType and aiMode notes, is unwrapped, so
+// fromSuperSdkV1 rebuilds the same game input rather than wrapping it twice.
+function sdkInputData(payload) {
+  const p = canonicalClone(payload ?? {});
+  if (!isPlainObj(p) || !Object.hasOwn(p, "__idRunRaw")) return p;
+  return p.__idRunRaw === "string" ? p.text : p.value;
+}
+
 export function toSuperSdkV1(bundle, stateResolver) {
   checkRun(bundle?.header?.format === RUN_FORMAT && Array.isArray(bundle.frames), "Expected id.run/v1 bundle");
   const { header } = bundle;
@@ -1998,7 +2010,7 @@ export function toSuperSdkV1(bundle, stateResolver) {
       settings = canonicalClone(f.payload?.settings ?? settings);
       data = settings;
     } else if (f.kind === "input") {
-      input = canonicalClone(f.payload ?? {});
+      input = sdkInputData(f.payload);
       data = input;
     } else if (f.kind === "pause") {
       mode = "paused";
@@ -2121,6 +2133,9 @@ export function validateRawInputPayload(payload) {
   if (tag === "value" || tag === "object") {
     checkRun(keys.every((k) => RAW_VALUE_ALLOWED_KEYS.has(k)) && Object.hasOwn(payload, "value"), "Invalid __idRunRaw input wrapper");
     if (tag === "object") checkRun(isPlainObj(payload.value), "Invalid __idRunRaw object value");
+    // The standalone check holds the value to the same plain-JSON rule as the
+    // wire codecs, so a bigint, function or symbol fails here too.
+    canonicalRunJson(payload.value);
   } else if (tag === "string") {
     checkRun(keys.every((k) => RAW_STRING_ALLOWED_KEYS.has(k)) && typeof payload.text === "string", "Invalid __idRunRaw string wrapper");
   } else {

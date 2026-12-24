@@ -2,6 +2,7 @@ import lib.Ui
 import lib.Line
 import lib.RocJson
 import qr.Qr
+import lib.RocText
 
 ## Pure ISO/IEC 18004 QR Code & Canonical D1 URI App.
 ##
@@ -378,9 +379,9 @@ cmd_format = |model, raw_fmt| {
 cmd_resolve : Model, Str -> Model
 cmd_resolve = |model, rest| {
     tokens = split_spaces(Str.to_utf8(Line.sanitize(rest)))
-    uri = bytes_to_str(List.get(tokens, 0) ?? [])
-    auth_s = lowercase_ascii(bytes_to_str(List.get(tokens, 1) ?? []))
-    lapsed_s = lowercase_ascii(bytes_to_str(List.get(tokens, 2) ?? []))
+    uri = RocText.text_of(List.get(tokens, 0) ?? [])
+    auth_s = lowercase_ascii(RocText.text_of(List.get(tokens, 1) ?? []))
+    lapsed_s = lowercase_ascii(RocText.text_of(List.get(tokens, 2) ?? []))
     authorized = is_true_word(auth_s)
     lapsed = is_true_word(lapsed_s)
     chk = validate_d1_uri(uri)
@@ -500,8 +501,8 @@ compute_d1_carrier_text = |uri, mode| {
     cut = find_query_or_frag(bytes, 0, List.len(bytes))
     stripped = List.sublist(bytes, { start: 0, len: cut })
     match mode {
-        Alphanumeric => bytes_to_str(uppercase_bytes(stripped))
-        _ => bytes_to_str(lowercase_bytes(stripped))
+        Alphanumeric => RocText.text_of(uppercase_bytes(stripped))
+        _ => RocText.text_of(lowercase_bytes(stripped))
     }
 }
 
@@ -659,7 +660,7 @@ validate_d1_uri = |uri| {
                                 if path_err != "" {
                                     d1_fail(path_err)
                                 } else {
-                                    auth_str = bytes_to_str(auth_bytes)
+                                    auth_str = RocText.text_of(auth_bytes)
                                     {
                                         valid: Bool.True,
                                         portable: auth_str == "any",
@@ -806,7 +807,7 @@ validate_query_parts = |parts, idx, len, via_count| {
         if eq == 0 or eq >= plen - 1 {
             "undeclared_query_parameter"
         } else {
-            key = bytes_to_str(List.sublist(part, { start: 0, len: eq }))
+            key = RocText.text_of(List.sublist(part, { start: 0, len: eq }))
             if key != "via" {
                 "undeclared_query_parameter"
             } else {
@@ -834,7 +835,7 @@ validate_d1_path = |path_bytes| {
             if dec_err != "" {
                 dec_err
             } else {
-                kind = bytes_to_str(List.get(segs, 0) ?? [])
+                kind = RocText.text_of(List.get(segs, 0) ?? [])
                 if kind == "obj" {
                     obj_id = List.get(segs, 1) ?? []
                     if !is_canonical_digest_id(obj_id) {
@@ -846,7 +847,7 @@ validate_d1_path = |path_bytes| {
                     h1 = List.get(segs, 1) ?? []
                     if !is_canonical_digest_id(h1) {
                         "noncanonical_spelling"
-                    } else if slen >= 4 and bytes_to_str(List.get(segs, 2) ?? []) == "at" {
+                    } else if slen >= 4 and RocText.text_of(List.get(segs, 2) ?? []) == "at" {
                         h2 = List.get(segs, 3) ?? []
                         if !is_canonical_digest_id(h2) {
                             "noncanonical_spelling"
@@ -857,7 +858,7 @@ validate_d1_path = |path_bytes| {
                         ""
                     }
                 } else if kind == "set" {
-                    if slen >= 3 and bytes_to_str(List.get(segs, 1) ?? []) == "head" {
+                    if slen >= 3 and RocText.text_of(List.get(segs, 1) ?? []) == "head" {
                         h1 = List.get(segs, 2) ?? []
                         if !is_canonical_digest_id(h1) {
                             "noncanonical_spelling"
@@ -881,7 +882,7 @@ check_path_decimals = |segs, idx, len| {
         ""
     } else {
         seg = List.get(segs, idx) ?? []
-        seg_s = bytes_to_str(seg)
+        seg_s = RocText.text_of(seg)
         if seg_s == "bytes" {
             if idx + 1 >= len {
                 "noncanonical_decimal"
@@ -1034,14 +1035,14 @@ stdio_view = |model| {
         [model.qr_svg]
     } else {
         raw_out = active_render_output(model)
-        List.map(Line.split_newlines_bytes(Str.to_utf8(raw_out)), bytes_to_str)
+        List.map(Line.split_newlines_bytes(Str.to_utf8(raw_out)), RocText.text_of)
     }
     Line.format_lines(List.concat(List.concat(header, extra), body_lines))
 }
 
 records : Model -> Str
 records = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("qr") },
             { key: "purity", value: RocJson.String("pure") },
@@ -1064,12 +1065,12 @@ records = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 snapshot : Model -> Str
 snapshot = |model| {
-    encode_json_safe(
+    RocJson.encode_or(
         RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "app", value: RocJson.String("qr") },
@@ -1087,7 +1088,7 @@ snapshot = |model| {
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
         ]),
-    )
+    "{}")
 }
 
 restore : Str -> Model
@@ -1095,13 +1096,13 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(obj) => {
-            app_tag = json_str_or(obj, "app", "")
-            payload = json_str_or(obj, "payload", "")
+            app_tag = RocJson.get_string_or(obj, "app", "")
+            payload = RocJson.get_string_or(obj, "payload", "")
             if app_tag != "qr" or payload == "" {
                 init(0)
             } else {
-                is_d1 = json_bool_or(obj, "is_d1", Bool.False)
-                fmt = json_str_or(obj, "format", "halfblock")
+                is_d1 = RocJson.get_bool_or(obj, "is_d1", Bool.False)
+                fmt = RocJson.get_string_or(obj, "format", "halfblock")
                 norm_fmt = if fmt == "svg" or fmt == "ascii" or fmt == "halfblock" { fmt } else { "halfblock" }
                 rebuilt = apply_encode_payload(empty_model, payload, is_d1)
                 if rebuilt.qr_size == 0 {
@@ -1120,16 +1121,16 @@ restore = |raw| {
                         qr_halfblock: rebuilt.qr_halfblock,
                         qr_ascii: rebuilt.qr_ascii,
                         qr_modules: rebuilt.qr_modules,
-                        d1_valid: json_bool_or(obj, "d1_valid", Bool.False),
-                        d1_portable: json_bool_or(obj, "d1_portable", Bool.False),
-                        d1_error: json_str_or(obj, "d1_error", ""),
-                        last_decoded: json_str_or(obj, "last_decoded", ""),
-                        last_canonical_uri: json_str_or(obj, "last_canonical_uri", ""),
-                        last_error: json_str_or(obj, "last_error", ""),
-                        resolve_status: json_str_or(obj, "resolve_status", "idle"),
-                        resolve_uri: json_str_or(obj, "resolve_uri", ""),
+                        d1_valid: RocJson.get_bool_or(obj, "d1_valid", Bool.False),
+                        d1_portable: RocJson.get_bool_or(obj, "d1_portable", Bool.False),
+                        d1_error: RocJson.get_string_or(obj, "d1_error", ""),
+                        last_decoded: RocJson.get_string_or(obj, "last_decoded", ""),
+                        last_canonical_uri: RocJson.get_string_or(obj, "last_canonical_uri", ""),
+                        last_error: RocJson.get_string_or(obj, "last_error", ""),
+                        resolve_status: RocJson.get_string_or(obj, "resolve_status", "idle"),
+                        resolve_uri: RocJson.get_string_or(obj, "resolve_uri", ""),
                         steps: json_u64_or(obj, "steps", 0),
-                        last_msg: json_str_or(obj, "last_msg", "READY"),
+                        last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                     }
                 }
             }
@@ -1160,8 +1161,8 @@ split_command_and_rest = |raw| {
             List.sublist(bytes, { start: rest_start, len: len - rest_start })
         }
         {
-            cmd: bytes_to_str(lowercase_bytes(cmd_clean)),
-            rest: bytes_to_str(rest_bytes),
+            cmd: RocText.text_of(lowercase_bytes(cmd_clean)),
+            rest: RocText.text_of(rest_bytes),
         }
     }
 }
@@ -1257,7 +1258,7 @@ bytes_match_at = |hay, prefix, idx, plen| {
 }
 
 trim_str : Str -> Str
-trim_str = |s| bytes_to_str(trim_ascii_bytes(Str.to_utf8(s)))
+trim_str = |s| RocText.text_of(trim_ascii_bytes(Str.to_utf8(s)))
 
 trim_ascii_bytes : List(U8) -> List(U8)
 trim_ascii_bytes = |bytes| {
@@ -1296,7 +1297,7 @@ trim_end_idx = |bytes, end| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| bytes_to_str(lowercase_bytes(Str.to_utf8(s)))
+lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
 
 lowercase_bytes : List(U8) -> List(U8)
 lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
@@ -1310,68 +1311,11 @@ is_true_word = |s| s == "true" or s == "1" or s == "yes"
 bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
 
-encode_json_safe : RocJson -> Str
-encode_json_safe = |val| match RocJson.encode(val) {
-    Ok(s) => s
-    Err(_) => "{}"
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_string(v) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-json_bool_or : RocJson, Str, Bool -> Bool
-json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_bool(v) {
-        Ok(b) => b
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
 json_u64_or : RocJson, Str, U64 -> U64
-json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(s) => parse_u64_or(s, fallback)
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
-
-parse_u64_or : Str, U64 -> U64
-parse_u64_or = |s, fallback| {
-    bytes = Str.to_utf8(s)
-    len = List.len(bytes)
-    if len == 0 { fallback } else { parse_u64_loop(bytes, 0, len, 0, fallback) }
-}
-
-parse_u64_loop : List(U8), U64, U64, U64, U64 -> U64
-parse_u64_loop = |bytes, idx, len, acc, fallback| {
-    if idx >= len {
-        acc
-    } else {
-        b = byte_at(bytes, idx)
-        if b >= 48 and b <= 57 {
-            parse_u64_loop(bytes, idx + 1, len, acc * 10 + (b - 48).to_u64(), fallback)
-        } else {
-            fallback
-        }
-    }
-}
+json_u64_or = |obj, key, fallback| RocJson.get_digits_u64_or(obj, key, 19, fallback)
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
-
-bytes_to_str : List(U8) -> Str
-bytes_to_str = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 # --- Inline expect tests ---
 

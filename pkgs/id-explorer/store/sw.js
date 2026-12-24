@@ -245,7 +245,10 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(ASSET_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
-        const update = fetch(request)
+        // A fresh homepage must not boot yesterday's account dialog or
+        // forum module. Keep the last good copy for network failures.
+        const ui = /^\/try\/(?:store|community)\/.+\.(?:mjs|js|css)$/i.test(decodedPath);
+        const update = fetch(request, ui ? { cache: "no-cache" } : undefined)
           .then((response) => {
             if (
               response.ok &&
@@ -259,6 +262,7 @@ self.addEventListener("fetch", (event) => {
             return response;
           })
           .catch(() => null);
+        if (ui) return (await update) || cached || Response.error();
         if (cached) {
           event.waitUntil(update);
           return cached;

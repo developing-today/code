@@ -1,5 +1,7 @@
 import lib.RocCap
 import rng.Rng
+import lib.RocText
+import lib.RocList
 
 # Joust Flap: flap a mount around a lava arena and unseat enemy riders.
 #
@@ -92,15 +94,6 @@ spawns = [
 
 home : Body
 home = { x: 44, y: 36, vx: 0, vy: 0 }
-
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
 
 low : I64, I64 -> I64
 low = |a, b| if a < b { a } else { b }
@@ -328,7 +321,7 @@ square = |m, row, col|
     }
 
 board_rows : Model -> List(Str)
-board_rows = |m| List.map(indices(rows), |r| Str.join_with(List.map(indices(cols), |c| square(m, U64.to_i64_wrap(r), U64.to_i64_wrap(c))), ""))
+board_rows = |m| List.map(RocList.indices(rows), |r| Str.join_with(List.map(RocList.indices(cols), |c| square(m, U64.to_i64_wrap(r), U64.to_i64_wrap(c))), ""))
 
 ## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
@@ -365,7 +358,7 @@ records = |m| {
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, RocText.text_of([b])) })
 
 # The header holds the seed; the tape holds every accepted input, so restore
 # rebuilds the whole fight.
@@ -378,11 +371,11 @@ restore = |text| {
     if List.len(bytes) < 5 or List.len(bytes) > 5 + max_path or List.take_first(bytes, 3) != Str.to_utf8("JF1") {
         init(0)
     } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
+        seed = U64.from_str(RocText.text_of(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
         if seed < 10 or seed >= 10 + seed_count {
             init(0)
         } else {
-            replay = play(start(seed - 10), as_text(List.drop_first(bytes, 5)))
+            replay = play(start(seed - 10), RocText.text_of(List.drop_first(bytes, 5)))
             if snapshot(replay) == text { replay } else { init(0) }
         }
     }
@@ -429,7 +422,7 @@ expect {
 
 # The first rider of the seed 2 game goes down on beat 30.
 expect {
-    hit = play(init(2), as_text(List.take_first(Str.to_utf8(route_two), 44)))
+    hit = play(init(2), RocText.text_of(List.take_first(Str.to_utf8(route_two), 44)))
     hit.event == "Rider unseated!" and hit.score == 500 and List.len(hit.enemies) == 1 and List.len(hit.eggs) == 1 and hit.tick == 30
 }
 

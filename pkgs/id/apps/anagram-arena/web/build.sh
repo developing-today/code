@@ -17,3 +17,5 @@ $WASM_TOOLS strip anagram-arena-web.wasm -o anagram-arena-web.wasm.stripped
 mv anagram-arena-web.wasm.stripped anagram-arena-web.wasm
 $WASM_TOOLS validate anagram-arena-web.wasm
 echo "Built anagram-arena-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget anagram-arena anagram-arena-web.wasm

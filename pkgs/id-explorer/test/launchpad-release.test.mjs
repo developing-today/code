@@ -19,6 +19,13 @@ const publisher = workflow.split("\n  publish:\n")[1].split("\n  deploy:\n")[0];
 const stepShell = name => publisher.split("\n      - name: ")
   .find(step => step.startsWith(name + "\n")).split("\n        run: |\n")[1];
 
+test("oracle: only pending push builds coalesce, active builds and explicit releases are independent", () => {
+  const top = workflow.split("\njobs:\n")[0];
+  assert.ok(top.includes("group: id-launchpad-build-${{ github.event_name == 'push' && 'main' || github.run_id }}"));
+  assert.match(top, /\nconcurrency:\n  group: [^\n]+\n  cancel-in-progress: false\n/);
+  assert.doesNotMatch(top, /\n  queue: max/);
+});
+
 test("oracle: build output, ancestry check, publish and census stay in the same order", () => {
   const build = workflow.split("\n  apps:\n")[1].split("\n  publish:\n")[0];
   assert.match(build, /name: id-browser-apps\n          path: pkgs\/id-explorer\/built/);

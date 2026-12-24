@@ -360,6 +360,18 @@ test('oracle: fireplaces flush to solid walls, NW/NE wall molding trimmed, Recep
 })
 
 
+test('Atrium scenery oracle • tile and plant cover retains the raised wall without a black panel',()=>{
+  const rects=[],moves=[]
+  const ctx={save(){},restore(){},beginPath(){},rect(){},clip(){},rotate(){},scale(){},
+    ellipse(){},fill(){},translate(x,y){moves.push([x,y])},
+    fillRect(x,y,w,h){rects.push({x,y,w,h,color:this.fillStyle})}}
+  model().coverInterior(ctx,300,1840,1050,800,1)
+  assert.ok(rects.some(r=>r.color==='#2a2349'&&r.x>0))
+  assert.ok(moves.some(([x,y])=>y===1740))
+  assert.deepEqual(moves.at(-1),[246,1840])
+  assert.ok(!rects.some(r=>r.color==='#130e22'))
+})
+
 test('The floor follows the shared game, chess moves, checker colors and crowns, and legacy tables',()=>{
   const state={},hotel=model(state),fixture=all('chess')[0]
   const gold='#f8cf65',ink='#120f23'

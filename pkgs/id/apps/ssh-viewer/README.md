@@ -18,3 +18,16 @@ Multi-platform Roc SSH-2.0 viewer state machine (`roc-world`, `roc-web-wasm`, `r
 - `pty raw`
 - `disconnect`
 - `quit`
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["net.connect"]`, and `wasm_bundle = "web/ssh-viewer-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

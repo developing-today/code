@@ -16,3 +16,5 @@ mv compost-ratio-web.wasm.opt compost-ratio-web.wasm
 $WASM_TOOLS strip compost-ratio-web.wasm -o compost-ratio-web.wasm.stripped
 mv compost-ratio-web.wasm.stripped compost-ratio-web.wasm
 $WASM_TOOLS validate compost-ratio-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget compost-ratio compost-ratio-web.wasm

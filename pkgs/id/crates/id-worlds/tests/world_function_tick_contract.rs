@@ -3,9 +3,7 @@
 
 use id_caps::world_limits::SandboxLimits;
 use id_worlds::world_function_host::FunctionHost;
-use id_worlds::world_function_tick::{
-    BindingRecord, DEFAULT_STRIKE_LIMIT, FunctionTickDriver,
-};
+use id_worlds::world_function_tick::{BindingRecord, DEFAULT_STRIKE_LIMIT, FunctionTickDriver};
 
 #[test]
 fn function_tick_driver_binding_lifecycle_and_checkpoint_round_trip() {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { digest, evidencePath, evidenceResponse, inspect, keysPath, replayRoutes, runEnvironment, runServices } from "../src/run-evidence.mjs";
+import { digest, evidencePath, evidenceResponse, inspect, keysPath, playerKeysPath, replayRoutes, runEnvironment, runServices } from "../src/run-evidence.mjs";
 
 const issuer = "https://example.com";
 const actor = { id: "u-" + "1".repeat(64) };
@@ -42,6 +42,11 @@ test("key survives cold start, signature is domain separated and downloadable ev
   const registry = await (await handle(keysPath)).json();
   assert.deepEqual(Object.keys(registry.keys[0]).sort(), ["algorithm", "keyId", "publicKey"]);
   assert.equal(registry.keys[0].keyId, proof.keyId);
+  const player = await handle(playerKeysPath);
+  assert.equal(player.status, 200);
+  assert.equal(player.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await player.json(), registry);
+  assert.equal((await handle(playerKeysPath, { method: "POST" })).status, 405);
   const publicKey = await crypto.subtle.importKey("raw", Buffer.from(registry.keys[0].publicKey, "hex"), "Ed25519", false, ["verify"]);
   assert.equal(await crypto.subtle.verify("Ed25519", publicKey, Buffer.from(proof.signature, "hex"), raw("score")), false);
   const saved = await env.publishRunEvidence({ kind: "run", data: { text: "🛟" } });

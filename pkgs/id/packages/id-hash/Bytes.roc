@@ -24,10 +24,16 @@ Bytes := {}.{
     word_be = |bytes, i| pack(byte(bytes, 4 * i), byte(bytes, 4 * i + 1), byte(bytes, 4 * i + 2), byte(bytes, 4 * i + 3))
 
     rotl : U32, U8 -> U32
-    rotl = |x, n| U32.bitwise_or(U32.shl_wrap(x, n), U32.shr_zf_wrap(x, 32 - n))
+    rotl = |x, n| {
+        k = n % 32
+        if k == 0 { x } else { U32.bitwise_or(U32.shl_wrap(x, k), U32.shr_zf_wrap(x, 32 - k)) }
+    }
 
     rotr : U32, U8 -> U32
-    rotr = |x, n| U32.bitwise_or(U32.shr_zf_wrap(x, n), U32.shl_wrap(x, 32 - n))
+    rotr = |x, n| {
+        k = n % 32
+        if k == 0 { x } else { U32.bitwise_or(U32.shr_zf_wrap(x, k), U32.shl_wrap(x, 32 - k)) }
+    }
 
     complement : U32 -> U32
     complement = |x| U32.bitwise_xor(x, 4294967295)
@@ -71,6 +77,43 @@ Bytes := {}.{
             ct_diff(left, right, 0, len, 0) == 0
         }
     }
+
+    ## Unpack a single 32-bit word into four bytes, least significant byte first.
+    word_to_bytes_le : U32 -> List(U8)
+    word_to_bytes_le = |word| words_to_bytes([word], [0, 8, 16, 24])
+
+    ## Unpack a single 32-bit word into four bytes, most significant byte first.
+    word_to_bytes_be : U32 -> List(U8)
+    word_to_bytes_be = |word| words_to_bytes([word], [24, 16, 8, 0])
+
+    ## Bytewise XOR over the shared prefix length of two byte slices.
+    xor_bytes : List(U8), List(U8) -> List(U8)
+    xor_bytes = |left, right| {
+        ll = List.len(left)
+        lr = List.len(right)
+        len = if ll < lr { ll } else { lr }
+        xor_loop(left, right, 0, len, [])
+    }
+
+    ## Constant-time check that every byte in a slice is zero.
+    is_all_zero : List(U8) -> Bool
+    is_all_zero = |bytes| List.fold(bytes, 0.U8, |acc, b| U8.bitwise_or(acc, b)) == 0.U8
+
+    ## Constant-time UTF-8 string comparison for hex digests and tokens.
+    constant_time_eq_str : Str, Str -> Bool
+    constant_time_eq_str = |left, right| constant_time_eq(Str.to_utf8(left), Str.to_utf8(right))
+
+    ## Decode an even-length ASCII hex string (case-insensitive) into raw bytes.
+    from_hex : Str -> Try(List(U8), [InvalidHex])
+    from_hex = |text| {
+        raw = Str.to_utf8(text)
+        len = List.len(raw)
+        if len % 2 != 0 {
+            Err(InvalidHex)
+        } else {
+            decode_hex_loop(raw, 0, len, [])
+        }
+    }
 }
 
 byte : List(U8), U64 -> U32
@@ -110,6 +153,17 @@ ct_diff = |left, right, i, len, acc| {
     }
 }
 
+xor_loop : List(U8), List(U8), U64, U64, List(U8) -> List(U8)
+xor_loop = |left, right, i, len, acc| {
+    if i >= len {
+        acc
+    } else {
+        a = List.get(left, i) ?? 0
+        b = List.get(right, i) ?? 0
+        xor_loop(left, right, i + 1, len, List.append(acc, U8.bitwise_xor(a, b)))
+    }
+}
+
 expect Bytes.hex_le([1, 4294967295]) == "01000000ffffffff"
 expect Bytes.hex_be([1]) == "00000001"
 expect Bytes.hex_upper(3421780262) == "CBF43926"
@@ -126,3 +180,49 @@ expect Bytes.constant_time_eq([1, 2, 3], [1, 2, 3]) == Bool.True
 expect Bytes.constant_time_eq([1, 2, 3], [1, 2, 4]) == Bool.False
 expect Bytes.constant_time_eq([1, 2], [1, 2, 3]) == Bool.False
 expect Bytes.rotr(Bytes.rotl(305419896, 13), 13) == 305419896
+expect Bytes.word_to_bytes_le(16909060) == [4, 3, 2, 1]
+expect Bytes.word_to_bytes_be(16909060) == [1, 2, 3, 4]
+expect Bytes.word_le(Bytes.word_to_bytes_le(305419896), 0) == 305419896
+expect Bytes.word_be(Bytes.word_to_bytes_be(305419896), 0) == 305419896
+expect Bytes.xor_bytes([], []) == []
+expect Bytes.xor_bytes([170, 240, 15], [85, 240, 255, 1]) == [255, 0, 240]
+expect Bytes.is_all_zero([]) == Bool.True
+expect Bytes.is_all_zero([0, 0, 0]) == Bool.True
+expect Bytes.is_all_zero([0, 1, 0]) == Bool.False
+expect Bytes.constant_time_eq_str("000f10ff", "000f10ff") == Bool.True
+expect Bytes.constant_time_eq_str("000f10ff", "000f10fe") == Bool.False
+parse_hex_nibble : U8 -> Try(U8, [InvalidHex])
+parse_hex_nibble = |b| if b >= 48 and b <= 57 {
+    Ok(b - 48)
+} else if b >= 97 and b <= 102 {
+    Ok(b - 87)
+} else if b >= 65 and b <= 70 {
+    Ok(b - 55)
+} else {
+    Err(InvalidHex)
+}
+
+decode_hex_loop : List(U8), U64, U64, List(U8) -> Try(List(U8), [InvalidHex])
+decode_hex_loop = |raw, i, len, acc| {
+    if i >= len {
+        Ok(acc)
+    } else {
+        hi_b = List.get(raw, i) ?? 0
+        lo_b = List.get(raw, i + 1) ?? 0
+        match (parse_hex_nibble(hi_b), parse_hex_nibble(lo_b)) {
+            (Ok(hi), Ok(lo)) => decode_hex_loop(raw, i + 2, len, List.append(acc, hi * 16 + lo))
+            _ => Err(InvalidHex)
+        }
+    }
+}
+
+expect Bytes.constant_time_eq_str("abc", "abcd") == Bool.False
+expect Bytes.rotl(305419896, 0) == 305419896
+expect Bytes.rotr(305419896, 0) == 305419896
+expect Bytes.rotl(305419896, 32) == 305419896
+expect Bytes.rotr(Bytes.rotl(305419896, 35), 35) == 305419896
+expect Bytes.from_hex("") == Ok([])
+expect Bytes.from_hex("000f10ff") == Ok([0, 15, 16, 255])
+expect Bytes.from_hex("00ABCDEF") == Ok([0, 171, 205, 239])
+expect Bytes.from_hex("abc") == Err(InvalidHex)
+expect Bytes.from_hex("zz") == Err(InvalidHex)

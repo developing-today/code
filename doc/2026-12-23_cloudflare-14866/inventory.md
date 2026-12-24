@@ -43,3 +43,48 @@ Read from the Cloudflare account at 08:08 UTC using scripts, settings, deploymen
 | webhook-gateway-sink                  | migrated but unverified | KV SINK_LOG                                                                                                                                      | —              | c19528fe-207f-465e-8ec3-84bdebe2827f | —                                  |
 | id-d1-journal-poc                     | obsolete                | Registry-only proof of concept, no account script                                                                                                | —              | —                                    | —                                  |
 | id-worker-poc                         | obsolete                | Registry-only proof of concept, no account script                                                                                                | —              | —                                    | —                                  |
+
+## D1 databases
+
+The 08:38 UTC schema read below counts SQLite tables other than SQLite and Cloudflare internals. These totals include imported Turso metadata, FTS shadow tables and backup metadata where present. A migration count covers only tables whose names contain `migration`. A dash means no such journal appeared. Check the actual schema before promotion. Counts alone cannot establish data parity.
+
+| Database            | D1 ID                                | Tables | Journal rows                | Classification          | Authority or outstanding verification                                                                 |
+| ------------------- | ------------------------------------ | -----: | --------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------- |
+| atlas-hot-cache     | 38a3e95d-163b-49f9-abf4-eeea4cf77cbb |      8 | d1_migrations (7)           | intentionally retained  | Atlas cache only. Vector shards remain on Turso.                                                      |
+| bedside-and-away    | 21294d74-7449-44e7-9945-9bdbab1a5c84 |      0 | —                           | blocked                 | Empty target. Keep the current Turso backend until a coordinated import passes.                       |
+| cold-store-manifest | 15d5f460-835c-4f24-b229-222908a5b30c |      5 | —                           | migrated but unverified | Rehydrator bundle catalog. Verify an isolated object restore.                                         |
+| decision-events     | 68ade85e-6835-46a8-af6a-a9f2f2d966ae |      2 | —                           | migrated and verified   | Decision definitions and events. Recheck freshness through the protected console.                     |
+| fleet-conductor     | 2b1edc83-5c7f-4bbe-ae87-589a8f06bdb8 |      5 | d1_migrations (1)           | migrated and verified   | Hosted cycles and driver state. Verify lease fencing before any failover.                             |
+| fleet-config        | 71995a94-7184-4d69-a730-ff7604df02f1 |      8 | —                           | migrated but unverified | Hosted configuration sources. Check authenticated source selection.                                   |
+| fleet-dispatch-jobs | 0beba01a-cb88-45eb-b0f6-7d69e961d04f |      6 | —                           | migrated and verified   | Wake and dispatch state via gateway. Preserve existing job identities.                                |
+| fleet-mirror        | e663388d-b856-4cf5-b8a8-bae8bf097174 |      0 | —                           | blocked                 | Empty namesake. Resolve history and reader ownership before any import.                               |
+| fleet-platform      | 57d15925-b0b8-4466-a92c-c200a6af4c45 |     93 | —                           | partially migrated      | Hosted ledgers, CI, aggregates, mirror and push tables. Check producers and reconcile mirror history. |
+| fleet-queue         | c17186b0-e27f-4b0b-9429-54c1ecf2f4fb |     49 | queue_schema_migrations (1) | partially migrated      | Live queue authority. Resolve Hatch and supervised replica recovery.                                  |
+| fleet-queue-backup  | a13bddb9-37f4-42a1-b9fe-4ef6a31c1ad1 |     51 | queue_schema_migrations (1) | migrated and verified   | Recovery copy only. Check freshness separately for every generation.                                  |
+| id-hosted-tenancy   | daf46d3c-3961-4ed7-8318-cf0bec6d2294 |     10 | —                           | partially migrated      | Central bindings and role grants. Link the verified Google subject with dual proof.                   |
+| id-launchpad-graph  | b6a645ea-e172-41b3-86d1-121b1d54955c |     25 | —                           | migrated but unverified | Launchpad graph. Verify blob references and read permissions with a fixture.                          |
+| labops-db           | 3115e67f-150e-4ee8-8b11-216127901ae8 |      6 | —                           | migrated but unverified | Crawls and machine state. Verify completed job against the consumer record.                           |
+| nix-cache-db        | 5de66bbe-1dd8-4f19-95ac-3e95807fe513 |      1 | —                           | migrated but unverified | Artifacts. Check an index entry against R2 and KV.                                                    |
+| notes-submissions   | cfeeff1d-7b1d-41c5-887c-b42760ea31d7 |      7 | —                           | migrated and verified   | Submission records. Confirm writer ownership before any new deploy.                                   |
+| pm-auth             | d135a720-4d99-427e-aa8e-2258b0f1412b |      3 | —                           | partially migrated      | Session, audit and pending login. Verify signed login and logout.                                     |
+| pm-service          | 62ba1f0d-1a49-4542-81f0-273685f986fd |     22 | pm_schema_migrations (5)    | partially migrated      | Tenant board and projections. Establish per-binding refresh and authenticated reads.                  |
+| voice-line-ledger   | 1a405524-b01e-4984-92f3-f5f45348f550 |      2 | —                           | migrated and verified   | Sessions and status. Keep the gateway path on rollback.                                               |
+| webhook-gateway     | 67a80707-b130-47e3-9283-f75f5cb5fd82 |      2 | d1_migrations (1)           | migrated but unverified | Deliveries. Verify receipt and retries against the downstream ledger.                                 |
+
+The queue primary and backup both recorded `q6-links-deps-v1` on 2 December. Both contained the same 42 application tables plus the export metadata table after excluding imported Turso internals. Verify a completed backup with the [read-only monitor](../../infra/fleet-queue-backup/docs/RUNBOOK.md). Never use these raw table totals as the recovery test.
+
+## Managed queue delivery
+
+At 08:38 UTC all three queues reported zero backlog messages, bytes and oldest-message timestamp. This is one observation of queue depth. It cannot establish successful delivery. Compare consumer receipts, retries and any failed messages when checking a release.
+
+| Queue                    | Producer and consumer | Batch | Retries | Classification          |
+| ------------------------ | --------------------- | ----: | ------: | ----------------------- |
+| labops-jobs              | lab-ops-hub           |    10 |       3 | migrated but unverified |
+| nix-cache-indexing       | nix-cache             |    20 |       5 | migrated but unverified |
+| webhook-gateway-delivery | webhook-gateway       |     1 |     100 | migrated but unverified |
+
+## Legacy writer checks
+
+At 08:39 UTC Turso fleet-mirror had 24 mirror tables. D1 fleet-platform had 20, with 16 different row counts among the 20 common tables. The four missing history tables held 3,595 rows. The newest export markers on both sides were from early November. Keep both copies until key and watermark reconciliation, history recovery and writer ownership are verified. [Aggregate comparison and action](https://github.com/developing-today/code/issues/13844#issuecomment-7985859637).
+
+At 08:41 UTC Turso muse-meta held 10 mail rows. Turso bedside-and-away had nine tables excluding SQLite and Turso internals, with two stores, zero events and three migration rows. Its [release notes](../../pkgs/bedside-and-away/design/release.md) govern the private gateway. The older Sites database is a separate dataset. Require a writer-coordinated export, recovery, tenant and gateway checks before choosing the replacement.

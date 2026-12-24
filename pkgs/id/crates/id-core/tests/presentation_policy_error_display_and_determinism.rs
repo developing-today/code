@@ -9,8 +9,14 @@ use id_core::presentation_policy::{
 #[test]
 fn policy_error_display_and_std_error_cover_all_variants() {
     let errors: Vec<(PolicyError, &str)> = vec![
-        (PolicyError::UnregisteredShaderFormat("wgsl/v1".to_owned()), "not registered"),
-        (PolicyError::InvalidFilterPattern("bad".to_owned()), "filter pattern"),
+        (
+            PolicyError::UnregisteredShaderFormat("wgsl/v1".to_owned()),
+            "not registered",
+        ),
+        (
+            PolicyError::InvalidFilterPattern("bad".to_owned()),
+            "filter pattern",
+        ),
         (PolicyError::InvalidGlyph(String::new()), "glyph override"),
         (PolicyError::TooManyEntries("filters.denied"), "more than"),
         (PolicyError::InvalidCellKind(String::new()), "cell kind"),

@@ -103,7 +103,12 @@ describe("dashboard actions store", () => {
     const restore = await store.add(
       newAction({ verb: "restore", objectRef: "orch:restore-rejected", supersedes: target.action.id }),
     );
-    expect(target.action.state).toBe("superseded");
+    // add() publishes a new snapshot after persistence (#24807).
+    // Read the committed state, including a fresh disk load, before
+    // rejecting the restore. A previously returned object is stale.
+    expect((await store.all()).find((action) => action.id === target.action.id)?.state).toBe("superseded");
+    const beforeRejection = await new ActionsStore(file).all();
+    expect(beforeRejection.find((action) => action.id === target.action.id)?.state).toBe("superseded");
 
     await store.markResult(restore.action.id, { outcome: "rejected", byRun: "orch-test" });
     const reloaded = new ActionsStore(file);

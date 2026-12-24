@@ -9,7 +9,7 @@ validate the entire document before changing state.
 ## Commands
 
 - `add <front> | <back>` — add a card (use a literal `|` separator).
-- `show` — reveal or hide the selected card's answer.
+- `show` / `reveal` — reveal or hide the selected card's answer.
 - `remember` / `miss` — grade a revealed card using the deterministic box schedule.
 - `next` — select the first card due today.
 - `day <n>` — move the explicit study day forward; it never moves backward.
@@ -45,6 +45,16 @@ The schedule is intentionally small and explainable: a miss resets to box 0
 and is due the next day. Remembering advances through fixed intervals of
 1, 2, 4, 7, and 14 days. This is a predictable practice aid, not a claim about
 optimal retention.
+
+## Manifest, platforms, and limits
+
+From `app.toml` and `core/App.roc`:
+
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface and bundle**: `default_surface = "semantic"`, `line_mode = true`, web route `/study`, `wasm_bundle = "web/study-web.wasm"`
+- **Capabilities**: `purity = "pure"`, `permissions = []`, `wants = "{}"`
+- **JSON event actions**: `update` also accepts JSON payloads with `action_id` or `kind` set to `add_card`, `import_deck`, `restore_progress`, `next`, `show`, `remember`, `miss`, `deck`, or `progress`
+- **Bounds**: up to `100` cards (`max_cards`), `2048` UTF-8 bytes per `front` or `back` (`max_text_bytes`), study day up to `365000` (`max_day`), and Leitner boxes `0`–`5` (`max_box`)
 
 Build the world WebAssembly, browser WebAssembly, and native line-oriented stdio hosts with
 the `build.sh` scripts beside their respective `main.roc` files.

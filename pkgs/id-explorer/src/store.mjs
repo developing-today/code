@@ -1,3 +1,4 @@
+import { hasArcadeControls } from "../super/arcade-games.mjs";
 import { Catalog } from "./catalog.mjs";
 import { tools } from "./everyday.mjs";
 import { bundled } from "./bundled.mjs";
@@ -108,7 +109,9 @@ function ensureSeedGenres(item) {
   const cabinetIcon = (typeof item.cabinetIcon === "string" && isSafeWebPath(item.cabinetIcon))
     ? item.cabinetIcon
     : genreFallbackIcon(primaryGenre);
-  return { ...item, primaryGenre, genres, cabinetIcon };
+  // The browser renderer may provide a touch board even for a text guest.
+  const controls=hasArcadeControls(item) || ["super","garden","signal-loom","flight"].includes(item.id);
+  return { ...item, primaryGenre, genres, cabinetIcon, ...(controls ? {gameControls:true} : {}) };
 }
 
 const PACKAGED_SEED_META = new Map(packagedApps.map(app => [app.id, app]));
@@ -119,8 +122,15 @@ const SEED_META_FIELDS = [
   "cabinetIcon", "screenshot",
 ];
 
+const courses = [
+  ["summit-circuit","Summit Circuit","Race five drivers on mountain roads. Steer past traffic, collect energy and boost through the straights."],
+  ["powder-gates","Powder Gates","Ski a timed downhill slalom. Carve between flags and tuck for speed across three courses."],
+  ["windward","Windward","Sailboat racing through a buoy course. Trim your sail in shifting winds and beat your best time."],
+  ["skyline-roll","Skyline Roll","Roll a ball along a twisting sky road, jump gaps and land cleanly on three elevated tracks."],
+];
 const seeds = [
   ["flight", "Flight Simulator", "Steer live flocks of birds. Drag their starting points, route or orbit centers, and save your flight. Open Flight Recorder for playback.", "/try/flight/", "Simulation enthusiasts", ["Canvas"], "/try/flight.download"],
+  ...courses.map(([id,title,description])=>[id,title,description,"/try/live/races/?game="+id,"Arcade racers",["Canvas"],null]),
   ...tools.map(t=>[t.id,t.title,t.description,"/try/#"+t.id,t.audience,["WebAssembly"],"/try/everyday.download"]),
   ["crew-calls", "Crew Calls", "Pick game night times across time zones, invite friends, collect their replies and export a calendar event.", "/try/crew/", "Teams and friends", [], null],
   ["signal-loom", "Signal Loom", "Turn the relay tiles to light a star grid. Challenge friends on the same puzzle or play the daily board.", "/try/signal/", "Puzzle lovers", [], null],
@@ -130,7 +140,11 @@ const seeds = [
   ["web-wasm", "Roc Web Platform", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "Roc developers", ["WebAssembly"], "/try/runtime.mjs"],
 ].map(([id,title,description,launch,audience,required,asset], i) => {
   const pkgMeta = PACKAGED_SEED_META.get(id);
-  const meta = {};
+  const meta = courses.some(([key])=>key===id) ? {
+    category:"game",primaryGenre:"arcade",genres:["arcade","simulation"],playStyle:"real-time",
+    tags:["racing","touch","keyboard",id==="windward"?"sailing":id==="powder-gates"?"skiing":"speed"],
+    players:"1",mechanics:["steering","time-trial"],hasProgression:true,
+  } : {};
   if (pkgMeta) {
     for (const field of SEED_META_FIELDS) {
       if (pkgMeta[field] !== undefined) meta[field] = pkgMeta[field];
@@ -189,19 +203,19 @@ const KNOWN_PLATFORMS = new Set([
 ]);
 const APP_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const PACKAGED_BY_ID = new Map(packagedApps.map(app => [app.id, app]));
-const WEB_APP_IDS = new Set(["super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
+const WEB_APP_IDS = new Set([...courses.map(([id])=>id), "super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
 const SERVICE_IDS = new Set(["atlas-notes", "meeting-planner"]);
 const LINE_MODE_FALSE_IDS = new Set([
-  "ant-colony-sim", "atlas-notes", "bricks", "defender-scroll", "harbor-hex", "light-trails",
+  "ant-colony-sim", "atlas-notes", "bricks", "defender-scroll", "light-trails",
   "meeting-planner", "pacifism", "paddle-ball", "rhythm-lanes", "space-invaders", "trio-drop",
   "twinstick-arena",
 ]);
 
 // Exact CLI commands extracted from checked-in pkgs/id/apps/*/app.toml [interfaces.cli].
 const CLI_COMMAND_MAP = new Map([
-  ["atlas-notes", ["reader", "publish", "grant", "revoke", "search", "inspect", "open", "date", "save-date", "cancel-date", "export", "cite", "resolve", "card", "review", "confirm", "cancel", "cards", "reveal", "deck", "copy-answer", "forget"]],
+  ["atlas-notes", ["reader", "publish", "grant", "revoke", "search", "inspect", "open", "date", "save-date", "cancel-date", "export", "graph", "cite", "resolve", "card", "review", "confirm", "cancel", "cards", "reveal", "deck", "copy-answer", "forget", "remember", "miss", "day", "progress"]],
   ["codenames", ["as", "clue", "guess", "end", "reveal"]],
-  ["meeting-planner", ["plan", "calendar", "draft", "serve"]],
+  ["meeting-planner", ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve"]],
 ]);
 
 // Exact per-app result_kind extracted from checked-in Roc sources (app_result definitions).
@@ -219,10 +233,10 @@ const RESULT_KIND_BY_ID = new Map([
     "gauntlet-crawl", "gilded-draw", "glimmer-otter", "hex-minesweeper", "hitori", "honey-run",
     "horde-survival", "horde-vanguard", "joust-flap", "killer-sudoku", "knight-tour",
     "lantern-logic", "lemming-rescue", "lexicon-ledger", "lights-out", "mahjong-solitaire",
-    "marble-roll", "maze-race", "minesweeper", "mini-crossword", "moon-wheel", "night-ferryman",
+    "marble-roll", "maze-race", "minesweeper", "mini-crossword", "mirror-market", "missile-command", "moon-wheel", "night-ferryman",
     "nonogram-picross", "orbit-arcade", "orbit-sweep", "pair-paths", "paper-comet",
     "particle-playground", "peg-solitaire", "pinwheel-pier", "pipe-puzzle", "prism-quay",
-    "pyramid-sun", "rain-diver", "reef-rush", "ribbon-rush", "riichi-mahjong", "river-crossing",
+    "pyramid-sun", "quiet-march", "rain-diver", "reef-rush", "ribbon-rush", "riichi-mahjong", "river-crossing",
     "rune-caverns", "sand-factory", "shikaku", "shutter-nine", "sky-courier", "slitherlink",
     "sokoban", "stix-slice", "street-brawler", "sudoku", "summit-dice", "switchback",
     "tents-and-trees", "tidal-abbey", "tower-defense-grid", "traffic-jam", "twin-banco",
@@ -281,7 +295,7 @@ const HAS_SEED_IDS = new Set([
   "chomper-maze", "cistern-keep", "citadel-race", "codenames", "colony", "comet-rally",
   "compass-flip", "connect-four", "coral-casino", "core-arena", "craps", "crest-tricks",
   "cribbage", "cryptogram", "cube-drills", "daily-lexicon", "deck-delver", "default-view",
-  "defender-scroll", "delta-works", "diplomacy-at-dawn", "domino-docks", "domino-topple",
+  "defender-scroll", "delta-works", "dice-notation-lab", "diplomacy-at-dawn", "domino-docks", "domino-topple",
   "dragon-inn-door", "drift-salvage", "echo-spire", "eights", "elevator-dispatch",
   "ember-engine-idle", "emberhold", "epidemic-grid", "euchre-table", "falling-sand-lab",
   "farkle", "faultline", "fifteen-puzzle", "fillomino", "fish-tank-sim", "fleet-five",
@@ -293,12 +307,12 @@ const HAS_SEED_IDS = new Set([
   "lantern-lanes", "lantern-logic", "lemming-rescue", "letter-lattice", "lexicon-ledger",
   "liars-dice", "light-trails", "lights-out", "loomdeep", "lunar-lander", "mahjong-solitaire",
   "marble-roll", "mastermind", "masyu", "maze-race", "mexican-train", "minesweeper",
-  "mini-crossword", "mirror-lasers", "moon-wheel", "night-ferryman", "nonogram-picross",
+  "mini-crossword", "mirror-lasers", "mirror-market", "missile-command", "moon-wheel", "night-ferryman", "nonogram-picross",
   "nurikabe", "oh-hell", "orb-merge", "orbit-arcade", "orbit-sweep", "orchard-eights",
   "pacifism", "paddle-ball", "pair-paths", "pairs-parlor", "paper-comet", "particle-playground",
   "password-entropy", "patience", "peg-solitaire", "pentomino-tiling", "pig-picnic",
   "pinball-table", "pinochle", "pinwheel-pier", "pipe-puzzle", "poker-dice", "prism-match",
-  "pyramid-sun", "qotd", "quarry-four", "rain-diver", "reef-rush", "rhythm-lanes", "ribbon-rush",
+  "pyramid-sun", "qotd", "quarry-four", "quiet-march", "rain-diver", "reef-rush", "rhythm-lanes", "ribbon-rush",
   "riichi-mahjong", "river-crossing", "rogue-fov-dungeon", "rummy-500", "rune-caverns",
   "sand-factory", "set-daily", "shikaku", "shogi", "shutter-nine", "skat", "skyscrapers-puzzle",
   "slitherlink", "snake-arena", "sokoban", "sonar-hunt", "space-invaders", "spades",
@@ -318,18 +332,18 @@ const HAS_PAUSE_NEXT_TICK_IDS = new Set([
 
 // Exact purity declarations extracted from checked-in pkgs/id/**/app.toml [platforms].purity.
 const IMPURE_IDS = new Set([
-  "ant-colony-sim", "asteroids", "bellhop-peak", "berzerk-rooms", "bomber-arena", "bricks",
+  "ant-colony-sim", "asteroids", "atc-sequencing", "bellhop-peak", "berzerk-rooms", "boids-flock", "bomber-arena", "bricks",
   "bridge-builder", "burrow-bell", "cal-personal", "cave-copter", "centipede-trail", "checkers",
   "chess", "comet-rally", "core-graph", "crank-castle", "defender-scroll", "dockyard-dash",
   "domino-topple", "drift-salvage", "falling-sand-lab", "file-explorer", "fish-tank-sim",
   "gauntlet-crawl", "gemini-viewer", "glass-orchard", "gopher-viewer", "gravity-slalom",
   "guildhall-frontier", "honey-run", "horde-survival", "html-viewer", "instagram", "irc", "jira",
   "joust-flap", "lantern-karts", "lemming-rescue", "light-trails", "loomdeep", "lounge",
-  "marble-roll", "maze-race", "night-ferryman", "notebook", "notion", "obsidian", "orbit-arcade",
+  "marble-roll", "maze-race", "missile-command", "night-ferryman", "notebook", "notion", "obsidian", "orbit-arcade",
   "orbit-sweep", "pacifism", "paddle-ball", "paper-comet", "particle-playground", "phpbb",
   "pinball-table", "pinwheel-pier", "pipe-puzzle", "rain-diver", "rhythm-lanes", "ribbon-rush",
   "river-crossing", "sheets", "sonar-hunt", "space-invaders", "sprite-studio", "ssh-viewer",
-  "sticky-didit", "switchback", "telnet-viewer", "territory", "tide-lines", "timers",
+  "sticky-didit", "stunt-bike-trials", "switchback", "telnet-viewer", "territory", "tide-lines", "timers",
   "tower-defense-grid", "traffic-flow-sim", "trio-drop", "tunnel-digger", "twinstick-arena",
   "twitter", "vector-tank", "volt-vault",
 ]);

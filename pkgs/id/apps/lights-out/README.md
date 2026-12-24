@@ -51,3 +51,10 @@ node pkgs/id/apps/lights-out/test-web.mjs
 ```
 
 All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+
+## Manifest metadata (`app.toml`)
+
+- **App:** `lights-out` (`Lights Out`, `0.1.0`), web adapter route `/lights-out`
+- **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lights-out-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_model| "{}"`; 17 `expect` tests in `game/Game.roc`, plus `test-web.mjs`)
