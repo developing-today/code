@@ -58,3 +58,9 @@ A session's memory is then the buckets and edge rows the flights touch, not the 
 - The bucket check finds every bucket equal to a recomputation after randomized ingest, release, expiry and fork sequences on both stores.
 - A session over a 200,000-event store runs without calling `syncEntries()`, and a session where both sides agree reads one aggregate.
 - On the D1 store, a flight is answered with a bounded query count independent of its entry count, asserted with the counting fake the D1 tests already use.
+
+---
+
+## 2026-12-24T04-55-00Z Update: slice 1, the index in the DO store
+
+The DO store now keeps `bridge_range_buckets` (count and the fingerprint as four 32-bit words, `fa` to `fd`, rather than two 64-bit halves, so the triggers can parse an id's hex without overflowing a signed integer) and `bridge_range_index_state` (its `ready` row). Stored and waiting events move the index by trigger, the waiting table's `INSERT OR REPLACE` included (a `BEFORE INSERT` trigger takes the replaced row out first). A proof header has no position column in the DO table, so `recordFork` moves the index for a header that is new to the sync set. Neither table is migrated, so a migrated or pre-index store has no `ready` row and is rebuilt by `rebuildRangeIndex()` before slice 2 uses it. `checkRangeIndex()` compares every bucket with a recomputation; `test/range-index.test.ts` drives appends across a bucket boundary, waiting and release, a fork with a superseded header, and expiry. Nothing reads the index yet.
