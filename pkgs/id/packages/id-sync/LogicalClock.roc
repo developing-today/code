@@ -110,6 +110,33 @@ LogicalClock := {}.{
     ## True when two stamps share the same tick from distinct writers.
     is_concurrent_tick : Stamp, Stamp -> Bool
     is_concurrent_tick = |a, b| a.tick == b.tick and a.writer != b.writer
+
+    ## Number of ticks remaining before `stamp` reaches `U64` exhaustion.
+    remaining_ticks : Stamp -> U64
+    remaining_ticks = |stamp| 18446744073709551615 - stamp.tick
+
+    ## O(1) pre-flight check matching `reserve`: true when `count > 0` and
+    ## `local.tick + count` does not overflow `U64`.
+    can_reserve : Stamp, U64 -> Bool
+    can_reserve = |local, count| count > 0 and count <= 18446744073709551615 - local.tick
+
+    ## Observe a batch of remote stamps without issuing a new local event.
+    ## Preserves `local.writer` and adopts the highest tick seen.
+    merge_all : Stamp, List(Stamp) -> Stamp
+    merge_all = |local, remotes| {
+        highest = List.fold(remotes, local.tick, |best, stamp| if stamp.tick > best { stamp.tick } else { best })
+        { ..local, tick: highest }
+    }
+
+    ## Clamp `stamp` into `[low, high]` under the total `compare` order.
+    ## If `low` strictly follows `high`, returns `low`.
+    clamp : Stamp, Stamp, Stamp -> Stamp
+    clamp = |stamp, low, high| {
+        if is_after(low, high) { low }
+        else if is_before(stamp, low) { low }
+        else if is_after(stamp, high) { high }
+        else { stamp }
+    }
 }
 
 expect {
@@ -158,4 +185,28 @@ expect {
         and rec_ok
         and rec_empty
         and rec_exhausted
+}
+expect {
+    near_max = { tick: 18446744073709551610, writer: 3 }
+    low = { tick: 5, writer: 2 }
+    mid = { tick: 8, writer: 4 }
+    high = { tick: 12, writer: 1 }
+    merged = LogicalClock.merge_all(low, [high, mid])
+    merged_empty = LogicalClock.merge_all(low, [])
+    clamped_lo = LogicalClock.clamp({ tick: 1, writer: 9 }, low, high)
+    clamped_mid = LogicalClock.clamp(mid, low, high)
+    clamped_hi = LogicalClock.clamp({ tick: 20, writer: 0 }, low, high)
+    clamped_inv = LogicalClock.clamp(mid, high, low)
+    LogicalClock.remaining_ticks(near_max) == 5
+        and !LogicalClock.can_reserve(near_max, 0)
+        and LogicalClock.can_reserve(near_max, 5)
+        and !LogicalClock.can_reserve(near_max, 6)
+        and merged.tick == 12
+        and merged.writer == 2
+        and merged_empty.tick == 5
+        and merged_empty.writer == 2
+        and clamped_lo.tick == 5 and clamped_lo.writer == 2
+        and clamped_mid.tick == 8 and clamped_mid.writer == 4
+        and clamped_hi.tick == 12 and clamped_hi.writer == 1
+        and clamped_inv.tick == 12 and clamped_inv.writer == 1
 }
