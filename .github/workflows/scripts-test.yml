@@ -53,6 +53,16 @@ jobs:
           python3 scripts/pm_orchestration_mill_guard.py
           python3 scripts/fleet_sso_guard.py
           echo LANE-LI-VERIFY-PASS
+      - name: Run entity-group-boundary/cargo-metadata-format/otel-ottl-error-mode/udp-peer-filter tests (#25395 #25389 #25387 #25384 lane-LL)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_entity_group_boundary_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_metadata_format_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_ottl_error_mode_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_udp_socket_peer_filter_audit.py' -v
+          python3 scripts/entity_group_boundary_guard.py
+          python3 scripts/cargo_metadata_format_guard.py
+          python3 scripts/otel_ottl_error_mode_audit.py
+          python3 scripts/udp_socket_peer_filter_audit.py
       - name: Run roc-provenance-revocation/roc-tier-exception-expiry/typed-cap-alias-sunset/server-switch-rollback tests (#26108 #26112 #26114 #26243 lane-LB)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_roc_provenance_revocation_guard.py' -v
