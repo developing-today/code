@@ -179,6 +179,7 @@ pub(crate) fn app_capability_profile(app_id: &str) -> CapabilityProfile {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LayoutCapsStateSnap {
     #[serde(default)]
     page_presets: BTreeMap<String, String>,
@@ -721,6 +722,7 @@ async fn layout_workspace_page() -> Response {
 // =============================================================================
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LayoutIntrospectReq {
     tier: u8,
     #[serde(default)]
@@ -957,6 +959,7 @@ async fn api_layout_introspect(
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ViewportIn {
     #[serde(default)]
     x: u32,
@@ -980,6 +983,7 @@ impl ViewportIn {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LayoutWorkspaceReq {
     preset: Option<String>,
     tree: Option<Value>,
@@ -1141,12 +1145,14 @@ async fn api_layout_workspace(
 // =============================================================================
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CapSideInput {
     #[serde(default)]
     capabilities: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CapsComposeReq {
     mode: String,
     parent: CapSideInput,
@@ -1232,6 +1238,7 @@ async fn api_caps_compose(Json(req): Json<CapsComposeReq>) -> Response {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CrossBoundaryCallReq {
     mode: String,
     from: Option<String>,
@@ -1268,6 +1275,7 @@ async fn api_caps_cross_boundary_call(Json(req): Json<CrossBoundaryCallReq>) -> 
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CapsNoticeReq {
     #[serde(default)]
     baseline: Vec<String>,
@@ -1355,6 +1363,7 @@ async fn api_caps_client_catalog() -> Response {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TwoKeyCheckReq {
     capability: String,
     #[serde(default)]
@@ -1410,6 +1419,7 @@ async fn api_caps_two_key_check(Json(req): Json<TwoKeyCheckReq>) -> Response {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CapsClassifyReq {
     capability: String,
 }
@@ -1452,6 +1462,7 @@ async fn api_caps_classify(Json(req): Json<CapsClassifyReq>) -> Response {
 // Descriptive input for a diagnostic gate, not authenticated certification or
 // runtime authority. Production analyzer/provenance wiring remains deferred.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LibraryGateReq {
     #[serde(default)]
     platform_surface: Vec<String>,
@@ -1579,12 +1590,14 @@ async fn api_caps_library_gate(Json(req): Json<LibraryGateReq>) -> Response {
 // =============================================================================
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DraftSyncQuery {
     #[serde(rename = "docId", alias = "doc_id")]
     doc_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DraftSyncPostReq {
     #[serde(rename = "docId", alias = "doc_id")]
     doc_id: String,
