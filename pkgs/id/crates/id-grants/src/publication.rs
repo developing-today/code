@@ -31,7 +31,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 
 use crate::{
     Delegation, Duration, Grant, GrantError, GrantId, GrantSet, Operation, Scope, Subject,
@@ -48,7 +48,7 @@ pub const UNLISTED_LABEL: &str = "anyone with the link";
 
 /// An unguessable public share identifier, not derived from any object
 /// or collection id (D1).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct ShareId(String);
 
@@ -65,10 +65,37 @@ impl ShareId {
         Self(out)
     }
 
+    /// Parses a canonical 64-character lowercase ASCII hex share identifier
+    /// produced by [`Self::mint`]. Rejects any other length, uppercase hex,
+    /// whitespace, control characters, or non-hex bytes.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        if s.len() != 64
+            || !s
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+        {
+            return None;
+        }
+        Some(Self(s.to_owned()))
+    }
+
     /// The identifier as text, for links.
     #[must_use]
     pub const fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+}
+
+impl<'de> Deserialize<'de> for ShareId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(&raw).ok_or_else(|| {
+            de::Error::custom("share identifier must be 64 lowercase ASCII hex characters")
+        })
     }
 }
 
