@@ -764,9 +764,36 @@ fn permutations(items: &[String]) -> Vec<Vec<String>> {
     out
 }
 
+/// What a permutation of `meta`'s canonical fields must parse to.
+/// Field order is normative (R-META-1): a permutation that moves
+/// any typed field (`g<sha>`, `dt<datetime>`, `run<id>`, `a<n>`)
+/// rejects. The single exception is exchanging the two slug
+/// fields (branch, actor): same type, same relative order, so
+/// the exchanged string is simply the canonical form of the
+/// value with branch and actor swapped — it parses to exactly
+/// that value, never to `meta` itself.
+fn expected_permutation_parse(
+    fields: &[String],
+    perm: &[String],
+    meta: &BuildMeta,
+) -> Option<BuildMeta> {
+    if perm == fields {
+        return Some(meta.clone());
+    }
+    let mut swapped: Vec<String> = fields.to_vec();
+    swapped.swap(0, 2);
+    if perm == swapped.as_slice() {
+        let mut exchanged = meta.clone();
+        std::mem::swap(&mut exchanged.branch, &mut exchanged.actor);
+        return Some(exchanged);
+    }
+    None
+}
+
 /// Oracle: `metadata-field-order` (R-META-1) — permutations of a
-/// valid metadata section are rejected; the canonical order
-/// round-trips through parse/serialize unchanged.
+/// valid metadata section reject, except the branch/actor slug
+/// exchange (see `expected_permutation_parse`); the canonical
+/// order round-trips through parse/serialize unchanged.
 #[test]
 fn oracle_metadata_field_order() {
     let meta = BuildMeta::new(
@@ -782,11 +809,11 @@ fn oracle_metadata_field_order() {
     assert_eq!(fields.len(), 6);
     for perm in permutations(&fields) {
         let joined = perm.join(".");
-        if joined == canonical {
-            assert_eq!(BuildMeta::parse(&joined), Some(meta.clone()));
-        } else {
-            assert_eq!(BuildMeta::parse(&joined), None, "permutation {joined} must reject");
-        }
+        assert_eq!(
+            BuildMeta::parse(&joined),
+            expected_permutation_parse(&fields, &perm, &meta),
+            "permutation {joined}"
+        );
     }
     // The four-field form (no Actions provenance).
     let plain = BuildMeta::new("main", &sha(3), "drew", "20261215T121500Z", None).unwrap();
@@ -794,11 +821,11 @@ fn oracle_metadata_field_order() {
     let fields: Vec<String> = canonical.split('.').map(|s| s.to_string()).collect();
     for perm in permutations(&fields) {
         let joined = perm.join(".");
-        if joined == canonical {
-            assert_eq!(BuildMeta::parse(&joined), Some(plain.clone()));
-        } else {
-            assert_eq!(BuildMeta::parse(&joined), None, "permutation {joined} must reject");
-        }
+        assert_eq!(
+            BuildMeta::parse(&joined),
+            expected_permutation_parse(&fields, &perm, &plain),
+            "permutation {joined}"
+        );
     }
     // Round-trip: serialize(parse(x)) == x for valid sections.
     assert_eq!(BuildMeta::parse(&canonical).unwrap().to_string(), canonical);

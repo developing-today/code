@@ -396,11 +396,9 @@ pub fn resolve_pass1_tool_endpoint(
     setting: Option<&str>,
     env: Option<&str>,
 ) -> Option<String> {
-    for candidate in [flag, setting, env] {
-        if let Some(value) = candidate {
-            if !value.trim().is_empty() {
-                return Some(value.to_string());
-            }
+    for value in [flag, setting, env].into_iter().flatten() {
+        if !value.trim().is_empty() {
+            return Some(value.to_string());
         }
     }
     tool.standard_local_endpoint().map(str::to_string)
@@ -418,11 +416,9 @@ pub fn resolve_tool_endpoint(
     env: Option<&str>,
     standard: &str,
 ) -> String {
-    for candidate in [flag, setting, env] {
-        if let Some(value) = candidate {
-            if !value.trim().is_empty() {
-                return value.to_string();
-            }
+    for value in [flag, setting, env].into_iter().flatten() {
+        if !value.trim().is_empty() {
+            return value.to_string();
         }
     }
     standard.to_string()
