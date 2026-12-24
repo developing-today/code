@@ -298,7 +298,7 @@ unreachable.
 
 ## Schedule & CI registry alignment
 
-Cross-reference with `doc/fleet-schedule-registry.md` (§4 and §6, #17373, #17379):
+Cross-reference with `doc/fleet-schedule-registry.md` (Surface 4 and Surface 7, #17373, #17379):
 
 - **Worker cron trigger (`wrangler.toml` `[triggers]`):** `17 */6 * * *` (every 6 hours at minute 17 UTC) invokes `scheduled` -> `runScheduledCycle` in `src/index.ts`. Neither `wrangler.toml` nor `cloudflare.config.ts` binds `RETAINED` yet (so `scheduled` is a no-op until provisioned), and `cloudflare.config.ts` does not yet declare the cron trigger or the `WATERMARK` Durable Object binding (`WatermarkCoordinator`, `wrangler.toml` migration `v2`).
 - **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):**
