@@ -113,6 +113,43 @@ async function initD1(db) {
   d1Ready.add(db);
 }
 
+/**
+ * Compute an index-only run-row rank and count from D1 `runs_public` without a
+ * temporary B-tree sort. Uses `runs_public_board_rank` for a specific settings
+ * cohort and `runs_public_board_all_rank` otherwise. (For deduplicated
+ * distinct-player standings, `league.mjs` computes `viewerRank`/`totalPlayers`.)
+ */
+export async function queryRunsPublicRank(db, { appId, settingsHash = null, score = null } = {}) {
+  if (!db || typeof db.prepare !== "function" || typeof appId !== "string" || !appId || isPoolApp(appId)) {
+    return { rank: null, totalPlayers: 0 };
+  }
+  const readCount = async (sql, args) => {
+    const stmt = db.prepare(sql).bind(...args);
+    const row = typeof stmt.first === "function"
+      ? await stmt.first()
+      : (await stmt.all())?.results?.[0];
+    return Number(row?.n ?? 0);
+  };
+  const specificCohort =
+    typeof settingsHash === "string" &&
+    settingsHash.length > 0 &&
+    settingsHash !== "all" &&
+    settingsHash !== "default";
+  const baseWhere = specificCohort
+    ? "app_id=? AND settings_hash=? AND status='ended' AND score IS NOT NULL"
+    : "app_id=? AND status='ended' AND score IS NOT NULL";
+  const baseArgs = specificCohort ? [appId, settingsHash] : [appId];
+  const totalPlayers = await readCount(`SELECT COUNT(*) AS n FROM runs_public WHERE ${baseWhere}`, baseArgs);
+  if (typeof score !== "number" || !Number.isFinite(score)) {
+    return { rank: null, totalPlayers };
+  }
+  const higher = await readCount(
+    `SELECT COUNT(*) AS n FROM runs_public WHERE ${baseWhere} AND score > ?`,
+    [...baseArgs, score],
+  );
+  return { rank: higher + 1, totalPlayers };
+}
+
 function createDoTables(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS run_heads (
     run_id TEXT PRIMARY KEY,
@@ -141,7 +178,7 @@ function createDoTables(sql) {
     settings_changed INTEGER NOT NULL,
     restarted INTEGER NOT NULL,
     pinned INTEGER NOT NULL DEFAULT 0,
-    public_graph INTEGER NOT NULL DEFAULT 0,
+    public_graph INTEGER NOT NULL DEFAULT 1,
     private_archive INTEGER NOT NULL DEFAULT 1,
     trust TEXT NOT NULL DEFAULT 'self_reported',
     replayed INTEGER NOT NULL DEFAULT 0,
@@ -268,10 +305,12 @@ function validateStartHeader(body) {
     if (!isPlain(raw.consent)) throw new Error("consent must be a plain object.");
     checkSafeKeys(raw.consent);
   }
+  const isPool = isPoolApp(raw.appId);
+  const publicGraph = !isPool && raw.consent?.publicGraph !== false;
   const consent = {
     privateArchive: raw.consent?.privateArchive !== false,
-    publicGraph: raw.consent?.publicGraph === true,
-    ...(raw.consent?.replicate === true && raw.consent?.publicGraph === true ? { replicate: true } : {}),
+    publicGraph,
+    ...(raw.consent?.replicate === true && publicGraph ? { replicate: true } : {}),
   };
   const seenSeats = new Set();
   const normParticipants = participants.map((p) => {
@@ -1567,6 +1606,147 @@ async function readBoundedText(request, maxBytes, tooLargeMsg) {
   return { text: new TextDecoder("utf-8").decode(merged), bytes: total };
 }
 
+async function safeQueryRunsRank(env, row) {
+  if (
+    !env.GRAPH ||
+    !row?.public_graph ||
+    isPoolApp(row.app_id) ||
+    typeof row.score !== "number" ||
+    !Number.isFinite(row.score)
+  ) {
+    return { rank: null, totalPlayers: null };
+  }
+  try {
+    return await queryRunsPublicRank(env.GRAPH, {
+      appId: row.app_id,
+      settingsHash: row.settings_hash,
+      score: row.score,
+    });
+  } catch {
+    return { rank: null, totalPlayers: null };
+  }
+}
+
+async function verifyAndPersistRun(url, env, viewer, runId, verifyContext = {}, { includeRank = true } = {}) {
+  const readRes = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+    method: "POST",
+    headers: { "x-runs-owner": viewer },
+    body: JSON.stringify({ op: "read_bundle", runId }),
+  });
+  if (!readRes.ok) {
+    const err = await readRes.json().catch(() => ({ error: "Run not found." }));
+    return { statusCode: readRes.status, result: err };
+  }
+  const stored = await readRes.json();
+  if (stored.row.status !== "ended") {
+    return { statusCode: 409, result: { error: "Only ended runs can be verified." } };
+  }
+
+  if (stored.row.proof_json) {
+    if (stored.row.public_graph) {
+      await syncPublicD1(env, viewer, stored.row);
+    }
+    const { rank, totalPlayers } = includeRank
+      ? await safeQueryRunsRank(env, stored.row)
+      : { rank: null, totalPlayers: null };
+    return {
+      statusCode: 200,
+      result: {
+        ok: true,
+        verified: true,
+        replayed: true,
+        status: "verified",
+        trust: stored.row.trust,
+        score: stored.row.score,
+        metric: stored.row.metric,
+        finalStateHash: stored.row.final_state_hash,
+        offline: Boolean(stored.row.offline),
+        runId,
+        rank,
+        totalPlayers,
+        syncState: "synced",
+        ...scoreProof(stored.row),
+        run: stored.summary,
+      },
+    };
+  }
+
+  const outcome = scoreGame(stored.header.appId)
+    ? await verifyScore(stored, env, { owner: viewer, witness: stored.row.witness, receivedAt: stored.row.received_at })
+    : await verifyServerRun(stored, env, verifyContext);
+  const proof = outcome.result.receipt
+    ? {
+        receipt: outcome.result.receipt,
+        ...(outcome.result.receiptObjectId ? { receiptObjectId: outcome.result.receiptObjectId } : {}),
+      }
+    : null;
+  if (outcome.statusCode === 200) {
+    let actionId = stored.row.graph_action_id ?? null;
+    const isReplayed = Boolean(outcome.result.replayed);
+    const nextRowPreview = {
+      ...stored.row,
+      proof_json: proof ? JSON.stringify(proof) : null,
+      trust: outcome.result.trust,
+      replayed: Number(isReplayed),
+      score: isPoolApp(stored.row.app_id)
+        ? null
+        : isReplayed
+          ? (outcome.result.score ?? null)
+          : (outcome.result.score ?? stored.row.score ?? null),
+      metric: isPoolApp(stored.row.app_id)
+        ? null
+        : isReplayed
+          ? (outcome.result.metric ?? null)
+          : (outcome.result.metric ?? stored.row.metric ?? null),
+      final_state_hash: outcome.result.finalStateHash ?? stored.row.final_state_hash,
+    };
+    if (stored.row.public_graph && outcome.result.replayed && (!actionId || !stored.row.replayed)) {
+      const verifiedActionId = await publishGraphRunAction(url.origin, env, { id: viewer, guest: false }, nextRowPreview, "-v");
+      if (verifiedActionId) actionId = verifiedActionId;
+    }
+    const updRes = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+      method: "POST",
+      headers: { "x-runs-owner": viewer },
+      body: JSON.stringify({
+        op: "mark_verified",
+        generation: stored.row.generation,
+        proof,
+        runId,
+        trust: outcome.result.trust,
+        replayed: outcome.result.replayed,
+        score: outcome.result.score,
+        metric: outcome.result.metric,
+        finalStateHash: outcome.result.finalStateHash,
+        graphActionId: actionId,
+      }),
+    });
+    const updData = await updRes.json().catch(() => null);
+    if (!updRes.ok || !updData?.row) {
+      return { statusCode: updRes.ok ? 503 : updRes.status, result: { error: "Could not save verification." } };
+    }
+    if (stored.row.public_graph) {
+      await syncPublicD1(env, viewer, updData.row, actionId);
+    }
+    const { rank, totalPlayers } = includeRank
+      ? await safeQueryRunsRank(env, updData.row)
+      : { rank: null, totalPlayers: null };
+    return {
+      statusCode: 200,
+      result: {
+        ...outcome.result,
+        ...scoreProof(updData.row),
+        runId,
+        rank,
+        totalPlayers,
+        syncState: "synced",
+        run: updData.run,
+        ...(actionId ? { graphActionId: actionId } : {}),
+      },
+    };
+  }
+  return outcome;
+}
+
 export async function routeRuns(request, env, actor = null, admit = null, verifyContext = {}) {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -1633,7 +1813,65 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
         await deletePublicRuns(env, viewer, data.evictedRunIds);
       }
       let actionId = data.row?.graph_action_id ?? null;
-      if (data.row?.public_graph && !scoreGame(data.row.app_id)) {
+      const isPool = isPoolApp(data.run.appId);
+      if (data.justEnded === true && !isPool) {
+        let outcome = null;
+        try {
+          outcome = await verifyAndPersistRun(url, env, viewer, runId, verifyContext, { includeRank: true });
+        } catch {
+          outcome = null;
+        }
+        if (outcome && outcome.statusCode === 200) {
+          const vr = outcome.result;
+          if (vr.graphActionId) actionId = vr.graphActionId;
+          // Preserve unverified public graph actions for scoreless apps when not replayed.
+          if (data.row?.public_graph && !scoreGame(data.row.app_id) && !vr.replayed && !actionId) {
+            try {
+              const unvActionId = await publishGraphRunAction(url.origin, env, { id: viewer, guest: false }, vr.run ? { ...data.row, trust: vr.trust ?? data.row.trust, replayed: 0 } : data.row);
+              if (unvActionId) {
+                actionId = unvActionId;
+                await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+                  method: "POST",
+                  headers: { "x-runs-owner": viewer },
+                  body: JSON.stringify({ op: "set_graph_action", runId, graphActionId: actionId }),
+                });
+                await syncPublicD1(env, viewer, data.row, actionId);
+              }
+            } catch { /* keep frame ingestion 200 even if optional graph action fails */ }
+          }
+          return jsonReply({
+            ok: true,
+            ...(data.duplicate ? { duplicate: true } : {}),
+            ...(data.witnessToken ? { witnessToken: data.witnessToken } : {}),
+            nextSeq: data.nextSeq,
+            runId,
+            ended: true,
+            status: vr.run?.status ?? data.run.status,
+            verified: Boolean(vr.verified),
+            score: vr.score ?? null,
+            rank: vr.rank ?? null,
+            totalPlayers: vr.totalPlayers ?? null,
+            syncState: "synced",
+            run: { ...(vr.run ?? data.run), graphActionId: actionId ?? (vr.run?.graphActionId ?? data.run.graphActionId) },
+            ...(vr.graphActionId ? { graphActionId: vr.graphActionId } : {}),
+            ...(vr.receipt ? { receipt: vr.receipt } : {}),
+          });
+        }
+        return jsonReply({
+          ok: true,
+          ...(data.duplicate ? { duplicate: true } : {}),
+          ...(data.witnessToken ? { witnessToken: data.witnessToken } : {}),
+          nextSeq: data.nextSeq,
+          runId,
+          ended: true,
+          status: data.run.status,
+          verified: false,
+          verificationStatus: outcome?.result?.status ?? "error",
+          syncState: "synced",
+          run: { ...data.run, graphActionId: actionId ?? data.run.graphActionId },
+        });
+      }
+      if (data.row?.public_graph && !scoreGame(data.row.app_id) && !isPool) {
         if (data.justEnded && !actionId) {
           actionId = await publishGraphRunAction(url.origin, env, { id: viewer, guest: false }, data.row);
           if (actionId) {
@@ -1651,6 +1889,7 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
         ...(data.duplicate ? { duplicate: true } : {}),
         ...(data.witnessToken ? { witnessToken: data.witnessToken } : {}),
         nextSeq: data.nextSeq,
+        syncState: "synced",
         run: { ...data.run, graphActionId: actionId ?? data.run.graphActionId },
         ...(poolGuard(data.run.appId) ? { leaderboard: poolGuard(data.run.appId) } : {}),
       });
@@ -1662,83 +1901,7 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
         return fail(429, "Too many verification requests. Retry in a minute.");
       }
       const runId = verifyMatch[1];
-      const readRes = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
-        method: "POST",
-        headers: { "x-runs-owner": viewer },
-        body: JSON.stringify({ op: "read_bundle", runId }),
-      });
-      if (!readRes.ok) {
-        const err = await readRes.json().catch(() => ({ error: "Run not found." }));
-        return jsonReply(err, readRes.status);
-      }
-      const stored = await readRes.json();
-      if (stored.row.status !== "ended") return fail(409, "Only ended runs can be verified.");
-
-      if (stored.row.proof_json) {
-        await syncPublicD1(env, viewer, stored.row);
-        return jsonReply({ ok: true, verified: true, replayed: true, status: "verified",
-          trust: stored.row.trust, score: stored.row.score, metric: stored.row.metric,
-          finalStateHash: stored.row.final_state_hash, offline: Boolean(stored.row.offline),
-          ...scoreProof(stored.row), run: stored.summary });
-      }
-      const outcome = scoreGame(stored.header.appId)
-        ? await verifyScore(stored, env, { owner: viewer, witness: stored.row.witness, receivedAt: stored.row.received_at })
-        : await verifyServerRun(stored, env, verifyContext);
-      const proof = outcome.result.receipt ? {
-        receipt: outcome.result.receipt,
-        ...(outcome.result.receiptObjectId ? { receiptObjectId: outcome.result.receiptObjectId } : {}),
-      } : null;
-      if (outcome.statusCode === 200) {
-        let actionId = stored.row.graph_action_id ?? null;
-        const isReplayed = Boolean(outcome.result.replayed);
-        const nextRowPreview = {
-          ...stored.row,
-          proof_json: proof ? JSON.stringify(proof) : null,
-          trust: outcome.result.trust,
-          replayed: Number(isReplayed),
-          score: isPoolApp(stored.row.app_id)
-            ? null
-            : isReplayed
-              ? (outcome.result.score ?? null)
-              : (outcome.result.score ?? stored.row.score ?? null),
-          metric: isPoolApp(stored.row.app_id)
-            ? null
-            : isReplayed
-              ? (outcome.result.metric ?? null)
-              : (outcome.result.metric ?? stored.row.metric ?? null),
-          final_state_hash: outcome.result.finalStateHash ?? stored.row.final_state_hash,
-        };
-        if (stored.row.public_graph && outcome.result.replayed) {
-          actionId = await publishGraphRunAction(url.origin, env, { id: viewer, guest: false }, nextRowPreview, "-v");
-        }
-        const updRes = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
-          method: "POST",
-          headers: { "x-runs-owner": viewer },
-          body: JSON.stringify({
-            op: "mark_verified",
-            generation: stored.row.generation,
-            proof,
-            runId,
-            trust: outcome.result.trust,
-            replayed: outcome.result.replayed,
-            score: outcome.result.score,
-            metric: outcome.result.metric,
-            finalStateHash: outcome.result.finalStateHash,
-            graphActionId: actionId,
-          }),
-        });
-        const updData = await updRes.json().catch(() => null);
-        if (!updRes.ok || !updData?.row) return fail(updRes.ok ? 503 : updRes.status, "Could not save verification.");
-        if (stored.row.public_graph) {
-          await syncPublicD1(env, viewer, updData.row, actionId);
-        }
-        return jsonReply({
-          ...outcome.result,
-          ...scoreProof(updData.row),
-          run: updData.run,
-          ...(actionId ? { graphActionId: actionId } : {}),
-        });
-      }
+      const outcome = await verifyAndPersistRun(url, env, viewer, runId, verifyContext, { includeRank: true });
       return jsonReply(outcome.result, outcome.statusCode);
     }
 
