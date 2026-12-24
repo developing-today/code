@@ -127,6 +127,24 @@ class KeeperTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     k.check_store(db, watermark)
 
+    def test_watermark_temp_symlink_is_not_followed(self):
+        """Oracle: a pre-planted temp symlink's target is never overwritten."""
+        with tempfile.TemporaryDirectory() as root:
+            db = pathlib.Path(root) / "db"
+            watermark = pathlib.Path(root) / "nix-validpaths.max"
+            victim = pathlib.Path(root) / "victim"
+            victim.write_text("keep me\n")
+            watermark.with_suffix(".tmp").symlink_to(victim)
+            with sqlite3.connect(db) as conn:
+                conn.execute("create table ValidPaths (id integer)")
+                conn.executemany(
+                    "insert into ValidPaths values (?)", [(i,) for i in range(10)]
+                )
+            self.assertIsNone(k.check_store(db, watermark))
+            self.assertEqual(victim.read_text(), "keep me\n")
+            self.assertEqual(watermark.read_text().strip(), "10")
+            self.assertFalse(watermark.is_symlink())
+
     @unittest.skipUnless(
         os.geteuid() == 0 and shutil.which("setpriv"),
         "real credential demotion requires root runner with setpriv",

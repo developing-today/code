@@ -168,7 +168,13 @@ def check_store(db, watermark):
     watermark.parent.mkdir(parents=True, exist_ok=True)
     # Keeper invocations are serialized by the integration's flock.
     temp = watermark.with_suffix(".tmp")
-    temp.write_text(str(max(high, count)) + "\n")
+    # The temp name is predictable: never follow a pre-planted symlink
+    # there (write_text would overwrite its target), and create the
+    # file exclusively so a race cannot substitute one either.
+    temp.unlink(missing_ok=True)
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(str(max(high, count)) + "\n")
     temp.replace(watermark)
     return None
 
