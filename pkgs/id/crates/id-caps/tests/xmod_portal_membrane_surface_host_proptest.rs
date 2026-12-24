@@ -171,12 +171,19 @@ proptest! {
         now in 1_u64..100_000,
     ) {
         let mut surfaces = WorkSurfaces::new("world-alpha");
-        let registry = RoleRegistry::new();
-        let owner = SurfaceActor::Human {
-            name: "owner".to_owned(),
-            role: "owner".to_owned(),
+        let registry = RoleRegistry::new("world-alpha");
+        let owner = SurfaceActor::Owner {
+            label: "owner".to_owned(),
         };
-        let _ = surfaces.create_document(&owner, &doc_name, "initial", now);
+        let _ = surfaces.define_document(
+            &owner,
+            id_caps::work_surfaces::DocumentDefinition {
+                name: doc_name.clone(),
+                roles: std::collections::BTreeMap::new(),
+                conflict_model: id_caps::work_surfaces::ConflictModel::LastWriterWins,
+            },
+            now,
+        );
 
         let host = SurfaceHost::new(surfaces);
         prop_assert!(host.serializes());

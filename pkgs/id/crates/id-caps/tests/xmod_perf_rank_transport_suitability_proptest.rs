@@ -126,7 +126,7 @@ proptest! {
         prop_assert!(r2 >= r1, "higher resource usage must never improve PerformanceRank");
 
         let act = shield_action(r1, minimum, trust);
-        let dec = shield_decision(r1, minimum, trust);
+        let dec = shield_decision(&m1, minimum, trust);
         prop_assert_eq!(dec.action, act);
         prop_assert_eq!(dec.rank, r1);
         prop_assert_eq!(dec.minimum, minimum);
@@ -149,7 +149,7 @@ proptest! {
             make_signed_decl_and_evidence(key_seed, observed_ups, "host-alpha", &digest);
 
         let unknown = assess_update_budget(&decl, None, "host-alpha", required_ups);
-        prop_assert_eq!(unknown, PerformanceBudgetStatus::Unknown);
+        prop_assert_eq!(unknown.clone(), PerformanceBudgetStatus::Unknown);
         prop_assert!(!unknown.meets_budget());
 
         let status = classify_performance_evidence(&decl, Some(&ev))

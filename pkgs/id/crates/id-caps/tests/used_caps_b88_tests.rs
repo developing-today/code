@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use id_caps::used_caps::UsedCaps;
-use id_caps::world_caps::ProviderRegistry;
+use id_caps::world_caps::PROVIDER_REGISTRY;
 
 #[test]
 fn used_caps_rejects_empty_entry_points_and_certified_partial() {
@@ -50,12 +50,7 @@ fn used_caps_empty_certified_is_pure_and_round_trips_record() {
 
 #[test]
 fn used_caps_pair_with_declared_identifies_under_and_over_declared() {
-    let first_cap = ProviderRegistry::default()
-        .all()
-        .next()
-        .unwrap()
-        .name
-        .to_owned();
+    let first_cap = PROVIDER_REGISTRY.entries().first().unwrap().name.to_owned();
     let uc = UsedCaps::new(
         BTreeSet::from([first_cap.clone()]),
         true,

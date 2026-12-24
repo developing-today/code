@@ -19,8 +19,8 @@ use std::collections::BTreeSet;
 proptest! {
     #[test]
     fn cap_diff_reflexivity_maximal_idempotence_and_uncomputable(
-        a in "[a-z]{3,10}\.[a-z]{3,10}",
-        b in "[a-z]{3,10}\.[a-z]{3,10}",
+        a in r"[a-z]{3,10}\.[a-z]{3,10}",
+        b in r"[a-z]{3,10}\.[a-z]{3,10}",
     ) {
         prop_assert!(subsumes(&a, &a));
         let set: BTreeSet<&str> = [a.as_str(), b.as_str()].into_iter().collect();

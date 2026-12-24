@@ -32,7 +32,6 @@ fn arb_host_label() -> impl Strategy<Value = String> {
 fn arb_http_method() -> impl Strategy<Value = HttpMethod> {
     prop_oneof![
         Just(HttpMethod::Get),
-        Just(HttpMethod::Head),
         Just(HttpMethod::Post),
         Just(HttpMethod::Put),
         Just(HttpMethod::Patch),
@@ -89,7 +88,7 @@ proptest! {
         };
         prop_assert_eq!(parsed, method);
 
-        if matches!(method, HttpMethod::Get | HttpMethod::Head) {
+        if matches!(method, HttpMethod::Get) {
             prop_assert!(!method.allows_body());
             prop_assert!(method.idempotent());
         }
@@ -119,7 +118,7 @@ proptest! {
         }
 
         let filtered = filter_response_headers(
-            pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+            pairs.iter().map(|(k, v)| (k.as_str(), v.as_bytes())),
         );
         prop_assert!(filtered.len() <= MAX_HTTP_RESPONSE_HEADERS);
         for key in filtered.keys() {

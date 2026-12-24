@@ -277,6 +277,6 @@ proptest! {
         prop_assert_eq!(expired, vec![req_id]);
         prop_assert!(queue.pending().is_empty());
         prop_assert_eq!(queue.resolutions().len(), 1);
-        prop_assert_eq!(queue.resolutions()[0].decision, ReviewDecision::Expired);
+        prop_assert_eq!(queue.resolutions()[0].decision.clone(), ReviewDecision::Expired);
     }
 }

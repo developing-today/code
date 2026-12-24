@@ -7,7 +7,7 @@ use id_caps::storage_binding::{
     BindingOutcome, Shortfall, StoragePlane, StorageStore, StoreBackend, StoreDurability,
     bind_storage_needs, storage_plane_from_toml,
 };
-use id_caps::storage_needs::{Need, NeedKind, NeedSpec, StorageNeeds};
+use id_caps::storage_needs::{NeedKind, NeedSpec, SharedScope, StorageNeed, StorageNeeds};
 use id_caps::surface_host::{RetryOutcome, SurfaceHost};
 use id_caps::transport_suitability::{
     ClientTransport, DeliveryCarrier, LatencyClass, MAX_CARRIER_TIER, MAX_COMFORTABLE_RTT_MS,
@@ -181,9 +181,10 @@ proptest! {
         let mut needs_map = BTreeMap::new();
         needs_map.insert(
             "kv_main".to_owned(),
-            Need {
+            StorageNeed {
                 required: true,
                 spec: NeedSpec::KvScoped {
+                    scope: SharedScope::WorldUser,
                     max_bytes: need_bytes,
                     atomic_batch: false,
                 },

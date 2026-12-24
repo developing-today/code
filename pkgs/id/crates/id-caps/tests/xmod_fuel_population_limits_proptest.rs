@@ -102,7 +102,7 @@ proptest! {
             expires_at_ms: now_ms + 10_000,
         };
 
-        ledger.reserve("inv-1", "child", quote, now_ms).unwrap();
+        ledger.reserve("inv-1", "child", &quote, now_ms).unwrap();
 
         let measurement = Measurement {
             outcome,
@@ -306,7 +306,7 @@ proptest! {
             expires_at_ms: now_ms + 5_000,
         };
         prop_assert_eq!(
-            ledger.reserve("inv-ovf", "g", bad_quote, now_ms),
+            ledger.reserve("inv-ovf", "g", &bad_quote, now_ms),
             Err(BudgetRefusal::InvalidQuote)
         );
     }

@@ -7,7 +7,7 @@ use id_core::signed_envelope::LogicalGraphId;
 #[test]
 fn ceiling_query_cap_expiry_boundary_is_inclusive() {
     let cap = CeilingQueryCap {
-        graph: LogicalGraphId([1u8; 32]),
+        graph: LogicalGraphId::new([1u8; 32]),
         query_digest: [2u8; 32],
         ceiling: FreshnessFrontier::default(),
         expires_at: 2_000,
@@ -20,19 +20,19 @@ fn ceiling_query_cap_expiry_boundary_is_inclusive() {
 #[test]
 fn ceiling_attenuation_rejects_later_expiry_and_allows_equal_ceiling() {
     let cap = CeilingQueryCap {
-        graph: LogicalGraphId([3u8; 32]),
+        graph: LogicalGraphId::new([3u8; 32]),
         query_digest: [4u8; 32],
         ceiling: FreshnessFrontier::default(),
         expires_at: 1_000,
     };
 
     let narrowed = cap
-        .attenuate(FreshnessFrontier::default(), 900)
+        .attenuate(900, FreshnessFrontier::default())
         .expect("earlier expiry with equal ceiling succeeds");
     assert_eq!(narrowed.expires_at, 900);
 
     assert_eq!(
-        cap.attenuate(FreshnessFrontier::default(), 1_500),
+        cap.attenuate(1_500, FreshnessFrontier::default()),
         Err(CeilingAttenuateError::LaterExpiry {
             cap_expires_at: 1_000,
             requested: 1_500,

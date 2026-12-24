@@ -59,10 +59,10 @@ proptest! {
             let req = CreationRequest {
                 namespace: ns,
                 kind,
-                act: CreationAct::CreateObject,
-                source: SourceEvent::UserInput {
-                    participant: "alice".to_owned(),
-                    sequence: 1,
+                act: CreationAct::Object,
+                source: SourceEvent::Fetch {
+                    url: "https://example.com".to_owned(),
+                    capture: [0u8; 32],
                 },
             };
             for seq in 0..sub_quota {
@@ -89,11 +89,29 @@ proptest! {
         if include_http {
             used_set.insert("http.fetch".to_owned());
         }
-        let used = if certified {
-            UsedCaps::certified_from(used_set.clone())
-        } else {
-            UsedCaps::uncertified_from(used_set.clone())
-        };
+        // Contract #25003: certified records are sealed by the analyzer;
+        // the public constructor refuses certified = true. The certified
+        // branch therefore asserts the refusal; the uncertified branch
+        // exercises the discreetness verdicts below.
+        if certified {
+            prop_assert!(UsedCaps::new(
+                used_set.clone(),
+                true,
+                BTreeSet::from(["main".to_owned()]),
+                false,
+                BTreeSet::new(),
+            )
+            .is_err());
+            return Ok(());
+        }
+        let used = UsedCaps::new(
+            used_set.clone(),
+            false,
+            BTreeSet::from(["main".to_owned()]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
         let declared = if declare_all {
             used_set
         } else {

@@ -86,7 +86,7 @@ proptest! {
             prop_assert_eq!(role_res, Err(DelegationRefusal::LifetimeOutOfBounds));
             return Ok(());
         }
-        let role = role_res?;
+        let role = role_res.map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         prop_assert!(role.applies_to(&world));
         prop_assert!(!role.applies_to(&other_world));
 
@@ -96,7 +96,7 @@ proptest! {
             Err(DelegationRefusal::RoleNotInWorld)
         );
 
-        let binding = RoleBinding::bind(&owner_key, &world, &role, agent_id)?;
+        let binding = RoleBinding::bind(&owner_key, &world, &role, agent_id).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         prop_assert_eq!(binding.verify_signature(), Ok(()));
 
         // Issuing with a non-owner key fails with NotOwner.
@@ -106,7 +106,7 @@ proptest! {
         );
 
         // Issuing with valid owner & ceiling succeeds and produces a 64-char hex proof_ref.
-        let del = Delegation::issue(&owner_key, &binding, WorldScopes::GUEST, T0, lifetime)?;
+        let del = Delegation::issue(&owner_key, &binding, WorldScopes::GUEST, T0, lifetime).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         prop_assert_eq!(del.depth, DELEGATION_DEPTH);
         prop_assert_eq!(del.expires_at, T0.saturating_add(lifetime));
         prop_assert_eq!(del.proof_ref().len(), 64);

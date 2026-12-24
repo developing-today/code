@@ -9,7 +9,7 @@ use id_caps::library_manifest::LibraryManifest;
 use id_caps::library_resolution::{
     CheckedSurface, ImportRequest, ImportSource, ManifestRegistry, RegistryEntry, resolve_import,
 };
-use id_caps::world_caps::ProviderRegistry;
+use id_caps::world_caps::{PROVIDER_REGISTRY, ProviderRegistry};
 
 struct MapRegistry {
     manifests: BTreeMap<String, LibraryManifest>,
@@ -74,7 +74,7 @@ library "pure_math" version="1.0.0" {
         world_requested: BTreeSet::new(),
         discovered_used: BTreeSet::new(),
     };
-    let verdict = check_import(&record, &ProviderRegistry::default(), &inputs);
+    let verdict = check_import(&record, &PROVIDER_REGISTRY, &inputs);
     assert!(matches!(verdict.outcome, GateOutcome::Accepted));
     assert!(verdict.diagnostic.is_none());
 }
@@ -114,7 +114,7 @@ library "clock_lib" version="1.0.0" {
         world_requested: BTreeSet::new(),
         discovered_used: BTreeSet::new(),
     };
-    let verdict = check_import(&record, &ProviderRegistry::default(), &inputs);
+    let verdict = check_import(&record, &PROVIDER_REGISTRY, &inputs);
     assert!(matches!(verdict.outcome, GateOutcome::Refused(_)));
     let diag = verdict.diagnostic.unwrap();
     assert_eq!(diag.code, IMPORT_REQUIREMENT_UNMET);

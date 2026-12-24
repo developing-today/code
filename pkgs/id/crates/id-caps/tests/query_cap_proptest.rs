@@ -129,7 +129,7 @@ proptest! {
         prop_assert_eq!(lifted.graph, single.graph);
         prop_assert_eq!(lifted.frontier_pin, single.frontier_pin);
         prop_assert_eq!(lifted.expires_at, single.expires_at);
-        prop_assert_eq!(lifted.query_digests, BTreeSet::from([single.query_digest]));
+        prop_assert_eq!(lifted.query_digests.clone(), BTreeSet::from([single.query_digest]));
         prop_assert!(lifted.names(&q_a));
         prop_assert!(!lifted.names(&q_b));
 

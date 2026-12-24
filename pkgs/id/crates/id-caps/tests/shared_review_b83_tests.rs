@@ -20,7 +20,7 @@ fn shared_op_reports_kind_surface_and_item() {
     let edit_op = SharedOp::Edit {
         document: "notes".to_owned(),
         edit: EditOp::Replace {
-            content: "hello".to_owned(),
+            text: "hello".to_owned(),
         },
         decided_against: 1,
     };

@@ -97,7 +97,7 @@ proptest! {
         let unknown = format!("unknown.cap.{unknown_suffix}");
         prop_assert!(matches!(
             CapName::parse(&unknown),
-            Err(CapProfileError::UnknownCap { .. })
+            Err(CapProfileError::UnknownCapability { .. })
         ), "expected Err");
 
         let doc = CapRequirementsDoc {
@@ -120,7 +120,7 @@ proptest! {
         };
         prop_assert!(matches!(
             TypedCapProfile::from_doc(&bad_doc),
-            Err(CapProfileError::UnknownCap { .. })
+            Err(CapProfileError::UnknownCapability { .. })
         ), "expected Err");
     }
 

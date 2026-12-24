@@ -69,10 +69,10 @@ proptest! {
             if (idx as u64) < u64::from(cap) {
                 prop_assert!(res.is_ok());
                 admitted += 1;
-                prop_assert_eq!(world.events().last().unwrap().kind, EVENT_AGENT_JOIN);
+                prop_assert_eq!(world.events().last().unwrap().kind.clone(), EVENT_AGENT_JOIN);
             } else {
                 prop_assert!(matches!(res, Err(JoinRefusal::RoleAtCap { cap: c, .. }) if c == cap), "expected Err");
-                prop_assert_eq!(world.events().last().unwrap().kind, EVENT_AGENT_JOIN_REFUSED);
+                prop_assert_eq!(world.events().last().unwrap().kind.clone(), EVENT_AGENT_JOIN_REFUSED);
             }
         }
         prop_assert_eq!(world.holding(&role), admitted);
@@ -112,7 +112,7 @@ proptest! {
         prop_assert!(left.is_ok());
         prop_assert_eq!(world.holding("scout"), 0);
         prop_assert!(world.session(&agent).is_none());
-        prop_assert_eq!(world.events().last().unwrap().kind, EVENT_AGENT_LEAVE);
+        prop_assert_eq!(world.events().last().unwrap().kind.clone(), EVENT_AGENT_LEAVE);
 
         // Second leave fails closed with NotPresent
         let second_leave = world.leave(&agent, &mut store, t0 + 3);

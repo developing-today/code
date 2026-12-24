@@ -26,7 +26,7 @@ fn world_manifest_plan_and_apply_update_seed_and_diff() {
 
     let applied = apply(&steps, &mut state).expect("apply steps");
     assert!(applied > 0);
-    assert_eq!(state.seed, 42);
+    assert_eq!(state.seed, Some(42));
 }
 
 #[test]

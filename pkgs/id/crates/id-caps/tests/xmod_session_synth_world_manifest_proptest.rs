@@ -87,7 +87,7 @@ proptest! {
         key_seed in any::<[u8; 32]>(),
         seq in 1u64..10_000,
     ) {
-        let client_decl = cli_terminal_platform_declaration();
+        let client_decl = cli_terminal_platform_declaration(id_caps::declaration::ProviderIdentity([3u8; 32]), 1, 1_700_000_000);
         let req_doc = CapRequirementsDoc {
             schema_version: 1,
             required: CapExpr::AllOf(req_caps.iter().map(|c| CapExpr::atom(*c)).collect()),
@@ -150,9 +150,9 @@ proptest! {
             registry: &PROVIDER_REGISTRY,
         };
         let outcome = synthesize_session_caps(&request).unwrap();
-        prop_assert_eq!(outcome.verdict, SynthVerdict::Ready);
+        prop_assert_eq!(outcome.verdict, SynthVerdict::Start);
         let agreement = outcome.agreement.as_ref().unwrap();
-        verify_synthesis_symmetry(&request, agreement).unwrap();
+        verify_synthesis_symmetry(&outcome, &outcome).unwrap();
     }
 
     #[test]

@@ -102,7 +102,7 @@ proptest! {
         for (surface, decl) in BuiltinSurface::ALL.iter().copied().zip(decls.iter()) {
             prop_assert_eq!(decl.epoch, epoch);
             prop_assert_eq!(decl.issued_at, issued_at);
-            prop_assert!(validate_platform_declaration(decl, &PROVIDER_REGISTRY).is_ok());
+            prop_assert!(validate_platform_declaration(decl, None).is_ok());
 
             let got_reserved: BTreeSet<&str> = decl
                 .reserved_extensions

@@ -45,7 +45,7 @@ fn board_definition_item_creation_and_catch_up_diffs() {
     assert_eq!(view.items[0].title, "Ship contract tests");
 
     let catch_up = surfaces
-        .catch_up(&registry, &owner, &SurfaceId::Board("sprint".to_owned()), 0)
+        .catch_up(&registry, &owner, &SurfaceId::Board("sprint".to_owned()), 0, 1)
         .unwrap();
     match catch_up {
         CatchUp::Diffs { changes, .. } => assert!(changes.len() >= 2),
@@ -101,7 +101,7 @@ fn append_only_document_edits_and_review_state_transitions() {
     );
 
     surfaces
-        .review_document(&registry, &owner, "spec", ReviewState::Approved, 203)
+        .review_document(&registry, &owner, "spec", ReviewState::Approved, 203, 204)
         .unwrap();
     let doc = surfaces.document(&registry, &owner, "spec", 204).unwrap();
     assert_eq!(doc.content, "v1");

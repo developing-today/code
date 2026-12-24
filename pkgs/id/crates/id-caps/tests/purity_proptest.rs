@@ -99,7 +99,7 @@ proptest! {
         prop_assert_eq!(PurityLevel::from_wire_name(wire), Some(level));
 
         let json = serde_json::to_string(&level).expect("serialize");
-        prop_assert_eq!(json, format!("\"{wire}\""));
+        prop_assert_eq!(json.clone(), format!("\"{wire}\""));
         let back: PurityLevel = serde_json::from_str(&json).expect("deserialize");
         prop_assert_eq!(back, level);
 

@@ -125,7 +125,7 @@ proptest! {
         let j_need = &parsed.needs[&j_key];
         prop_assert_eq!(j_need.required, j_req);
         prop_assert_eq!(
-            j_need.spec,
+            j_need.spec.clone(),
             NeedSpec::DurableJournal {
                 scope: j_scope,
                 ordering: j_ord,
@@ -138,7 +138,7 @@ proptest! {
         let b_need = &parsed.needs[&b_key];
         prop_assert!(b_need.required);
         prop_assert_eq!(
-            b_need.spec,
+            b_need.spec.clone(),
             NeedSpec::BlobQuota {
                 scope: b_scope,
                 max_total_bytes: b_total,
@@ -151,7 +151,7 @@ proptest! {
         let k_need = &parsed.needs[&k_key];
         prop_assert!(!k_need.required);
         prop_assert_eq!(
-            k_need.spec,
+            k_need.spec.clone(),
             NeedSpec::KvScoped {
                 scope: SharedScope::World,
                 max_bytes: kv_max,
@@ -161,7 +161,7 @@ proptest! {
 
         let s_need = &parsed.needs[&s_key];
         prop_assert_eq!(
-            s_need.spec,
+            s_need.spec.clone(),
             NeedSpec::EphemeralSessionScratch { max_bytes: scratch_max }
         );
 

@@ -111,7 +111,7 @@ proptest! {
             prop_assert!(findings.is_empty());
         } else {
             prop_assert_eq!(
-                findings,
+                findings.clone(),
                 vec![CeilingAuditFinding::PurityLevelExceedsDeclaration {
                     name: entry.name,
                     declared,

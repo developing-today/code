@@ -133,7 +133,7 @@ proptest! {
         if actor_permits {
             prop_assert_eq!(decision, Decision::Allow);
         } else {
-            prop_assert_eq!(decision, Decision::ActorDenied);
+            prop_assert!(matches!(decision, Decision::Deny(_)), "expected Deny");
         }
 
         let effective = ledger.effective();

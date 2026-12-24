@@ -95,8 +95,8 @@ proptest! {
         let mut defs = v1_tool_definitions();
         defs.push(ToolDefinition {
             name: FORBIDDEN_TOOL_NAMES[forbidden_idx].to_owned(),
-            description: "forbidden".to_owned(),
-            input_schema: serde_json::json!({"type": "object"}),
+            command: "forbidden".to_owned(),
+            ceiling: "forbidden".to_owned(),
         });
         prop_assert!(BridgeSession::start(&defs).is_err());
     }
@@ -106,14 +106,14 @@ proptest! {
         slug in "[a-z][a-z0-9-]{1,12}",
         removable in any::<bool>(),
     ) {
-        let origin = AttachOrigin::Runtime;
+        let origin = AttachOrigin::AdminRuntime;
         let policy = RemovabilityPolicy::default().with(origin, removable);
         prop_assert_eq!(policy.removable(origin), removable);
 
         let mut registry = McpAttachRegistry::new(policy);
         let target = format!("mcp:{slug}");
         let report = registry.attach([target.as_str()], origin, &PrefixResolver);
-        prop_assert_eq!(report.attached.len(), 1);
+        prop_assert_eq!(report.staged.len(), 1);
         prop_assert!(registry.has_staged());
 
         let snap = registry.begin_tick();

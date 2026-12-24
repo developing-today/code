@@ -17,8 +17,11 @@ fn pure_record() -> ResolutionRecord {
         library_version: "1.0.0".to_owned(),
         manifest_hash: "blake3:pure".to_owned(),
         source: ImportSource::Registry,
+        declared_only: false,
+        transitive_requirements: Vec::new(),
         checked_surface: Some(CheckedSurface {
             platform: "roc-world".to_owned(),
+            catalog_version: "2026-11".to_owned(),
         }),
         closure: vec![],
         outcome: ResolutionOutcome::Resolved,

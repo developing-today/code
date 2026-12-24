@@ -176,8 +176,8 @@ proptest! {
 
             let args = json!({ "n": payload_num, "cap": original });
             let out = gateway.call_route(&route, args.clone()).unwrap();
-            prop_assert_eq!(out["tool"], json!(original));
-            prop_assert_eq!(out["args"], args);
+            prop_assert_eq!(out["tool"].clone(), json!(original));
+            prop_assert_eq!(out["args"].clone(), args);
         }
 
         // Detach removes routes on the next tick and emits one list_changed once initialized.

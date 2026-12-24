@@ -13,14 +13,14 @@ use proptest::prelude::*;
 
 fn arb_scopes() -> impl Strategy<Value = WorldScopes> {
     let max_bits = WorldScopes::all_recognized().bits();
-    (0u8..=max_bits).prop_map(|b| {
+    (0u8..=max_bits).prop_map(move |b| {
         WorldScopes::from_bits(b & max_bits).expect("masked bits must be recognized")
     })
 }
 
 fn arb_powers() -> impl Strategy<Value = WorldPowers> {
     let max_bits = WorldPowers::all_recognized().bits();
-    (0u16..=max_bits).prop_map(|b| {
+    (0u16..=max_bits).prop_map(move |b| {
         WorldPowers::from_bits(b & max_bits).expect("masked bits must be recognized")
     })
 }

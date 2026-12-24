@@ -117,9 +117,19 @@ proptest! {
         }
 
         // Cross-check UsedCaps -> AppLevel derivation on the same child set.
-        let used = UsedCaps::certified_from(child_caps);
+        // Contract #25003: certified records are sealed by the analyzer, so
+        // the cross-check runs on the uncertified record the public
+        // constructor can mint and asserts it is not certified.
+        let used = UsedCaps::new(
+            child_caps,
+            false,
+            BTreeSet::from(["main".to_owned()]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
         let derived = derive_level(&used, &PROVIDER_REGISTRY);
-        prop_assert!(derived.certified);
+        prop_assert!(!derived.certified);
     }
 
     #[test]
@@ -130,7 +140,7 @@ proptest! {
     ) {
         let mut surfaces = WorkSurfaces::new("world-audit");
         let owner = SurfaceActor::owner("alice");
-        let registry = RoleRegistry::default();
+        let registry = RoleRegistry::new("world-audit");
 
         let mut def = BoardDefinition::starter("sprint");
         def.claim_lease_secs = lease_secs;

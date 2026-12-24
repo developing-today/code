@@ -31,7 +31,7 @@ fn board_item_create_claim_and_lease_expiry_roundtrip() {
             1_005,
         )
         .unwrap();
-    surfaces.claim(&reg, &owner, "backlog", id, 1_010).unwrap();
+    surfaces.claim(&reg, &owner, "backlog", id, 1, 1_010).unwrap();
     let expired = surfaces.expire_claims(1_050);
     assert_eq!(expired, vec![("backlog".to_owned(), id)]);
 }
@@ -81,7 +81,7 @@ fn append_only_document_refuses_replace_edit() {
             1_002,
         )
         .unwrap_err();
-    assert_eq!(err, SurfaceError::AppendOnly);
+    assert_eq!(err, SurfaceError::WrongModel);
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn document_review_transitions_state_and_edit_resets_to_draft() {
         .unwrap();
 
     surfaces
-        .review_document(&reg, &owner, "spec", ReviewState::Approved, 1_001)
+        .review_document(&reg, &owner, "spec", ReviewState::Approved, 1_001, 1_002)
         .unwrap();
     let view = surfaces.document(&reg, &owner, "spec", 1_002).unwrap();
     assert_eq!(view.review, ReviewState::Approved);

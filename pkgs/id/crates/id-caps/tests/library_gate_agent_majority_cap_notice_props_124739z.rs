@@ -180,7 +180,7 @@ proptest! {
             visitors.act(&reg, &human_key, &override_act, now + 3),
             Err(VisitorError::OwnerOnly)
         );
-        let agent_holder = SurfaceActor::Agent { key: agent_key };
+        let agent_holder = SurfaceActor::agent(id_caps::agent_delegation::AgentId(agent_key), "participant");
         let item_act = VisitorAct::Item {
             board: "main".to_owned(),
             item: 1,
@@ -259,7 +259,7 @@ proptest! {
             "2026-12-23T12:47:39Z",
         );
         let declared = BTreeSet::from(["chat.history".to_owned(), "http.fetch".to_owned()]);
-        let new_set = message_set(&PROVIDER_REGISTRY, &declared, &BTreeSet::new());
+        let new_set: std::collections::BTreeSet<String> = message_set(&PROVIDER_REGISTRY, &declared, &BTreeSet::new()).iter().map(|s| s.to_string()).collect();
         let diff = accepted.evaluate(&new_set);
         let notice = notice_for_diff(
             &world,

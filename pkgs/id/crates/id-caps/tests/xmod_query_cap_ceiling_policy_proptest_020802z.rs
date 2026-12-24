@@ -52,7 +52,7 @@ fn arb_origin() -> impl Strategy<Value = QueryOrigin> {
 }
 
 fn empty_query() -> Query {
-    Query::new(vec![], Profile::default())
+    Query { patterns: vec![], projection: vec![], limit: None, cursor: None }
 }
 
 fn rel_ceiling(seq: u64) -> FreshnessFrontier {
@@ -151,7 +151,7 @@ proptest! {
         now in 0u64..=100_000u64,
     ) {
         let q = empty_query();
-        let cap = QueryCap::issue(LogicalGraphId::new([7; 32]), &q, Frontier::empty(), expires_at);
+        let cap = QueryCap::issue(LogicalGraphId::new([7; 32]), &q, Frontier([0u8; 32]), expires_at);
         prop_assert_eq!(cap.is_expired(now), now >= expires_at);
 
         match cap.attenuate(requested) {

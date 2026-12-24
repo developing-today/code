@@ -62,7 +62,7 @@ proptest! {
             prop_assert!(parsed.is_ok());
             if let Ok((parsed_subject, parsed_record)) = parsed {
                 prop_assert_eq!(parsed_subject, subject);
-                prop_assert_eq!(parsed_record, record);
+                prop_assert_eq!(parsed_record, record.clone());
             }
 
             let pairing = record.pair_with_declared(&declared);

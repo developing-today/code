@@ -56,9 +56,9 @@ proptest! {
         garbage in prop::collection::vec(any::<u8>(), 0..16),
     ) {
         let persistence_policy = match policy_idx {
-            0 => PersistencePolicy::Persistent,
+            0 => PersistencePolicy::ReplicatedDurable,
             1 => PersistencePolicy::Ephemeral,
-            _ => PersistencePolicy::SnapshotOnly,
+            _ => PersistencePolicy::LocalDurable,
         };
         prop_assert_eq!(
             PersistencePolicy::from_name(persistence_policy.name()),
@@ -69,10 +69,7 @@ proptest! {
             format_version: WORLD_FACTS_FORMAT_VERSION,
             hash_algorithm: FACTS_HASH_ALGORITHM.to_owned(),
             world,
-            operator: ProviderIdentity {
-                key_bytes: key,
-                name: "op".to_owned(),
-            },
+            operator: ProviderIdentity(key),
             epoch,
             ruleset,
             exercised_capabilities: vec!["Ui".to_owned()],
@@ -101,17 +98,22 @@ proptest! {
             .into_iter()
             .enumerate()
             .map(|(idx, passed)| ConformanceCaseResult {
-                suite: ConformanceSuite::Core,
+                suite: ConformanceSuite::C1CapabilityHonesty,
                 id: format!("case-{idx}"),
                 passed,
                 detail: String::new(),
             })
             .collect();
+        let total = cases.len();
+        let passed = cases.iter().filter(|c| c.passed).count();
         let report = ConformanceReport {
-            cases,
-            all_passed: expected_all,
+            platform: "test".to_owned(),
+            total,
+            passed,
+            failed: total - passed,
+            results: cases,
         };
         prop_assert_eq!(report.all_passed(), expected_all);
-        prop_assert_eq!(report.by_suite(ConformanceSuite::Core).len(), report.cases.len());
+        prop_assert_eq!(report.by_suite(ConformanceSuite::C1CapabilityHonesty).len(), report.results.len());
     }
 }

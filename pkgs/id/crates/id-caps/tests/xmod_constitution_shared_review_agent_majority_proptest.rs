@@ -200,10 +200,10 @@ proptest! {
         prop_assert_eq!(dec_back, decision);
 
         // WorldProfile + ProfileStore + PresenceRoster seam.
-        let mut registry = RoleRegistry::new();
+        let mut registry = RoleRegistry::new("world-alpha");
         registry
             .upsert(starter_visitor_role(), "owner", 1)
-            .expect("register starter visitor role");
+            .decision.expect("register starter visitor role");
         let profile = if use_agent_majority {
             WorldProfile::agent_majority()
         } else {
@@ -228,6 +228,7 @@ proptest! {
         let mut roster = PresenceRoster::new("world-alpha");
         roster
             .enter(
+                &registry,
                 Entrant::Human {
                     key: human_key,
                     name: "Alice".to_owned(),

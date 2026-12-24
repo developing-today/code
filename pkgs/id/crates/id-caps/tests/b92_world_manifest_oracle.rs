@@ -24,7 +24,7 @@ fn parse_round_trip_and_plan_apply_converge_to_zero_diff() {
     assert!(!steps.is_empty());
     let changed = apply(&steps, &mut state).unwrap();
     assert!(changed > 0);
-    assert_eq!(state.seed, 42);
+    assert_eq!(state.seed, Some(42));
     assert!(plan(&manifest, &state).is_empty());
     assert!(diff(&manifest, &state).is_empty());
 }

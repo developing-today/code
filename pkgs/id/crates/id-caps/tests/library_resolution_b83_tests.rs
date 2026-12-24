@@ -8,7 +8,7 @@ use id_caps::library_resolution::{
 struct EmptyRegistry;
 
 impl ManifestRegistry for EmptyRegistry {
-    fn get(&self, _manifest_hash: &str) -> Option<RegistryEntry<'_>> {
+    fn entry(&self, _manifest_hash: &str) -> Option<RegistryEntry<'_>> {
         None
     }
 }

@@ -11,7 +11,7 @@ use id_core::signed_envelope::LogicalGraphId;
 #[test]
 fn query_cap_expiry_and_monotonic_attenuation() {
     let cap = QueryCap {
-        graph: LogicalGraphId([1u8; 32]),
+        graph: LogicalGraphId::new([1u8; 32]),
         query_digest: [2u8; 32],
         frontier_pin: Frontier([3u8; 32]),
         expires_at: 1_000,
@@ -39,28 +39,28 @@ fn query_path_cap_attenuation_enforces_subset_non_empty_and_expiry() {
     let d2 = [0x20u8; 32];
     let d3 = [0x30u8; 32];
     let cap = QueryPathCap {
-        graph: LogicalGraphId([4u8; 32]),
+        graph: LogicalGraphId::new([4u8; 32]),
         query_digests: BTreeSet::from([d1, d2]),
         frontier_pin: Frontier([5u8; 32]),
         expires_at: 500,
     };
 
     let sub = cap
-        .attenuate(BTreeSet::from([d1]), 400)
+        .attenuate(&[d1], 400)
         .expect("valid subset attenuation");
     assert_eq!(sub.query_digests, BTreeSet::from([d1]));
     assert_eq!(sub.expires_at, 400);
 
     assert_eq!(
-        cap.attenuate(BTreeSet::new(), 400),
+        cap.attenuate(&[], 400),
         Err(PathAttenuateError::EmptySubset)
     );
     assert_eq!(
-        cap.attenuate(BTreeSet::from([d3]), 400),
+        cap.attenuate(&[d3], 400),
         Err(PathAttenuateError::NotInSet { digest: d3 })
     );
     assert_eq!(
-        cap.attenuate(BTreeSet::from([d1]), 600),
+        cap.attenuate(&[d1], 600),
         Err(PathAttenuateError::LaterExpiry {
             cap_expires_at: 500,
             requested: 600,
@@ -71,7 +71,7 @@ fn query_path_cap_attenuation_enforces_subset_non_empty_and_expiry() {
 #[test]
 fn query_cap_error_classes_and_from_cap_conversion() {
     let single = QueryCap {
-        graph: LogicalGraphId([9u8; 32]),
+        graph: LogicalGraphId::new([9u8; 32]),
         query_digest: [8u8; 32],
         frontier_pin: Frontier([7u8; 32]),
         expires_at: 900,

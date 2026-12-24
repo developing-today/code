@@ -249,7 +249,7 @@ proptest! {
         let mut last_digest = None;
         for step in 1..=quota {
             let prov = ledger.authorize(&cap, &req, expires_at - 1).unwrap();
-            prop_assert_eq!(ledger.used(&cap.id), step);
+            prop_assert_eq!(ledger.used(&cap.grant), step);
             let d = prov.digest();
             if let Some(prev) = last_digest {
                 prop_assert_eq!(d, prev);
@@ -262,7 +262,7 @@ proptest! {
             ledger.authorize(&cap, &req, expires_at - 1),
             Err(CreationDenial::QuotaExhausted { .. })
         ), "expected expires_at");
-        prop_assert_eq!(ledger.used(&cap.id), quota);
+        prop_assert_eq!(ledger.used(&cap.grant), quota);
         prop_assert_eq!(ledger.exhaustion_events().len(), 1);
     }
 }

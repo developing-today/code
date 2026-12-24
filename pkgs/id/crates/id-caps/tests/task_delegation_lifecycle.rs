@@ -58,7 +58,7 @@ fn task_delegation_create_claim_transition_and_owner_release() {
         .unwrap();
     assert!(td.assignment("work", item_id).is_some());
 
-    let seen_ver = surfaces.board("work").unwrap().item(item_id).unwrap().version;
+    let seen_ver = surfaces.board(&registry, &owner, "work", 101).unwrap().items.iter().find(|i| i.id == item_id).unwrap().version;
     td.claim(
         &mut surfaces,
         &registry,
@@ -71,7 +71,7 @@ fn task_delegation_create_claim_transition_and_owner_release() {
     )
     .unwrap();
 
-    let ver_after_claim = surfaces.board("work").unwrap().item(item_id).unwrap().version;
+    let ver_after_claim = surfaces.board(&registry, &agent_actor, "work", 102).unwrap().items.iter().find(|i| i.id == item_id).unwrap().version;
     let ver_after_move = td
         .transition(
             &mut surfaces,

@@ -76,7 +76,7 @@ proptest! {
             prop_assert_eq!(agreement.matches_peer(&agreement), Ok(()));
 
             // Self-diff is strictly equivalent and auto-approved under default policy
-            let diff = diff_agreements(&agreement, &agreement);
+            let diff = diff_agreements(&agreement, &agreement, None);
             prop_assert!(diff.is_equivalent());
             prop_assert!(!diff.has_widening());
             prop_assert!(!diff.has_narrowing());
@@ -156,7 +156,7 @@ proptest! {
                 2,
             ),
         ) {
-            let diff = diff_agreements(&base_ag, &narrow_ag);
+            let diff = diff_agreements(&base_ag, &narrow_ag, None);
             prop_assert!(!diff.has_widening());
             prop_assert!(diff.is_strictly_narrower_or_equal());
 

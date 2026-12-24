@@ -189,7 +189,7 @@ proptest! {
             (unsafe_name.clone(), "sensitive".to_owned()),
         ];
         let filtered = filter_response_headers(
-            headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+            headers.iter().map(|(k, v)| (k.as_str(), v.as_bytes())),
         );
         prop_assert!(filtered.contains_key(safe_name));
         prop_assert!(!filtered.contains_key("set-cookie"));

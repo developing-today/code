@@ -1,8 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_caps::query_cap::{AttenuateError, QueryCap, QueryPathCap};
-use id_core::content_id::{ContentId, HashProfile};
-use id_core::graph::assertion::{StoredAssertion, Term, Triple};
+use id_core::id_shape::{ContentId, HashProfile};
+use id_core::graph::query::StoredAssertion;
+use id_core::graph::term::{Term, Triple};
 use id_core::graph::query::{Query, Snapshot, TermPattern, TriplePattern, Variable};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 

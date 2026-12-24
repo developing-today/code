@@ -26,7 +26,7 @@ fn sample_query(graph_byte: u8) -> Query {
 fn query_cap_attenuation_enforces_monotonic_expiry() {
     let g = LogicalGraphId::new([1; 32]);
     let q = sample_query(1);
-    let cap = QueryCap::issue(g, &q, Frontier::default(), 1_000);
+    let cap = QueryCap::issue(g, &q, Frontier([0u8; 32]), 1_000);
     assert!(!cap.is_expired(999));
     assert!(cap.is_expired(1_000));
 
@@ -45,13 +45,13 @@ fn query_cap_attenuation_enforces_monotonic_expiry() {
 fn query_path_cap_rejects_empty_sets_and_tracks_named_queries() {
     let g = LogicalGraphId::new([2; 32]);
     assert_eq!(
-        QueryPathCap::issue(g, &[], Frontier::default(), 500),
+        QueryPathCap::issue(g, &[], Frontier([0u8; 32]), 500),
         Err(PathIssueError::EmptyPathSet)
     );
 
     let q1 = sample_query(2);
     let q2 = sample_query(3);
-    let path_cap = QueryPathCap::issue(g, &[q1.clone()], Frontier::default(), 500).unwrap();
+    let path_cap = QueryPathCap::issue(g, &[q1.clone()], Frontier([0u8; 32]), 500).unwrap();
     assert!(path_cap.names(&q1));
     assert!(!path_cap.names(&q2));
     assert_eq!(

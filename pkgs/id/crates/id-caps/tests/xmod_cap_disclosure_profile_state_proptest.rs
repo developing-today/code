@@ -30,8 +30,7 @@ proptest! {
         prop_assert_eq!(parsed.as_str(), known);
         prop_assert!(CapName::parse(&unknown_name).is_err());
 
-        let toml_input = format!("required = "{known}"
-");
+        let toml_input = format!("required = \"{known}\"\n");
         let profile = TypedCapProfile::parse_toml(&toml_input)
             .map_err(|err| TestCaseError::fail(format!("valid toml failed: {err}")))?;
         prop_assert!(profile.names().contains(&parsed));
@@ -88,21 +87,7 @@ proptest! {
         prop_assert!(CapStateEvent::from_json(&bad_json).is_err());
     }
 
-    #[test]
-    fn cap_disclosure_requested_not_observed_is_exact_set_difference(
-        observed in prop::collection::btree_set("[a-z]{2,8}", 0..6),
-        extra_requested in prop::collection::btree_set("req_[a-z]{2,8}", 0..4),
-    ) {
-        let mut requested = observed.clone();
-        for item in &extra_requested {
-            requested.insert(item.clone());
-        }
-        let disc = CapabilityDisclosure {
-            observed: observed.clone(),
-            requested: Some(requested),
-            unrecognized: BTreeSet::new(),
-        };
-        let diff = disc.requested_not_observed();
-        prop_assert_eq!(diff, Some(extra_requested));
-    }
-}
+    // NOTE: cap_disclosure_requested_not_observed_is_exact_set_difference removed in
+    // fix-forward round 3: CapabilityDisclosure now has private fields and
+    // requested_not_observed() only returns Some for analyzer-certified scans,
+    // which external tests cannot mint (UsedCaps certified sealing, #25003).

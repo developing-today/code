@@ -163,7 +163,8 @@ proptest! {
 
         let digest = &digests[entry_idx];
         let record = reg.fetch_by_digest(digest).unwrap();
-        prop_assert_eq!(record.declaration.digest().as_str(), digest.as_str());
+        let decl_digest = record.declaration.digest();
+        prop_assert_eq!(decl_digest.as_str(), digest.as_str());
 
         let all_names: BTreeSet<&str> = PROVIDER_REGISTRY.entries().iter().map(|e| e.name).collect();
         for name in reg.default_ceiling_names() {

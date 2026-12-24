@@ -80,11 +80,12 @@ fn portal_audit_shapes_carry_stable_action_names() {
     let deliver = audit_for_deliver("w-a", "w-b", 128);
     let refusal = audit_for_refusal(
         PORTAL_SEND_ACTION,
-        "w-a",
-        "w-b",
         &PortalRefusal::SenderNotGranted {
             peer: "w-b".to_owned(),
         },
+        "w-a",
+        "w-b",
+        128,
     );
     assert_eq!(send.action, PORTAL_SEND_ACTION);
     assert_eq!(deliver.action, PORTAL_DELIVER_ACTION);

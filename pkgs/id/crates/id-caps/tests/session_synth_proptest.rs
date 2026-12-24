@@ -14,6 +14,7 @@ use id_caps::session_synth::{
     SessionSynthError, StorageAccessMode, StorageScopeKind, StorageScopePolicy,
     cli_terminal_platform_declaration, intersect_offer_sets, narrow_client_offers,
 };
+use id_caps::declaration::ProviderIdentity;
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
 
@@ -234,7 +235,7 @@ proptest! {
             Just("unregistered.cap.probe".to_owned()),
         ],
     ) {
-        let decl = cli_terminal_platform_declaration();
+        let decl = cli_terminal_platform_declaration(ProviderIdentity([7u8; 32]), 1, 1_700_000_000);
 
         // Disallowed name in client_param_ceilings must fail closed with DisallowedCapability.
         let bad_ceilings = offer_with(&bad_name, BTreeMap::new());

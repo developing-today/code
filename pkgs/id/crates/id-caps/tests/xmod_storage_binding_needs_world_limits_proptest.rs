@@ -109,7 +109,7 @@ proptest! {
             "journal".to_owned(),
             StorageNeed {
                 spec: NeedSpec::DurableJournal {
-                    scope: JournalScope::World,
+                    scope: JournalScope::WorldRun,
                     ordering: JournalOrdering::StrictChain,
                     max_entry_bytes: entry_bytes,
                     retention: Retention::Forever,
@@ -125,7 +125,7 @@ proptest! {
                     scope: SharedScope::World,
                     max_total_bytes: blob_total,
                     max_object_bytes: blob_total / 2,
-                    access: BlobAccess::World,
+                    access: BlobAccess::PrivateWorld,
                     range_read: range_read_needed,
                 },
                 required: true,
@@ -151,7 +151,7 @@ proptest! {
         stores.insert(
             "b_store".to_owned(),
             StorageStore {
-                backend: StoreBackend::IrohBlobs,
+                backend: StoreBackend::Iroh,
                 kinds: [NeedKind::BlobQuota].into_iter().collect(),
                 max_bytes: Some(blob_total),
                 durability: StoreDurability::SyncLocal,

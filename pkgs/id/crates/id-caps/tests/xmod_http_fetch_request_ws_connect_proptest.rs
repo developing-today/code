@@ -69,8 +69,8 @@ proptest! {
 
         let safe_name = SAFE_RESPONSE_HEADERS[0];
         let filtered = filter_response_headers([
-            (safe_name, hdr_val.as_str()),
-            (unsafe_hdr.as_str(), hdr_val.as_str()),
+            (safe_name, hdr_val.as_bytes()),
+            (unsafe_hdr.as_str(), hdr_val.as_bytes()),
         ]);
         prop_assert!(filtered.contains_key(safe_name));
         prop_assert!(!filtered.contains_key(&unsafe_hdr));

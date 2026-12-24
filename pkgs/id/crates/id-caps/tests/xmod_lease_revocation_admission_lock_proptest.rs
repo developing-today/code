@@ -130,13 +130,13 @@ proptest! {
 
         // Negating Scope or Lock is always rejected fail-closed.
         let bad_neg_scope = LockExpr::Not(Box::new(LockExpr::Scope("join".to_owned())));
-        prop_assert!(matches!(validate_lock(&bad_neg_scope), Err(LockError::NegatedSubjectAtom)));
+        prop_assert!(matches!(validate_lock(&bad_neg_scope), Err(LockError::NegatedPresentedFact)));
 
         let bad_neg_lock = LockExpr::Not(Box::new(LockExpr::Lock(LockRef {
             domain: "room:stage".to_owned(),
             verb,
         })));
-        prop_assert!(matches!(validate_lock(&bad_neg_lock), Err(LockError::NegatedSubjectAtom)));
+        prop_assert!(matches!(validate_lock(&bad_neg_lock), Err(LockError::NegatedPresentedFact)));
 
         // Valid Key lock passes.
         let ok_key = LockExpr::Key(hex);

@@ -52,8 +52,8 @@ fn valid_role_strategy() -> impl Strategy<Value = RoleDefinition> {
             )| {
                 let (lifetime_min_secs, lifetime_max_secs) =
                     if t1 <= t2 { (t1, t2) } else { (t2, t1) };
-                let ceiling = WorldScopes::from_bits_truncate(scope_raw);
-                let powers = WorldPowers::from_bits_truncate(power_raw);
+                let ceiling = WorldScopes::from_bits(scope_raw & WorldScopes::all_recognized().bits()).unwrap();
+                let powers = WorldPowers::from_bits(power_raw & WorldPowers::all_recognized().bits()).unwrap();
                 let replenishment = repl.map(|(every_secs, amount)| Replenishment {
                     every_secs,
                     amount,

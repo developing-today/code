@@ -123,8 +123,8 @@ proptest! {
         prop_assert!(child_tok.fits_account_quotas(&quotas));
 
         let chain = [root_tok, child_tok];
-        let window = LocalLeaseWindow::from_token(&lease, 100);
-        let fence = LeaseFence::new(lease.lease_id(), 1);
+        let window = LocalLeaseWindow::from_token(&lease, 100).unwrap();
+        let fence = LeaseFence::new(1);
         verify_chain(&chain, &root_pk, &lease, &grantor_pk, window, fence, 150, |_| false).unwrap();
 
         // Register into DrfScheduler and verify conservation across schedule + reclaim.
