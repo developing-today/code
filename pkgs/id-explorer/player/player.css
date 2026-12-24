@@ -2902,3 +2902,151 @@ body[data-cabinet="play"][data-midway="pacifism"] :is(.thumbstick, .direction-pa
     width: min(96%, 38dvh, 160px);
   }
 }
+
+/* Abyss shows the guest's current equipment and turn state above the controls. */
+#surface.abyss-surface .grid-canvas-art {
+  touch-action: none;
+  image-rendering: pixelated;
+}
+.abyss-panel,
+.abyss-hud {
+  display: grid;
+  gap: 6px;
+  margin: auto;
+  width: min(100%, 520px);
+  text-align: left;
+  white-space: normal;
+  font:
+    500 0.9rem / 1.25 system-ui,
+    sans-serif;
+  color: #e2eeff;
+  font-variant-numeric: tabular-nums;
+}
+.abyss-panel {
+  align-content: start;
+  max-height: min(46dvh, 34rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 5px 6px;
+  box-sizing: border-box;
+}
+.abyss-hero,
+.abyss-health,
+.abyss-entry,
+.abyss-stats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.abyss-hero {
+  color: #ffda88;
+  flex-wrap: wrap;
+}
+.abyss-panel .abyss-hero {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #0b1a2f;
+}
+.abyss-class {
+  min-height: 42px;
+  min-width: 0;
+  max-width: 100%;
+  color: #82edd6;
+  padding: 4px;
+  font-size: 0.82rem;
+}
+.abyss-health progress {
+  min-width: 0;
+  flex: 1;
+  accent-color: #78e8be;
+}
+.abyss-stats {
+  color: #a5e5ff;
+  font-size: clamp(0.72rem, 3.5vw, 0.89rem);
+  flex-wrap: wrap;
+}
+.abyss-panel p,
+.abyss-panel small,
+.abyss-rating {
+  margin: 2px 0;
+  font-size: 0.8rem;
+  color: #a8c0e4;
+}
+.abyss-panel .abyss-notice {
+  color: #82edd6;
+}
+.abyss-entry {
+  background: #152b45;
+  border-radius: 10px;
+  padding: 5px 8px;
+  overflow-wrap: anywhere;
+}
+.abyss-entry > div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+#surface .abyss-panel button {
+  padding: 6px 9px;
+  margin: 0;
+  font-size: 0.84rem;
+}
+#surface .abyss-panel button[data-armed] {
+  background: #7d3440;
+}
+.abyss-section {
+  color: #ffda88;
+  padding-top: 4px;
+}
+
+#surface .wire-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 42rem;
+}
+#surface .wire-form :is(label, input, select) {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+#surface .wire-form label {
+  display: grid;
+  gap: 5px;
+  align-content: end;
+}
+#surface .wire-form :is(input, select) {
+  min-height: 46px;
+  padding: 6px;
+  font-size: 1rem;
+}
+#surface .wire-length {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3.6rem;
+  align-items: end;
+  gap: 4px;
+  min-width: 0;
+}
+#surface .wire-form :is(button, output) {
+  grid-column: 1 / -1;
+}
+#surface .wire-form button {
+  min-height: 46px;
+  background: var(--accent);
+  color: var(--bg);
+}
+#surface .wire-result {
+  font-weight: 650;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+#surface .wire-error {
+  color: var(--text);
+}
+@media (max-width: 340px) {
+  #surface .wire-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -2,7 +2,7 @@
 // services, navigation targets and player IDs are all chosen by this host.
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
-import { formInput, toolbarForm } from "./forms.mjs";
+import { formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
 import { loadChecklistLocalization } from "./checklist-localization.mjs";
 import { renderVault, confirmVaultSave, forgetVaultDrafts } from "./vault.mjs";
@@ -46,7 +46,7 @@ import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
-import { createGridCanvas, usesPuzzleDeck, abyssPanelActions, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
+import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -302,7 +302,7 @@ const surface = $("surface");
 const game = midway.get(id);
 const classic = classics.get(id);
 const playable = game || classic;
-const dedicatedUtilityApps = new Set(["obsidian", "checklist", "todo", "notebook"]);
+const dedicatedUtilityApps = new Set(["awg-wire-drop", "obsidian", "checklist", "todo", "notebook"]);
 const nonGameUtilityApps = new Set([...dedicatedUtilityApps, "coffee-brew-ratio", "race-pace-splits"]);
 const isDedicatedUtility = dedicatedUtilityApps.has(id);
 const isNonGameUtility = nonGameUtilityApps.has(id);
@@ -844,8 +844,23 @@ function controls(kind) {
     const shortcut = key === " " ? "Space" : key;
     if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
     if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
-    b.onclick = () => {
+    // After a swipe, some touch browsers suppress the next compatibility
+    // click. Activate the Abyss pad on a release inside its button, and
+    // swallow only the duplicate click for that physical touch.
+    let touched=false;
+    if(id==="abyss-ledger"){
+      b.onpointerdown=()=>{touched=false};
+      b.onpointerup=e=>{
+        if(e.pointerType!=="touch" || !e.isPrimary)return;
+        const rect=b.getBoundingClientRect();
+        if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
+        touched=true;
+        b.click();
+      };
+    }
+    b.onclick = event => {
       if (id==="abyss-ledger") {
+        if(touched&&event?.detail){touched=false;return}
         if (key==="commands") {
           $("line").hidden=!$("line").hidden;
           if (!$("line").hidden) $("command").focus();
@@ -1401,7 +1416,13 @@ function settle() {
   }
 }
 
+let wireDraft;
 function submit(payload) {
+  if(id==="awg-wire-drop" && payload?.form_id==="calculate" && payload.kind==="submit"){
+    wireDraft=payload.values;
+    input(wireEnvelope(wireDraft));
+    return;
+  }
   input(formInput(id,payload));
 }
 
@@ -1625,6 +1646,13 @@ function paint(preserve = false, steering = false) {
     // through every input, including when a finger is being dragged.
     const raw=app.recordsRaw();
     const state=JSON.parse(raw);
+    // Asteroids records count incoming threats but only its snapshot
+    // has their exact positions. Leave scoring and replay records intact.
+    if (id==="asteroids" && (state.ufo_active || state.ufo_shots_count)) {
+      const {ufo,ufo_shots}=JSON.parse(app.snapshot());
+      state.ufo=ufo;
+      state.ufo_shots=ufo_shots;
+    }
     pilot?.report(state);
     const over=state.phase==="lost";
     if (over!==document.body.hasAttribute("data-flight-over")) {
@@ -1668,6 +1696,10 @@ function paint(preserve = false, steering = false) {
   }
   if (!view) throw new Error("Empty view");
   const parsed = parseView(view);
+  if(id==="awg-wire-drop" && preserve && !wireDraft){
+    const form=surface.querySelector(".wire-form");
+    if(form)wireDraft=Object.fromEntries(new FormData(form));
+  }
   const kind = renderSurface(surface,parsed,{
     onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
@@ -1727,6 +1759,10 @@ function paint(preserve = false, steering = false) {
       ? [restartBtn.textContent]
       : [];
     dedupeSemanticSurface(surface, id, { externalActionLabels });
+    if(id==="awg-wire-drop"){
+      wireCalculator(surface,wireDraft);
+      wireDraft=undefined;
+    }
     if (id === "pastebin" && pasteFormOpen) mountPastebinComposer(false);
   }
   if (id === "chip8") {
@@ -1815,14 +1851,9 @@ function paint(preserve = false, steering = false) {
       if (id==="abyss-ledger") {
         const stairs=$("keys").querySelector('[data-key="stairs"]');
         if (stairs) stairs.textContent="To stairs";
-        for (const [key,label] of abyssPanelActions(rawText)) {
-          const action=document.createElement("button");
-          action.textContent=label;
-          action.onclick=()=>input(key);
-          surface.append(action);
-        }
       }
-      if (preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated, ()=>app.snapshot())) {
+      const panel=id==="abyss-ledger" && illustrated && abyssPanel(surface,rawText,rec,input);
+      if (panel || preEl && gridCanvas(preEl, parsed.text || view, rec, illustrated, ()=>app.snapshot())) {
         $("graphics").hidden = false;
       }
     }
@@ -3182,6 +3213,9 @@ if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
 surface.onkeydown = e=>{
   if (replayActive || pilot || e.defaultPrevented) return; // A held-key controller handled this press.
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
+  if (id==="abyss-ledger" && (e.key==="Escape" || e.key==="m")) {
+    e.preventDefault();input("map");return;
+  }
   // The shell focuses the surface on launch and after a move. Let the
   // interactive board receive the first key without a preliminary click.
   if (usesPuzzleDeck(id)) {

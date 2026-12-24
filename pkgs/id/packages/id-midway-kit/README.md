@@ -131,6 +131,11 @@ when the game's snapshot changes, and `ERR: move refused <line>` when it
 does not. The game needs `init`, `update`, `records` and `snapshot`. Its
 model is `{ game, reply }`.
 
+`Inspect.stdio_status(game, app_id, summary, status)` is the same kind of
+adapter for live games: `READY` and `BYE` end in `summary(state)`, `view`
+shows the board, `records` and `state` show the records, and any other line
+is player 1's input answered with `OK <status(next)>`.
+
 ## Small rules
 
 - `Record.level_name(difficulty)` is the word a game shows for its level:
