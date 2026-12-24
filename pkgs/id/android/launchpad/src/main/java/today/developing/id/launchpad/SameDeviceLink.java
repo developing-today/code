@@ -35,7 +35,8 @@ final class SameDeviceLink {
     private static final Pattern HEX_64 = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern USER_ID = Pattern.compile("u-[0-9a-f]{64}");
     private static final Pattern UNSAFE_TEXT = Pattern.compile(
-            "[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFFFD]");
+            "[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\u061C\\u200B\\u200E\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF\\uFFFD]");
+    private static final Pattern ERROR_CODE = Pattern.compile("[a-z0-9_.-]{1,64}");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     private static final Set<String> VALID_RELATIONS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "same_person", "device", "alt", "backup", "supersedes", "superseded_by", "bot", "org", "related")));
@@ -91,11 +92,23 @@ final class SameDeviceLink {
         final int status;
         final String body;
         final String error;
+        final String errorCode;
+        final String errorMessage;
 
         HttpResult(int status, String body, String error) {
+            this(status, body, error, parseErrorCode(body), parseErrorMessage(body));
+        }
+
+        HttpResult(int status, String body, String error, String errorCode, String errorMessage) {
             this.status = status;
             this.body = body;
             this.error = error;
+            this.errorCode = errorCode == null ? "" : errorCode;
+            this.errorMessage = errorMessage == null ? "" : errorMessage;
+        }
+
+        boolean isStepUpRequired() {
+            return status == 409 && "step_up_required".equals(errorCode);
         }
     }
 
@@ -127,7 +140,35 @@ final class SameDeviceLink {
         value = UNSAFE_TEXT.matcher(value).replaceAll("");
         value = WHITESPACE.matcher(value).replaceAll(" ").trim();
         if (value.isEmpty()) return fallback;
-        return value.length() > maxLen ? value.substring(0, maxLen).trim() : value;
+        if (maxLen <= 0) return fallback;
+        if (value.codePointCount(0, value.length()) <= maxLen) return value;
+        int end = value.offsetByCodePoints(0, maxLen);
+        return value.substring(0, end).trim();
+    }
+
+    static String parseErrorCode(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > MAX_RESPONSE_BYTES) return "";
+        try {
+            JSONObject obj = new JSONObject(raw);
+            String code = optString(obj, "code");
+            if (code == null) return "";
+            String trimmed = code.trim();
+            return ERROR_CODE.matcher(trimmed).matches() ? trimmed : "";
+        } catch (JSONException malformed) {
+            return "";
+        }
+    }
+
+    static String parseErrorMessage(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > MAX_RESPONSE_BYTES) return "";
+        try {
+            JSONObject obj = new JSONObject(raw);
+            String msg = optString(obj, "error");
+            if (msg == null) msg = optString(obj, "message");
+            return sanitizeDisplay(msg, 200, "");
+        } catch (JSONException malformed) {
+            return "";
+        }
     }
 
     static String buildPreviewRequest(String ticket) {
@@ -177,17 +218,18 @@ final class SameDeviceLink {
             Object nonceObj = obj.opt("approvalNonce");
             Object expObj = obj.opt("expiresAt");
             if (!(srcObj instanceof String) || !(tgtObj instanceof String)
-                    || !(nonceObj instanceof String) || !(expObj instanceof Number)) {
+                    || !(nonceObj instanceof String)) {
                 return null;
             }
+            Long expiresAt = parseStrictEpochMs(expObj);
+            if (expiresAt == null || expiresAt <= nowMs) return null;
             String sourceId = (String) srcObj;
             String targetId = (String) tgtObj;
             String nonce = (String) nonceObj;
-            long expiresAt = ((Number) expObj).longValue();
             if (!isValidUserId(sourceId) || !isValidUserId(targetId) || sourceId.equals(targetId)) {
                 return null;
             }
-            if (!isValidNonce(nonce) || expiresAt <= nowMs) return null;
+            if (!isValidNonce(nonce)) return null;
             String sourceAlias = sanitizeDisplay(optString(obj, "sourceAlias"), MAX_DISPLAY_CHARS, "Account");
             String targetAlias = sanitizeDisplay(optString(obj, "targetAlias"), MAX_DISPLAY_CHARS, "Account");
             String sourceLabel = sanitizeDisplay(optString(obj, "sourceLabel"), MAX_DISPLAY_CHARS, "");
@@ -196,6 +238,26 @@ final class SameDeviceLink {
         } catch (JSONException malformed) {
             return null;
         }
+    }
+
+    private static Long parseStrictEpochMs(Object expObj) {
+        if (expObj instanceof Long) {
+            long value = (Long) expObj;
+            return value > 0 ? value : null;
+        }
+        if (expObj instanceof Integer) {
+            long value = (Integer) expObj;
+            return value > 0 ? value : null;
+        }
+        if (expObj instanceof java.math.BigInteger) {
+            try {
+                long value = ((java.math.BigInteger) expObj).longValueExact();
+                return value > 0 ? value : null;
+            } catch (ArithmeticException overflow) {
+                return null;
+            }
+        }
+        return null;
     }
 
     static boolean isApproveSuccess(String raw) {

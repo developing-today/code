@@ -9,6 +9,8 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.CookieManager;
@@ -29,11 +31,13 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URL;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.HttpsURLConnection;
 
@@ -54,6 +58,8 @@ final class AppDownloads {
     private static final int CONNECT_TIMEOUT_MS = 10_000;
     private static final int READ_TIMEOUT_MS = 30_000;
     private static final int MAX_CONCURRENT_STREAMS = 4;
+    private static final int MAX_QUEUED_JOBS = 8;
+    private static final long STREAM_IDLE_TTL_MS = 5 * 60 * 1000L;
 
     private static final String JS_SHIM_TEMPLATE =
             "(() => {"
@@ -62,7 +68,72 @@ final class AppDownloads {
             + " const OFFLINE_ONLY = %s;"
             + " let port = null, seq = 0;"
             + " const pending = new Map();"
+            + " const inFlightBlobs = new Map();"
             + " const nextId = () => ++seq;"
+            + " const rejectPending = (reason) => {"
+            + "   const err = reason instanceof Error ? reason : new Error(String(reason || 'Download bridge closed.'));"
+            + "   err.__idNativeReported = true;"
+            + "   for (const waiter of pending.values()) waiter.reject(err);"
+            + "   pending.clear();"
+            + " };"
+            + " const reportError = (err, id) => {"
+            + "   const message = err && err.message ? String(err.message) : String(err || 'Download failed.');"
+            + "   try { console.error('[idNativeDownload]', message); } catch (_) {}"
+            + "   if (err && err.__idNativeReported) return;"
+            + "   if (port) {"
+            + "     try {"
+            + "       port.postMessage(JSON.stringify({op:'error', id: id > 0 ? id : nextId(), message: message.slice(0, 200)}));"
+            + "     } catch (_) {}"
+            + "   }"
+            + " };"
+            + " const isBlobUrl = (s) => typeof s === 'string' && s.length >= 5 && s.slice(0, 5).toLowerCase() === 'blob:';"
+            + " const isDataUrl = (s) => typeof s === 'string' && s.length >= 5 && s.slice(0, 5).toLowerCase() === 'data:';"
+            + " const isDownloadHref = (s) => {"
+            + "   if (typeof s !== 'string' || !s) return false;"
+            + "   try { return new URL(s, location.href).pathname.toLowerCase().endsWith('.download'); }"
+            + "   catch (_) { return false; }"
+            + " };"
+            + " const origRevokeObjectURL = typeof URL === 'function' && typeof URL.revokeObjectURL === 'function'"
+            + "   ? URL.revokeObjectURL.bind(URL) : null;"
+            + " if (origRevokeObjectURL) {"
+            + "   URL.revokeObjectURL = function(url) {"
+            + "     const key = typeof url === 'string' ? url : '';"
+            + "     const entry = inFlightBlobs.get(key);"
+            + "     if (entry) { entry.revoked = true; return; }"
+            + "     return origRevokeObjectURL(url);"
+            + "   };"
+            + " }"
+            + " const trackBlob = (blobUrl) => {"
+            + "   let entry = inFlightBlobs.get(blobUrl);"
+            + "   if (!entry) {"
+            + "     entry = { count: 0, revoked: false, timer: null };"
+            + "     inFlightBlobs.set(blobUrl, entry);"
+            + "   }"
+            + "   entry.count++;"
+            + "   if (!entry.timer) {"
+            + "     entry.timer = setTimeout(() => {"
+            + "       const cur = inFlightBlobs.get(blobUrl);"
+            + "       if (cur) {"
+            + "         inFlightBlobs.delete(blobUrl);"
+            + "         if (cur.revoked && origRevokeObjectURL) {"
+            + "           try { origRevokeObjectURL(blobUrl); } catch (_) {}"
+            + "         }"
+            + "       }"
+            + "     }, 15000);"
+            + "   }"
+            + "   return () => {"
+            + "     const cur = inFlightBlobs.get(blobUrl);"
+            + "     if (!cur) return;"
+            + "     cur.count--;"
+            + "     if (cur.count <= 0) {"
+            + "       if (cur.timer) clearTimeout(cur.timer);"
+            + "       inFlightBlobs.delete(blobUrl);"
+            + "       if (cur.revoked && origRevokeObjectURL) {"
+            + "         try { origRevokeObjectURL(blobUrl); } catch (_) {}"
+            + "       }"
+            + "     }"
+            + "   };"
+            + " };"
             + " const send = (msg) => {"
             + "   if (!port) return Promise.reject(new Error('Download bridge unavailable.'));"
             + "   return new Promise((resolve, reject) => {"
@@ -98,46 +169,87 @@ final class AppDownloads {
             + "     throw err;"
             + "   }"
             + " };"
+            + " const saveBlobUrl = (blobUrl, name) => {"
+            + "   if (!port || !isBlobUrl(blobUrl)) return false;"
+            + "   const release = trackBlob(blobUrl);"
+            + "   fetch(blobUrl).then((r) => {"
+            + "     if (!r.ok) throw new Error('Could not read blob download.');"
+            + "     return r.blob();"
+            + "   }).then((b) => saveBlob(b, name || '', b.type))"
+            + "     .catch((e) => reportError(e, 0))"
+            + "     .finally(release);"
+            + "   return true;"
+            + " };"
             + " const saveDataUrl = (dataUrl, name) => {"
             + "   const id = nextId();"
             + "   return send({op:'saveDataUrl', id, name: String(name || 'download'), dataUrl: String(dataUrl || '')});"
+            + " };"
+            + " const saveBase64 = async (b64, name, mime) => {"
+            + "   if (typeof b64 !== 'string') throw new Error('Invalid base64 download.');"
+            + "   const compact = b64.replace(/\\s+/g, '');"
+            + "   if ((compact.length & 3) !== 0) throw new Error('Malformed base64 download.');"
+            + "   const pad = compact.endsWith('==') ? 2 : (compact.endsWith('=') ? 1 : 0);"
+            + "   const byteLen = compact.length === 0 ? 0 : Math.floor(compact.length / 4) * 3 - pad;"
+            + "   const maxBytes = 16 * 1024 * 1024;"
+            + "   if (byteLen < 0 || byteLen > maxBytes) throw new Error('Download exceeds 16 MiB limit.');"
+            + "   const id = nextId();"
+            + "   const type = typeof mime === 'string' && mime ? mime : 'application/octet-stream';"
+            + "   await send({op:'start', id, name: String(name || 'download'), mime: type, totalBytes: byteLen});"
+            + "   const chunkChars = 256 * 1024;"
+            + "   try {"
+            + "     for (let offset = 0; offset < compact.length; offset += chunkChars) {"
+            + "       await send({op:'chunk', id, data: compact.slice(offset, offset + chunkChars)});"
+            + "     }"
+            + "     return await send({op:'finish', id});"
+            + "   } catch (err) {"
+            + "     try { port && port.postMessage(JSON.stringify({op:'abort', id})); } catch (_) {}"
+            + "     throw err;"
+            + "   }"
             + " };"
             + " const saveUrl = (url, name) => {"
             + "   if (OFFLINE_ONLY) return Promise.reject(new Error('HTTP downloads unavailable offline.'));"
             + "   const id = nextId();"
             + "   return send({op:'saveUrl', id, url: String(url || ''), name: name ? String(name) : undefined});"
             + " };"
+            + " const downloadUrl = (url, name, mime) => saveUrl(url, name);"
+            + " window.addEventListener('pagehide', () => rejectPending('Page navigated away.'));"
             + " window.addEventListener('message', (event) => {"
-            + "   if (port || event.data !== 'id.downloads/v1' || !event.ports || event.ports.length !== 1) return;"
+            + "   if (event.data !== 'id.downloads/v1' || !event.ports || event.ports.length !== 1) return;"
             + "   if (event.source !== null && event.source !== window) return;"
             + "   if (event.origin && event.origin !== 'null' && event.origin !== location.origin) return;"
-            + "   port = event.ports[0];"
+            + "   const nextPort = event.ports[0];"
+            + "   if (port && port !== nextPort) {"
+            + "     try { port.onmessage = null; port.onmessageerror = null; port.close(); } catch (_) {}"
+            + "     rejectPending('Download bridge replaced.');"
+            + "   }"
+            + "   port = nextPort;"
+            + "   port.onmessageerror = () => rejectPending('Download bridge message error.');"
             + "   port.onmessage = ({data}) => {"
             + "     let msg; try { msg = JSON.parse(data); } catch (_) { return; }"
             + "     const waiter = pending.get(msg && msg.id);"
             + "     if (!waiter) return;"
             + "     pending.delete(msg.id);"
             + "     if (msg.status === 'ok' || msg.status === 'ack' || msg.status === 'cancelled') waiter.resolve(msg);"
-            + "     else waiter.reject(new Error(msg.error || 'Download failed.'));"
+            + "     else { const err = new Error(msg.error || 'Download failed.'); err.__idNativeReported = true; waiter.reject(err); }"
             + "   };"
             + " });"
-            + " window.idNativeDownload = { saveBlob, saveDataUrl, saveUrl };"
+            + " window.idNativeDownload = { saveBlob, saveDataUrl, saveUrl, downloadUrl, saveBase64 };"
+            + " window.__idNativeSaveBlobUrl = saveBlobUrl;"
             + " const maybeIntercept = (href, downloadAttr) => {"
             + "   if (!port || typeof href !== 'string' || !href) return false;"
-            + "   if (href.startsWith('blob:')) {"
-            + "     fetch(href).then(r => r.blob()).then(b => saveBlob(b, downloadAttr || '', b.type)).catch(() => {});"
-            + "     return true;"
+            + "   if (isBlobUrl(href)) {"
+            + "     return saveBlobUrl(href, downloadAttr || '');"
             + "   }"
-            + "   if (href.startsWith('data:')) {"
-            + "     saveDataUrl(href, downloadAttr || '').catch(() => {});"
+            + "   if (isDataUrl(href)) {"
+            + "     saveDataUrl(href, downloadAttr || '').catch((e) => reportError(e, 0));"
             + "     return true;"
             + "   }"
             + "   if (!OFFLINE_ONLY) {"
             + "     try {"
             + "       const u = new URL(href, location.href);"
             + "       if (u.origin === location.origin && u.protocol === 'https:'"
-            + "           && (u.pathname.endsWith('.download') || downloadAttr !== null)) {"
-            + "         saveUrl(u.href, downloadAttr || undefined).catch(() => {});"
+            + "           && (u.pathname.toLowerCase().endsWith('.download') || downloadAttr !== null)) {"
+            + "         saveUrl(u.href, downloadAttr || undefined).catch((e) => reportError(e, 0));"
             + "         return true;"
             + "       }"
             + "     } catch (_) {}"
@@ -148,9 +260,11 @@ final class AppDownloads {
             + "   const a = event.target && event.target.closest ? event.target.closest('a[href]') : null;"
             + "   if (!a) return;"
             + "   const rawHref = a.getAttribute('href') || '';"
+            + "   const resolved = a.href || rawHref;"
             + "   const dl = a.hasAttribute('download') ? (a.getAttribute('download') || '') : null;"
-            + "   if ((dl !== null || rawHref.endsWith('.download') || rawHref.startsWith('blob:') || rawHref.startsWith('data:'))"
-            + "       && maybeIntercept(a.href || rawHref, dl)) {"
+            + "   if ((dl !== null || isBlobUrl(rawHref) || isDataUrl(rawHref) || isBlobUrl(resolved) || isDataUrl(resolved)"
+            + "       || (!OFFLINE_ONLY && isDownloadHref(resolved)))"
+            + "       && maybeIntercept(resolved, dl)) {"
             + "     event.preventDefault();"
             + "     event.stopPropagation();"
             + "   }"
@@ -158,9 +272,11 @@ final class AppDownloads {
             + " const origClick = HTMLAnchorElement.prototype.click;"
             + " HTMLAnchorElement.prototype.click = function() {"
             + "   const rawHref = this.getAttribute('href') || '';"
+            + "   const resolved = this.href || rawHref;"
             + "   const dl = this.hasAttribute('download') ? (this.getAttribute('download') || '') : null;"
-            + "   if ((dl !== null || rawHref.startsWith('blob:') || rawHref.startsWith('data:') || (!OFFLINE_ONLY && rawHref.includes('.download')))"
-            + "       && maybeIntercept(this.href || rawHref, dl)) {"
+            + "   if ((dl !== null || isBlobUrl(rawHref) || isDataUrl(rawHref) || isBlobUrl(resolved) || isDataUrl(resolved)"
+            + "       || (!OFFLINE_ONLY && isDownloadHref(resolved)))"
+            + "       && maybeIntercept(resolved, dl)) {"
             + "     return;"
             + "   }"
             + "   return origClick.apply(this, arguments);"
@@ -175,14 +291,17 @@ final class AppDownloads {
         final File tempFile;
         OutputStream out;
         long bytesWritten;
+        long lastActivityMs;
 
-        PendingStream(int id, String name, String mime, long declaredBytes, File tempFile, OutputStream out) {
+        PendingStream(int id, String name, String mime, long declaredBytes, File tempFile,
+                      OutputStream out, long nowMs) {
             this.id = id;
             this.name = name;
             this.mime = mime;
             this.declaredBytes = declaredBytes;
             this.tempFile = tempFile;
             this.out = out;
+            this.lastActivityMs = nowMs;
         }
 
         void closeQuietly() {
@@ -214,10 +333,17 @@ final class AppDownloads {
     private final Activity activity;
     private final boolean offlineOnly;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final HandlerThread workerThread;
+    private final Handler workerHandler;
+    private final Object streamsLock = new Object();
     private final Map<Integer, PendingStream> streams = new HashMap<>();
-    private WebMessagePort port;
-    private String boundOrigin;
-    private String currentUserAgent;
+    private final AtomicInteger queuedJobs = new AtomicInteger(0);
+    private volatile WebMessagePort port;
+    private volatile String boundOrigin;
+    private volatile String activePageUrl;
+    private volatile String currentUserAgent;
+    private volatile boolean destroyed;
+    private volatile int attachGeneration;
     private volatile PendingSave pendingPicker;
     private int nextPickerCode = PICKER_MIN;
     private AlertDialog doneDialog;
@@ -225,12 +351,17 @@ final class AppDownloads {
     AppDownloads(Activity activity, boolean offlineOnly) {
         this.activity = activity;
         this.offlineOnly = offlineOnly;
+        this.workerThread = new HandlerThread("id-downloads");
+        this.workerThread.start();
+        this.workerHandler = new Handler(this.workerThread.getLooper());
+        final long initTimeMs = System.currentTimeMillis();
+        this.workerHandler.post(() -> sweepOrphanTempFiles(initTimeMs));
     }
 
     boolean accepts(String url) {
         if (url == null) return false;
         if (offlineOnly) return url.startsWith(OfflineAssets.ROOT);
-        return HostedLinks.page(url) && !HostedLinks.handoff(url);
+        return HostedLinks.page(url) && !HostedLinks.handoff(url) && !HostedLinks.hasApproveLinkParam(url);
     }
 
     private String resolveOrigin(String url) {
@@ -239,31 +370,86 @@ final class AppDownloads {
     }
 
     void attach(WebView view, String url) {
-        if (view == null || url == null || !accepts(url) || !url.equals(view.getUrl()) || port != null) return;
-        String origin = resolveOrigin(url);
+        if (destroyed || view == null || url == null || !accepts(url) || !url.equals(view.getUrl())) return;
+        final String origin = resolveOrigin(url);
         if (origin == null) return;
+        final int gen = ++attachGeneration;
+        final String safeUrl = url;
+        activePageUrl = safeUrl;
         try {
             currentUserAgent = view.getSettings().getUserAgentString();
             String shim = String.format(Locale.ROOT, JS_SHIM_TEMPLATE, offlineOnly ? "true" : "false");
-            view.evaluateJavascript(shim, null);
-            WebMessagePort[] pair = view.createWebMessageChannel();
-            if (pair == null || pair.length < 2 || pair[0] == null || pair[1] == null) return;
-            port = pair[0];
-            boundOrigin = origin;
-            port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
-                @Override public void onMessage(WebMessagePort sender, WebMessage message) {
-                    if (pair[0] != port || message == null || !accepts(view.getUrl())) return;
-                    receive(message.getData());
+            view.evaluateJavascript(shim, value -> {
+                if (destroyed || gen != attachGeneration || !safeUrl.equals(view.getUrl())) return;
+                try {
+                    WebMessagePort[] pair = view.createWebMessageChannel();
+                    if (pair == null || pair.length < 2 || pair[0] == null || pair[1] == null) return;
+                    replacePort(pair[0], origin);
+                    final WebMessagePort localPort = pair[0];
+                    localPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                        @Override public void onMessage(WebMessagePort sender, WebMessage message) {
+                            if (destroyed || sender != port || message == null) return;
+                            String pageUrl = activePageUrl;
+                            String expectedOrigin = boundOrigin;
+                            if (!accepts(pageUrl) || expectedOrigin == null
+                                    || !expectedOrigin.equals(resolveOrigin(pageUrl))) {
+                                return;
+                            }
+                            receive(message.getData());
+                        }
+                    }, workerHandler);
+                    view.postWebMessage(
+                            new WebMessage(DownloadPolicy.BRIDGE_PROTOCOL, new WebMessagePort[]{pair[1]}),
+                            Uri.parse(origin));
+                } catch (RuntimeException unsupported) {
+                    detach();
                 }
             });
-            view.postWebMessage(new WebMessage(DownloadPolicy.BRIDGE_PROTOCOL, new WebMessagePort[]{pair[1]}),
-                    Uri.parse(origin));
         } catch (RuntimeException unsupported) {
             detach();
         }
     }
 
+    void triggerBlobUrl(WebView view, String blobUrl) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed() || destroyed) return;
+        if (view == null || blobUrl == null || !blobUrl.regionMatches(true, 0, "blob:", 0, 5)) {
+            toast("Download could not start. Reload the page and try again.");
+            return;
+        }
+        if (port == null) {
+            toast("Download could not start. Reload the page and try again.");
+            return;
+        }
+        String quoted = JSONObject.quote(blobUrl);
+        String script = "(() => {"
+                + " const url = " + quoted + ";"
+                + " if (typeof window.__idNativeSaveBlobUrl === 'function') return window.__idNativeSaveBlobUrl(url);"
+                + " return false;"
+                + "})()";
+        try {
+            view.evaluateJavascript(script, result -> {
+                if (!"true".equals(result)) {
+                    toast("Download could not start. Reload the page and try again.");
+                }
+            });
+        } catch (RuntimeException unavailable) {
+            toast("Download could not start. Reload the page and try again.");
+        }
+    }
+
+    private void replacePort(WebMessagePort next, String origin) {
+        abortAllStreams();
+        WebMessagePort old = port;
+        port = next;
+        boundOrigin = origin;
+        if (old != null && old != next) {
+            try { old.close(); } catch (RuntimeException ignored) {}
+        }
+    }
+
     void detach() {
+        ++attachGeneration;
+        activePageUrl = null;
         abortAllStreams();
         WebMessagePort old = port;
         port = null;
@@ -274,12 +460,14 @@ final class AppDownloads {
     }
 
     void destroy() {
+        destroyed = true;
         detach();
         dismissDialog();
         PendingSave pending = pendingPicker;
         pendingPicker = null;
         if (pending != null) deleteQuietly(pending.tempFile);
         io.shutdownNow();
+        workerThread.quitSafely();
     }
 
     void startHttp(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
@@ -311,6 +499,11 @@ final class AppDownloads {
 
     private void executeHttp(String url, String safeAgent, String cookie,
                              String initialDisposition, String initialMime, String initialName, int portId) {
+        if (queuedJobs.incrementAndGet() > MAX_QUEUED_JOBS) {
+            queuedJobs.decrementAndGet();
+            fail(portId, "Too many downloads in progress. Wait for one to finish.");
+            return;
+        }
         try {
             io.execute(() -> {
                 String currentUrl = url;
@@ -364,9 +557,10 @@ final class AppDownloads {
                                 headerType != null && !headerType.isEmpty() ? headerType : initialMime);
                         String disposition = headerDisposition != null ? headerDisposition : initialDisposition;
                         String rawGuess = URLUtil.guessFileName(currentUrl, disposition, mime);
+                        boolean keepInitial = initialName != null && !initialName.isEmpty()
+                                && disposition == null && currentUrl.equals(url) && mime.equals(initialMime);
                         String finalName = DownloadBridgeProtocol.ensureFilenameWithFallback(
-                                initialName != null && !initialName.isEmpty() && disposition == null
-                                        ? initialName : rawGuess,
+                                keepInitial ? initialName : rawGuess,
                                 mime,
                                 "download");
                         temp = createTempFile();
@@ -391,14 +585,21 @@ final class AppDownloads {
                     fail(portId, "Could not complete download.");
                 } finally {
                     if (conn != null) conn.disconnect();
+                    queuedJobs.decrementAndGet();
                 }
             });
         } catch (RejectedExecutionException shuttingDown) {
+            queuedJobs.decrementAndGet();
             fail(portId, "Download cancelled.");
         }
     }
 
     private void startDataUrl(String dataUrl, String rawName, int portId) {
+        if (queuedJobs.incrementAndGet() > MAX_QUEUED_JOBS) {
+            queuedJobs.decrementAndGet();
+            fail(portId, "Too many downloads in progress. Wait for one to finish.");
+            return;
+        }
         try {
             io.execute(() -> {
                 File temp = null;
@@ -420,9 +621,12 @@ final class AppDownloads {
                 } catch (IOException | RuntimeException failure) {
                     deleteQuietly(temp);
                     fail(portId, "Could not save download.");
+                } finally {
+                    queuedJobs.decrementAndGet();
                 }
             });
         } catch (RejectedExecutionException shuttingDown) {
+            queuedJobs.decrementAndGet();
             fail(portId, "Download cancelled.");
         }
     }
@@ -461,52 +665,67 @@ final class AppDownloads {
                 toast("Downloading " + name + "…");
                 executeHttp(msg.url, safeAgent, cookie, null, "application/octet-stream", name, msg.id);
                 break;
+            case ERROR:
+                toast(msg.error != null && !msg.error.isEmpty() ? msg.error : "Download failed.");
+                break;
             default:
                 break;
         }
     }
 
     private void handleStart(DownloadBridgeProtocol.BridgeMessage msg) {
-        if (streams.size() >= MAX_CONCURRENT_STREAMS) {
-            sendReply(msg.id, "error", null, "Too many active downloads.");
-            return;
-        }
-        abortStream(msg.id);
-        try {
-            File temp = createTempFile();
-            OutputStream out = new FileOutputStream(temp);
-            streams.put(msg.id, new PendingStream(msg.id, msg.name, msg.mime, msg.totalBytes, temp, out));
-            sendReply(msg.id, "ack", msg.name, null);
-        } catch (IOException error) {
-            sendReply(msg.id, "error", null, "Could not prepare temporary download storage.");
+        long now = System.currentTimeMillis();
+        synchronized (streamsLock) {
+            reapStaleStreamsLocked(now);
+            if (!streams.containsKey(msg.id) && streams.size() >= MAX_CONCURRENT_STREAMS) {
+                sendReply(msg.id, "error", null, "Too many active downloads.");
+                return;
+            }
+            abortStreamLocked(msg.id);
+            try {
+                File temp = createTempFile();
+                OutputStream out = new FileOutputStream(temp);
+                streams.put(msg.id, new PendingStream(msg.id, msg.name, msg.mime, msg.totalBytes, temp, out, now));
+                sendReply(msg.id, "ack", msg.name, null);
+            } catch (IOException error) {
+                sendReply(msg.id, "error", null, "Could not prepare temporary download storage.");
+            }
         }
     }
 
     private void handleChunk(DownloadBridgeProtocol.BridgeMessage msg) {
-        PendingStream stream = streams.get(msg.id);
-        if (stream == null || stream.out == null) {
-            sendReply(msg.id, "error", null, "Download session not found.");
-            return;
-        }
-        try {
-            byte[] decoded = Base64.decode(msg.chunkBase64, Base64.DEFAULT);
-            long nextTotal = stream.bytesWritten + decoded.length;
-            if (!DownloadPolicy.isWithinByteLimit(stream.declaredBytes, nextTotal, DownloadPolicy.MAX_STREAM_BYTES)) {
-                abortStream(msg.id);
-                sendReply(msg.id, "error", null, "Download exceeds the 64 MiB limit.");
+        long now = System.currentTimeMillis();
+        synchronized (streamsLock) {
+            reapStaleStreamsLocked(now);
+            PendingStream stream = streams.get(msg.id);
+            if (stream == null || stream.out == null) {
+                sendReply(msg.id, "error", null, "Download session not found.");
                 return;
             }
-            stream.out.write(decoded);
-            stream.bytesWritten = nextTotal;
-            sendReply(msg.id, "ack", stream.name, null);
-        } catch (IllegalArgumentException | IOException error) {
-            abortStream(msg.id);
-            sendReply(msg.id, "error", null, "Invalid download chunk.");
+            try {
+                byte[] decoded = Base64.decode(msg.chunkBase64, Base64.DEFAULT);
+                long nextTotal = stream.bytesWritten + decoded.length;
+                if (!DownloadPolicy.isWithinByteLimit(stream.declaredBytes, nextTotal, DownloadPolicy.MAX_STREAM_BYTES)) {
+                    abortStreamLocked(msg.id);
+                    sendReply(msg.id, "error", null, "Download exceeds the 64 MiB limit.");
+                    return;
+                }
+                stream.out.write(decoded);
+                stream.bytesWritten = nextTotal;
+                stream.lastActivityMs = now;
+                sendReply(msg.id, "ack", stream.name, null);
+            } catch (IllegalArgumentException | IOException error) {
+                abortStreamLocked(msg.id);
+                sendReply(msg.id, "error", null, "Invalid download chunk.");
+            }
         }
     }
 
     private void handleFinish(int id) {
-        PendingStream stream = streams.remove(id);
+        final PendingStream stream;
+        synchronized (streamsLock) {
+            stream = streams.remove(id);
+        }
         if (stream == null) {
             sendReply(id, "error", null, "Download session not found.");
             return;
@@ -698,19 +917,46 @@ final class AppDownloads {
     }
 
     private void sendReply(int id, String status, String filename, String error) {
-        WebMessagePort p = port;
-        if (p == null) return;
+        final WebMessagePort target = port;
+        final String expectedOrigin = boundOrigin;
+        final String pageUrl = activePageUrl;
+        final int gen = attachGeneration;
+        if (destroyed || target == null || expectedOrigin == null
+                || !expectedOrigin.equals(resolveOrigin(pageUrl))) {
+            return;
+        }
+        final String payload;
         try {
             JSONObject reply = new JSONObject().put("id", id).put("status", status);
             if (filename != null) reply.put("filename", filename);
             if (error != null) reply.put("error", error);
-            p.postMessage(new WebMessage(reply.toString()));
-        } catch (JSONException | IllegalStateException closed) {
-            detach();
+            payload = reply.toString();
+        } catch (JSONException invalid) {
+            return;
         }
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        activity.runOnUiThread(() -> {
+            if (destroyed || target != port || gen != attachGeneration) return;
+            String liveOrigin = boundOrigin;
+            if (liveOrigin == null || !liveOrigin.equals(expectedOrigin)
+                    || !liveOrigin.equals(resolveOrigin(activePageUrl))) {
+                return;
+            }
+            try {
+                target.postMessage(new WebMessage(payload));
+            } catch (IllegalStateException closed) {
+                detach();
+            }
+        });
     }
 
     private void abortStream(int id) {
+        synchronized (streamsLock) {
+            abortStreamLocked(id);
+        }
+    }
+
+    private void abortStreamLocked(int id) {
         PendingStream stream = streams.remove(id);
         if (stream != null) {
             stream.closeQuietly();
@@ -719,11 +965,43 @@ final class AppDownloads {
     }
 
     private void abortAllStreams() {
-        for (PendingStream stream : streams.values()) {
-            stream.closeQuietly();
-            deleteQuietly(stream.tempFile);
+        synchronized (streamsLock) {
+            for (PendingStream stream : streams.values()) {
+                stream.closeQuietly();
+                deleteQuietly(stream.tempFile);
+            }
+            streams.clear();
         }
-        streams.clear();
+    }
+
+    private void reapStaleStreamsLocked(long nowMs) {
+        Iterator<Map.Entry<Integer, PendingStream>> it = streams.entrySet().iterator();
+        while (it.hasNext()) {
+            PendingStream stream = it.next().getValue();
+            if (nowMs - stream.lastActivityMs >= STREAM_IDLE_TTL_MS) {
+                it.remove();
+                stream.closeQuietly();
+                deleteQuietly(stream.tempFile);
+            }
+        }
+    }
+
+    private void sweepOrphanTempFiles(long beforeMs) {
+        if (activity == null) return;
+        try {
+            File dir = new File(activity.getCacheDir(), "id-downloads");
+            File[] files = dir.listFiles();
+            if (files == null) return;
+            for (File file : files) {
+                String name = file.getName();
+                if (file.isFile() && name.startsWith("dl-") && name.endsWith(".part")
+                        && file.lastModified() <= beforeMs) {
+                    deleteQuietly(file);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Best-effort cleanup of orphaned cache files.
+        }
     }
 
     private void dismissDialog() {

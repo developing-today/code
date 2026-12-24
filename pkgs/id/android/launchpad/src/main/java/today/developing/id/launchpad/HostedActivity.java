@@ -85,7 +85,8 @@ public final class HostedActivity extends Activity {
     }
 
     public static boolean open(Context context, String url) {
-        if (context == null || !HostedLinks.page(url) || HostedLinks.handoff(url)) return false;
+        if (context == null || !HostedLinks.page(url) || HostedLinks.handoff(url)
+                || HostedLinks.hasApproveLinkParam(url)) return false;
         Intent intent = new Intent(context, HostedActivity.class).putExtra(PAGE, url);
         return start(context, intent);
     }
@@ -143,7 +144,8 @@ public final class HostedActivity extends Activity {
         super.onCreate(state);
         current = state == null ? getIntent().getStringExtra(PAGE) : state.getString(PAGE);
         pendingHandoffUrl = state == null ? null : HostedLinks.safeHandoffRetryUrl(state.getString(PENDING_HANDOFF));
-        if (!HostedLinks.page(current) || HostedLinks.handoff(current)) {
+        if (!HostedLinks.page(current) || HostedLinks.handoff(current)
+                || HostedLinks.hasApproveLinkParam(current)) {
             finish();
             return;
         }
@@ -224,10 +226,18 @@ public final class HostedActivity extends Activity {
     private void account() {
         if (web == null) return;
         leavePage(() -> {
+            if (web == null) return;
             if (badge != null && badge.isSignedIn()) {
-                if (web != null) web.loadUrl(HostedLinks.PROFILE);
+                web.loadUrl(HostedLinks.PROFILE);
+            } else if (badge != null && !AccountBadge.isSettled(badge.current())) {
+                if (AccountBadge.wasSignedInForCookie(safeSessionCookie())) {
+                    web.loadUrl(HostedLinks.PROFILE);
+                } else {
+                    Toast.makeText(this, "Checking your account…", Toast.LENGTH_SHORT).show();
+                    badge.refresh();
+                }
             } else if (ACCOUNT.equals(getIntent().getStringExtra(PAGE))) {
-                if (web != null) web.loadUrl(ACCOUNT);
+                web.loadUrl(ACCOUNT);
             } else if (badge != null) {
                 badge.openAccount();
             }
@@ -387,6 +397,7 @@ public final class HostedActivity extends Activity {
                     });
                 });
             } catch (RuntimeException unavailable) {
+                view.removeCallbacks(fallback);
                 fallback.run();
             }
             return;
@@ -497,9 +508,18 @@ public final class HostedActivity extends Activity {
         }
     }
 
+    private static String safeSessionCookie() {
+        try {
+            String value = GoogleSignIn.session();
+            return value == null ? "" : value;
+        } catch (RuntimeException missingWebView) {
+            return "";
+        }
+    }
+
     private void approveSameDevice(String ticket, String fallbackBrowserUrl) {
         if (isFinishing() || isDestroyed() || !SameDeviceLink.isValidTicket(ticket)) return;
-        String cookieHeader = AppSession.cookieHeader(GoogleSignIn.session());
+        String cookieHeader = AppSession.cookieHeader(safeSessionCookie());
         if (cookieHeader == null || cookieHeader.isEmpty()) {
             showSameDeviceFallbackDialog("Sign in to Launchpad before approving this link.", fallbackBrowserUrl);
             return;
@@ -515,6 +535,8 @@ public final class HostedActivity extends Activity {
                             : null;
                     if (preview != null) {
                         showSameDeviceConfirmDialog(ticket, preview, cookieHeader, fallbackBrowserUrl);
+                    } else if (res.isStepUpRequired()) {
+                        showStepUpRequiredDialog("Verify your account before approving this link.");
                     } else if (SameDeviceLink.isCrossMachineOrFallbackStatus(res.status) || res.status == 200) {
                         showSameDeviceFallbackDialog(
                                 "This link isn’t available for same-device approval. "
@@ -551,7 +573,8 @@ public final class HostedActivity extends Activity {
         dialog.show();
         final Button yes = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         if (yes != null) {
-            // Brief anti-stray-tap / clickjacking guard before enabling approval.
+            // Guard against stray taps and overlay tapjacking before enabling approval.
+            yes.setFilterTouchesWhenObscured(true);
             yes.setEnabled(false);
             Runnable enable = () -> {
                 approveEnableTask = null;
@@ -566,6 +589,18 @@ public final class HostedActivity extends Activity {
 
     private void submitSameDeviceApproval(String ticket, SameDeviceLink.Preview preview,
                                           String cookieHeader, String fallbackBrowserUrl) {
+        String liveCookie = AppSession.cookieHeader(safeSessionCookie());
+        if (liveCookie == null || !liveCookie.equals(cookieHeader)) {
+            showStepUpRequiredDialog("Your sign-in changed before approval completed. "
+                    + "Verify your account and try linking again.");
+            return;
+        }
+        if (System.currentTimeMillis() >= preview.expiresAt) {
+            showSameDeviceFallbackDialog(
+                    "This approval link expired. Request a new link or use the 6-digit code flow.",
+                    fallbackBrowserUrl);
+            return;
+        }
         String payload = SameDeviceLink.buildApproveRequest(
                 ticket, preview.targetId, preview.approvalNonce, null, null);
         try {
@@ -576,7 +611,13 @@ public final class HostedActivity extends Activity {
                     if (res.status == 200 && SameDeviceLink.isApproveSuccess(res.body)) {
                         if (badge != null) badge.refresh();
                         Toast.makeText(this, "Accounts linked.", Toast.LENGTH_SHORT).show();
-                        if (web != null) web.loadUrl(HostedLinks.PROFILE);
+                        if (web != null) {
+                            leavePage(() -> {
+                                if (web != null) web.loadUrl(HostedLinks.PROFILE);
+                            });
+                        }
+                    } else if (res.isStepUpRequired()) {
+                        showStepUpRequiredDialog("Verify your account before approving this link.");
                     } else if (SameDeviceLink.isCrossMachineOrFallbackStatus(res.status)) {
                         showSameDeviceFallbackDialog(
                                 "Approval expired or requires cross-device verification. "
@@ -592,6 +633,26 @@ public final class HostedActivity extends Activity {
         } catch (RejectedExecutionException shuttingDown) {
             // Activity shutting down.
         }
+    }
+
+    private void showStepUpRequiredDialog(String message) {
+        if (isFinishing() || isDestroyed()) return;
+        dismissApproveLinkDialog();
+        approveLinkDialog = new AlertDialog.Builder(this)
+                .setTitle("Verify your account first")
+                .setMessage(message)
+                .setPositiveButton("Open verification", (d, w) -> {
+                    if (web != null) {
+                        leavePage(() -> {
+                            if (web != null) web.loadUrl(ACCOUNT);
+                        });
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .setOnDismissListener(d -> {
+                    if (d == approveLinkDialog) approveLinkDialog = null;
+                })
+                .show();
     }
 
     private void showSameDeviceFallbackDialog(String message, String fallbackBrowserUrl) {
@@ -652,9 +713,21 @@ public final class HostedActivity extends Activity {
                 if (HostedLinks.google(view.getUrl(), url, tap)) signIn.start();
                 return true;
             }
-            if (HostedLinks.isSameDeviceApproveUrl(url)) {
-                if (tap && HostedLinks.accountPage(view.getUrl())) {
-                    approveSameDevice(HostedLinks.sameDeviceApproveTicket(url), null);
+            String destination = HostedLinks.canonical(url);
+            if (HostedLinks.hasApproveLinkParam(url) || HostedLinks.hasApproveLinkParam(destination)) {
+                if (tap && HostedLinks.isApproveSourcePage(view.getUrl())) {
+                    String ticket = HostedLinks.sameDeviceApproveTicket(url);
+                    if (ticket == null) ticket = HostedLinks.sameDeviceApproveTicket(destination);
+                    if (ticket != null) {
+                        approveSameDevice(ticket, null);
+                    } else {
+                        Toast.makeText(HostedActivity.this,
+                                "This approval link is invalid or expired.", Toast.LENGTH_SHORT).show();
+                    }
+                } else {
+                    Toast.makeText(HostedActivity.this,
+                            "Open approval links directly from your Launchpad account or profile.",
+                            Toast.LENGTH_SHORT).show();
                 }
                 return true;
             }
@@ -665,14 +738,15 @@ public final class HostedActivity extends Activity {
                 }
                 return true;
             }
-            String destination = HostedLinks.canonical(url);
             if (destination != null) {
                 if (url.equals(destination) && (!request.isForMainFrame() || request.isRedirect()
                         || !HostedLinks.pages(current))) return false;
                 // Only replay GETs in the top frame. An alias must never turn
                 // into a sign-in action or a browser handoff after normalization.
                 if (request.isForMainFrame() && "GET".equals(request.getMethod())
-                        && !HostedLinks.handoff(destination) && !(Catalog.STORE + "?native-google=1").equals(destination)) {
+                        && !HostedLinks.handoff(destination)
+                        && !HostedLinks.hasApproveLinkParam(destination)
+                        && !(Catalog.STORE + "?native-google=1").equals(destination)) {
                     leavePage(() -> view.loadUrl(destination));
                 }
                 return true;
@@ -684,13 +758,23 @@ public final class HostedActivity extends Activity {
                 } else if (DownloadPolicy.isDownloadPath(url)) {
                     if (downloads != null) {
                         downloads.startHttp(url, view.getSettings().getUserAgentString(), null, null, -1L);
+                    } else {
+                        Toast.makeText(HostedActivity.this,
+                                "Download could not start. Reload the page and try again.", Toast.LENGTH_SHORT).show();
                     }
-                } else if (url.startsWith("blob:") || url.startsWith("data:")) {
-                    if (url.startsWith("data:") && downloads != null) {
+                } else if (url.regionMatches(true, 0, "data:", 0, 5)) {
+                    if (downloads != null) {
                         downloads.startHttp(url, view.getSettings().getUserAgentString(), null, null, -1L);
                     } else {
                         Toast.makeText(HostedActivity.this,
-                                "Saving inside Launchpad…", Toast.LENGTH_SHORT).show();
+                                "Download could not start. Reload the page and try again.", Toast.LENGTH_SHORT).show();
+                    }
+                } else if (url.regionMatches(true, 0, "blob:", 0, 5)) {
+                    if (downloads != null) {
+                        downloads.triggerBlobUrl(view, url);
+                    } else {
+                        Toast.makeText(HostedActivity.this,
+                                "Download could not start. Reload the page and try again.", Toast.LENGTH_SHORT).show();
                     }
                 }
             }
@@ -703,14 +787,15 @@ public final class HostedActivity extends Activity {
             // Google authentication or an Android handoff inside the WebView.
             if (HostedLinks.embeddedImage(current, url, request.isForMainFrame())
                     || HostedLinks.irohRelayPing(current, url)) return null;
-            if (!HostedLinks.handoff(url) && (request.isForMainFrame()
+            if (!HostedLinks.handoff(url) && !HostedLinks.hasApproveLinkParam(url) && (request.isForMainFrame()
                     ? HostedLinks.page(url) : HostedLinks.resource(url))) return null;
             return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
                     Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
         }
 
         @Override public void onPageFinished(WebView view, String url) {
-            if (web == view && HostedLinks.page(url) && !HostedLinks.handoff(url)) {
+            if (web == view && HostedLinks.page(url) && !HostedLinks.handoff(url)
+                    && !HostedLinks.hasApproveLinkParam(url)) {
                 NativeAppearance.read(web);
                 badge.refresh();
                 if (audioBridge != null) audioBridge.attach(web, url);
@@ -722,12 +807,13 @@ public final class HostedActivity extends Activity {
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
             cancelExit();
             cancelSuperBack();
+            dismissApproveLinkDialog();
             completePick(null);
             if (audioBridge != null) audioBridge.detach();
             if (irohBridge != null) irohBridge.detach();
             if (downloads != null) downloads.detach();
             if (gamepad != null) gamepad.resetMotionCache();
-            if (HostedLinks.page(url) && !HostedLinks.handoff(url)) {
+            if (HostedLinks.page(url) && !HostedLinks.handoff(url) && !HostedLinks.hasApproveLinkParam(url)) {
                 if (viewer != null) viewer.navigated(current, url);
                 current = url;
                 if (!url.equals(lastHandledHandoffReturn)) {
@@ -737,7 +823,9 @@ public final class HostedActivity extends Activity {
         }
 
         @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
-            if (HostedLinks.page(url) && !HostedLinks.handoff(url)) current = url;
+            if (HostedLinks.page(url) && !HostedLinks.handoff(url) && !HostedLinks.hasApproveLinkParam(url)) {
+                current = url;
+            }
         }
 
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {

@@ -18,6 +18,7 @@ final class DownloadPolicy {
     static final int MAX_STREAM_BYTES = 64 * 1024 * 1024;
     static final int MAX_SINGLE_SHOT_BYTES = 16 * 1024 * 1024;
     static final int MAX_FILENAME_LENGTH = 120;
+    static final int MAX_FILENAME_BYTES = 255;
     static final int MAX_HEADER_LENGTH = 1024;
     static final int MAX_REDIRECTS = 3;
     static final int MAX_BRIDGE_CHUNK_BASE64_CHARS = 512 * 1024;
@@ -28,8 +29,10 @@ final class DownloadPolicy {
     private static final Pattern UNSAFE_FILENAME_CHARS = Pattern.compile("[:*?\"<>|]");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     private static final Pattern SAFE_EXTENSION = Pattern.compile("(\\.[A-Za-z0-9]{1,12})$");
+    private static final Pattern WINDOWS_RESERVED = Pattern.compile(
+            "^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", Pattern.CASE_INSENSITIVE);
     private static final Pattern SAFE_MIME = Pattern.compile("[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+");
-    private static final Pattern HEADER_BAD = Pattern.compile("[\\p{Cc}\\r\\n]");
+    private static final Pattern HEADER_BAD = Pattern.compile("[\\p{Cc}\\r\\n\\u2028\\u2029]");
     private static final Pattern URL_CONTROL_OR_BACKSLASH = Pattern.compile("[\\p{Cc}\\p{Cs}\\p{Zl}\\p{Zp}\\\\\\uFFFD]");
 
     private DownloadPolicy() {}
@@ -72,7 +75,13 @@ final class DownloadPolicy {
         value = WHITESPACE.matcher(value).replaceAll(" ");
         value = stripLeadingTrailingDotsAndSpaces(value);
         if (value.isEmpty() || ".".equals(value)) return "";
-        return value;
+        return prefixWindowsReserved(value);
+    }
+
+    private static String prefixWindowsReserved(String value) {
+        int dot = value.indexOf('.');
+        String stem = (dot >= 0 ? value.substring(0, dot) : value).trim();
+        return WINDOWS_RESERVED.matcher(stem).matches() ? "_" + value : value;
     }
 
     private static String stripLeadingTrailingDotsAndSpaces(String input) {
@@ -84,19 +93,54 @@ final class DownloadPolicy {
     }
 
     private static String capFilename(String name) {
-        if (name.length() <= MAX_FILENAME_LENGTH) return name;
+        if (name.codePointCount(0, name.length()) <= MAX_FILENAME_LENGTH
+                && utf8ByteLength(name) <= MAX_FILENAME_BYTES) {
+            return name;
+        }
         Matcher extMatcher = SAFE_EXTENSION.matcher(name);
         if (extMatcher.find()) {
             String ext = extMatcher.group(1);
-            int maxBase = MAX_FILENAME_LENGTH - ext.length();
-            if (maxBase >= 1) {
-                String base = name.substring(0, maxBase);
+            int extCp = ext.codePointCount(0, ext.length());
+            int extBytes = utf8ByteLength(ext);
+            int maxBaseCp = MAX_FILENAME_LENGTH - extCp;
+            int maxBaseBytes = MAX_FILENAME_BYTES - extBytes;
+            if (maxBaseCp >= 1 && maxBaseBytes >= 1) {
+                String rawBase = name.substring(0, extMatcher.start());
+                String base = truncateCodePointsAndBytes(rawBase, maxBaseCp, maxBaseBytes);
                 base = stripLeadingTrailingDotsAndSpaces(base);
                 if (!base.isEmpty()) return base + ext;
             }
         }
-        String truncated = stripLeadingTrailingDotsAndSpaces(name.substring(0, MAX_FILENAME_LENGTH));
+        String truncated = stripLeadingTrailingDotsAndSpaces(
+                truncateCodePointsAndBytes(name, MAX_FILENAME_LENGTH, MAX_FILENAME_BYTES));
         return truncated.isEmpty() ? "download" : truncated;
+    }
+
+    private static int utf8ByteLength(String value) {
+        return value.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    private static int codePointUtf8Bytes(int cp) {
+        if (cp <= 0x7F) return 1;
+        if (cp <= 0x7FF) return 2;
+        if (cp <= 0xFFFF) return 3;
+        return 4;
+    }
+
+    private static String truncateCodePointsAndBytes(String value, int maxCodePoints, int maxBytes) {
+        int len = value.length();
+        int index = 0;
+        int cps = 0;
+        int bytes = 0;
+        while (index < len && cps < maxCodePoints) {
+            int cp = value.codePointAt(index);
+            int cpBytes = codePointUtf8Bytes(cp);
+            if (bytes + cpBytes > maxBytes) break;
+            bytes += cpBytes;
+            cps++;
+            index += Character.charCount(cp);
+        }
+        return value.substring(0, index);
     }
 
     static String sanitizeHeaderValue(String raw) {
@@ -137,7 +181,7 @@ final class DownloadPolicy {
         if (!isAllowedHttpDownload(url)) return false;
         try {
             String rawPath = URI.create(url).getRawPath();
-            return rawPath != null && rawPath.endsWith(".download");
+            return rawPath != null && rawPath.toLowerCase(Locale.ROOT).endsWith(".download");
         } catch (IllegalArgumentException invalid) {
             return false;
         }

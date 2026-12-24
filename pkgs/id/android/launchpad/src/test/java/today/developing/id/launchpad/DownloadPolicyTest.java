@@ -42,10 +42,47 @@ public final class DownloadPolicyTest {
 
     @Test public void sanitizeHeaderValueStripsCrLfAndControls() {
         assertEquals("IDLaunchpad/1.0X-Injected: bad Test",
-                DownloadPolicy.sanitizeHeaderValue("IDLaunchpad/1.0\r\nX-Injected: bad\0 Test\t"));
+                DownloadPolicy.sanitizeHeaderValue("IDLaunchpad/1.0\r\nX-Injected: bad\0 Test\t\u2028\u2029"));
         assertEquals("", DownloadPolicy.sanitizeHeaderValue(null));
         assertEquals(DownloadPolicy.MAX_HEADER_LENGTH,
                 DownloadPolicy.sanitizeHeaderValue("x".repeat(2000)).length());
+    }
+
+    @Test public void sanitizeFilenameCapsCodePointsUtf8BytesAndPrefixesWindowsReserved() {
+        // Surrogate-pair emoji (4 UTF-8 bytes, 2 chars, 1 code point each): must never split a pair.
+        String emojiLong = "\uD83D\uDE80".repeat(100) + ".bin";
+        String emojiCapped = DownloadPolicy.sanitizeFilename(emojiLong, "fallback.bin");
+        assertTrue(emojiCapped.endsWith(".bin"));
+        assertTrue(emojiCapped.getBytes(StandardCharsets.UTF_8).length <= DownloadPolicy.MAX_FILENAME_BYTES);
+        assertTrue(emojiCapped.codePointCount(0, emojiCapped.length()) <= DownloadPolicy.MAX_FILENAME_LENGTH);
+        for (int i = 0; i < emojiCapped.length(); i++) {
+            char c = emojiCapped.charAt(i);
+            if (Character.isHighSurrogate(c)) {
+                assertTrue("Unpaired high surrogate at " + i,
+                        i + 1 < emojiCapped.length() && Character.isLowSurrogate(emojiCapped.charAt(i + 1)));
+                i++;
+            } else {
+                assertFalse("Unpaired low surrogate at " + i, Character.isLowSurrogate(c));
+            }
+        }
+
+        // CJK chars (3 UTF-8 bytes each): 100 chars = 300 bytes -> capped <= 255 bytes with extension preserved.
+        String cjkLong = "\u4E2D".repeat(100) + ".txt";
+        String cjkCapped = DownloadPolicy.sanitizeFilename(cjkLong, "fallback.txt");
+        assertTrue(cjkCapped.endsWith(".txt"));
+        assertTrue("Expected <= 255 UTF-8 bytes, got " + cjkCapped.getBytes(StandardCharsets.UTF_8).length,
+                cjkCapped.getBytes(StandardCharsets.UTF_8).length <= DownloadPolicy.MAX_FILENAME_BYTES);
+        assertEquals(83 + 4, cjkCapped.codePointCount(0, cjkCapped.length()));
+
+        // Windows reserved basenames (bare or with extension, case-insensitive).
+        assertEquals("_CON", DownloadPolicy.sanitizeFilename("CON", "fallback.bin"));
+        assertEquals("_con", DownloadPolicy.sanitizeFilename("con", "fallback.bin"));
+        assertEquals("_NUL.txt", DownloadPolicy.sanitizeFilename("NUL.txt", "fallback.bin"));
+        assertEquals("_prn.json", DownloadPolicy.sanitizeFilename("prn.json", "fallback.bin"));
+        assertEquals("_aux", DownloadPolicy.sanitizeFilename("aux", "fallback.bin"));
+        assertEquals("_COM1.tar.gz", DownloadPolicy.sanitizeFilename("COM1.tar.gz", "fallback.bin"));
+        assertEquals("_lpt9.bin", DownloadPolicy.sanitizeFilename("lpt9.bin", "fallback.bin"));
+        assertEquals("CONSOLE.txt", DownloadPolicy.sanitizeFilename("CONSOLE.txt", "fallback.bin"));
     }
 
     @Test public void sanitizeMimeTypeRejectsInvalidOrParameters() {
@@ -84,6 +121,7 @@ public final class DownloadPolicyTest {
     @Test public void isDownloadPathMatchesBareQueryAndFragmentOnly() {
         assertTrue(DownloadPolicy.isDownloadPath(Catalog.ORIGIN + "/try/flight.download"));
         assertTrue(DownloadPolicy.isDownloadPath(Catalog.ORIGIN + "/try/flight.download?v=2&ts=9"));
+        assertTrue(DownloadPolicy.isDownloadPath(Catalog.ORIGIN + "/try/FLIGHT.DOWNLOAD?v=1"));
         assertTrue(DownloadPolicy.isDownloadPath(Catalog.ORIGIN + "/try/flight.download#part"));
         assertFalse(DownloadPolicy.isDownloadPath(BASE + "?file=flight.download"));
         assertFalse(DownloadPolicy.isDownloadPath(Catalog.ORIGIN + "/try/flight.download.html"));
@@ -167,5 +205,31 @@ public final class DownloadPolicyTest {
                 DownloadBridgeProtocol.parse("{\"op\":\"finish\",\"id\":true}").kind);
         assertEquals(DownloadBridgeProtocol.Kind.INVALID,
                 DownloadBridgeProtocol.parse("{\"op\":\"exec\",\"id\":6}").kind);
+
+        // Spoofed "saveDataUrl" substring inside an oversize non-saveDataUrl message must be rejected.
+        String spoofStart = "{\"op\":\"start\",\"id\":7,\"name\":\"\\\"saveDataUrl\\\"\",\"pad\":\""
+                + "x".repeat(DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS + 100) + "\"}";
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(spoofStart).kind);
+
+        // Duplicate op trick with leading saveDataUrl and trailing start over limit must also be rejected.
+        String dupOp = "{\"op\":\"saveDataUrl\",\"id\":8,\"op\":\"start\",\"pad\":\""
+                + "x".repeat(DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS + 100) + "\"}";
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(dupOp).kind);
+
+        // Valid oversize saveDataUrl with leading header still parses.
+        String bigDataUrl = "{\"op\":\"saveDataUrl\",\"id\":9,\"name\":\"big.txt\",\"dataUrl\":\"data:text/plain,"
+                + "a".repeat(DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS + 100) + "\"}";
+        DownloadBridgeProtocol.BridgeMessage parsedBig = DownloadBridgeProtocol.parse(bigDataUrl);
+        assertEquals(DownloadBridgeProtocol.Kind.SAVE_DATA_URL, parsedBig.kind);
+        assertEquals(9, parsedBig.id);
+
+        // Error op parses and sanitizes message.
+        DownloadBridgeProtocol.BridgeMessage errMsg = DownloadBridgeProtocol.parse(
+                "{\"op\":\"error\",\"id\":10,\"message\":\"Fetch\\r\\nfailed\\u2028" + "!".repeat(250) + "\"}");
+        assertEquals(DownloadBridgeProtocol.Kind.ERROR, errMsg.kind);
+        assertEquals(10, errMsg.id);
+        assertFalse(errMsg.error.contains("\r"));
+        assertFalse(errMsg.error.contains("\u2028"));
+        assertEquals(200, errMsg.error.codePointCount(0, errMsg.error.length()));
     }
 }

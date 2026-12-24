@@ -34,6 +34,10 @@ public final class CatalogCopyAndNavTest {
             path = Paths.get("pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/LaunchpadActivity.java");
         }
         String source = Files.readString(path, StandardCharsets.UTF_8);
+        assertTrue("LaunchpadActivity bottom nav must wrap in HorizontalScrollView",
+                source.contains("HorizontalScrollView navScroll = new HorizontalScrollView(this);")
+                        && source.contains("navScroll.setFillViewport(true);")
+                        && source.contains("navScroll.addView(nav);"));
         assertTrue("LaunchpadActivity bottom nav must include Super tab",
                 source.contains("ViewerControls.action(nav, \"Super\", 1f, () -> hosted(CatalogRouting.SUPER_URL));"));
         assertTrue("LaunchpadActivity must keep Graph/Chat/Forums/Pages/Store tabs",
@@ -42,6 +46,22 @@ public final class CatalogCopyAndNavTest {
                         && source.contains("\"Store\""));
         assertFalse("LaunchpadActivity must not override onBackPressed()",
                 source.contains("void onBackPressed()"));
+        assertFalse("LaunchpadActivity must not call registerBackCallback(",
+                source.contains("registerBackCallback("));
+    }
+
+    @Test public void playerActivityHidesShelfDownloadAndAllowsBlobConnectSrc() throws Exception {
+        Path path = Paths.get("src/main/java/today/developing/id/launchpad/PlayerActivity.java");
+        if (!Files.isRegularFile(path)) {
+            path = Paths.get("pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/PlayerActivity.java");
+        }
+        String source = Files.readString(path, StandardCharsets.UTF_8);
+        assertTrue("PlayerActivity must hide .shelf-download offline",
+                source.contains(".shelf-download,#offline"));
+        assertTrue("PlayerActivity CSP must allow connect-src 'self' blob:",
+                source.contains("connect-src 'self' blob:;"));
+        assertTrue("PlayerActivity must toast on offline .download click",
+                source.contains("Bundle download requires an online connection."));
     }
 
     @Test public void hostedActivityRemovesExternalBrowserDownloadDialog() throws Exception {
@@ -52,9 +72,33 @@ public final class CatalogCopyAndNavTest {
         String source = Files.readString(path, StandardCharsets.UTF_8);
         assertFalse("HostedActivity must not show external browser download prompt",
                 source.contains("Download in your browser?"));
+        assertFalse("HostedActivity must not show misleading 'Saving inside Launchpad…' toast",
+                source.contains("Saving inside Launchpad"));
         assertTrue("HostedActivity must wire AppDownloads download listener",
                 source.contains("downloads.startHttp("));
+        assertTrue("HostedActivity must invoke triggerBlobUrl for blob: links",
+                source.contains("downloads.triggerBlobUrl("));
         assertTrue("HostedActivity must check SuperBack on Back",
                 source.contains("SuperBack.isSuperPage("));
+        assertTrue("HostedActivity must handle step_up_required dialog",
+                source.contains("Verify your account first"));
+    }
+
+    @Test public void appDownloadsShimExposesStoreM2NativeMethods() throws Exception {
+        Path path = Paths.get("src/main/java/today/developing/id/launchpad/AppDownloads.java");
+        if (!Files.isRegularFile(path)) {
+            path = Paths.get("pkgs/id/android/launchpad/src/main/java/today/developing/id/launchpad/AppDownloads.java");
+        }
+        String source = Files.readString(path, StandardCharsets.UTF_8);
+        assertTrue("AppDownloads must expose downloadUrl and saveBase64 on window.idNativeDownload",
+                source.contains("window.idNativeDownload = { saveBlob, saveDataUrl, saveUrl, downloadUrl, saveBase64 };"));
+        int start = source.indexOf("private static final String JS_SHIM_TEMPLATE =");
+        int end = source.indexOf("private static final class PendingStream", start);
+        assertTrue("JS_SHIM_TEMPLATE bounds found", start > 0 && end > start);
+        String shimBlock = source.substring(start, end);
+        int firstPct = shimBlock.indexOf('%');
+        assertTrue("JS_SHIM_TEMPLATE must contain %s placeholder", firstPct >= 0 && shimBlock.startsWith("%s", firstPct));
+        assertEquals("JS_SHIM_TEMPLATE must contain only one % placeholder for String.format",
+                -1, shimBlock.indexOf('%', firstPct + 2));
     }
 }

@@ -184,6 +184,9 @@ public final class LaunchpadActivity extends Activity {
         });
         root.addView(results, fill());
 
+        HorizontalScrollView navScroll = new HorizontalScrollView(this);
+        navScroll.setHorizontalScrollBarEnabled(false);
+        navScroll.setFillViewport(true);
         LinearLayout nav = row();
         ViewerControls.action(nav, "Super", 1f, () -> hosted(CatalogRouting.SUPER_URL));
         ViewerControls.action(nav, "Graph", 1f, () -> graph(null));
@@ -191,7 +194,28 @@ public final class LaunchpadActivity extends Activity {
         ViewerControls.action(nav, "Forums", 1.1f, () -> app("phpbb"));
         ViewerControls.action(nav, "Pages", 1f, () -> hosted(HostedLinks.PAGES));
         ViewerControls.action(nav, "Store", 1f, () -> hosted(Catalog.STORE));
-        root.addView(nav, margin(8));
+        int navPad = dp(10);
+        int navMinWidth = dp(48);
+        int navGap = dp(4);
+        for (int i = 0; i < nav.getChildCount(); i++) {
+            View child = nav.getChildAt(i);
+            if (child instanceof Button) {
+                Button tab = (Button) child;
+                tab.setMinWidth(navMinWidth);
+                tab.setMinimumWidth(navMinWidth);
+                tab.setMaxLines(1);
+                tab.setPadding(navPad, tab.getPaddingTop(), navPad, tab.getPaddingBottom());
+                ViewGroup.LayoutParams raw = tab.getLayoutParams();
+                if (raw instanceof LinearLayout.LayoutParams) {
+                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) raw;
+                    lp.width = WRAP_CONTENT;
+                    if (i < nav.getChildCount() - 1) lp.setMarginEnd(navGap);
+                    tab.setLayoutParams(lp);
+                }
+            }
+        }
+        navScroll.addView(nav);
+        root.addView(navScroll, margin(8));
         query.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {

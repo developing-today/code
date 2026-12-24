@@ -32,6 +32,8 @@ final class AccountBadge {
         this.button = button;
     }
 
+    AppSession current() { return current; }
+
     String description() { return current.description; }
 
     // A stale guest label can race with another window signing in. Never
@@ -167,12 +169,17 @@ final class AccountBadge {
         return null;
     }
 
+    static boolean shouldClearSignedInCache(AppSession session, String verifiedCookie) {
+        if (verifiedCookie != null && verifiedCookie.isEmpty()) return true;
+        return isSettled(session) && !session.signedIn;
+    }
+
     private void show(AppSession session, Bitmap portrait, String verifiedCookie) {
         AppSession effective = session != null ? session : AppSession.UNVERIFIED;
         current = effective;
         if (effective.signedIn && verifiedCookie != null && !verifiedCookie.isEmpty()) {
             lastSignedInCookie = verifiedCookie;
-        } else if (effective == AppSession.GUEST || (verifiedCookie != null && verifiedCookie.isEmpty())) {
+        } else if (shouldClearSignedInCache(effective, verifiedCookie)) {
             lastSignedInCookie = null;
         }
         // A cookie recheck can show Checking before reporting the same account.

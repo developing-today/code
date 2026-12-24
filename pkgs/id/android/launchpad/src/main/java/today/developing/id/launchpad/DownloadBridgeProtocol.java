@@ -6,6 +6,7 @@ import org.json.JSONObject;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Strict JSON protocol parser for the {@code id.downloads/v1} {@code WebMessagePort} bridge.
@@ -19,6 +20,7 @@ final class DownloadBridgeProtocol {
         ABORT,
         SAVE_DATA_URL,
         SAVE_URL,
+        ERROR,
         INVALID
     }
 
@@ -52,6 +54,10 @@ final class DownloadBridgeProtocol {
     }
 
     private static final long MAX_DATA_URL_CHARS = ((long) DownloadPolicy.MAX_SINGLE_SHOT_BYTES * 4L / 3L) + 4096L;
+    private static final int HEADER_PREFIX_CHARS = 128;
+    private static final int MAX_ERROR_MESSAGE_CHARS = 200;
+    private static final Pattern SAVE_DATA_URL_HEADER = Pattern.compile(
+            "^\\s*\\{\\s*(?:\"id\"\\s*:\\s*[0-9]{1,10}\\s*,\\s*)?\"op\"\\s*:\\s*\"saveDataUrl\"\\s*(?:,|\\})");
     private static final Map<String, String> MIME_EXTENSIONS;
 
     static {
@@ -83,11 +89,12 @@ final class DownloadBridgeProtocol {
         if (raw == null || raw.isEmpty()) {
             return BridgeMessage.invalid(0, "Empty download message.");
         }
-        // Single-shot saveDataUrl may exceed chunk size, so enforce an exact upper bound per op after parsing
-        // only when it is plausibly a data URL; reject everything else over MAX_BRIDGE_MESSAGE_CHARS.
-        if (raw.length() > DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS
-                && (raw.length() > MAX_DATA_URL_CHARS + 2048L || !raw.contains("\"saveDataUrl\""))) {
-            return BridgeMessage.invalid(0, "Download message exceeds size limit.");
+        // Single-shot saveDataUrl may exceed chunk size; only allow > MAX_BRIDGE_MESSAGE_CHARS when the
+        // leading JSON header within the first 128 chars declares op="saveDataUrl" (and re-check after parse).
+        if (raw.length() > DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS) {
+            if (raw.length() > MAX_DATA_URL_CHARS + 2048L || !isLeadingSaveDataUrlHeader(raw)) {
+                return BridgeMessage.invalid(0, "Download message exceeds size limit.");
+            }
         }
         final JSONObject obj;
         try {
@@ -104,11 +111,11 @@ final class DownloadBridgeProtocol {
             return BridgeMessage.invalid(id, "Missing download operation.");
         }
         String op = (String) opObj;
+        if (raw.length() > DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS && !"saveDataUrl".equals(op)) {
+            return BridgeMessage.invalid(id, "Download message exceeds size limit.");
+        }
         switch (op) {
             case "start": {
-                if (raw.length() > DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS) {
-                    return BridgeMessage.invalid(id, "Start message too large.");
-                }
                 String mime = DownloadPolicy.sanitizeMimeType(optStringOrNull(obj, "mime"));
                 String name = ensureFilenameWithFallback(optStringOrNull(obj, "name"), mime, "download");
                 long totalBytes = -1L;
@@ -153,9 +160,6 @@ final class DownloadBridgeProtocol {
                 return new BridgeMessage(Kind.SAVE_DATA_URL, id, name, null, null, dataUrl, null, -1L, null);
             }
             case "saveUrl": {
-                if (raw.length() > DownloadPolicy.MAX_BRIDGE_MESSAGE_CHARS) {
-                    return BridgeMessage.invalid(id, "URL message too large.");
-                }
                 Object urlObj = obj.opt("url");
                 if (!(urlObj instanceof String)) {
                     return BridgeMessage.invalid(id, "Missing download URL.");
@@ -168,9 +172,26 @@ final class DownloadBridgeProtocol {
                 String safeName = name == null ? null : DownloadPolicy.sanitizeFilename(name, "download");
                 return new BridgeMessage(Kind.SAVE_URL, id, safeName, null, url, null, null, -1L, null);
             }
+            case "error": {
+                String message = sanitizeErrorMessage(optStringOrNull(obj, "message"));
+                return new BridgeMessage(Kind.ERROR, id, null, null, null, null, null, -1L, message);
+            }
             default:
                 return BridgeMessage.invalid(id, "Unsupported download operation.");
         }
+    }
+
+    private static boolean isLeadingSaveDataUrlHeader(String raw) {
+        int end = Math.min(raw.length(), HEADER_PREFIX_CHARS);
+        return SAVE_DATA_URL_HEADER.matcher(raw.substring(0, end)).find();
+    }
+
+    private static String sanitizeErrorMessage(String raw) {
+        String cleaned = DownloadPolicy.sanitizeHeaderValue(raw);
+        if (cleaned.isEmpty()) return "Download failed.";
+        if (cleaned.codePointCount(0, cleaned.length()) <= MAX_ERROR_MESSAGE_CHARS) return cleaned;
+        int end = cleaned.offsetByCodePoints(0, MAX_ERROR_MESSAGE_CHARS);
+        return cleaned.substring(0, end).trim();
     }
 
     static String fallbackExtensionForMime(String mime) {

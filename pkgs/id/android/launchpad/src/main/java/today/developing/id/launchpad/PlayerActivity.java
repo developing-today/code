@@ -59,7 +59,7 @@ public final class PlayerActivity extends Activity {
     private static volatile BundledCatalog bundledCatalog;
     private static final String TRAIL = "offlineTrail";
     private static final byte[] OFFLINE_CSS_BYTES = (
-            "\n#offline,#deal,#copy-backup,#copy-actions>p,"
+            "\n.shelf-download,#offline,#deal,#copy-backup,#copy-actions>p,"
                     + "#copy-actions>p+.row,body:not([data-notebook-files=ready]) "
                     + ".nb-files>button:not(:first-child){display:none!important}\n")
             .getBytes(StandardCharsets.UTF_8);
@@ -68,7 +68,7 @@ public final class PlayerActivity extends Activity {
     static {
         Map<String, String> headers = new HashMap<>(4);
         headers.put("Content-Security-Policy", "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
-                + "connect-src 'self'; style-src 'self'; worker-src 'none'; form-action 'none'; "
+                + "connect-src 'self' blob:; style-src 'self'; worker-src 'none'; form-action 'none'; "
                 + "base-uri 'none'; frame-ancestors 'none'");
         headers.put("X-Content-Type-Options", "nosniff");
         headers.put("Cache-Control", "no-store");
@@ -652,6 +652,11 @@ public final class PlayerActivity extends Activity {
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             if (request == null || request.getUrl() == null) return true;
             String url = request.getUrl().toString();
+            if (DownloadPolicy.isDownloadPath(url)) {
+                Toast.makeText(PlayerActivity.this,
+                        "Bundle download requires an online connection.", Toast.LENGTH_SHORT).show();
+                return true;
+            }
             if (!request.isForMainFrame() || !"GET".equals(request.getMethod())
                     || OfflineAssets.resolve(url, true, ids) == null) return true;
             if (NotebookDocument.accepts(view.getUrl()) && !url.equals(view.getUrl())) {
@@ -672,8 +677,8 @@ public final class PlayerActivity extends Activity {
                             ? bundles.openAssetPath(path) : assets.open(path);
                     if (content == null) throw new IOException("Offline module is not installed");
                     if (path.endsWith("player.css")) {
-                        // Browser-only downloads, file transfers and public deal URLs
-                        // have no destination in this local origin. Preserve local slots.
+                        // Hide HTTP shelf downloads (.shelf-download), browser-only file transfers,
+                        // and public deal URLs that have no destination in offline mode.
                         content = new SequenceInputStream(content, new ByteArrayInputStream(OFFLINE_CSS_BYTES));
                     }
                     return new WebResourceResponse(OfflineAssets.mime(path), path.endsWith(".wasm") ? null : "UTF-8",

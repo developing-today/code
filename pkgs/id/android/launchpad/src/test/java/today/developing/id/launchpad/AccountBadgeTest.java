@@ -89,4 +89,15 @@ public final class AccountBadgeTest {
         detached.close();
         assertEquals(AppSession.CHECKING.description, detached.description());
     }
+
+    @Test public void signedInCacheClearsOnEmptyCookieOrSettledRevocation() throws Exception {
+        AppSession signedIn = AppSession.from(new JSONObject().put("id", "u-" + "d".repeat(64)));
+        assertEquals(false, AccountBadge.shouldClearSignedInCache(AppSession.CHECKING, null));
+        assertEquals(false, AccountBadge.shouldClearSignedInCache(AppSession.CHECKING, "tok"));
+        assertEquals(true, AccountBadge.shouldClearSignedInCache(AppSession.CHECKING, ""));
+        assertEquals(true, AccountBadge.shouldClearSignedInCache(AppSession.GUEST, "tok"));
+        assertEquals(true, AccountBadge.shouldClearSignedInCache(AppSession.UNVERIFIED, "tok"));
+        assertEquals(true, AccountBadge.shouldClearSignedInCache(AppSession.UNVERIFIED, null));
+        assertEquals(false, AccountBadge.shouldClearSignedInCache(signedIn, "tok"));
+    }
 }
