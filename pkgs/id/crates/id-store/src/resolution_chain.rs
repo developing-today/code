@@ -531,6 +531,7 @@ mod tests {
 
     proptest::proptest! {
         #[test]
+        #[expect(clippy::unwrap_used)]
         fn quorum_matches_the_distinct_upstream_count_model(
             hits in proptest::collection::vec(proptest::bool::ANY, 1..6),
             required in 1usize..4,
@@ -606,6 +607,7 @@ mod tests {
 
     proptest::proptest! {
         #[test]
+        #[expect(clippy::unwrap_used)]
         fn selection_matches_the_first_nonempty_upstream_model(hits in proptest::collection::vec(proptest::bool::ANY, 0..8)) {
             // Oracle: a straightforward model scan over the configured hit/miss
             // sequence returns exactly its first true index, or no result.
