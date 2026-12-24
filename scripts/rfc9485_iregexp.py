@@ -54,7 +54,7 @@ class _Parser:
 
     def quantifier(self) -> None:
         ch = self.peek()
-        if ch in "?*+":
+        if ch and ch in "?*+":
             self.take()
         elif ch == "{":
             match = re.match(r"\{(\d+)(,(\d*))?\}", self.text[self.pos:])
