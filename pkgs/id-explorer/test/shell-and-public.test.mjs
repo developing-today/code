@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
 
-import { SHELL_APPS, mountShell, shouldMountShell, syncStateLabel } from "../community/shell.mjs";
+import { SHELL_APPS, isCurrentPath, mountShell, shouldMountShell, syncStateLabel } from "../community/shell.mjs";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
@@ -15,13 +15,29 @@ const origin = "https://id.test";
 const read = (rel) => readFileSync(new URL("../" + rel, import.meta.url), "utf8");
 const readRepo = (rel) => readFileSync(new URL("../../../" + rel, import.meta.url), "utf8");
 
-async function makeWorker(t, fixtures = new Map()) {
+async function makeWorker(t, fixtures = new Map(), { passThroughStarter = false } = {}) {
+  const plugins = passThroughStarter
+    ? [
+        {
+          name: "passthrough-starter",
+          setup(b) {
+            b.onResolve({ filter: /^\.\/starter$/ }, () => ({ path: "starter-stub", namespace: "stub" }));
+            b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
+              contents:
+                "export async function starterResponse(request, assets) { const r = await assets.fetch(request); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: new Headers(r.headers) }); }",
+              loader: "js",
+            }));
+          },
+        },
+      ]
+    : [];
   const { outputFiles } = await build({
     entryPoints: ["src/public.ts"],
     format: "esm",
     bundle: true,
     write: false,
     external: ["cloudflare:*", "node:*"],
+    plugins,
   });
   const options = {
     cf: {},
@@ -178,7 +194,7 @@ test("oracle: /try/super/ HTML rewrite is unpersonalized, preserves strict style
   assert.equal((body.match(/<link\b[^>]*rel="manifest"/gi) ?? []).length, 1);
   assert.match(body, /href="\/try\/store\/manifest\.webmanifest"/);
   assert.match(body, /href="\/try\/community\/appearance\.css"/);
-  assert.match(body, /src="\/try\/community\/appearance\.mjs"/);
+  assert.match(body, /blocking="render" src="\/try\/community\/appearance\.mjs"/);
   assert.match(body, /href="\/try\/community\/shell\.css"/);
   assert.match(body, /src="\/try\/community\/shell\.mjs"/);
   assert.doesNotMatch(body, /community\/dock\.mjs|community\/panel\.mjs|community\/private-saves\.(css|mjs)/);
@@ -230,6 +246,123 @@ test("oracle: public.ts preserves same-tab /try/store/ links, adds /try/super/ t
   assert.match(publicTs, /cached locally for fast offline access and syncs to Cloudflare/i);
 });
 
+test("oracle: public.ts rewrites #hosted-note on GET /try/, handles rel token lists and manifest-src CSP edge cases, sets target=_top for cabinet /try/store/ links, and marks /try/live/races/ data-shell-mode=race", async (t) => {
+  const everydayHtml =
+    '<!doctype html><html><head><meta charset="utf-8"><title>Everyday</title></head><body><p id="hosted-note">Your work stays on this device unless you export or publish it.</p><a href="/try/store/">Launchpad</a></body></html>';
+  const tokenManifestHtml =
+    '<!doctype html><html><head><meta charset="utf-8"><link rel="shortcut icon manifest" href="/try/store/manifest.webmanifest"><title>Token</title></head><body><a href="/try/store/">Home</a></body></html>';
+  const plainHtml =
+    '<!doctype html><html><head><meta charset="utf-8"><title>Plain</title></head><body><a href="/try/store/">Launchpad</a></body></html>';
+  const superNoneHtml = read("super/index.html");
+  const racesHtml = read("live/races/index.html");
+
+  const metaNoneHtml =
+    '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'self\'; MANIFEST-SRC \'none\';"><title>MetaNone</title></head><body><a href="/try/store/">Launchpad</a></body></html>';
+  const mf = await makeWorker(
+    t,
+    new Map([
+      ["/try/", { body: everydayHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
+      ["/try/pages/", { body: tokenManifestHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
+      ["/try/reach/", { body: metaNoneHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
+      ["/try/player/", { body: plainHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
+      ["/try/live/races/", { body: racesHtml, headers: { "content-type": "text/html; charset=utf-8" } }],
+    ]),
+  );
+
+  // GET /try/ rewrites #hosted-note with honest cloud-sync + local-cache wording.
+  const tryRes = await mf.dispatchFetch(origin + "/try/");
+  assert.equal(tryRes.status, 200);
+  const tryHtml = await tryRes.text();
+  assert.doesNotMatch(tryHtml, /Your work stays on this device unless you export or publish it\./);
+  assert.match(tryHtml, /id="hosted-note"[\s\S]*cached locally for fast offline access and syncs to Cloudflare/i);
+
+  // Top-level GET /try/?dns=here does NOT force target on /try/store/ links.
+  const dnsRes = await mf.dispatchFetch(origin + "/try/?dns=here");
+  const dnsHtml = await dnsRes.text();
+  const dnsAnchor = dnsHtml.match(/<a\b[^>]*href="[^"]*\/try\/store\/[^"]*"[^>]*>/);
+  assert.ok(dnsAnchor);
+  assert.doesNotMatch(dnsAnchor[0], /\btarget=/i);
+
+  // rel="shortcut icon manifest" is detected as existing manifest (no duplicate).
+  const pagesRes = await mf.dispatchFetch(origin + "/try/pages/");
+  const pagesCsp = pagesRes.headers.get("content-security-policy") ?? "";
+  assert.doesNotMatch(pagesCsp, /;\s*;/);
+  assert.match(pagesCsp, /;\s*manifest-src 'self'/);
+  const pagesHtml = await pagesRes.text();
+  const manifestLinks = pagesHtml.match(/<link\b[^>]*rel="[^"]*\bmanifest\b[^"]*"[^>]*>/gi) ?? [];
+  assert.equal(manifestLinks.length, 1, "rel token list containing manifest must not be duplicated");
+
+  // <meta> manifest-src 'none' skips injecting <link rel="manifest"> through real starterResponse.
+  const metaReachRes = await mf.dispatchFetch(origin + "/try/reach/");
+  assert.doesNotMatch(await metaReachRes.text(), /<link\b[^>]*rel="[^"]*\bmanifest\b/i);
+
+  // cabinet=1 iframe sets target="_top" on /try/store/ links to escape frame-ancestors 'none'.
+  const cabRes = await mf.dispatchFetch(origin + "/try/player/?cabinet=1");
+  const cabHtml = await cabRes.text();
+  const cabAnchor = cabHtml.match(/<a\b[^>]*href="[^"]*\/try\/store\/[^"]*"[^>]*>/);
+  assert.ok(cabAnchor);
+  assert.match(cabAnchor[0], /\btarget="_top"/);
+
+  // /try/live/races/ carries data-shell-mode="race".
+  const raceRes = await mf.dispatchFetch(origin + "/try/live/races/");
+  const raceHtml = await raceRes.text();
+  assert.match(raceHtml, /<body\b[^>]*data-shell-mode="race"/);
+
+  // Also test real src/public.ts HTTP CSP header handling when upstream sends trailing semicolon or manifest-src 'none'.
+  const cspMf = await makeWorker(
+    t,
+    new Map([
+      [
+        "/try/pages/",
+        {
+          body: tokenManifestHtml,
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "content-security-policy": "default-src 'self'; script-src 'self'; ",
+          },
+        },
+      ],
+      [
+        "/try/reach/",
+        {
+          body: plainHtml,
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "content-security-policy": "default-src 'self'; MANIFEST-SRC 'none';",
+          },
+        },
+      ],
+      [
+        "/try/super/",
+        {
+          body: superNoneHtml,
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "content-security-policy": "default-src 'self'; style-src 'self'; manifest-src 'none'",
+          },
+        },
+      ],
+    ]),
+    { passThroughStarter: true },
+  );
+
+  const trailCsp = (await cspMf.dispatchFetch(origin + "/try/pages/")).headers.get("content-security-policy") ?? "";
+  assert.doesNotMatch(trailCsp, /;\s*;/);
+  assert.match(trailCsp, /;\s*manifest-src 'self'/);
+
+  const reachRes = await cspMf.dispatchFetch(origin + "/try/reach/");
+  const reachCsp = reachRes.headers.get("content-security-policy") ?? "";
+  assert.match(reachCsp, /MANIFEST-SRC 'none'/);
+  assert.doesNotMatch(reachCsp, /manifest-src 'self'/i);
+  assert.doesNotMatch(await reachRes.text(), /<link\b[^>]*rel="[^"]*\bmanifest\b/i);
+
+  const superRes = await cspMf.dispatchFetch(origin + "/try/super/");
+  const superCsp = superRes.headers.get("content-security-policy") ?? "";
+  assert.match(superCsp, /manifest-src 'none'/i);
+  assert.doesNotMatch(superCsp, /manifest-src 'self'/i);
+  assert.doesNotMatch(await superRes.text(), /<link\b[^>]*rel="[^"]*\bmanifest\b/i);
+});
+
 test("oracle: community/palette.mjs includes /try/super/ and CI gate runs super/*.test.mjs", () => {
   const paletteSrc = read("community/palette.mjs");
   assert.match(paletteSrc, /href:\s*"\/try\/super\/"/);
@@ -279,6 +412,21 @@ test("oracle: all 15 owned HTML pages declare viewport-fit=cover, avoid stale lo
     assert.doesNotMatch(html, /<link\b[^>]*href="\/try\//i, `${rel} must not hardcode external /try/ stylesheet`);
     assert.doesNotMatch(html, /<script\b[^>]*src="\/try\//i, `${rel} must not hardcode external /try/ script`);
   }
+
+  // Honest sync copy: graph/ and realms/party.mjs do not auto-sync to Cloudflare.
+  assert.doesNotMatch(
+    read("graph/index.html"),
+    /Cached locally for offline access\. Syncs to Cloudflare/i,
+  );
+  assert.doesNotMatch(
+    read("realms/index.html"),
+    /You control time; saves\s+cache locally and sync to Cloudflare/i,
+  );
+  assert.doesNotMatch(
+    read("realms/party.mjs"),
+    /cached locally; syncs on Launchpad/i,
+  );
+  assert.match(read("realms/party.mjs"), /saved locally in this browser/i);
 });
 
 test("oracle: community/shell.mjs handles sync states safely via textContent and opts out on Super/cabinet hosts", () => {
@@ -329,4 +477,34 @@ test("oracle: community/shell.mjs handles sync states safely via textContent and
   assert.equal(shouldMountShell(cabinetDom.doc), false);
   assert.equal(mountShell({ document: cabinetDom.doc, window: cabinetDom.win }), null);
   assert.equal(cabinetDom.prepended.length, 0);
+
+  const raceDom = fakeDom({ bodyAttrs: { "data-shell-mode": "race" } });
+  assert.equal(shouldMountShell(raceDom.doc), false);
+  assert.equal(mountShell({ document: raceDom.doc, window: raceDom.win }), null);
+  assert.equal(raceDom.prepended.length, 0);
+
+  // Surrogate-pair emoji truncation must never split a code point into lone surrogates.
+  const emojis = "🚀".repeat(90);
+  const emojiOut = syncStateLabel({ state: "synced", label: emojis });
+  assert.equal(Array.from(emojiOut.text).length, 80);
+  assert.ok(emojiOut.text.endsWith("…"));
+  assert.doesNotMatch(emojiOut.text, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+
+  // Bidi override/isolate controls are stripped.
+  assert.equal(
+    syncStateLabel({ state: "synced", label: "Ok\u202Eevil\u2066test\u2069" }).text,
+    "Okeviltest",
+  );
+
+  // Huge pending count clamps to "999999+".
+  assert.deepEqual(syncStateLabel({ state: "uploading", pending: 1e300 }), {
+    state: "uploading",
+    text: "Uploading (999999+)…",
+  });
+
+  // isCurrentPath enforces segment boundaries.
+  assert.equal(isCurrentPath("/try/player/replays/", "/try/player/replays/"), true);
+  assert.equal(isCurrentPath("/try/player/replays/", "/try/player/replays"), true);
+  assert.equal(isCurrentPath("/try/player/replays/", "/try/player/replays/123"), true);
+  assert.equal(isCurrentPath("/try/player/replays/", "/try/player/replays-evil/"), false);
 });

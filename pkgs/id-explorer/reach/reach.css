@@ -60,7 +60,7 @@ h2 {
   font-family: Georgia, "Times New Roman", serif;
   font-weight: 500;
 }
-header {
+header:not(.id-shell) {
   position: relative;
   z-index: 2;
   gap: 1.5rem;
@@ -477,7 +477,7 @@ canvas {
   body {
     padding-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right));
   }
-  header {
+  header:not(.id-shell) {
     display: grid;
     grid-template-columns: 1fr auto;
     gap: 8px;
@@ -631,7 +631,7 @@ canvas {
   .crest {
     width: 36px;
   }
-  header {
+  header:not(.id-shell) {
     display: flex;
     gap: 6px;
     margin-bottom: 6px;

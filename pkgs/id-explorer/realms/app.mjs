@@ -1,6 +1,6 @@
 import { createMap, crest, guildColors } from "./map-art.mjs";
 import { mountJourneys, journeySites } from "./journeys.mjs";
-import { accountDialog, signOut } from "./account.mjs";
+import { accountDialog } from "./account.mjs";
 
 const $ = selector => document.querySelector(selector);
 const world = Number(new URL(location.href).searchParams.get("world"));

@@ -158,7 +158,7 @@ header .row {
   font-weight: 800;
   text-decoration: none;
 }
-nav {
+nav:not(.id-shell-nav) {
   flex-wrap: wrap;
   padding: 14px 0;
 }

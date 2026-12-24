@@ -53,7 +53,7 @@ header a {
   padding: 0.7rem 0;
   text-underline-offset: 4px;
 }
-header span,
+header:not(.id-shell) span,
 .stats span {
   color: var(--muted);
   text-transform: uppercase;

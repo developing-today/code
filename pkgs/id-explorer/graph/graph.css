@@ -52,7 +52,7 @@ header {
   padding: 0.4rem 0.6rem;
   border-radius: 50% 50% 8% 50%;
 }
-header span::before {
+header:not(.id-shell) span::before {
   content: "";
   background: var(--id-accent, #29775c);
   display: inline-block;

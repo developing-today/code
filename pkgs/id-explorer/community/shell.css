@@ -14,10 +14,17 @@
   --sh-on-accent: var(--id-on-accent, #09271e);
 
   position: relative;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  inset: auto;
   z-index: 40;
   box-sizing: border-box;
   width: 100%;
-  max-width: 100%;
+  max-width: none;
+  margin: 0;
+  touch-action: manipulation;
   overflow-x: clip;
   display: flex;
   flex-wrap: wrap;
@@ -52,6 +59,11 @@
 
 .id-shell-nav {
   flex: 1 1 auto;
+  position: static;
+  inset: auto;
+  pointer-events: auto;
+  margin: 0;
+  padding: 0;
 }
 
 .id-shell a,
@@ -124,6 +136,8 @@
   line-height: 1.2;
   max-width: 100%;
   overflow-wrap: anywhere;
+  text-transform: none;
+  letter-spacing: normal;
 }
 
 .id-shell-sync::before {
@@ -178,7 +192,7 @@
 @media (max-width: 720px) {
   .id-shell {
     gap: 0.35rem 0.5rem;
-    padding-bottom: max(0.35rem, env(safe-area-inset-bottom, 0px));
+    padding-bottom: 0.35rem;
   }
   .id-shell-toggle {
     display: inline-flex;

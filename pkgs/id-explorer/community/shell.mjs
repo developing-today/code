@@ -16,9 +16,10 @@ const LISTENER_KEY = "__idShellSyncListenerInstalled";
 
 function safeLabel(value) {
   if (typeof value !== "string") return "";
-  // Strip control characters and clamp length before assigning to textContent.
-  const cleaned = value.replace(/[\u0000-\u001f\u007f]/g, "").trim();
-  return cleaned.length > 80 ? cleaned.slice(0, 79) + "…" : cleaned;
+  // Strip C0/DEL and Unicode bidi override/isolate controls before assigning to textContent.
+  const cleaned = value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "").trim();
+  const chars = Array.from(cleaned);
+  return chars.length > 80 ? chars.slice(0, 79).join("") + "…" : cleaned;
 }
 
 export function syncStateLabel(detail) {
@@ -26,6 +27,7 @@ export function syncStateLabel(detail) {
   const rawState = typeof input.state === "string" ? input.state : "";
   const state = KNOWN_STATES.has(rawState) ? rawState : "local-cache";
   const pending = Number.isFinite(input.pending) && input.pending > 0 ? Math.floor(input.pending) : 0;
+  const pendingText = pending > 999999 ? "999999+" : String(pending);
   const custom = safeLabel(input.label);
 
   if (custom && KNOWN_STATES.has(rawState)) {
@@ -35,11 +37,11 @@ export function syncStateLabel(detail) {
     case "synced":
       return { state, text: "Synced to Cloudflare" };
     case "uploading":
-      return { state, text: pending > 0 ? `Uploading (${pending})…` : "Uploading…" };
+      return { state, text: pending > 0 ? `Uploading (${pendingText})…` : "Uploading…" };
     case "queued":
-      return { state, text: pending > 0 ? `Queued offline (${pending}) · syncing` : "Queued offline · syncing" };
+      return { state, text: pending > 0 ? `Queued offline (${pendingText}) · syncing` : "Queued offline · syncing" };
     case "offline":
-      return { state, text: pending > 0 ? `Offline (${pending}) · queued locally` : "Offline · queued locally" };
+      return { state, text: pending > 0 ? `Offline (${pendingText}) · queued locally` : "Offline · queued locally" };
     default:
       return { state: "local-cache", text: "Cached locally" };
   }
@@ -48,7 +50,8 @@ export function syncStateLabel(detail) {
 export function shouldMountShell(doc) {
   if (!doc || !doc.body) return false;
   if (doc.body.hasAttribute?.("data-cabinet")) return false;
-  if (doc.body.getAttribute?.("data-shell-mode") === "super") return false;
+  const shellMode = doc.body.getAttribute?.("data-shell-mode");
+  if (shellMode === "super" || shellMode === "race") return false;
   if (doc.querySelector?.("#hud")) return false;
   return true;
 }
@@ -78,11 +81,12 @@ export function installSyncListener(
   return true;
 }
 
-function isCurrentPath(appHref, pathname) {
+export function isCurrentPath(appHref, pathname) {
   if (!pathname || typeof pathname !== "string") return false;
-  if (pathname === appHref) return true;
-  if (appHref === "/try/player/replays/") return pathname.startsWith("/try/player/replays");
-  return pathname === appHref.slice(0, -1);
+  const norm = appHref.length > 1 && appHref.endsWith("/") ? appHref.slice(0, -1) : appHref;
+  const cur = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+  if (norm === cur) return true;
+  return norm !== "/try" && cur.startsWith(norm + "/");
 }
 
 export function mountShell(options = {}) {

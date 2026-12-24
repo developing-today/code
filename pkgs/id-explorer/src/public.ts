@@ -49,6 +49,19 @@ import { superRequest } from "../super/world.mjs";
 import { consumeQueueBatch, createDefaultQueueHandlers } from "./queues.mjs";
 import { runsPublicSchemaSql, verifyServerRun } from "./runs.mjs";
 
+function appendManifestSrcCsp(policy: string): string {
+  if (!policy) return policy;
+  if (/(?:^|;)\s*manifest-src(?:\s|;|$)/i.test(policy)) return policy;
+  const trimmed = policy.replace(/[\s;]+$/, "");
+  if (!trimmed) return policy;
+  return trimmed + "; manifest-src 'self'";
+}
+
+function hasManifestNone(policy: string | null): boolean {
+  if (!policy) return false;
+  return /(?:^|;)\s*manifest-src\s+'none'\s*(?:;|$)/i.test(policy);
+}
+
 interface QueueLike<T = unknown> {
   send(message: T, options?: { contentType?: string; delaySeconds?: number }): Promise<void>;
   sendBatch(messages: Iterable<{ body: T; contentType?: string; delaySeconds?: number }>): Promise<void>;
@@ -1229,14 +1242,18 @@ export default {
           // no Cache-Control rewrite, and keep style-src 'self' strictly intact.
           const superHeaders = new Headers(result.headers);
           const superCsp = superHeaders.get("content-security-policy");
-          if (superCsp && !superCsp.includes("manifest-src")) {
-            superHeaders.set("content-security-policy", superCsp + "; manifest-src 'self'");
+          const nextSuperCsp = superCsp ? appendManifestSrcCsp(superCsp) : superCsp;
+          if (superCsp && nextSuperCsp && nextSuperCsp !== superCsp) {
+            superHeaders.set("content-security-policy", nextSuperCsp);
           }
+          const superSkipsManifest = hasManifestNone(nextSuperCsp);
           let superHasManifest = false;
           const superRewrite = new HTMLRewriter()
-            .on('link[rel="manifest"]', {
-              element() {
-                superHasManifest = true;
+            .on("link[rel]", {
+              element(el) {
+                if ((el.getAttribute("rel") ?? "").toLowerCase().split(/\s+/).includes("manifest")) {
+                  superHasManifest = true;
+                }
               },
             })
             .on("body", {
@@ -1251,12 +1268,12 @@ export default {
                 el.append(
                   '<link rel="stylesheet" href="/try/community/appearance.css">' +
                     '<link rel="stylesheet" href="/try/community/shell.css">' +
-                    '<script type="module" src="/try/community/appearance.mjs"></script>' +
+                    '<script type="module" blocking="render" src="/try/community/appearance.mjs"></script>' +
                     '<script type="module" src="/try/community/shell.mjs"></script>',
                   { html: true },
                 );
                 el.onEndTag((end) => {
-                  if (!superHasManifest) {
+                  if (!superHasManifest && !superSkipsManifest) {
                     end.before('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
                   }
                 });
@@ -1313,6 +1330,17 @@ export default {
           ["/obsidian/editor", "/try/player/?app=obsidian"],
           ["/apps/graph", "/try/graph/"],
         ]);
+        // Decide the namespace on the server before any synchronous game reads.
+        // Skip static, redirected, public graph, peer and explicitly local pages.
+        const noOverride = !hasOverride(url.searchParams);
+        // Only trim the surrounding launcher in the dedicated arcade view.
+        // Keep saves, socket policies, league scoring and identity unchanged.
+        const cabinet =
+          noOverride &&
+          url.searchParams.get("cabinet") === "1" &&
+          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(
+            url.pathname,
+          );
         const rewrite = new HTMLRewriter().on("a[href]", {
           element(el) {
             const href = el.getAttribute("href");
@@ -1325,24 +1353,15 @@ export default {
               if (everyday && !el.hasAttribute("class")) el.setInnerContent("Open Launchpad ↗");
             }
             if (dest.pathname === "/try/store/" && url.pathname !== "/try/store/") {
-              // Preserve same-tab navigation back to Launchpad without forcing a new tab.
+              // Preserve same-tab navigation back to Launchpad on top-level pages.
+              // Inside cabinet iframes, navigate the top frame because /try/store/ sends frame-ancestors 'none'.
               el.setAttribute("href", withTarget(dest.href, url));
+              if (cabinet) el.setAttribute("target", "_top");
             } else if (dest.pathname.startsWith("/try/")) {
               el.setAttribute("href", withTarget(target, url));
             }
           },
         });
-        // Decide the namespace on the server before any synchronous game reads.
-        // Skip static, redirected, public graph, peer and explicitly local pages.
-        const noOverride = !hasOverride(url.searchParams);
-        // Only trim the surrounding launcher in the dedicated arcade view.
-        // Keep saves, socket policies, league scoring and identity unchanged.
-        const cabinet =
-          noOverride &&
-          url.searchParams.get("cabinet") === "1" &&
-          /^\/try\/(?:player|live(?:\/races)?|reach|haven|realms|flight|tables|crew|signal)\/(?:index\.html)?$/.test(
-            url.pathname,
-          );
         if (cabinet)
           rewrite.on("body", {
             element(el) {
@@ -1404,18 +1423,20 @@ export default {
         // discussions. Keep its ordinary link without mounting a broken
         // network panel or starting subscriptions while editing local data.
         let localOnly = false;
+        let metaManifestNone = false;
         rewrite.on("meta[http-equiv]", {
           element(el) {
-            if (
-              el.getAttribute("http-equiv")?.toLowerCase() === "content-security-policy" &&
-              /(?:^|;)\s*connect-src\s+'none'\s*(?:;|$)/i.test(el.getAttribute("content") ?? "")
-            ) {
-              localOnly = true;
-              if (saves && /^\/try\/(?:crew|tables)\/(?:index\.html)?$/.test(url.pathname))
-                el.setAttribute(
-                  "content",
-                  el.getAttribute("content")!.replace(/connect-src\s+'none'/i, "connect-src 'self'"),
-                );
+            if (el.getAttribute("http-equiv")?.toLowerCase() === "content-security-policy") {
+              const content = el.getAttribute("content") ?? "";
+              if (hasManifestNone(content)) metaManifestNone = true;
+              if (/(?:^|;)\s*connect-src\s+'none'\s*(?:;|$)/i.test(content)) {
+                localOnly = true;
+                if (saves && /^\/try\/(?:crew|tables)\/(?:index\.html)?$/.test(url.pathname))
+                  el.setAttribute(
+                    "content",
+                    content.replace(/connect-src\s+'none'/i, "connect-src 'self'"),
+                  );
+              }
             }
           },
         });
@@ -1511,7 +1532,7 @@ export default {
           if (policy) {
             policy = policy.replace("connect-src 'self'", "connect-src 'self' " + extraConnect.join(" "));
             if (room === "store" && !policy.includes("worker-src")) policy += "; worker-src 'self'";
-            if (!policy.includes("manifest-src")) policy += "; manifest-src 'self'";
+            policy = appendManifestSrcCsp(policy);
             result.headers.set("content-security-policy", policy);
           }
           rewrite.on("head", {
@@ -1532,20 +1553,24 @@ export default {
           let hasManifest = false;
           if (!strictLocalRoute) {
             const policy = result.headers.get("content-security-policy");
-            if (policy && !policy.includes("manifest-src")) {
-              result.headers.set("content-security-policy", policy + "; manifest-src 'self'");
+            const nextPolicy = policy ? appendManifestSrcCsp(policy) : policy;
+            if (policy && nextPolicy && nextPolicy !== policy) {
+              result.headers.set("content-security-policy", nextPolicy);
             }
           }
-          rewrite.on('link[rel="manifest"]', {
-            element() {
-              hasManifest = true;
+          const headerManifestNone = hasManifestNone(result.headers.get("content-security-policy"));
+          rewrite.on("link[rel]", {
+            element(el) {
+              if ((el.getAttribute("rel") ?? "").toLowerCase().split(/\s+/).includes("manifest")) {
+                hasManifest = true;
+              }
             },
           });
           rewrite.on("head", {
             element(el) {
               el.onEndTag((end) => {
                 if (localOnly) return;
-                if (!hasManifest) {
+                if (!hasManifest && !headerManifestNone && !metaManifestNone) {
                   end.before('<link rel="manifest" href="/try/store/manifest.webmanifest">', { html: true });
                 }
                 end.before('<link rel="stylesheet" href="/try/community/shell.css">', { html: true });
@@ -1572,12 +1597,15 @@ export default {
               el.setAttribute("data-league", "1");
             },
           });
-        if (room === "live" && !hasOverride(url.searchParams))
+        if (room === "live" && !hasOverride(url.searchParams)) {
+          const isRace = url.pathname.startsWith("/try/live/races");
           rewrite.on("body", {
             element(el) {
               el.setAttribute("data-live-cloud", "");
+              if (isRace) el.setAttribute("data-shell-mode", "race");
             },
           });
+        }
         if (room === "sprites" && !hasOverride(url.searchParams))
           rewrite.on("body", {
             element(el) {
