@@ -46,6 +46,13 @@ fn hotness_evaluate_fires_critical_on_extreme_command_latency() {
             command_p95_us: Some(thresholds.command_latency_critical_us + 5_000),
             journal_p95_us: Some(100),
         },
+        HotnessSample {
+            at_ms: 3_000,
+            commands_total: 3,
+            queue_depth: 0,
+            command_p95_us: Some(thresholds.command_latency_critical_us + 5_000),
+            journal_p95_us: Some(100),
+        },
     ];
     let report = evaluate(&samples, &thresholds);
     assert_eq!(report.band, HotnessBand::Critical);

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use id_worlds::world::{SessionQueueMetrics, WorldMetrics};
+use id_worlds::world::{HostCapacitySnapshot, SessionQueueMetrics, WorldMetrics};
 
 #[test]
 fn session_queue_metrics_tracks_deliver_refuse_and_coalesce() {
@@ -24,7 +24,7 @@ fn session_queue_metrics_tracks_deliver_refuse_and_coalesce() {
     assert_eq!(snap.refused_frames, 1);
     assert_eq!(snap.coalesced_frames, 1);
 
-    let agg = world_metrics.outbound_metrics().snapshot();
-    assert_eq!(agg.refused_frames, 1);
-    assert_eq!(agg.coalesced_frames, 1);
+    let agg = HostCapacitySnapshot::aggregate(&[world_metrics.snapshot(1)]);
+    assert_eq!(agg.outbound.refused_frames, 1);
+    assert_eq!(agg.outbound.coalesced_frames, 1);
 }

@@ -37,11 +37,12 @@ fn coordinator_reconciles_missing_and_present_receipts_and_flags_stuck() {
         .unwrap();
 
     let active = coord.active_handoff("ent-r").unwrap();
-    assert!(!active.is_stuck(1_000 + STUCK_THRESHOLD_MS - 1));
-    assert!(active.is_stuck(1_000 + STUCK_THRESHOLD_MS));
-
-    let status = coord.in_transit_status("ent-r", 1_000 + STUCK_THRESHOLD_MS).unwrap();
-    assert_eq!(status.stage, TransitStage::Stuck);
+    // A handoff whose export has not been observed is still at its
+    // source: never stuck, and with no in-transit status.
+    assert!(!active.is_stuck(1_000 + STUCK_THRESHOLD_MS + 1));
+    assert!(coord
+        .in_transit_status("ent-r", 1_000 + STUCK_THRESHOLD_MS + 1)
+        .is_none());
 
     assert_eq!(
         coord.reconcile("hf-r", None, None, 2_000).unwrap(),
@@ -59,6 +60,20 @@ fn coordinator_reconciles_missing_and_present_receipts_and_flags_stuck() {
         payload_schema: "schema-1".to_owned(),
         payload_digest: "dig-1".to_owned(),
     };
+    assert_eq!(
+        coord.reconcile("hf-r", Some(&exp), None, 2_000).unwrap(),
+        ReconcileOutcome::AwaitingImport
+    );
+
+    let active = coord.active_handoff("ent-r").unwrap();
+    assert!(!active.is_stuck(2_000 + STUCK_THRESHOLD_MS));
+    assert!(active.is_stuck(2_000 + STUCK_THRESHOLD_MS + 1));
+
+    let status = coord
+        .in_transit_status("ent-r", 2_000 + STUCK_THRESHOLD_MS + 1)
+        .unwrap();
+    assert_eq!(status.stage, TransitStage::Stuck);
+
     let imp = ImportReceipt {
         handoff_id: "hf-r".to_owned(),
         entity_ref: "ent-r".to_owned(),
@@ -72,7 +87,7 @@ fn coordinator_reconciles_missing_and_present_receipts_and_flags_stuck() {
         payload_digest: "dig-1".to_owned(),
     };
     assert!(matches!(
-        coord.reconcile("hf-r", Some(&exp), Some(&imp), 2_500).unwrap(),
+        coord.reconcile("hf-r", Some(&exp), Some(&imp), 63_000).unwrap(),
         ReconcileOutcome::Completed(_)
     ));
 }

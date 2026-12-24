@@ -23,12 +23,13 @@ fn embedded_shell_suite_parses_and_evaluates_unrecorded_entries() {
         })
         .collect();
     let verdicts = check_suite(contract, &entries);
-    assert!(verdicts.iter().any(|verdict| !verdict.passed()));
+    assert!(verdicts
+        .iter()
+        .all(|verdict| verdict.passed() && !verdict.recorded));
 }
 
 #[test]
 fn check_transcript_flags_invalid_json_line() {
     let contract = ShellContract::embedded().unwrap();
-    let violations = check_transcript(contract, "not-valid-json\n").unwrap();
-    assert!(!violations.is_empty());
+    assert!(check_transcript(contract, "not-valid-json\n").is_err());
 }

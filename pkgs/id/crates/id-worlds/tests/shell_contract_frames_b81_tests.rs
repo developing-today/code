@@ -14,8 +14,7 @@ fn embedded_shell_contract_parses_and_checks_unknown_frames() {
     assert_eq!(contract.version, reparsed.version);
 
     let bad_client = serde_json::json!({"type": "totally_unknown_frame"});
-    let violations = contract.check_client_frame(&bad_client, Phase::Opening);
-    assert!(!violations.is_empty());
+    assert!(contract.check_client_frame(&bad_client, Phase::Opening).is_err());
 
     let mut conf = Conformance::new(contract);
     assert_eq!(conf.phase(), Phase::Opening);
