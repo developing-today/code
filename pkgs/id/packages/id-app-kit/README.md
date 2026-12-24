@@ -61,6 +61,9 @@ use** when there are results or an error. Handle its `help` action via
 is the whole view of a seated table game: a heading for the viewer, the last
 message, the table rows, the last 12 journal lines and a status bar with the
 viewport size (80x24 when a size is 0), with New match and Help actions.
+`Panel.table_text(status, rows, message)` is the terminal view of a table or
+board game: the status line, each row indented by two spaces, then the last
+message.
 
 On failure, set `ok` to false, put the correction in `message` and retain
 the previous result in `lines`. The semantic panel and `Panel.text` show the
