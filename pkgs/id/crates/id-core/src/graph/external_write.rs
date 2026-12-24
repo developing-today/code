@@ -118,7 +118,7 @@ pub enum Value {
 impl Value {
     /// The primitive type of this value.
     #[must_use]
-    pub fn ty(&self) -> FieldType {
+    pub const fn ty(&self) -> FieldType {
         match self {
             Self::Bool(_) => FieldType::Bool,
             Self::Int(_) => FieldType::Int,
@@ -238,6 +238,23 @@ impl SchemaRegistry {
         Ok(())
     }
 
+    /// One registered schema version, if any.
+    #[must_use]
+    pub fn get(&self, type_name: &str, version: u32) -> Option<&SchemaDef> {
+        self.types
+            .get(type_name)
+            .and_then(|versions| versions.get(&version))
+    }
+
+    /// Every registered version of a type, oldest first. An unknown
+    /// type has none.
+    pub fn versions(&self, type_name: &str) -> impl Iterator<Item = &SchemaDef> {
+        self.types
+            .get(type_name)
+            .into_iter()
+            .flat_map(BTreeMap::values)
+    }
+
     /// The highest registered version of a type, if any.
     #[must_use]
     pub fn latest_version(&self, type_name: &str) -> Option<u32> {
@@ -318,13 +335,13 @@ impl AdmissionLedger {
 
     /// The ledger's current epoch.
     #[must_use]
-    pub fn epoch(&self) -> u64 {
+    pub const fn epoch(&self) -> u64 {
         self.epoch
     }
 
     /// Move the current epoch forward. Moving it backward (or to the
     /// same value) is refused and changes nothing.
-    pub fn advance_epoch(&mut self, next: u64) -> bool {
+    pub const fn advance_epoch(&mut self, next: u64) -> bool {
         if next <= self.epoch {
             return false;
         }

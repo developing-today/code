@@ -352,8 +352,8 @@ click_target : RocJson -> Str
 click_target = |doc| {
     is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
     is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
-    x = u64_field(doc, "x")
-    y = u64_field(doc, "y")
+    x = RocJson.get_number_u64_or(doc, "x", 255)
+    y = RocJson.get_number_u64_or(doc, "y", 255)
     column = x / 4 + 1
     if !is_click {
         ""
@@ -374,7 +374,7 @@ view : Model -> Str
 view = |model| {
     waste_top = last_or_none(model.waste)
     shown = if waste_top == none_card { "--" } else { card_text(waste_top) }
-    row0 = "[draw] stock ${pad(List.len(model.stock), 2)} waste ${shown}"
+    row0 = "[draw] stock ${RocText.zero_pad(List.len(model.stock), 2)} waste ${shown}"
     row1 = "found ${Str.join_with(List.map(suits, |s| found_text(model, s)), " ")}"
     header = " 1   2   3   4   5   6   7"
     height = List.fold(model.tab, 0, |acc, pile| if List.len(pile) > acc { List.len(pile) } else { acc })
@@ -469,15 +469,15 @@ records = |model| {
 snapshot : Model -> Str
 snapshot = |model| {
     sel = if model.picked == "" { "-" } else { model.picked }
-    homes = List.fold(model.found, "", |acc, f| "${acc}${pad(f, 2)}")
+    homes = List.fold(model.found, "", |acc, f| "${acc}${RocText.zero_pad(f, 2)}")
     hidden = List.fold(model.down, "", |acc, d| "${acc}${d.to_str()}")
     piles = List.concat([model.stock, model.waste], model.tab)
     body = Str.join_with(List.map(piles, cards_text), "/")
-    "${pad(model.seed, 20)}${pad(model.moves, 5)}${pad(model.passes, 4)}${sel}${homes}${hidden}${body}"
+    "${RocText.zero_pad(model.seed, 20)}${RocText.zero_pad(model.moves, 5)}${RocText.zero_pad(model.passes, 4)}${sel}${homes}${hidden}${body}"
 }
 
 cards_text : List(U64) -> Str
-cards_text = |pile| List.fold(pile, "", |acc, card| "${acc}${pad(card, 2)}")
+cards_text = |pile| List.fold(pile, "", |acc, card| "${acc}${RocText.zero_pad(card, 2)}")
 
 ## A snapshot is only taken back if play could leave it: every card exactly
 ## once across the piles and the foundations, foundations no higher than
@@ -565,17 +565,6 @@ field = |value, name|
     }
 
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, name|
-    match RocJson.as_number(field(value, name)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
@@ -608,13 +597,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 
 at : List(U64), U64 -> U64

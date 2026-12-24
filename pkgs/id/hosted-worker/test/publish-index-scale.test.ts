@@ -31,7 +31,9 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 async function setup() {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
-  for (const file of readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort()) {
+  for (const file of readdirSync(migrationsDir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort()) {
     db.exec(readFileSync(join(migrationsDir, file), "utf8"));
   }
   for (const statement of PUBLISH_INDEX_SCHEMA_STATEMENTS) db.exec(statement);
@@ -65,19 +67,21 @@ async function setup() {
       return { toArray: () => [] };
     },
   };
-  return { db, sql, key, digest: await sha256Hex(ARTIFACT_BYTES), resetSelects: () => (selectQueries = 0), getSelects: () => selectQueries };
+  return {
+    db,
+    sql,
+    key,
+    digest: await sha256Hex(ARTIFACT_BYTES),
+    resetSelects: () => (selectQueries = 0),
+    getSelects: () => selectQueries,
+  };
 }
 
 function hashOf(n: number): string {
   return n.toString(16).padStart(64, "0");
 }
 
-async function publishOne(
-  s: Awaited<ReturnType<typeof setup>>,
-  n: number,
-  kind: string,
-  ts: string,
-) {
+async function publishOne(s: Awaited<ReturnType<typeof setup>>, n: number, kind: string, ts: string) {
   const input: PublishInput = {
     tenantId: TENANT,
     publisherBindingId: BINDING,
@@ -187,7 +191,12 @@ test("publishIndexStats uses a single SELECT across multiple tenants and retract
   const keyB = await importIdKey(new Uint8Array(32).fill(7));
   const at = "2026-12-23T00:00:00.000Z";
   s.db
-    .prepare("INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'a', ?, 'active', ?)")
+    .prepare(
+      "INSERT INTO account (account_id, sub, created_at, state, tier) VALUES ('b', 'sub-b', ?, 'active', 'standard')",
+    )
+    .run(at);
+  s.db
+    .prepare("INSERT INTO binding (binding_id, account_id, iroh_id, status, bound_at) VALUES (?, 'b', ?, 'active', ?)")
     .run(bindingB, keyB.publicHex, at);
   s.db
     .prepare(
@@ -201,7 +210,7 @@ test("publishIndexStats uses a single SELECT across multiple tenants and retract
     .run(bindingB, bindingB, at);
   s.db
     .prepare(
-      "INSERT INTO peer_policy (peer_id, tenant_id, class, operations, relay_granted, scope, policy_version, valid_from, expires_at) VALUES (?, ?, 'fully_trusted', '["accept_data"]', 0, ?, 1, NULL, NULL)",
+      "INSERT INTO peer_policy (peer_id, tenant_id, class, operations, relay_granted, scope, policy_version, valid_from, expires_at) VALUES (?, ?, 'fully_trusted', '[\"accept_data\"]', 0, ?, 1, NULL, NULL)",
     )
     .run(bindingB, bindingB, bindingB);
 

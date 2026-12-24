@@ -26,11 +26,11 @@
 //!      and POST /overlay (the selection read path: one host's
 //!      fresh offers).
 //!
-//! Backend: the queue core on the dedicated Turso DB `fleet-queue`
-//! (crate::turso_queue), at QUEUE_BROKER_TURSO_URL with the token
-//! from QUEUE_BROKER_TURSO_TOKEN_FILE or the secrets broker. Turso is
-//! the only backend: QUEUE_BROKER_BACKEND may be unset or `turso`;
-//! any other value is a startup config error (exit 3).
+//! QUEUE_BROKER_DOOR_LIVE=1 opts the core lifecycle into the hosted
+//! D1 door after shadow verification. Unset or 0 keeps the native
+//! path. Native-only verbs and coordinator work use the D1 gateway
+//! through the existing Hrana adapter. Never retry a door operation
+//! against another backend after an ambiguous failure.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
@@ -45,11 +45,10 @@ struct State {
     secrets_url: String,
     secrets_token: String,
     agent: ureq::Agent,
-    /// Optional hosted-door probes (#14987 CF-2b shadow
-    /// comparison). Queue traffic continues to use Turso until a later
-    /// cutover explicitly routes verbs through this client; /door-enqueue
-    /// is the first write probe and is diagnostic only.
+    /// Explicit probes work in both modes. Live forwarding requires
+    /// a separate, startup-validated switch (#14987).
     hosted_door: Option<HostedQueueDoor>,
+    door_live: bool,
     /// Filled by the startup thread once the Turso token resolves and
     /// the schema is ensured (#12247); until then queue verbs answer
     /// exit 3 with `turso_pending`.
@@ -77,19 +76,42 @@ struct TrustBundleClientReport {
     last_seen_unix: u64,
 }
 
-/// Authenticated client for the hosted queue door. This slice
-/// exposes diagnostic probes (`/door-health`,
-/// `/door-list`, `/door-show`, the `/door-shadow` dual-read
-/// comparison, `/door-timeline` per-task event history, and the
-/// `/door-enqueue` and `/door-claim` write probes)
-/// for the CF-2b shadow
-/// comparison; it deliberately does not switch the broker's
-/// authoritative store or forward live queue writes — only explicit
-/// diagnostic probe calls reach the door.
+/// Hosted lifecycle calls and diagnostic probes share this client.
 struct HostedQueueDoor {
     base_url: String,
     token: String,
     agent: ureq::Agent,
+}
+
+// Probes may point at staging. Live traffic and the native coordinator
+// must use the same production D1 plane.
+fn live_door_config(mode: &str, door: Option<&str>, gateway: &str) -> Result<bool, String> {
+    match mode.trim() {
+        "" | "0" => Ok(false),
+        "1" if door == Some("https://fleet-hosted.developing-today.workers.dev")
+            && gateway.trim_end_matches('/') == crate::turso_queue::DEFAULT_TURSO_URL =>
+        {
+            Ok(true)
+        }
+        "1" => {
+            Err("live queue routing needs the fleet-hosted door and fleet-queue D1 gateway".into())
+        }
+        _ => Err("QUEUE_BROKER_DOOR_LIVE must be 0 or 1".into()),
+    }
+}
+
+// Never exchange an Actions agent JWT for a broker service credential.
+// Native placement, outbox and reprioritization keep their local hooks.
+fn live_door_verb(path: &str) -> Option<&str> {
+    let verb = path.strip_prefix('/')?;
+    match verb {
+        "health" | "list" | "show" | "events-list" | "timeline" | "enqueue" | "claim" | "lane"
+        | "bind" | "heartbeat" | "checkpoint" | "park" | "wake" | "release" | "block"
+        | "unblock" | "quarantine-recheck" | "cancel" | "fail" | "revive" | "complete" => {
+            Some(verb)
+        }
+        _ => None,
+    }
 }
 
 impl HostedQueueDoor {
@@ -123,14 +145,7 @@ impl HostedQueueDoor {
         self.forward("health", request)
     }
 
-    /// Forward one verb to the hosted door (#14987 CF-2b):
-    /// POST /v1/queue/<verb> with a Bearer service token and the
-    /// original JSON request; the door's broker-envelope response is
-    /// returned intact so a shadow comparison can diff it against the
-    /// Turso plane. `health`, `list`, `show`, `shadow`, and
-    /// `timeline` are read-only; `enqueue` and `claim` are write probes
-    /// exposed only through their explicit `/door-*` routes — live
-    /// traffic still uses Turso.
+    /// HTTP 200 carries both success and broker refusals.
     fn forward(&self, verb: &str, request: &Value) -> Result<Value, String> {
         let url = format!("{}/v1/queue/{verb}", self.base_url);
         let mut response = self
@@ -139,10 +154,22 @@ impl HostedQueueDoor {
             .header("Authorization", &format!("Bearer {}", self.token))
             .send_json(request.clone())
             .map_err(|e| format!("hosted queue door {verb} request failed: {e}"))?;
-        response
+        if response.status().as_u16() != 200 {
+            return Err(format!(
+                "hosted queue door {verb} returned HTTP {}",
+                response.status()
+            ));
+        }
+        let envelope = response
             .body_mut()
             .read_json::<Value>()
-            .map_err(|e| format!("hosted queue door {verb} response was invalid JSON: {e}"))
+            .map_err(|e| format!("hosted queue door {verb} response was invalid JSON: {e}"))?;
+        if !envelope.get("ok").is_some_and(Value::is_boolean) {
+            return Err(format!(
+                "hosted queue door {verb} returned no broker envelope"
+            ));
+        }
+        Ok(envelope)
     }
 }
 
@@ -1585,7 +1612,9 @@ fn queue_broker_health(st: &State) -> Value {
         .trust_bundle_clients
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    trust_bundle_health_payload(&clients, now_unix_seconds())
+    let mut health = trust_bundle_health_payload(&clients, now_unix_seconds());
+    health["door_live"] = json!(st.door_live);
+    health
 }
 
 fn now_unix_seconds() -> u64 {
@@ -1671,6 +1700,18 @@ fn dispatch(st: &State, path: &str, req: &Value) -> Value {
     }
     if let Err(e) = validate_request_not_before(path, req) {
         return fail(2, e);
+    }
+    if st.door_live {
+        if let Some(verb) = live_door_verb(path) {
+            let Some(door) = &st.hosted_door else {
+                return fail(3, "live queue door is not configured");
+            };
+            let response = door.forward(verb, req).unwrap_or_else(|e| fail(3, e));
+            if path == "/block" {
+                maybe_raise_needs_user(st, req, &response);
+            }
+            return response;
+        }
     }
     match path {
         "/validate" => {
@@ -1985,6 +2026,25 @@ pub fn run() -> i32 {
     // missing or unreadable file stays a startup config error.
     let turso_url = std::env::var("QUEUE_BROKER_TURSO_URL")
         .unwrap_or_else(|_| crate::turso_queue::DEFAULT_TURSO_URL.to_string());
+    let mode = match std::env::var("QUEUE_BROKER_DOOR_LIVE") {
+        Ok(value) => value,
+        Err(std::env::VarError::NotPresent) => String::new(),
+        Err(_) => {
+            crate::log::info("queue-broker", "invalid QUEUE_BROKER_DOOR_LIVE");
+            return 3;
+        }
+    };
+    let door_live = match live_door_config(
+        &mode,
+        hosted_door.as_ref().map(|door| door.base_url.as_str()),
+        &turso_url,
+    ) {
+        Ok(live) => live,
+        Err(error) => {
+            crate::log::info("queue-broker", &error);
+            return 3;
+        }
+    };
     let turso_token_from_file = match std::env::var("QUEUE_BROKER_TURSO_TOKEN_FILE") {
         Ok(f) => match crate::token_file::load_token_file(&f) {
             Ok(v) => Some(v),
@@ -2001,6 +2061,7 @@ pub fn run() -> i32 {
         secrets_token,
         agent,
         hosted_door,
+        door_live,
         turso: std::sync::OnceLock::new(),
         turso_pending: Mutex::new("starting".to_string()),
         trust_bundle_clients: Mutex::new(BTreeMap::new()),
@@ -2328,6 +2389,7 @@ mod tests {
             secrets_token: String::new(),
             agent,
             hosted_door: None,
+            door_live: false,
             turso: std::sync::OnceLock::new(),
             turso_pending: Mutex::new("test backend".to_string()),
             trust_bundle_clients: Mutex::new(BTreeMap::new()),
@@ -3459,10 +3521,44 @@ mod tests {
 
     #[test]
     fn door_claim_forwards_authenticated_hosted_queue_contract() {
-        // Oracle (#14987 CF-2b claim slice): an explicit /door-claim
-        // diagnostic reaches POST /v1/queue/claim with the broker's
-        // authenticated caller payload intact; the response envelope is
-        // returned without changing live /claim routing.
+        // Oracle: probes and opted-in live traffic carry the same claim.
+        check_door_claim(false, "/door-claim", "200 OK");
+        check_door_claim(true, "/claim", "200 OK");
+        check_door_claim(true, "/claim", "503 Service Unavailable");
+    }
+
+    #[test]
+    fn live_door_requires_matching_plane_and_only_forwards_shared_verbs() {
+        // Oracle: startup rejects split planes and anonymous agent routes stay local.
+        let door = Some("https://fleet-hosted.developing-today.workers.dev");
+        let gateway = crate::turso_queue::DEFAULT_TURSO_URL;
+        assert_eq!(live_door_config("", door, gateway), Ok(false));
+        assert_eq!(live_door_config("0", None, gateway), Ok(false));
+        assert_eq!(live_door_config("1", door, gateway), Ok(true));
+        assert!(live_door_config("1", None, gateway).is_err());
+        assert!(live_door_config("1", door, "https://legacy.invalid").is_err());
+        assert!(live_door_config("yes", door, gateway).is_err());
+        for path in ACTIONS_EXEC_AGENT_PATHS {
+            assert_eq!(live_door_verb(path), None);
+        }
+        for path in [
+            "/overlay",
+            "/healthz",
+            "/door-shadow",
+            "//claim",
+            "/unknown",
+        ] {
+            assert_eq!(live_door_verb(path), None);
+        }
+        let mut state = test_state();
+        assert_eq!(queue_broker_health(&state)["door_live"], false);
+        state.door_live = true;
+        assert_eq!(dispatch(&state, "/healthz", &json!({}))["door_live"], true);
+        let refused = dispatch(&state, "/claim", &json!({}));
+        assert_eq!(refused["error"], "live queue door is not configured");
+    }
+
+    fn check_door_claim(live: bool, target: &str, http: &'static str) {
         use std::io::{Read, Write};
         use std::net::TcpListener;
 
@@ -3495,7 +3591,7 @@ mod tests {
             let body = r#"{"ok":true,"claimed":{"id":23710}}"#;
             write!(
                 stream,
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {http}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
             )
             .unwrap();
@@ -3506,6 +3602,7 @@ mod tests {
             .build()
             .into();
         let mut state = test_state();
+        state.door_live = live;
         state.hosted_door = Some(HostedQueueDoor {
             base_url: format!("http://{address}"),
             token: "service-token".into(),
@@ -3513,7 +3610,7 @@ mod tests {
         });
         let request = crate::uds_http::HttpRequest {
             method: "POST".to_string(),
-            target: "/door-claim".to_string(),
+            target: target.to_string(),
             headers: vec![("X-Agent-Token".to_string(), "token".to_string())],
             body: br#"{"worker":"worker-1","lane":"oc-code-02","repo":"code"}"#.to_vec(),
             transport: crate::uds_http::RequestTransport {
@@ -3540,7 +3637,14 @@ mod tests {
             forwarded.contains("oc-code-02"),
             "lane forwarded: {forwarded:?}"
         );
-        assert_eq!(response, json!({"ok": true, "claimed": {"id": 23710}}));
+        if http == "200 OK" {
+            assert_eq!(response, json!({"ok": true, "claimed": {"id": 23710}}));
+        } else {
+            // A failed claim must surface the upstream failure, never fall
+            // through to the local backend (which would say "not ready").
+            assert_eq!(response["exit"], 3);
+            assert!(response["error"].as_str().unwrap().contains("HTTP 503"));
+        }
     }
 
     #[test]

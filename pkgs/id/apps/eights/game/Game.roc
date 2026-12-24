@@ -564,7 +564,7 @@ snapshot = |model| {
 }
 
 cards_text : List(U64) -> Str
-cards_text = |cards| List.fold(cards, "", |acc, card| "${acc}${pad(card, 2)}")
+cards_text = |cards| List.fold(cards, "", |acc, card| "${acc}${RocText.zero_pad(card, 2)}")
 
 ## A snapshot is only taken back if play could leave it: two to four seats,
 ## a full deck, every card once across the stock, the pile and the hands, a
@@ -708,13 +708,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 
 at : List(U64), U64 -> U64

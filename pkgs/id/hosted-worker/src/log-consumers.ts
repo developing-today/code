@@ -109,6 +109,18 @@ export type CommitResult =
   | { status: "out_of_range"; from: number; to: number }
   | { status: "unknown_group" };
 
+export type RenewResult = { status: "renewed"; until: number } | { status: "lease_lost" } | { status: "unknown_group" };
+
+export type ReleaseResult = { status: "released" } | { status: "lease_lost" } | { status: "unknown_group" };
+
+export interface ConsumerFleetSummary {
+  groupCount: number;
+  activeLeaseCount: number;
+  totalLag: number;
+  maxLag: number;
+  head: number;
+}
+
 export interface GroupState {
   group: string;
   committed: number;
@@ -178,8 +190,8 @@ export class LogConsumers {
     if (!Number.isSafeInteger(leaseMs) || leaseMs < 1 || leaseMs > MAX_LEASE_MS) {
       throw new ConsumerError("invalid_lease", `leaseMs must be 1..${MAX_LEASE_MS}`);
     }
-    if (!(await this.log.logOffsetsReady())) return { status: "not_ready" };
-    const row = await this.row(group);
+    const [ready, row] = await Promise.all([this.log.logOffsetsReady(), this.row(group)]);
+    if (!ready) return { status: "not_ready" };
     if (row === null) return { status: "unknown_group" };
     const now = this.now();
     const live = row.leaseUntil !== null && row.leaseUntil > now;
@@ -265,6 +277,67 @@ export class LogConsumers {
     return { status: "committed", committed: to };
   }
 
+  /** Extend a live lease held by `member` so long-running batches do not
+   * expire mid-flight and trigger duplicate redelivery. */
+  async renew(group: string, member: string, leaseId: string, leaseMs = DEFAULT_LEASE_MS): Promise<RenewResult> {
+    checkGroup(group);
+    checkMember(member);
+    if (!Number.isSafeInteger(leaseMs) || leaseMs < 1 || leaseMs > MAX_LEASE_MS) {
+      throw new ConsumerError("invalid_lease", `leaseMs must be 1..${MAX_LEASE_MS}`);
+    }
+    const row = await this.row(group);
+    if (row === null) return { status: "unknown_group" };
+    const now = this.now();
+    if (row.leaseId !== leaseId || row.leaseHolder !== member || row.leaseUntil === null || row.leaseUntil <= now) {
+      return { status: "lease_lost" };
+    }
+    const until = now + leaseMs;
+    await this.sql.run(
+      `UPDATE bridge_consumer_groups
+          SET lease_until = ?, updated_ms = ?
+        WHERE group_id = ? AND lease_id = ? AND lease_holder = ? AND lease_until > ?`,
+      until,
+      now,
+      group,
+      leaseId,
+      member,
+      now,
+    );
+    const after = await this.row(group);
+    if (after === null) return { status: "unknown_group" };
+    if (after.leaseId !== leaseId || after.leaseUntil !== until) return { status: "lease_lost" };
+    return { status: "renewed", until };
+  }
+
+  /** Explicitly release a live lease held by `member` (e.g. on graceful
+   * worker shutdown) so another member can poll immediately without waiting
+   * for lease expiry. */
+  async release(group: string, member: string, leaseId: string): Promise<ReleaseResult> {
+    checkGroup(group);
+    checkMember(member);
+    const row = await this.row(group);
+    if (row === null) return { status: "unknown_group" };
+    const now = this.now();
+    if (row.leaseId !== leaseId || row.leaseHolder !== member || row.leaseUntil === null || row.leaseUntil <= now) {
+      return { status: "lease_lost" };
+    }
+    await this.sql.run(
+      `UPDATE bridge_consumer_groups
+          SET lease_id = NULL, lease_holder = NULL, lease_until = NULL,
+              lease_from = NULL, lease_to = NULL, updated_ms = ?
+        WHERE group_id = ? AND lease_id = ? AND lease_holder = ? AND lease_until > ?`,
+      now,
+      group,
+      leaseId,
+      member,
+      now,
+    );
+    const after = await this.row(group);
+    if (after === null) return { status: "unknown_group" };
+    if (after.leaseId !== null) return { status: "lease_lost" };
+    return { status: "released" };
+  }
+
   /** Move a group's cursor (to rebuild a projection, or to skip) and
    * drop any lease. Operator-only: callers authorize before this. */
   async seek(group: string, offset: number): Promise<boolean> {
@@ -293,16 +366,47 @@ export class LogConsumers {
   }
 
   async list(): Promise<GroupState[]> {
-    const head = await this.log.logHead();
-    const rows = await this.sql.all(
-      `SELECT group_id, committed, lease_id, lease_holder, lease_until, lease_from, lease_to
-         FROM bridge_consumer_groups ORDER BY group_id`,
-    );
-    return rows.map((r) => this.describe(String(r.group_id), toRow(r), head));
+    const [head, rows] = await Promise.all([
+      this.log.logHead(),
+      this.sql.all(
+        `SELECT group_id, committed, lease_id, lease_holder, lease_until, lease_from, lease_to
+           FROM bridge_consumer_groups ORDER BY group_id`,
+      ),
+    ]);
+    const now = this.now();
+    return rows.map((r) => this.describe(String(r.group_id), toRow(r), head, now));
   }
 
-  private describe(group: string, row: GroupRow, head: number): GroupState {
-    const live = row.leaseUntil !== null && row.leaseUntil > this.now();
+  /** Aggregate fleet observability metrics across all consumer groups in a
+   * single concurrent read and timestamp snapshot. */
+  async summary(): Promise<ConsumerFleetSummary> {
+    const [head, rows] = await Promise.all([
+      this.log.logHead(),
+      this.sql.all(`SELECT committed, lease_until FROM bridge_consumer_groups`),
+    ]);
+    const now = this.now();
+    let activeLeaseCount = 0;
+    let totalLag = 0;
+    let maxLag = 0;
+    for (const r of rows) {
+      const committed = Number(r.committed);
+      const leaseUntil = r.lease_until === null || r.lease_until === undefined ? null : Number(r.lease_until);
+      if (leaseUntil !== null && leaseUntil > now) activeLeaseCount += 1;
+      const lag = Math.max(0, head - committed);
+      totalLag += lag;
+      if (lag > maxLag) maxLag = lag;
+    }
+    return {
+      groupCount: rows.length,
+      activeLeaseCount,
+      totalLag,
+      maxLag,
+      head,
+    };
+  }
+
+  private describe(group: string, row: GroupRow, head: number, now = this.now()): GroupState {
+    const live = row.leaseUntil !== null && row.leaseUntil > now;
     return {
       group,
       committed: row.committed,

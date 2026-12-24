@@ -410,14 +410,14 @@ pub fn canonical_term_bytes(term: &Term) -> Result<Vec<u8>, QueryError> {
 impl StoredAssertion {
     /// Returns this assertion's keyset cursor identity.
     #[must_use]
-    pub fn assertion_ref(&self) -> AssertionRef {
+    pub const fn assertion_ref(&self) -> AssertionRef {
         stored_assertion_ref(self)
     }
 }
 
 /// The cursor identity of `assertion`.
 #[must_use]
-pub fn stored_assertion_ref(assertion: &StoredAssertion) -> AssertionRef {
+pub const fn stored_assertion_ref(assertion: &StoredAssertion) -> AssertionRef {
     let id = assertion.record.content_id();
     AssertionRef {
         graph: *assertion.graph.as_bytes(),

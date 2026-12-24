@@ -8,14 +8,14 @@ Play ends after six pairs or 36 attempts. Higher score wins, equal scores draw. 
 
 For seed zero, send the following groups in succession. Each group collects one pair for Rose.
 
-| Pair | Keys |
-| --- | --- |
-| AD | `xdssx` |
-| 3S | `wwxsax` |
-| 8C | `ddwxssx` |
-| QH | `wwdxsax` |
-| 2D | `axddsx` |
-| 5C | `wxdsx` |
+| Pair | Keys      |
+| ---- | --------- |
+| AD   | `xdssx`   |
+| 3S   | `wwxsax`  |
+| 8C   | `ddwxssx` |
+| QH   | `wwdxsax` |
+| 2D   | `axddsx`  |
+| 5C   | `wxdsx`   |
 
 The final score is Rose 6, Teal 0 in six attempts.
 

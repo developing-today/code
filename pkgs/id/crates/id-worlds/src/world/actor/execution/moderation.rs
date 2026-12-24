@@ -358,4 +358,115 @@ mod tests {
             "only a holder of the admit+succeed governance action hands the world on"
         );
     }
+
+    mod property_tests {
+        use super::super::{governance_names, governance_refusal};
+        use id_caps::governance::GovernanceScopes;
+        use proptest::prelude::*;
+
+        const KNOWN: [(GovernanceScopes, &str); 9] = [
+            (GovernanceScopes::FLAG, "flag"),
+            (GovernanceScopes::HIDE, "hide"),
+            (GovernanceScopes::CLOSE_REPORT, "close_report"),
+            (GovernanceScopes::DECIDE_APPEAL, "decide_appeal"),
+            (GovernanceScopes::REVOKE, "revoke"),
+            (GovernanceScopes::ADMIT, "admit"),
+            (GovernanceScopes::EXPEL, "expel"),
+            (GovernanceScopes::SUCCEED, "succeed"),
+            (GovernanceScopes::DELEGATE, "delegate"),
+        ];
+
+        fn known_mask() -> u16 {
+            KNOWN
+                .iter()
+                .fold(0u16, |acc, (scope, _)| acc | scope.bits())
+        }
+
+        proptest! {
+            #[test]
+            fn governance_names_matches_canonical_order_and_popcount(bits in any::<u16>()) {
+                let effective = bits & known_mask();
+                let rendered = governance_names(bits);
+                if effective == 0 {
+                    prop_assert!(rendered.is_empty());
+                } else {
+                    let parts: Vec<&str> = rendered.split('+').collect();
+                    prop_assert_eq!(parts.len(), effective.count_ones() as usize);
+                    let expected: Vec<&str> = KNOWN
+                        .iter()
+                        .filter(|(scope, _)| effective & scope.bits() != 0)
+                        .map(|(_, name)| *name)
+                        .collect();
+                    prop_assert_eq!(parts, expected);
+                }
+            }
+
+            #[test]
+            fn governance_names_union_and_difference_monotonicity(a in any::<u16>(), b in any::<u16>()) {
+                let union_str = governance_names(a | b);
+                let union_parts: Vec<&str> = if union_str.is_empty() {
+                    Vec::new()
+                } else {
+                    union_str.split('+').collect()
+                };
+                for single in [governance_names(a), governance_names(b)] {
+                    if !single.is_empty() {
+                        for tok in single.split('+') {
+                            prop_assert!(union_parts.contains(&tok));
+                        }
+                    }
+                }
+
+                let diff_str = governance_names(a & !b);
+                let b_str = governance_names(b);
+                if !diff_str.is_empty() && !b_str.is_empty() {
+                    let b_parts: Vec<&str> = b_str.split('+').collect();
+                    for tok in diff_str.split('+') {
+                        prop_assert!(!b_parts.contains(&tok));
+                    }
+                }
+            }
+
+            #[test]
+            fn moderation_refusal_keeps_exact_wording_for_any_held_scopes(
+                held_bits in any::<u16>(),
+                what in "[a-z ]{1,40}",
+            ) {
+                let mask = GovernanceScopes::all_recognized().bits();
+                let held = GovernanceScopes::from_bits(held_bits & mask).unwrap();
+                let msg = governance_refusal(held, GovernanceScopes::MODERATION, &what);
+                prop_assert_eq!(msg, format!("only an admin or a moderator {what}"));
+            }
+
+            #[test]
+            fn non_moderation_refusal_names_exact_missing_actions(
+                held_bits in any::<u16>(),
+                action_bits in any::<u16>(),
+                what in "[a-z ]{1,40}",
+            ) {
+                let mask = known_mask();
+                let held = GovernanceScopes::from_bits(held_bits & mask).unwrap();
+                let action = GovernanceScopes::from_bits(action_bits & mask).unwrap();
+                prop_assume!(action != GovernanceScopes::MODERATION);
+
+                let missing_bits = action.bits() & !held.bits();
+                prop_assume!(missing_bits != 0);
+
+                let expected_missing = governance_names(missing_bits);
+                let msg = governance_refusal(held, action, &what);
+                prop_assert_eq!(
+                    msg,
+                    format!("only a holder of the {expected_missing} governance action {what}")
+                );
+
+                let held_names = governance_names(held.bits());
+                if !held_names.is_empty() {
+                    let missing_tokens: Vec<&str> = expected_missing.split('+').collect();
+                    for held_tok in held_names.split('+') {
+                        prop_assert!(!missing_tokens.contains(&held_tok));
+                    }
+                }
+            }
+        }
+    }
 }

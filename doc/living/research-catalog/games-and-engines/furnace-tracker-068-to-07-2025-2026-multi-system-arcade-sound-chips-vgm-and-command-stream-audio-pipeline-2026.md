@@ -14,10 +14,10 @@ For the **ROC Arcade Catalog (`#28437`)**, Furnace is uniquely valuable because 
 
 ## Architecture & Supported Hardware Scope
 
-| Category | Representative Chips & Systems | Engine & Export Capabilities |
-| :--- | :--- | :--- |
-| **Yamaha FM & OPL** | `YM2151` (OPM), `YM2203` (OPN), `YM2608` (OPNA/PC-98), `YM2610`/`B` (Neo Geo), `YM2612` (Genesis/FM Towns), `YM3812` (OPL2), `YMF262` (OPL3 4-op), `ESS ESFM` | Multiple selectable emulation cores (including `ymfm`); hard-reset & 4-op paired-channel accuracy |
-| **Arcade PCM & Custom** | Capcom `QSound` (CPS-2), `SegaPCM` (16-ch), `OKI MSM6258`/`MSM6295`, `YMZ280B`, Konami `K007232`/`K053260`, Namco `C140`/`C219`/`WSG`, `Ensoniq ES5506` | Hardware-accurate arcade presets (CPS-1, CPS-2, Sega X-Board/System 32, Cave 68000) + arbitrary hybrid chip mixing |
+| Category                    | Representative Chips & Systems                                                                                                                                            | Engine & Export Capabilities                                                                                                     |
+| :-------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------- |
+| **Yamaha FM & OPL**         | `YM2151` (OPM), `YM2203` (OPN), `YM2608` (OPNA/PC-98), `YM2610`/`B` (Neo Geo), `YM2612` (Genesis/FM Towns), `YM3812` (OPL2), `YMF262` (OPL3 4-op), `ESS ESFM`             | Multiple selectable emulation cores (including `ymfm`); hard-reset & 4-op paired-channel accuracy                                |
+| **Arcade PCM & Custom**     | Capcom `QSound` (CPS-2), `SegaPCM` (16-ch), `OKI MSM6258`/`MSM6295`, `YMZ280B`, Konami `K007232`/`K053260`, Namco `C140`/`C219`/`WSG`, `Ensoniq ES5506`                   | Hardware-accurate arcade presets (CPS-1, CPS-2, Sega X-Board/System 32, Cave 68000) + arbitrary hybrid chip mixing               |
 | **Console & Home Computer** | NES `2A03` + `VRC6`/`VRC7`/`MMC5`/`FDS`/`Sunsoft 5B`/`N163`, SNES, Game Boy, PC Engine `HuC6280`, C64 `6581`/`8580 SID`, Atari `TIA`/`POKEY`, Amiga, Commander X16 `VERA` | Per-chip & per-channel `.wav`, **`.vgm`** (>80% spec), `.zsm` (X16), Atari `.bin`/`.sap`, `.txt`, and **Furnace Command Stream** |
 
 Sources: [Furnace Homepage](https://tildearrow.org/furnace/), [Furnace Systems Documentation](https://github.com/tildearrow/furnace/blob/master/doc/7-systems/README.md).

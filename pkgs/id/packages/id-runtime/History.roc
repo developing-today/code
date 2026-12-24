@@ -64,6 +64,40 @@ History := {}.{
     ## True when neither undo nor redo history contains any snapshots.
     is_empty : State -> Bool
     is_empty = |state| List.is_empty(state.past) and List.is_empty(state.future)
+
+    ## Inspect the most recent undo snapshot without mutating history.
+    peek_undo : State -> Try(Str, [Empty])
+    peek_undo = |state| match List.last(state.past) {
+        Ok(previous) => Ok(previous)
+        Err(_) => Err(Empty)
+    }
+
+    ## Inspect the next redo snapshot without mutating history.
+    peek_redo : State -> Try(Str, [Empty])
+    peek_redo = |state| match List.last(state.future) {
+        Ok(next) => Ok(next)
+        Err(_) => Err(Empty)
+    }
+
+    ## Apply up to `steps` undo operations, stopping at the oldest snapshot.
+    undo_steps : State, U64 -> State
+    undo_steps = |state, steps| {
+        if steps == 0 or !can_undo(state) {
+            state
+        } else {
+            undo_steps(undo(state), steps - 1)
+        }
+    }
+
+    ## Apply up to `steps` redo operations, stopping at the newest snapshot.
+    redo_steps : State, U64 -> State
+    redo_steps = |state, steps| {
+        if steps == 0 or !can_redo(state) {
+            state
+        } else {
+            redo_steps(redo(state), steps - 1)
+        }
+    }
 }
 
 expect {
@@ -89,4 +123,18 @@ expect {
         History.undo_depth(s1) == 1 and
         History.redo_depth(s1) == 1 and
         History.is_empty(History.clear(s1))
+}
+
+expect {
+    s0 = History.start("v0", 4)
+    s1 = s0 |> History.push("v1") |> History.push("v2") |> History.push("v3")
+    s2 = History.undo_steps(s1, 2)
+    s3 = History.redo_steps(s2, 5)
+    History.peek_undo(s0) == Err(Empty) and
+        History.peek_redo(s0) == Err(Empty) and
+        s2.current == "v1" and
+        History.peek_undo(s2) == Ok("v0") and
+        History.peek_redo(s2) == Ok("v2") and
+        s3.current == "v3" and
+        !History.can_redo(s3)
 }

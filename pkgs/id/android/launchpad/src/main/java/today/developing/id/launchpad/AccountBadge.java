@@ -1,6 +1,12 @@
 package today.developing.id.launchpad;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.drawable.BitmapDrawable;
+import android.util.Base64;
+import com.caverock.androidsvg.SVG;
 import android.view.View;
 import android.widget.Button;
 
@@ -85,11 +91,12 @@ final class AccountBadge {
         try {
             io.execute(() -> {
                 AppSession result = AppSession.check(cookie);
+                Bitmap portrait = portrait(result);
                 host.runOnUiThread(() -> {
                     if (request != generation || host.isFinishing() || host.isDestroyed()) return;
                     pending = null;
                     if (!cookie.equals(cookie())) refresh();
-                    else show(result);
+                    else show(result, portrait);
                 });
             });
         } catch (RejectedExecutionException closed) {
@@ -110,7 +117,37 @@ final class AccountBadge {
         return effective.description + " Open app account";
     }
 
+    // Only the first-party profile endpoint supplies these generated shapes or 32x32 RGB pixels.
+    private static Bitmap portrait(AppSession session) {
+        try {
+            if (session.rgb.length() == 4096) {
+                byte[] rgb = Base64.decode(session.rgb, Base64.NO_WRAP);
+                if (rgb.length != 3072) return null;
+                int[] pixels = new int[1024];
+                for (int i = 0; i < pixels.length; i++) {
+                    pixels[i] = Color.rgb(rgb[3*i] & 255, rgb[3*i+1] & 255, rgb[3*i+2] & 255);
+                }
+                return Bitmap.createBitmap(pixels, 32, 32, Bitmap.Config.ARGB_8888);
+            }
+            if (session.svg.startsWith("<svg ")) {
+                SVG image = SVG.getFromString(session.svg);
+                image.setDocumentWidth(96f);
+                image.setDocumentHeight(96f);
+                Bitmap bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);
+                image.renderToCanvas(new Canvas(bitmap));
+                return bitmap;
+            }
+        } catch (Exception invalidPortrait) {
+            // An invalid image must never change the signed-in state.
+        }
+        return null;
+    }
+
     private void show(AppSession session) {
+        show(session, null);
+    }
+
+    private void show(AppSession session, Bitmap portrait) {
         AppSession effective = session != null ? session : AppSession.UNVERIFIED;
         current = effective;
         // A cookie recheck can show Checking before reporting the same account.
@@ -119,6 +156,14 @@ final class AccountBadge {
         if (isSettled(effective)) lastSettledDescription = effective.description;
         if (button != null) {
             button.setAccessibilityLiveRegion(mode);
+            BitmapDrawable icon = null;
+            if (portrait != null) {
+                icon = new BitmapDrawable(button.getResources(), portrait);
+                int size = Math.round(22 * button.getResources().getDisplayMetrics().density);
+                icon.setBounds(0, 0, size, size);
+                button.setCompoundDrawablePadding(size / 6);
+            }
+            button.setCompoundDrawablesRelative(icon, null, null, null);
             button.setText(label(effective));
             button.setContentDescription(contentDescription(effective));
         }

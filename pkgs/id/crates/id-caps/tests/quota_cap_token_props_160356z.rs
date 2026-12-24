@@ -63,14 +63,14 @@ proptest! {
         extra_char in "[a-z0-9]",
     ) {
         prop_assert!(is_valid_subscope(&parent, &parent));
-        prop_assert!(is_valid_subscope(&parent, &format!("{parent}/{child_seg}")));
-        prop_assert!(is_valid_subscope(&parent, &format!("{parent}:{child_seg}")));
+        prop_assert!(is_valid_subscope(&parent, &format!("{parent}/{child_seg}")), "subscope joined by '/' must be valid");
+        prop_assert!(is_valid_subscope(&parent, &format!("{parent}:{child_seg}")), "subscope joined by ':' must be valid");
 
         // Prefix-collision escape without '/' or ':' delimiter must be refused.
-        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}{extra_char}")));
+        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}{extra_char}")), "prefix extension without a delimiter must be refused");
         // Bare trailing delimiter with empty suffix must be refused.
-        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}/")));
-        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}:")));
+        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}/")), "bare trailing '/' delimiter must be refused");
+        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}:")), "bare trailing ':' delimiter must be refused");
         // Empty scopes are always refused.
         prop_assert!(!is_valid_subscope("", &parent));
         prop_assert!(!is_valid_subscope(&parent, ""));
@@ -132,7 +132,7 @@ proptest! {
         prop_assert!(matches!(
             tampered.verify_self(),
             Err(QuotaCapError::InvalidSignature { depth: 0 })
-        ));
+        ), "expected InvalidSignature at depth 0");
     }
 
     #[test]
@@ -186,20 +186,20 @@ proptest! {
         prop_assert!(matches!(
             root.attenuate("tok-bad", &child_scope, child_limits, child_ttl, &wrong_signer, holder_b_pk),
             Err(QuotaCapError::SignerNotParentHolder)
-        ));
+        ), "expected SignerNotParentHolder");
 
         // Scope widening must fail at attenuation time.
         prop_assert!(matches!(
             root.attenuate("tok-wide", format!("{root_scope}x"), child_limits, child_ttl, &holder_a, holder_b_pk),
             Err(QuotaCapError::ScopeWidening { .. })
-        ));
+        ), "expected ScopeWidening");
 
         // TTL widening must fail at attenuation time.
         if root_ttl < u64::MAX {
             prop_assert!(matches!(
                 root.attenuate("tok-ttl", &child_scope, child_limits, root_ttl + 1, &holder_a, holder_b_pk),
                 Err(QuotaCapError::TtlWidening { .. })
-            ));
+            ), "expected TtlWidening");
         }
 
         // Valid monotonic attenuation.
@@ -247,7 +247,7 @@ proptest! {
                 effective_deadline,
             ),
             Err(QuotaCapError::LeaseExpired { .. })
-        ));
+        ), "expected LeaseExpired at the effective deadline");
 
         // Clock before window anchor fails closed.
         if anchor > 0 {
@@ -263,7 +263,7 @@ proptest! {
                     anchor - 1,
                 ),
                 Err(QuotaCapError::ClockBeforeWindowAnchor { .. })
-            ));
+            ), "expected ClockBeforeWindowAnchor");
         }
 
         // Revocation fails closed.
@@ -279,7 +279,7 @@ proptest! {
                 anchor,
             ),
             Err(QuotaCapError::LeaseRevoked { .. })
-        ));
+        ), "expected LeaseRevoked");
 
         // Stale epoch fence fails closed.
         let advanced_fence = LeaseFence::new(epoch.saturating_add(1));
@@ -295,7 +295,7 @@ proptest! {
                 anchor,
             ),
             Err(QuotaCapError::StaleLeaseEpoch { .. })
-        ));
+        ), "expected StaleLeaseEpoch");
     }
 
     #[test]

@@ -2,6 +2,7 @@ import lib.RocCap
 import kit.Tape
 import rng.Rng
 import lib.RocList
+import kit.Record
 
 # Domino Topple: build a chain reaction that knocks over every flag.
 #
@@ -83,10 +84,7 @@ downed = 10
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    drawn = Rng.park_miller_draw(rng, span) ?? { state: rng, index: 0 }
-    { rng: drawn.state, index: drawn.index }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## ---- the course ----------------------------------------------------------------
 
@@ -307,7 +305,7 @@ points = |m|
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 compass : U64 -> Str
 compass = |dir| if dir == 0 { "east" } else if dir == 1 { "south" } else if dir == 2 { "west" } else { "north" }
