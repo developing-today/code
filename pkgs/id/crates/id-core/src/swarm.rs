@@ -253,7 +253,7 @@ impl Scheduler {
                 (
                     std::cmp::Reverse(self.knows(h, g)),
                     std::cmp::Reverse(self.holders[h].score),
-                    self.holders[h].in_flight + by_holder.get(&h).map_or(0, |v| v.len()),
+                    self.holders[h].in_flight + by_holder.get(&h).map_or(0, std::vec::Vec::len),
                 )
             });
             // Skip deprioritised holders while a better one can serve.

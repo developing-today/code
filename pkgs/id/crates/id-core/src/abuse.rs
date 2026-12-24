@@ -1498,7 +1498,7 @@ mod tests {
     ) -> Arc<StubBlocks> {
         Arc::new(StubBlocks {
             peers: peers.iter().copied().collect(),
-            ips: ips.iter().map(|ip| ip.to_string()).collect(),
+            ips: ips.iter().map(std::string::ToString::to_string).collect(),
         })
     }
 
