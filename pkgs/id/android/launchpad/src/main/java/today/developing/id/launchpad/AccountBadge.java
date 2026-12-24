@@ -16,6 +16,7 @@ import java.util.concurrent.RejectedExecutionException;
 
 /** Activity-owned view of the WebView identity. A cookie alone cannot prove a live session. */
 final class AccountBadge {
+    private static volatile String lastSignedInCookie;
     private final Activity host;
     private final Button button;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -31,6 +32,8 @@ final class AccountBadge {
         this.button = button;
     }
 
+    AppSession current() { return current; }
+
     String description() { return current.description; }
 
     // A stale guest label can race with another window signing in. Never
@@ -39,9 +42,35 @@ final class AccountBadge {
         return session == AppSession.GUEST && "".equals(cookie);
     }
 
+    static String accountTargetUrl(AppSession session, String cookie) {
+        return session != null && session.signedIn && cookie != null && !cookie.isEmpty()
+                ? HostedLinks.PROFILE : HostedActivity.ACCOUNT;
+    }
+
+    static boolean wasSignedInForCookie(String cookie) {
+        return cookie != null && !cookie.isEmpty() && cookie.equals(lastSignedInCookie);
+    }
+
+    static void clearSignedInCache() {
+        lastSignedInCookie = null;
+    }
+
+    boolean isSignedIn() {
+        String cookie = cookie();
+        return current != null && current.signedIn && cookie != null && !cookie.isEmpty();
+    }
+
     void openAccount() {
         if (host == null || closed) return;
-        HostedActivity.openAccount(host, offerReturning(current, cookie()));
+        String cookie = cookie();
+        boolean cachedProfile = cookie != null && !cookie.isEmpty()
+                && (!isSettled(current) || current.isUnverified())
+                && wasSignedInForCookie(cookie);
+        if (HostedLinks.PROFILE.equals(accountTargetUrl(current, cookie)) || cachedProfile) {
+            HostedActivity.open(host, HostedLinks.PROFILE);
+        } else {
+            HostedActivity.openAccount(host, offerReturning(current, cookie));
+        }
     }
 
     static AppSession initialSessionForCookie(String cookie) {
@@ -83,11 +112,11 @@ final class AccountBadge {
         pending = null;
         AppSession initial = initialSessionForCookie(cookie);
         if (isSettled(initial)) {
-            show(initial);
+            show(initial, null, cookie);
             return;
         }
         pending = cookie;
-        show(AppSession.CHECKING);
+        show(AppSession.CHECKING, null, cookie);
         try {
             io.execute(() -> {
                 AppSession result = AppSession.check(cookie);
@@ -96,7 +125,7 @@ final class AccountBadge {
                     if (request != generation || host.isFinishing() || host.isDestroyed()) return;
                     pending = null;
                     if (!cookie.equals(cookie())) refresh();
-                    else show(result, portrait);
+                    else show(result, portrait, cookie);
                 });
             });
         } catch (RejectedExecutionException closed) {
@@ -114,7 +143,7 @@ final class AccountBadge {
 
     static String contentDescription(AppSession session) {
         AppSession effective = session != null ? session : AppSession.UNVERIFIED;
-        return effective.description + " Open app account";
+        return effective.description + (effective.signedIn ? " Open profile" : " Open app account");
     }
 
     // Only the first-party profile endpoint supplies these generated shapes or 32x32 RGB pixels.
@@ -143,13 +172,19 @@ final class AccountBadge {
         return null;
     }
 
-    private void show(AppSession session) {
-        show(session, null);
+    static boolean shouldClearSignedInCache(AppSession session, String verifiedCookie) {
+        return verifiedCookie == null || verifiedCookie.isEmpty()
+                || (session != null && session.confirmedSignedOut);
     }
 
-    private void show(AppSession session, Bitmap portrait) {
+    private void show(AppSession session, Bitmap portrait, String verifiedCookie) {
         AppSession effective = session != null ? session : AppSession.UNVERIFIED;
         current = effective;
+        if (effective.signedIn && verifiedCookie != null && !verifiedCookie.isEmpty()) {
+            lastSignedInCookie = verifiedCookie;
+        } else if (shouldClearSignedInCache(effective, verifiedCookie)) {
+            lastSignedInCookie = null;
+        }
         // A cookie recheck can show Checking before reporting the same account.
         // Only a changed, settled description should speak automatically.
         int mode = announcementMode(effective, lastSettledDescription);

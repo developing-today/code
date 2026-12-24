@@ -93,3 +93,30 @@ class MissingCredential(unittest.TestCase):
                 check.main(["legacy"])
         self.assertIn("TURSO_FLEET_QUEUE_RW_TOKEN", str(err.exception))
         self.assertNotIn("CLOUDFLARE_API_TOKEN,", str(err.exception))
+
+
+class FailureSummary(unittest.TestCase):
+    def test_names_failed_checks_and_age(self):
+        # #30093: the d1 exit must say which sub-checks failed.
+        report = {
+            "events": 3,
+            "latest_age_seconds": 586674,
+            "cadence": False,
+            "systemd": False,
+            "writes": False,
+            "watermarks": False,
+            "heads": True,
+            "recent_timer_series": False,
+        }
+        summary = check.failure_summary(report)
+        self.assertIn("cadence, systemd, writes, watermarks", summary)
+        self.assertNotIn("heads", summary.split("failed checks:")[1].split("(")[0])
+        self.assertIn("586674s old", summary)
+        self.assertIn("events=3", summary)
+
+    def test_no_events_report(self):
+        summary = check.failure_summary(
+            {"recent_timer_series": False, "events": 0}
+        )
+        self.assertIn("cadence, systemd, writes, watermarks, heads", summary)
+        self.assertIn("no refresh events", summary)

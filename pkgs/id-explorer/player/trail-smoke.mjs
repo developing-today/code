@@ -211,12 +211,12 @@ try{
   }
   const owner="u-"+"a".repeat(64);
   await mount(owner);
-  assert.ok(await control("Save to device").isDisabled());
+  assert.ok(await control("Cache locally").isDisabled());
   await control("Record").click();
   assert.ok(await control("Watch saved").isDisabled());
   await control("Stop").click();
-  await control("Save to device").click();
-  await status("Saved on this device");
+  await control("Cache locally").click();
+  await status("Cached locally");
   await control("Clear clip").click();
   assert.ok(await control("Review").isDisabled());
   phase="account isolation";
@@ -238,7 +238,7 @@ try{
   await control("Watch saved").click();
   await status("No replay saved");
   assert.deepEqual([...faults],[]);
-  console.log("PASS • real Bricks guest with opt-in, manual and timed steps, local replay, restart and clear");
+  console.log("PASS • real Bricks guest with opt-in, manual and timed steps, cached replay, restart and clear");
 }catch(error){
   const code=error?.name==="TimeoutError"?"timeout":error?.code==="ERR_ASSERTION"?"oracle failure":"asset or runtime failure";
   const line=error?.stack?.split("\n").find(v=>v.includes("trail-smoke.mjs:"))?.match(/trail-smoke.mjs:\d+/)?.[0];
