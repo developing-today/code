@@ -1,7 +1,13 @@
 ## Schedule, replace and cancel keyed work with deterministic dispatch order.
 Agenda := {}.{
-    Job := { key : Str, due : U64, payload : Str }.{}
-    Batch := { ready : List(Job), pending : List(Job) }.{}
+    Job := { key : Str, due : U64, payload : Str }.{
+        is_eq : Job, Job -> Bool
+        is_eq = |a, b| a.key == b.key and a.due == b.due and a.payload == b.payload
+    }
+    Batch := { ready : List(Job), pending : List(Job) }.{
+        is_eq : Batch, Batch -> Bool
+        is_eq = |a, b| a.ready == b.ready and a.pending == b.pending
+    }
 
     ## A new job replaces any pending job under its key and moves to the back.
     schedule : List(Job), Job -> List(Job)

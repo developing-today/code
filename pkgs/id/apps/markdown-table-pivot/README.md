@@ -50,9 +50,11 @@ byte; otherwise it falls back to `init(0)`.
 
 ## Manifest and capabilities
 
-In `app.toml`, `markdown-table-pivot` declares `route =
-"/markdown-table-pivot"`, `supported = ["roc-world", "roc-web-wasm",
-"roc-stdio"]`, `default_surface = "semantic"`, `line_mode = true`,
+In `app.toml`, `markdown-table-pivot` declares `primary_genre = "productivity"`,
+`genres = ["productivity", "dev-tool"]`, `route = "/markdown-table-pivot"`
+(`mode = "adapter"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
+"roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
+`default_surface = "semantic"`, `line_mode = true`,
 `wasm_bundle = "web/markdown-table-pivot-web.wasm"`, `purity = "pure"`, and
 `permissions = []`. `wants` returns `"{}"`.
 

@@ -546,7 +546,7 @@ restore_v2 = |doc|
         if base_board.board != board_str {
             init(0)
         } else {
-            raw_moves = array_field(doc, "moves")
+            raw_moves = RocJson.get_array_or(doc, "moves", [])
             moves = List.fold(List.take_first(raw_moves, 42), [], |acc, item|
                 match RocJson.as_number(item) {
                     Ok(s) =>
@@ -622,13 +622,6 @@ field = |value, key|
     match RocJson.get(value, key) {
         Ok(found) => found
         Err(_) => RocJson.Null
-    }
-
-array_field : RocJson, Str -> List(RocJson)
-array_field = |value, key|
-    match RocJson.as_array(field(value, key)) {
-        Ok(items) => items
-        Err(_) => []
     }
 
 u64_field : RocJson, Str -> U64

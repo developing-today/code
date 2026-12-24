@@ -16,3 +16,5 @@ mv reversi-web.wasm.opt reversi-web.wasm
 $WASM_TOOLS strip reversi-web.wasm -o reversi-web.wasm.stripped
 mv reversi-web.wasm.stripped reversi-web.wasm
 $WASM_TOOLS validate reversi-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget reversi reversi-web.wasm

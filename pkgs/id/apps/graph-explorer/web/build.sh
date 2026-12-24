@@ -13,3 +13,5 @@ wasm-tools strip graph-explorer-web.wasm -o graph-explorer-web.wasm.s
 mv graph-explorer-web.wasm.s graph-explorer-web.wasm
 wasm-tools validate graph-explorer-web.wasm
 echo "Built graph-explorer-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget graph-explorer graph-explorer-web.wasm

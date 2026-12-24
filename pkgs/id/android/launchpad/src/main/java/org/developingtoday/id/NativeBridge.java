@@ -13,6 +13,16 @@ public final class NativeBridge {
     public static final int TOUCH_UP = 2;
     public static final int TOUCH_CANCEL = 3;
 
+    /** Key codes mirrored from {@code RemoteKey::from_code} (#29615). */
+    public static final int KEY_ENTER = 0;
+    public static final int KEY_BACKSPACE = 1;
+    public static final int KEY_TAB = 2;
+    public static final int KEY_ESCAPE = 3;
+    public static final int KEY_UP = 4;
+    public static final int KEY_DOWN = 5;
+    public static final int KEY_RIGHT = 6;
+    public static final int KEY_LEFT = 7;
+
     private static final boolean LOADED;
 
     static {
@@ -41,4 +51,15 @@ public final class NativeBridge {
     public native boolean nativeTouch(long sessionId, int action, int pointerId, int x, int y);
 
     public native boolean nativeFling(long sessionId, int x, int y, double vx, double vy);
+
+    public native boolean nativeText(long sessionId, String text);
+
+    public native boolean nativeKey(long sessionId, int key);
+
+    public native boolean nativeResize(
+            long sessionId,
+            double widthPx,
+            double heightPx,
+            double cellWidthPx,
+            double cellHeightPx);
 }

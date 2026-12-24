@@ -213,10 +213,10 @@ restore = |text|
         match RocJson.decode(text) {
             Err(_) => init(0)
             Ok(doc) => {
-                stage = u64_field(doc, "stage")
-                x = u64_field(doc, "x")
-                y = u64_field(doc, "y")
-                flips = u64_field(doc, "flips")
+                stage = RocJson.get_number_u64_or(doc, "stage", 255)
+                x = RocJson.get_number_u64_or(doc, "x", 255)
+                y = RocJson.get_number_u64_or(doc, "y", 255)
+                flips = RocJson.get_number_u64_or(doc, "flips", 255)
                 bits = Str.to_utf8(RocJson.get_string_or(doc, "bits", ""))
                 if stage < 1 or stage > 4 or x < 1 or x > 9 or y < 1 or y > 5 or flips > 9999 {
                     init(0)
@@ -242,17 +242,6 @@ field = |value, name|
     }
 
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, name|
-    match RocJson.as_number(field(value, name)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 
 play : Model, List(Str) -> Model

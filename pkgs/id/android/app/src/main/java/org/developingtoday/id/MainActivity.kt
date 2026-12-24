@@ -12,6 +12,11 @@ import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
 import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.util.Log
 import android.view.GestureDetector
 import android.view.Gravity
@@ -22,6 +27,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONArray
 import org.json.JSONObject
 
 private sealed interface NdefReadOutcome {
@@ -51,6 +57,8 @@ class MainActivity : Activity() {
     private var surfaceView: TextView? = null
     // The session and pixel size the host last heard as a grid (#29615).
     private var sentGrid: Triple<Long, Int, Int>? = null
+    // The styled rows now on the surface, as their JSON text (#29663).
+    private var shownStyled: String? = null
     private var ndefStatusView: TextView? = null
     private var ndefPreviewView: TextView? = null
     private var ndefDetailsButton: Button? = null
@@ -440,6 +448,7 @@ class MainActivity : Activity() {
         activeSession = sessionId
         status.text = "Connecting to world host…"
         surface.text = "Remote app surface\n\nWaiting for a contract-valid host view."
+        shownStyled = null
         poll(sessionId, status, surface)
     }
 
@@ -462,9 +471,19 @@ class MainActivity : Activity() {
                             val notice = if (snapshot.isNull("notice")) null else snapshot.optString("notice", "")
                             status.text = formatConnectedStatus(notice)
                             val view = snapshot.optJSONObject("view")
-                            val shown = formatSurfaceViewText(view?.optString("data"))
-                            if (shown != surface.text.toString()) {
+                            // #29663: a screen surface arrives as rows of
+                            // styled runs; draw its colors and bold. Any
+                            // other view shows its text projection.
+                            val styled = snapshot.optJSONArray("styled")
+                            val styledKey = styled?.toString()
+                            val shown: CharSequence = if (styled != null && styled.length() > 0) {
+                                if (styledKey == shownStyled) surface.text else styledText(styled)
+                            } else {
+                                formatSurfaceViewText(view?.optString("data"))
+                            }
+                            if (styledKey != shownStyled || shown.toString() != surface.text.toString()) {
                                 surface.text = shown
+                                shownStyled = styledKey
                                 Log.i(LOG_TAG, "view shown uptimeMs=${SystemClock.uptimeMillis()} text=$shown")
                             }
                             sendGrid(surface)
@@ -503,6 +522,33 @@ class MainActivity : Activity() {
         stopSession()
         status.text = "Not connected"
         surface.text = "Remote app surface\n\nConnect to a live app to view its screen."
+        shownStyled = null
+    }
+
+    /** Rows of `{text, fg?, bg?, bold?}` runs as one spanned text, a line per row. */
+    private fun styledText(rows: JSONArray): CharSequence {
+        val out = SpannableStringBuilder()
+        for (r in 0 until rows.length()) {
+            if (r > 0) out.append('\n')
+            val runs = rows.optJSONArray(r) ?: continue
+            for (i in 0 until runs.length()) {
+                val run = runs.optJSONObject(i) ?: continue
+                val start = out.length
+                out.append(run.optString("text", ""))
+                val end = out.length
+                if (end == start) continue
+                if (run.has("fg")) {
+                    out.setSpan(ForegroundColorSpan(OPAQUE or run.optInt("fg")), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                if (run.has("bg")) {
+                    out.setSpan(BackgroundColorSpan(OPAQUE or run.optInt("bg")), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                if (run.optBoolean("bold", false)) {
+                    out.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+        }
+        return out
     }
 
     private fun sendTyped(field: EditText, status: TextView) {
@@ -545,6 +591,7 @@ class MainActivity : Activity() {
         stopSession()
         statusView?.text = "Not connected"
         surfaceView?.text = "Remote app surface\n\nConnect to a live app to view its screen."
+        shownStyled = null
         super.onStop()
     }
 
@@ -555,6 +602,8 @@ class MainActivity : Activity() {
 
     internal companion object {
         private const val LOG_TAG = "IdRemote"
+        // Alpha for a host 0xRRGGBB color.
+        private const val OPAQUE: Int = -0x1000000
         private const val STATE_ADDRESS = "remoteDraftAddress"
         private const val STATE_WORLD = "remoteDraftWorld"
         private const val STATE_CAPABILITY_REQUIRED = "remoteDraftCapabilityRequired"

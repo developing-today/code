@@ -16,3 +16,5 @@ mv floor-pack-web.wasm.opt floor-pack-web.wasm
 $WASM_TOOLS strip floor-pack-web.wasm -o floor-pack-web.wasm.stripped
 mv floor-pack-web.wasm.stripped floor-pack-web.wasm
 $WASM_TOOLS validate floor-pack-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget floor-pack floor-pack-web.wasm

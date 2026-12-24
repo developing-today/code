@@ -17,3 +17,5 @@ $WASM_TOOLS strip word-search-web.wasm -o word-search-web.wasm.stripped
 mv word-search-web.wasm.stripped word-search-web.wasm
 $WASM_TOOLS validate word-search-web.wasm
 echo "Built word-search-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget word-search word-search-web.wasm

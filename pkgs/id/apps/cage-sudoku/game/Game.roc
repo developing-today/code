@@ -913,19 +913,6 @@ cmd_puzzle = |m, arg| {
 # Escape-Free ASCII View (0x1B-free, strictly <= 78 cols per line)
 # ---------------------------------------------------------------------------
 
-pad_right : Str, U64 -> Str
-pad_right = |s, target| {
-    cur = List.len(Str.to_utf8(s))
-    if cur >= target {
-        s
-    } else {
-        Str.concat(s, match Str.from_utf8(List.repeat(32.U8, target - cur)) {
-            Ok(sp) => sp
-            Err(_) => ""
-        })
-    }
-}
-
 render_4x4_board : PuzzleDef, Model -> List(Str)
 render_4x4_board = |p, m| {
     border = "   +---------------+---------------+"
@@ -946,9 +933,9 @@ render_4x4_board = |p, m| {
             } else {
                 d.to_str()
             }
-            body = pad_right(val_s, 2)
+            body = RocText.pad_right(val_s, 2)
             # Total 7 chars per cell: "a4+ 1  " or "d8* 4! "
-            pad_right("${pad_right(lbl, 4)}${body}", 7)
+            RocText.pad_right("${RocText.pad_right(lbl, 4)}${body}", 7)
         })
         c0 = List.get(cells, 0) ?? ""
         c1 = List.get(cells, 1) ?? ""

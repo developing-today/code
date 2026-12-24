@@ -17,3 +17,5 @@ $WASM_TOOLS strip traffic-flow-sim-web.wasm -o traffic-flow-sim-web.wasm.strippe
 mv traffic-flow-sim-web.wasm.stripped traffic-flow-sim-web.wasm
 $WASM_TOOLS validate traffic-flow-sim-web.wasm
 echo "Built traffic-flow-sim-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget traffic-flow-sim traffic-flow-sim-web.wasm
