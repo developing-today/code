@@ -58,6 +58,8 @@ export async function registryStamp(binding: RegistryBinding): Promise<string> {
 export class RegistryStampCheck {
   private verified: string | null = null;
   private verifiedAt = 0;
+  private dropEpoch = 0;
+  private inflight: { epoch: number; promise: Promise<string | null> } | null = null;
 
   /** A verified stamp is trusted for at most `maxAgeMs`; after that
    * the next stamped request is read against the central row again.
@@ -72,21 +74,38 @@ export class RegistryStampCheck {
    * against the central row. Writers call this after they commit. */
   drop(): void {
     this.verified = null;
+    this.dropEpoch++;
+    this.inflight = null;
   }
 
   /** Check a request's stamp. A match is served without a read; any
    * other stamp is read against the central row, and refused unless
-   * the fresh row has that same stamp. A missing row also refuses. */
+   * the fresh row has that same stamp. Concurrent misses coalesce onto
+   * a single central read while `drop()` fences stale completions. */
   async check(stamp: string, read: () => Promise<RegistryBinding | null>): Promise<void> {
     if (!STAMP.test(stamp)) {
       throw new FailClosed(400, "invalid_registry_stamp", "registry stamp is malformed");
     }
     if (stamp === this.verified && this.now() - this.verifiedAt < this.maxAgeMs) return;
-    const readAt = this.now();
-    const row = await read();
-    const fresh = row === null ? null : await registryStamp(row);
-    this.verified = fresh;
-    this.verifiedAt = readAt;
+    const epoch = this.dropEpoch;
+    let pending = this.inflight;
+    if (!pending || pending.epoch !== epoch) {
+      const readAt = this.now();
+      const promise = (async () => {
+        const row = await read();
+        const fresh = row === null ? null : await registryStamp(row);
+        if (this.dropEpoch === epoch) {
+          this.verified = fresh;
+          this.verifiedAt = readAt;
+        }
+        return fresh;
+      })().finally(() => {
+        if (this.inflight?.promise === promise) this.inflight = null;
+      });
+      pending = { epoch, promise };
+      this.inflight = pending;
+    }
+    const fresh = await pending.promise;
     if (fresh !== stamp) {
       throw new FailClosed(409, "registry_stale", "the request was routed on a stale registry row; retry");
     }
@@ -98,8 +117,21 @@ export class RegistryStampCheck {
  * and route to a UserDO are kept, and the UserDO verifies each
  * forwarded stamp, so a cached row can be stale for at most the
  * object's verify age before a request is refused and reread. */
+export interface RegistryRowCacheStats {
+  hits: number;
+  misses: number;
+  evictions: number;
+  expirations: number;
+  size: number;
+  maxEntries: number;
+}
+
 export class RegistryRowCache {
   private rows = new Map<string, { binding: RegistryBinding; stamp: string; at: number }>();
+  private hits = 0;
+  private misses = 0;
+  private evictions = 0;
+  private expirations = 0;
 
   constructor(
     private readonly maxEntries = 10_000,
@@ -107,20 +139,37 @@ export class RegistryRowCache {
   ) {}
 
   get(bindingId: string, ttlMs: number): { binding: RegistryBinding; stamp: string } | null {
-    const hit = this.rows.get(bindingId);
-    if (!hit) return null;
-    if (this.now() - hit.at >= ttlMs) {
-      this.rows.delete(bindingId);
+    if (ttlMs <= 0) {
+      this.misses++;
       return null;
     }
+    const hit = this.rows.get(bindingId);
+    if (!hit) {
+      this.misses++;
+      return null;
+    }
+    if (this.now() - hit.at >= ttlMs) {
+      this.rows.delete(bindingId);
+      this.expirations++;
+      this.misses++;
+      return null;
+    }
+    // Promote hit to most-recently-used position so hot bindings survive eviction.
+    this.rows.delete(bindingId);
+    this.rows.set(bindingId, hit);
+    this.hits++;
     return hit;
   }
 
   set(bindingId: string, binding: RegistryBinding, stamp: string): void {
+    if (this.maxEntries <= 0) return;
     this.rows.delete(bindingId);
     if (this.rows.size >= this.maxEntries) {
       const oldest = this.rows.keys().next();
-      if (!oldest.done) this.rows.delete(oldest.value);
+      if (!oldest.done) {
+        this.rows.delete(oldest.value);
+        this.evictions++;
+      }
     }
     this.rows.set(bindingId, { binding, stamp, at: this.now() });
   }
@@ -131,6 +180,17 @@ export class RegistryRowCache {
 
   get size(): number {
     return this.rows.size;
+  }
+
+  stats(): RegistryRowCacheStats {
+    return {
+      hits: this.hits,
+      misses: this.misses,
+      evictions: this.evictions,
+      expirations: this.expirations,
+      size: this.rows.size,
+      maxEntries: this.maxEntries,
+    };
   }
 }
 

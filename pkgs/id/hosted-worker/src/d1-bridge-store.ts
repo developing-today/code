@@ -27,7 +27,17 @@
 // credential or broad tenant-path token.
 
 import { CONSUMER_SCHEMA } from "./log-consumers.ts";
-import { DEFAULT_WAITING_LIMITS, type HeldEvent, type IngestOutcome, type WaitingLimits } from "./bridge-store.ts";
+import {
+  D1_RANGE_INDEX_SCHEMA,
+  RANGE_REBUILD_AUTHORS,
+  DEFAULT_WAITING_LIMITS,
+  RANGE_BUCKET_SHIFT,
+  type HeldEvent,
+  type IngestOutcome,
+  type RangeBucket,
+  type WaitingLimits,
+} from "./bridge-store.ts";
+import type { AsyncRangeIndexSource } from "./range-index.ts";
 import { bytesToHex } from "./ed25519.ts";
 import { decodeEvent, parseEvent, type SignedEvent } from "./event.ts";
 import { assertVerifiedBridgeBatch, type VerifiedBridgeBatch } from "./bridge-auth.ts";
@@ -256,7 +266,26 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
           + (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_waiting)
           + (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_proof_headers)
       WHERE NOT EXISTS (SELECT 1 FROM bridge_meta WHERE key = 'stored_bytes')`,
+  // #29782 slice 3: the range index over the sync set. An empty store
+  // has an exact (empty) index, so it is marked ready there, with any
+  // stale buckets cleared in the same transaction.
+  ...D1_RANGE_INDEX_SCHEMA,
+  `DELETE FROM bridge_range_buckets
+    WHERE NOT EXISTS (SELECT 1 FROM bridge_range_index_state WHERE k = 'ready')
+      AND NOT EXISTS (SELECT 1 FROM bridge_events) AND NOT EXISTS (SELECT 1 FROM bridge_proof_headers)
+      AND NOT EXISTS (SELECT 1 FROM bridge_waiting)`,
+  `INSERT OR IGNORE INTO bridge_range_index_state (k)
+     SELECT 'ready' WHERE NOT EXISTS (SELECT 1 FROM bridge_events) AND NOT EXISTS (SELECT 1 FROM bridge_proof_headers)
+       AND NOT EXISTS (SELECT 1 FROM bridge_waiting)`,
 ];
+
+/** About how many sync-set rows one range-index rebuild statement
+ * recomputes (#29782 slice 3b). */
+const RANGE_REBUILD_ROWS = 20_000;
+
+/** Buckets one `bucketKeysMany` query reads: twelve bound values a
+ * bucket, under D1's 100. */
+const BUCKETS_PER_QUERY = 8;
 
 /** One entry of the log's commit order (#22870). */
 export interface D1LogOffset {
@@ -972,6 +1001,96 @@ export class D1BridgeStore {
     }
     const out = new Map<string, HeldEvent>();
     for (const [id, { author, seq, bytes }] of found) out.set(id, { author, seq, id, bytes });
+    return out;
+  }
+
+  /** The range index as `AsyncIndexedRangeParty` reads it (#29782).
+   * A store whose schema was set up empty is ready from the start (new
+   * tenants, rehome targets); one that held a sync set before the
+   * index existed is rebuilt first, once. */
+  async rangeIndex(): Promise<AsyncRangeIndexSource> {
+    await this.ensureSchemaOnce();
+    const ready = await this.db.prepare("SELECT 1 AS x FROM bridge_range_index_state WHERE k = 'ready'").bind().first();
+    if (ready === null) await this.rebuildRangeIndex();
+    return {
+      async: true,
+      rangeBuckets: () => this.rangeBuckets(),
+      bucketKeysMany: (pairs) => this.bucketKeysMany(pairs),
+    };
+  }
+
+  /** Rebuilds the range index (#29782 slice 3b) a run of authors at a
+   * time, each run's delete and recomputation in one transaction and
+   * the recomputation one statement, so a write from another request
+   * is either in it or applied after it by the triggers. Two rebuilds
+   * at once agree. Marks the index ready when every run is done. */
+  async rebuildRangeIndex(rowsPerRun = RANGE_REBUILD_ROWS): Promise<void> {
+    const tops = await this.syncTops();
+    const authors = [...tops.keys()];
+    let start = 0;
+    while (start < authors.length) {
+      let end = start;
+      let rows = 0;
+      while (end < authors.length && (end === start || rows < rowsPerRun)) {
+        rows += (tops.get(authors[end]) ?? 0) + 1;
+        end += 1;
+      }
+      const from = start === 0 ? "" : authors[start];
+      const to = end < authors.length ? authors[end] : "~";
+      await this.db.batch([
+        this.db.prepare("DELETE FROM bridge_range_buckets WHERE author >= ? AND author < ?").bind(from, to),
+        this.db.prepare(RANGE_REBUILD_AUTHORS).bind(from, to),
+      ]);
+      start = end;
+    }
+    await this.db.prepare("INSERT OR IGNORE INTO bridge_range_index_state (k) VALUES ('ready')").bind().run();
+  }
+
+  /** The range index's buckets with entries, in key order. */
+  async rangeBuckets(): Promise<RangeBucket[]> {
+    const { results } = await this.db
+      .prepare(
+        "SELECT author, bucket, count, fa, fb, fc, fd FROM bridge_range_buckets WHERE count != 0 ORDER BY author, bucket",
+      )
+      .bind()
+      .all<{ author: unknown; bucket: unknown; count: unknown; fa: unknown; fb: unknown; fc: unknown; fd: unknown }>();
+    return results.map((r) => ({
+      author: String(r.author),
+      bucket: Number(r.bucket),
+      count: Number(r.count),
+      fp: [Number(r.fa), Number(r.fb), Number(r.fc), Number(r.fd)],
+    }));
+  }
+
+  /** The sync-set keys of each `(author, bucket)`, keyed `author/bucket`,
+   * eight buckets a query. Each id once, as `syncEntries` lists it. */
+  async bucketKeysMany(
+    pairs: readonly { author: string; bucket: number }[],
+  ): Promise<Map<string, { author: string; seq: number; id: string }[]>> {
+    const out = new Map<string, { author: string; seq: number; id: string }[]>();
+    const span = 2 ** RANGE_BUCKET_SHIFT;
+    for (let i = 0; i < pairs.length; i += BUCKETS_PER_QUERY) {
+      const chunk = pairs.slice(i, i + BUCKETS_PER_QUERY);
+      const parts: string[] = [];
+      const binds: (string | number)[] = [];
+      chunk.forEach((p, g) => {
+        for (const table of ["bridge_events", "bridge_proof_headers", "bridge_waiting"]) {
+          parts.push(`SELECT ? AS g, seq, id FROM ${table} WHERE author = ? AND seq >= ? AND seq < ?`);
+          binds.push(g, p.author, p.bucket * span, (p.bucket + 1) * span);
+        }
+      });
+      const { results } = await this.db
+        .prepare(parts.join(" UNION ALL "))
+        .bind(...binds)
+        .all<{ g: unknown; seq: unknown; id: unknown }>();
+      const seen = chunk.map(() => new Map<string, { author: string; seq: number; id: string }>());
+      for (const r of results) {
+        const g = Number(r.g);
+        const id = String(r.id);
+        if (!seen[g].has(id)) seen[g].set(id, { author: chunk[g].author, seq: Number(r.seq), id });
+      }
+      chunk.forEach((p, g) => out.set(`${p.author}/${p.bucket}`, [...seen[g].values()]));
+    }
     return out;
   }
 

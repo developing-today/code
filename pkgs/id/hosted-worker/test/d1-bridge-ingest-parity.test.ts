@@ -12,7 +12,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { BRIDGE_SCHEMA, BridgeStore, type IngestOutcome, type WaitingLimits } from "../src/bridge-store.ts";
+import {
+  BRIDGE_SCHEMA,
+  BridgeStore,
+  computeRangeBuckets,
+  type IngestOutcome,
+  type WaitingLimits,
+} from "../src/bridge-store.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
 import { importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
@@ -410,4 +416,49 @@ test("parity: a pull page over many authors reads them in groups and matches the
     if (!page.more) break;
     positions = new Map(positions);
   }
+});
+
+test("parity: the D1 range index equals the DO's and a recomputation (#29782)", async () => {
+  const p = await pair();
+  const key = await importIdKey(new Uint8Array(32).fill(140));
+  const other = await importIdKey(new Uint8Array(32).fill(141));
+  const chain = await chainOf(key, 300);
+  for (let i = 0; i < chain.length; i += 60) await p.ingest(chain.slice(i, i + 60), NOW);
+  const oc = await chainOf(other, 5);
+  await p.ingest([oc[0], oc[4], oc[3]], NOW);
+  await p.ingest([oc[1]], NOW);
+  await p.ingest([oc[2]], NOW);
+  const [r1, r2] = await rivalsAt1(other, oc[0], ["x", "y"]);
+  await p.ingest([r1], NOW);
+  await p.ingest([r2], NOW);
+  const orphan = await signEvent(key, { seq: 900, backlink: new Uint8Array(32).fill(3), kind: "message" });
+  await p.ingest([orphan], NOW);
+  const index = await p.d1.rangeIndex();
+  const d1Buckets = await index.rangeBuckets();
+  assert.deepEqual(d1Buckets, computeRangeBuckets(await p.d1.syncEntries()), "the D1 triggers kept the index");
+  assert.deepEqual(d1Buckets, p.durable.rangeIndex().rangeBuckets(), "and it is the DO's");
+  // The waiting orphan expires on both.
+  await p.ingest([], NOW + 10_000_000);
+  assert.deepEqual(await index.rangeBuckets(), p.durable.rangeIndex().rangeBuckets());
+  assert.deepEqual(p.durable.checkRangeIndex(), []);
+});
+
+test("a D1 store that held a sync set before its index is rebuilt to the exact index (#29782)", async () => {
+  const inner = fakeD1Binding();
+  const d1 = new D1BridgeStore(inner);
+  await d1.ensureSchema();
+  const keys = await Promise.all([150, 151, 152].map((n) => importIdKey(new Uint8Array(32).fill(n))));
+  for (const key of keys) await d1.ingestBatch(await chainOf(key, 280), NOW);
+  // As if the index arrived after these events: no ready row, and
+  // buckets that do not add up.
+  await inner.prepare("DELETE FROM bridge_range_index_state").bind().run();
+  await inner.prepare("UPDATE bridge_range_buckets SET count = count + 7, fa = 1").bind().run();
+  await d1.ensureSchema();
+  const index = await d1.rangeIndex();
+  const want = computeRangeBuckets(await d1.syncEntries());
+  assert.deepEqual(await index.rangeBuckets(), want);
+  // In runs of one author at a time, the same.
+  await inner.prepare("UPDATE bridge_range_buckets SET count = count + 7, fa = 1").bind().run();
+  await d1.rebuildRangeIndex(100);
+  assert.deepEqual(await d1.rangeBuckets(), want);
 });
