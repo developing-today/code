@@ -100,3 +100,6 @@ Model : { state : Game.State, inspect : Bool }
 
 program = Inspect.stdio(Game.program)
 ```
+
+`Inspect.stdio_resettable(game)` does the same, and also shows the records on
+`state` and starts over from seed 0 on `reset`.

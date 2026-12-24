@@ -72,3 +72,12 @@ expect {
     c = (io.update)(b, "y")
     (io.view)(a) == "board 1x" and (io.view)(b) == "records 7" and (io.view)(c) == "board 1x1y"
 }
+
+## The resettable adapter also shows records on `state` and restarts on `reset`.
+expect {
+    io = Inspect.stdio_resettable({ init: toy_init, update: toy_update, view: toy_view, records: toy_records })
+    a = (io.update)((io.init)(7), "x")
+    b = (io.update)(a, "state")
+    c = (io.update)(b, "reset")
+    (io.view)(b) == "records 7" and (io.view)(c) == "board " and (io.view)((io.update)(c, "records")) == "records 0"
+}
