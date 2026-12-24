@@ -426,7 +426,7 @@ records = |model| {
         { key: "app_id", value: RocJson.String("akari-lightup") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "puzzle", value: RocJson.String(model.puzzle.to_str()) },
-        { key: "walls", value: RocJson.Array(List.map(wall_texts(model), |t| RocJson.String(t))) },
+        { key: "walls", value: RocJson.from_strings(wall_texts(model)) },
         { key: "cells", value: RocJson.String(cells) },
         { key: "lit", value: RocJson.Number(lit_count(model).to_str()) },
         { key: "white", value: RocJson.Number(white_count(model).to_str()) },
@@ -605,7 +605,7 @@ expect {
     forged = RocJson.encode_or(RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number("3") },
-        { key: "history", value: RocJson.Array(List.map(m.history, |step_text| RocJson.String(step_text))) },
+        { key: "history", value: RocJson.from_strings(m.history) },
         { key: "hash", value: RocJson.String("1") },
     ]), "{}")
     m.history == ["bulb A1", "bulb B2", "clear B2", "undo", "new", "bulb D4", "mark E5"] and hash(m) == 2933067739660022559 and restore(text) == m and restore(forged) == init(0) and restore("{}") == init(0)

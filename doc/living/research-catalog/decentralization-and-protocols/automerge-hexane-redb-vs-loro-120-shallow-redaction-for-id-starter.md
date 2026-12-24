@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Evaluate Automerge's July 2026 stack against Loro `1.20.0` for `id`:
+
 1. **Sync Storage & E2EE**: Track Automerge's `redb` sync server, `iroh v1.0` Subduction (desktop/mobile), and Keyhive/BeeKEM for E2EE group sync.
 2. **Loro `1.20` Web Hygiene**: Document `ensureMergeable*` undo rules, peer-coordinated `shallow-snapshot` redaction, and build-time stripping of `loro_wasm_bg.wasm`'s external `sourceMappingURL`.

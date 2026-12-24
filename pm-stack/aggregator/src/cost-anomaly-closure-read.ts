@@ -15,11 +15,7 @@
 // suppresses burn-without-progress instead of fabricating a zero.
 // One scope's failure never downgrades another scope's complete
 // read. This module never throws.
-import {
-  closureCensus,
-  type CensusWindow,
-  type ClosureObservation,
-} from "./cost-anomaly-census-producers.ts";
+import { closureCensus, type CensusWindow, type ClosureObservation } from "./cost-anomaly-census-producers.ts";
 import type { ClosureCensusEntry } from "./cost-anomaly-rollup-sources.ts";
 import type { RollupScopeKind } from "./spend-rollups.ts";
 
@@ -31,10 +27,7 @@ export interface ClosureScope {
 export type ClosureFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** Reads closure census entries for the given scopes/window. */
-export type ClosureRead = (
-  scopes: readonly ClosureScope[],
-  window: CensusWindow,
-) => Promise<ClosureCensusEntry[]>;
+export type ClosureRead = (scopes: readonly ClosureScope[], window: CensusWindow) => Promise<ClosureCensusEntry[]>;
 
 const SUBISSUES_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
@@ -75,11 +68,7 @@ const ISSUE_REF = /^([^/\s]+\/[^#\s]+)#([1-9][0-9]*)$/;
  * the read cannot certify completeness. Throws only internally;
  * callers convert to an uncertified entry.
  */
-async function readDescendantClosures(
-  rootRef: string,
-  token: string,
-  fetchFn: ClosureFetch,
-): Promise<string[]> {
+async function readDescendantClosures(rootRef: string, token: string, fetchFn: ClosureFetch): Promise<string[]> {
   const closedAt: string[] = [];
   const seen = new Set<string>([rootRef]);
   const queue: string[] = [rootRef];
@@ -120,8 +109,7 @@ async function readDescendantClosures(
       )
         throw new Error(`github GraphQL omitted sub-issue connection for ${ref}`);
       if (expectedTotal === undefined) expectedTotal = connection.totalCount;
-      else if (expectedTotal !== connection.totalCount)
-        throw new Error(`sub-issue total changed mid-read for ${ref}`);
+      else if (expectedTotal !== connection.totalCount) throw new Error(`sub-issue total changed mid-read for ${ref}`);
       for (const node of connection.nodes) {
         if (
           !node ||
@@ -189,9 +177,7 @@ export async function readClosureCensus(
     }
     entries.push(...closureCensus([observation], window, complete));
   }
-  return entries.sort(
-    (a, b) => a.scopeKind.localeCompare(b.scopeKind) || a.scopeId.localeCompare(b.scopeId),
-  );
+  return entries.sort((a, b) => a.scopeKind.localeCompare(b.scopeKind) || a.scopeId.localeCompare(b.scopeId));
 }
 
 /**
@@ -200,10 +186,7 @@ export async function readClosureCensus(
  * entries at all (the pre-existing dormant state), rather than
  * recording uncertified zeros every tick.
  */
-export function productionClosureRead(
-  env: NodeJS.ProcessEnv,
-  fetchFn?: ClosureFetch,
-): ClosureRead | undefined {
+export function productionClosureRead(env: NodeJS.ProcessEnv, fetchFn?: ClosureFetch): ClosureRead | undefined {
   const token = env.PM_AGG_GITHUB_TOKEN?.trim() || env.GITHUB_TOKEN?.trim() || null;
   if (!token) return undefined;
   return (scopes, window) => readClosureCensus(scopes, window, { token, fetchFn });

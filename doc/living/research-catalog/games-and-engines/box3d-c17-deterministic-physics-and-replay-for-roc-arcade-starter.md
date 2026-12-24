@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Extract portable determinism and packaging lessons from `box3d-godot` for ROC Arcade:
+
 1. **Replay-First Simulation Contract**: Pair deterministic physics steps with compact input/state recording so CI golden replays and rollback netplay share one harness.
 2. **Debug/Release Artifact Gate**: Validate all 5 platform binaries (`template_debug` + `template_release` equivalents) in CI before publishing extensions or host shells.

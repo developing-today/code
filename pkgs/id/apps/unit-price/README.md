@@ -20,13 +20,13 @@ Plain legacy snapshots (for example `compare 3.75 12.000 6.50 24.000`) remain ac
 
 ## Platforms and capabilities
 
-Declared in `app.toml`:
+Declared in `app.toml` (`id = "unit-price"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`):
 
 - Route: `/unit-price` (`[interfaces.web]`, `mode = "adapter"`)
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "semantic"`, `line_mode = true`
 - Web WASM bundle: `web/unit-price-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and defines 16 `expect` checks)
 
 ## Tests and builds
 

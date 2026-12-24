@@ -95,9 +95,6 @@ example_commands = ["line fn main() {", "line     println!(\"hello\");", "line }
 example : Model -> Model
 example = |_model| List.fold(example_commands, init(0), |m, command| update(m, 1, command))
 
-refuse : Model, Str -> Model
-refuse = |model, message| { ..model, ok: Bool.False, message }
-
 # --- text helpers --------------------------------------------------------------------
 
 seq : U64 -> List(U64)
@@ -436,11 +433,11 @@ paste : Model, List(Str) -> Model
 paste = |model, words| {
     opts = paste_options(words)
     if List.len(words) % 2 == 0 {
-        refuse(model, paste_usage)
+        Commands.fail(model, paste_usage)
     } else if opts.problem != "" {
-        refuse(model, opts.problem)
+        Commands.fail(model, opts.problem)
     } else if List.is_empty(model.draft) {
-        refuse(model, "Nothing to paste. Add text with line <text> first.")
+        Commands.fail(model, "Nothing to paste. Add text with line <text> first.")
     } else {
         hash = text_hash(model.draft)
         old = find(model, hash)
@@ -451,7 +448,7 @@ paste = |model, words| {
         if known and live(model, old) {
             { ..model, draft: [], mode: 3, a: hash, log: logged(model, entry), ok: Bool.True, message: "Already stored as ${short(hash)}; the same text always gets the same hash." }
         } else if live_count(model) >= live_max {
-            refuse(model, "The pastebin holds ${live_max.to_str()} live snippets. Wait for a lease to end, or reset.")
+            Commands.fail(model, "The pastebin holds ${live_max.to_str()} live snippets. Wait for a lease to end, or reset.")
         } else {
             snip = { hash, text: model.draft, lang: opts.lang, at: model.clock, ttl: opts.ttl }
             kept = List.keep_if(model.snippets, |other| other.hash != hash)
@@ -466,9 +463,9 @@ add_line = |model, raw| {
     bytes = line_text(raw)
     text = Str.from_utf8_lossy(bytes)
     if !printable(bytes) {
-        refuse(model, "Snippets hold printable text and tabs only.")
+        Commands.fail(model, "Snippets hold printable text and tabs only.")
     } else if List.len(model.draft) >= draft_max {
-        refuse(model, "A snippet holds at most ${draft_max.to_str()} lines. Enter paste to store this one.")
+        Commands.fail(model, "A snippet holds at most ${draft_max.to_str()} lines. Enter paste to store this one.")
     } else {
         { ..model, draft: List.append(model.draft, text), mode: 1, log: logged(model, "line ${text}"), ok: Bool.True, message: draft_message }
     }
@@ -484,7 +481,7 @@ apply = |model, words, raw| {
         { ..model, mode: 1, log: logged(model, "draft"), ok: Bool.True, message: draft_message }
     } else if command == "clear" and count == 1 {
         if List.is_empty(model.draft) {
-            refuse(model, "The draft is already empty.")
+            Commands.fail(model, "The draft is already empty.")
         } else {
             { ..model, draft: [], mode: 1, log: logged(model, "clear"), ok: Bool.True, message: "Cleared the draft." }
         }
@@ -493,7 +490,7 @@ apply = |model, words, raw| {
     } else if (command == "get" or command == "raw") and count == 2 {
         word = Commands.arg(words, 1)
         match resolve(model, word) {
-            Problem(text) => refuse(model, text)
+            Problem(text) => Commands.fail(model, text)
             Found(snip) => {
                 mode = if command == "get" { 3 } else { 4 }
                 message = if command == "get" { "Enter raw with the hash for the exact text." } else { "The exact stored text, byte for byte." }
@@ -504,9 +501,9 @@ apply = |model, words, raw| {
         one = Commands.arg(words, 1)
         two = Commands.arg(words, 2)
         match resolve(model, one) {
-            Problem(text) => refuse(model, text)
+            Problem(text) => Commands.fail(model, text)
             Found(left) => match resolve(model, two) {
-                Problem(text) => refuse(model, text)
+                Problem(text) => Commands.fail(model, text)
                 Found(right) => {
                     same = List.all(diff_lines(left.text, right.text), |row| Str.starts_with(row, "  "))
                     message = if same { "No differences." } else { "Lines starting - are only in the first snippet, + only in the second." }
@@ -522,7 +519,7 @@ apply = |model, words, raw| {
             NotCount => 0
         }
         if minutes < 1 or minutes > wait_max {
-            refuse(model, "Wait 1 to ${wait_max.to_str()} minutes.")
+            Commands.fail(model, "Wait 1 to ${wait_max.to_str()} minutes.")
         } else {
             later = { ..model, clock: model.clock + minutes, log: logged(model, "wait ${minutes.to_str()}"), ok: Bool.True }
             alive = live_count(later)
@@ -530,7 +527,7 @@ apply = |model, words, raw| {
             { ..later, message: "Minute ${later.clock.to_str()}: ${plural(alive, "live snippet")}, ${dead.to_str()} gone." }
         }
     } else {
-        refuse(model, more)
+        Commands.fail(model, more)
     }
 }
 

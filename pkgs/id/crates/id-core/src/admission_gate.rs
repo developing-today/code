@@ -375,11 +375,11 @@ fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection
         },
         other if unsupported_envelope_feature(&other) => AdmissionRejection::Unsupported(other),
         EnvelopeError::PayloadLength { .. } => AdmissionRejection::Payload(error),
-        EnvelopeError::Id(IdShapeError::DigestMismatch)
-        | EnvelopeError::Id(IdShapeError::InvalidProfileParameters { .. })
-        | EnvelopeError::Id(IdShapeError::ResourceLimit { .. }) => {
-            AdmissionRejection::Payload(error)
-        }
+        EnvelopeError::Id(
+            IdShapeError::DigestMismatch
+            | IdShapeError::InvalidProfileParameters { .. }
+            | IdShapeError::ResourceLimit { .. },
+        ) => AdmissionRejection::Payload(error),
         other => AdmissionRejection::Malformed(other),
     }
 }

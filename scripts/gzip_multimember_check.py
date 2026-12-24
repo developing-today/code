@@ -46,9 +46,7 @@ def parse_members(data: bytes) -> list[dict]:
     offset = 0
     while remaining:
         if not remaining.startswith(GZIP_MAGIC):
-            raise ValueError(
-                f"trailing garbage at offset {offset}: "
-                "not a gzip member")
+            raise ValueError(f"trailing garbage at offset {offset}: not a gzip member")
         decompressor = zlib.decompressobj(wbits=31)
         try:
             payload = decompressor.decompress(remaining)
@@ -58,19 +56,22 @@ def parse_members(data: bytes) -> list[dict]:
         if not decompressor.eof:
             raise ValueError(f"truncated gzip member at offset {offset}")
         consumed = len(remaining) - len(decompressor.unused_data)
-        trailer = remaining[consumed - 8:consumed]
+        trailer = remaining[consumed - 8 : consumed]
         isize = int.from_bytes(trailer[4:8], "little")
         if isize != len(payload) % ISIZE_MODULUS:
             raise ValueError(
                 f"ISIZE mismatch at offset {offset}: trailer says "
                 f"{isize}, payload is {len(payload)} "
-                f"(mod 2**32 = {len(payload) % ISIZE_MODULUS})")
-        members.append({
-            "offset": offset,
-            "payload": payload,
-            "isize": isize,
-            "compressed_bytes": consumed,
-        })
+                f"(mod 2**32 = {len(payload) % ISIZE_MODULUS})"
+            )
+        members.append(
+            {
+                "offset": offset,
+                "payload": payload,
+                "isize": isize,
+                "compressed_bytes": consumed,
+            }
+        )
         offset += consumed
         remaining = decompressor.unused_data
     return members
@@ -89,8 +90,7 @@ def main(argv: list[str]) -> int:
         data = gzip.compress(b"first-") + gzip.compress(b"second")
     members = parse_members(data)
     total = sum(len(m["payload"]) for m in members)
-    print(f"gzip_multimember_check: members={len(members)} "
-          f"payload_bytes={total} ok")
+    print(f"gzip_multimember_check: members={len(members)} payload_bytes={total} ok")
     return 0
 
 

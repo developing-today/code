@@ -28,9 +28,22 @@ import sys
 BASELINE = {"returned_borrowed_path": 0, "dyn_param_bound": 36}
 
 BORROWED_VIEW_TYPES = (
-    "Iter", "IterMut", "Drain", "Chunks", "ChunksMut", "Windows",
-    "Split", "SplitMut", "RSplit", "Lines", "Keys", "Values",
-    "ValuesMut", "Entry", "OccupiedEntry", "VacantEntry",
+    "Iter",
+    "IterMut",
+    "Drain",
+    "Chunks",
+    "ChunksMut",
+    "Windows",
+    "Split",
+    "SplitMut",
+    "RSplit",
+    "Lines",
+    "Keys",
+    "Values",
+    "ValuesMut",
+    "Entry",
+    "OccupiedEntry",
+    "VacantEntry",
 )
 RETURNED_PATH_RE = re.compile(
     r"->\s*(?:[\w:]+::)?(" + "|".join(BORROWED_VIEW_TYPES) + r")\s*<(?!\s*')"
@@ -39,9 +52,7 @@ RETURNED_PATH_RE = re.compile(
 # before the closing > or , or ) that ends the type.
 # Only Box<dyn Trait> defaults to a 'static object bound; &dyn Trait
 # defaults to the reference lifetime and needs no explicit bound.
-DYN_PARAM_RE = re.compile(
-    r"Box\s*<\s*dyn\s+[\w:]+(?:<[^>]*>)?\s*(?=[,)>]|$)"
-)
+DYN_PARAM_RE = re.compile(r"Box\s*<\s*dyn\s+[\w:]+(?:<[^>]*>)?\s*(?=[,)>]|$)")
 
 
 def strip_comments_and_strings(text: str) -> str:
@@ -60,7 +71,9 @@ def audit_text(text: str) -> dict[str, list[str]]:
         )
     # Parameter lists only: text between fn name(...) parens. A crude
     # scan for `fn name(` then the balanced paren group.
-    for fn_match in re.finditer(r"\bpub\s+(?:async\s+)?fn\s+\w+\s*(?:<[^>]*>)?\s*\(", clean):
+    for fn_match in re.finditer(
+        r"\bpub\s+(?:async\s+)?fn\s+\w+\s*(?:<[^>]*>)?\s*\(", clean
+    ):
         start = fn_match.end() - 1
         depth = 0
         i = start

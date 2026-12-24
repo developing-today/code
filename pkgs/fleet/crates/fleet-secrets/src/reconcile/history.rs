@@ -885,16 +885,16 @@ impl<'a> HistoryMirror<'a> {
         }
         let mut meta = EventMeta {
             evidence_refs: vec![format!(
-            "artifact:{}",
-            snapshot
-                .artifact_id
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
-                    c
-                } else {
-                    '-'
-                })
-                .collect::<String>()
+                "artifact:{}",
+                snapshot
+                    .artifact_id
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
+                        c
+                    } else {
+                        '-'
+                    })
+                    .collect::<String>()
             )],
             ..Default::default()
         };

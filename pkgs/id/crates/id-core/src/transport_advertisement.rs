@@ -403,7 +403,7 @@ impl AdMinter {
     fn lock(&self) -> std::sync::MutexGuard<'_, Option<MintedAd>> {
         self.current
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn mint_locked(
@@ -500,21 +500,21 @@ mod tests {
             transports: vec![
                 TransportEntry {
                     kind: TransportKind::Tcp,
-                    endpoint: "203.0.113.7:443".to_string(),
+                    endpoint: "203.0.113.7:443".to_owned(),
                     priority: 30,
                     broker: None,
                 },
                 TransportEntry {
                     kind: TransportKind::Udp,
-                    endpoint: "203.0.113.7:51820".to_string(),
+                    endpoint: "203.0.113.7:51820".to_owned(),
                     priority: 10,
                     broker: None,
                 },
                 TransportEntry {
                     kind: TransportKind::RelayUdp,
-                    endpoint: "relay.example:51820".to_string(),
+                    endpoint: "relay.example:51820".to_owned(),
                     priority: 20,
-                    broker: Some("broker-fingerprint".to_string()),
+                    broker: Some("broker-fingerprint".to_owned()),
                 },
             ],
             issued_at,
@@ -582,7 +582,7 @@ mod tests {
         let key = server_key();
         let subject = TransportAdvertisement::subject_for(&key.verifying_key());
         let mut signed = ad(&key, 1, NOW, 3600).sign(&key);
-        signed.advertisement.transports[0].endpoint = "198.51.100.99:443".to_string();
+        signed.advertisement.transports[0].endpoint = "198.51.100.99:443".to_owned();
         assert_eq!(signed.verify(&subject), Err(AdError::SignatureInvalid));
         assert!(select_freshest(&[signed], &subject, NOW).is_none());
     }
@@ -691,11 +691,10 @@ impl AdCache {
         let Ok(ad) = signed.verify(pinned_subject) else {
             return false;
         };
-        if let Some(cur) = &self.current {
-            if ad.sequence <= cur.advertisement.sequence {
+        if let Some(cur) = &self.current
+            && ad.sequence <= cur.advertisement.sequence {
                 return false;
             }
-        }
         self.current = Some(signed);
         true
     }
@@ -774,7 +773,7 @@ mod cache_tests {
             subject: subject(),
             transports: vec![TransportEntry {
                 kind: TransportKind::Tcp,
-                endpoint: "203.0.113.7:443".to_string(),
+                endpoint: "203.0.113.7:443".to_owned(),
                 priority: 30,
                 broker: None,
             }],
@@ -1104,13 +1103,12 @@ pub fn parse_bootstrap_hints(txt_records: &[String]) -> BootstrapHints {
         for token in record.split_whitespace() {
             if let Some(host) = token.strip_prefix("well-known=") {
                 if !host.is_empty() && !hints.well_known_hosts.iter().any(|h| h == host) {
-                    hints.well_known_hosts.push(host.to_string());
+                    hints.well_known_hosts.push(host.to_owned());
                 }
-            } else if let Some(base) = token.strip_prefix("rendezvous=") {
-                if !base.is_empty() && !hints.rendezvous_bases.iter().any(|b| b == base) {
-                    hints.rendezvous_bases.push(base.to_string());
+            } else if let Some(base) = token.strip_prefix("rendezvous=")
+                && !base.is_empty() && !hints.rendezvous_bases.iter().any(|b| b == base) {
+                    hints.rendezvous_bases.push(base.to_owned());
                 }
-            }
         }
     }
     hints
@@ -1158,7 +1156,7 @@ mod substrate_tests {
             subject: subject(),
             transports: vec![TransportEntry {
                 kind: TransportKind::Tcp,
-                endpoint: "203.0.113.7:443".to_string(),
+                endpoint: "203.0.113.7:443".to_owned(),
                 priority: 30,
                 broker: None,
             }],
@@ -1178,7 +1176,7 @@ mod substrate_tests {
         let seen = RefCell::new(Vec::new());
         let body = served(&signed(3, NOW, 3600));
         let substrate = WellKnownSubstrate::new("id.example.com", |url: &str| {
-            seen.borrow_mut().push(url.to_string());
+            seen.borrow_mut().push(url.to_owned());
             Some(body.clone())
         });
         let fetched = substrate.fetch(&subject()).expect("substrate has the ad");
@@ -1200,7 +1198,7 @@ mod substrate_tests {
         let seen = RefCell::new(Vec::new());
         let body = served(&signed(4, NOW, 3600));
         let substrate = RendezvousSubstrate::new("https://rendezvous.example", |url: &str| {
-            seen.borrow_mut().push(url.to_string());
+            seen.borrow_mut().push(url.to_owned());
             Some(body.clone())
         });
         let fetched = substrate.fetch(&subject()).expect("substrate has the ad");
@@ -1277,21 +1275,18 @@ mod substrate_tests {
         // Decision 2.4: TXT hints name substrate hosts; they carry
         // no advertisement and vouch for nothing.
         let records = vec![
-            "well-known=id.example.com rendezvous=https://rendezvous.example".to_string(),
-            "well-known=id.example.com other=data v=spf1".to_string(),
-            "rendezvous=https://rendezvous.example well-known=backup.example.com".to_string(),
+            "well-known=id.example.com rendezvous=https://rendezvous.example".to_owned(),
+            "well-known=id.example.com other=data v=spf1".to_owned(),
+            "rendezvous=https://rendezvous.example well-known=backup.example.com".to_owned(),
         ];
         let hints = parse_bootstrap_hints(&records);
         assert_eq!(
             hints.well_known_hosts,
-            vec![
-                "id.example.com".to_string(),
-                "backup.example.com".to_string()
-            ]
+            vec!["id.example.com".to_owned(), "backup.example.com".to_owned()]
         );
         assert_eq!(
             hints.rendezvous_bases,
-            vec!["https://rendezvous.example".to_string()]
+            vec!["https://rendezvous.example".to_owned()]
         );
         assert_eq!(parse_bootstrap_hints(&[]), BootstrapHints::default());
     }

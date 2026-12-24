@@ -1,7 +1,8 @@
 # Letter Lattice
 
 A deterministic 4 by 4 word hunt on letter dice for Plaza on `roc-world`,
-`roc-web-wasm`, and line-oriented `roc-stdio`. Find words of three or more
+`roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`,
+`roc-telnet`, and `roc-ssh`. Find words of three or more
 letters by chaining dice that touch, sideways or diagonally, using each die at
 most once per word.
 
@@ -38,9 +39,12 @@ computes the same board from the same number.
 
 ## Platform contract, state, and records
 
-`app.toml` registers `letter-lattice` on `/letter-lattice` (`mode = "adapter"`)
-for `roc-world`, `roc-web-wasm` (`wasm_bundle = "web/letter-lattice-web.wasm"`),
-and `roc-stdio` with `default_surface = "text"`, `line_mode = true`,
+`app.toml` registers `letter-lattice` (`version = "0.1.0"`,
+`[program] kind = "roc-world"`, `source = "program/"`) on `/letter-lattice`
+(`mode = "adapter"`) for all 8 supported platforms (`roc-world`,
+`roc-web-wasm` with `wasm_bundle = "web/letter-lattice-web.wasm"`,
+`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
+`roc-ssh`) with `default_surface = "text"`, `line_mode = true`,
 `purity = "pure"`, and `permissions = []`. `wants()` returns
 `{"v":1,"subscribe":[],"requests":[]}`.
 

@@ -12,17 +12,22 @@ class NegativeResponseTest(unittest.TestCase):
     EXISTING = ["example.com", "a.b.example.com", "www.example.com"]
 
     def test_exists(self):
-        self.assertEqual(mod.negative_response(
-            "www.example.com.", self.EXISTING, "example.com"), "exists")
+        self.assertEqual(
+            mod.negative_response("www.example.com.", self.EXISTING, "example.com"),
+            "exists",
+        )
 
     def test_ent_is_not_nxdomain(self):
         # b.example.com has no records but a.b.example.com exists.
-        self.assertEqual(mod.negative_response(
-            "b.example.com", self.EXISTING, "example.com"), "ent")
+        self.assertEqual(
+            mod.negative_response("b.example.com", self.EXISTING, "example.com"), "ent"
+        )
 
     def test_nxdomain(self):
-        self.assertEqual(mod.negative_response(
-            "nope.example.com", self.EXISTING, "example.com"), "nxdomain")
+        self.assertEqual(
+            mod.negative_response("nope.example.com", self.EXISTING, "example.com"),
+            "nxdomain",
+        )
 
     def test_outside_apex_rejected(self):
         with self.assertRaises(ValueError):
@@ -37,19 +42,30 @@ class SynthesisTest(unittest.TestCase):
             mod.cap_negative_ttl(-1, 300)
 
     def test_fallback_on_error_or_unvalidated(self):
-        self.assertEqual(mod.synthesis_decision(
-            validated=True, proof_complete=True, lookup_error=True), "fallback")
-        self.assertEqual(mod.synthesis_decision(
-            validated=False, proof_complete=True), "fallback")
-        self.assertEqual(mod.synthesis_decision(
-            validated=True, proof_complete=False), "fallback")
+        self.assertEqual(
+            mod.synthesis_decision(
+                validated=True, proof_complete=True, lookup_error=True
+            ),
+            "fallback",
+        )
+        self.assertEqual(
+            mod.synthesis_decision(validated=False, proof_complete=True), "fallback"
+        )
+        self.assertEqual(
+            mod.synthesis_decision(validated=True, proof_complete=False), "fallback"
+        )
 
     def test_ent_synthesizes_noerror(self):
-        self.assertEqual(mod.synthesis_decision(
-            validated=True, proof_complete=True, classification="ent"),
-            "synthesize_ent")
-        self.assertEqual(mod.synthesis_decision(
-            validated=True, proof_complete=True), "synthesize_nxdomain")
+        self.assertEqual(
+            mod.synthesis_decision(
+                validated=True, proof_complete=True, classification="ent"
+            ),
+            "synthesize_ent",
+        )
+        self.assertEqual(
+            mod.synthesis_decision(validated=True, proof_complete=True),
+            "synthesize_nxdomain",
+        )
 
 
 if __name__ == "__main__":

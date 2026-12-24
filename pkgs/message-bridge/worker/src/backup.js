@@ -19,7 +19,11 @@
 //   - runBackup(env, store): the scheduled and manual path — dump the
 //     store and land it in the BRIDGE_BACKUP R2 bucket as
 //     exports/<stamp>.json, with exports/latest.json beside it and
-//     the summary in the object metadata.
+//     the summary in the object metadata. While the GOOGLE_* secrets
+//     are configured, runDriveBackup mirrors both objects into the
+//     dedicated backup Drive (R2 → Drive migration phase 2); the R2
+//     write stays authoritative until a scheduled Drive cycle has
+//     been verified, then the R2 leg comes out.
 //
 // The restore drill (recorded on #14951): deploy this same Worker as
 // a scratch namespace bound to the same bucket, POST
@@ -208,7 +212,124 @@ export async function runBackup(env, store) {
   };
   await env.BRIDGE_BACKUP.put(key, body, { customMetadata: metadata });
   await env.BRIDGE_BACKUP.put(LATEST_KEY, body, { customMetadata: metadata });
-  return { key, bytes: body.length, exported_at: payload.exported_at, ...summary };
+  const result = { key, bytes: body.length, exported_at: payload.exported_at, ...summary };
+  if (driveConfigured(env)) {
+    try {
+      result.drive = await runDriveBackup(env, key, body);
+    } catch (err) {
+      // The Drive leg is additive while it proves itself: report the
+      // failure in the run result and the log, never over the R2
+      // backup's success.
+      result.drive_error = String(err?.message ?? err);
+      console.error(`backup: Drive leg failed: ${result.drive_error}`);
+    }
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------------
+// Drive leg (R2 → Drive migration phase 2): the same two export
+// objects, written to the dedicated backup Drive (the 0x111dev grant,
+// held as the GOOGLE_* Worker secrets) under the migration tree the
+// phase-1 copy produced — folder "R2 Migration (2026-12-21)" /
+// "message-bridge-backup" / "exports", files named exactly like the
+// R2 keys' basenames. Same pattern as the r2-drive-mover Worker:
+// refresh-token exchange per run, plain Drive API calls, no state.
+
+export const DRIVE_BACKUP_FOLDER = ["R2 Migration (2026-12-21)", "message-bridge-backup", "exports"];
+const DRIVE_API = "https://www.googleapis.com/drive/v3";
+const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
+
+export function driveConfigured(env) {
+  return Boolean(env?.GOOGLE_CLIENT_ID && env?.GOOGLE_CLIENT_SECRET && env?.GOOGLE_REFRESH_TOKEN);
+}
+
+async function driveAccessToken(env) {
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: env.GOOGLE_CLIENT_ID,
+      client_secret: env.GOOGLE_CLIENT_SECRET,
+      refresh_token: env.GOOGLE_REFRESH_TOKEN,
+      grant_type: "refresh_token",
+    }),
+  });
+  if (!res.ok) throw new Error(`backup: Drive token exchange failed (${res.status})`);
+  const data = await res.json();
+  if (!data.access_token) throw new Error("backup: Drive token exchange returned no access token");
+  return data.access_token;
+}
+
+async function driveJson(token, url, init = {}) {
+  const res = await fetch(url, {
+    ...init,
+    headers: { authorization: `Bearer ${token}`, ...(init.headers ?? {}) },
+  });
+  if (!res.ok) throw new Error(`backup: Drive API ${init.method ?? "GET"} ${url.split("?")[0]} failed (${res.status})`);
+  return res.status === 204 ? null : res.json();
+}
+
+const driveList = (token, q) =>
+  driveJson(token, `${DRIVE_API}/files?q=${encodeURIComponent(q)}&fields=files(id,name)&supportsAllDrives=true`);
+
+const driveNameEq = (name) => `name = '${name.replace(/'/g, "\\'")}'`;
+
+async function driveFolderId(token, name, parentId) {
+  const found = await driveList(
+    token,
+    `${driveNameEq(name)} and '${parentId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+  );
+  if (found.files?.length) return found.files[0].id;
+  const created = await driveJson(token, `${DRIVE_API}/files?fields=id&supportsAllDrives=true`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder", parents: [parentId] }),
+  });
+  return created.id;
+}
+
+async function driveExportsFolderId(token) {
+  let parent = "root";
+  for (const part of DRIVE_BACKUP_FOLDER) parent = await driveFolderId(token, part, parent);
+  return parent;
+}
+
+/** Create the file, or replace its content when a namesake exists. */
+async function drivePutFile(token, folderId, name, body) {
+  const found = await driveList(token, `${driveNameEq(name)} and '${folderId}' in parents and trashed = false`);
+  const existing = found.files?.[0];
+  if (existing) {
+    const res = await fetch(`${DRIVE_UPLOAD_API}/files/${existing.id}?uploadType=media`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body,
+    });
+    if (!res.ok) throw new Error(`backup: Drive media update for ${name} failed (${res.status})`);
+    return existing.id;
+  }
+  const boundary = "message-bridge-backup";
+  const multipart =
+    `--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n` +
+    `${JSON.stringify({ name, parents: [folderId] })}\r\n` +
+    `--${boundary}\r\ncontent-type: application/json\r\n\r\n${body}\r\n--${boundary}--`;
+  const created = await driveJson(token, `${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id&supportsAllDrives=true`, {
+    method: "POST",
+    headers: { "content-type": `multipart/related; boundary=${boundary}` },
+    body: multipart,
+  });
+  return created.id;
+}
+
+/** The Drive half of one backup run: the stamped export and
+ *  latest.json, mirroring the R2 objects of the same run. */
+export async function runDriveBackup(env, key, body) {
+  const token = await driveAccessToken(env);
+  const folderId = await driveExportsFolderId(token);
+  const fileName = key.split("/").pop();
+  const stamped = await drivePutFile(token, folderId, fileName, body);
+  const latest = await drivePutFile(token, folderId, "latest.json", body);
+  return { folder: DRIVE_BACKUP_FOLDER.join("/"), files: { [fileName]: stamped, "latest.json": latest } };
 }
 
 /** The latest export's summary from its R2 object metadata, or null. */
