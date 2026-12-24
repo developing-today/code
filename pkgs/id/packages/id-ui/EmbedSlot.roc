@@ -75,6 +75,50 @@ EmbedSlot := {}.{
     ## Return a copy of the slot spec with an updated fallback string.
     with_fallback : Spec, Str -> Spec
     with_fallback = |spec, fallback| { ..spec, fallback }
+
+    ## Parse a semantic wire record back into a typed Spec, rejecting unknown kind or mode labels.
+    from_wire : Wire -> Try(Spec, [UnknownKind, UnknownMode])
+    from_wire = |wire| match Kind.from_str(wire.kind) {
+        Err(UnknownKind) => Err(UnknownKind)
+        Ok(kind) => match wire.mode {
+            "embed" => Ok({
+                kind,
+                app_id: wire.app_id,
+                slot: wire.slot,
+                mode: Layout.EmbedMode.Embed,
+                src: wire.src,
+                caps: wire.caps,
+                fallback: wire.fallback,
+            })
+            "integrate" => Ok({
+                kind,
+                app_id: wire.app_id,
+                slot: wire.slot,
+                mode: Layout.EmbedMode.Integrate,
+                src: wire.src,
+                caps: wire.caps,
+                fallback: wire.fallback,
+            })
+            _ => Err(UnknownMode)
+        }
+    }
+
+    ## Idempotently add a non-empty capability string to the slot spec.
+    with_cap : Spec, Str -> Spec
+    with_cap = |spec, cap| {
+        if cap == "" or has_cap(spec, cap) {
+            spec
+        } else {
+            { ..spec, caps: List.append(spec.caps, cap) }
+        }
+    }
+
+    ## Remove a capability string from the slot spec if present.
+    without_cap : Spec, Str -> Spec
+    without_cap = |spec, target| {
+        ..spec,
+        caps: List.keep_if(spec.caps, |cap| cap != target),
+    }
 }
 
 expect {
@@ -119,4 +163,38 @@ expect {
     and EmbedSlot.has_fallback(updated)
     and wire.kind == "wasm"
     and wire.mode == "integrate"
+}
+
+expect {
+    spec : EmbedSlot.Spec
+    spec = {
+        kind: EmbedSlot.Kind.App,
+        app_id: "notes",
+        slot: "side",
+        mode: Layout.EmbedMode.Embed,
+        src: "/app/notes",
+        caps: ["storage"],
+        fallback: "Unavailable",
+    }
+    wire = EmbedSlot.to_wire(spec)
+    roundtrip_ok = match EmbedSlot.from_wire(wire) {
+        Ok(parsed) =>
+            EmbedSlot.is_app(parsed)
+                and parsed.mode.to_str() == "embed"
+                and parsed.app_id == "notes"
+                and EmbedSlot.has_cap(parsed, "storage")
+        Err(_) => Bool.False
+    }
+    bad_mode_ok = match EmbedSlot.from_wire({ ..wire, mode: "popup" }) {
+        Err(UnknownMode) => Bool.True
+        _ => Bool.False
+    }
+    added = EmbedSlot.with_cap(EmbedSlot.with_cap(spec, "audio"), "audio")
+    removed = EmbedSlot.without_cap(added, "storage")
+    roundtrip_ok
+    and bad_mode_ok
+    and List.len(added.caps) == 2
+    and EmbedSlot.has_cap(added, "audio")
+    and !EmbedSlot.has_cap(removed, "storage")
+    and List.len(removed.caps) == 1
 }

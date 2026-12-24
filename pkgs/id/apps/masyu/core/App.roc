@@ -4,6 +4,7 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import kit.Panel
 
 ## masyu: draw one loop through the centres of the cells so that it passes
 ## every pearl.
@@ -498,12 +499,6 @@ do_next = |model| if model.phase == "draw" { fail(model, "puzzle_in_progress") }
 
 # --- Projection ----------------------------------------------------------------
 
-pad : Str, U64 -> Str
-pad = |text, width| {
-    n = List.len(Str.to_utf8(text))
-    if n >= width { text } else { "${spaces(width - n)}${text}" }
-}
-
 glyph : Model, U64 -> Str
 glyph = |model, i| {
     clue = List.get(model.clues, i) ?? 46
@@ -520,8 +515,8 @@ cell_text = |model, i| {
 ## The board at double size: cells with the lines between them.
 grid_lines : Model -> List(Str)
 grid_lines = |model| {
-    header = Str.join_with(List.map(seq(model.cols), |c| pad(U64.to_str(c), 2)), " ")
-    cell_row = |r| "${pad(U64.to_str(r), 2)}  ${Str.join_with(List.map(seq(model.cols), |col| cell_text(model, r * model.cols + col)), "")}"
+    header = Str.join_with(List.map(seq(model.cols), |c| RocText.pad_left(U64.to_str(c), 2)), " ")
+    cell_row = |r| "${RocText.pad_left(U64.to_str(r), 2)}  ${Str.join_with(List.map(seq(model.cols), |col| cell_text(model, r * model.cols + col)), "")}"
     gap_row = |r| "    ${Str.join_with(List.map(seq(model.cols), |c| if has_edge(model, (r * model.cols + c) * 2 + 1) { "|  " } else { "   " }), "")}"
     rows_drawn = flat_map(seq(model.rows), |r| if r + 1 < model.rows { [cell_row(r), gap_row(r)] } else { [cell_row(r)] })
     List.prepend(rows_drawn, "   ${header}")
@@ -569,10 +564,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 
@@ -654,9 +646,6 @@ restore = |raw| match RocJson.decode(raw) {
 
 log : Model, Str -> Model
 log = |model, line| { ..model, journal: List.take_last(List.append(model.journal, Line.format_line(line)), max_journal) }
-
-spaces : U64 -> Str
-spaces = |n| Str.join_with(List.repeat(" ", n), "")
 
 flat_map : List(a), (a -> List(b)) -> List(b)
 flat_map = |list, f| List.fold(list, [], |acc, x| List.concat(acc, f(x)))

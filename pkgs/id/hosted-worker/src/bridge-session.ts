@@ -67,9 +67,16 @@ import {
   RangeParty,
   type RangeEntry,
   type RangeParams,
+  type RangeResponder,
   DEFAULT_RANGE_PARAMS,
   ENTRY_CHARGE,
 } from "./range.ts";
+import {
+  AsyncIndexedRangeParty,
+  IndexedRangeParty,
+  type AsyncRangeIndexSource,
+  type RangeIndexSource,
+} from "./range-index.ts";
 
 export const TAG = {
   challenge: 0x01,
@@ -290,10 +297,11 @@ const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
 const HELD_EVENT_CONCURRENCY = 32;
 
-async function fetchHeldEventsInChunks(
-  events: SyncEventStore,
-  ids: readonly string[],
-): Promise<(HeldEvent | null)[]> {
+async function fetchHeldEventsInChunks(events: SyncEventStore, ids: readonly string[]): Promise<(HeldEvent | null)[]> {
+  if (events.heldEventsById) {
+    const found = await events.heldEventsById(ids);
+    return ids.map((id) => found.get(id) ?? null);
+  }
   const out: (HeldEvent | null)[] = new Array(ids.length);
   for (let i = 0; i < ids.length; i += HELD_EVENT_CONCURRENCY) {
     const slice = ids.slice(i, i + HELD_EVENT_CONCURRENCY);
@@ -416,6 +424,16 @@ export interface SyncEventStore {
   heads(authors?: string[]): Awaitable<Head[]>;
   syncEntries(): Awaitable<{ author: string; seq: number; id: string }[]>;
   heldEvent(id: string): Awaitable<HeldEvent | null>;
+  /** The ids among `ids` this store holds, in fewer round trips
+   * than one `heldEvent` each. Optional: a store without it is asked
+   * id by id (#29742). */
+  heldIds?(ids: readonly string[]): Awaitable<Set<string>>;
+  /** The store's range index, built first if it has none yet; a store
+   * without one answers range flights from `syncEntries` (#29782). */
+  rangeIndex?(): Awaitable<RangeIndexSource | AsyncRangeIndexSource>;
+  /** The events among `ids` this store holds, with their bytes, in
+   * fewer round trips than one `heldEvent` each. Optional (#29745). */
+  heldEventsById?(ids: readonly string[]): Awaitable<Map<string, HeldEvent>>;
   ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Awaitable<IngestOutcome[]>;
   ingestVerifiedBatch(
     receipt: import("./bridge-auth.ts").VerifiedBridgeBatch,
@@ -425,7 +443,8 @@ export interface SyncEventStore {
     rawEvents: Uint8Array[],
     nowMs: number,
   ): Awaitable<IngestOutcome[]>;
-  conflictReports(): Awaitable<ConflictReport[]>;
+  /** Open fork reports; given authors, only theirs (#30230). */
+  conflictReports(authors?: readonly string[]): Awaitable<ConflictReport[]>;
 }
 
 export interface ServerSessionOptions {
@@ -549,7 +568,7 @@ export class BridgeSessionServer {
    * whole set on every flight cost O(n log n) per round. Other writers'
    * events reach the next session, as they would have if they had
    * landed a moment later. Not snapshotted: a resumed session rebuilds. */
-  private rangeParty: RangeParty | null = null;
+  private rangeParty: RangeResponder | AsyncIndexedRangeParty | null = null;
   private spent = 0;
   private closed = false;
   private tokenIssued = false;
@@ -706,12 +725,7 @@ export class BridgeSessionServer {
     if (!peer) return this.fail("auth_failed", "the ID-key proof did not verify");
     if (this.opts.store.metaGet("bridge:b02:revocations:v1") !== null) {
       try {
-        new BridgeRevocationRegistry(this.opts.store).check(
-          this.opts.irohHex,
-          [],
-          this.now(),
-          this.opts.bindingId,
-        );
+        new BridgeRevocationRegistry(this.opts.store).check(this.opts.irohHex, [], this.now(), this.opts.bindingId);
       } catch {
         this.opts.store.metaDelete?.(`bridge:verified-peer:${peer.receiptId}`);
         return this.fail("bridge_peer_revoked", "peer is revoked under the installed B02 snapshot");
@@ -754,8 +768,19 @@ export class BridgeSessionServer {
       this.send(frame(TAG.range, frameFlight([{ upper: null, mode: { t: "skip" } }], this.params.frameBudget)[0]));
       return;
     }
-    this.rangeParty ??= new RangeParty(await this.events.syncEntries());
-    const reply = this.rangeParty.respond(flight, this.params, this.learned);
+    // A store with a range index answers from it (#29782), so the
+    // session never holds the whole sync set; one without it builds
+    // the set in memory as before.
+    if (this.rangeParty === null) {
+      const index = this.events.rangeIndex ? await this.events.rangeIndex() : null;
+      this.rangeParty =
+        index === null
+          ? new RangeParty(await this.events.syncEntries())
+          : "async" in index
+            ? new AsyncIndexedRangeParty(index)
+            : new IndexedRangeParty(index);
+    }
+    const reply = await this.rangeParty.respond(flight, this.params, this.learned);
     for (const wire of frameFlight(reply, this.params.frameBudget)) {
       this.send(frame(TAG.range, wire));
     }
@@ -784,9 +809,10 @@ export class BridgeSessionServer {
     const missing: string[] = [];
     for (let i = 0; i < learnedIds.length && missing.length < this.limits.maxWantIds; i += HELD_EVENT_CONCURRENCY) {
       const chunk = learnedIds.slice(i, i + HELD_EVENT_CONCURRENCY);
-      const results = await Promise.all(chunk.map((id) => this.events.heldEvent(id)));
-      for (let j = 0; j < results.length && missing.length < this.limits.maxWantIds; j++) {
-        if (!results[j]) missing.push(chunk[j]);
+      const held = this.events.heldIds ? await this.events.heldIds(chunk) : null;
+      const results = held ? null : await Promise.all(chunk.map((id) => this.events.heldEvent(id)));
+      for (let j = 0; j < chunk.length && missing.length < this.limits.maxWantIds; j++) {
+        if (held ? !held.has(chunk[j]) : !results?.[j]) missing.push(chunk[j]);
       }
     }
     this.send(jsonFrame(TAG.want, missing));
@@ -834,13 +860,12 @@ export class BridgeSessionServer {
             uniqueEvents.push(event);
           }
         }
-        const existing = await fetchHeldEventsInChunks(
-          this.events,
-          uniqueEvents.map((event) => event.id),
-        );
+        const ids = uniqueEvents.map((event) => event.id);
+        const heldIds = this.events.heldIds ? await this.events.heldIds(ids) : null;
+        const existing = heldIds ? null : await fetchHeldEventsInChunks(this.events, ids);
         let newBytes = 0;
         for (let i = 0; i < uniqueEvents.length; i++) {
-          if (!existing[i]) newBytes += uniqueEvents[i].bytes.length;
+          if (heldIds ? !heldIds.has(ids[i]) : !existing?.[i]) newBytes += uniqueEvents[i].bytes.length;
         }
         const verdict = await this.opts.guardBatch(newBytes);
         if (verdict === false) {

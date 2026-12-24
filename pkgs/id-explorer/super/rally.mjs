@@ -197,21 +197,24 @@ export function rally(api,watch=false,deal) {
   <div class="r-tools"><button data-play>Take turn</button><button data-practice>Practice</button>
     <button data-pause>Pause</button><button data-tick>Next tick</button><button data-end>Pass</button>
     <button data-replay>Replay</button><input type="range" min="0" value="0" aria-label="Replay position" hidden></div>
-  <p data-result aria-live="polite" hidden></p>
-  <p>Jade and Rose are team totals. The sides alternate for six turns. You can play both sides.</p>
-  <p>Drag or use ← → to return the ball. Each return earns 1–5 points. Aim through the moving mint hoop for +4. Each turn ends after 24 seconds or three misses.</p>
+  <p data-result role="status" hidden></p>
+  <section class="r-overview" aria-label="Your Rally scores">
+    <div class="r-record"><p data-own></p><button data-personal>My scores</button></div>
+    <label class="r-entry" hidden><input type="checkbox" data-share>
+      <span>Enter the public top ten <small>Share your name and ID suffix for this turn.</small></span></label>
+  </section>
+  <div class="r-guide">
+    <p>Drag the paddle or use ← →. Each return earns 1–5 points. Hit the mint hoop for +4.</p>
+    <p>Jade and Rose are teams. You can play for either as they alternate over six turns. A turn lasts 24 seconds or three misses.</p>
+  </div>
   <details><summary>Recordings</summary>
-  <button data-personal>Personal records</button>
   <button data-clear>Clear local replay</button>
   <div data-cloud hidden><label><input type="checkbox"> Back up future runs privately on this account</label>
   <p>Includes controls, settings and game states. The server scores shared turns.</p>
   <button data-restore>Restore latest</button> <button data-delete>Delete latest backup</button></div>
   <small aria-live="polite">Full replay saved on this device after a run.</small></details>
-  <details data-ranks><summary>Court top ten</summary>
-  <p data-own></p>
+  <details data-ranks><summary>Public top ten</summary>
   <p data-eligibility></p>
-  <p>Public scores · Best completed online turn per account. Paused, stepped and late runs stay off this list.</p>
-  <label><input type="checkbox" data-share> Share my next best turn with my name and ID suffix</label>
   <button data-withdraw hidden>Remove my public score</button>
   <small data-withdraw-note aria-live="polite"></small>
   <ol></ol></details>`
@@ -221,9 +224,9 @@ export function rally(api,watch=false,deal) {
   c.scale(2,2)
   const status=get('output'),score=get('strong'),play=get('[data-play]'),practice=get('[data-practice]')
   const pause=get('[data-pause]'),tick=get('[data-tick]'),end=get('[data-end]')
-  const review=get('[data-replay]'),seek=get('input')
-  const details=get('details'),consent=get('input[type=checkbox]'),clear=get('[data-clear]')
-  const message=get('small'),restore=get('[data-restore]'),remove=get('[data-delete]')
+  const review=get('[data-replay]'),seek=get('input[type=range]')
+  const details=get('details'),consent=get('[data-cloud] input'),clear=get('[data-clear]')
+  const message=get('details small'),restore=get('[data-restore]'),remove=get('[data-delete]')
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches
   const p=api.player
   const ranks=get('[data-ranks]'),share=get('[data-share]'),leaders=get('ol')
@@ -233,17 +236,34 @@ export function rally(api,watch=false,deal) {
     note.textContent=api.withdrawScore?.()?'Removal requested. Prior activity stays in the room log.':'Connect to remove your score.'
   }
   const own=get('[data-own]'),eligibility=get('[data-eligibility]'),resultLine=get('[data-result]')
-  const previous=watch||!api.local?null:(api.results?.rows()??personal(api).flat()).filter(row=>row.game==='rally').sort((a,b)=>b.started-a.started)[0]
-  own.hidden=watch||!previous
-  if(previous)own.textContent='Last saved turn · '+previous.score+' pts · Personal'
+  const overview=get('.r-overview'),guide=get('.r-guide')
+  let savedTurn=null
+  function showPersonal(){
+    if(watch||!api.local)return
+    const turns=(api.results?.rows()??personal(api).flat()).filter(row=>row.game==='rally')
+    const latest=turns.reduce((a,b)=>!a||b.started>a.started?b:a,null)
+    const best=turns.reduce((score,row)=>Math.max(score,row.score),0)
+    own.textContent=latest?'Last '+latest.score+' · Best '+best+' pts':'Complete a turn to set your best'
+  }
+  function showReceipt(){
+    if(!savedTurn)return
+    const {label,id}=savedTurn
+    const receipt=api.results?.receipt?.('rally',id)
+    const status=receipt==='private'?'Saved on device and backed up privately':
+      receipt==='pending'?'Saved on device · Private backup pending':'Saved on device'
+    resultLine.textContent=label+' · '+status
+  }
+  showPersonal()
+  if(api.results?.watch)api.onClose(api.results.watch(showReceipt))
   let controls=null,shownRows=null,wasOnline,playedTeam='',signedAtStart=false,sharedAtStart=false,lastExplanation=''
 
   function updateRanks(online) {
     const signed=online&&/^u-[a-f0-9]{32}$/.test(p.id)
     eligibility.hidden=watch
     eligibility.textContent=lastExplanation||(!online?'Reconnect to play a public turn.':signed?
-      'Enable sharing before your turn to enter the public list.':'Sign in to compete publicly. Guest results stay on this device.')
-    share.parentElement.hidden=watch||!signed
+      'Best completed online turn per player. Pausing or stepping makes a turn unranked.':'A connected player ID is required for public scores.')
+    share.parentElement.hidden=watch||!signed||playing()||!!viewer
+    if(!signed)share.checked=false
     share.disabled=playing()
     withdraw.hidden=watch||!signed||playing()
     const rows=api.rallyScores?.()??[]
@@ -254,7 +274,9 @@ export function rally(api,watch=false,deal) {
     if(!rows.length)leaders.textContent=online?'No public turns yet':'Connect to see the court list'
     for(const row of rows){
       const item=document.createElement('li')
-      item.textContent=row.name+' · '+row.tag+'  —  '+row.points+' pts'
+      const mine=signed&&row.tag===p.id.slice(-6)&&row.name===p.name
+      if(mine)item.className='r-mine'
+      item.textContent=(mine?'You · ':'')+row.name+' — '+row.points+' pts'
       leaders.append(item)
     }
   }
@@ -320,17 +342,22 @@ export function rally(api,watch=false,deal) {
   function update() {
     dirty=false
     const connected=api.online(), player=api.people().find(q=>q.id===room.turn)
+    overview.hidden=watch||playing()||!!viewer
+    guide.hidden=playing()||!!viewer
+    resultLine.hidden=!resultLine.textContent||playing()||!!viewer
     ranks.hidden=playing()||!!viewer
     if(!ranks.hidden)updateRanks(connected)
     const team=room.side==='a' ? 'Jade' : 'Rose'
     score.textContent='Teams · Jade '+room.a+' · Rose '+room.b
     const seconds=Math.max(0,Math.ceil((room.until-Date.now())/1000))
+    const turn='Turn '+(room.round+1)+'/6'
     let text
-    if (playing()) text=mode==='practice' ? 'Practice'+(offline ? ' *' : '') : team+' · '+seconds+'s to pass'
+    if (playing()) text=mode==='practice' ? 'Practice'+(offline ? ' *' : '') :
+      team+' · '+turn+(paused?' · '+seconds+'s to pass':'')
     else if (!connected) text=summary||'Offline *'
     else if (active()) text=(api.contacts?.label(player) || player?.name || team)+' · '+seconds+'s'
     else if (room.round===6) text=room.a===room.b ? 'Draw' : (room.a>room.b ? 'Jade' : 'Rose')+' wins'
-    else text=summary || (watch ? 'Waiting for players' : team+' · turn '+(room.round+1)+'/6')
+    else text=watch ? 'Waiting for players' : turn+' · Team '+team
     if (!viewer && status.textContent!==text) status.textContent=text
     play.hidden=watch||playing()||!!viewer
     play.disabled=!connected||active()
@@ -349,7 +376,7 @@ export function rally(api,watch=false,deal) {
     if (viewer) {
       pause.hidden=tick.hidden=true
       end.hidden=false
-      end.textContent=viewer.playing ? 'Pause replay' : 'Play replay'
+      end.textContent=viewer.playing ? 'Pause replay' : +seek.value===viewer.length-1 ? 'Replay again' : 'Play replay'
       status.textContent='Replay · '+(viewer.frame.offline ? '* ' : '')+viewer.frame.type
     }
   }
@@ -366,7 +393,15 @@ export function rally(api,watch=false,deal) {
     run.end()
     record=run.export()
     const personalResult=savePersonal(api,rallyGame,record)
-    try { api.save?.(slot,record) } catch { api.say('Replay available until you leave') }
+    try {
+      api.save?.(slot,record)
+      const local=api.local?.(slot,null)
+      if(local?.head?.id!==record.head.id)throw Error()
+      message.textContent='Latest replay saved on this device.'
+    } catch {
+      message.textContent='Replay available until you leave. Check device storage.'
+      api.say(message.textContent)
+    }
     if (archive && consent.checked && api.local(preference(),false)===true) {
       const completed=record
       if (busy) message.textContent='Storage busy. Latest replay is local.'
@@ -378,14 +413,17 @@ export function rally(api,watch=false,deal) {
     summary='Score '+s.score+(offline ? ' *' : '')
     if(over(s)){
       const text=(playedTeam?'Your '+playedTeam+' turn':'Your practice turn')+' · '+s.score+' pts'
-      resultLine.hidden=own.hidden=false
-      resultLine.textContent=text+(personalResult.ok?' · Saved locally':' · '+personalResult.reason)
-      own.textContent=text+' · Personal'
+      savedTurn=personalResult.ok ? {label:text,id:record.head.id} : null
+      if(savedTurn){
+        showReceipt()
+        showPersonal()
+      }else resultLine.textContent=text+' · '+personalResult.reason
+      if(sharedAtStart)ranks.open=true
       lastExplanation=courtExplanation({team:playedTeam,signed:signedAtStart,shared:sharedAtStart,
         paused:record.frames.some(f=>f.type==='pause'),offline})
     }else{
-      resultLine.hidden=false
-      resultLine.textContent='Turn ended early. Only completed turns count toward personal records.'
+      savedTurn=null
+      resultLine.textContent='Turn ended early. Finish 24 seconds or lose three balls to record a score.'
     }
     mode='done'
     paused=false
@@ -405,7 +443,9 @@ export function rally(api,watch=false,deal) {
     resultLine.hidden=true
     playedTeam=shared?(room.side==='a'?'Jade':'Rose'):''
     signedAtStart=/^u-[a-f0-9]{32}$/.test(p.id)
-    sharedAtStart=signedAtStart&&share.checked
+    lastExplanation=''
+    sharedAtStart=shared&&signedAtStart&&share.checked
+    share.checked=false
     controls=shared ? streamTurn(api,room,sharedAtStart) : null
     mode=shared ? 'shared' : 'practice'
     offline=!api.online()||(restarting&&offline)
@@ -561,7 +601,7 @@ export function rally(api,watch=false,deal) {
     else keys.delete(e.code)
     input={direction:Number(keys.has('ArrowRight')||keys.has('KeyD'))-Number(keys.has('ArrowLeft')||keys.has('KeyA'))}
   }
-  const blur=()=>{stopPointer();keys.clear();input={};setPaused(true);viewer?.pause()}
+  const blur=()=>{stopPointer();keys.clear();input={};setPaused(true);if(viewer){viewer.pause();update()}}
   const visibility=()=>{if (document.hidden) blur()}
   window.addEventListener('keydown',key,true)
   window.addEventListener('keyup',key,true)
@@ -595,6 +635,7 @@ export function rally(api,watch=false,deal) {
         seek.max=String(viewer.length-1)
         viewer.watch(frame=>{
           seek.value=String(frame.seq)
+          if(frame.seq===viewer.length-1){viewer.pause();update()}
           draw(c,frame.state,frame.mode==='ended' ? 'Final · '+frame.state.score :
             frame.mode==='paused' ? 'Paused · '+frame.tick : '',reduced)
         })
@@ -604,6 +645,11 @@ export function rally(api,watch=false,deal) {
     update()
   }
   seek.oninput=()=>{ viewer?.seek(+seek.value); update() }
+  // The server publishes rankings after the turn edit. The court is
+  // usually idle by then, so there may be no next animation frame.
+  api.watch('rallyScores',()=>{
+    if (!closed&&!playing()&&!viewer) updateRanks(api.online())
+  })
   api.watch('rally',state=>{
     if (closed) return
     room=state||idle()

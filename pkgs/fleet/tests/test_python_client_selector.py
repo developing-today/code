@@ -76,6 +76,14 @@ class SelectorTests(unittest.TestCase):
             ["poll", "j", "--wait=-1"],
             ["fetch", "--chunk", "0", "a", "b"],
             ["fetch", "a", "b", "extra"],
+            ["kill", ""],
+            ["poll", ""],
+            ["exec-batch", ""],
+            ["fetch", "", "b"],
+            ["fetch", "a", ""],
+            ["exec", "--", ""],
+            ["exec", "--cwd", "", "--", "x"],
+            ["run", "--cwd=", "--", "x"],
         ]
         for args in invalid:
             with (

@@ -2,6 +2,8 @@
 //!
 //! Refs #10192
 
+#![expect(clippy::expect_used)]
+
 use std::io;
 
 use id_core::durable_write::{WriteStage, write_durable_with_parent_sync};

@@ -489,9 +489,9 @@ snapshot = |model| {
     blocked = if model.blocked == "" { "-" } else { model.blocked }
     dice = List.fold(model.dice, "", |acc, d| "${acc}${d.to_str()}")
     padding = RocText.text_of(List.drop_last(twenty_zeros, 16 + List.len(model.dice)))
-    xs = List.fold(points_asc, "", |acc, p| "${acc}${pad(at(model.x, p), 2)}")
-    os = List.fold(points_asc, "", |acc, p| "${acc}${pad(at(model.o, p), 2)}")
-    "${model.turn}${phase}${blocked}${List.len(model.dice).to_str()}${dice}${padding}${xs}${os}${pad(model.x_bar, 2)}${pad(model.o_bar, 2)}${pad(model.x_off, 2)}${pad(model.o_off, 2)}${pad(model.selected, 2)}${pad(model.rng, 20)}${pad(model.seed, 20)}"
+    xs = List.fold(points_asc, "", |acc, p| "${acc}${RocText.zero_pad(at(model.x, p), 2)}")
+    os = List.fold(points_asc, "", |acc, p| "${acc}${RocText.zero_pad(at(model.o, p), 2)}")
+    "${model.turn}${phase}${blocked}${List.len(model.dice).to_str()}${dice}${padding}${xs}${os}${RocText.zero_pad(model.x_bar, 2)}${RocText.zero_pad(model.o_bar, 2)}${RocText.zero_pad(model.x_off, 2)}${RocText.zero_pad(model.o_off, 2)}${RocText.zero_pad(model.selected, 2)}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: fifteen checkers a
@@ -578,17 +578,6 @@ field = |value, name|
     }
 
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, name|
-    match RocJson.as_number(field(value, name)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
@@ -605,8 +594,8 @@ click_target : RocJson -> Str
 click_target = |doc| {
     is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
     is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
-    x = u64_field(doc, "x")
-    y = u64_field(doc, "y")
+    x = RocJson.get_number_u64_or(doc, "x", 255)
+    y = RocJson.get_number_u64_or(doc, "y", 255)
     column = x / 4
     upper = 13 + column
     lower = if column < 12 { 12 - column } else { 0 }
@@ -651,13 +640,6 @@ number_at = |bytes, start, count| {
 }
 
 ## `n` in decimal, padded with zeros to `count` digits.
-pad : U64, U64 -> Str
-pad = |n, count| {
-    text = n.to_str()
-    short = count - List.len(Str.to_utf8(text))
-    zeros = RocText.text_of(List.drop_last(twenty_zeros, 20 - short))
-    "${zeros}${text}"
-}
 
 # --- expects ---------------------------------------------------------------
 run : U64, List(Str) -> Model

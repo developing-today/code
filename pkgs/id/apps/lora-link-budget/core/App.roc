@@ -87,14 +87,7 @@ init : U64 -> Model
 init = |_seed| { set: Bool.False, tx: 0, gain_tx: 0, gain_rx: 0, sens: 0, freq: 0, dist: 0, loss: 0, fade: 0, message: help, ok: Bool.True }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 200) {
-    TooLong => fail(model, "Use at most 200 UTF-8 bytes. Enter help for an example.")
-    Multiline => fail(model, Commands.multiline_message)
-    Help => { ..model, ok: Bool.True, message: "Free space ignores terrain, the Earth's curve and obstacles, so real ranges are far shorter; keep the Fresnel zone clear and add a fade margin. ${help}" }
-    Reset => init(0)
-    Example => apply(apply(init(0), ["link", "14", "2", "2", "-137", "915"]), ["distance", "10"])
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 200, "Free space ignores terrain, the Earth's curve and obstacles, so real ranges are far shorter; keep the Fresnel zone clear and add a fade margin. ${help}", { reset: init, example: |_m| apply(apply(init(0), ["link", "14", "2", "2", "-137", "915"]), ["distance", "10"]), apply })
 
 fail : Model, Str -> Model
 fail = |model, message| { ..model, ok: Bool.False, message }

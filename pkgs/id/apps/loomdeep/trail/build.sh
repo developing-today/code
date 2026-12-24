@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Usage: bash build.sh (no arguments), in the ID starter toolchain.
 set -euo pipefail
-if (($#)); then echo "Unexpected argument: $1" >&2; exit 2; fi
+if (($#)); then
+  echo "Unexpected argument: $1" >&2
+  exit 2
+fi
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 export ROC="${ROC:-roc}"
 source ../../../examples/roc-toolchain.sh
