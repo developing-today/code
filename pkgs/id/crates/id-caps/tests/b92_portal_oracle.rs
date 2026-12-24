@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_caps::portal::{
-    audit_for_refusal, audit_for_send, check_portal_message, PortalGrantState, PortalGrants,
-    PortalRateWindow, PortalRefusal, MAX_PORTAL_MESSAGE_BYTES, PORTAL_RATE_LIMIT,
-    PORTAL_RATE_WINDOW_MS, PORTAL_SEND_ACTION,
+    MAX_PORTAL_MESSAGE_BYTES, PORTAL_RATE_LIMIT, PORTAL_RATE_WINDOW_MS, PORTAL_SEND_ACTION,
+    PortalGrantState, PortalGrants, PortalRateWindow, PortalRefusal, audit_for_refusal,
+    audit_for_send, check_portal_message,
 };
 
 #[test]
@@ -54,7 +54,10 @@ fn message_exceeding_max_bytes_is_refused_with_audit_shape() {
         MAX_PORTAL_MESSAGE_BYTES + 1,
     );
     assert_eq!(audit.outcome, "refused");
-    assert_eq!(audit_for_send("world-a", "world-b", 128).outcome, "accepted");
+    assert_eq!(
+        audit_for_send("world-a", "world-b", 128).outcome,
+        "accepted"
+    );
 }
 
 #[test]
