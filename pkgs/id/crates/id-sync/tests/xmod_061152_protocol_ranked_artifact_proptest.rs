@@ -3,8 +3,8 @@
 
 use ed25519_dalek::SigningKey;
 use id_sync::artifact::{
-    ArtifactLog, Document, Kind, ProfileError, RecordProfile, Stored, Tag,
-    is_friend_request_id, record_profile,
+    ArtifactLog, Document, Kind, ProfileError, RecordProfile, Stored, Tag, is_friend_request_id,
+    record_profile,
 };
 use id_sync::protocol::META_PROTOCOL_DOMAIN;
 use id_sync::protocol::ranked::{FindWindow, MAX_FIND_ROWS, RankedFind};

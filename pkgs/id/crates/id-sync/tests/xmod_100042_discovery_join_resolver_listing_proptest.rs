@@ -7,7 +7,9 @@ use id_sync::discovery_join::{
     DIRECT_DISCLOSURE, FACTS_ABSENT_DISCLOSURE, FactsState, JoinRoute, facts_state, route_for,
 };
 use id_sync::discovery_resolver::{Layer, Offer, Outcome, arbitrate};
-use id_sync::listing::{ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing};
+use id_sync::listing::{
+    ListingFacts, ListingRefusal, ListingSource, ListingSubject, verify_listing,
+};
 use proptest::prelude::*;
 
 fn signed_world(

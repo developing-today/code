@@ -13,14 +13,16 @@ use id_sync::federation::record_store::{
 };
 use id_sync::federation::slices::b07_conflict_report::ObjectId;
 use id_sync::federation::slices::b09_anti_entropy::{
-    Inventory, divergence, diverged_objects, object_digest,
+    Inventory, diverged_objects, divergence, object_digest,
 };
 use id_sync::federation::slices::b15_peer_priority::{
     Answer, Next, RemoteEntry, RoutingAdvice, Search, SearchError, SkipReason, StopReason, plan,
 };
 use id_sync::federation::slices::b20_request_identity::RequestId;
 use id_sync::federation::slices::b31_peer_classes::{PeerClass, PeerPolicy};
-use id_sync::federation::slices::b32_ingest_gate::{Envelope, EventId, IngressPath, payload_digest};
+use id_sync::federation::slices::b32_ingest_gate::{
+    Envelope, EventId, IngressPath, payload_digest,
+};
 use proptest::prelude::*;
 
 fn arb_ingress_path() -> impl Strategy<Value = IngressPath> {
@@ -33,7 +35,12 @@ fn arb_ingress_path() -> impl Strategy<Value = IngressPath> {
     ]
 }
 
-fn make_policy(peer_id: &str, class: PeerClass, valid_from: Option<u64>, expires_at: Option<u64>) -> PeerPolicy {
+fn make_policy(
+    peer_id: &str,
+    class: PeerClass,
+    valid_from: Option<u64>,
+    expires_at: Option<u64>,
+) -> PeerPolicy {
     PeerPolicy {
         peer_id: peer_id.to_owned(),
         class,

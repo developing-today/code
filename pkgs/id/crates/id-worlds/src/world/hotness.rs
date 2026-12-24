@@ -272,8 +272,8 @@ fn command_rate_band(
     let numerator = u128::from(commands)
         .saturating_mul(60_000)
         .saturating_mul(100);
-    let denominator =
-        u128::from(elapsed_ms).saturating_mul(u128::from(thresholds.command_rate_ceiling_per_minute));
+    let denominator = u128::from(elapsed_ms)
+        .saturating_mul(u128::from(thresholds.command_rate_ceiling_per_minute));
     if denominator == 0 {
         return None;
     }

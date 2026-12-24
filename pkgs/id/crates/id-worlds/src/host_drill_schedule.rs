@@ -450,7 +450,10 @@ mod tests {
         assert_eq!(empty.alarm_count(), 0);
         assert!(!empty.has_alarms());
 
-        let idle_records = [drill("fresh", DAY, DrillOutcome::Pass), tombstone("gone", DAY)];
+        let idle_records = [
+            drill("fresh", DAY, DrillOutcome::Pass),
+            tombstone("gone", DAY),
+        ];
         let idle = plan_drills(
             &idle_records,
             &worlds(&["fresh", "gone"]),

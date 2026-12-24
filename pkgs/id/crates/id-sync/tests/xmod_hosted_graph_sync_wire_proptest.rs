@@ -15,15 +15,13 @@
 
 use ed25519_dalek::SigningKey;
 use id_core::custody::CustodyState;
+use id_core::hex::hex_encode;
 use id_sync::canonical_envelope::{
     AudienceV1, BodyKindV1, CanonicalEnvelopeV1, CapabilityChainV1, ENV_VERSION, EnvelopeError,
     EnvelopeFieldsV1, PayloadV1, check_carrier_floor,
 };
-use id_core::hex::hex_encode;
 use id_sync::hosted_graph_sync::{HostedGraphSyncCoordinator, TrackedItemKind};
-use id_sync::wire_frame::{
-    FLAG_ENCRYPTED, FrameError, FrameKind, FrameV1, SCHEMA_MAJOR, carrier,
-};
+use id_sync::wire_frame::{FLAG_ENCRYPTED, FrameError, FrameKind, FrameV1, SCHEMA_MAJOR, carrier};
 use proptest::prelude::*;
 
 fn build_signed_envelope(

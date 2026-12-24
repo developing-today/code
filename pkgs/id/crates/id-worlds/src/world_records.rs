@@ -388,7 +388,6 @@ mod tests {
     use std::time::Duration;
 
     use anyhow::Result;
-    use proptest::prelude::*;
     use iroh::{
         Endpoint,
         endpoint::{RelayMode, presets},
@@ -396,6 +395,7 @@ mod tests {
     };
     use iroh_blobs::{BlobsProtocol, store::mem::MemStore};
     use iroh_gossip::net::Gossip;
+    use proptest::prelude::*;
 
     use super::*;
     use crate::world::{

@@ -923,10 +923,8 @@ mod proptests {
         prop_oneof![
             Just(HandoffFrame::Ping),
             Just(HandoffFrame::Pong),
-            (any::<u64>(), arb_refusal()).prop_map(|(epoch, reason)| HandoffFrame::Refuse {
-                epoch,
-                reason,
-            }),
+            (any::<u64>(), arb_refusal())
+                .prop_map(|(epoch, reason)| HandoffFrame::Refuse { epoch, reason }),
             (any::<u64>(), any::<u64>()).prop_map(|(epoch, replayed_position)| {
                 HandoffFrame::Complete {
                     epoch,
