@@ -58,6 +58,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run audit-ledger-rollover/dispatch-backpressure/priority-range/telemetry-stamp tests (#26732 #19567 #23208 #16904 lane-MD)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_audit_ledger_rollover_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_scheduled_dispatch_backpressure_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_queue_priority_range_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_broker_telemetry_stamp_guard.py' -v
+          python3 scripts/audit_ledger_rollover_guard.py
+          python3 scripts/scheduled_dispatch_backpressure_guard.py
+          python3 scripts/queue_priority_range_guard.py
+          python3 scripts/broker_telemetry_stamp_guard.py
       - name: Run cargo-pkgid/wrapping-arithmetic/locate-project/tablefunc tests (#25932 #25927 #25923 #25922 lane-LP)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_cargo_pkgid_specifier_guard.py' -v
