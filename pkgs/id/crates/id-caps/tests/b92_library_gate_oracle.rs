@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use id_caps::library_gate::{
-    check_import, GateInputs, GateOutcome, GateSubreason, IMPORT_REQUIREMENT_UNMET,
+    GateInputs, GateOutcome, GateSubreason, IMPORT_REQUIREMENT_UNMET, check_import,
 };
 use id_caps::library_manifest::PlatformRequirement;
 use id_caps::library_resolution::{
@@ -64,14 +64,16 @@ fn gate_refuses_when_requirement_missing_from_platform_or_world() {
     assert!(matches!(verdict.outcome, GateOutcome::Refused(_)));
     let diag = verdict.diagnostic.expect("refusal emits diagnostic");
     assert_eq!(diag.code, IMPORT_REQUIREMENT_UNMET);
-    assert!(diag
-        .failures
-        .iter()
-        .any(|f| f.subreason == GateSubreason::NotOnPlatform));
-    assert!(diag
-        .failures
-        .iter()
-        .any(|f| f.subreason == GateSubreason::NotRequested));
+    assert!(
+        diag.failures
+            .iter()
+            .any(|f| f.subreason == GateSubreason::NotOnPlatform)
+    );
+    assert!(
+        diag.failures
+            .iter()
+            .any(|f| f.subreason == GateSubreason::NotRequested)
+    );
 }
 
 #[test]
@@ -86,8 +88,9 @@ fn gate_refuses_discovered_capability_absent_from_declaration() {
     };
     let verdict = check_import(&record, &PROVIDER_REGISTRY, &inputs);
     let diag = verdict.diagnostic.expect("undeclared use emits diagnostic");
-    assert!(diag
-        .failures
-        .iter()
-        .any(|f| f.subreason == GateSubreason::DeclarationMismatch));
+    assert!(
+        diag.failures
+            .iter()
+            .any(|f| f.subreason == GateSubreason::DeclarationMismatch)
+    );
 }

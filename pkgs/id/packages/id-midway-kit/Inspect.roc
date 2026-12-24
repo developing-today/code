@@ -105,6 +105,32 @@ Inspect := {}.{
         },
         view: |model| model.reply,
     }
+
+    ## A live game's status line protocol: `READY <app_id> <summary>` on
+    ## start, `BYE <app_id> <summary>` on `quit` or `exit`, the board on
+    ## `view`, the records on `records` or `state`, and any other line as
+    ## player 1's input answered with `OK <status(next)>`. The model is
+    ## `{ game, reply }`, and `view` prints the reply.
+    stdio_status = |game, app_id, summary, status| {
+        init: |seed| {
+            g = (game.init)(seed)
+            { game: g, reply: "READY ${app_id} ${summary(g)}" }
+        },
+        update: |model, raw_line| {
+            line = RocText.trim(raw_line)
+            if line_is(line, "quit") or line_is(line, "exit") {
+                { game: model.game, reply: "BYE ${app_id} ${summary(model.game)}" }
+            } else if line_is(line, "view") {
+                { game: model.game, reply: (game.view)(model.game) }
+            } else if asks_records(line) or asks_state(line) {
+                { game: model.game, reply: (game.records)(model.game) }
+            } else {
+                next = (game.update)(model.game, player_one, line)
+                { game: next, reply: "OK ${status(next)}" }
+            }
+        },
+        view: |model| model.reply,
+    }
 }
 
 player_one : U64

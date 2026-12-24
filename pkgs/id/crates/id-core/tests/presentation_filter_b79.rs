@@ -29,11 +29,17 @@ fn make_filter(name: &str, caps: BTreeSet<Capability>, fallback: Rung) -> Filter
 fn registry_rejects_rich_fallback_and_duplicates() {
     let mut reg = FilterRegistry::new();
     let bad = make_filter("bad@1", BTreeSet::new(), Rung::Rich);
-    assert!(matches!(reg.register(bad), Err(RegistryError::FallbackIsRich(_))));
+    assert!(matches!(
+        reg.register(bad),
+        Err(RegistryError::FallbackIsRich(_))
+    ));
 
     let good = make_filter("tint@1", BTreeSet::from([Capability::Raster]), Rung::Static);
     reg.register(good.clone()).unwrap();
-    assert!(matches!(reg.register(good), Err(RegistryError::Duplicate(_))));
+    assert!(matches!(
+        reg.register(good),
+        Err(RegistryError::Duplicate(_))
+    ));
 }
 
 #[test]
@@ -69,7 +75,10 @@ fn compose_applies_supported_chain_and_falls_back_on_missing_cap_or_wrong_target
     };
     assert!(matches!(
         reg.compose(&[tint], Target::Whole, &empty_client),
-        Composition::Falls { to: Rung::Static, .. }
+        Composition::Falls {
+            to: Rung::Static,
+            ..
+        }
     ));
     // Tiers are richest-first: the richest client composes the longest
     // chains (Tier1 8, Tier2 4, line-mode Tier3 none).

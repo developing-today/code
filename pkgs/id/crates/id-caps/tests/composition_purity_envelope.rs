@@ -22,7 +22,12 @@ fn embed_vs_integrate_isolation_and_cross_boundary_checks() {
     assert!(!embed.allow_direct_ipc);
     assert!(embed.unified.is_none());
 
-    let integrate = evaluate(CompositionMode::Integrate, &parent, &child, &PROVIDER_REGISTRY);
+    let integrate = evaluate(
+        CompositionMode::Integrate,
+        &parent,
+        &child,
+        &PROVIDER_REGISTRY,
+    );
     assert!(integrate.allow_direct_ipc);
     assert!(integrate.unified.is_some());
 

@@ -26,8 +26,14 @@ fn validate_url_and_exact_host_admission() {
     // returns the normalized host, not the URL.
     let host = validate_http_fetch_url("https://api.example.com/v1/items").unwrap();
     assert_eq!(host, "api.example.com");
-    assert!(http_fetch_entry_admits("api.example.com", "https://api.example.com/v1/items"));
-    assert!(!http_fetch_entry_admits("other.example.com", "https://api.example.com/v1/items"));
+    assert!(http_fetch_entry_admits(
+        "api.example.com",
+        "https://api.example.com/v1/items"
+    ));
+    assert!(!http_fetch_entry_admits(
+        "other.example.com",
+        "https://api.example.com/v1/items"
+    ));
 }
 
 #[test]
@@ -36,6 +42,12 @@ fn http_fetch_source_admits_matching_origin_only() {
         entry: "data.example.org".to_owned(),
         capture_lifetime_ms: Some(30_000),
     };
-    assert!(http_fetch_source_admits(&src, "https://data.example.org/feed.json"));
-    assert!(!http_fetch_source_admits(&src, "https://evil.example.org/feed.json"));
+    assert!(http_fetch_source_admits(
+        &src,
+        "https://data.example.org/feed.json"
+    ));
+    assert!(!http_fetch_source_admits(
+        &src,
+        "https://evil.example.org/feed.json"
+    ));
 }

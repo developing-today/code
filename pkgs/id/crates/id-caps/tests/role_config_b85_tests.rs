@@ -47,7 +47,10 @@ fn invalid_role_definition_is_rejected() {
         review: ReviewPolicy::default(),
         powers: WorldPowers::EMPTY,
     };
-    assert_eq!(bad_bounds.validate(), Err(RoleConfigError::BadLifetimeBounds));
+    assert_eq!(
+        bad_bounds.validate(),
+        Err(RoleConfigError::BadLifetimeBounds)
+    );
 }
 
 #[test]

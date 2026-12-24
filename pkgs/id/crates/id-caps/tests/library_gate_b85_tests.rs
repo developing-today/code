@@ -61,10 +61,11 @@ fn unknown_requirement_is_refused_with_diagnostic() {
     assert!(matches!(verdict.outcome, GateOutcome::Refused(_)));
     let diag = verdict.diagnostic.expect("refusal must emit diagnostic");
     assert_eq!(diag.code, IMPORT_REQUIREMENT_UNMET);
-    assert!(diag
-        .failures
-        .iter()
-        .any(|f| f.subreason == GateSubreason::UnknownRequirement));
+    assert!(
+        diag.failures
+            .iter()
+            .any(|f| f.subreason == GateSubreason::UnknownRequirement)
+    );
 }
 
 #[test]

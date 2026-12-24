@@ -20,7 +20,10 @@ fn full_migration_lifecycle_idempotency_and_reverse() {
     .unwrap();
     assert_eq!(rec.phase(), MigrationPhase::Pending);
     assert_eq!(rec.serving_side(), Some(WriteSide::Source));
-    assert!(rec.admit_write(WriteSide::Source, rec.routing_epoch()).is_allowed());
+    assert!(
+        rec.admit_write(WriteSide::Source, rec.routing_epoch())
+            .is_allowed()
+    );
 
     let steps = [
         ("t1", Transition::RequestFreeze, MigrationPhase::Freezing),
@@ -57,7 +60,12 @@ fn full_migration_lifecycle_idempotency_and_reverse() {
     );
 
     let rev = rec
-        .reverse_of(MigrationId("mig-79-rev".to_owned()), "worker-2", 5_000, 10_000)
+        .reverse_of(
+            MigrationId("mig-79-rev".to_owned()),
+            "worker-2",
+            5_000,
+            10_000,
+        )
         .unwrap();
     assert_eq!(rev.phase(), MigrationPhase::Pending);
 }

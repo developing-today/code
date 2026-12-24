@@ -8,8 +8,7 @@
 use id_caps::cap_class::{CLASS_CHAT_WRITE, CLASS_UNKNOWN, CLASS_WORLD_RECORDS};
 use id_caps::ceiling_audit::{
     CeilingAuditFinding, audit_declared_purity, audit_default_registry,
-    audit_default_registry_with_purity_ceiling, audit_registry,
-    audit_registry_with_purity_ceiling,
+    audit_default_registry_with_purity_ceiling, audit_registry, audit_registry_with_purity_ceiling,
 };
 use id_caps::world_caps::{
     ArgumentSchema, DefaultCeiling, PROVIDER_REGISTRY, ProviderKind, ProviderManifest,

@@ -68,7 +68,7 @@
     "id": "akari-lightup",
     "title": "Akari Light Up",
     "version": "0.1.0",
-    "description": "Seeded 7x7 Akari: place bulbs so every white cell is lit, no bulb shines on another and each numbered wall touches that many bulbs, with unique-solution puzzles, light rays, no-bulb marks and undo, on web, stdio and roc-world.",
+    "description": "Seeded 7x7 Akari: place bulbs so every white cell is lit, no bulb shines on another and each numbered wall touches that many bulbs, with unique-solution puzzles, light rays, no-bulb marks and undo, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -1377,7 +1377,7 @@
     "id": "boids-flock",
     "title": "Boids Flock",
     "version": "0.1.0",
-    "description": "A deterministic fixed-point flocking sandbox with separation, alignment and cohesion weights, a predator, obstacles and a goal point, on web, stdio and roc-world.",
+    "description": "A deterministic fixed-point flocking sandbox with separation, alignment and cohesion weights, a predator, obstacles and a goal point, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [
       "time.tick"
@@ -2554,6 +2554,57 @@
     "screenshot": "/try/store/screenshots/capacitor-code.png"
   },
   {
+    "id": "cart-runner",
+    "title": "Cart Runner",
+    "version": "0.1.0",
+    "description": "Fantasy-console fixed-tick endless runner with 4-color palette HUD, jump and slide physics, coin and boost pickups, double obstacles, speed progression, best score tracking, and replay hash verification.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "arcade",
+    "genres": [
+      "arcade",
+      "indie"
+    ],
+    "tags": [
+      "arcade",
+      "cli",
+      "game",
+      "indie",
+      "solo",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "1980s-arcade",
+    "players": "1",
+    "mechanics": [
+      "high-score",
+      "reflexes",
+      "waves"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/cart-runner.svg",
+    "screenshot": "/try/store/screenshots/cart-runner.png"
+  },
+  {
     "id": "case-slug-convert",
     "title": "Text Case & Slug Converter",
     "version": "0.1.0",
@@ -3137,7 +3188,7 @@
     "id": "chord-scale-finder",
     "title": "Guitar Chord & Scale Finder",
     "version": "0.1.0",
-    "description": "Spell any chord or scale by letter, with guitar fingerings and fret diagrams in standard tuning, offline on web, stdio and roc-world.",
+    "description": "Spell any chord or scale by letter, with guitar fingerings and fret diagrams in standard tuning, offline across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -7868,7 +7919,7 @@
     "id": "hashi-bridges",
     "title": "Hashi Bridges",
     "version": "0.1.0",
-    "description": "Seeded 7x7 Hashiwokakero: join numbered islands with single or double bridges along rows and columns, never crossing, until every island has its number and all of them link up, with click-to-bridge selection, met and over-count highlighting and undo, on web, stdio and roc-world.",
+    "description": "Seeded 7x7 Hashiwokakero: join numbered islands with single or double bridges along rows and columns, never crossing, until every island has its number and all of them link up, with click-to-bridge selection, met and over-count highlighting and undo, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -8076,6 +8127,56 @@
     "qualityScore": 70,
     "cabinetIcon": "/try/store/cabinet-icons/hex-minesweeper.svg",
     "screenshot": "/try/store/screenshots/hex-minesweeper.png"
+  },
+  {
+    "id": "hex-tactics",
+    "title": "Hex Tactics",
+    "version": "0.1.0",
+    "description": "Radius-3 axial hex skirmish for two players or a deterministic AI bot: seeded shrine, hill and forest terrain, infantry, archer and rider squads, elimination and three-round shrine hold victory.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "text",
+    "category": "game",
+    "primaryGenre": "tactics",
+    "genres": [
+      "tactics",
+      "strategy"
+    ],
+    "tags": [
+      "cli",
+      "game",
+      "solo",
+      "strategy",
+      "tactics",
+      "terminal-text",
+      "wasm",
+      "world"
+    ],
+    "playStyle": "solo",
+    "era": "modern-indie",
+    "players": "1",
+    "mechanics": [
+      "deterministic",
+      "replayable"
+    ],
+    "hasReplayOverlay": false,
+    "hasProgression": false,
+    "graphIntegrated": false,
+    "qualityTier": "warehouse",
+    "qualityScore": 70,
+    "cabinetIcon": "/try/store/cabinet-icons/hex-tactics.svg",
+    "screenshot": "/try/store/screenshots/hex-tactics.png"
   },
   {
     "id": "hitori",
@@ -8950,7 +9051,7 @@
     "id": "kenken",
     "title": "KenKen",
     "version": "0.1.0",
-    "description": "Seeded 6x6 KenKen: fill digits 1-6 once per row and column so every cage hits its target with its operation, with pencil notes, undo and conflict counts, on web, stdio and roc-world.",
+    "description": "Seeded 6x6 KenKen: fill digits 1-6 once per row and column so every cage hits its target with its operation, with pencil notes, undo and conflict counts, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -10178,7 +10279,7 @@
     "id": "lounge",
     "title": "Lounge",
     "version": "0.1.0",
-    "description": "Presence and capabilities lounge app welcoming arrivals via chat.say and polling time.now across roc-world, roc-web-wasm, and roc-stdio.",
+    "description": "Presence and capabilities lounge app welcoming arrivals via chat.say and polling time.now across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [
       "players",
@@ -11641,7 +11742,7 @@
     "id": "nurikabe",
     "title": "Nurikabe",
     "version": "0.1.0",
-    "description": "Seeded 7x7 Nurikabe: paint the sea so each numbered island has exactly its size, the sea is one connected piece and no 2x2 block is all sea, with island markers, size counters and undo, on web, stdio and roc-world.",
+    "description": "Seeded 7x7 Nurikabe: paint the sea so each numbered island has exactly its size, the sea is one connected piece and no 2x2 block is all sea, with island markers, size counters and undo, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -15849,7 +15950,7 @@
     "id": "skyscrapers-puzzle",
     "title": "Skyscrapers",
     "version": "0.1.0",
-    "description": "Seeded 5x5 Skyscrapers: place towers of heights 1-5 once per row and column so the count seen from each edge matches its clue, with unique answers, givens where the clues alone leave a choice, pencil marks, undo and conflict counts, on web, stdio and roc-world.",
+    "description": "Seeded 5x5 Skyscrapers: place towers of heights 1-5 once per row and column so the count seen from each edge matches its clue, with unique answers, givens where the clues alone leave a choice, pencil marks, undo and conflict counts, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -16902,7 +17003,7 @@
     "id": "stunt-bike-trials",
     "title": "Stunt Bike Trials",
     "version": "0.1.0",
-    "description": "A deterministic side-view bike trials course with throttle, brake and lean over fixed-point terrain, checkpoints, head-contact crashes and a best-run ghost, on web, stdio and roc-world.",
+    "description": "A deterministic side-view bike trials course with throttle, brake and lean over fixed-point terrain, checkpoints, head-contact crashes and a best-run ghost, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [
       "time.tick"
@@ -17211,7 +17312,7 @@
     "id": "tangram",
     "title": "Tangram",
     "version": "0.1.0",
-    "description": "Seeded tangram puzzles: slide, turn and flip the seven tans into a generated silhouette, with exact 45-degree geometry, hints and overlap checks, on web, stdio and roc-world.",
+    "description": "Seeded tangram puzzles: slide, turn and flip the seven tans into a generated silhouette, with exact 45-degree geometry, hints and overlap checks, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh.",
     "service": false,
     "permissions": [],
     "platforms": [

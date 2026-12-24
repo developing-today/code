@@ -38,6 +38,14 @@ All quantities use U64. Durations and elapsed values must share a unit.
 For deterministic replay, record the accepted simulation steps or drive playback
 from a shared tick sequence. Rendering frequency remains a host choice.
 
+## Exported Types
+
+- **`Viewport`**: `Size`, `Point`, `Fit`, `Rect`, `Contain`.
+- **`Camera`**: `Span`.
+- **`Grid`**: `Board`, `Cell`, `Direction`, `Edges`, `Route`, `RouteVisit`.
+- **`StepClock`**: `Batch`, `StepMode`, `ClockState`, `Cursor`, `Observation`.
+- **`Animation`**: `Mode`, `Sample`, `TimedMode`.
+
 Run `roc test packages/id-scene/tests/package.roc` from `pkgs/id` with the
 repository compiler on the remote runner.
 

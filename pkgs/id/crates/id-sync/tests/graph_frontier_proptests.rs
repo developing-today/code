@@ -1,56 +1,57 @@
-//! Property-based tests for `id_sync::graph_frontier::GraphFrontier`.
-//!
-//! Covers fail-closed behavior on malformed origins, malformed group hashes,
-//! and unknown groups, as well as immediate authorization reflection across
-//! signed group creation and member removal.
+//! Property-based tests for `id_sync::graph_frontier::GraphFrontier`
+//! covering fail-closed origin/group parsing, unknown-group denial,
+//! whitespace/case boundary handling, and live roster add/remove propagation
+//! across shared `EventStore` handles (Refs #4406, Refs #20785).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
-use std::fmt::Write as _;
-
-use id_core::membership::AuthId;
-use id_core::waiting::WaitingLimits;
+use id_core::membership::{AuthId, body::encode_body};
+use id_core::waiting::{AuthorKey, WaitingLimits};
 use id_events::event_store::EventStore;
-use id_store::chain::{ChainExt, sign};
+use id_store::chain::{ChainExt, Event, sign};
 use id_store::store_traits::SharedEventStore;
 use id_sync::graph_frontier::GraphFrontier;
-use id_sync::relay_gate::MembershipFrontier as _;
+use id_sync::relay_gate::MembershipFrontier;
 use p2panda_auth::Access;
 use p2panda_auth::group::{GroupAction, GroupMember};
-use p2panda_core::{Hash, SigningKey};
+use p2panda_core::{Hash, SeqNum, SigningKey};
 use proptest::prelude::*;
 
 fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        let _ = write!(out, "{b:02x}");
+    for &byte in bytes {
+        out.push(char::from(HEX[usize::from(byte >> 4)]));
+        out.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
     out
 }
 
-fn pkey(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn pkey(seed: [u8; 32]) -> SigningKey {
+    SigningKey::from_bytes(&seed)
 }
 
-fn pkey_hex(key: &SigningKey) -> String {
+fn key_hex(key: &SigningKey) -> String {
     hex_encode(key.verifying_key().as_bytes())
 }
 
-fn individual(key: &SigningKey) -> GroupMember<AuthId> {
-    GroupMember::Individual(AuthId::Key(*key.verifying_key().as_bytes()))
+fn author(key: &SigningKey) -> AuthorKey {
+    *key.verifying_key().as_bytes()
 }
 
-fn group_op(
+fn individual(key: &SigningKey) -> GroupMember<AuthId> {
+    GroupMember::Individual(AuthId::Key(author(key)))
+}
+
+fn build_group_op(
     key: &SigningKey,
-    seq: u64,
+    seq: SeqNum,
     backlink: Option<Hash>,
     after: Vec<Hash>,
     group: Option<Hash>,
     action: &GroupAction<AuthId, ()>,
-) -> (id_store::chain::Event, Vec<u8>) {
-    let body = id_core::membership::body::encode_body(action).unwrap();
+) -> Result<(Event, Vec<u8>), String> {
+    let body = encode_body(action).map_err(|err| format!("encode_body failed: {err}"))?;
     let ext = ChainExt {
-        kind: "group.op".to_owned(),
+        kind: String::from("group.op"),
         group,
         after,
         tag: None,
@@ -64,92 +65,173 @@ fn group_op(
         anchor: None,
         thread: None,
     };
-    let event = sign(key, seq.try_into().unwrap(), backlink, Some(&body), ext).unwrap();
-    (event, body)
+    let event =
+        sign(key, seq, backlink, Some(&body), ext).map_err(|err| format!("sign failed: {err}"))?;
+    Ok((event, body))
+}
+
+fn open_store_with_creator(
+    creator: &SigningKey,
+) -> Result<(tempfile::TempDir, SharedEventStore<EventStore>, Hash), String> {
+    let dir = tempfile::tempdir().map_err(|err| format!("tempdir failed: {err}"))?;
+    let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0)
+        .map_err(|err| format!("EventStore::open failed: {err}"))?;
+    let create = GroupAction::Create {
+        initial_members: vec![(individual(creator), Access::manage())],
+    };
+    let (create_event, create_body) = build_group_op(creator, 0, None, Vec::new(), None, &create)?;
+    let group = create_event.id;
+    store
+        .ingest_with_body(&create_event.bytes, Some(&create_body), 0)
+        .map_err(|err| format!("ingest create failed: {err}"))?;
+    Ok((dir, SharedEventStore::new(store), group))
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
     #[test]
-    fn prop_fail_closed_on_malformed_or_unknown_identifiers(
-        bad_origin in "[^a-fA-F0-9]{1,32}|[a-f0-9]{1,63}",
-        bad_group in "[^a-fA-F0-9]{1,32}|[a-f0-9]{1,63}",
-        origin_bytes in any::<[u8; 32]>(),
-        group_bytes in any::<[u8; 32]>(),
+    fn malformed_origins_and_groups_always_fail_closed(
+        creator_seed in prop::array::uniform32(any::<u8>()),
+        bad_origin in "[g-zG-Z +_!@#]{0,70}",
+        bad_group in "[g-zG-Z _!@#]{0,70}",
+        unknown_group_bytes in prop::collection::vec(any::<u8>(), 1..64),
     ) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
-        let frontier = GraphFrontier::new(SharedEventStore::new(store));
+        let creator = pkey(creator_seed);
+        let Ok((_dir, shared, group)) = open_store_with_creator(&creator) else {
+            return Err(TestCaseError::fail("failed to create test EventStore"));
+        };
+        let frontier = GraphFrontier::new(shared);
+        let creator_hex = key_hex(&creator);
+        let group_text = format!("{group}");
 
-        // Malformed origin and/or group must always fail closed.
-        prop_assert!(!frontier.is_authorized(&bad_origin, &bad_group));
+        // Valid creator + valid group is authorized.
+        prop_assert!(frontier.is_authorized(&creator_hex, &group_text));
 
-        let valid_origin = hex_encode(&origin_bytes);
-        let valid_group = hex_encode(&group_bytes);
-        prop_assert!(!frontier.is_authorized(&bad_origin, &valid_group));
-        prop_assert!(!frontier.is_authorized(&valid_origin, &bad_group));
+        // Non-hex or wrong-length origin always fails closed.
+        prop_assert!(!frontier.is_authorized(&bad_origin, &group_text));
 
-        // Well-formed but unknown group must also fail closed.
-        prop_assert!(!frontier.is_authorized(&valid_origin, &valid_group));
+        // Leading '+' hex prefix must never be accepted even at length 64.
+        let mut plus_origin = String::from("+");
+        plus_origin.push_str(&creator_hex[1..]);
+        prop_assert!(!frontier.is_authorized(&plus_origin, &group_text));
+
+        // Malformed group hash always fails closed.
+        prop_assert!(!frontier.is_authorized(&creator_hex, &bad_group));
+
+        // Unknown well-formed hash fails closed unless it collides with `group`.
+        let unknown = Hash::digest(&unknown_group_bytes);
+        if unknown != group {
+            let unknown_text = format!("{unknown}");
+            prop_assert!(!frontier.is_authorized(&creator_hex, &unknown_text));
+        }
     }
-}
-
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(16))]
 
     #[test]
-    fn prop_signed_group_create_and_remove_updates_frontier_immediately(
-        alice_seed in 1u8..=80,
-        bob_seed in 81u8..=160,
-        carol_seed in 161u8..=240,
+    fn group_whitespace_trimming_and_origin_hex_case_preserve_authorization(
+        creator_seed in prop::array::uniform32(any::<u8>()),
+        stranger_seed in prop::array::uniform32(any::<u8>()),
+        leading_spaces in 0usize..4,
+        trailing_spaces in 0usize..4,
     ) {
-        let alice = pkey(alice_seed);
-        let bob = pkey(bob_seed);
-        let carol = pkey(carol_seed);
+        prop_assume!(creator_seed != stranger_seed);
+        let creator = pkey(creator_seed);
+        let stranger = pkey(stranger_seed);
+        prop_assume!(creator.verifying_key() != stranger.verifying_key());
 
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
-
-        let create = GroupAction::Create {
-            initial_members: vec![
-                (individual(&alice), Access::manage()),
-                (individual(&bob), Access::read()),
-            ],
+        let Ok((_dir, shared, group)) = open_store_with_creator(&creator) else {
+            return Err(TestCaseError::fail("failed to create test EventStore"));
         };
-        let (create_ev, create_body) = group_op(&alice, 0, None, vec![], None, &create);
-        let group_id = create_ev.id;
-        store
-            .ingest_with_body(&create_ev.bytes, Some(&create_body), 0)
-            .unwrap();
-
-        let shared = SharedEventStore::new(store);
-        let frontier = GraphFrontier::new(shared.clone());
-        let group_str = group_id.to_string();
-        let padded_group = format!("  {group_str}  ");
-
-        prop_assert!(frontier.is_authorized(&pkey_hex(&alice), &group_str));
-        prop_assert!(frontier.is_authorized(&pkey_hex(&bob), &padded_group));
-        prop_assert!(!frontier.is_authorized(&pkey_hex(&carol), &group_str));
-
-        // Removing Bob through the shared store takes effect immediately on the frontier.
-        let remove = GroupAction::Remove {
-            member: individual(&bob),
-        };
-        let (rem_ev, rem_body) = group_op(
-            &alice,
-            1,
-            Some(group_id),
-            vec![group_id],
-            Some(group_id),
-            &remove,
+        let frontier = GraphFrontier::new(shared);
+        let padded_group = format!(
+            "{}{group}{}",
+            " ".repeat(leading_spaces),
+            " ".repeat(trailing_spaces)
         );
-        shared
-            .ingest(&rem_ev.bytes, Some(&rem_body), 0)
-            .unwrap();
+        let creator_upper = key_hex(&creator).to_ascii_uppercase();
+        let stranger_upper = key_hex(&stranger).to_ascii_uppercase();
 
-        prop_assert!(frontier.is_authorized(&pkey_hex(&alice), &group_str));
-        prop_assert!(!frontier.is_authorized(&pkey_hex(&bob), &group_str));
-        prop_assert!(!frontier.is_authorized(&pkey_hex(&carol), &group_str));
+        prop_assert!(frontier.is_authorized(&creator_upper, &padded_group));
+        prop_assert!(!frontier.is_authorized(&stranger_upper, &padded_group));
+    }
+
+    #[test]
+    fn live_add_and_remove_propagate_through_shared_frontier_and_clones(
+        creator_seed in prop::array::uniform32(any::<u8>()),
+        member_seed in prop::array::uniform32(any::<u8>()),
+        stranger_seed in prop::array::uniform32(any::<u8>()),
+    ) {
+        prop_assume!(
+            creator_seed != member_seed
+                && creator_seed != stranger_seed
+                && member_seed != stranger_seed
+        );
+        let creator = pkey(creator_seed);
+        let member = pkey(member_seed);
+        let stranger = pkey(stranger_seed);
+        prop_assume!(
+            creator.verifying_key() != member.verifying_key()
+                && creator.verifying_key() != stranger.verifying_key()
+                && member.verifying_key() != stranger.verifying_key()
+        );
+
+        let Ok((_dir, shared, group)) = open_store_with_creator(&creator) else {
+            return Err(TestCaseError::fail("failed to create test EventStore"));
+        };
+        let frontier = GraphFrontier::new(shared.clone());
+        let frontier_clone = frontier.clone();
+        let group_text = format!("{group}");
+        let creator_id = key_hex(&creator);
+        let member_id = key_hex(&member);
+        let stranger_id = key_hex(&stranger);
+
+        // Initially only creator is authorized.
+        prop_assert!(frontier.is_authorized(&creator_id, &group_text));
+        prop_assert!(!frontier.is_authorized(&member_id, &group_text));
+        prop_assert!(!frontier_clone.is_authorized(&stranger_id, &group_text));
+
+        // Add member through the shared store after frontier creation.
+        let add = GroupAction::Add {
+            member: individual(&member),
+            access: Access::read(),
+        };
+        let Ok((add_ev, add_body)) =
+            build_group_op(&creator, 1, Some(group), vec![group], Some(group), &add)
+        else {
+            return Err(TestCaseError::fail("failed to build add op"));
+        };
+        let add_res = shared.write(|store| {
+            store.ingest_with_body(&add_ev.bytes, Some(&add_body), 0)?;
+            Ok(())
+        });
+        prop_assert!(add_res.is_ok());
+
+        prop_assert!(frontier.is_authorized(&member_id, &group_text));
+        prop_assert!(frontier_clone.is_authorized(&member_id, &group_text));
+        prop_assert!(!frontier.is_authorized(&stranger_id, &group_text));
+
+        // Remove member through the shared store: revocation takes effect immediately.
+        let remove = GroupAction::Remove {
+            member: individual(&member),
+        };
+        let Ok((rm_ev, rm_body)) = build_group_op(
+            &creator,
+            2,
+            Some(add_ev.id),
+            vec![add_ev.id],
+            Some(group),
+            &remove,
+        ) else {
+            return Err(TestCaseError::fail("failed to build remove op"));
+        };
+        let rm_res = shared.write(|store| {
+            store.ingest_with_body(&rm_ev.bytes, Some(&rm_body), 0)?;
+            Ok(())
+        });
+        prop_assert!(rm_res.is_ok());
+
+        prop_assert!(frontier.is_authorized(&creator_id, &group_text));
+        prop_assert!(!frontier.is_authorized(&member_id, &group_text));
+        prop_assert!(!frontier_clone.is_authorized(&member_id, &group_text));
     }
 }

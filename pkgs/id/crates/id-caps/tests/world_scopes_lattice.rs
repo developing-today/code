@@ -47,5 +47,8 @@ fn from_names_implied_and_effect_checks() {
 
     let implied = WorldScopes::CHAT.implied();
     assert!(implied.contains(WorldScopes::CHAT));
-    assert!(WorldScopes::ALL.allows_effect("chat.post") || !WorldScopes::EMPTY.allows_effect("chat.post"));
+    assert!(
+        WorldScopes::ALL.allows_effect("chat.post")
+            || !WorldScopes::EMPTY.allows_effect("chat.post")
+    );
 }

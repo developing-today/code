@@ -13,12 +13,7 @@ use id_caps::world_facts::{
 
 fn sample_platform_and_facts() -> (SigningKey, PlatformDeclaration, WorldFacts) {
     let key = SigningKey::from_bytes(&[21u8; 32]);
-    let cap = PROVIDER_REGISTRY
-        .entries()
-        .first()
-        .unwrap()
-        .name
-        .to_owned();
+    let cap = PROVIDER_REGISTRY.entries().first().unwrap().name.to_owned();
     let platform = PlatformDeclaration {
         format_version: PLATFORM_FORMAT_VERSION,
         platform: "roc-world".to_owned(),
@@ -29,7 +24,10 @@ fn sample_platform_and_facts() -> (SigningKey, PlatformDeclaration, WorldFacts) 
         expires_at: None,
         components: vec!["gateway".to_owned()],
         offered_capabilities: vec![cap.clone()],
-        reserved_extensions: RESERVED_EXTENSIONS.iter().map(|s| (*s).to_owned()).collect(),
+        reserved_extensions: RESERVED_EXTENSIONS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
     };
     let facts = WorldFacts {
         format_version: WORLD_FACTS_FORMAT_VERSION,
@@ -86,6 +84,8 @@ fn validate_world_facts_rejects_bad_format_and_hash_algorithm() {
     facts.hash_algorithm = "md5".to_owned();
     assert_eq!(
         validate_world_facts(&facts, &platform, None),
-        Err(WorldFactsRefusal::UnsupportedHashAlgorithm("md5".to_owned()))
+        Err(WorldFactsRefusal::UnsupportedHashAlgorithm(
+            "md5".to_owned()
+        ))
     );
 }

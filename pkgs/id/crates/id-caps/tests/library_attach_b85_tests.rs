@@ -74,5 +74,8 @@ fn attached_library_becomes_visible_at_tick_and_stores_state() {
     assert!(snap.is_attached("ent-2", "lib-pure"));
 
     reg.put_state("ent-2", "lib-pure", vec![9, 8]).unwrap();
-    assert_eq!(reg.get_state("ent-2", "lib-pure"), Some([9u8, 8u8].as_slice()));
+    assert_eq!(
+        reg.get_state("ent-2", "lib-pure"),
+        Some([9u8, 8u8].as_slice())
+    );
 }

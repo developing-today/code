@@ -9,7 +9,10 @@ use id_caps::http_fetch_url::{
 fn host_normalization_lowercases_and_trims_trailing_dot() {
     assert!(MAX_HTTP_FETCH_SOURCES >= 1);
     assert_eq!(normalize_http_fetch_host("Example.COM."), "example.com");
-    assert_eq!(normalize_http_fetch_host("API.Example.Org"), "api.example.org");
+    assert_eq!(
+        normalize_http_fetch_host("API.Example.Org"),
+        "api.example.org"
+    );
 }
 
 #[test]
@@ -32,8 +35,14 @@ fn source_admission_allows_matching_prefix_and_rejects_other_hosts() {
         entry: "example.com".to_owned(),
         capture_lifetime_ms: Some(60_000),
     };
-    assert!(http_fetch_source_admits(&source, "https://example.com/api/items"));
-    assert!(!http_fetch_source_admits(&source, "https://evil.example/api/items"));
+    assert!(http_fetch_source_admits(
+        &source,
+        "https://example.com/api/items"
+    ));
+    assert!(!http_fetch_source_admits(
+        &source,
+        "https://evil.example/api/items"
+    ));
     // No path-prefix semantics remain: any path on the admitted host works.
     assert!(http_fetch_entry_admits(
         "example.com",

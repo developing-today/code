@@ -21,7 +21,10 @@ fn all_named_presets_solve_and_round_trip_through_codec() {
         assert!(hit_test(&slots, 10, 10).is_some());
         assert!(!split_for_breakpoint(&tree, Breakpoint::SM).is_empty());
     }
-    assert!(matches!(preset("no-such-preset"), Err(LayoutError::UnknownPreset(_))));
+    assert!(matches!(
+        preset("no-such-preset"),
+        Err(LayoutError::UnknownPreset(_))
+    ));
 }
 
 #[test]
@@ -40,5 +43,8 @@ fn partition_span_and_enum_parsers_behave_deterministically() {
     assert_eq!(EmbedMode::parse_strict("embed").unwrap(), EmbedMode::Embed);
     assert_eq!(SplitDir::parse_strict("h").unwrap(), SplitDir::Horizontal);
     assert_eq!(SidePos::parse_strict("left").unwrap(), SidePos::Left);
-    assert_eq!(TabBarPos::parse_strict("bottom").unwrap(), TabBarPos::Bottom);
+    assert_eq!(
+        TabBarPos::parse_strict("bottom").unwrap(),
+        TabBarPos::Bottom
+    );
 }

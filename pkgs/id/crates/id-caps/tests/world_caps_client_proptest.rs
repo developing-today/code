@@ -6,8 +6,8 @@ use id_caps::world_caps::{
     ArgumentSchema, ArgumentType, CLIENT_CATALOG_ENTRIES, CLIENT_FILE_READ_MANIFEST,
     CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_MANIFEST, CLIENT_NOTIFY_NAME, CLIENT_PROVIDER_NAMESPACE,
     CapLedger, Decision, DefaultCeiling, MAX_ARGS_BYTES, MAX_CLIENT_FILE_READ_BYTES,
-    MAX_CLIENT_NOTIFY_RESPONSE_BYTES, PROVIDER_REGISTRY, ProviderBound, ProviderKind,
-    ProviderSide, RequiredScope, default_ceiling_from,
+    MAX_CLIENT_NOTIFY_RESPONSE_BYTES, PROVIDER_REGISTRY, ProviderBound, ProviderKind, ProviderSide,
+    RequiredScope, default_ceiling_from,
 };
 use proptest::prelude::*;
 

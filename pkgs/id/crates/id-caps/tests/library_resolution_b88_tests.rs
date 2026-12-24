@@ -14,10 +14,12 @@ struct TestRegistry {
 
 impl ManifestRegistry for TestRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
-        self.entries.get(manifest_hash).map(|(m, deps)| RegistryEntry {
-            manifest: m,
-            dependencies: deps.as_slice(),
-        })
+        self.entries
+            .get(manifest_hash)
+            .map(|(m, deps)| RegistryEntry {
+                manifest: m,
+                dependencies: deps.as_slice(),
+            })
     }
 }
 
@@ -40,7 +42,10 @@ fn resolves_acyclic_two_node_closure() {
     let mut entries = BTreeMap::new();
     entries.insert(
         "blake3:root".to_owned(),
-        (sample_manifest("root", "blake3:root"), vec!["blake3:leaf".to_owned()]),
+        (
+            sample_manifest("root", "blake3:root"),
+            vec!["blake3:leaf".to_owned()],
+        ),
     );
     entries.insert(
         "blake3:leaf".to_owned(),
@@ -83,11 +88,17 @@ fn refuses_dependency_cycle_and_names_cycle_members() {
     let mut entries = BTreeMap::new();
     entries.insert(
         "blake3:a".to_owned(),
-        (sample_manifest("a", "blake3:a"), vec!["blake3:b".to_owned()]),
+        (
+            sample_manifest("a", "blake3:a"),
+            vec!["blake3:b".to_owned()],
+        ),
     );
     entries.insert(
         "blake3:b".to_owned(),
-        (sample_manifest("b", "blake3:b"), vec!["blake3:a".to_owned()]),
+        (
+            sample_manifest("b", "blake3:b"),
+            vec!["blake3:a".to_owned()],
+        ),
     );
     let reg = TestRegistry { entries };
     let req = ImportRequest {

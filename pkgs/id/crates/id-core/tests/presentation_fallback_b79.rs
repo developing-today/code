@@ -3,9 +3,7 @@
 use std::collections::BTreeSet;
 
 use id_core::presentation_asset::{AssetRef, FilterRef};
-use id_core::presentation_fallback::{
-    FallbackCandidate, FallbackError, FallbackPlan, RenderedArt,
-};
+use id_core::presentation_fallback::{FallbackCandidate, FallbackError, FallbackPlan, RenderedArt};
 use id_core::presentation_policy::Rung;
 
 #[test]

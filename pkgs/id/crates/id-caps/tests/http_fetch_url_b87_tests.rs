@@ -8,7 +8,10 @@ use id_caps::http_fetch_url::{
 #[test]
 fn host_normalization_lowercases_and_strips_trailing_dot() {
     assert_eq!(MAX_HTTP_FETCH_SOURCES, 64);
-    assert_eq!(normalize_http_fetch_host("API.Example.COM."), "api.example.com");
+    assert_eq!(
+        normalize_http_fetch_host("API.Example.COM."),
+        "api.example.com"
+    );
     assert_eq!(normalize_http_fetch_host("example.org"), "example.org");
 }
 
@@ -32,17 +35,35 @@ fn validate_entry_and_url_accept_https_and_reject_unsafe_schemes() {
 #[test]
 fn entry_and_source_admission_enforce_origin_and_prefix() {
     let entry = "api.example.com";
-    assert!(http_fetch_entry_admits(entry, "https://api.example.com/v1/data"));
+    assert!(http_fetch_entry_admits(
+        entry,
+        "https://api.example.com/v1/data"
+    ));
     // No path-prefix semantics remain, but a non-default port is refused
     // for a bare-host entry.
-    assert!(http_fetch_entry_admits(entry, "https://api.example.com/v2/data"));
-    assert!(!http_fetch_entry_admits(entry, "https://api.example.com:8443/v2/data"));
-    assert!(!http_fetch_entry_admits(entry, "https://evil.example.com/v1/data"));
+    assert!(http_fetch_entry_admits(
+        entry,
+        "https://api.example.com/v2/data"
+    ));
+    assert!(!http_fetch_entry_admits(
+        entry,
+        "https://api.example.com:8443/v2/data"
+    ));
+    assert!(!http_fetch_entry_admits(
+        entry,
+        "https://evil.example.com/v1/data"
+    ));
 
     let source = HttpFetchSource {
         entry: entry.to_string(),
         capture_lifetime_ms: None,
     };
-    assert!(http_fetch_source_admits(&source, "https://api.example.com/v1/users"));
-    assert!(!http_fetch_source_admits(&source, "https://other.org/v1/users"));
+    assert!(http_fetch_source_admits(
+        &source,
+        "https://api.example.com/v1/users"
+    ));
+    assert!(!http_fetch_source_admits(
+        &source,
+        "https://other.org/v1/users"
+    ));
 }

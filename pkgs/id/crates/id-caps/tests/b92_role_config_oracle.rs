@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_caps::role_config::{
-    starter_roles, RoleConfigError, RoleRegistry, EVENT_ROLE_GRANT, EVENT_ROLE_REVOKE,
-};
 use id_caps::agent_delegation::AgentId;
+use id_caps::role_config::{
+    EVENT_ROLE_GRANT, EVENT_ROLE_REVOKE, RoleConfigError, RoleRegistry, starter_roles,
+};
 
 #[test]
 fn starter_roles_validate_and_install_into_registry() {

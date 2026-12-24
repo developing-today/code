@@ -1,5 +1,6 @@
 # Tide Merge. Ranks 1..6 are shells. 9 is solid reef.
 import lib.RocText
+import kit.Tape
 
 Model : {
     board : List(U64), seed : U64, difficulty : U64, inlet : U64,
@@ -271,7 +272,7 @@ number = |bytes, i| match U64.from_str(RocText.text_of(List.sublist(bytes, { sta
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, byte| update(state, 1, RocText.text_of([byte])))
+play = |m, keys| Tape.play(m, keys, |state, byte| update(state, 1, byte))
 
 restore : Str -> Model
 restore = |text| {

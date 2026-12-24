@@ -52,7 +52,10 @@ fn arb_purity_level() -> impl Strategy<Value = PurityLevel> {
 }
 
 fn arb_mode() -> impl Strategy<Value = CompositionMode> {
-    prop_oneof![Just(CompositionMode::Embed), Just(CompositionMode::Integrate)]
+    prop_oneof![
+        Just(CompositionMode::Embed),
+        Just(CompositionMode::Integrate)
+    ]
 }
 
 fn arb_cap_subset() -> impl Strategy<Value = BTreeSet<String>> {

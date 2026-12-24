@@ -9,9 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::preflight::{
-    DeclaredSide, DisagreementKind, OfferedSide, ScannedSide, preflight,
-};
+use id_caps::preflight::{DeclaredSide, DisagreementKind, OfferedSide, ScannedSide, preflight};
 use id_caps::used_caps::UsedCaps;
 use proptest::prelude::*;
 

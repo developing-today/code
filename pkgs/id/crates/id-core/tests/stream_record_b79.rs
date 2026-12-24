@@ -14,12 +14,15 @@ fn stream_descriptor_and_lifecycle_complete_signed_chunk_chain() {
     let creator = key.verifying_key().to_bytes();
     let ns = NamespaceId::new([0x11u8; 32]);
 
-    let desc = StreamDescriptor::open(ns, "application/octet-stream", creator, 1_700_000_000)
-        .unwrap();
+    let desc =
+        StreamDescriptor::open(ns, "application/octet-stream", creator, 1_700_000_000).unwrap();
     let wire = desc.canonical_bytes().unwrap();
     let decoded = StreamDescriptor::decode(&wire).unwrap();
     assert_eq!(decoded, desc);
-    assert_eq!(StreamState::from_token(StreamState::Open.token()), Some(StreamState::Open));
+    assert_eq!(
+        StreamState::from_token(StreamState::Open.token()),
+        Some(StreamState::Open)
+    );
     assert!(!StreamState::Open.is_terminal());
     assert!(StreamState::Completed.is_terminal());
 
