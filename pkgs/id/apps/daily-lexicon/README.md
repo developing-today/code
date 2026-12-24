@@ -16,6 +16,12 @@ Pure, zero-I/O, escape-free line-mode design (`<= 78` columns, zero `0x1B` bytes
 - `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 - Zero permissions (`permissions = []`, `purity = "pure"`).
 
+## Manifest & Capabilities
+
+`app.toml` declares app ID `daily-lexicon` (`name = "Daily Lexicon"`, `version = "0.1.0"`, `primary_genre = "word"`, `genres = ["word", "daily", "replay-overlay"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/daily-lexicon` (`mode = "adapter"`, `wasm_bundle = "web/daily-lexicon-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
+
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}`.
+
 ## Features
 
 - **Curated 96-word pool**: Indices `0..31` match `Daily.solution(0..31)` verbatim; indices `32..95` add curated trivia and duplicate-letter stress words (`cacao`, `cocoa`, `civic`, `eerie`, `fluff`, `kayak`, `level`, `llama`, `mimic`, `radar`, `rotor`, etc.).

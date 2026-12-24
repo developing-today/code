@@ -2,9 +2,7 @@
 
 use std::fs;
 
-use id_worlds::world_storage::{
-    JOURNAL_FILE, MODULES_DIR, StorageError, WalkLimits, inventory,
-};
+use id_worlds::world_storage::{JOURNAL_FILE, MODULES_DIR, StorageError, WalkLimits, inventory};
 
 #[test]
 fn inventory_classifies_journal_modules_and_other_files() {
