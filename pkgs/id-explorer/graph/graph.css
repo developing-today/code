@@ -13,7 +13,8 @@
 body {
   max-width: 82rem;
   margin: auto;
-  padding: 0 clamp(1rem, 4vw, 3rem) 3rem;
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(clamp(1rem, 4vw, 3rem), env(safe-area-inset-right, 0px))
+    max(3rem, env(safe-area-inset-bottom, 0px)) max(clamp(1rem, 4vw, 3rem), env(safe-area-inset-left, 0px));
 }
 header,
 .intro,
@@ -48,7 +49,7 @@ header {
   padding: 0.4rem 0.6rem;
   border-radius: 50% 50% 8% 50%;
 }
-header span::before {
+header:not(.id-shell) span::before {
   content: "";
   background: var(--id-accent, #29775c);
   display: inline-block;

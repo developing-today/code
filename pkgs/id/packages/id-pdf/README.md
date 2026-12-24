@@ -111,7 +111,12 @@ ranges `2–3` and `5–5` produce `[1, 2, 4]`. It rejects overlaps,
 reversed or zero-based ranges, and selections over 64 pages. Ranges
 outside the source report the source page count.
 
-## Exported page-selection and limit types
+## Exported document, budget, page-selection, and limit types
+
+- `PageSize : { width : U32, height : U32 }` — page dimensions in PDF points (`Pdf.letter` = `612 x 792`, `Pdf.a4` = `595 x 842`).
+- `Block := [Heading(U8, Str), Paragraph(Str), BulletList(List(Str)), NumberedList(List(Str)), Table({ headers : List(Str), rows : List(List(Str)) }), Rule, Spacer(U32), PageBreak]` — structured content blocks constructed via `Pdf.heading`, `Pdf.paragraph`, `Pdf.bullet_list`, `Pdf.numbered_list`, `Pdf.table`, `Pdf.rule`, `Pdf.spacer`, and `Pdf.page_break`.
+- `Document : { title : Str, page_size : PageSize, margin : U32, blocks : List(Block) }` — document value constructed via `Pdf.doc` or `Pdf.doc_with_size`.
+- `Budget : { nodes : U64, source_bytes : U64 }` and `BudgetError : [NodeBudgetExceeded, TextBudgetExceeded]` — source-admission limit and error types used by `Pdf.source_usage`, `Pdf.page_count_with_budget`, `Pdf.render_with_budget`, and bounded page-selection renderers.
 
 - `Pdf.PageRange := { first : U64, last : U64 }` — one-based inclusive page range passed to `Pdf.indices_from_ranges`.
 - `Pdf.RenderLimitFailure := [SourceBudgetExceeded(BudgetError), PageLimitExceeded(U64)]` — error type returned by `Pdf.render_with_page_limit`.

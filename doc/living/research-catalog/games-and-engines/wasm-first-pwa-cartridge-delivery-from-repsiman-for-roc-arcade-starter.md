@@ -13,5 +13,6 @@
 ## Seed Scope
 
 Adopt `RepsiMan`'s browser/PWA-first distribution model for ROC Arcade:
+
 1. Package each cartridge as a zero-install offline-capable PWA (Wasm32 + service-worker cache + IndexedDB persistent saves).
 2. Keep optional QoL shell overlays (widescreen, save slots, frame-pacing HUD) strictly decoupled from pure Roc cartridge logic.

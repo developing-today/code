@@ -190,6 +190,94 @@ Duration := {}.{
     ## Whole elapsed 24-hour days (ceiling).
     to_days_ceil : U64 -> U64
     to_days_ceil = |seconds| if seconds == 0 { 0 } else { (seconds - 1) / 86400 + 1 }
+
+    ## Whether `seconds` falls within the inclusive range between `lo` and `hi`.
+    is_within : U64, U64, U64 -> Bool
+    is_within = |seconds, lo, hi| {
+        (low, high) = if lo <= hi { (lo, hi) } else { (hi, lo) }
+        seconds >= low and seconds <= high
+    }
+
+    ## Decompose elapsed seconds into whole 24-hour days and sub-day remainder seconds.
+    split_days : U64 -> { days : U64, remainder : U64 }
+    split_days = |seconds| {
+        days: seconds / 86400,
+        remainder: seconds % 86400,
+    }
+
+    ## Format elapsed seconds with day, hour, minute, and second suffixes (e.g. `"2d 3h 5s"`),
+    ## matching `Duration.parse_human`.
+    format_days_human : U64 -> Str
+    format_days_human = |seconds| {
+        if seconds == 0 {
+            "0s"
+        } else {
+            split = Duration.split_days(seconds)
+            p = Duration.parts(split.remainder)
+            d_part = if split.days > 0 { [Str.concat(split.days.to_str(), "d")] } else { [] }
+            h_part = if p.hours > 0 { [Str.concat(p.hours.to_str(), "h")] } else { [] }
+            m_part = if p.minutes > 0 { [Str.concat(p.minutes.to_str(), "m")] } else { [] }
+            s_part = if p.seconds > 0 { [Str.concat(p.seconds.to_str(), "s")] } else { [] }
+            Str.join_with(List.concat(List.concat(d_part, h_part), List.concat(m_part, s_part)), " ")
+        }
+    }
+
+    ## Convert elapsed milliseconds to whole seconds (floor).
+    from_millis_floor : U64 -> U64
+    from_millis_floor = |millis| millis / 1000
+
+    ## Convert elapsed milliseconds to whole seconds (ceiling).
+    from_millis_ceil : U64 -> U64
+    from_millis_ceil = |millis| if millis == 0 { 0 } else { (millis - 1) / 1000 + 1 }
+
+    ## Convert elapsed seconds to milliseconds, failing on U64 overflow.
+    to_millis : U64 -> Try(U64, [Overflow])
+    to_millis = |seconds| if seconds > 18446744073709551615 / 1000 { Err(Overflow) } else { Ok(seconds * 1000) }
+
+    ## Format elapsed seconds as an ISO-8601 duration string (e.g. `"PT0S"`, `"PT1M5S"`, `"P2DT3H5S"`).
+    format_iso8601 : U64 -> Str
+    format_iso8601 = |seconds| {
+        if seconds == 0 {
+            "PT0S"
+        } else {
+            split = Duration.split_days(seconds)
+            p = Duration.parts(split.remainder)
+            d_str = if split.days > 0 { Str.concat(split.days.to_str(), "D") } else { "" }
+            h_str = if p.hours > 0 { Str.concat(p.hours.to_str(), "H") } else { "" }
+            m_str = if p.minutes > 0 { Str.concat(p.minutes.to_str(), "M") } else { "" }
+            s_str = if p.seconds > 0 { Str.concat(p.seconds.to_str(), "S") } else { "" }
+            t_body = Str.concat(Str.concat(h_str, m_str), s_str)
+            t_str = if Str.count_utf8_bytes(t_body) > 0 { Str.concat("T", t_body) } else { "" }
+            Str.concat("P", Str.concat(d_str, t_str))
+        }
+    }
+
+    ## Convert whole 7-day weeks to elapsed seconds, failing on U64 overflow.
+    from_weeks : U64 -> Try(U64, [Overflow])
+    from_weeks = |weeks| if weeks > 18446744073709551615 / 604800 { Err(Overflow) } else { Ok(weeks * 604800) }
+
+    ## Whole elapsed 7-day weeks (floor).
+    to_weeks_floor : U64 -> U64
+    to_weeks_floor = |seconds| seconds / 604800
+
+    ## Whole elapsed 7-day weeks (ceiling).
+    to_weeks_ceil : U64 -> U64
+    to_weeks_ceil = |seconds| if seconds == 0 { 0 } else { (seconds - 1) / 604800 + 1 }
+
+    ## Round `seconds` down to a multiple of `step`; returns `seconds` when `step == 0`.
+    quantize_floor : U64, U64 -> U64
+    quantize_floor = |seconds, step| if step == 0 { seconds } else { (seconds / step) * step }
+
+    ## Round `seconds` up to a multiple of `step`, saturating at U64 max; returns `seconds` when `step == 0`.
+    quantize_ceil : U64, U64 -> U64
+    quantize_ceil = |seconds, step| {
+        if step == 0 {
+            seconds
+        } else {
+            rem = seconds % step
+            if rem == 0 { seconds } else { Duration.add_saturating(seconds, step - rem) }
+        }
+    }
 }
 
 combine_hms : U64, U64, U64 -> Try(U64, [InvalidDuration, Overflow])
@@ -344,3 +432,44 @@ expect Duration.to_hours_ceil(3601) == 2
 expect Duration.to_days_ceil(0) == 0
 expect Duration.to_days_ceil(86400) == 1
 expect Duration.to_days_ceil(86401) == 2
+expect Duration.is_within(15, 10, 20)
+expect Duration.is_within(15, 20, 10)
+expect !Duration.is_within(25, 10, 20)
+expect {
+    s = Duration.split_days(90061)
+    s.days == 1 and s.remainder == 3661
+}
+expect Duration.format_days_human(0) == "0s"
+expect Duration.format_days_human(86400) == "1d"
+expect Duration.format_days_human(183605) == "2d 3h 5s"
+expect Duration.parse_human(Duration.format_days_human(183605)) == Ok(183605)
+expect Duration.from_millis_floor(0) == 0
+expect Duration.from_millis_floor(1999) == 1
+expect Duration.from_millis_ceil(0) == 0
+expect Duration.from_millis_ceil(1) == 1
+expect Duration.from_millis_ceil(1000) == 1
+expect Duration.from_millis_ceil(1001) == 2
+expect Duration.to_millis(0) == Ok(0)
+expect Duration.to_millis(42) == Ok(42000)
+expect Duration.to_millis(18446744073709551615) == Err(Overflow)
+expect Duration.format_iso8601(0) == "PT0S"
+expect Duration.format_iso8601(45) == "PT45S"
+expect Duration.format_iso8601(65) == "PT1M5S"
+expect Duration.format_iso8601(3661) == "PT1H1M1S"
+expect Duration.format_iso8601(86400) == "P1D"
+expect Duration.format_iso8601(183605) == "P2DT3H5S"
+
+expect Duration.from_weeks(1) == Ok(604800)
+expect Duration.from_weeks(18446744073709551615) == Err(Overflow)
+expect Duration.to_weeks_floor(604799) == 0
+expect Duration.to_weeks_floor(604800) == 1
+expect Duration.to_weeks_ceil(0) == 0
+expect Duration.to_weeks_ceil(1) == 1
+expect Duration.to_weeks_ceil(604800) == 1
+expect Duration.to_weeks_ceil(604801) == 2
+expect Duration.quantize_floor(125, 60) == 120
+expect Duration.quantize_floor(125, 0) == 125
+expect Duration.quantize_ceil(120, 60) == 120
+expect Duration.quantize_ceil(125, 60) == 180
+expect Duration.quantize_ceil(125, 0) == 125
+expect Duration.quantize_ceil(18446744073709551615, 60) == 18446744073709551615

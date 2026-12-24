@@ -17,8 +17,10 @@
 //!   `WorldLimitArgs` trait the binary crate implements for its CLI
 //!   argument struct. Since step 1 of the split (#4403) `world_limits`
 //!   lives in the `id-caps` crate together with `world_caps` and
-//!   `world_manifest`; `id-caps` depends on this crate (for
-//!   `json_unique`), never the reverse.
+//!   `world_manifest`; `id-caps` depends on this crate for shared leaf
+//!   primitives (`abuse`, `canonical_cbor`, `freshness`, `graph`,
+//!   `id_shape`, `jini_lease`, `json_unique`, `presentation_policy`, and
+//!   `signed_envelope`), never the reverse.
 
 pub mod abuse;
 pub mod access;
@@ -86,6 +88,7 @@ pub mod numeric_order;
 pub mod numeric_value;
 pub mod oidc_login;
 pub mod opaque_login;
+pub mod partial_replication;
 pub mod pcap_redaction;
 pub mod port;
 pub mod portable_graph;

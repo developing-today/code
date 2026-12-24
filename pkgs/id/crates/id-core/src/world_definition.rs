@@ -64,6 +64,18 @@ impl CoreKind {
         }
     }
 
+    /// Returns `true` when this core is the mutable array-coordinate core.
+    #[must_use]
+    pub const fn is_array(self) -> bool {
+        matches!(self, Self::Array)
+    }
+
+    /// Returns `true` when this core is the immutable content-addressed core.
+    #[must_use]
+    pub const fn is_content(self) -> bool {
+        matches!(self, Self::Content)
+    }
+
     fn from_token(token: &str) -> Result<Self, WorldDefinitionError> {
         match token {
             "content" => Ok(Self::Content),
@@ -122,6 +134,18 @@ impl WorldDefinitionError {
             Self::BadKey => "bad_key",
             Self::TrustDenied => "trust_denied",
         }
+    }
+
+    /// Returns `true` when rejection came from local trust policy rather than signature or format checks.
+    #[must_use]
+    pub const fn is_trust_error(&self) -> bool {
+        matches!(self, Self::TrustDenied)
+    }
+
+    /// Returns `true` when rejection came from an invalid Ed25519 key or signature.
+    #[must_use]
+    pub const fn is_crypto_error(&self) -> bool {
+        matches!(self, Self::BadSignature | Self::BadKey)
     }
 }
 
@@ -193,6 +217,34 @@ pub struct WorldDefinition {
 }
 
 impl WorldDefinition {
+    /// Returns `true` when this is the initial (`version == 1`) definition of a world.
+    #[must_use]
+    pub const fn is_initial_version(&self) -> bool {
+        self.version == 1
+    }
+
+    /// Returns `true` when either `valid_from` or `valid_until` is set.
+    #[must_use]
+    pub const fn has_validity_window(&self) -> bool {
+        self.valid_from.is_some() || self.valid_until.is_some()
+    }
+
+    /// Returns `true` when `now` falls within the optional `[valid_from, valid_until]` bounds.
+    #[must_use]
+    pub const fn is_valid_at(&self, now: u64) -> bool {
+        if let Some(from) = self.valid_from
+            && now < from
+        {
+            return false;
+        }
+        if let Some(until) = self.valid_until
+            && now > until
+        {
+            return false;
+        }
+        true
+    }
+
     fn validate(&self) -> Result<(), WorldDefinitionError> {
         if self.core != CoreKind::Array {
             return Err(WorldDefinitionError::UnsupportedCore {
@@ -558,7 +610,11 @@ impl<'a> Fields<'a> {
         self.uint_value(self.required(field)?, field)
     }
 
-    fn uint_value(&self, value: &Value, field: &'static str) -> Result<u64, WorldDefinitionError> {
+    const fn uint_value(
+        &self,
+        value: &Value,
+        field: &'static str,
+    ) -> Result<u64, WorldDefinitionError> {
         match value {
             Value::UInt(value) => Ok(*value),
             _ => Err(WorldDefinitionError::Field {
@@ -587,5 +643,72 @@ impl<'a> Fields<'a> {
                 problem: "must be bytes",
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod helper_tests {
+    use super::{
+        ContentId, CoreKind, DIGEST_BYTES, HashProfile, WorldDefinition, WorldDefinitionError,
+    };
+
+    fn sample_definition(
+        version: u64,
+        valid_from: Option<u64>,
+        valid_until: Option<u64>,
+    ) -> Result<WorldDefinition, &'static str> {
+        let profile =
+            HashProfile::from_token("raw-blake3-256").ok_or("missing raw-blake3-256 profile")?;
+        let world_id = ContentId::new(profile, [0x11; DIGEST_BYTES]);
+        let root_ref = ContentId::new(profile, [0x22; DIGEST_BYTES]);
+        Ok(WorldDefinition {
+            world_id,
+            signer_id: "signer-a".to_owned(),
+            signer_key_id: "key-1".to_owned(),
+            core: CoreKind::Array,
+            coordinate_profile: "array-v1".to_owned(),
+            root_ref,
+            presentation_profile: "default-v1".to_owned(),
+            version,
+            parent_definition: (version > 1).then(|| ContentId::new(profile, [0x33; DIGEST_BYTES])),
+            issued_at: 100,
+            valid_from,
+            valid_until,
+            key_history_ref: None,
+        })
+    }
+
+    #[test]
+    fn core_kind_and_error_classification_helpers() {
+        assert!(CoreKind::Array.is_array());
+        assert!(!CoreKind::Array.is_content());
+        assert!(CoreKind::Content.is_content());
+        assert!(!CoreKind::Content.is_array());
+
+        assert!(WorldDefinitionError::TrustDenied.is_trust_error());
+        assert!(!WorldDefinitionError::TrustDenied.is_crypto_error());
+        assert!(WorldDefinitionError::BadSignature.is_crypto_error());
+        assert!(WorldDefinitionError::BadKey.is_crypto_error());
+        assert!(!WorldDefinitionError::BadSignature.is_trust_error());
+        assert!(!WorldDefinitionError::UnsupportedVersion(2).is_crypto_error());
+    }
+
+    #[test]
+    fn world_definition_version_and_validity_window_helpers() -> Result<(), &'static str> {
+        let unbounded = sample_definition(1, None, None)?;
+        assert!(unbounded.is_initial_version());
+        assert!(!unbounded.has_validity_window());
+        assert!(unbounded.is_valid_at(0));
+        assert!(unbounded.is_valid_at(u64::MAX));
+
+        let bounded = sample_definition(2, Some(100), Some(200))?;
+        assert!(!bounded.is_initial_version());
+        assert!(bounded.has_validity_window());
+        assert!(!bounded.is_valid_at(99));
+        assert!(bounded.is_valid_at(100));
+        assert!(bounded.is_valid_at(150));
+        assert!(bounded.is_valid_at(200));
+        assert!(!bounded.is_valid_at(201));
+        Ok(())
     }
 }

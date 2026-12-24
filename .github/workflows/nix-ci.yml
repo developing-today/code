@@ -3,7 +3,7 @@ name: nix ci
 # CI tier policy: see .github/ci-policy.md
 on:
   schedule:
-    # Nightly backstop: the full flake check runs on main + nightly, not PRs.
+    # Nightly backstop: runs on schedule (17 8 * * * UTC) and workflow_dispatch, not push/PRs (see doc/fleet-schedule-registry.md Surface 4).
     - cron: "17 8 * * *"
   workflow_dispatch:
 
@@ -22,9 +22,9 @@ jobs:
   # .opencode/opencode.jsonc) must match the single definitions in
   # home/common/default.nix, or a non-shell launch silently dials
   # the wrong — or an empty — port (#434, #435). Pure bash/grep: no
-  # Nix needed. This copy runs on main/schedule/manual runs; the
-  # dedicated proxy-port-fallbacks.yml runs it on PR events so the
-  # expensive host/flake jobs retain their own triggers.
+  # Nix needed. This copy runs on nightly schedule and workflow_dispatch;
+  # the dedicated proxy-port-fallbacks.yml provides a standalone
+  # workflow_dispatch-only copy without running the expensive host/flake jobs.
   # The same job runs the openclaw unit Wants guard (#2581):
   # generated proxy units must not carry a proxy `Wants` that
   # #2092 deliberately removed, and a clean merge must not be

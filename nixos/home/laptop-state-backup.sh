@@ -16,11 +16,16 @@
 # (~/tools/repo-archive-backup.sh) pattern, no new backup tool. One
 # restic repository per backend, same password everywhere:
 #   local  ~/backups/restic/laptop-state
-#   R2     s3:<cloudflare.r2-endpoint>/supabase-backups/restic-laptop-state
+#   Drive  rclone:backupdrive:R2 Migration (2026-12-21)/supabase-backups/restic-laptop-state
+#          (the dedicated backup Drive, 0x111dev; this leg was the R2
+#          leg until the R2 → Drive migration, phase 2 — the phase-1
+#          copy moved the R2 repository there bit-for-bit, so the
+#          snapshots continue in the same repository)
 #   Drive  rclone:drive:Cloud/backups/restic-laptop-state
+#          (the pre-existing personal-Drive leg, unchanged)
 # Retention per backend, applied ONLY after that backend's backup and
 # check succeed: keep-last 7, keep-daily 7, keep-weekly 4, with prune.
-# The restic password and the R2 credentials are fetched at runtime
+# The restic password is fetched at runtime
 # from Bitwarden Secrets Manager, referenced by key name only and
 # never logged. The restic password reuses the existing
 # restic.repo-archive-password key so no new Bitwarden item is needed;
@@ -40,8 +45,7 @@ set -euo pipefail
 STATE_TAG="laptop-state-daily"
 ROOT="$HOME/backups/restic"
 LOCAL_REPO="$ROOT/laptop-state"
-R2_BUCKET="supabase-backups"
-R2_PREFIX="restic-laptop-state"
+OFFSITE_REPO="rclone:backupdrive:R2 Migration (2026-12-21)/supabase-backups/restic-laptop-state"
 DRIVE_REPO="rclone:drive:Cloud/backups/restic-laptop-state"
 MARKER="$ROOT/.laptop-state-last-success-epoch"
 LOCK="$ROOT/.laptop-state-backup.lock"
@@ -120,13 +124,6 @@ for s in json.load(sys.stdin):
 RESTIC_PASSWORD="$(bws_get restic.repo-archive-password)"
 [ -n "$RESTIC_PASSWORD" ] || fail "restic.repo-archive-password missing in Bitwarden"
 export RESTIC_PASSWORD
-AWS_ACCESS_KEY_ID="$(bws_get cloudflare.r2-backups-access-key-id)"
-AWS_SECRET_ACCESS_KEY="$(bws_get cloudflare.r2-backups-secret-access-key)"
-R2_ENDPOINT="$(bws_get cloudflare.r2-endpoint)"
-[ -n "$AWS_ACCESS_KEY_ID" ] && [ -n "$AWS_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ] ||
-  fail "R2 credentials incomplete in Bitwarden"
-export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_EC2_METADATA_DISABLED=true
-R2_REPO="s3:${R2_ENDPOINT}/${R2_BUCKET}/${R2_PREFIX}"
 
 init_if_needed() { # $1 repo
   if ! "$RESTIC" -r "$1" cat config >/dev/null 2>&1; then
@@ -157,8 +154,8 @@ backup_backend() { # $1 label, $2 repo
 }
 
 backup_backend "local" "$LOCAL_REPO"
-backup_backend "r2" "$R2_REPO"
+backup_backend "drive-backup" "$OFFSITE_REPO"
 backup_backend "drive" "$DRIVE_REPO"
 
 date +%s >"$MARKER"
-log "OK laptop state backed up to local + R2 + Drive (restic dedup; marker $MARKER)"
+log "OK laptop state backed up to local + backup Drive + Drive (restic dedup; marker $MARKER)"

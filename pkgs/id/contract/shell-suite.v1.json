@@ -66,9 +66,9 @@
       "name": "android",
       "session": "sessions/android.jsonl",
       "statement": {
-        "presents": ["event", "module_info", "snapshot", "view"],
+        "presents": ["event", "form_result_status", "module_info", "snapshot", "view"],
         "providers": [],
-        "sends": ["info", "input", "join", "paste", "pointer", "resize"],
+        "sends": ["chat", "form_result", "info", "input", "join", "paste", "pointer", "resize"],
         "workflow": ["join", "pointer", "resize", "paste"]
       }
     }

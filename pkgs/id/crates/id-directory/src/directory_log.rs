@@ -749,8 +749,10 @@ mod tests {
         assert!(clean.is_clean());
         assert_eq!(clean.skipped_count(), 0);
 
-        let damaged = load(&format!("{text}{{bad json
-"));
+        let damaged = load(&format!(
+            "{text}{{bad json
+"
+        ));
         assert!(!damaged.is_clean());
         assert_eq!(damaged.skipped_count(), 1);
 

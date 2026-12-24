@@ -447,6 +447,9 @@ export class UserDO {
   /** Bridge sessions live in this instance, by socket. Empty after
    * an eviction: a socket missing here is rebuilt from its row. */
   private liveSessions = new Map<WsSocketLike, HibernatingTransport>();
+  /** Each live session's heads version when it last wrote its sync
+   * watermark (#30258). In memory: a woken object writes once more. */
+  private settledHeads = new Map<string, string>();
 
   private env: Env;
   /** The registry stamp this object last verified (#29625). */
@@ -1849,19 +1852,30 @@ export class UserDO {
           if (snapshot.closed) {
             coord.end(attachment.irohHex, attachment.sid);
           } else {
-            const record = (heads: SyncWatermark[]) => {
-              if (coord.get(attachment.irohHex)?.session_id === attachment.sid) {
-                coord.advance(attachment.irohHex, attachment.sid, heads);
-              } else {
-                coord.own(attachment.irohHex, attachment.sid, heads);
-              }
-            };
-            // A D1-resident log answers asynchronously; the watermark
-            // is recorded when the heads arrive. A failed read leaves
-            // the previous watermark, which only resumes from earlier.
-            const heads = events.heads();
-            if (heads instanceof Promise) heads.then(record, () => {});
-            else record(heads);
+            const owned = coord.ownerOf(attachment.irohHex) === attachment.sid;
+            // The watermark holds every author's head, so it is
+            // rewritten only when the heads changed since this session
+            // last wrote it; otherwise the session is only kept alive
+            // (#30258). A woken object has no record and writes once.
+            const version = log.residency === "do" ? log.store.headsVersion() : null;
+            if (owned && version !== null && this.settledHeads.get(attachment.sid) === version) {
+              coord.touch(attachment.irohHex, attachment.sid);
+            } else {
+              const record = (heads: SyncWatermark[]) => {
+                if (owned) {
+                  coord.advance(attachment.irohHex, attachment.sid, heads);
+                } else {
+                  coord.own(attachment.irohHex, attachment.sid, heads);
+                }
+                if (version !== null) this.settledHeads.set(attachment.sid, version);
+              };
+              // A D1-resident log answers asynchronously; the watermark
+              // is recorded when the heads arrive. A failed read leaves
+              // the previous watermark, which only resumes from earlier.
+              const heads = events.heads();
+              if (heads instanceof Promise) heads.then(record, () => {});
+              else record(heads);
+            }
           }
         }
         this.saveBridgeSession(attachment.sid, snapshot);
@@ -1914,6 +1928,7 @@ export class UserDO {
 
   private forgetBridgeSession(socket: WsSocketLike, sid: string | null): void {
     this.liveSessions.delete(socket);
+    if (sid !== null) this.settledHeads.delete(sid);
     if (sid !== null) {
       const stateRows = this.state.storage.sql
         .exec("SELECT state FROM bridge_ws_sessions WHERE sid = ?", sid)
@@ -2263,7 +2278,7 @@ export class UserDO {
           {
             committed: true,
             pendingDelivery: (await store.waitingCount()) > 0,
-            acceptedBy: (await store.heads()).some((h) => h.next_seq > 0) ? bindingId : null,
+            acceptedBy: (await store.hasAppliedChain()) ? bindingId : null,
             retainedUntil: null,
           },
           new Date().toISOString(),
@@ -2374,7 +2389,11 @@ export class UserDO {
               // batch's authors only (#29956), and is spared every
               // author's chain on every batch.
               heads: batchHeadsOnly ? await store.heads([...batchAuthors]) : await store.heads(),
-              conflicts: await store.conflictReports(),
+              // And their conflicts alone (#30230); a push without the
+              // header still gets every fork's report.
+              conflicts: batchHeadsOnly
+                ? await store.conflictReports([...batchAuthors])
+                : await store.conflictReports(),
             });
           }),
         );
