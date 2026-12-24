@@ -258,14 +258,28 @@ public final class DownloadPolicyTest {
         assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(escapedKey).kind);
         String semiSep = "{\"op\":\"saveDataUrl\";\"id\":13;\"dataUrl\":\"data:text/plain," + pad + "\"}";
         assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(semiSep).kind);
-        String blockCommentDesync = "{\"op\":\"saveDataUrl\",\"id\":14,\"x\":/* \" */\"data:text/plain," + pad + "\",\"op\":\"start\"}";
-        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(blockCommentDesync).kind);
-        String lineCommentDesync = "{\"op\":\"saveDataUrl\",\"id\":15,\"x\":// \"\n\"data:text/plain," + pad + "\",\"op\":\"start\"}";
-        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(lineCommentDesync).kind);
-        String hashCommentDesync = "{\"op\":\"saveDataUrl\",\"id\":16,\"x\":# \"\n\"data:text/plain," + pad + "\",\"op\":\"start\"}";
-        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(hashCommentDesync).kind);
-        String singleQuoteDesync = "{\"op\":\"saveDataUrl\",\"id\":17,\"x\":'a\"b',\"dataUrl\":\"data:text/plain," + pad + "\",\"op\":\"start\"}";
-        assertEquals(DownloadBridgeProtocol.Kind.INVALID, DownloadBridgeProtocol.parse(singleQuoteDesync).kind);
+        // Comment and single-quote tokens with paired unescaped quotes and no duplicate op key must be
+        // rejected pre-DOM by the comment/single-quote guard (not by quote imbalance or duplicate op).
+        String blockCommentDesync = "{\"op\":\"saveDataUrl\",\"id\":14,\"x\":/* \" */\"a\"/* \" */,\"dataUrl\":\"data:text/plain," + pad + "\"}";
+        DownloadBridgeProtocol.BridgeMessage blockRes = DownloadBridgeProtocol.parse(blockCommentDesync);
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, blockRes.kind);
+        assertEquals(0, blockRes.id);
+        assertEquals("Download message exceeds size limit.", blockRes.error);
+        String lineCommentDesync = "{\"op\":\"saveDataUrl\",\"id\":15,\"x\":// \"\n\"a\"// \"\n,\"dataUrl\":\"data:text/plain," + pad + "\"}";
+        DownloadBridgeProtocol.BridgeMessage lineRes = DownloadBridgeProtocol.parse(lineCommentDesync);
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, lineRes.kind);
+        assertEquals(0, lineRes.id);
+        assertEquals("Download message exceeds size limit.", lineRes.error);
+        String hashCommentDesync = "{\"op\":\"saveDataUrl\",\"id\":16,\"x\":# \"\n\"a\"# \"\n,\"dataUrl\":\"data:text/plain," + pad + "\"}";
+        DownloadBridgeProtocol.BridgeMessage hashRes = DownloadBridgeProtocol.parse(hashCommentDesync);
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, hashRes.kind);
+        assertEquals(0, hashRes.id);
+        assertEquals("Download message exceeds size limit.", hashRes.error);
+        String singleQuoteDesync = "{\"op\":\"saveDataUrl\",\"id\":17,\"x\":['a\"b','c\"d'],\"dataUrl\":\"data:text/plain," + pad + "\"}";
+        DownloadBridgeProtocol.BridgeMessage quoteRes = DownloadBridgeProtocol.parse(singleQuoteDesync);
+        assertEquals(DownloadBridgeProtocol.Kind.INVALID, quoteRes.kind);
+        assertEquals(0, quoteRes.id);
+        assertEquals("Download message exceeds size limit.", quoteRes.error);
 
         // Valid oversize saveDataUrl with leading header still parses.
         String bigDataUrl = "{\"op\":\"saveDataUrl\",\"id\":9,\"name\":\"big.txt\",\"dataUrl\":\"data:text/plain,"
