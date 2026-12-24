@@ -14,10 +14,12 @@ struct MapRegistry {
 
 impl ManifestRegistry for MapRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
-        self.manifests.get(manifest_hash).map(|(m, deps)| RegistryEntry {
-            manifest: m,
-            dependencies: deps.as_slice(),
-        })
+        self.manifests
+            .get(manifest_hash)
+            .map(|(m, deps)| RegistryEntry {
+                manifest: m,
+                dependencies: deps.as_slice(),
+            })
     }
 }
 
@@ -35,7 +37,10 @@ fn resolves_acyclic_dependency_closure() {
         "h-root".to_owned(),
         (pure_manifest("root", "h-root"), vec!["h-leaf".to_owned()]),
     );
-    manifests.insert("h-leaf".to_owned(), (pure_manifest("leaf", "h-leaf"), Vec::new()));
+    manifests.insert(
+        "h-leaf".to_owned(),
+        (pure_manifest("leaf", "h-leaf"), Vec::new()),
+    );
     let reg = MapRegistry { manifests };
 
     let req = ImportRequest {

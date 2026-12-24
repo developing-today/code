@@ -22,7 +22,10 @@ fn governance_scopes_roles_bits_and_attenuation() {
     // Attenuation is delegation now: the holder must carry DELEGATE
     // (governance.rs `attenuate`); a plain FLAG|HIDE holder cannot attenuate.
     let delegating = pair.union(GovernanceScopes::DELEGATE);
-    assert_eq!(delegating.attenuate(GovernanceScopes::FLAG), Some(GovernanceScopes::FLAG));
+    assert_eq!(
+        delegating.attenuate(GovernanceScopes::FLAG),
+        Some(GovernanceScopes::FLAG)
+    );
     assert_eq!(delegating.attenuate(GovernanceScopes::EXPEL), None);
     assert_eq!(pair.attenuate(GovernanceScopes::FLAG), None);
     assert_eq!(pair.intersect(GovernanceScopes::MODERATION), pair);

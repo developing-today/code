@@ -35,6 +35,10 @@ to 9.
   back to exactly the same text. Any other text, including a tape with a key
   the game would ignore, returns `Err(Refused)`, so a game falls back to its
   fresh start with `?? init(0)`.
+- `Tape.write_seed(tag, seed, keys)` and
+  `Tape.replay_seed(text, tag, { seeds, budget }, start, step, snapshot)` are
+  the same pair for a save with no level digit. `start` then takes only the
+  seed.
 
 ## Record
 
