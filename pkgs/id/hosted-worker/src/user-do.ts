@@ -2769,7 +2769,12 @@ export class UserDO {
             .toArray();
           const priorBytes = prior.length === 0 ? 0 : Number(prior[0].n);
           if (prior.length === 0) {
-            const keyCount = Number(this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0);
+            // The trigger-kept meter's count (#29945), not a count of
+            // every key on every new one.
+            const meter = readUsageMeter(this.state.storage.sql);
+            const keyCount =
+              meter?.kvCount ??
+              Number(this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0);
             if (keyCount >= 65536) {
               throw new FailClosed(409, "kv_key_limit", "maximum KV key count (65536) reached");
             }
