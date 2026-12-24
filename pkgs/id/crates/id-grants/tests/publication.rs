@@ -235,3 +235,35 @@ fn the_publish_copy_states_the_boundary() {
     );
     assert_eq!(UNLISTED_LABEL, "anyone with the link");
 }
+
+#[test]
+fn share_id_parse_and_deserialize_enforce_canonical_64_lowercase_hex() {
+    let minted = share(0xab);
+    assert_eq!(ShareId::parse(minted.as_str()), Some(minted.clone()));
+    let json = serde_json::to_string(&minted).unwrap();
+    let roundtrip: ShareId = serde_json::from_str(&json).unwrap();
+    assert_eq!(roundtrip, minted);
+
+    let invalid = [
+        String::new(),
+        "abcd".to_owned(),
+        "a".repeat(63),
+        "a".repeat(65),
+        "A".repeat(64),
+        format!(" {} ", "a".repeat(64)),
+        "../etc/passwd".to_owned(),
+        format!("{}\n", "a".repeat(63)),
+        format!("{}g", "a".repeat(63)),
+    ];
+    for bad in &invalid {
+        assert_eq!(ShareId::parse(bad), None, "parse should reject {bad:?}");
+        let encoded = serde_json::to_string(bad).unwrap();
+        assert!(
+            serde_json::from_str::<ShareId>(&encoded).is_err(),
+            "deserialize should reject {bad:?}"
+        );
+    }
+
+    let bad_entry = r#"{"share":"../escape","title":"t","description":"d"}"#;
+    assert!(serde_json::from_str::<id_grants::ListingEntry>(bad_entry).is_err());
+}
