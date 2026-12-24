@@ -298,11 +298,12 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
          .id-status-bar{{border-top:1px solid #30363d;padding:0.5rem;font-family:monospace;font-size:0.85rem}}\
          a{{color:#58a6ff}}button{{background:#21262d;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:0.35rem 0.7rem;cursor:pointer}}\
          a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{{outline:3px solid #58a6ff;outline-offset:3px}}\
-         button{{min-inline-size:24px;min-block-size:24px}}\
+         button,input,select,textarea,summary{{min-inline-size:24px;min-block-size:24px}}\
          @media (forced-colors:active){{:focus-visible{{outline-color:Highlight}}button{{border-color:ButtonText}}}}\
          @media (prefers-reduced-motion:reduce){{html{{scroll-behavior:auto}}main[data-id-surface],main[data-id-surface] *{{animation:none;transition:none;scroll-behavior:auto}}}}\
+         .id-skip-link{{position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden}}.id-skip-link:focus-visible{{position:static;width:auto;height:auto;overflow:visible}}\
          table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #30363d;padding:0.35rem 0.5rem}}</style>\n\
-         </head>\n<body>\n<main data-id-surface=\"semantic-native\">\n{}\n</main>\n{}\n</body>\n</html>\n",
+         </head>\n<body>\n<a class=\"id-skip-link\" href=\"#id-main\">Skip to main content</a>\n<main id=\"id-main\" tabindex=\"-1\" data-id-surface=\"semantic-native\">\n{}\n</main>\n{}\n</body>\n</html>\n",
         escape_html(&doc.title),
         body,
         embed_script,
@@ -485,11 +486,27 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 }
             }
             "image" => {
-                let alt = attrs.get("alt").map(String::as_str).unwrap_or("image");
+                // WCAG 2.2 AA (#22028): a decorative image is hidden from
+                // assistive tech with empty alt; a missing alt is also
+                // empty rather than the useless literal "image", which
+                // screen readers would announce for every such image.
+                let decorative = attrs
+                    .get("decorative")
+                    .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+                let alt = if decorative {
+                    ""
+                } else {
+                    attrs.get("alt").map(String::as_str).unwrap_or("")
+                };
                 if let Some(src) = attrs.get("src").and_then(|u| sanitize_url(u)) {
+                    let hidden = if decorative {
+                        " aria-hidden=\"true\""
+                    } else {
+                        ""
+                    };
                     let _ = write!(
                         out,
-                        "<img src=\"{}\" alt=\"{}\">",
+                        "<img src=\"{}\" alt=\"{}\"{hidden}>",
                         escape_html(&src),
                         escape_html(alt)
                     );
@@ -542,19 +559,24 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 out.push_str("</tr>");
             }
             "cell" => {
-                let tag = if attrs.get("kind").map(String::as_str) == Some("header") {
-                    "th"
+                // #22028: header cells carry scope so assistive tech
+                // associates them with their column (WCAG 1.3.1).
+                if attrs.get("kind").map(String::as_str) == Some("header") {
+                    out.push_str("<th scope=\"col\">");
                 } else {
-                    "td"
-                };
-                let _ = write!(out, "<{tag}>");
+                    out.push_str("<td>");
+                }
                 if let Some(t) = text {
                     out.push_str(&escape_html(t));
                 }
                 for child in children {
                     lower_html_node(child, opts, out);
                 }
-                let _ = write!(out, "</{tag}>");
+                if attrs.get("kind").map(String::as_str) == Some("header") {
+                    out.push_str("</th>");
+                } else {
+                    out.push_str("</td>");
+                }
             }
             "split" => {
                 // The wire attribute is `dir` (`Ui.split`, `id-core` layout);
@@ -983,7 +1005,12 @@ fn sparkline_polyline(points: &[f64], lo: f64, hi: f64) -> String {
 }
 
 fn strip_ctrl(s: &str) -> String {
-    s.chars().filter(|&c| !c.is_control() || c == ' ').collect()
+    // Terminal/Gopher/Gemini text goes through here, not escape_html:
+    // BiDi embedding/override/isolate controls are format characters,
+    // not is_control(), so they need the same explicit strip (#22028).
+    s.chars()
+        .filter(|&c| (!c.is_control() || c == ' ') && !is_directional_formatting(c))
+        .collect()
 }
 
 fn flatten_text(node: &SemanticDocNode, out: &mut String) {
@@ -1563,11 +1590,18 @@ mod tests {
         let full = lower_semantic_html(&doc, &HtmlLowerOptions::default());
         assert!(full.contains("button:focus-visible"));
         assert!(full.contains("outline:3px solid"));
-        assert!(full.contains("button{min-inline-size:24px;min-block-size:24px}"));
+        assert!(full.contains(
+            "button,input,select,textarea,summary{min-inline-size:24px;min-block-size:24px}"
+        ));
         assert!(full.contains("@media (forced-colors:active)"));
         assert!(full.contains("outline-color:Highlight"));
         assert!(full.contains("@media (prefers-reduced-motion:reduce)"));
         assert!(full.contains("animation:none;transition:none;scroll-behavior:auto"));
+        assert!(
+            full.contains("<a class=\"id-skip-link\" href=\"#id-main\">Skip to main content</a>")
+        );
+        assert!(full.contains("<main id=\"id-main\" tabindex=\"-1\""));
+        assert!(full.contains(".id-skip-link:focus-visible"));
         assert!(full.contains("New Topic"));
 
         let fragment = lower_semantic_html(
@@ -1579,6 +1613,7 @@ mod tests {
         );
         assert!(fragment.contains("New Topic"));
         assert!(!fragment.contains("<style>"));
+        assert!(!fragment.contains("id-skip-link"));
     }
 
     #[test]
@@ -1612,6 +1647,87 @@ mod tests {
     }
 
     #[test]
+    fn native_html_image_alt_decorative_and_missing() {
+        // #22028: decorative images get empty alt + aria-hidden even when
+        // an alt attr is present; missing alt is empty, never "image";
+        // a real alt passes through.
+        let image = |attrs: BTreeMap<String, String>| SemanticDocNode::Element {
+            kind: "image".into(),
+            attrs,
+            text: None,
+            children: vec![],
+        };
+        let doc = SemanticDoc {
+            title: "Gallery".into(),
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    image(BTreeMap::from([
+                        ("src".into(), "https://example.com/a.png".into()),
+                        ("alt".into(), "A cat".into()),
+                    ])),
+                    image(BTreeMap::from([
+                        ("src".into(), "https://example.com/b.png".into()),
+                        ("alt".into(), "Divider".into()),
+                        ("decorative".into(), "true".into()),
+                    ])),
+                    image(BTreeMap::from([(
+                        "src".into(),
+                        "https://example.com/c.png".into(),
+                    )])),
+                ],
+            },
+            actions: vec![],
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(
+            html.contains("<img src=\"https://example.com/a.png\" alt=\"A cat\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<img src=\"https://example.com/b.png\" alt=\"\" aria-hidden=\"true\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<img src=\"https://example.com/c.png\" alt=\"\">"),
+            "{html}"
+        );
+        assert!(!html.contains("alt=\"image\""), "{html}");
+    }
+
+    #[test]
+    fn native_html_table_header_cells_carry_scope() {
+        // #22028: a header cell without scope leaves its column
+        // unassociated for assistive tech (WCAG 1.3.1).
+        let cell = |kind: &str, text: &str| SemanticDocNode::Element {
+            kind: "cell".into(),
+            attrs: BTreeMap::from([("kind".into(), kind.into())]),
+            text: Some(text.into()),
+            children: vec![],
+        };
+        let doc = SemanticDoc {
+            title: "Scores".into(),
+            root: SemanticDocNode::Element {
+                kind: "table".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![SemanticDocNode::Element {
+                    kind: "row".into(),
+                    attrs: BTreeMap::new(),
+                    text: None,
+                    children: vec![cell("header", "Name"), cell("data", "Ada")],
+                }],
+            },
+            actions: vec![],
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains("<th scope=\"col\">Name</th>"), "{html}");
+        assert!(html.contains("<td>Ada</td>"), "{html}");
+    }
+
+    #[test]
     fn native_html_strips_bidi_controls_from_text_and_attributes() {
         // Every BiDi embedding/override/isolate control is removed, while
         // the surrounding visible text is preserved verbatim.
@@ -1620,10 +1736,13 @@ mod tests {
             '\u{2068}', '\u{2069}',
         ] {
             assert_eq!(escape_html(&format!("a{ch}b")), "ab", "U+{:04X}", ch as u32);
+            // The terminal/Gopher/Gemini stripper must agree (#22028).
+            assert_eq!(strip_ctrl(&format!("a{ch}b")), "ab", "U+{:04X}", ch as u32);
         }
         // Ordinary directional text (Hebrew letters) is not a control and
         // must pass through untouched.
         assert_eq!(escape_html("שלום"), "שלום");
+        assert_eq!(strip_ctrl("שלום"), "שלום");
 
         let doc = SemanticDoc {
             title: "For\u{202E}um".into(),

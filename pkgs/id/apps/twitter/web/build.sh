@@ -13,3 +13,5 @@ wasm-tools strip twitter-web.wasm -o twitter-web.wasm.s
 mv twitter-web.wasm.s twitter-web.wasm
 wasm-tools validate twitter-web.wasm
 echo "Built twitter-web.wasm (standalone roc-web-wasm module)"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget twitter twitter-web.wasm

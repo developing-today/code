@@ -8,8 +8,7 @@ For spectators or archives, use `HiddenView.concealed` explicitly. For custom se
 Each row is `Visible(cards)` or `Redacted(count)`, in original seat order. Counts
 are public by design; use a different projection if hand sizes are secret.
 Bind the seat from trusted session state before projection, and serialize only the
-projected view. This helper does not authenticate viewers, verify commitments,
-or enable ABI v2.
+projected view. This helper does not authenticate viewers or enable ABI v2.
 
 From `pkgs/id`, run `roc test packages/id-hidden-view/tests/package.roc` with
 the pinned compiler. The external fixture checks that changing hidden cards (but
@@ -28,3 +27,22 @@ Inspection helpers operate directly on projected outputs without touching the
 unredacted model: `HiddenView.hand_len`, `HiddenView.is_visible`, and
 `HiddenView.visible_cards` inspect `Hand(a)` rows; `HiddenView.visible_slots`
 and `HiddenView.count_face_up` inspect `List(Slot(a))` rows.
+
+For callers toggling between own-hand and others-only visibility dynamically,
+`HiddenView.project(viewer, hands, reveal_own)` is the underlying helper behind
+`own_only` (`reveal_own = Bool.True`) and `others_only`
+(`reveal_own = Bool.False`), redacting all hands when `viewer` is out of range.
+The module exposes two polymorphic row/slot types:
+`Hand(a) : [Visible(List(a)), Redacted(U64)]` and
+`Slot(a) : [FaceUp(a), FaceDown]`.
+
+## Commitments
+
+`HiddenView.commit(salt, payload, hash)` publishes a digest of a secret
+payload (a deck order, a placement) before play; `verify_commitment`
+checks the reveal. The caller supplies the hash — id-hash
+`Sha256.digest_bytes` fits the `List(U8) -> List(U8)` shape — so this
+package stays zero-dependency. Salt and payload are length-prefixed
+before hashing, so shifting bytes across the salt/payload boundary
+cannot forge a reveal. Keep the salt unpredictable and secret until
+reveal; an empty salt commits to a guessable payload.

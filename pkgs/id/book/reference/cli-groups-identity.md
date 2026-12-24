@@ -351,10 +351,10 @@ Prints a document's blob bytes, by document event ID. It resolves the `document.
 id doc content <DOCUMENT> [OUTPUT]
 ```
 
-| Flag         | Argument          | Default             | Meaning                                                            |
-| ------------ | ----------------- | ------------------- | ------------------------------------------------------------------ |
-| `<DOCUMENT>` | event ID          | required positional | The document's event ID, as `publish` printed it.                  |
-| `[OUTPUT]`   | file path, or `-` | `-` (stdout)        | Output path, or `-` for stdout.                                    |
+| Flag         | Argument          | Default             | Meaning                                                                                             |
+| ------------ | ----------------- | ------------------- | --------------------------------------------------------------------------------------------------- |
+| `<DOCUMENT>` | event ID          | required positional | The document's event ID, as `publish` printed it.                                                   |
+| `[OUTPUT]`   | file path, or `-` | `-` (stdout)        | Output path, or `-` for stdout.                                                                     |
 | `--json`     | switch            | off                 | Parent flag: accepted by clap, but ignored by `doc content` (raw blob bytes are written unchanged). |
 
 Example — write a toy document back out to a file, and to stdout:
@@ -722,12 +722,12 @@ Failures: none specific to this subcommand beyond the common exit behaviour.
 
 Moves events between the local event store (the global `--event-store`) and your store on a hosted ID instance, over the signed-object bridge. Every request carries a fresh proof signed by the ID key your binding names, so the key file must be the one you bound. Each action takes the same target flags:
 
-| Flag         | Argument | Default                            | Meaning                                                                                       |
-| ------------ | -------- | ---------------------------------- | --------------------------------------------------------------------------------------------- |
+| Flag         | Argument | Default                            | Meaning                                                                                                |
+| ------------ | -------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `--url`      | URL      | `ID_HOSTED_URL`, else required     | The instance's front-door origin. `http://` is accepted only for `localhost`, `127.0.0.1`, or `[::1]`. |
-| `--binding`  | hex      | `ID_HOSTED_BINDING`, else required | Your binding id: 32 lowercase hex characters.                                                 |
-| `--key-file` | path     | this node's key file               | The key file holding the ID key the binding names. A missing file fails; no key is generated. |
-| `--json`     | switch   | off                                | Parent flag: print one JSON object instead of lines.                                          |
+| `--binding`  | hex      | `ID_HOSTED_BINDING`, else required | Your binding id: 32 lowercase hex characters.                                                          |
+| `--key-file` | path     | this node's key file               | The key file holding the ID key the binding names. A missing file fails; no key is generated.          |
+| `--json`     | switch   | off                                | Parent flag: print one JSON object instead of lines.                                                   |
 
 ### `hosted heads`
 
@@ -747,13 +747,18 @@ id hosted push --url https://id.example --binding <HEX>
 
 ### `hosted pull`
 
-Reads everything the hosted store holds past the local heads, page by page, and ingests it into the local event store.
+Reads everything the hosted store holds that the local store lacks and ingests it into the local event store. By default it resumes from this node's consumer group on the hosted log (#29679): one poll reads the entries after the group's last commit, and the group commits each batch only after the local store holds it, so a pull reads only what is new. The first pull, or one the log cannot serve, reads past the local heads author by author instead; the first such pull also creates the group, so the next pull uses the log.
 
 ```
-id hosted pull --url https://id.example --binding <HEX>
+id hosted pull --url https://id.example --binding <HEX> [--log-group <NAME> | --per-author]
 ```
 
-`push` and `pull` print one line, `<push|pull> events=<N> calls=<N> accepted=<N> duplicate=<N> waiting=<N> forks=<N> refused=<N>`, then one `refused <reason>: <message>` line per refused event.
+| Flag           | Argument | Default                               | Meaning                                                                                         |
+| -------------- | -------- | ------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `--log-group`  | name     | `peer:` and the ID key's first 16 hex | The consumer group to resume from: lowercase letters, digits and `:._-`, 64 characters at most. |
+| `--per-author` | switch   | off                                   | Skip the log and read past the local heads author by author.                                    |
+
+`push` and `pull` print one line, `<push|pull> events=<N> calls=<N> accepted=<N> duplicate=<N> waiting=<N> forks=<N> refused=<N>`, then one `refused <reason>: <message>` line per refused event. `pull` then prints `pull-path log committed=<N>`, or `pull-path per-author reason=<WHY>`, where the reason is `new_group`, `log_not_ready`, `group_busy`, `no_log_routes` or `requested`. With `--json`, `pull` adds `path`, `log_committed` and `fallback` to its object.
 
 ### `hosted sync`
 
@@ -778,6 +783,16 @@ id hosted custody --url https://id.example --binding <HEX>
 ```
 
 Prints `custody binding=<HEX> saved=<N> pending=<N> accepted=<N> retained-until=<N> refused=<N>` followed by one `item id=<ID> state=<STATE> peer=<PEER|->` line per tracked record, or pretty-printed JSON with `--json`.
+
+### `hosted export`
+
+Exports everything the hosted store holds (#29830): every signed object and every blob the objects cite, read a page at a time so a store of any size can leave. It writes `objects.json` (the objects in the `ExportObject` wire shape, sorted by hash) and one file per cited blob under `blobs/`, named by its SHA-256, into `--out`. If the store changes between pages, the export starts again, up to three times. Every object and blob is checked against its hash.
+
+```
+id hosted export --url https://id.example --binding <HEX> --out <DIR>
+```
+
+Prints `export objects=<N> blobs=<N> watermark=<N> pages=<N> out=<DIR>`, or one JSON object with `--json`. Fails, exit `1`, if `--out` already holds an `objects.json`, or if the store keeps changing.
 
 Failures: a wrong key or binding fails with the instance's error; an invalid `--direction` fails with `invalid --direction `<value>`; expected push|pull|both`, exit `1`; any refused event in `push`, `pull`, or `sync` fails the command, exit `1`, after the summary prints, so a script never mistakes a partial transfer for a complete one.
 
@@ -1563,10 +1578,10 @@ Lists the petnames one owner gave, read-only, from a `petnames.jsonl` journal. P
 id petname list --file <PATH> --owner <ACCOUNT> [--json]
 ```
 
-| Flag      | Argument          | Default      | Meaning                                                                                         |
-| --------- | ----------------- | ------------ | ----------------------------------------------------------------------------------------------- |
-| `--file`  | path              | — (required) | The `petnames.jsonl` journal to read.                                                           |
-| `--owner` | 64 hex characters | — (required) | The owner whose petnames to list.                                                               |
+| Flag      | Argument          | Default      | Meaning                                                                                        |
+| --------- | ----------------- | ------------ | ---------------------------------------------------------------------------------------------- |
+| `--file`  | path              | — (required) | The `petnames.jsonl` journal to read.                                                          |
+| `--owner` | 64 hex characters | — (required) | The owner whose petnames to list.                                                              |
 | `--json`  | switch            | off          | Parent flag: print one JSON array of `{"account": ..., "name": ...}` objects instead of lines. |
 
 ## `moderation`

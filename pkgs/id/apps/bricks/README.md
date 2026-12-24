@@ -31,11 +31,15 @@ broken bricks, or a ball off the court) restores a new game.
 
 ## Platforms, build, and test
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
+`app.toml` declares `id = "bricks"` (`version = "0.1.0"`, `primary_genre = "arcade"`,
+`genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`,
+`[interfaces.web] mode = "adapter"`, `route = "/bricks"`),
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
 (`default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/bricks-web.wasm"`,
-`purity = "impure"`, `permissions = ["time.tick"]`). All 27 `expect` tests live in
-`game/Game.roc` (`stdio/main.roc` is present; a standalone `stdio/build.sh` script is not
-checked in yet).
+`purity = "impure"`, `permissions = ["time.tick"]`). `game/Game.roc` emits
+`wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"` and
+contains all 27 `expect` tests (`stdio/main.roc` is present; a standalone
+`stdio/build.sh` script is not checked in yet).
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)

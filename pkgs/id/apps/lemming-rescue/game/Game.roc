@@ -283,7 +283,7 @@ tick = |m| {
 
 ## A run that has used every input slot ends.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 ## Picks the next (d) or previous (a) lemming still on the field.
 select : Model, Str -> Model

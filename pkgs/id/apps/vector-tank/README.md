@@ -58,12 +58,12 @@ snapshot restores a fresh game instead.
 
 ## Platforms & Manifest
 
-Declared in `app.toml` (web route `/vector-tank`):
+Declared in `app.toml` (`id = "vector-tank"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, web route `/vector-tank`):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/vector-tank-web.wasm"`
-- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` subscribes to `time.tick:200` while `m.phase == "play"`)
-- **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh`
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:200` while `m.phase == "play"` and emits `{"v":1,"subscribe":[],"requests":[]}` otherwise)
+- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 17 `expect` checks in `game/Game.roc`
 
 ## Tests
 

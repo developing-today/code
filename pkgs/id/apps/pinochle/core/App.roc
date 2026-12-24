@@ -4,6 +4,8 @@ import lib.RocJson
 import rng.Rng
 import lib.RocText
 import lib.RocList
+import cards.Cards
+import kit.Panel
 
 ## pinochle: four-seat partnership Pinochle with the 48-card pinochle deck,
 ## an auction, meld scoring, twelve tricks with trump and counters, played
@@ -230,18 +232,7 @@ deck : List(U64)
 deck = List.concat(seq(24), seq(24))
 
 shuffled : U64, U64 -> List(U64)
-shuffled = |seed, hand_no| {
-    start = { left: deck, out: [], rng: Rng.step(seed * 2654435761 + hand_no * 40503 + 1234) }
-    done_shuffle = List.fold(deck, start, |acc, _| {
-        next = Rng.step(acc.rng)
-        n = List.len(acc.left)
-        pick = (next / 1024) % n
-        c = List.get(acc.left, pick) ?? 0
-        rest = List.concat(List.take_first(acc.left, pick), List.drop_first(acc.left, pick + 1))
-        { left: rest, out: List.append(acc.out, c), rng: next }
-    })
-    done_shuffle.out
-}
+shuffled = |seed, hand_no| Cards.draw_order(deck, Rng.step(seed * 2654435761 + hand_no * 40503 + 1234)).deck
 
 hand_text : List(U64) -> Str
 hand_text = |cards| if List.is_empty(cards) { "(empty)" } else { Str.join_with(List.map(cards, card_name), " ") }
@@ -703,10 +694,7 @@ layout = |model, width, height| {
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
-    body = List.map(projection(model, model.viewer), |l| "  ${l}")
-    Line.format_lines(List.append(List.prepend(body, status_line(model)), model.last_msg))
-}
+stdio_view = |model| Panel.table_text(status_line(model), projection(model, model.viewer), model.last_msg)
 
 # --- Records, snapshot, restore ------------------------------------------------
 

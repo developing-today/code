@@ -350,6 +350,9 @@ pub fn validate_label(label: &str) -> Result<(), ThinWireError> {
     if label.is_empty() || label.len() > THIN_MAX_LABEL_BYTES {
         return Err(ThinWireError::Invalid("label length out of bounds"));
     }
+    if label.trim().is_empty() {
+        return Err(ThinWireError::Invalid("label must not be whitespace-only"));
+    }
     if label.chars().any(is_forbidden_id_char) {
         return Err(ThinWireError::Invalid("label has invalid chars"));
     }
@@ -1325,5 +1328,13 @@ mod tests {
             assert!(validate_room_id(&bad).is_err(), "room_id allowed {ch:?}");
             assert!(validate_label(&bad).is_err(), "label allowed {ch:?}");
         }
+
+        for blank in [" ", "   ", "\u{00a0}", "\u{2003}"] {
+            assert_eq!(
+                validate_label(blank),
+                Err(ThinWireError::Invalid("label must not be whitespace-only"))
+            );
+        }
+        assert!(validate_label("Alice Smith").is_ok());
     }
 }
