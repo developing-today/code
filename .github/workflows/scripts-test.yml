@@ -40,6 +40,9 @@ jobs:
       - name: Run lane CD helper tests (#902 #1248 #1340 #1191)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_lane_cd_helpers.py' -v
+      - name: Run lane CY helper tests (#4604 #5685 #6759 #8575)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_cy_helpers.py' -v
       - name: Run installer symlink-anchor tests (#24251)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_install_units_symlink_anchor.py' -v
@@ -617,6 +620,13 @@ jobs:
           bash pkgs/id/android/check-android-shell.sh
           test -f .github/scripts/id-android-guards.test.sh
           bash .github/scripts/id-android-guards.test.sh
+
+      - name: Run spanmetrics/pg-stat/topology/pg-trgm tests (#26476 #26477 #26499 #26501 lane-CV)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_spanmetrics_cardinality_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_stat_statements_eviction_check.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_topology_spread_lint.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_trgm_threshold_guard.py' -v
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"
