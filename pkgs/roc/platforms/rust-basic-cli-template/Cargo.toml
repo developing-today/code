@@ -4,6 +4,9 @@ members = ["crates/roc_host", "crates/roc_host_lib", "crates/roc_host_bin"]
 
 [profile.release]
 lto = true
+# Explicit (#27331): release wraps on integer overflow while
+# tests panic; the divergence is chosen, not inherited.
+overflow-checks = false
 strip = "debuginfo"
 # Enabling this triggered a segmentation fault (see issue github.com/roc-lang/roc/issues/6121).
 # That issue is notoriously fickle, so disableing this may just happen to shuffle the code enough to avoid it.
