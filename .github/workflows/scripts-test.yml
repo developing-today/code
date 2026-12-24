@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run flecs-index/dense-export/atlas-quote/wasm-facade tests (#24348 #24344 #24341 #22774 lane-IF)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_flecs_relationship_index.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dense_slot_export.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_atlas_quote_card.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_wasm_tick_facade.py' -v
+          python3 scripts/flecs_relationship_index.py
+          python3 scripts/dense_slot_export.py
+          python3 scripts/atlas_quote_card.py
+          python3 scripts/wasm_tick_facade.py
       - name: Run voice-env/parked-revalidation/push-subscription/dispatch-saturation tests (#28813 #16006 #14048 #19567 lane-IH)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_voice_env_guard.py' -v
