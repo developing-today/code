@@ -533,14 +533,13 @@ impl MigrationRecord {
         if lease_ttl_ms == 0 {
             return Err(MigrationError::ZeroLeaseTtl);
         }
-        if let Some(lease) = &self.lease {
-            if lease.is_live(now_ms) && lease.holder != holder {
+        if let Some(lease) = &self.lease
+            && lease.is_live(now_ms) && lease.holder != holder {
                 return Err(MigrationError::LeaseHeld {
                     holder: lease.holder.clone(),
                     expires_at_ms: lease.expires_at_ms,
                 });
             }
-        }
         let lease = Lease {
             holder: holder.to_owned(),
             fencing_token: self.next_fencing_token,
@@ -595,14 +594,13 @@ impl MigrationRecord {
         fencing_token: u64,
         now_ms: u64,
     ) -> Result<ApplyOutcome, MigrationError> {
-        if let Some(last) = &self.last_transition {
-            if last.id == *transition_id {
+        if let Some(last) = &self.last_transition
+            && last.id == *transition_id {
                 if last.transition == transition && last.from_version == expected_version {
                     return Ok(ApplyOutcome::AlreadyApplied);
                 }
                 return Err(MigrationError::TransitionIdReuse(transition_id.0.clone()));
             }
-        }
         if expected_version != self.version {
             return Err(MigrationError::StaleVersion {
                 expected: expected_version,
