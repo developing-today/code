@@ -1,6 +1,6 @@
 # Tracker refresh
 
-- Status: draft
+- Status: in-progress
 - Roadmap item: [`ROADMAP.md`](../../ROADMAP.md), all projects
 - Design: none needed
 - Issues: #12238, #12231, #21916
@@ -9,7 +9,7 @@
 
 GitHub's trackers say the same thing as the roadmaps: every open tracker has a place in the order, a next step and the labels that make it findable.
 
-Read on 2026-12-24 from the 84 open issues that carry `epic`, `meta/epic` or `kind/tracker`, or are titled as an epic. The session that wrote this could push a branch but had no write access to issues, so the issue changes below are listed here and have not been made.
+Read on 2026-12-24 from the 84 open issues that carry `epic`, `meta/epic` or `kind/tracker`, or are titled as an epic. The register shows them as they were before the steps below were applied.
 
 ## Scope
 
@@ -19,13 +19,17 @@ Out: the bands. All 84 have exactly one, several were validated by a lane in Dec
 
 ## Steps
 
-1. **Reopen #12231.** It was closed by a closing keyword in PR #18345, whose text said it did not close it. The audit stood at 8 of 9 and `id/v0.12.0` is untagged. Done when: it is open and carries `now`.
-2. **Set the order labels.** Add `now` to #6797, #14942, #27652, #13843 and #12231. Add `next` to #8479, #14945, #9077, #8625 and #9106. #12229 has `now` already, and #1184 and #1047 have `next`. Done when: a search for each label returns that list.
-3. **Replace the text of #12238** with [the text below](#text-for-12238). Done when: its Now list matches `ROADMAP.md`.
-4. **Let a full `id` run on main finish.** `id-check.yml` puts every dispatch on main in one concurrency group with `cancel-in-progress: true`, and the fleet dispatches a new run about once an hour or two. 8 of the last 12 runs ended cancelled. Record it on #21916 and #29429, and either stop dispatching while one is running or give dispatches their own group, as scheduled runs have. Done when: three dispatched runs in a row reach a verdict.
-5. **Add the missing labels** in the register's last column. Done when: every tracker outside "Fold" has an `app/` label, or an `area/` label where no app fits, and none lacks an effort size except the standing ones.
-6. **Fold the six trackers** in the last table, by a person or a merged PR, since automation does not close issues (#10136). Done when: each is closed with a pointer or has a parent.
-7. **Give the trackers without one a finish line.** #11967, #12538, #25896, #25987 to #25992 and #27622 state no done check for the whole. For the focus waves and #27622: every child is closed, or closed as not planned with a reason. For #11967: BA-W01 to BA-W08 are closed on their own gates. For #25896: the issue series filed from its design is closed and nothing live is outside controlled deploy. #12538 is folded instead. Done when: each body has a Definition of done section.
+1. **Reopen #12231.** Done: it is open, carries `now`, and says what is left.
+2. **Set the order labels.** Done: `now` on #6797, #14942, #27652, #13843 and #12231; `next` on #8479, #14945, #9077, #8625 and #9106. #12229 had `now` already, and #1184 and #1047 had `next`.
+3. **Replace the text of #12238.** Done.
+4. **Let a full `id` run on main finish.** The cause is recorded on #21916, and the workflow change is its own PR. Done when: three dispatched runs in a row reach a verdict.
+5. **Add the missing labels** in the register's last column. Done: 72 trackers.
+6. **Fold the six trackers** in the last table. Done, with two changes after reading them in full:
+   - Closed at Drewry's direction: #12538, #8886 and #8324.
+   - Made children of the programme they belong to: #13844 under #14866, and #13879 with its continuation #26732 under #13871.
+   - Left open: #13879, because #26732 still has to reconcile it, and #7297, because nothing on it shows that every PR in its four lists is dispositioned.
+7. **Give the trackers without one a finish line.** Done: #11967, #25896, #25987 to #25992 and #27622.
+8. **Link the open main-broken issues to their epic.** Done: #21916, #28540, #29429, #29470 and #29501 are children of #8976.
 
 ## Register
 
@@ -211,4 +215,4 @@ Each step stands alone. To undo one, remove the labels it added or restore the i
 
 ## Progress
 
-- 2026-12-24: Written with the roadmap update. No step has been applied.
+- 2026-12-24: Written with the roadmap update. All steps applied except 4, which waits on its PR.
