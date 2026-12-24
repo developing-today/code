@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run ecs-preflight/kitty-fastpath/fleet-init-token/cert-dns-plan tests (#21853 #21541 #13952 #13724 lane-IW)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_ecs_workload_preflight.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_kitty_fastpath_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_init_token_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cert_dns_plan_guard.py' -v
+          python3 scripts/ecs_workload_preflight.py
+          python3 scripts/kitty_fastpath_policy.py
+          python3 scripts/fleet_init_token_policy.py
+          python3 scripts/cert_dns_plan_guard.py
       - name: Run pg-vacuum-progress/rustc-remap-path/offline-merge-determinism/tls-padding21 tests (#25647 #25649 #25650 #25651 lane-IK)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_pg_vacuum_progress_guard.py' -v
