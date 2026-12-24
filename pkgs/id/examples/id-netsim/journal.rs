@@ -1,6 +1,9 @@
 //! Bounded virtual journal storage for repeatable crash/reopen fixtures.
 //! A commit atomically moves staged entries into the durable prefix. This
 //! model neither touches disk nor predicts a particular filesystem's behavior.
+//!
+//! Pure native Rust crash/reopen fixture; invokes no Wasm guest ABI exports
+//! (see `../roc-world/ABI.md` for Plaza Wasm32 guest ABI v1).
 
 const MAX_RECORD_BYTES: usize = 4096;
 const MAX_RECORDS: usize = 128;
