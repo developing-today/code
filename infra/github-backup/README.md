@@ -140,3 +140,25 @@ The seven rules, in operator language:
 | `systemd/`             | laptop user units + timers + installer                                                    |
 | `docs/RUNBOOK.md`      | copy-paste operations: install, add org, upgrade, DR                                      |
 | `tests/`               | regression tests (plain python3, no deps; run by the github-backup tests workflow, #5937) |
+
+## Schedule Registry
+
+All recurring timers and hosted workflows for `github-backup` are tracked in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
+
+- **Surface 2b (laptop user systemd timers; `systemd/` and Home Manager `nixos/home/github-backup.nix`):**
+  - `github-backup-drain.timer` (`OnBootSec=3min`, `OnUnitActiveSec=5min` in Home Manager; standalone unit `OnCalendar=*:0/5`, `OnBootSec=3min`, `Persistent=true`)
+  - `github-backup-fetch.timer` (`OnCalendar=daily`, `RandomizedDelaySec=30m`, `Persistent=true`)
+  - `github-backup-r2.timer` (`OnCalendar=*-*-* 01:30:00`, `RandomizedDelaySec=30m`, `Persistent=true`)
+  - `github-backup-mirror.timer` (`OnCalendar=*-*-* 02:15:00`, `RandomizedDelaySec=30m`, `Persistent=true`)
+  - `github-backup-rehost.timer` (`OnCalendar=*-*-* 03:20:00`, `RandomizedDelaySec=30m`, `Persistent=true`)
+  - `github-backup-freshness.timer` (`OnCalendar=*-*-* 04:10:00`, `RandomizedDelaySec=30m`, `Persistent=true`)
+  - `github-backup-reconcile.timer` (`OnCalendar=weekly`, `RandomizedDelaySec=2h`, `Persistent=true`)
+- **Surface 4 (GitHub Actions schedules):**
+  - `.github/workflows/github-backup-hosted-publisher.yml` (`17 4 * * *` UTC)
+  - `.github/workflows/github-backup-tests.yml` (`47 4 * * *` UTC)
+  - `.github/workflows/github-backup-hosted-freshness.yml` (`17 5 * * *` UTC)
+  - `.github/workflows/github-backup-hosted-watchdog.yml` (`23 */6 * * *` UTC)
+
+Update `doc/fleet-schedule-registry.md` whenever any unit cadence, Home Manager
+wiring, or workflow schedule changes.

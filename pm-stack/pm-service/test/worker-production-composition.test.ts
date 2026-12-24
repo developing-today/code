@@ -96,10 +96,14 @@ const PRINCIPAL: ResolvedPrincipal = {
   roles: ["owner"],
   providerSub: "provider-sub-1",
   tokenId: "provider-token-1",
+  issuer: "https://identity.example.test",
 };
 
 const NOW = 1_800_000_000_000;
 const OAUTH_ENV = {
+  PM_BROWSER_BINDING_ID: "binding-1",
+  PM_BROWSER_DATABASE_ID: "d1-eu",
+  PM_BROWSER_JURISDICTION: "eu",
   PM_OAUTH_ISSUER: "https://identity.example.test",
   PM_OAUTH_AUTHORIZATION_ENDPOINT: "https://identity.example.test/authorize",
   PM_OAUTH_TOKEN_ENDPOINT: "https://identity.example.test/token",
@@ -246,3 +250,171 @@ describe("pm-service production OAuth composition and jurisdiction routing", () 
 function dbCount(db: Database, table: string): number {
   return (db.query(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count;
 }
+
+test("issuer, tenancy, grant and replay oracle for signed browser callbacks", async () => {
+  // Oracle: the deployed OAuth client, active exact D1 binding, live grant
+  // and a single consumed PKCE login are each necessary to get a session.
+  const pair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const key = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const encode = (data: unknown) => Buffer.from(JSON.stringify(data)).toString("base64url");
+  for (const google of [true, false]) {
+    const issuer = google ? "https://accounts.google.com" : "https://idp.example.test";
+    const client = google ? "pm-client.apps.googleusercontent.com" : "pm-service";
+    const central = new Database(":memory:");
+    const auth = new Database(":memory:");
+    try {
+      seedCentralTenancy(central);
+      seedAuthSchema(auth);
+      const tenant = { prepares: 0 };
+      const env = {
+        ...OAUTH_ENV,
+        PM_OAUTH_ISSUER: issuer,
+        PM_OAUTH_CLIENT_ID: client,
+        PM_OAUTH_JWKS_URL: issuer + "/keys",
+        TENANCY_DB: d1Oracle(central),
+        PM_AUTH_DB: d1Oracle(auth),
+        PM_TENANT_EU_D1: readOnlyD1(tenant),
+      };
+      let nonce = "";
+      let claims: Record<string, unknown> = {};
+      let exchanges = 0;
+      const options = {
+        now: () => NOW,
+        fetchImpl: async (input: RequestInfo, init?: RequestInit) => {
+          if (String(input) === env.PM_OAUTH_JWKS_URL) return Response.json({ keys: [{ ...key, kid: "oidc" }] });
+          expect(String(input)).toBe(env.PM_OAUTH_TOKEN_ENDPOINT);
+          expect(new URLSearchParams(String(init?.body)).get("client_id")).toBe(client);
+          exchanges++;
+          const data =
+            encode({ alg: "RS256", kid: "oidc", typ: "JWT" }) +
+            "." +
+            encode({
+              iss: issuer,
+              aud: client,
+              nonce,
+              sub: "provider-sub-1",
+              iat: NOW / 1000,
+              exp: NOW / 1000 + 120,
+              ...(google ? {} : { binding_id: "binding-1", roles: ["owner"], jti: "signed", token_use: "id" }),
+              ...claims,
+            });
+          const signature = await crypto.subtle.sign(
+            "RSASSA-PKCS1-v1_5",
+            pair.privateKey,
+            new TextEncoder().encode(data),
+          );
+          return Response.json({ id_token: data + "." + Buffer.from(signature).toString("base64url") });
+        },
+      };
+      const request = (path: string, cookie = "") =>
+        handlePmServiceFetch(
+          new Request("https://pm.example.test" + path, { headers: { cookie, "x-tenant": "ignored" } }),
+          env,
+          options,
+        );
+      const begin = async () => {
+        const start = await request("/login");
+        const authz = new URL(start.headers.get("location")!);
+        nonce = authz.searchParams.get("nonce")!;
+        const state = authz.searchParams.get("state")!;
+        return () => request("/oauth/callback?code=single-use&state=" + state, "__Host-pm_oauth_state=" + state);
+      };
+      if (google) {
+        // A matching sub through another issuer cannot open the account.
+        expect((await (await begin())()).headers.get("location")).toContain("authentication_failed");
+        central.exec("UPDATE identity_link SET door='google'");
+      }
+      for (const invalid of [
+        { iss: "https://elsewhere.example" },
+        { aud: "other" },
+        { aud: [client, "other"] },
+        { azp: "other" },
+        { nonce: "other" },
+        { exp: NOW / 1000 },
+        { iat: NOW / 1000 + 100 },
+        { token_use: "access" },
+        { sub: "other" },
+        { binding_id: "other" },
+        { roles: ["admin"] },
+        ...(google
+          ? [{ binding_id: "binding-1" }, { roles: ["owner"] }]
+          : [{ binding_id: undefined }, { roles: undefined }, { jti: undefined }]),
+      ]) {
+        claims = invalid;
+        const denied = await (await begin())();
+        expect(denied.headers.get("location")).toContain("error=");
+        expect(dbCount(auth, "pm_browser_session")).toBe(0);
+      }
+      claims = {};
+      // Same jurisdiction and valid role but wrong D1 or binding.
+      central.exec("UPDATE tenant_db SET database_id='other-eu'");
+      expect((await (await begin())()).headers.get("location")).toContain("authentication_failed");
+      central.exec("UPDATE tenant_db SET database_id='d1-eu'");
+      env.PM_BROWSER_BINDING_ID = "other-binding";
+      expect((await (await begin())()).headers.get("location")).toContain("authentication_failed");
+      env.PM_BROWSER_BINDING_ID = "binding-1";
+      expect(tenant.prepares).toBe(0);
+      central.exec("UPDATE role_grant SET role='read-only'");
+      const callback = await begin();
+      const before = exchanges;
+      const both = await Promise.all([callback(), callback()]);
+      expect(exchanges - before).toBe(1);
+      expect(dbCount(auth, "pm_browser_session")).toBe(1);
+      const accepted = both.find((r) => r.headers.get("location") === "/")!;
+      const cookie = accepted.headers.get("set-cookie")!.split(";")[0]!;
+      const row = auth.query("SELECT principal_json FROM pm_browser_session").get() as { principal_json: string };
+      expect(JSON.parse(row.principal_json)).toMatchObject({
+        accountId: "account-1",
+        bindingId: "binding-1",
+        roles: ["read-only"],
+        issuer,
+      });
+      expect((await request("/api/projects.json", cookie)).status).toBe(200);
+      const accesses = tenant.prepares;
+      expect(accesses).toBeGreaterThan(0);
+      central.exec("UPDATE role_grant SET revoked_at='now'");
+      expect((await request("/api/projects.json", cookie)).status).toBe(401);
+      expect(tenant.prepares).toBe(accesses);
+      expect(dbCount(auth, "pm_browser_session")).toBe(0);
+      expect((await (await begin())()).headers.get("location")).toContain("authentication_failed");
+      const error = await request("/login?error=untrusted");
+      expect(error.status).toBe(403);
+      expect(error.headers.has("location")).toBe(false);
+      expect(await error.text()).not.toContain("untrusted");
+    } finally {
+      central.close();
+      auth.close();
+    }
+  }
+});
+
+test("deployment oracle matches the selected D1 binding to the browser database pin", () => {
+  const { vars, d1_databases } = Bun.TOML.parse(readFileSync(join(import.meta.dir, "../wrangler.toml"), "utf8"));
+  expect(["us", "eu", "fedramp"]).toContain(vars.PM_BROWSER_JURISDICTION);
+  expect(vars.PM_BROWSER_BINDING_ID).toMatch(/\S/);
+  const name = "PM_TENANT_" + vars.PM_BROWSER_JURISDICTION.toUpperCase() + "_D1";
+  const selected = d1_databases.filter((entry) => entry.binding === name);
+  expect(selected).toHaveLength(1);
+  expect(selected[0].database_id).toBe(vars.PM_BROWSER_DATABASE_ID);
+});
+
+test("D1 outage oracle refuses login and callback without issuing a session or redirecting", async () => {
+  const broken = {
+    prepare() {
+      throw new Error("unavailable");
+    },
+  };
+  const env = { ...OAUTH_ENV, PM_AUTH_DB: broken, TENANCY_DB: broken };
+  const fetchImpl = async () => Response.json({ keys: [{ kty: "RSA", kid: "test" }] });
+  for (const path of ["/login", "/oauth/callback?code=test&state=test"]) {
+    const req = new Request("https://pm.example.test" + path, { headers: { cookie: "__Host-pm_oauth_state=test" } });
+    const result = await handlePmServiceFetch(req, env, { fetchImpl });
+    expect(result.status).toBe(503);
+    expect(result.headers.has("set-cookie")).toBe(false);
+    expect(result.headers.has("location")).toBe(false);
+  }
+});

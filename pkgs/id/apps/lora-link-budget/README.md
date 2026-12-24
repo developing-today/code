@@ -12,3 +12,17 @@ Enter one command at a time. The same commands work on the web, stdio and progra
 Worked example: 14 dBm with two 2 dBi antennas and a −137 dBm receiver gives a 155.0 dB budget. At 915 MHz the free-space path loss is 20 log10(d km) + 20 log10(f MHz) + 32.4478 dB, so free space would carry the link about 1,466 km. Over 10 km the path loss is 111.7 dB, the signal arrives at −93.7 dBm with 43.3 dB to spare, and the first Fresnel zone at mid-path has a 28.6 m radius, of which 17.2 m (60%) should be clear.
 
 Free space ignores terrain, the curve of the Earth and obstacles, so real ranges are much shorter. Use the fade margin and the Fresnel clearance to judge a real path. Every result uses integer fixed-point arithmetic, and the app makes no network requests. A rejected command keeps the last result.
+
+## Platforms and build
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/lora-link-budget` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/lora-link-budget-web.wasm"`.
+
+From this app's directory inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```

@@ -219,16 +219,109 @@ Pdf := {}.{
         }
     }
 
+    PageWindowFailure := [SourceBudgetExceeded(BudgetError), InvalidWindow, Outside(U64)].{}
+
+    ## Render a nonempty zero-based page interval [start, stop) after
+    ## source admission and full layout. Rebuild object IDs for the slice.
+    render_page_window : Document, Budget, U64, U64 -> Try(Str, PageWindowFailure)
+    render_page_window = |source, limit, start, stop| match source_usage(source, limit) {
+        Err(reason) => Err(PageWindowFailure.SourceBudgetExceeded(reason))
+        Ok(_) => if start >= stop { Err(PageWindowFailure.InvalidWindow) }
+            else {
+                layout = layout_document(source)
+                all_pages = finalize_page_ops(layout.flow)
+                count = List.len(all_pages)
+                if stop > count { Err(PageWindowFailure.Outside(count)) }
+                else {
+                    selected = List.take_first(List.drop_first(all_pages, start), stop - start)
+                    Ok(assemble_pdf(layout.width, layout.height, List.map(selected, |ops| Str.join_with(ops, "\n"))))
+                }
+            }
+    }
+
+    PageRange := { first : U64, last : U64 }.{}
+    PageRangesFailure := [InvalidRange, TooManyPages, Outside(U64)].{}
+
+    ## Validate ordered one-based inclusive ranges from a picker and convert
+    ## them into zero-based indices for render_pages. Overlaps are refused.
+    indices_from_ranges : U64, List(PageRange) -> Try(List(U64), PageRangesFailure)
+    indices_from_ranges = |page_count, ranges| {
+        if List.is_empty(ranges) { Err(PageRangesFailure.InvalidRange) }
+        else if List.len(ranges) > 64 { Err(PageRangesFailure.TooManyPages) }
+        else {
+            initial : Try({ last : U64, indices : List(U64) }, PageRangesFailure)
+            initial = Ok({ last: 0, indices: [] })
+            match List.fold_until(ranges, initial, |progress, selection| match progress {
+                Err(reason) => Break(Err(reason))
+                Ok(prior) => if selection.first <= prior.last or selection.last < selection.first {
+                    Break(Err(PageRangesFailure.InvalidRange))
+                } else if selection.last > page_count {
+                    Break(Err(PageRangesFailure.Outside(page_count)))
+                } else {
+                    count = selection.last - selection.first + 1
+                    if count > 64 - List.len(prior.indices) { Break(Err(PageRangesFailure.TooManyPages)) }
+                    else {
+                        indices = List.map_with_index(List.repeat(Bool.True, count), |_, i| selection.first - 1 + i)
+                        Continue(Ok({ last: selection.last, indices: List.concat(prior.indices, indices) }))
+                    }
+                }
+            }) {
+                Err(reason) => Err(reason)
+                Ok(result) => Ok(result.indices)
+            }
+        }
+    }
+
+    PageSelectionFailure := [SourceBudgetExceeded(BudgetError), InvalidSelection, Outside(U64)].{}
+
+    ## Render 1–64 distinct, strictly increasing zero-based page indices.
+    ## Validate the full source and reuse its page layout before emission.
+    render_pages : Document, Budget, List(U64) -> Try(Str, PageSelectionFailure)
+    render_pages = |source, limit, page_indices| match source_usage(source, limit) {
+        Err(reason) => Err(PageSelectionFailure.SourceBudgetExceeded(reason))
+        Ok(_) => if List.is_empty(page_indices) or List.len(page_indices) > 64 {
+            Err(PageSelectionFailure.InvalidSelection)
+        } else {
+            increasing = List.map_with_index(page_indices, |page_index, index|
+                if index == 0 { Bool.True }
+                else { match List.get(page_indices, index - 1) {
+                    Ok(previous) => previous < page_index
+                    Err(_) => Bool.False
+                } })
+            if !List.all(increasing, |valid| valid) {
+                Err(PageSelectionFailure.InvalidSelection)
+            } else {
+                layout = layout_document(source)
+                all_pages = finalize_page_ops(layout.flow)
+                count = List.len(all_pages)
+                if List.any(page_indices, |page_index| page_index >= count) {
+                    Err(PageSelectionFailure.Outside(count))
+                } else {
+                    selected_ops = List.map(page_indices, |page_index| List.get(all_pages, page_index) ?? [])
+                    Ok(assemble_pdf(layout.width, layout.height, List.map(selected_ops, |ops| Str.join_with(ops, "\n"))))
+                }
+            }
+        }
+    }
+
+    ## Report effective dimensions and margins without flowing any content.
+    page_geometry : Document -> { width : U32, height : U32, margin : U32 }
+    page_geometry = |document| {
+        width = if document.page_size.width < 72.U32 { 72.U32 } else { document.page_size.width }
+        height = if document.page_size.height < 72.U32 { 72.U32 } else { document.page_size.height }
+        max_m = (if width < height { width } else { height }) / 3.U32
+        margin = if document.margin > max_m { max_m } else { document.margin }
+        { width, height, margin }
+    }
+
     layout_document : Document -> { width : U32, height : U32, flow : FlowState }
     layout_document = |document| {
-        raw_w = if document.page_size.width < 72.U32 { 72.U32 } else { document.page_size.width }
-        raw_h = if document.page_size.height < 72.U32 { 72.U32 } else { document.page_size.height }
-        max_m = (if raw_w < raw_h { raw_w } else { raw_h }) / 3.U32
-        margin_u32 = if document.margin > max_m { max_m } else { document.margin }
-
+        geometry = page_geometry(document)
+        raw_w = geometry.width
+        raw_h = geometry.height
         page_w = U32.to_i64(raw_w)
         page_h = U32.to_i64(raw_h)
-        margin = U32.to_i64(margin_u32)
+        margin = U32.to_i64(geometry.margin)
 
         init_flow : FlowState
         init_flow = {

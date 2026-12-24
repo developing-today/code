@@ -409,9 +409,9 @@ describe("uploadImageFile", () => {
 // handlePaste / handleDrop size filtering (#1321)
 // ============================================================================
 
-// Oracle: a mixed input is claimed and uploads its accepted image while a
-// polite status region names every skipped oversized file and the 10 MiB cap;
-// oversized-only input stays unclaimed and creates no notice.
+// Oracle: mixed image input uploads accepted files and names skipped oversized
+// siblings; oversized-only paste stays unclaimed, while an oversized-only drop
+// is handled without uploading so the browser cannot navigate to the file.
 describe("handlePaste/handleDrop oversized filtering", () => {
   const plugin = createImageUploadPlugin(richSchema);
   if (!plugin) throw new Error("rich schema must have an image node");
@@ -444,8 +444,8 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     return { clipboardData: { files }, preventDefault: vi.fn() };
   }
 
-  function dropEvent(files: File[]) {
-    return { dataTransfer: { files }, preventDefault: vi.fn(), clientX: 10, clientY: 20 };
+  function dropEvent(files: File[], types = ["Files"]) {
+    return { dataTransfer: { files, types }, preventDefault: vi.fn(), clientX: 10, clientY: 20 };
   }
 
   beforeEach(() => {
@@ -475,9 +475,27 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(view.container.querySelector("[role='status']")).toBeNull();
   });
 
-  it("oversized-only drop is not claimed: returns false, no preventDefault, no dispatch", () => {
+  it("oversized-only image drop is handled to prevent native file navigation without upload", () => {
     const view = stubView();
     const event = dropEvent([oversizedFile()]);
+    const result = handleDrop.call(
+      plugin,
+      view as unknown as EditorView,
+      event as unknown as DragEvent,
+      undefined as unknown as Slice,
+      false,
+    );
+    expect(result).toBe(true);
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(view.dispatch).not.toHaveBeenCalled();
+    expect(view.posAtCoords).not.toHaveBeenCalled();
+    expect(view.container.querySelector("[role='status']")).toBeNull();
+    expect(FakeXMLHttpRequest.instances).toHaveLength(0);
+  });
+
+  it("non-image file drops remain unclaimed", () => {
+    const view = stubView();
+    const event = dropEvent([new File(["text"], "notes.txt", { type: "text/plain" })]);
     const result = handleDrop.call(
       plugin,
       view as unknown as EditorView,
@@ -488,8 +506,36 @@ describe("handlePaste/handleDrop oversized filtering", () => {
     expect(result).toBe(false);
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(view.dispatch).not.toHaveBeenCalled();
-    expect(view.posAtCoords).not.toHaveBeenCalled();
-    expect(view.container.querySelector("[role='status']")).toBeNull();
+  });
+
+  it.each(["text/plain", "text/html"])("drops with %s payload remain unclaimed", (type) => {
+    const view = stubView();
+    const event = dropEvent([oversizedFile()], ["Files", type]);
+    const result = handleDrop.call(
+      plugin,
+      view as unknown as EditorView,
+      event as unknown as DragEvent,
+      undefined as unknown as Slice,
+      false,
+    );
+    expect(result).toBe(false);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(view.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("drops with no image files remain unclaimed", () => {
+    const view = stubView();
+    const event = dropEvent([]);
+    const result = handleDrop.call(
+      plugin,
+      view as unknown as EditorView,
+      event as unknown as DragEvent,
+      undefined as unknown as Slice,
+      false,
+    );
+    expect(result).toBe(false);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(view.dispatch).not.toHaveBeenCalled();
   });
 
   it("mixed paste announces every oversized file and uploads only valid files", () => {
@@ -857,7 +903,7 @@ describe("upload progress, cancel and retry (#26191)", () => {
     expect(imageAlts(v)).toEqual([]);
     expect(console.warn).toHaveBeenCalledTimes(1);
 
-    placeholder()?.querySelector<HTMLButtonElement>(".image-upload-retry")!.click();
+    placeholder()!.querySelector<HTMLButtonElement>(".image-upload-retry")!.click();
     expect(FakeXMLHttpRequest.instances).toHaveLength(2);
     const second = FakeXMLHttpRequest.instances[1];
     expect(second.fileName()).toBe("retry.png");
@@ -877,7 +923,7 @@ describe("upload progress, cancel and retry (#26191)", () => {
     await vi.waitFor(() => {
       expect(placeholder()?.classList.contains("image-upload-placeholder-failed")).toBe(true);
     });
-    placeholder()?.querySelector<HTMLButtonElement>(".image-upload-remove")!.click();
+    placeholder()!.querySelector<HTMLButtonElement>(".image-upload-remove")!.click();
     expect(placeholder()).toBeNull();
     expect(imageAlts(v)).toEqual([]);
     expect(FakeXMLHttpRequest.instances).toHaveLength(1);

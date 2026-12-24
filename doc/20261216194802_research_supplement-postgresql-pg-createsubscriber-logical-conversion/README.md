@@ -30,3 +30,10 @@ Bootstrapping a standard PostgreSQL logical replica with `CREATE SUBSCRIPTION` p
 1. **Irreversible Conversion on Promotion**: Once the target standby reaches `recovery_target_lsn` and promotes to a new timeline, it can no longer resume physical streaming from the old primary. Always take a snapshot or confirm `--dry-run` checks first.
 2. **Orphaned Slots on Aborted Runs**: If conversion fails after creating logical slots on the primary (for example, due to `--recovery-timeout` expiry), verify and clean up any `pg_createsubscriber_*` replication slots on the primary promptly so retained WAL does not fill primary disk storage.
 3. **`--publication` vs. `--all` Exclusivity**: Explicit `--publication` reuse (useful for selective table replication) cannot be combined with `--all` (which converts every non-template database on the cluster).
+
+## 4. Operator Runbook
+
+The step-by-step conversion procedure — `--dry-run`-first execution,
+`--recovery-timeout` sizing, verification, and post-failure cleanup of
+`pg_createsubscriber_*` slots and publications on the primary — is in
+[`RUNBOOK.md`](./RUNBOOK.md) (issue #26946).

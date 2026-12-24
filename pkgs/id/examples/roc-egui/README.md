@@ -44,9 +44,13 @@ eframe and the windowing stack. The library target is `id_roc_web_guest`.
 `update(input)` sends participant 1's command or form event, `records()` returns owned JSON and
 `view()` returns the guest view as owned UTF-8. The module has no host imports. The adapter
 limits guest memory to 64 MiB, each call group to 500 million interpreter fuel
-units, input to 256 KiB and records to 1 MiB. Stop using an instance after a trap.
-This is a subset of the [web ABI](../roc-web-wasm/README.md).
-It does not implement a general semantic renderer or the full network shell.
+units, input to 256 KiB and each output document (`records()` and `view()`) to
+1 MiB. Stop using an instance after a trap.
+This binds 9 exports from the [web ABI](../roc-web-wasm/ABI.md) (`memory`,
+`web_abi_version`, `web_init`, `web_alloc`, `web_free`, `web_update`,
+`web_records`, `web_view`, and `web_out_len`); it does not call `web_layout`,
+`web_wants`, `web_snapshot`, `web_restore`, `web_error_ptr`, or `web_error_len`,
+and it does not implement a general semantic renderer or the full network shell.
 
 Keep app-specific code at the presentation boundary. For example the Study
 Cards presenter understands `revealed` and `due_today`. It never assigns a
@@ -87,12 +91,12 @@ Keep it for multi-world scenes and simulation. This secondary path tests a
 different tradeoff on an ordinary reading and input task. No toolkit has a
 measured performance lead here.
 
-| Option | Distinct experiment |
-| --- | --- |
-| egui / eframe | Drive immediate-mode controls from the existing Roc records and verify the rendered result without a web view. |
-| [Iced](https://iced.rs/) | Route messages into the same guest. Compare focus restoration, text input and cancellation on a window resize. |
-| [Slint](https://slint.dev/) | Bind the same projection to declarative widgets. Compare desktop and a constrained display, measuring memory and refresh cost separately. |
-| [Tauri](https://v2.tauri.app/) or [Dioxus](https://dioxuslabs.com/) | Compare reusing a web surface or a Rust component tree when the app needs native file pickers and a packaged desktop window. |
+| Option                                                              | Distinct experiment                                                                                                                       |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| egui / eframe                                                       | Drive immediate-mode controls from the existing Roc records and verify the rendered result without a web view.                            |
+| [Iced](https://iced.rs/)                                            | Route messages into the same guest. Compare focus restoration, text input and cancellation on a window resize.                            |
+| [Slint](https://slint.dev/)                                         | Bind the same projection to declarative widgets. Compare desktop and a constrained display, measuring memory and refresh cost separately. |
+| [Tauri](https://v2.tauri.app/) or [Dioxus](https://dioxuslabs.com/) | Compare reusing a web surface or a Rust component tree when the app needs native file pickers and a packaged desktop window.              |
 
 Use [#22770](https://github.com/developing-today/code/issues/22770) for
 the Iced and Slint comparison. Replay the same actions and check equality
