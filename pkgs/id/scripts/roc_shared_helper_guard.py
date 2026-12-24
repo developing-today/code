@@ -283,6 +283,14 @@ CANON = {
         'two : U64 -> Str\ntwo = |n| if n < 10 { "0${n.to_str()}" } else { n.to_str() }\n',
         "RocText.zero_pad",
     ),
+    "level": (
+        'level : Model -> Str\nlevel = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }\n',
+        "Record.level_name",
+    ),
+    "capped": (
+        'capped : Model -> Model\ncapped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }\n',
+        "Tape.capped",
+    ),
 }
 
 # File, helper: why the copy stays.

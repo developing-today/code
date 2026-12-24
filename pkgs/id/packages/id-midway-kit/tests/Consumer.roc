@@ -81,3 +81,11 @@ expect {
     c = (io.update)(b, "reset")
     (io.view)(b) == "records 7" and (io.view)(c) == "board " and (io.view)((io.update)(c, "records")) == "records 0"
 }
+
+## Difficulty words and the key-path cap.
+expect {
+    run = { phase: "in_progress", path: "xxx", n: 1 }
+    Record.level_name(1) == "Easy" and Record.level_name(2) == "Normal" and Record.level_name(3) == "Hard"
+        and (Tape.capped(run, 3)).phase == "lost" and (Tape.capped(run, 4)).phase == "in_progress"
+        and (Tape.capped({ ..run, phase: "won" }, 1)).phase == "won" and (Tape.capped(run, 3)).n == 1
+}

@@ -8,6 +8,7 @@ import rng.Rng
 import lib.RocText
 import kit.Record
 import lib.RocList
+import kit.Tape
 
 
 Agent : { id : U64, x : I64, y : I64, vx : I64, vy : I64 }
@@ -355,7 +356,7 @@ steer = |m, key| {
 
 ## A run that has used every input slot times out.
 capped : Model -> Model
-capped = |m| if m.phase == "in_progress" and Str.count_utf8_bytes(m.path) >= max_path { { ..m, phase: "lost" } } else { m }
+capped = |m| Tape.capped(m, max_path)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|

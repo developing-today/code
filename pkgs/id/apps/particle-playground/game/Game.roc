@@ -288,7 +288,7 @@ points = |m| 40 * m.caught + (if m.phase == "filled" { 1000 + 10 * m.supply } el
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 mote_cell : I64, I64 -> U64
 mote_cell = |x, y| (y / unit).to_u64_wrap() * columns + (x / unit).to_u64_wrap()

@@ -175,7 +175,7 @@ period : Model -> U64
 period = |m| if m.difficulty == 1 { 4 } else if m.difficulty == 3 { 2 } else { 3 }
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 place : U64 -> Str
 place = |pos| "column ${(pos % width + 1).to_str()}, row ${(pos / width + 1).to_str()}"
