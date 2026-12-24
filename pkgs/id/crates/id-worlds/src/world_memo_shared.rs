@@ -106,7 +106,11 @@ pub fn value_result(memo_key: &str, value: &MemoValue) -> Option<MemoResult> {
 /// that scope's secret. `None` when `memo_key` is not a hex digest.
 #[must_use]
 pub fn shared_key(scope_secret: &[u8; 32], scope: &str, memo_key: &str) -> Option<String> {
-    Some(to_hex(&partition_key(scope_secret, scope, &parse_key(memo_key)?)))
+    Some(to_hex(&partition_key(
+        scope_secret,
+        scope,
+        &parse_key(memo_key)?,
+    )))
 }
 
 /// Sign a value this node computed, for publishing with it.
@@ -205,7 +209,14 @@ mod tests {
             value: good,
         };
         assert_eq!(
-            admit_offer(&pure(), &trusted(1), &TrustLedger::new(), &SEED, KEY, &offer),
+            admit_offer(
+                &pure(),
+                &trusted(1),
+                &TrustLedger::new(),
+                &SEED,
+                KEY,
+                &offer
+            ),
             SharedAdmission::Serve {
                 vouched_by: vec![builder(1).verifying_key().to_bytes()]
             }
@@ -220,7 +231,14 @@ mod tests {
             receipts: vec![receipt.clone()],
         };
         assert_eq!(
-            admit_offer(&pure(), &trusted(1), &TrustLedger::new(), &SEED, KEY, &swapped),
+            admit_offer(
+                &pure(),
+                &trusted(1),
+                &TrustLedger::new(),
+                &SEED,
+                KEY,
+                &swapped
+            ),
             SharedAdmission::Reconstruct(ReconstructReason::NoTrustedReceipt)
         );
 
@@ -230,11 +248,25 @@ mod tests {
         };
         let granted = MemoEligibility::new(true, ["net".to_owned()]);
         assert_eq!(
-            admit_offer(&granted, &trusted(1), &TrustLedger::new(), &SEED, KEY, &honest),
+            admit_offer(
+                &granted,
+                &trusted(1),
+                &TrustLedger::new(),
+                &SEED,
+                KEY,
+                &honest
+            ),
             SharedAdmission::Refuse(RefuseReason::Ineligible)
         );
         assert_eq!(
-            admit_offer(&pure(), &trusted(1), &TrustLedger::new(), &SEED, "XYZ", &honest),
+            admit_offer(
+                &pure(),
+                &trusted(1),
+                &TrustLedger::new(),
+                &SEED,
+                "XYZ",
+                &honest
+            ),
             SharedAdmission::Refuse(RefuseReason::BadKey)
         );
         let broken = VerificationPosture::Quorum {
