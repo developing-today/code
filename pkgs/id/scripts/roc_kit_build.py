@@ -2,6 +2,7 @@
 import base64
 from contextlib import ExitStack, contextmanager
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -34,8 +35,12 @@ def live_page(root, web, wasm):
     script = script.replace('const embedded = "";',
                             'const embedded = "' + base64.b64encode(wasm.read_bytes()).decode() + '";')
     policy = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src data: 'wasm-unsafe-eval'; style-src 'unsafe-inline'">"""
+    # Accept both the original starter and Prettier's self-closing link.
+    # Normalize before counting so mixed duplicates are still rejected.
+    stylesheet = '<link rel="stylesheet" href="./live.css">'
+    page = re.sub(r'<link\s+rel="stylesheet"\s+href="\./live\.css"\s*/?>', stylesheet, page)
     for key, value in {
-        '<link rel="stylesheet" href="./live.css">': policy + "<style>" + css + "</style>",
+        stylesheet: policy + "<style>" + css + "</style>",
         '<script type="module" src="./live.mjs"></script>': f'<script type="module" src="{data_module(script)}"></script>',
     }.items():
         if page.count(key) != 1:

@@ -44,9 +44,9 @@ type PolicyMatrixCell = {
 };
 
 const policyMatrix = (
-  JSON.parse(
-    readFileSync(new URL("../../tests/fixtures/hosted-second-version-g1.json", import.meta.url), "utf8"),
-  ) as { bridge_policy_matrix: { events: { name: string; bytes_hex: string }[]; cells: PolicyMatrixCell[] } }
+  JSON.parse(readFileSync(new URL("../../tests/fixtures/hosted-second-version-g1.json", import.meta.url), "utf8")) as {
+    bridge_policy_matrix: { events: { name: string; bytes_hex: string }[]; cells: PolicyMatrixCell[] };
+  }
 ).bridge_policy_matrix;
 const policyMatrixEvents = new Map(policyMatrix.events.map(({ name, bytes_hex }) => [name, bytes_hex]));
 

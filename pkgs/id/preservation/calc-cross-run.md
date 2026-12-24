@@ -9,19 +9,26 @@ checked-out fixture and JavaScript host, Python, and Node.
 
 1. In the first Fleet job, use the pinned ID development shell. From the
    repository root, run `python3 -I pkgs/id/scripts/test-preservation-calc-plaza.py
-   --stage-wasm "$FLEET_OUTPUT_DIR/verified-calc.wasm"`. The script verifies the
-   fixture, builds and tests the guest, and prints its SHA-256. Record the digest
-   from authenticated run logs rather than trusting a digest shipped next to the artifact.
+--stage-wasm "$FLEET_OUTPUT_DIR/verified-calc.wasm"`. The script verifies the
+   fixture, builds and tests the guest (capped at 16 MiB, emitting
+   `ARCHIVED_CALC_PLAZA_WASM_RECOVERY_PASSED` from the Node oracle), stages it
+   without overwriting an existing destination (`os.link`), and prints
+   `ARCHIVED_CALC_STAGED_SHA256=<64-hex>`. Record the digest from authenticated
+   run logs rather than trusting a digest shipped next to the artifact.
 2. Launch a new Fleet job against the same source revision. Pass the first
    job's run ID and runner repository as `previous_run_id` and `previous_run_repo`.
    Fleet downloads `fleet-output` into `FLEET_PREVIOUS_OUTPUT_DIR`. Verify the
    Wasm against the recorded digest. Restrict the replay process's `PATH` to
    Python and Node, and check that `roc` is not on it.
 3. Run `python3 -I pkgs/id/scripts/test-preservation-calc-plaza.py --staged-wasm
-   "$FLEET_PREVIOUS_OUTPUT_DIR/verified-calc.wasm" --sha256 "$EXPECTED_SHA256"`.
-   Require `ARCHIVED_CALC_STAGED_REPLAY_OK` from the script. The harness replays
-   in a detached directory, compares the tape and the next result, and verifies
-   that the original fixture still has the same bytes.
+"$FLEET_PREVIOUS_OUTPUT_DIR/verified-calc.wasm" --sha256 "$EXPECTED_SHA256"`
+   (`--staged-wasm` and 64-hex `--sha256` are required together and mutually
+   exclusive with `--stage-wasm`; `--native-host PATH` optionally runs the
+   `id-worlds` `archived_calc` binary too). Require both
+   `ARCHIVED_CALC_PLAZA_WASM_RECOVERY_PASSED` and `ARCHIVED_CALC_STAGED_REPLAY_OK`
+   from the script. The harness replays in a detached directory, compares the
+   tape and the next result, and verifies that the original fixture still has
+   the same bytes.
 
 ## December 13, 2026 receipt
 
@@ -53,10 +60,17 @@ nix shell "github:NixOS/nixpkgs/$pinned#nodejs" "github:NixOS/nixpkgs/$pinned#py
   "$FLEET_PREVIOUS_OUTPUT_DIR/verified-calc.wasm" "$EXPECTED_SHA256"
 ```
 
-Require both `CALC_REPLAY_KERNEL_SOCKET_DENIAL_OK` and
+Require `CALC_REPLAY_KERNEL_SOCKET_DENIAL_OK`,
+`ARCHIVED_CALC_PLAZA_WASM_RECOVERY_PASSED`, and
 `ARCHIVED_CALC_STAGED_REPLAY_OK`. The [launcher](verify-calc-network-off.sh)
-checks the saved digest, runs the replay without root, and verifies the kernel
-rejects socket creation in the process that launches the guest host. Linux
+checks the saved digest, drops to `nobody` (clearing supplemental groups) if
+invoked as root, closes FDs `> 2` and rejects inherited stdio sockets, sets
+`PR_SET_NO_NEW_PRIVS`, and installs a `libseccomp` `SCMP_ACT_ERRNO(EPERM)`
+filter blocking 14 syscalls (`socket`, `connect`, `bind`, `listen`, `accept`,
+`accept4`, `sendto`, `sendmsg`, `sendmmsg`, `recvfrom`, `recvmsg`, `recvmmsg`,
+`io_uring_setup`, `pidfd_getfd`). It self-checks `EPERM` on `AF_INET`,
+`AF_INET6`, and `AF_UNIX` sockets and verifies `roc` is absent from its
+`env -i` `PATH` before invoking the harness. Linux
 [passes those filters to child processes](https://kernel.org/doc/html/latest/userspace-api/seccomp_filter.html).
 This does not create a network namespace or isolate the filesystem.
 
@@ -66,7 +80,6 @@ used the same staged artifact on source revision
 digest, reopened the saved tape, and checked the next result. Downloading
 the Wasm and obtaining the tools happened before socket denial. Offline
 tool provisioning and recovery of a live service remain unverified.
-
 
 ## Recover the saved tape without the entrypoint
 

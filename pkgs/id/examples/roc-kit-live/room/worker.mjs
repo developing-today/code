@@ -1,3 +1,14 @@
+/**
+ * Cloudflare Worker and `GameRoom` Durable Object entry point for `roc-kit-live`
+ * (configured by `wrangler.jsonc`; see `README.md`).
+ *
+ * `GameRoom.fetch` passes the bundled import-free `wasm32` guest compiled from
+ * `../web/main.roc` against `../../roc-web-wasm/platform.roc` (implementing
+ * `../../roc-web-wasm/ABI.md`: linear `memory` plus the 14 `web_*` exports with
+ * `web_abi_version() -> 1`) into `serveLive`, while the Worker serves static
+ * `.wasm` assets (`application/wasm`, `'wasm-unsafe-eval'` CSP) for browser
+ * execution via `../../roc-web-wasm/web/runtime.mjs`.
+ */
 import { path, routeLive, serveLive } from "./live-room.mjs";
 import game from "./public/try/live/game.wasm";
 import { relayHosts } from "./public/try/player/club/iroh-relays.mjs";

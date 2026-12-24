@@ -571,7 +571,10 @@ pub fn ambient_loop_gain(attrs: &BTreeMap<String, String>) -> Option<f64> {
 pub fn ambient_loop_summary(attrs: &BTreeMap<String, String>) -> String {
     let label = first_readable_audio_label(attrs, "caption", "label", "Ambient");
     match ambient_loop_gain(attrs) {
-        Some(gain) => format!("[{label} (loop; {}%)]", format_number((gain * 100.0).round())),
+        Some(gain) => format!(
+            "[{label} (loop; {}%)]",
+            format_number((gain * 100.0).round())
+        ),
         None => format!("[{label} (loop)]"),
     }
 }
@@ -1323,7 +1326,11 @@ mod tests {
             vec![
                 el(
                     "music-score",
-                    &[("title", "Harbor\u{202e}\nTheme"), ("format", "XM"), ("tempo", "132")],
+                    &[
+                        ("title", "Harbor\u{202e}\nTheme"),
+                        ("format", "XM"),
+                        ("tempo", "132"),
+                    ],
                     None,
                     vec![],
                 ),
@@ -1339,24 +1346,14 @@ mod tests {
                     None,
                     vec![],
                 ),
-                el(
-                    "ambient-loop",
-                    &[("gain", "-1")],
-                    None,
-                    vec![],
-                ),
+                el("ambient-loop", &[("gain", "-1")], None, vec![]),
                 el(
                     "spatial-source",
                     &[("label", "Beacon"), ("x", "4"), ("z", "-6")],
                     None,
                     vec![],
                 ),
-                el(
-                    "spatial-source",
-                    &[("x", "NaN")],
-                    None,
-                    vec![],
-                ),
+                el("spatial-source", &[("x", "NaN")], None, vec![]),
             ],
         );
         assert!(contains_v2(&doc));

@@ -208,7 +208,11 @@ impl<'a> StrictJsonParser<'a> {
 
 // --- JSON field extraction helpers ------------------------------------------
 
-fn expect_string(obj: &Map<String, Value>, field: &str, errs: &mut Vec<RefusalReason>) -> String {
+pub(super) fn expect_string(
+    obj: &Map<String, Value>,
+    field: &str,
+    errs: &mut Vec<RefusalReason>,
+) -> String {
     match obj.get(field) {
         Some(Value::String(s)) => s.clone(),
         _ => {
@@ -221,7 +225,7 @@ fn expect_string(obj: &Map<String, Value>, field: &str, errs: &mut Vec<RefusalRe
     }
 }
 
-fn expect_opt_string(
+pub(super) fn expect_opt_string(
     obj: &Map<String, Value>,
     field: &str,
     errs: &mut Vec<RefusalReason>,
@@ -239,7 +243,7 @@ fn expect_opt_string(
     }
 }
 
-fn expect_opt_nullable_string(
+pub(super) fn expect_opt_nullable_string(
     obj: &Map<String, Value>,
     field: &str,
     errs: &mut Vec<RefusalReason>,
@@ -247,7 +251,7 @@ fn expect_opt_nullable_string(
     expect_opt_string(obj, field, errs)
 }
 
-fn expect_opt_u32(
+pub(super) fn expect_opt_u32(
     obj: &Map<String, Value>,
     field: &str,
     errs: &mut Vec<RefusalReason>,
@@ -271,7 +275,7 @@ fn expect_opt_u32(
     }
 }
 
-fn expect_opt_string_vec(
+pub(super) fn expect_opt_string_vec(
     obj: &Map<String, Value>,
     field: &str,
     errs: &mut Vec<RefusalReason>,
@@ -299,7 +303,7 @@ fn expect_opt_string_vec(
     out
 }
 
-fn expect_opt_string_map(
+pub(super) fn expect_opt_string_map(
     obj: &Map<String, Value>,
     field: &str,
     errs: &mut Vec<RefusalReason>,
@@ -329,7 +333,7 @@ fn expect_opt_string_map(
     out
 }
 
-fn expect_opt_ports(
+pub(super) fn expect_opt_ports(
     obj: &Map<String, Value>,
     field: &str,
     errs: &mut Vec<RefusalReason>,
@@ -357,7 +361,10 @@ fn expect_opt_ports(
     out
 }
 
-fn expect_opt_timer(obj: &Map<String, Value>, errs: &mut Vec<RefusalReason>) -> Option<TimerSpec> {
+pub(super) fn expect_opt_timer(
+    obj: &Map<String, Value>,
+    errs: &mut Vec<RefusalReason>,
+) -> Option<TimerSpec> {
     let Some(val) = obj.get("timer") else {
         return None;
     };
@@ -425,7 +432,7 @@ fn expect_opt_timer(obj: &Map<String, Value>, errs: &mut Vec<RefusalReason>) -> 
     })
 }
 
-fn expect_opt_exec_cmds(
+pub(super) fn expect_opt_exec_cmds(
     obj: &Map<String, Value>,
     field: &str,
     errs: &mut Vec<RefusalReason>,

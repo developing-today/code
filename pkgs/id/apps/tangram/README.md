@@ -68,3 +68,14 @@ node pkgs/id/apps/tangram/test-web.mjs
 hints and again by hand with the matching pieces swapped, round-trips
 snapshots, deals new puzzles and tries illegal input, comparing the browser
 build with an independent JavaScript port after every command.
+
+## Manifest & Platform Summary (`app.toml`)
+
+- **App ID / Name / Version:** `tangram` / Tangram / `0.1.0`
+- **Program:** `kind = "roc-world"`, `source = "program/"`
+- **Web interface:** `mode = "adapter"`, `route = "/tangram"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & input:** `default_surface = "text"`, `line_mode = true`
+- **Web WASM bundle:** `web/tangram-web.wasm`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants` returns `{"v":1,"subscribe":[],"requests":[]}`)
+- **Inline tests:** `game/Game.roc` contains 15 inline `expect` checks executed via `roc test pkgs/id/apps/tangram/game/main.roc`.

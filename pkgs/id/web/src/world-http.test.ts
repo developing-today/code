@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   advanceHostViewCursor,
+  fetchWorldGet,
+  fetchWorldRequest,
   HOST_VIEW_MAX_PAGES,
   parseGrantPageResponse,
   parseWorldHostViewPage,
   parseWorldInviteResponse,
   resolveCurrentWorldRelease,
   verifyCurrentReleasePayload,
+  WORLD_REQUEST_TIMEOUT_MS,
   WorldRequestTimeoutError,
 } from "./world-http";
 import { TEST_RELEASE_IDENTITY, verifiedWorldReleaseFixture } from "./world-test-connect";
@@ -160,10 +163,12 @@ describe("resolveCurrentWorldRelease request bounds", () => {
     ({ ok: true, status: 200, json: async () => body, arrayBuffer: async () => new ArrayBuffer(0) }) as Response;
 
   it("fails a never-resolving request with the typed timeout error inside the bound", async () => {
-    const fetcher = vi.fn((_url: string, init: RequestInit) =>
-      new Promise<Response>((_resolve, reject) => {
-        init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
-      })) as unknown as typeof fetch;
+    const fetcher = vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+    ) as unknown as typeof fetch;
     const started = Date.now();
     const error = await resolveCurrentWorldRelease(null, "cap", fetcher, { timeoutMs: 25 }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(WorldRequestTimeoutError);
@@ -192,12 +197,210 @@ describe("resolveCurrentWorldRelease request bounds", () => {
     expect(release.moduleHash).toBe("ab".repeat(32));
   });
 
+  it("rejects a whitespace-only capability before issuing any request", async () => {
+    const fetcher = vi.fn() as unknown as typeof fetch;
+    await expect(resolveCurrentWorldRelease(null, "   ", fetcher)).rejects.toThrow(
+      "Release unavailable: a join capability is required",
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("fails closed with Release unavailable when the 200 proof body is not valid JSON", async () => {
+    const fetcher = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError("Unexpected token < in JSON");
+      },
+    })) as unknown as typeof fetch;
+    await expect(resolveCurrentWorldRelease(null, "cap", fetcher, { timeoutMs: 1_000 })).rejects.toThrow(
+      "Release unavailable: current release response is not valid JSON",
+    );
+  });
+
   it("does not retry an HTTP error response", async () => {
-    const fetcher = vi.fn(async () =>
-      ({ ok: false, status: 503, json: async () => ({}) }) as Response) as unknown as typeof fetch;
-    await expect(resolveCurrentWorldRelease(null, "cap", fetcher, { timeoutMs: 1_000 }))
-      .rejects.toThrow("Release unavailable: proof request returned 503");
+    const fetcher = vi.fn(
+      async () => ({ ok: false, status: 503, json: async () => ({}) }) as Response,
+    ) as unknown as typeof fetch;
+    await expect(resolveCurrentWorldRelease(null, "cap", fetcher, { timeoutMs: 1_000 })).rejects.toThrow(
+      "Release unavailable: proof request returned 503",
+    );
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("fetchWorldRequest", () => {
+  it("aborts at timeout with WorldRequestTimeoutError and makes exactly one attempt", async () => {
+    const fetcher = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+    ) as unknown as typeof fetch;
+    const error = await fetchWorldRequest(fetcher, "/api/world/invite", { method: "POST", body: "{}" }, 25).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(WorldRequestTimeoutError);
+    expect((error as WorldRequestTimeoutError).url).toBe("/api/world/invite");
+    expect((error as WorldRequestTimeoutError).timeoutMs).toBe(25);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears its timeout timer on fast success and preserves init options", async () => {
+    const clearSpy = vi.spyOn(globalThis, "clearTimeout");
+    try {
+      const expected = { ok: true, status: 201 } as Response;
+      const fetcher = vi.fn(async () => expected) as unknown as typeof fetch;
+      const res = await fetchWorldRequest(
+        fetcher,
+        "/api/world/grant-page",
+        { method: "POST", headers: { "content-type": "application/json" }, body: '{"a":1}' },
+        5_000,
+      );
+      expect(res).toBe(expected);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      const passedInit = (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1] as RequestInit;
+      expect(passedInit.method).toBe("POST");
+      expect(passedInit.headers).toEqual({ "content-type": "application/json" });
+      expect(passedInit.body).toBe('{"a":1}');
+      expect(passedInit.signal).toBeInstanceOf(AbortSignal);
+      expect(clearSpy).toHaveBeenCalled();
+    } finally {
+      clearSpy.mockRestore();
+    }
+  });
+
+  it.each([400, 401, 500, 503])("returns HTTP %i without retrying", async (status) => {
+    const response = { ok: false, status } as Response;
+    const fetcher = vi.fn(async () => response) as unknown as typeof fetch;
+    expect(await fetchWorldRequest(fetcher, "/api/world/invite", { method: "POST" }, 1_000)).toBe(response);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("propagates a caller abort without masking it as WorldRequestTimeoutError or leaking listeners", async () => {
+    const caller = new AbortController();
+    const removeSpy = vi.spyOn(caller.signal, "removeEventListener");
+    const fetcher = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+    ) as unknown as typeof fetch;
+    const reason = new DOMException("user cancelled", "AbortError");
+    const pending = fetchWorldRequest(fetcher, "/api/save", { method: "POST", signal: caller.signal }, 5_000);
+    caller.abort(reason);
+    const error = await pending.catch((e: unknown) => e);
+    expect(error).toBe(reason);
+    expect(error).not.toBeInstanceOf(WorldRequestTimeoutError);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(removeSpy).toHaveBeenCalledWith("abort", expect.any(Function));
+  });
+
+  it("rejects immediately without calling fetcher when caller signal is already aborted", async () => {
+    const caller = new AbortController();
+    const reason = new Error("already cancelled");
+    caller.abort(reason);
+    const fetcher = vi.fn() as unknown as typeof fetch;
+    const error = await fetchWorldRequest(fetcher, "/api/save", { method: "POST", signal: caller.signal }).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBe(reason);
+    expect(error).not.toBeInstanceOf(WorldRequestTimeoutError);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("cleans up the caller abort listener on fast success", async () => {
+    const caller = new AbortController();
+    const removeSpy = vi.spyOn(caller.signal, "removeEventListener");
+    const fetcher = vi.fn(async () => ({ ok: true, status: 200 }) as Response) as unknown as typeof fetch;
+    await fetchWorldRequest(fetcher, "/api/save", { method: "POST", signal: caller.signal }, 5_000);
+    expect(removeSpy).toHaveBeenCalledWith("abort", expect.any(Function));
+  });
+
+  it.each([0, -10, Number.NaN, Number.POSITIVE_INFINITY])(
+    "normalizes invalid timeoutMs (%s) to WORLD_REQUEST_TIMEOUT_MS",
+    async (badTimeout) => {
+      vi.useFakeTimers();
+      try {
+        const fetcher = vi.fn(
+          (_url: string, init?: RequestInit) =>
+            new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+            }),
+        ) as unknown as typeof fetch;
+        const pending = fetchWorldRequest(fetcher, "/api/save", { method: "POST" }, badTimeout).catch(
+          (e: unknown) => e,
+        );
+        await vi.advanceTimersByTimeAsync(WORLD_REQUEST_TIMEOUT_MS);
+        const error = await pending;
+        expect(error).toBeInstanceOf(WorldRequestTimeoutError);
+        expect((error as WorldRequestTimeoutError).timeoutMs).toBe(WORLD_REQUEST_TIMEOUT_MS);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+});
+
+describe("fetchWorldGet", () => {
+  it("retries once on timeout and fails with WorldRequestTimeoutError", async () => {
+    const fetcher = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+    ) as unknown as typeof fetch;
+    const error = await fetchWorldGet(fetcher, "/api/world/host-view", {}, 25).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(WorldRequestTimeoutError);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries once on transport error and returns the retry response", async () => {
+    const okResponse = { ok: true, status: 200 } as Response;
+    let attempts = 0;
+    const fetcher = vi.fn(async () => {
+      attempts++;
+      if (attempts === 1) throw new TypeError("transient disconnect");
+      return okResponse;
+    }) as unknown as typeof fetch;
+    expect(await fetchWorldGet(fetcher, "/api/images", {}, 1_000)).toBe(okResponse);
+    expect(attempts).toBe(2);
+  });
+
+  it.each([401, 404, 500, 503])("never retries HTTP %i", async (status) => {
+    const response = { ok: false, status } as Response;
+    const fetcher = vi.fn(async () => response) as unknown as typeof fetch;
+    expect(await fetchWorldGet(fetcher, "/api/images", {}, 1_000)).toBe(response);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry when the caller cancels via AbortSignal", async () => {
+    const caller = new AbortController();
+    const reason = new DOMException("search cancelled", "AbortError");
+    const fetcher = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+    ) as unknown as typeof fetch;
+    const pending = fetchWorldGet(fetcher, "/api/files?search=abc", { signal: caller.signal }, 5_000);
+    caller.abort(reason);
+    const error = await pending.catch((e: unknown) => e);
+    expect(error).toBe(reason);
+    expect(error).not.toBeInstanceOf(WorldRequestTimeoutError);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not invoke fetcher if caller signal is already aborted", async () => {
+    const caller = new AbortController();
+    caller.abort(new Error("pre-aborted"));
+    const fetcher = vi.fn() as unknown as typeof fetch;
+    const error = await fetchWorldGet(fetcher, "/api/files?search=abc", { signal: caller.signal }).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe("pre-aborted");
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });
 

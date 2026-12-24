@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
+if [[ $# -ne 0 ]]; then
+  echo "Usage: build.sh" >&2
+  exit 2
+fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -16,3 +19,5 @@ mv sale-price-web.wasm.opt sale-price-web.wasm
 $WASM_TOOLS strip sale-price-web.wasm -o sale-price-web.wasm.stripped
 mv sale-price-web.wasm.stripped sale-price-web.wasm
 $WASM_TOOLS validate sale-price-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget sale-price sale-price-web.wasm

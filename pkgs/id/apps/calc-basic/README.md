@@ -27,3 +27,7 @@ printf '0.1 + 0.2\n' | ./stdio/calc-basic-stdio
 ```
 
 Build outputs are gitignored.
+
+## Manifest metadata
+
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/calc-basic` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/calc-basic-web.wasm"`.

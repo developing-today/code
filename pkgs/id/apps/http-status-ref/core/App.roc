@@ -50,14 +50,7 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 200) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 200 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Headers match without regard to case: ${header_names}. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 200, "Headers match without regard to case: ${header_names}. ${help}", { reset: init, example, apply })
 
 ## `kind` is 0 before any lookup, 1 for a status code, 2 for a header and 3
 ## for a list of one class of codes. `code` is the status code or the class

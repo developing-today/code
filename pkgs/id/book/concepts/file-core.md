@@ -8,15 +8,15 @@ The store is iroh-blobs. On disk it is an `FsStore` (redb plus data files) in `.
 
 A hash is the only content identity the CLI exposes. Commands that take a hash take 64 hex characters: `id get-hash` takes a hash and an output path, `id put-hash` stores a single source hash-only, and the gallery commands reject a hash that is not 64 hex characters with `invalid hash: expected 64 hex characters`. Storing the same bytes twice produces the same hash and one stored blob. Two store modes exist for names: `id put` stores bytes and binds a name; `id put --hash-only` and `id put-hash <SOURCE>` store bytes with no named tag. In the second mode the hash is the only handle the caller holds.
 
-One hash fact is pinned in the surveys and one is not. The signed event chain in `id-store` computes an operation ID as BLAKE3 over the received event bytes (web-config survey §5.2). The surveys do not name the blob hash algorithm for the iroh-blobs store itself. This chapter therefore states the blob hash as the iroh-blobs hash, printed as 64 hex characters, and marks the algorithm name **unverified** against the survey sources.
+Both the blob store and the signed event chain use BLAKE3-256. In `id-store`, `iroh_blobs::Hash::new` computes unkeyed BLAKE3-256 over the exact blob bytes (`crates/id-store/src/content_store.rs`, matching `raw-blake3-256`), printed as 64 lowercase hex characters; the signed event chain likewise computes each operation ID as BLAKE3 over the received event bytes.
 
 ## Names
 
 A file, in the FileOps definition, is a name bound to an immutable blob hash, plus tag-store metadata for that name (web-config survey §5.4). The name binding is an iroh-blobs tag. `id put notes.txt` stores the file `notes.txt` under the name `notes.txt`; `id put notes.txt:archive-copy` stores the same bytes under the name `archive-copy`, because the put syntax is `path:name`. Retrieval resolves the name to its current hash: `id get archive-copy` writes the current bytes for that name.
 
-FileOps is the single implementation behind every surface: CLI, REPL, meta protocol and web all call the code in `crates/id-sync/src/fileops.rs` (facade path `src/fileops.rs`). Rename, copy and delete are FileOps operations, and FileOps maintains three identity metadata keys on every rename and copy: `name`, `file` and `path`. An `origin` key is stamped at first write and records the origin node (#4973).
+FileOps is the single implementation behind every surface: CLI, REPL, meta protocol and web all call the code in `crates/id-sync/src/fileops.rs` (facade path `src/fileops.rs`). Rename, copy and delete are FileOps operations, and FileOps maintains three identity metadata keys on write, rename and copy: `name`, `file` and `path`. On write, FileOps also stamps `created` and `origin` at first write (`PROVENANCE_TAG_KEYS`, with `origin` recording the origin node per #4973 and omitted on legacy files that already have `created`) and refreshes `modified` on every write.
 
-The CLI has no top-level delete, rename or copy command. Those operations exist in the REPL (`delete`, `rename`, `copy`/`cp`), in the web API (`/api/rename`, `/api/copy`, `/api/delete`) and in FileOps itself. The command surface is in [File commands: put, get, find and kin](../reference/cli-files.md).
+The CLI has no top-level delete, rename or copy command. Those operations exist in the REPL (`delete`, `rename`, `copy`/`cp`), in the web API (`/api/rename`, `/api/copy`, `/api/delete`, `/api/restore`, `/api/hard-delete`) and in FileOps itself. The command surface is in [File commands: put, get, find and kin](../reference/cli-files.md).
 
 ## Two tag systems with one word
 
@@ -32,9 +32,9 @@ The second system is tag claims, run by `id claim`. A claim is a signed statemen
 
 `id tag del <FILE> <KEY> [VALUE]` deletes one value, or, with `--value-hex <HEX>`, the value named in hex. With no value at all, it deletes every value for the key plus the key-only tag.
 
-`id tag list [FILE]` lists tags for one file, or for all files when the file argument is omitted. Display is lossy by default: a value that is not valid UTF-8 prints as `<binary N bytes>`, and values truncate at 256 bytes. `--no-truncate` prints full values, `--hex` prints values in hex, and `--binary` selects the binary display. The REPL forms of the tag commands have none of the `--value-hex`, `--value-file`, `--hex`, `--binary` or `--no-truncate` flags; those are clap-only (CLI survey §2.1).
+`id tag list [FILE]` lists tags for one file, or for all files when the file argument is omitted. By default, a value that is not valid UTF-8 prints as `<binary N bytes>`, and values truncate at 256 bytes. `--no-truncate` prints full values, `--hex` prints non-UTF-8 values as hex (`0x...`), and `--binary` prints non-UTF-8 values as lossy UTF-8 text. The REPL forms of the tag commands have none of the `--value-hex`, `--value-file`, `--hex`, `--binary` or `--no-truncate` flags; those are clap-only (CLI survey §2.1).
 
-Tag changes broadcast on the web surface as `TagEvent` JSON frames on `/ws/tags`: `set`, `del`, `del_all` and `transfer`, each carrying `ns`, `subject`, `key` and an optional `value`; `transfer` carries `from`, `to` and `count`. The frame format is in [WebSocket protocols](../reference/websockets.md).
+Tag changes broadcast on the web surface as `TagEvent` JSON frames on `/ws/tags` (`#[serde(tag = "type")]` in `crates/id-store/src/tags.rs`), all carrying `type` and `ns`: `set` and `del` carry `subject`, `key` and an optional `value`; `del_all` carries only `ns` and `subject`; and `transfer` carries `ns`, `from`, `to` and `count`. The frame format is in [WebSocket protocols](../reference/websockets.md).
 
 ## Tag search
 
@@ -46,9 +46,9 @@ Tag changes broadcast on the web surface as `TagEvent` JSON frames on `/ws/tags`
 - `"literal"` — a quoted literal term.
 - A bare term — matched case-insensitively across subject, key and value.
 
-Quoted key and value positions are supported inside the `key:value` forms. The same syntax runs in the REPL (`tag search`, alias `tag find`) and in the web API at `GET /api/tags/search`, which takes `q` and `ns` parameters. The full tag command family is in [The tag family](../reference/cli-tags.md).
+Quoted key and value positions are supported inside the `key:value` forms. Like `id tag list`, the CLI `id tag search` command (alias `find`) accepts `--hex`, `--binary` and `--no-truncate`. The same query syntax runs in the REPL (`tag search`, alias `tag find`) and in the web API at `GET /api/tags/search`, which takes `q` and `ns` parameters. The full tag command family is in [The tag family](../reference/cli-tags.md).
 
-File search is a different matcher. `id find` and `id search` match queries against names and hashes with quality ordered exact, then prefix, then contains, case-insensitively. There is no glob or wildcard matching anywhere in `commands/find.rs`. Disagreement CLI-8: the README example `id find "*.rs"` presents the query as a pattern; the literal query `*.rs` matches only a name or hash containing that character run, and in practice matches nothing.
+File search is a different matcher. `id find` and `id search` match queries against names and hashes with quality ordered exact, then prefix, then contains, case-insensitively. There is no glob or wildcard matching anywhere in `commands/find.rs`. The README once showed `id find "*.rs"` as if it were a glob pattern (disagreement CLI-8, resolved — `pkgs/id/README.md` now uses `id find ".rs"`); the literal query `*.rs` matches only a name or hash containing that exact character run.
 
 ## The tag registry
 
@@ -56,7 +56,7 @@ Namespaces are recorded in a registry file: `.iroh-meta/registry.json`, with `RE
 
 ## Auto-tags and `id migrate-tags`
 
-Three keys are maintained by the system, not typed by the user: `name`, `file` and `path` (the identity keys FileOps refreshes on rename and copy), plus the `origin` key stamped at first write. Files stored before the auto-tag rules existed can lack them.
+System-maintained keys are written automatically rather than typed by the user: `name`, `file` and `path` (the identity keys refreshed on write, rename and copy), `created` and `origin` (provenance keys stamped at first write), and `modified` (refreshed on every write). Files stored before the auto-tag rules existed can lack the identity keys.
 
 `id migrate-tags` (alias `migrate`) repairs that state. It adds the `name` and `file` auto-tags where they are missing. It never overwrites an existing value. The REPL has the same command as `migrate-tags` / `migrate`. The command is idempotent in effect: a second run finds the tags present and adds nothing.
 
