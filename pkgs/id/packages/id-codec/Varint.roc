@@ -174,5 +174,5 @@ expect match Varint.decode_signed_prefix_at(Varint.encode_signed_list([0, -1, 42
     Ok(item) => item.value == -1 and item.consumed == 1
     Err(_) => Bool.False
 }
-expect Varint.decode_prefix_at([1], 1) == Err(Varint.Failure.Truncated)
-expect Varint.decode_signed_prefix_at([], 0) == Err(Varint.Failure.Truncated)
+expect (match Varint.decode_prefix_at([1], 1) { Err(Varint.Failure.Truncated) => Bool.True, _ => Bool.False })
+expect (match Varint.decode_signed_prefix_at([], 0) { Err(Varint.Failure.Truncated) => Bool.True, _ => Bool.False })
