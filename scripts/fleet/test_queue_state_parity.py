@@ -132,6 +132,27 @@ class CompareLeaseIdentityTests(unittest.TestCase):
         with self.assertRaises(parity.ParityError):
             parity.task_status_counts([10], [{"task_id": 11, "status": "done"}])
 
+    def test_lease_status_reads_are_bounded_and_fail_closed(self):
+        queries = []
+
+        def read(sql):
+            queries.append(sql)
+            return []
+
+        self.assertEqual(parity.read_status_counts([], read), {})
+        self.assertEqual(queries, [])
+        result = parity.read_status_counts(list(range(501)), read)
+        self.assertEqual((len(queries), result), (2, {"missing": 501}))
+        with self.assertRaises(parity.ParityError):
+            parity._task_statuses_from_d1([{"task_id": 1}])
+        for bad in (False, 1.5, "2.3"):
+            with self.assertRaises(parity.ParityError):
+                parity._task_statuses_from_turso([[bad, "claimed"]])
+        self.assertEqual(
+            parity.task_status_counts([1], [{"task_id": 1, "status": "unexpected"}]),
+            {"unknown": 1},
+        )
+
     def test_duplicate_or_non_integer_lease_keys_are_rejected(self):
         with self.assertRaises(parity.ParityError):
             parity.compare_lease_identity([1, 1], [1])
@@ -331,7 +352,8 @@ class MainTests(unittest.TestCase):
                 "d1_only_keys": 1,
                 "turso_only_keys": 2,
                 "d1_only_task_statuses": {"done": 1},
-                "turso_only_task_statuses": {"parked": 2},
+                "turso_only_task_statuses": {"parked": 1, "missing": 1},
+                "turso_only_task_statuses_on_d1": {"missing": 2},
                 "values_compared": False,
             },
         )
