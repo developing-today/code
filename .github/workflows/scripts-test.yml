@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-NV low tranche 28 guards (#8827 #8820 #8835 #8833)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_one_queue_model_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cloudflare_credential_scope_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_globalping_outside_in_watch_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cold_store_backup_guard.py' -v
+          python3 scripts/one_queue_model_guard.py
+          python3 scripts/cloudflare_credential_scope_guard.py
+          python3 scripts/globalping_outside_in_watch_guard.py
+          python3 scripts/cold_store_backup_guard.py
+          echo LANE-NV-VERIFY-PASS
       - name: lane-OK kind/bug tranche 39 guards (#30909 #1241 #23208 #16006)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_kitty_trailing_field_guard.py' -v
