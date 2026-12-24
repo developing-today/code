@@ -36,3 +36,96 @@ When a PostgreSQL instance is online and accepting SQL connections, PostgreSQL a
 
 - **Offline recovery diagnostics**: Use `pg_controldata` before running invasive recovery tools (`pg_rewind`, `pg_resetwal`, or base-backup verification) to verify cluster state, catalog version, and checkpoint/WAL alignment on a stopped cluster.
 - **Online monitoring parity**: Automated health checks running over SQL should prefer `pg_control_system()` and `pg_control_init()` instead of shelling out to `pg_controldata`, avoiding direct filesystem access to `$PGDATA`.
+
+## 5. Pre-Recovery Inspection Order: Offline First, Then Online (issue #27153)
+
+The inspection order is explicit and not interchangeable: **offline before
+online**. A cluster that needs recovery inspection is, by definition, one
+that may not accept SQL connections, so the first probe must not depend on
+the server running.
+
+### Step 1 — Offline, on the stopped cluster: `pg_controldata`
+
+Run as the OS user that owns the data directory, before starting the server
+and before any invasive recovery tool (`pg_rewind`, `pg_resetwal`, restore):
+
+```sh
+pg_controldata -D <datadir> | tee pg_controldata-pre-recovery.txt
+```
+
+Record and check, in this order:
+
+1. **Database cluster state** — e.g. `shut down`, `in production`,
+   `in archive recovery`, `in crash recovery`. This field decides what
+   recovery is even applicable, and it has **no SQL equivalent** (see the
+   parity table below); the offline run is the only chance to capture it
+   before a start attempt changes it.
+2. **Database system identifier** and **catalog version number** — confirm
+   this data directory is the cluster you think it is, and that the binaries
+   you are about to use match its catalog version. A mismatch is a stop.
+3. **Latest checkpoint location / REDO location / TimeLineID** and
+   **time of latest checkpoint** — where recovery will start from, and on
+   which timeline. Compare the timeline against the source/primary before
+   trusting this copy.
+4. **Minimum recovery ending location** and **backup start/end locations** —
+   whether a base backup taken from this cluster was ever completed
+   (`End-of-backup record required`); an incomplete backup is not a restore
+   source.
+5. **Data page checksum version** and the `initdb`-time invariants (block
+   size, WAL segment size) — confirm they match the build you will recover
+   with.
+
+Save the full output with the incident/change record. If `pg_controldata`
+itself errors (unreadable or CRC-mismatched control file), stop: that is a
+restore-from-backup situation, not a start-and-see situation.
+
+### Step 2 — Only once the cluster accepts connections: SQL probes
+
+After the server is up (or on an already-running cluster being monitored),
+use the SQL counterparts instead of shelling out to the data directory:
+
+```sql
+SELECT * FROM pg_control_system();  -- pg_control_version, catalog_version_no,
+                                    -- system_identifier, pg_control_last_modified
+SELECT * FROM pg_control_init();    -- max_data_alignment, database_block_size,
+                                    -- blocks_per_segment, wal_block_size,
+                                    -- bytes_per_wal_segment, max_identifier_length,
+                                    -- max_index_columns, max_toast_chunk_size,
+                                    -- large_object_chunk_size, bigint_timestamps,
+                                    -- float4/float8 pass-by-value,
+                                    -- data_page_checksum_version
+```
+
+Cross-check `system_identifier` and `catalog_version_no` against the Step 1
+capture: they must be identical. A difference means you are connected to a
+different cluster than the one you inspected offline — stop and reconcile
+before proceeding. For checkpoint/recovery state online, the remaining two
+functions complete the set: `pg_control_checkpoint()` (checkpoint/REDO
+locations, timeline, next/oldest XIDs, checkpoint time) and
+`pg_control_recovery()` (minimum recovery end location/timeline, backup
+start/end locations, end-of-backup flag).
+
+### Parity differences, named
+
+Upstream describes the SQL functions as providing *most of the same
+information, from the same source*, as `pg_controldata`. The differences
+that matter operationally:
+
+| Aspect | `pg_controldata` (offline) | `pg_control_system()` / `pg_control_init()` (online) |
+| --- | --- | --- |
+| Server state required | None — works on a stopped cluster or one in recovery | Server running and accepting SQL connections |
+| Access path | OS user owning `$PGDATA`, direct filesystem read of `pg_control` | A SQL connection; no filesystem access needed |
+| Coverage | One report: system, init, checkpoint, and recovery state together | Split across four functions — the two named here cover system + init state only; checkpoint and recovery state need `pg_control_checkpoint()` / `pg_control_recovery()` |
+| Cluster state | **Database cluster state** (`shut down`, `in production`, `in crash recovery`, …) is reported | No equivalent column in any of the four functions — unrecoverable after the fact if not captured offline first |
+| Form | Human-readable text report; capture it verbatim as evidence | Typed `record` columns, suited to automated monitoring and assertions |
+| Freshness | Snapshot of the control file at read time; on a running server it can lag in-memory state | Read through the running server; the right source for live monitoring |
+
+Consequence for specs and runbooks: pre-recovery inspection is specified as
+Step 1 then Step 2, never the reverse, and any automated check that runs
+over SQL must not claim cluster-state coverage it cannot have.
+
+## 6. Disposition
+
+Documentation only (issue #27153); no production change. The offline-first
+order and the parity table above are the deliverable; any recovery action
+taken with this information is a separate, operator-owned change.
