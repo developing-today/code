@@ -2,7 +2,7 @@
 // services, navigation targets and player IDs are all chosen by this host.
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
-import { formInput, toolbarForm } from "./forms.mjs";
+import { formInput, toolbarForm, wireCalculator, wireEnvelope } from "./forms.mjs";
 import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
 import { loadChecklistLocalization } from "./checklist-localization.mjs";
 import { renderVault, confirmVaultSave, forgetVaultDrafts } from "./vault.mjs";
@@ -302,7 +302,7 @@ const surface = $("surface");
 const game = midway.get(id);
 const classic = classics.get(id);
 const playable = game || classic;
-const dedicatedUtilityApps = new Set(["obsidian", "checklist", "todo", "notebook"]);
+const dedicatedUtilityApps = new Set(["awg-wire-drop", "obsidian", "checklist", "todo", "notebook"]);
 const nonGameUtilityApps = new Set([...dedicatedUtilityApps, "coffee-brew-ratio", "race-pace-splits"]);
 const isDedicatedUtility = dedicatedUtilityApps.has(id);
 const isNonGameUtility = nonGameUtilityApps.has(id);
@@ -1416,7 +1416,13 @@ function settle() {
   }
 }
 
+let wireDraft;
 function submit(payload) {
+  if(id==="awg-wire-drop" && payload?.form_id==="calculate" && payload.kind==="submit"){
+    wireDraft=payload.values;
+    input(wireEnvelope(wireDraft));
+    return;
+  }
   input(formInput(id,payload));
 }
 
@@ -1690,6 +1696,10 @@ function paint(preserve = false, steering = false) {
   }
   if (!view) throw new Error("Empty view");
   const parsed = parseView(view);
+  if(id==="awg-wire-drop" && preserve && !wireDraft){
+    const form=surface.querySelector(".wire-form");
+    if(form)wireDraft=Object.fromEntries(new FormData(form));
+  }
   const kind = renderSurface(surface,parsed,{
     onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
@@ -1749,6 +1759,10 @@ function paint(preserve = false, steering = false) {
       ? [restartBtn.textContent]
       : [];
     dedupeSemanticSurface(surface, id, { externalActionLabels });
+    if(id==="awg-wire-drop"){
+      wireCalculator(surface,wireDraft);
+      wireDraft=undefined;
+    }
     if (id === "pastebin" && pasteFormOpen) mountPastebinComposer(false);
   }
   if (id === "chip8") {
