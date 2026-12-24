@@ -54,6 +54,7 @@ Alias: `lib: "../../../examples/roc-world/package.roc"`.
 | A Midway game's whole `stdio/main.roc`                           | `program = Inspect.stdio(Game.program)`, or `Inspect.stdio_resettable` for `state` and `reset`          | `midway: "../../../packages/id-midway-kit/package.roc"`  |
 | The same with saves: `snapshot`, `restore`, `view` and `quit`    | `Inspect.stdio_full(Game.program, app_id)`                                                              | `midway`                                                 |
 | A two-seat board game's `stdio/main.roc` line protocol           | `program = Inspect.stdio_turns(Game.program, app_id, summary, seat)`                                    | `midway`                                                 |
+| A live game's status-line `stdio/main.roc`                       | `program = Inspect.stdio_status(Game.program, app_id, summary, status)`                                 | `midway`                                                 |
 | Save every command, or the history with a hash                   | `CommandLog.write`/`restore`, `HistorySave.write`/`restore`                                             | `midway`                                                 |
 | The level word, and the key-path cap                             | `Record.level_name(difficulty)`, `Tape.capped(model, max_path)`                                         | `midway`                                                 |
 
@@ -79,6 +80,8 @@ A seated table game's whole `layout` is
 `Panel.seated_table({ title, app_id, viewer, message, table, journal, status, width, height })`,
 which shows the viewer's table, the last 12 journal lines and the viewport
 size, with New match and Help actions.
+Its terminal view is `Panel.table_text(status, rows, message)`: the status
+line, each row indented by two spaces, then the last message.
 
 ## Utility workspaces (`util`)
 

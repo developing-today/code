@@ -630,6 +630,7 @@ export function createGridCanvas(id, send) {
       canvas.style.boxSizing = "border-box";
     }
     if (send) {
+      if(id==="abyss-ledger")abyssGestures(canvas,send);
       canvas.addEventListener("click", event => {
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
@@ -727,7 +728,7 @@ export function createGridCanvas(id, send) {
     if (id==="abyss-ledger") {
       lines.pop(); // Keyboard shortcut list is still available in Text mode.
       if (lines.at(-1)?.startsWith("Floor 1. WASD")) lines.pop();
-      lines.push("Tap a tile to step or attack. Gold hat · merchant. White steps · descend.");
+      if(!lines.slice(end+1).length)lines.push("Tap a tile or swipe to step. Bump a foe to attack. Reach the white stairs.");
     }
     const footerText = end >= 0 && end + 1 < lines.length
       ? lines.slice(end + 1).join("\n")
@@ -752,7 +753,18 @@ export function createGridCanvas(id, send) {
       pre.style.overflowWrap = "anywhere";
       pre.style.textAlign = "center";
     }
-    pre.replaceChildren(title, heading, hidden, canvas, footer);
+    if(id==="abyss-ledger" && records?.class && records.biome && send){
+      const hud=abyssHud(records,send,headingText);
+      const skill=document.querySelector('#keys [data-key="f"]');
+      if(skill)skill.textContent=abyssSkills[records.class.toLowerCase()]||"Skill";
+      if(footer)footer.setAttribute("role","status");
+      if(records.phase!=="in_progress"){
+        const restart=abyssNode("button","",records.phase==="won"?"Victory · New run":"Run ended · Try again");
+        restart.onclick=()=>send("reset");
+        hud.append(restart);
+      }
+      pre.replaceChildren(hud,hidden,canvas,footer);
+    }else pre.replaceChildren(title, heading, hidden, canvas, footer);
     return true;
   };
 }
@@ -815,8 +827,8 @@ export function abyssPanelActions(text) {
   for (const [,id,price,count] of text.matchAll(/^([a-z0-9_]+): (\d+)g \(stock (\d+)\)$/gm)) {
     if(Number(count)>0) actions.push(["buy "+id,"Buy "+id.replaceAll("_"," ")+" · "+price+"g"]);
   }
-  for (const [,idx,name] of text.matchAll(/^(\d+): (.+?) x\d+ \(wt \d+\)$/gm))
-    actions.push(["equip "+idx,"Equip "+name]);
+  for (const {name,command} of abyssItems(text))
+    actions.push([command,(command.startsWith("use ")?"Use ":"Equip ")+name]);
   return actions;
 }
 
@@ -1009,7 +1021,7 @@ const deckGuides=new Map([
   ["hex-minesweeper","Each number counts mines in the six adjoining hexes. Flag mines, then tap a number to open its remaining neighbours."],
   ["mastermind","Crack the four-colour code in ten guesses. Colours can repeat. A solid dot means exact, a ring means right colour in another position."],
 ]);
-export const usesPuzzleDeck=id=>deckGuides.has(id);
+export const usesPuzzleDeck=id=>deckGuides.has(id)||tabletopGuides.has(id);
 
 const lineIndex=(n,i)=>[Math.floor(i/n),i%n];
 const position=(n,i)=>lineIndex(n,i).map(x=>x+1).join(",");
@@ -1097,7 +1109,9 @@ const shade=letter=>inks[(letter.toUpperCase().charCodeAt(0)-65)%inks.length];
 
 function drawDeck(pre,id,r,send,state){
   const root=pre.closest("#surface");
-  if(!root || r?.app_id!==id)return false;
+  if(!root)return false;
+  if(tabletopGuides.has(id))return drawTabletop(root,id,r,send,state);
+  if(r?.app_id!==id)return false;
   const cars=id==="traffic-jam", gems=id==="prism-match", words=id==="word-search",
     paths=id==="pair-paths", hex=id==="hex-minesweeper", code=id==="mastermind";
   const n=hex?2*r.radius+1:paths?r.size:words?10:6;
@@ -1489,6 +1503,674 @@ function drawDeck(pre,id,r,send,state){
     const [y,x]=coords[i],row=y+delta[0],col=Math.min(rows[row-1]?.length??0,x+delta[1]);
     const next=coords.findIndex(([a,b])=>a===row&&b===col);
     nodes[next]?.focus({preventScroll:true});
+  };
+  root.replaceChildren(stage);
+  return true;
+}
+
+// Gestures resolve to one command on release. Consume the compatibility
+// click following a swipe so it cannot spend a second turn or move back.
+export function abyssSwipe(dx,dy){
+  if(Math.max(Math.abs(dx),Math.abs(dy))<22)return "";
+  return Math.abs(dx)>Math.abs(dy)?(dx<0?"a":"d"):(dy<0?"w":"s");
+}
+function abyssGestures(canvas,send){
+  let origin=null,swiped=false;
+  canvas.addEventListener("pointerdown",e=>{
+    if(e.button!==0||!e.isPrimary)return;
+    swiped=false;
+    origin={x:e.clientX,y:e.clientY,id:e.pointerId};
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointercancel",()=>{origin=null;swiped=false});
+  canvas.addEventListener("pointerup",e=>{
+    if(!origin||origin.id!==e.pointerId)return;
+    const key=abyssSwipe(e.clientX-origin.x,e.clientY-origin.y);
+    origin=null;
+    swiped=!!key;
+    if(key)send(key);
+  });
+  canvas.addEventListener("click",e=>{
+    if(swiped&&e.detail){swiped=false;e.stopImmediatePropagation()}
+  },true);
+}
+
+const abyssSkills={warden:"Aegis Bash",arcanist:"Void Bolt",scout:"Shadow Step",artificer:"Turret Pulse"};
+const prettify=s=>s.replaceAll("_"," ").replace(/(^| )\w/g,c=>c.toUpperCase());
+const slotKeys={Wpn:"weapon",Arm:"armor",Hlm:"helm",Rng:"ring",Trk:"trinket",Tol:"tool"};
+function abyssNode(tag,cls,text=""){
+  const el=document.createElement(tag);
+  el.className=cls;el.textContent=text;
+  return el;
+}
+function abyssHud(r,send,vitals){
+  const hud=abyssNode("div","abyss-hud");
+  const hero=abyssNode("div","abyss-hero");
+  hero.append(abyssNode("strong","","F"+r.floor+" · "+prettify(r.biome)));
+  const current=r.class.toLowerCase();
+  if(r.turns===0 || r.phase!=="in_progress"){
+    const pick=abyssNode("select","abyss-class");
+    pick.setAttribute("aria-label","Choose class");
+    for(const [id,skill] of Object.entries(abyssSkills)){
+      const option=abyssNode("option","",prettify(id)+" · "+skill);
+      option.value=id;option.selected=id===current;
+      pick.append(option);
+    }
+    pick.onchange=()=>send("class "+pick.value);
+    hero.append(pick);
+  }else hero.append(abyssNode("span","",prettify(current)+" · Turn "+r.turns));
+  const health=abyssNode("div","abyss-health");
+  const bar=abyssNode("progress","");
+  bar.max=r.max_hp;bar.value=r.hp;bar.setAttribute("aria-label","Health");
+  health.append(bar,abyssNode("strong","",r.hp+" / "+r.max_hp+" HP"));
+  const stats=abyssNode("div","abyss-stats");
+  for(const text of [r.shield+" shield",r.mana+" mana",r.stamina+" stamina",r.gold+" gold"])stats.append(abyssNode("span","",text));
+  const rating=abyssNode("small","abyss-rating",vitals.match(/ATK \d+\s+DEF \d+/)?.[0]+" · "+r.score+" pts · Heat "+r.heat);
+  hud.append(hero,health,stats,rating);
+  return hud;
+}
+
+export function abyssItems(text){
+  const items=[];
+  for(const [,index,name,count,weight] of text.matchAll(/^(\d+): (.+?) x(\d+) \(wt (\d+)\)$/gm)){
+    const use=/tonic/i.test(name)?"tonic":/ether/i.test(name)?"ether":name==="Ward Scroll"?"ward":"";
+    items.push({index,name,count,weight,command:use?"use "+use:"equip "+index});
+  }
+  return items;
+}
+
+// Guest panels carry stock and slot indices which can change after every
+// action. Rebuild from the current frame instead of caching inventory.
+export function abyssPanel(surface,text,r,send){
+  if(!r?.class||!r.biome)return false;
+  const lines=text.trim().split(/\r?\n/);
+  const body=lines.slice(2,-2);
+  const first=body[0]??"";
+  const bag=first.startsWith("EQUIPPED:"),shop=first.startsWith("VESPERA"),
+    quests=first.startsWith("QUESTS"),history=first.startsWith("RUN HISTORY:");
+  if(!bag&&!shop&&!quests&&!history)return false;
+  const panel=abyssNode("section","abyss-panel");
+  const top=abyssNode("div","abyss-hero");
+  top.append(abyssNode("strong","",bag?"Equipment & bag":shop?"Vespera · "+r.gold+" gold":quests?"Quests":"Run history"));
+  const action=(parent,label,cmd,disabled=false)=>{
+    const button=abyssNode("button","",label);
+    button.type="button";button.dataset.action=cmd;
+    button.disabled=disabled;
+    button.onclick=()=>send(cmd);
+    parent.append(button);
+    return button;
+  };
+  action(top,"Return to map","map");
+  const notice=abyssNode("p","abyss-notice",lines.at(-2));
+  notice.setAttribute("role","status");
+  panel.append(top,notice);
+  function row(name,detail){
+    const entry=abyssNode("div","abyss-entry");
+    const title=abyssNode("div","");
+    title.append(abyssNode("strong","",name),abyssNode("small","",detail));
+    entry.append(title);panel.append(entry);
+    return entry;
+  }
+  const ended=r.phase!=="in_progress";
+  if(bag){
+    for(const [,slot,name] of first.matchAll(/(Wpn|Arm|Hlm|Rng|Trk|Tol): ([^|]+)/g)){
+      if(name.trim()==="-")continue;
+      const entry=row(name.trim(),prettify(slotKeys[slot]));
+      action(entry,"Remove","unequip "+slotKeys[slot],ended);
+    }
+    const items=abyssItems(text);
+    panel.append(abyssNode("strong","abyss-section",items.length?"Bag · "+items.length+" / 12 slots":"Empty bag"));
+    for(const {index,name,count,weight,command} of items){
+      const entry=row(name+" ×"+count,weight+" wt each");
+      action(entry,command.startsWith("use ")?"Use":"Equip",command,ended);
+      const drop=action(entry,"Drop","drop "+index,ended);
+      drop.onclick=()=>{
+        if(drop.dataset.armed)return send("drop "+index);
+        drop.dataset.armed="1";drop.textContent="Confirm";
+      };
+      drop.onblur=()=>{delete drop.dataset.armed;drop.textContent="Drop"};
+    }
+  }else if(shop){
+    panel.append(abyssNode("small","",first.slice(8)));
+    for(const line of body.slice(1)){
+      const match=/^([a-z0-9_]+): (\d+)g \(stock (\d+)\)$/.exec(line);
+      if(!match)continue;
+      const [,name,price,count]=match;
+      const entry=row(prettify(name),count+" left");
+      action(entry,"Buy · "+price+"g","buy "+name,ended||!Number(count)||Number(price)>r.gold);
+    }
+    if(body.includes("(no stock)"))row("Sold out","Return later");
+    action(panel,"Talk to Vespera","talk",ended);
+  }else if(quests){
+    const objectives=body.slice(1).map(line=>line.trim()).filter(Boolean);
+    panel.append(abyssNode("small","",first.slice(7).trim()));
+    for(const line of objectives){
+      const match=/^\[(\w+)\]\s*(.+)/.exec(line);
+      if(match)row(match[2],prettify(match[1]));
+      else row(line,"");
+    }
+    if(!objectives.length){
+      const entry=row("No quests available","Talk to Vespera or explore the next floor.");
+      action(entry,"Talk","talk",ended);
+    }
+  }else{
+    panel.append(abyssNode("p","",first.slice(13)),abyssNode("p","",body[1]));
+    for(const [,perk,cost] of (body[2]??"").matchAll(/([a-z_]+)\((\d+)\)/g)){
+      const unlocked=body[1].includes(perk);
+      const entry=row(prettify(perk),unlocked?"Unlocked":cost+" shards");
+      if(!unlocked)action(entry,"Unlock","unlock "+perk,Number(cost)>r.shards);
+    }
+    action(panel,"Fallen adventurers","ghosts");
+  }
+  surface.replaceChildren(panel);
+  return true;
+}
+
+// Only render guest records. The player keeps a pending gesture or
+// selection, and the guest validates and records every completed move.
+const tabletopGuides=new Map([
+  ["peg-solitaire","Jump over one peg into a hole to remove the middle peg. Leave one in the centre for a perfect finish."],
+  ["hashi-bridges","Join islands horizontally or vertically. Repeat a link to double it, then remove it. Match every number in one connected network without crossing."],
+  ["mahjong-solitaire","Pair uncovered tiles with a free side. Flowers match any flower and seasons match any season. The large tray mirrors the free tiles above."],
+  ["mirror-lasers","Light every crystal. Tap a mirror to redirect light. A splitter sends one ray straight ahead and one around the corner in the arrow’s direction."],
+  ["set-daily","Choose three cards. For each trait, all three must match or all must differ. Check shape, colour, fill and count separately."],
+]);
+
+export function pegJumps(rows) {
+  const cells=rows.join(""),jumps=[];
+  if(cells.length!==49)return jumps;
+  for(let i=0;i<49;i++){
+    if(!"o@".includes(cells[i]))continue;
+    for(const d of [-7,7,-1,1]){
+      const end=i+2*d;
+      if(!bounded(7,end)||Math.abs(i%7-end%7)>2)continue;
+      if("o@".includes(cells[i+d])&&".+".includes(cells[end]))jumps.push([i,end]);
+    }
+  }
+  return jumps;
+}
+
+// Stored bridge counts belong to the left or upper island. Stop at the
+// nearest island so an occupied link can never extend through a third one.
+export function bridgeLayout(numbers,bridges) {
+  const edges=[],degree=Array(49).fill(0);
+  const counts=bridges.split("/");
+  for(let start=0;start<49;start++){
+    if(!Number(numbers[start]))continue;
+    for(const step of [1,7]){
+      for(let end=start+step;end<49;end+=step){
+        if(step===1 && end%7===0)break;
+        if(!Number(numbers[end]))continue;
+        const count=Number(counts[step===1?0:1][start]);
+        edges.push({start,end,count,step});
+        degree[start]+=count;degree[end]+=count;
+        break;
+      }
+    }
+  }
+  return {edges,degree};
+}
+
+// A beam cell alone doesn't say which edges carry light. Walk the public
+// beam mask with direction, stopping repeated rays at splitters and loops.
+export function laserEdges({cells,beams}) {
+  const source=cells.indexOf(1),lit=new Set(beams),segments=new Set(),seen=new Set();
+  const rays=source<0?[]:[[source,1]];
+  for(const [i,d] of rays){
+    if(seen.has(4*i+d))continue;
+    seen.add(4*i+d);
+    const next=i+[-5,1,5,-1][d];
+    if(!lit.has(next)||!bounded(5,next)||!adjacent(5,i,next))continue;
+    segments.add([Math.min(i,next),Math.max(i,next)].join(","));
+    const tile=cells[next];
+    const dir=tile===3?d^1:tile===4?3-d:d;
+    rays.push([next,dir]);
+    if(tile===5||tile===6)rays.push([next,(d+(tile===5?1:3))%4]);
+  }
+  return [...segments].map(pair=>pair.split(",").map(Number));
+}
+
+// Rotations toggle independent optics. A shortest route never repeats one,
+// so a breadth-first search only needs the subsets of turnable tiles.
+// Limit custom snapshots to prevent malformed levels blocking the player.
+export function laserPlan(cells){
+  if(cells?.length!==25)return null;
+  const beams=cells.map((_,i)=>i);
+  const targets=beams.filter(i=>cells[i]===2);
+  const controls=beams.filter(i=>cells[i]>=3);
+  if(!targets.length||controls.length>9)return null;
+  const queue=[{board:cells,moves:[],start:0}];
+  for(const {board,moves,start} of queue){
+    const reached=new Set(laserEdges({cells:board,beams}).flat());
+    if(targets.every(i=>reached.has(i)))return moves;
+    for(let j=start;j<controls.length;j++){
+      const i=controls[j],next=board.slice();
+      next[i]+=next[i]%2===1?1:-1;
+      queue.push({board:next,moves:[...moves,i],start:j+1});
+    }
+  }
+  return null;
+}
+
+export function matchingTiles(a,b){
+  if(!a?.free||!b?.free||a.id===b.id||a.face==="??"||b.face==="??")return false;
+  return a.face===b.face||(/^[FS][1-4]$/.test(a.face)&&a.face[0]===b.face[0]);
+}
+
+export function setCards(lines){
+  return lines.map(line=>{
+    const match=/^([A-L]): ([123]) (red|green|purple) (solid|striped|open) (diamond|oval|squiggle)s?$/.exec(line);
+    if(!match)return null;
+    const [,label,count,colour,fill,shape]=match;
+    return {label,count:Number(count),colour,fill,shape};
+  });
+}
+
+export function mixedTrait(cards){
+  return ["count","colour","fill","shape"].find(key=>new Set(cards.map(c=>c[key])).size===2);
+}
+
+export function bridgesCross(a,b){
+  if(a.step===b.step)return false;
+  const [h,v]=a.step===1?[a,b]:[b,a];
+  const point=h.start-h.start%7+v.start%7;
+  return h.start<point && point<h.end && v.start<point && point<v.end;
+}
+
+const islandName=i=>String.fromCharCode(65+Math.floor(i/7))+(1+i%7);
+const faceNames={p:"Circles",s:"Bamboo",m:"Characters",W:"Wind",D:"Dragon",F:"Flower",S:"Season"};
+const suitIcons={p:"●",s:"Ⅱ",m:"✳",W:"✧",D:"◆",F:"✿",S:"❄"};
+const faceLabels={We:"East",Ws:"South",Ww:"West",Wn:"North",Dr:"Red",Dg:"Green",Dw:"White"};
+const displayTile=face=>face==="??"?"":suitIcons[face[0]]+face[1].toUpperCase();
+const tileName=face=>face==="??"?"Covered tile":faceNames[face[0]]+" "+(faceLabels[face]||face[1]);
+
+function drawTabletop(root,id,r,send,state){
+  const pegs=id==="peg-solitaire",hashi=id==="hashi-bridges",lasers=id==="mirror-lasers",
+    mahjong=id==="mahjong-solitaire",sets=id==="set-daily";
+  if((r?.app_id||r?.app_result?.app_id)!==id)return false;
+  const cards=sets&&Array.isArray(r.cards)?setCards(r.cards):[];
+  if(pegs&&r.board?.join("").length!==49 || hashi&&(!/^\d{49}$/.test(r.numbers)||!/^[012]{49}\/[012]{49}$/.test(r.bridges))
+    || lasers&&r.cells?.length!==25 || mahjong&&!Array.isArray(r.tiles)
+    || sets&&(cards.length!==12||cards.some(c=>!c)))return false;
+  const key=JSON.stringify([r.seed,r.puzzle,r.moves,r.tick,r.steps,r.bridges,r.board,r.selected]);
+  if(state.frame!==key){
+    state.frame=key;
+    state.selected=[];
+    state.hints=[];
+  }
+  const make=(tag,cls,text="")=>{
+    const node=document.createElement(tag);
+    node.className=cls;
+    node.textContent=text;
+    return node;
+  };
+  const stage=make("div","touch-puzzle puzzle-deck puzzle-table");
+  stage.dataset.puzzle=id;
+  const board=make("div","puzzle-grid deck-grid table-board");
+  const tools=make("div","deck-tools");
+  const status=make("strong","puzzle-status");
+  const note=make("div","deck-note");
+  note.setAttribute("role","status");
+  const actions=make("div","puzzle-actions");
+  tools.append(status,note,actions,make("p","puzzle-guide",tabletopGuides.get(id)));
+  stage.append(board,tools);
+  const n=lasers?5:sets?3:7;
+  board.style.setProperty("--side",n);
+  const nodes=new Map();
+  const button=(parent,label,title,fn)=>{
+    const el=make("button","",label);
+    el.type="button";el.setAttribute("aria-label",title);
+    el.onclick=fn;parent.append(el);
+    return el;
+  };
+  function move(command,focus){
+    state.frame=null;
+    send(command);
+    const after=root.querySelector(".puzzle-table");
+    const cell=after?.querySelector('[data-cell="'+focus+'"]');
+    (cell||after?.querySelector('[data-cell][tabindex="0"]')||root).focus({preventScroll:true});
+  }
+  function action(label,callback,disabled=false){
+    const handler=typeof callback==="string"?()=>move(callback):callback;
+    const el=button(actions,label,label,handler);
+    el.disabled=disabled;
+    // A drag can suppress the next synthesized click. Only the two
+    // draggable boards need direct touch release. Stop synthesis at the
+    // touch source, before the guest replaces the entire button row.
+    if((pegs||hashi)&&window.PointerEvent){
+      el.addEventListener("touchstart",e=>{
+        if(e.cancelable)e.preventDefault();
+      },{passive:false});
+      el.onpointerup=e=>{
+        if(e.pointerType!=="touch"||!e.isPrimary||el.disabled)return;
+        const rect=el.getBoundingClientRect();
+        if(e.clientX<rect.left||e.clientX>rect.right||e.clientY<rect.top||e.clientY>rect.bottom)return;
+        el.click();
+      };
+    }
+  }
+  function cell(i,label,parent=board){
+    const el=button(parent,"",label,()=>choose(i));
+    el.className="puzzle-cell";
+    el.dataset.cell=i;
+    el.tabIndex=nodes.size?-1:0;
+    nodes.set(i,el);
+    return el;
+  }
+  let markPile;
+  function highlight(){
+    markPile?.();
+    for(const [i,el] of nodes){
+      el.classList.toggle("table-hint",state.hints.includes(i));
+      el.classList.toggle("deck-picked",state.selected.includes(i));
+      el.setAttribute("aria-pressed",String(state.selected.includes(i)));
+    }
+  }
+  // The SVG and cells share coordinates. Scaling the board never changes
+  // which two islands a bridge reaches or which mirror catches a ray.
+  function trace(lines){
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 "+n+" "+n);
+    svg.setAttribute("aria-hidden","true");
+    svg.setAttribute("class","table-lines");
+    for(const [a,b,count=1] of lines){
+      for(const shift of count===2?[-0.085,0.085]:[0]){
+        const path=document.createElementNS(svg.namespaceURI,"line");
+        for(const [i,k] of [[a,1],[b,2]]){
+          path.setAttribute("x"+k,i%n+0.5+(a%n===b%n?shift:0));
+          path.setAttribute("y"+k,Math.floor(i/n)+0.5+(a%n!==b%n?shift:0));
+        }
+        svg.append(path);
+      }
+    }
+    board.append(svg);
+  }
+  const jumps=pegs?pegJumps(r.board):[];
+  const links=hashi?bridgeLayout(r.numbers,r.bridges):null;
+  const nextSeed=(r.seed%1000000)+1;
+  const free=mahjong?r.tiles.filter(t=>t.free):[];
+  const tile=i=>free.find(t=>t.id===i);
+  const partner=i=>free.find(t=>matchingTiles(t,tile(i)));
+  const already=sets?r.found.map(set=>set.replaceAll(" ","")):[];
+  const bridge=(a,b)=>links.edges.find(e=>e.start===Math.min(a,b)&&e.end===Math.max(a,b));
+  const playable=i=>pegs?jumps.some(([from])=>from===i):nodes.has(i);
+
+  function select(i){
+    state.selected=[i];
+    if(pegs){
+      state.hints=jumps.filter(([from])=>from===i).map(([,to])=>to);
+      note.textContent=state.hints.length?"Choose a glowing hole":"That peg has no jump";
+    }else if(hashi){
+      state.hints=links.edges.filter(e=>e.start===i||e.end===i).map(e=>e.start===i?e.end:e.start);
+      note.textContent="Link "+islandName(i)+" to a neighbouring island";
+    }else if(mahjong){
+      note.textContent="Find a match for "+tileName(tile(i).face);
+    }
+    highlight();
+  }
+  function choose(i){
+    if(!nodes.has(i)||r.over||r.lost||r.won||sets&&r.solved)return;
+    state.hints=[];
+    if(lasers){move("rotate:"+i,i);return}
+    if(sets){
+      if(state.selected.includes(i))state.selected=state.selected.filter(k=>k!==i);
+      else state.selected.push(i);
+      if(state.selected.length===3){
+        const triple=state.selected.map(k=>cards[k]).sort((a,b)=>a.label.localeCompare(b.label));
+        const key=triple.map(c=>c.label).join("");
+        const wrong=mixedTrait(triple);
+        state.selected=[];
+        if(wrong)note.textContent="Two share the same "+wrong+". Pick three alike or three different.";
+        else if(already.includes(key))note.textContent=key+" already found. Try another trio.";
+        else {move("set "+key,i);return}
+      }else note.textContent=state.selected.length+" / 3 picked";
+      highlight();return;
+    }
+    const first=state.selected[0];
+    if(i===first){
+      state.selected=[];highlight();
+      note.textContent="Selection cleared";return;
+    }
+    if(first!=null){
+      if(pegs&&jumps.some(([from,to])=>from===first&&to===i)){
+        move("jump "+position(7,first)+" "+position(7,i),i);return;
+      }
+      if(hashi){
+        const edge=bridge(first,i);
+        if(edge){
+          const occupied=links.edges.some(other=>other.count&&bridgesCross(edge,other));
+          if(occupied){note.textContent="Bridges cannot cross";return}
+          move("bridge "+islandName(first)+" "+islandName(i)+" "+(edge.count+1)%3,i);return;
+        }
+      }
+      if(mahjong&&matchingTiles(tile(first),tile(i))){
+        move("match "+first+" "+i);return;
+      }
+    }
+    if(pegs&&!playable(i)){
+      note.textContent="Select a peg with a free landing hole";
+      state.hints=first==null?[]:jumps.filter(([a])=>a===first).map(([,b])=>b);
+      highlight();return;
+    }
+    select(i);
+  }
+
+  if(pegs){
+    board.classList.add("peg-field");
+    status.textContent=r.pegs+" pegs · "+r.moves+" jumps";
+    note.textContent=r.over?r.tier:r.jumps+" jumps available";
+    for(const [i,c] of [...r.board.join("")].entries()){
+      if(c===" "){board.append(make("span",""));continue}
+      const full="o@".includes(c);
+      const el=cell(i,(full?"Peg ":"Hole ")+position(7,i));
+      el.dataset.pegState=full?"full":"empty";
+      if(playable(i))el.classList.add("can-jump");
+      if(i===24)el.classList.add("peg-centre");
+    }
+    action("Hint",()=>select(jumps[0][0]),!jumps.length);
+    action("Undo","undo",!r.moves);
+    action("Restart","reset");
+    action("Centre start","new 0");action("New board","new "+nextSeed);
+  }else if(hashi){
+    board.classList.add("island-field");
+    status.textContent=r.islands_done+" / "+r.islands+" islands · "+r.pieces+" groups";
+    note.textContent=r.won?"All islands connected!":r.moves?r.message:"Tap two aligned islands or drag a bridge";
+    for(const [i,c] of [...r.numbers].entries()){
+      if(c==="0"){board.append(make("span","island-sea"));continue}
+      const count=links.degree[i];
+      const el=cell(i,islandName(i)+" · "+count+" of "+c+" bridges");
+      el.textContent=c;
+      el.dataset.degree=count===Number(c)?"full":count>Number(c)?"over":"open";
+    }
+    trace(links.edges.filter(e=>e.count).map(e=>[e.start,e.end,e.count]));
+    action("Undo","undo",!r.moves||r.won);
+    action("Restart","reset");action("New islands","new");
+  }else if(lasers){
+    board.classList.add("laser-field");
+    const total=r.cells.filter(t=>t===2).length;
+    const stages=Number.isInteger(r.stage_count)&&r.stage_count>1;
+    status.textContent=stages?r.stage+" / "+r.stage_count+" · "+r.stage_name:"Mirror Lasers";
+    const progress=make("div","laser-progress");
+    progress.append(make("strong","",r.lit.length+" / "+total+" lit"),make("span","",r.tick+" rotations"));
+    tools.insertBefore(progress,note);
+    note.textContent=r.solved?"All crystals lit!":r.tick?"Turn another mirror or splitter.":"Follow the beam from the emitter.";
+    const labels=["","Source","Crystal","Rising mirror","Falling mirror","Clockwise splitter","Counterclockwise splitter"];
+    const icons=["","➤","◆","╱","╲","↻","↺"];
+    for(const [i,t] of r.cells.entries()){
+      const el=t>=3?cell(i,labels[t]+" "+position(5,i)):make("span","laser-space");
+      if(t<3)board.append(el);
+      el.dataset.optic=t;
+      if(t)el.append(make("span","optic",icons[t]));
+      if(r.lit.includes(i))el.classList.add("crystal-lit");
+      if(t>=3&&r.beams.includes(i))el.classList.add("beam-hit");
+    }
+    trace(laserEdges(r));
+    if(stages)action("Previous","previous");
+    if(!r.solved)action("Hint",()=>{
+      const route=laserPlan(r.cells);
+      if(!route?.length){note.textContent="Restart for a fresh route.";return}
+      state.hints=[route[0]];
+      highlight();
+      note.textContent="Turn the outlined "+(r.cells[route[0]]<5?"mirror":"splitter")+" · "+route.length+(route.length===1?" turn left":" turns left");
+    });
+    action("Restart","reset");
+    if(stages){
+      const label=r.stage===r.stage_count?"First stage":"Next stage";
+      action(label,"next");
+      if(r.solved)actions.lastElementChild.classList.add("primary");
+    }
+  }else if(mahjong){
+    board.classList.add("tile-field");
+    status.textContent=r.left+" tiles left · "+r.shuffles+" shuffles";
+    note.textContent=r.won?"Table cleared!":r.lost?"No more moves":r.has_pair?"Choose two matching free tiles":"No matches. Shuffle the remaining tiles.";
+    const pile=make("div","tile-pile");
+    const tray=make("div","tile-tray");
+    tray.setAttribute("aria-label","Free tiles");
+    board.append(pile,make("strong","tray-title","Free tiles · "+free.length),tray);
+    for(const t of r.tiles){
+      const small=button(pile,displayTile(t.face),tileName(t.face)+" · layer "+(t.z+1),()=>choose(t.id));
+      small.style.left=(t.x/30*100)+"%";
+      small.style.top=(t.y/16*100)+"%";
+      small.style.zIndex=1+t.z;
+      small.style.transform="translateY("+(-1.5*t.z)+"%)";
+      small.tabIndex=-1;
+      small.disabled=!t.free;
+      small.dataset.mini=t.id;
+      small.dataset.suit=t.face[0];
+      if(!t.free)continue;
+      const el=cell(t.id,tileName(t.face)+" · tile "+t.id,tray);
+      el.dataset.suit=t.face[0];
+      el.textContent=displayTile(t.face);
+    }
+    function syncPile(){
+      for(const el of pile.children){
+        const i=Number(el.dataset.mini);
+        el.classList.toggle("tile-mark",state.selected.includes(i)||state.hints.includes(i));
+      }
+    }
+    markPile=syncPile;
+    action("Hint",()=>{
+      const first=free.find(t=>partner(t.id));
+      if(!first)return;
+      const second=partner(first.id);
+      state.selected=[];
+      state.hints=[first.id,second.id];
+      highlight();
+      nodes.get(first.id).scrollIntoView({block:"nearest"});
+      note.textContent="Match "+tileName(first.face)+" and "+tileName(second.face);
+    },!r.has_pair);
+    action("Undo","undo",!r.can_undo||r.lost||r.won);
+    if(!r.has_pair&&!r.lost&&!r.won)action("Shuffle","shuffle");
+    action("Restart","reset");action("New deal","new "+nextSeed);
+  }else if(sets){
+    board.classList.add("trio-field");
+    status.textContent=r.found.length+" / "+r.sets_total+" trios · "+r.hints+" hints";
+    const hint=r.last_msg.match(/^HINT card ([A-L])/);
+    if(hint)state.hints=[cards.findIndex(c=>c.label===hint[1])];
+    note.textContent=r.solved?"All six trios found!":hint?"Try a trio with "+hint[1]:already.length?"Found "+already.at(-1)+"!":"Tap three cards or press A to L";
+    const shapes={
+      diamond:"M2 14 L24 2 L46 14 L24 26 Z",
+      oval:"M14 2 H34 A12 12 0 0 1 34 26 H14 A12 12 0 0 1 14 2 Z",
+      squiggle:"M2 21 C6 2 13 0 24 6 Q36 13 45 3 C42 23 35 27 24 22 Q13 16 2 25 Z"
+    };
+    const svg=name=>document.createElementNS("http://www.w3.org/2000/svg",name);
+    for(const [i,c] of cards.entries()){
+      const el=cell(i,r.cards[i]);
+      el.dataset.colour=c.colour;
+      el.append(make("small","card-letter",c.label));
+      const image=svg("svg");
+      image.setAttribute("viewBox","0 0 52 94");
+      image.setAttribute("aria-hidden","true");
+      const pattern=svg("pattern");
+      pattern.id="stripe-"+c.label;
+      pattern.setAttribute("patternUnits","userSpaceOnUse");
+      pattern.setAttribute("width",5);pattern.setAttribute("height",5);
+      const stripe=svg("path");
+      stripe.setAttribute("d","M2 0 V5");stripe.setAttribute("stroke","currentColor");stripe.setAttribute("stroke-width",2);
+      pattern.append(stripe);image.append(pattern);
+      for(let k=0;k<c.count;k++){
+        const path=svg("path");
+        path.setAttribute("d",shapes[c.shape]);
+        path.setAttribute("transform","translate(2 "+(33+(k-(c.count-1)/2)*31)+")");
+        path.setAttribute("stroke","currentColor");path.setAttribute("stroke-width",2.8);
+        path.setAttribute("fill",c.fill==="striped"?"url(#"+pattern.id+")":c.fill==="solid"?"currentColor":"none");
+        image.append(path);
+      }
+      el.append(image);
+    }
+    const found=make("div","deck-targets");
+    for(const trio of already)found.append(make("span","",trio));
+    tools.insertBefore(found,actions);
+    action("Hint","hint",r.solved);action("Restart","restart");action("New cards","new");
+  }
+  highlight();
+
+  // Hold capture while dragging. Finalize one turn on release, even when
+  // large pointer samples skip the squares between the two ends.
+  if(pegs||hashi){
+    let drag=null;
+    const at=e=>{
+      const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest("[data-cell]");
+      return board.contains(hit)?Number(hit.dataset.cell):NaN;
+    };
+    board.onpointerdown=e=>{
+      if(e.button!==0||!e.isPrimary||r.won||r.over)return;
+      const start=at(e);
+      if(!nodes.has(start))return;
+      board.setPointerCapture(e.pointerId);
+      drag={start,pointer:e.pointerId,moved:false};
+    };
+    board.onpointermove=e=>{
+      if(!drag||drag.pointer!==e.pointerId)return;
+      if(!drag.moved&&at(e)!==drag.start&&playable(drag.start)){
+        drag.moved=true;select(drag.start);
+      }
+    };
+    board.onpointercancel=()=>{drag=null;state.selected=[];state.hints=[];highlight()};
+    board.onpointerup=e=>{
+      if(!drag||drag.pointer!==e.pointerId)return;
+      const {start}=drag,end=at(e);
+      drag=null;
+      if(!nodes.has(end))return;
+      if(start!==end){
+        if(!playable(start))return;
+        select(start);
+      }
+      choose(end);
+    };
+    board.addEventListener("click",e=>{if(e.detail)e.stopPropagation()},true);
+  }
+  board.onfocusin=e=>{
+    if(!e.target.hasAttribute("data-cell"))return;
+    for(const el of nodes.values())el.tabIndex=el===e.target?0:-1;
+  };
+  stage.onkeydown=e=>{
+    if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return;
+    const current=e.target===root?nodes.values().next().value:e.target;
+    if(!current?.hasAttribute("data-cell"))return;
+    if(sets&&/^[a-l]$/i.test(e.key)){
+      e.preventDefault();
+      const i=cards.findIndex(c=>c.label===e.key.toUpperCase());
+      nodes.get(i)?.focus({preventScroll:true});
+      choose(i);return;
+    }
+    if(e.key==="Enter"||e.key===" "){
+      e.preventDefault();current.focus({preventScroll:true});current.click();return;
+    }
+    const vector={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+    if(!vector)return;
+    e.preventDefault();
+    const [vx,vy]=vector,origin=current.getBoundingClientRect();
+    let best=Infinity,next=current;
+    for(const el of nodes.values()){
+      const box=el.getBoundingClientRect(),dx=box.left-origin.left,dy=box.top-origin.top;
+      const forward=vx*dx+vy*dy,side=Math.abs(vx*dy-vy*dx);
+      if(forward<=1)continue;
+      const cost=forward+side*6;
+      if(cost<best){best=cost;next=el}
+    }
+    next.focus({preventScroll:true});
+    if(mahjong)next.scrollIntoView({block:"nearest"});
   };
   root.replaceChildren(stage);
   return true;

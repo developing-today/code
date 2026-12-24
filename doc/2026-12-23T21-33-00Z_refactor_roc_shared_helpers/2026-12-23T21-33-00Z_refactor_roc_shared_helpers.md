@@ -229,3 +229,33 @@ batch is checked before it merges.
 - A census of main now finds no helper of two or more lines repeated across
   six or more apps. Web mains have two shapes and program mains three. A
   full remote sweep passes all 1,489 entrypoints and 448 package suites.
+
+## 2026-12-24T06-55-00Z Update: saves, tape play, status adapters and the conventions chapter
+
+- #29920 added `Tape.write_seed` and `replay_seed` for saves with no level
+  digit, and moved seven more games' saves onto `Tape`. Of the games that
+  still write their own header, 16 keep a format `Tape` can't express
+  without changing saved text; #29534 lists them.
+- #29933, #29939 and #29958 moved 30 games' hand-written byte folds onto
+  `Tape.play`. The guard now refuses those folds, which brings it to 76
+  helper texts.
+- #29948 added `Inspect.stdio_status` for three live games. 124 stdio mains
+  now use an `Inspect` adapter, each checked byte-identical against main.
+- #29943 added the book chapter "Roc app conventions". It covers the app
+  layout, the fixed web and program hosts, how to choose a stdio adapter,
+  saves, records and the remote checks.
+
+## 2026-12-24T07-56-00Z Update: host checks, terminal views and starter templates
+
+- #29973 added `scripts/roc_app_host_shape.py` to `roc-test.sh`. Every web
+  and program host must stay the four-line standard the conventions chapter
+  describes.
+- #29982 moved four more utility apps onto `Commands.dispatch`.
+- #29989 added `Panel.table_text`, the terminal view of 19 table and board
+  games.
+- #29997 and #30003 added `roc-kit.py new --template game` and
+  `--template tool`. They start a seeded game on `Rng`, `Tape` and `Record`,
+  or a calculator on the workspace kit. A remote run built each for web,
+  terminal and world.
+- #29970 fixed id-color's new `invert` expects, which a full sweep of main
+  caught.

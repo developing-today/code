@@ -207,10 +207,7 @@ fn fuel_rate_budget_handles_u64_max_overflow_and_total_saturation() {
     // Lifetime total_charged saturates at u64::MAX across windows.
     let mut saturating = FuelRateBudget::new(u64::MAX);
     assert_eq!(saturating.try_charge(t0, u64::MAX), Ok(()));
-    assert_eq!(
-        saturating.try_charge(t0 + FUEL_RATE_WINDOW, 42),
-        Ok(())
-    );
+    assert_eq!(saturating.try_charge(t0 + FUEL_RATE_WINDOW, 42), Ok(()));
     assert_eq!(saturating.charged_in_window(), 42);
     assert_eq!(saturating.total_charged(), u64::MAX);
 }

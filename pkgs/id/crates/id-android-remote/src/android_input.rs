@@ -582,7 +582,10 @@ mod tests {
             at_ms: 40,
         }));
         assert_eq!(queue.active_contacts(), 0);
-        assert!(queue.is_multitouch(), "multitouch latch stays set until next clean press");
+        assert!(
+            queue.is_multitouch(),
+            "multitouch latch stays set until next clean press"
+        );
         assert!(!queue.can_push_fling());
 
         queue.drain().for_each(drop);

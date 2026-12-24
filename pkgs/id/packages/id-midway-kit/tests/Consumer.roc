@@ -204,3 +204,18 @@ expect {
         and ((io.update)(again, "exit")).reply == "BYE toy keys=1a2b"
         and ((io.update)(again, "RESET")).reply == "RESET toy keys=1a2b1reset"
 }
+
+toy_live_status : Toy -> Str
+toy_live_status = |st| "keys=${st.keys}"
+
+## Inspect.stdio_status answers each input with the game's status line.
+expect {
+    io = Inspect.stdio_status({ init: toy_init, update: toy_update, view: toy_view, records: toy_records }, "toy", toy_summary, toy_live_status)
+    m0 = (io.init)(3)
+    moved = (io.update)(m0, " a\r\n")
+    (io.view)(m0) == "READY toy keys="
+        and moved.reply == "OK keys=1a"
+        and ((io.update)(moved, "view")).reply == "board 1a"
+        and ((io.update)(moved, "records")).reply == "records 3"
+        and ((io.update)(moved, "quit")).reply == "BYE toy keys=1a"
+}

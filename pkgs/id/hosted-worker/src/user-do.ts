@@ -82,6 +82,7 @@ import {
   produceTwoSourceExport,
   produceExportSets,
   parseExportCursor,
+  citedContentHashes,
   EXPORT_PAGE_BYTES,
   EXPORT_PAGE_DEFAULT,
   EXPORT_PAGE_MAX,
@@ -497,6 +498,25 @@ export class UserDO {
       // reads it, so later exports read only the blobs objects cite.
       // A fact about immutable bytes; not migrated, relearned after.
       sql.exec("CREATE TABLE IF NOT EXISTS blob_content (hash TEXT PRIMARY KEY, blake3 TEXT NOT NULL)");
+      // #29950: a paged export page looks up only the blobs its objects
+      // cite, by BLAKE3, and the blobs whose BLAKE3 is not known yet,
+      // whose number triggers keep so a page need not look for them
+      // once there are none.
+      sql.exec("CREATE INDEX IF NOT EXISTS blob_content_by_blake3 ON blob_content(blake3)");
+      sql.exec(
+        "CREATE TABLE IF NOT EXISTS blob_content_unknown (k INTEGER PRIMARY KEY CHECK (k = 1), n INTEGER NOT NULL)",
+      );
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_blobs_ins AFTER INSERT ON blobs BEGIN
+        UPDATE blob_content_unknown SET n = n + NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = NEW.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_blobs_del AFTER DELETE ON blobs BEGIN
+        UPDATE blob_content_unknown SET n = n - NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = OLD.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_content_ins AFTER INSERT ON blob_content BEGIN
+        UPDATE blob_content_unknown SET n = n - EXISTS (SELECT 1 FROM blobs b WHERE b.hash = NEW.hash) WHERE k = 1; END`);
+      sql.exec(`CREATE TRIGGER IF NOT EXISTS blob_unknown_content_del AFTER DELETE ON blob_content BEGIN
+        UPDATE blob_content_unknown SET n = n + EXISTS (SELECT 1 FROM blobs b WHERE b.hash = OLD.hash) WHERE k = 1; END`);
+      sql.exec(`INSERT INTO blob_content_unknown (k, n)
+        SELECT 1, (SELECT COUNT(*) FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = b.hash))
+         WHERE NOT EXISTS (SELECT 1 FROM blob_content_unknown)`);
       // The signed-object bridge (#3818): the chain-store mirror
       // (events, chains, fork proofs, waiting pool) in this same
       // per-user database. IF NOT EXISTS throughout, so an object
@@ -1675,6 +1695,38 @@ export class UserDO {
 
   /** The blobs' known BLAKE3 for export (#29830). A frozen or sealed
    * migration source learns nothing new, so its export stays a read. */
+  /** The blobs a paged export page needs (#29950): those whose known
+   * BLAKE3 one of its objects cites, and those whose BLAKE3 is not
+   * known yet, since any of them might be cited. Not every blob, and
+   * not the content index of every blob, on every page. */
+  private exportPageBlobs(page: readonly { id: string; bytes: Uint8Array }[]): { hash: string }[] {
+    const sql = this.state.storage.sql;
+    const cited = [...new Set(page.flatMap((event) => citedContentHashes(event.bytes, event.id)))];
+    const hashes = new Set<string>();
+    for (let i = 0; i < cited.length; i += 90) {
+      const chunk = cited.slice(i, i + 90);
+      const rows = sql
+        .exec(
+          `SELECT c.hash AS hash FROM blob_content c JOIN blobs b ON b.hash = c.hash
+            WHERE c.blake3 IN (${chunk.map(() => "?").join(", ")})`,
+          ...chunk,
+        )
+        .toArray();
+      for (const row of rows) hashes.add(String(row.hash));
+    }
+    const unknown = sql.exec("SELECT n FROM blob_content_unknown WHERE k = 1").toArray();
+    if (unknown.length === 0 || Number(unknown[0].n) > 0) {
+      for (const row of sql
+        .exec(
+          "SELECT b.hash AS hash FROM blobs b WHERE NOT EXISTS (SELECT 1 FROM blob_content c WHERE c.hash = b.hash)",
+        )
+        .toArray()) {
+        hashes.add(String(row.hash));
+      }
+    }
+    return [...hashes].sort().map((hash) => ({ hash }));
+  }
+
   private blobContentIndex(): BlobContentIndex {
     const sql = this.state.storage.sql;
     return {
@@ -2259,6 +2311,8 @@ export class UserDO {
             const peer = await this.bridgeProof(req, bindingId, irohHex, "push", body);
             const store: SyncEventStore = this.eventLog().store;
             const rawEvents = decodeBatch(body, DEFAULT_BRIDGE_LIMITS);
+            const batchHeadsOnly = req.headers.get("x-bridge-heads-for") === "batch";
+            const batchAuthors = new Set<string>();
             const receipt = mintVerifiedBridgeBatch(peer, body);
             const admission = await admitHostedBridgeBatch({
               journal: this.bridgeStore(),
@@ -2273,6 +2327,7 @@ export class UserDO {
               prepareHooks: this.env.BRIDGE_PREPARE_HOOKS,
               outboxHooks: this.env.BRIDGE_OUTBOX_HOOKS,
               preflight: async (events) => {
+                for (const event of events) batchAuthors.add(event.authorHex);
                 // The storage ceiling is checked after strict whole-batch
                 // decode, still before prepare hooks or any retained write.
                 let newBytes = 0;
@@ -2299,7 +2354,10 @@ export class UserDO {
             // durable conflict reports; this path never selects a branch.
             return json({
               outcomes: outcomes.map(serializeOutcome),
-              heads: await store.heads(),
+              // A caller that already holds the heads asks for its
+              // batch's authors only (#29956), and is spared every
+              // author's chain on every batch.
+              heads: batchHeadsOnly ? await store.heads([...batchAuthors]) : await store.heads(),
               conflicts: await store.conflictReports(),
             });
           }),
@@ -2430,12 +2488,9 @@ export class UserDO {
           bytes += event.bytes.length;
         }
         const more = page.length < read.length;
-        const blobRows = this.state.storage.sql
-          .exec("SELECT hash FROM blobs ORDER BY hash")
-          .toArray()
-          .map((r) => ({ hash: String(r.hash) }));
         const watermark = await log.store.appliedCount();
         try {
+          const blobRows = this.exportPageBlobs(page);
           const sets = await produceExportSets(
             page,
             blobRows,
@@ -2769,7 +2824,12 @@ export class UserDO {
             .toArray();
           const priorBytes = prior.length === 0 ? 0 : Number(prior[0].n);
           if (prior.length === 0) {
-            const keyCount = Number(this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0);
+            // The trigger-kept meter's count (#29945), not a count of
+            // every key on every new one.
+            const meter = readUsageMeter(this.state.storage.sql);
+            const keyCount =
+              meter?.kvCount ??
+              Number(this.state.storage.sql.exec("SELECT COUNT(*) AS n FROM kv").toArray()[0]?.n ?? 0);
             if (keyCount >= 65536) {
               throw new FailClosed(409, "kv_key_limit", "maximum KV key count (65536) reached");
             }

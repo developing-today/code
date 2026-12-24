@@ -9,8 +9,7 @@
 
 use id_caps::ceiling_audit::{
     CeilingAuditFinding, audit_declared_purity, audit_default_registry,
-    audit_default_registry_with_purity_ceiling, audit_registry,
-    audit_registry_with_purity_ceiling,
+    audit_default_registry_with_purity_ceiling, audit_registry, audit_registry_with_purity_ceiling,
 };
 use id_caps::world_caps::{DefaultCeiling, PROVIDER_REGISTRY, ProviderRegistry, PurityLevel};
 use proptest::prelude::*;
