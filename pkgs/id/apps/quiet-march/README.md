@@ -1,22 +1,20 @@
 # Quiet March
 
-Pure simultaneous caravan plans with contested bridge bids.
+Two caravans race for one bridge with sealed plans, for two players at one screen. A road of seven cells runs between them, and cell `3` is the bridge.
 
-## Manifest Summary (`app.toml`)
+Each round both caravans seal a plan of two destination cells and a bid from their purse, which starts at 10. Caravan A types its plan first, and the view hides it until caravan B has sealed theirs. Then both plans resolve at once:
 
-- **App ID**: `quiet-march` (`0.1.0`)
-- **Program**: `kind = "roc-world"`, `source = "program/"`
-- **Supported Platforms**: `roc-world`
-- **Default Surface**: `screen`
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []`
+- A caravan whose plan touches the bridge claims it. When both do, the higher bid wins it, and an equal bid leaves it empty.
+- Every bid is spent, won or lost, so the purse shrinks through the game.
+- Holding the bridge scores a point. The first caravan to 3 points wins. After 7 rounds the higher score wins, or the game is drawn.
 
-## Layout
+Type a plan as three numbers, two cells from `0` to `6` and a bid, such as `2 3 4`. Plans with a cell off the road or a bid above the purse are refused, and `reset` starts again. Snapshots replay the sealed plans, so a half-sealed round restores too.
 
-- `game/Game.roc` / `game/main.roc`: Bounded, deterministic simultaneous-plan rules and `Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`).
-- `program/main.roc`: Thin `roc-world` entry point exporting `Game.program`.
+The game runs on `roc-world`, in the browser (`roc-web-wasm`) and in the terminal (`roc-stdio`, where `records` prints the state). Run the rules oracles and the browser check with:
 
-## Rules Model (`game/Game.roc`)
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/quiet-march/game/main.roc
+node pkgs/id/apps/quiet-march/test-web.mjs   # after bash pkgs/id/apps/quiet-march/web/build.sh
+```
 
-- Each side submits a `Plan : { moves : List(U64), bid : U64 }` with exactly 2 destination cells in `0..6`.
-- Cell `3` is the central bridge. `resolve : Plan, Plan -> Resolution` adjudicates contention at cell `3` by bid (`"A"` or `"B"`); an equal bid leaves the bridge unoccupied (`""`).
-- `Game.roc` includes inline `expect` decision-table checks covering tied bids, asymmetric bids, and invalid plan lengths or out-of-range cells.
+Manifest metadata (`app.toml`): `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`.

@@ -1,6 +1,7 @@
 import lib.RocJson
 import lib.RocList
 import lib.RocText
+import rng.Rng
 
 ## Hitori: shade cells of a square digit grid so that
 ## - no digit repeats among the unshaded cells of any row or column,
@@ -68,13 +69,6 @@ sizes = [5, 6, 7, 8]
 ## ---- seeded randomness ---------------------------------------------------------
 
 ## Xorshift64; a zero state is replaced so the sequence never sticks at 0.
-rng_next : U64 -> U64
-rng_next = |state| {
-    s = if state == 0 { 88172645463325252 } else { state }
-    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
-    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
-    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
-}
 
 ## Fisher-Yates shuffle driven by the generator.
 shuffle : List(U64), U64 -> { items : List(U64), state : U64 }
@@ -85,7 +79,7 @@ shuffle = |items, state| {
         if i == 0 {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             j = s % (i + 1)
             { items: swap(acc.items, i, j), state: s }
         }
@@ -108,7 +102,7 @@ init = |seed| deal(seed, List.get(sizes, seed % List.len(sizes)) ?? 5)
 
 deal : U64, U64 -> Model
 deal = |seed, n| {
-    state0 = rng_next(U64.bitwise_xor(seed, 11400714819323198485))
+    state0 = Rng.step(U64.bitwise_xor(seed, 11400714819323198485))
     rows = shuffle(RocList.range(0, n), state0)
     cols = shuffle(RocList.range(0, n), rows.state)
     labels = shuffle(RocList.range(1, n + 1), cols.state)
@@ -126,7 +120,7 @@ deal = |seed, n| {
         if !(List.get(answer, i) ?? Bool.False) {
             acc
         } else {
-            s = rng_next(acc.state)
+            s = Rng.step(acc.state)
             ## Copy the digit of another unshaded cell in the same row or
             ## column, so this cell repeats a digit and has to go.
             r = i / n
@@ -381,8 +375,8 @@ view = |model| {
             }
         "${body}${flag}"
     }
-    lines = List.map(RocList.range(0, n), |r| "${pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(RocList.range(0, n), |c| cell_text(r * n + c)), "")}")
-    header = "   ${Str.join_with(List.map(RocList.range(1, n + 1), |c| pad_left(c.to_str(), 2)), " ")}"
+    lines = List.map(RocList.range(0, n), |r| "${RocText.pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(RocList.range(0, n), |c| cell_text(r * n + c)), "")}")
+    header = "   ${Str.join_with(List.map(RocList.range(1, n + 1), |c| RocText.pad_left(c.to_str(), 2)), " ")}"
     status =
         if model.won {
             "SOLVED in ${List.len(model.history).to_str()} moves"
@@ -469,12 +463,6 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
-
-pad_left : Str, U64 -> Str
-pad_left = |text, width| {
-    len = List.len(Str.to_utf8(text))
-    if len >= width { text } else { "${Str.join_with(List.repeat(" ", width - len), "")}${text}" }
-}
 
 set_bool : List(Bool), U64, Bool -> List(Bool)
 set_bool = |list, i, v| match List.set(list, i, v) {

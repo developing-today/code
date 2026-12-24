@@ -5,7 +5,7 @@ Deterministic Qix-style area-slicing arcade game in pure Roc across **5 escalati
 ## Overview
 
 - **Playfield**: 24×14 grid (`22×12 = 264` unclaimed interior cells) enclosed by a claimed safe border (`#`).
-- **Slicing & Flood-Fill**: Ride the safe border (`@`), launch into unclaimed space (`.`) trailing a fuse line (`+`), and return to any `#` edge to flood-fill capture every region *not* containing the bouncing Qix (`Q`).
+- **Slicing & Flood-Fill**: Ride the safe border (`@`), launch into unclaimed space (`.`) trailing a fuse line (`+`), and return to any `#` edge to flood-fill capture every region _not_ containing the bouncing Qix (`Q`).
 - **Draw Modes**: Choose **fast** draw (`10 pts/cell`) or **slow** draw (`20 pts/cell`, double bonus!).
 - **Stage Progression**: Reach **75%** claimed territory to clear each stage:
   1. **Grid Entry** — Qix speed 1, 1 Sparx
@@ -20,18 +20,18 @@ Deterministic Qix-style area-slicing arcade game in pure Roc across **5 escalati
 
 ## Commands
 
-| Command | Action |
-| --- | --- |
-| `u` / `d` / `l` / `r [n]` | Move 1–30 steps (also `up`/`down`/`left`/`right`, `w`/`a`/`s`/`e`, `north`/`south`/`west`/`east`) |
-| `fast [dir] [n]` | Switch to fast draw (10 pts/cell), optionally move |
-| `slow [dir] [n]` | Switch to slow draw (20 pts/cell, 2× bonus), optionally move |
-| `draw` | Toggle fast/slow draw mode |
-| `wait` / `tick` / `.` | Advance Qix and Sparx one tick |
-| `replay [tick]` | Toggle replay overlay view or scrub to `tick` |
-| `seed <n>` | Restart with deterministic seed `n` (mod `1000000`) |
-| `reset` / `restart` / `new` | Restart current seed at Stage 1 |
-| `records` | Toggle JSON records output (`app_result`, `replay_overlay`) |
-| `legend` / `help` | Toggle symbol legend or command help |
+| Command                     | Action                                                                                            |
+| --------------------------- | ------------------------------------------------------------------------------------------------- |
+| `u` / `d` / `l` / `r [n]`   | Move 1–30 steps (also `up`/`down`/`left`/`right`, `w`/`a`/`s`/`e`, `north`/`south`/`west`/`east`) |
+| `fast [dir] [n]`            | Switch to fast draw (10 pts/cell), optionally move                                                |
+| `slow [dir] [n]`            | Switch to slow draw (20 pts/cell, 2× bonus), optionally move                                      |
+| `draw`                      | Toggle fast/slow draw mode                                                                        |
+| `wait` / `tick` / `.`       | Advance Qix and Sparx one tick                                                                    |
+| `replay [tick]`             | Toggle replay overlay view or scrub to `tick`                                                     |
+| `seed <n>`                  | Restart with deterministic seed `n` (mod `1000000`)                                               |
+| `reset` / `restart` / `new` | Restart current seed at Stage 1                                                                   |
+| `records`                   | Toggle JSON records output (`app_result`, `replay_overlay`)                                       |
+| `legend` / `help`           | Toggle symbol legend or command help                                                              |
 
 ## Snapshot & Records
 

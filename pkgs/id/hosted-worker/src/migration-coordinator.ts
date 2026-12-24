@@ -115,7 +115,10 @@ function validateRunConfig(run: MigrationRun): { concurrency: number; renewInter
       `blobCopyConcurrency must be an integer in 1..=${MAX_BLOB_COPY_CONCURRENCY}`,
     );
   }
-  if (run.leaseRenewIntervalMs !== undefined && (!Number.isFinite(run.leaseRenewIntervalMs) || run.leaseRenewIntervalMs <= 0)) {
+  if (
+    run.leaseRenewIntervalMs !== undefined &&
+    (!Number.isFinite(run.leaseRenewIntervalMs) || run.leaseRenewIntervalMs <= 0)
+  ) {
     throw new FailClosed(400, "invalid_migration_config", "leaseRenewIntervalMs must be a positive finite number");
   }
   return { concurrency, renewIntervalMs: run.leaseRenewIntervalMs ?? null };

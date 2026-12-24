@@ -7,6 +7,7 @@
 #   mode 1 = 12-tile      (tiles 1..12, max 78, 1-die after 7-12 shut)
 #   mode 2 = double-round (two 9-tile rounds, max 90 total)
 import lib.RocText
+import kit.Tape
 
 Model : {
     seed : U64,
@@ -576,8 +577,7 @@ update = |m, _pid, key|
     }
 
 play : Model, Str -> Model
-play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, RocText.text_of([c])))
+play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
 
 # --- Crisp Escape-Free ASCII UI (Strictly <= 78 cols) ---
 

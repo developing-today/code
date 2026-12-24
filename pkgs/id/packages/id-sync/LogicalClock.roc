@@ -1,6 +1,9 @@
 ## Timestamp local events and order concurrent writers without consulting wall time.
 LogicalClock := {}.{
-    Stamp := { tick : U64, writer : U64 }.{}
+    Stamp := { tick : U64, writer : U64 }.{
+        is_eq : Stamp, Stamp -> Bool
+        is_eq = |a, b| a.tick == b.tick and a.writer == b.writer
+    }
 
     ## Issue a local event, preserving the writer ID.
     advance : Stamp -> Try(Stamp, [Exhausted])
@@ -80,6 +83,33 @@ LogicalClock := {}.{
     ## Absolute tick distance between two stamps.
     tick_delta : Stamp, Stamp -> U64
     tick_delta = |a, b| if a.tick >= b.tick { a.tick - b.tick } else { b.tick - a.tick }
+
+    ## Observe a remote stamp without issuing a new local event.
+    ## Preserves `local.writer` and adopts the greater tick.
+    merge : Stamp, Stamp -> Stamp
+    merge = |local, remote| {
+        highest = if remote.tick > local.tick { remote.tick } else { local.tick }
+        { ..local, tick: highest }
+    }
+
+    ## Timestamp a batch receive strictly after `local` and every stamp in `remotes`.
+    receive_all : Stamp, List(Stamp) -> Try(Stamp, [Exhausted])
+    receive_all = |local, remotes| {
+        highest = List.fold(remotes, local.tick, |best, stamp| if stamp.tick > best { stamp.tick } else { best })
+        advance({ tick: highest, writer: local.writer })
+    }
+
+    ## Return the greatest stamp across `seed` and `stamps` under the total order.
+    max_all : Stamp, List(Stamp) -> Stamp
+    max_all = |seed, stamps| List.fold(stamps, seed, |best, stamp| max(best, stamp))
+
+    ## Return the least stamp across `seed` and `stamps` under the total order.
+    min_all : Stamp, List(Stamp) -> Stamp
+    min_all = |seed, stamps| List.fold(stamps, seed, |best, stamp| min(best, stamp))
+
+    ## True when two stamps share the same tick from distinct writers.
+    is_concurrent_tick : Stamp, Stamp -> Bool
+    is_concurrent_tick = |a, b| a.tick == b.tick and a.writer != b.writer
 }
 
 expect {
@@ -95,4 +125,37 @@ expect {
         and LogicalClock.min(c, b).tick == b.tick and LogicalClock.min(c, b).writer == b.writer
         and LogicalClock.tick_delta(a, c) == 7
         and LogicalClock.tick_delta(c, a) == 7
+}
+
+expect {
+    local = { tick: 4, writer: 7 }
+    r1 = { tick: 9, writer: 2 }
+    r2 = { tick: 4, writer: 9 }
+    merged = LogicalClock.merge(local, r1)
+    max_s = LogicalClock.max_all(local, [r1, r2])
+    min_s = LogicalClock.min_all(r1, [local, r2])
+    rec_ok = match LogicalClock.receive_all(local, [r2, r1]) {
+        Ok(next) => next.tick == 10 and next.writer == 7
+        Err(_) => Bool.False
+    }
+    rec_empty = match LogicalClock.receive_all(local, []) {
+        Ok(next) => next.tick == 5 and next.writer == 7
+        Err(_) => Bool.False
+    }
+    rec_exhausted = match LogicalClock.receive_all(local, [{ tick: 18446744073709551615, writer: 1 }]) {
+        Err(Exhausted) => Bool.True
+        _ => Bool.False
+    }
+    merged.tick == 9
+        and merged.writer == 7
+        and max_s.tick == 9
+        and max_s.writer == 2
+        and min_s.tick == 4
+        and min_s.writer == 7
+        and LogicalClock.is_concurrent_tick(local, r2)
+        and !LogicalClock.is_concurrent_tick(local, local)
+        and !LogicalClock.is_concurrent_tick(local, r1)
+        and rec_ok
+        and rec_empty
+        and rec_exhausted
 }

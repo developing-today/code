@@ -143,7 +143,7 @@ jobs:
       - name: Roc module tests
         run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-test.sh
 
-      - name: Every app entrypoint compiles and every app package passes its tests
+      - name: Every app entrypoint compiles and every app and shared package passes its tests
         run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-check-apps.sh --jobs 4 --tests
 
       - name: Game tests (incl. the playthrough smoke expects)

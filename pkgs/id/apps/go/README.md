@@ -27,7 +27,7 @@ move after two passes) restores a new game.
 
 ## Platforms, build, and test
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
+`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/go-web.wasm"`,
 `purity = "pure"`, `permissions = []`). All 37 `expect` tests live in `game/Game.roc`.
 

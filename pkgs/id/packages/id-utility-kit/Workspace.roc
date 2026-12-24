@@ -206,6 +206,25 @@ Workspace := {}.{
     clear_slots = |ws| { ..ws, slot_a: Empty, slot_b: Empty }
 
     ## True when both comparison slots A and B hold pinned entries.
+    ## The entry to pin for the current input: the latest history entry when
+    ## it holds that input, or a fresh one labelled with the input.
+    current_entry : State, Str, Str -> Entry
+    current_entry = |ws, current, summary| {
+        recent = recent_entries(ws)
+        match List.get(recent, 0) {
+            Ok(latest) if latest.input == current => latest
+            _ => { seq: 0, label: current, input: current, summary }
+        }
+    }
+
+    ## A pinned slot as one line: `Slot A: (empty)`, or the entry's number,
+    ## input and summary.
+    format_slot : Str, Slot -> Str
+    format_slot = |label, slot| match slot {
+        Empty => "Slot ${label}: (empty)"
+        Pinned(e) => "Slot ${label}: #${U64.to_str(e.seq)} ${e.input} -> ${e.summary}"
+    }
+
     has_comparison : State -> Bool
     has_comparison = |ws| match (ws.slot_a, ws.slot_b) {
         (Pinned(_), Pinned(_)) => Bool.True
@@ -459,6 +478,38 @@ Workspace := {}.{
             Err(_) => ""
         }
     }
+
+    ## Whether `ws` is still a fresh `initial(default_history_cap)` workspace:
+    ## no input, presets, history, pins, undo or redo, and the default caps.
+    ## Apps use it to save only a short legacy form when nothing has happened.
+    is_pristine : State -> Bool
+    is_pristine = |ws|
+        ws.active.input == ""
+            and ws.active.summary == ""
+            and List.is_empty(ws.presets)
+            and List.is_empty(ws.history)
+            and ws.next_seq == 1
+            and ws.slot_a == Empty
+            and ws.slot_b == Empty
+            and List.is_empty(ws.undo_stack)
+            and List.is_empty(ws.redo_stack)
+            and ws.history_cap == default_history_cap
+            and ws.undo_cap == default_undo_cap
+
+    ## Whether `ws` holds exactly one finished calculation of `command` and
+    ## nothing else, at the default caps.
+    is_single_calculation : State, Str -> Bool
+    is_single_calculation = |ws, command|
+        List.is_empty(ws.presets)
+            and ws.slot_a == Empty
+            and ws.slot_b == Empty
+            and List.is_empty(ws.redo_stack)
+            and List.len(ws.history) == 1
+            and List.len(ws.undo_stack) == 1
+            and ws.next_seq == 2
+            and ws.history_cap == default_history_cap
+            and ws.undo_cap == default_undo_cap
+            and ws.active.input == command
 
     ## The workspace as a line-oriented save: `ws1`, then one tab-separated
     ## line per record (`state`, `caps`, `active`, then each preset, history

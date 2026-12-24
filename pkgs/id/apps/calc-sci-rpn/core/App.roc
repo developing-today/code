@@ -1099,14 +1099,14 @@ restore = |text| match RocJson.decode(text) {
             Ok(b) => decode_state(b)
             Err(_) => empty_state
         }
-        start = { base, journal: [], undone: [], next_id: num_field(doc, "first_id"), steps: 0, last_msg: "" }
-        replayed = List.fold(array_field(doc, "lines"), start, |m, v| update(m, 1, str_field_value(v)))
+        start = { base, journal: [], undone: [], next_id: RocJson.get_number_u64_or(doc, "first_id", 0), steps: 0, last_msg: "" }
+        replayed = List.fold(RocJson.get_array_or(doc, "lines", []), start, |m, v| update(m, 1, str_field_value(v)))
         {
             base: replayed.base,
             journal: replayed.journal,
             undone: [],
             next_id: replayed.next_id,
-            steps: num_field(doc, "steps"),
+            steps: RocJson.get_number_u64_or(doc, "steps", 0),
             last_msg: "RESTORED",
         }
     }
@@ -1115,13 +1115,13 @@ restore = |text| match RocJson.decode(text) {
 decode_state : RocJson -> State
 decode_state = |doc| {
     stack = List.take_first(
-        List.fold(array_field(doc, "stack"), [], |acc, v| match Dec.from_str(str_field_value(v)) {
+        List.fold(RocJson.get_array_or(doc, "stack", []), [], |acc, v| match Dec.from_str(str_field_value(v)) {
             Ok(d) => if abs_dec(d) > limit { acc } else { List.append(acc, d) }
             Err(_) => acc
         }),
         max_stack,
     )
-    vars = List.fold(array_field(doc, "vars"), [], |acc, v| {
+    vars = List.fold(RocJson.get_array_or(doc, "vars", []), [], |acc, v| {
         name = str_field(v, "name")
         match Dec.from_str(str_field(v, "value")) {
             Ok(d) => if valid_name(name) and abs_dec(d) <= limit { List.append(acc, { name, value: d }) } else { acc }
@@ -1131,15 +1131,6 @@ decode_state = |doc| {
     angle = if str_field(doc, "angle") == "deg" { "deg" } else { "rad" }
     mode = if str_field(doc, "mode") == "alg" { "alg" } else { "rpn" }
     { stack, vars, angle, mode }
-}
-
-array_field : RocJson, Str -> List(RocJson)
-array_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_array(v) {
-        Ok(items) => items
-        Err(_) => []
-    }
-    Err(_) => []
 }
 
 str_field_value : RocJson -> Str
@@ -1152,15 +1143,6 @@ str_field : RocJson, Str -> Str
 str_field = |doc, key| match RocJson.get(doc, key) {
     Ok(v) => str_field_value(v)
     Err(_) => ""
-}
-
-num_field : RocJson, Str -> U64
-num_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(t) => U64.from_str(t) ?? 0
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 encode_or_empty = |value| match RocJson.encode(value) {

@@ -166,3 +166,20 @@ The D1 store (`src/d1-bridge-store.ts`) now numbers its log the same way, and a 
 - `bridge_consumer_groups` is created with the bridge schema in both stores and joins `MIGRATED_TABLES`. The D1 rehome copies each group's cursor, without leases.
 
 Cross-tenant operator groups (section 6) and the push hint (slice 4) are not built yet. The first reader (slice 3) is next.
+
+## 2026-12-24T04:30:00Z Update: slice 3 and slice 5
+
+- **Slice 3 needs a different first reader.** The meter rollup was the planned candidate, but it no longer reads the log. Storage and request counts now come from trigger-kept meters in the UserDO and the D1 log (#29613, #29614), and the cron writes the rollup from those counters in constant time per tenant (#29599, run hourly since #29651). A first reader should instead be a projection that has to see every event: a search index, a feed or the self-hosted bridge of slice 6.
+- **Slice 5 is filed as #29679.** The server side is complete: `GET /v1/log` and the group poll already serve entries after an offset with their bytes. What remains is in the native client, `pkgs/id/crates/id-sync/src/bridge_http.rs`. It should resume from a group's committed offset, fall back to the per-author `pull_all`, and decide whether a log poll needs the bridge proof headers or whether the bearer credential suffices.
+
+## 2026-12-24T03:20:00Z Update: slice 5 landed
+
+Slice 5 is done (#29723, closing #29679), and the D1 poll got cheaper along the way (#29709).
+
+- **The native client resumes from an offset.** `id_sync::bridge_http::pull_hosted` polls the group, admits each leased range through the usual pipeline under a new `http/log` topic, and commits only after the local store holds it. `id hosted pull` uses it by default with a group named for the node's ID key.
+- **The fallback stays.** A missing group, a busy group, an unnumbered log or a store without log routes falls back to the per-author `pull_all`. When the group is missing, the client reads the log head first, runs the per-author pull, then creates the group at that head. Every entry up to the head is already held, and anything after it is read again from the log, where admission answers repeats as duplicates.
+- **No bridge proof on log polls.** The bearer credential suffices, because every entry carries its own signature and passes the same admission as a pull.
+- **Poll size is fixed up front.** A member that polls again while it holds a lease gets the same range back, so a poll that overflows the transport's response cap cannot be retried smaller. The client asks for as many entries as the largest events allow inside the cap: 12 at the default bounds.
+- **D1 polls take one query.** The leased range is a dense run of offsets, so the D1 store reads the range's bytes with one join (`eventsInOffsetRange`) instead of one query per entry.
+
+Slices 3, 4 and 6 remain.

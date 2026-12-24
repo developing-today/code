@@ -260,8 +260,8 @@ click_cell = |ev| match RocJson.decode(ev) {
     Ok(doc) => {
         is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
         is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
-        x = u64_field(doc, "x")
-        y = u64_field(doc, "y")
+        x = RocJson.get_number_u64_or(doc, "x", 255)
+        y = RocJson.get_number_u64_or(doc, "y", 255)
         if is_click and y <= 7 and x <= 7 y * 8 + x else 255
     }
     Err(_) => 255
@@ -274,17 +274,6 @@ field = |value, key|
     }
 
 ## A non-negative integer field; 255 when absent or not a U64.
-u64_field : RocJson, Str -> U64
-u64_field = |value, key|
-    match RocJson.as_number(field(value, key)) {
-        Ok(text) =>
-            match U64.from_str(text) {
-                Ok(n) => n
-                Err(_) => 255
-            }
-
-        Err(_) => 255
-    }
 
 cell_at : List(U8), U64 -> U8
 cell_at = |cells, index|

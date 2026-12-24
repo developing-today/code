@@ -5,16 +5,16 @@ A host chooses the collection, user and permitted effects. The same reader works
 ## Exchange a proposal offline
 
 ```js
-import { Library, encode } from './assets.mjs'
-import { graphPlan, graphReader } from './graph.mjs'
+import { Library, encode } from "./assets.mjs";
+import { graphPlan, graphReader } from "./graph.mjs";
 
-const original = new Library().get('hero/scout')
-const plan = await graphPlan('heroes/main', encode(original))
-const json = JSON.stringify(plan)      // save this text as proposal.json
-const trusted = JSON.parse(json)
-const source = new Library({ graph: graphReader(trusted) })
-const sprite = await source.resolve({ source: 'graph', key: 'heroes/main' })
-const pinned = await source.resolve({ source: 'graph', key: plan.operations[1].label })
+const original = new Library().get("hero/scout");
+const plan = await graphPlan("heroes/main", encode(original));
+const json = JSON.stringify(plan); // save this text as proposal.json
+const trusted = JSON.parse(json);
+const source = new Library({ graph: graphReader(trusted) });
+const sprite = await source.resolve({ source: "graph", key: "heroes/main" });
+const pinned = await source.resolve({ source: "graph", key: plan.operations[1].label });
 ```
 
 The envelope contains a name document, a JSON document labeled by its SHA-256 digest and a directed `id.sprite/v1` edge. A graph name may be an alias for the embedded artwork name. The reader accepts only those three operations and returns data for the requested alias or digest. It never applies the proposal, opens a URL, or loads a nested graph. `graph.mjs` also exports `graphQuery(key)`, which builds the structured `id graph query` payload (`match`, `where`, `return: ['sprite']`, and `limit: 1` for `sha256:` pins or `limit: 2` for alias lookups so ambiguity fails closed).
@@ -34,15 +34,17 @@ Review the three operations first. Use the project binary with the private colle
 A trusted Node host can do a round trip without shell interpolation.
 
 ```js
-import { nativeGraph } from './native-graph.mjs'
-import { Library, encode } from './assets.mjs'
+import { nativeGraph } from "./native-graph.mjs";
+import { Library, encode } from "./assets.mjs";
 
 const host = nativeGraph({
-  binary: '/path/to/id', store: '/path/to/collection', allowWrite: true,
-})
-const library = new Library({ graph: host.read })
-const pin = await host.write('heroes/main', encode(library.get('hero/scout')))
-const sprite = await library.resolve({ source: 'graph', key: pin })
+  binary: "/path/to/id",
+  store: "/path/to/collection",
+  allowWrite: true,
+});
+const library = new Library({ graph: host.read });
+const pin = await host.write("heroes/main", encode(library.get("hero/scout")));
+const sprite = await library.resolve({ source: "graph", key: pin });
 ```
 
 The host must supply absolute paths. Writes require an explicit opt-in. Each write applies the complete proposal in one native transaction. Native graph IDs identify BLAKE3 descriptors. SHA-256 is a separate application-level label verified over the payload. The command-line host also verifies the stored BLAKE3 bytes during export. The adapter reads from a private temporary directory and removes it on completion. An ambiguous native name fails closed. Select a specific SHA-256 revision instead. Copying only descriptors between devices requires hydration before reading.
@@ -54,13 +56,13 @@ Run `ID_EXE=/path/to/id node --test graph.test.mjs` on Fleet for a real temporar
 The [Core Graph route](../../../crates/id-web/src/default_home_routes/apps_knowledge.rs) and native collections use separate stores. The route accepts actor labels from its caller. Use it only inside a trusted local session where the host controls actor selection. An actor string is not proof of identity. Never pass an actor from an uploaded document.
 
 ```js
-import { coreGraph } from './graph.mjs'
-import { Library, encode } from './assets.mjs'
+import { coreGraph } from "./graph.mjs";
+import { Library, encode } from "./assets.mjs";
 
-const host = coreGraph({ viewer: 'local-artist' })
-const library = new Library({ graph: host.read })
-const pin = await host.write('heroes/main', encode(library.get('hero/scout')))
-const sprite = await library.resolve({ source: 'graph', key: 'heroes/main', pin })
+const host = coreGraph({ viewer: "local-artist" });
+const library = new Library({ graph: host.read });
+const pin = await host.write("heroes/main", encode(library.get("hero/scout")));
+const sprite = await library.resolve({ source: "graph", key: "heroes/main", pin });
 ```
 
 `coreGraph` defaults to `viewer = 'outsider'`, `owner = viewer`, and `visibility = 'private'`. The default viewer is read-only; writes require `viewer !== 'outsider' && viewer === owner` and reject `sha256:` names. To share on this host, write with `visibility: 'public'` and let a reader use `coreGraph({owner: 'local-artist'}).read`. The adapter uses the same-origin `/api/core-graph/object` endpoint with `credentials: 'same-origin'`, `mode: 'same-origin'`, `redirect: 'error'`, and `cache: 'no-store'`, capping decoded response bodies at 7 MiB and object `body` strings at 1 MiB. It stores the pinned document before replacing the name pointer. These are two independent writes. If the second fails, the new revision may already exist and the name may still point to the previous one. Updating a pointer does not revoke older pins or delete shared copies. References cause at most two same-origin GETs. The second key must be a digest.
