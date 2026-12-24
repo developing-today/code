@@ -328,6 +328,10 @@ mod tests {
 
         keys.handle(Key::Paste("   \n\t ".to_owned())).unwrap();
         assert!(!keys.has_draft_text());
+        // Production paste keeps spaces verbatim (only line boundaries
+        // collapse, and only after non-whitespace); the whitespace residue
+        // is not draft text, and clear_draft empties the buffer.
+        keys.clear_draft();
 
         keys.handle(Key::Paste("hello\nworld".to_owned())).unwrap();
         assert!(keys.has_draft_text());
