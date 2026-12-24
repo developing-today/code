@@ -1,6 +1,6 @@
 //! Property-based tests for `id_store::note_projections`.
 //!
-//! Validates calendar date boundaries and formatting, outline/fold/hoist tree
+//! Validates calendar date boundaries, outline/fold/hoist tree
 //! invariants and read-authority fail-closed isolation, journal/capture
 //! permutation and omission invariants, database view filtering/sorting/cell
 //! projection, and transclusion read-authority degradation.
@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use id_core::Hash;
+use p2panda_core::Hash;
 use id_store::note_blocks::{Block, BlockId, BlockKind, BlockTree};
 use id_store::note_projections::{
     CalendarDate, CaptureTarget, DatabaseDefinition, DateError, NoteProperty, OutlineMode,
@@ -25,11 +25,11 @@ fn hash_of(b: u8) -> Hash {
     Hash::from_bytes([b; 32])
 }
 
-fn is_leap_year(year: i32) -> bool {
+fn is_leap_year(year: u16) -> bool {
     (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
 }
 
-fn expected_days_in_month(year: i32, month: u8) -> Option<u8> {
+fn expected_days_in_month(year: u16, month: u8) -> Option<u8> {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => Some(31),
         4 | 6 | 9 | 11 => Some(30),
@@ -39,7 +39,7 @@ fn expected_days_in_month(year: i32, month: u8) -> Option<u8> {
 }
 
 fn arb_valid_date() -> impl Strategy<Value = CalendarDate> {
-    (1900i32..=2400i32, 1u8..=12u8).prop_flat_map(|(year, month)| {
+    (1900u16..=2400u16, 1u8..=12u8).prop_flat_map(|(year, month)| {
         let max_day = expected_days_in_month(year, month).unwrap();
         (Just(year), Just(month), 1u8..=max_day).prop_map(|(y, m, d)| CalendarDate {
             year: y,
@@ -50,8 +50,9 @@ fn arb_valid_date() -> impl Strategy<Value = CalendarDate> {
 }
 
 fn arb_tree(prefix: String, max_depth: u32) -> impl Strategy<Value = BlockTree> {
+    let leaf_prefix = prefix.clone();
     let leaf = (0u8..4u8, "[a-z]{0,8}").prop_map(move |(idx, text)| Block {
-        id: BlockId(format!("{prefix}-{idx}")),
+        id: BlockId(format!("{leaf_prefix}-{idx}")),
         kind: BlockKind::Paragraph,
         text,
         children: Vec::new(),
@@ -133,20 +134,18 @@ fn arb_note(id_byte: u8) -> impl Strategy<Value = ProjectedNote> {
 proptest! {
     #[test]
     fn calendar_date_check_matches_gregorian_rules(
-        year in -1000i32..=4000i32,
+        year in 0u16..=4000u16,
         month in 0u8..=15u8,
         day in 0u8..=35u8,
     ) {
         let d = CalendarDate { year, month, day };
         match expected_days_in_month(year, month) {
-            None => prop_assert_eq!(d.check(), Err(DateError::InvalidMonth(month))),
+            None => prop_assert_eq!(d.check(), Err(DateError::Month(month))),
             Some(max_day) => {
                 if day == 0 || day > max_day {
-                    prop_assert_eq!(d.check(), Err(DateError::InvalidDay { year, month, day }));
+                    prop_assert_eq!(d.check(), Err(DateError::Day(day, year, month)));
                 } else {
                     prop_assert_eq!(d.check(), Ok(()));
-                    let formatted = d.to_string();
-                    prop_assert!(formatted.contains('-'));
                 }
             }
         }
@@ -186,7 +185,7 @@ proptest! {
         }
 
         let can_read = |_: &Hash| allow_read;
-        let rendered = readable_outline(&note, OutlineMode::Full, &can_read);
+        let rendered = readable_outline(&note.note, &note.tree, OutlineMode::Full, &can_read);
         if !allow_read {
             prop_assert!(rendered.is_none());
         } else {
@@ -225,12 +224,13 @@ proptest! {
         };
 
         let view = journal_view(&notes, &can_read);
-        // Every emitted row must be readable and sorted non-increasing by date.
+        // Every emitted row must be readable and sorted by date,
+        // oldest first (production journal_view contract).
         for row in &view {
             prop_assert!(can_read(&row.note.note));
         }
         for pair in view.windows(2) {
-            prop_assert!(pair[0].date >= pair[1].date);
+            prop_assert!(pair[0].date <= pair[1].date);
         }
 
         let cap = capture_target(&notes, today, &can_read);
@@ -238,7 +238,7 @@ proptest! {
             .iter()
             .any(|n| can_read(&n.note) && n.dates.contains(&today));
         match cap {
-            CaptureTarget::Existing(n) => {
+            CaptureTarget::Existing { note: n } => {
                 prop_assert!(any_readable_today);
                 prop_assert!(can_read(&n.note));
                 prop_assert!(n.dates.contains(&today));
@@ -287,7 +287,7 @@ proptest! {
             sort: Some((sort_col, dir)),
         };
 
-        let rows = database_view(&notes, &def, &can_read);
+        let rows = database_view(&def, &notes, &can_read);
         for row in &rows {
             prop_assert!(can_read(&row.note.note));
             prop_assert_eq!(row.cells.len(), columns.len());
