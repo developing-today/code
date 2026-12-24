@@ -47,6 +47,7 @@ import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 import {
   HDR_REGISTRY_DROP,
   HDR_REGISTRY_STAMP,
+  HDR_REGISTRY_VERIFIED,
   RegistryRowCache,
   dropRegistryStamp,
   HDR_REGISTRY_CACHED,
@@ -739,15 +740,17 @@ const frontDoor = {
       headers.delete(HDR_TENANT_DATABASE_ID);
       if (useTenantWorker) headers.set(HDR_TENANT_DATABASE_ID, tenantDatabaseId);
       // #29625: the stamp of the registry row this route was chosen
-      // from, for the UserDO to verify. Tenant Worker scripts cannot
-      // read the central registry, so they get none.
+      // from, for the UserDO to verify. A tenant Worker's UserDO reads
+      // its stamp from TenantOpsDO (#30203); its row is cached only
+      // once its script has answered that it verified one, so a
+      // script uploaded before that never serves a cached route.
       headers.delete(HDR_REGISTRY_STAMP);
       headers.delete(HDR_REGISTRY_DROP);
       headers.delete(HDR_REGISTRY_CACHED);
-      const stamp = useTenantWorker ? null : (cachedRow?.stamp ?? (await registryStamp(binding)));
-      if (stamp !== null) headers.set(HDR_REGISTRY_STAMP, stamp);
-      if (stamp !== null && cachedRow) headers.set(HDR_REGISTRY_CACHED, "1");
-      if (stamp !== null && registryCacheable && !cachedRow) registryRows.set(bindingId, binding, stamp);
+      const stamp = cachedRow?.stamp ?? (await registryStamp(binding));
+      headers.set(HDR_REGISTRY_STAMP, stamp);
+      if (cachedRow) headers.set(HDR_REGISTRY_CACHED, "1");
+      if (registryCacheable && !cachedRow && !useTenantWorker) registryRows.set(bindingId, binding, stamp);
       // #30040: a body routed on a cached row is held, so the retry on
       // a stale row can send it again. Its declared length bounds it.
       const heldBody = cachedRow && hasBody ? await req.arrayBuffer() : null;
@@ -758,6 +761,9 @@ const frontDoor = {
         duplex: "half",
       } as RequestInit);
       const response = await stub.fetch(forwarded);
+      if (useTenantWorker && registryCacheable && !cachedRow && response.headers.get(HDR_REGISTRY_VERIFIED) === "1") {
+        registryRows.set(bindingId, binding, stamp);
+      }
       if (cachedRow && (await isRegistryStale(response))) {
         // The cached row is stale: forget it and route once more on a
         // fresh read. A retry that is refused again is answered as is.
