@@ -654,12 +654,18 @@ mod tests {
             now: 60,
         };
         // g1 is expired at 60, so lowest-id live grant is g2.
-        assert_eq!(set.authorize(&req), Decision::Allow(GrantId("g2".to_string())));
+        assert_eq!(
+            set.authorize(&req),
+            Decision::Allow(GrantId("g2".to_string()))
+        );
 
         assert!(set.consume_snapshot(&GrantId("g2".to_string())));
         assert_eq!(set.consumed_count(), 1);
         assert_eq!(set.live_count(60), 1);
-        assert_eq!(set.authorize(&req), Decision::Allow(GrantId("g3".to_string())));
+        assert_eq!(
+            set.authorize(&req),
+            Decision::Allow(GrantId("g3".to_string()))
+        );
 
         assert!(set.revoke(&GrantId("g3".to_string())));
         assert_eq!(set.revoked_count(), 1);

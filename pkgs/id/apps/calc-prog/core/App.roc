@@ -403,7 +403,7 @@ restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Err(_) => init(0)
     Ok(doc) => {
-        raw_width = num_field(doc, "width")
+        raw_width = RocJson.get_number_u64_or(doc, "width", 0)
         width = if raw_width == 8 or raw_width == 16 or raw_width == 32 { raw_width } else { 64 }
         value_text = match RocJson.get(doc, "value") {
             Ok(v) => match RocJson.as_string(v) {
@@ -423,19 +423,10 @@ restore = |text| match RocJson.decode(text) {
             value: U64.bitwise_and(U64.from_str(value_text) ?? 0, width_mask(width)),
             width,
             signed,
-            steps: num_field(doc, "steps"),
+            steps: RocJson.get_number_u64_or(doc, "steps", 0),
             last_msg: "RESTORED",
         }
     }
-}
-
-num_field : RocJson, Str -> U64
-num_field = |doc, key| match RocJson.get(doc, key) {
-    Ok(v) => match RocJson.as_number(v) {
-        Ok(t) => U64.from_str(t) ?? 0
-        Err(_) => 0
-    }
-    Err(_) => 0
 }
 
 encode_or_empty = |value| match RocJson.encode(value) {

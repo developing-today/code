@@ -3,6 +3,8 @@ id = "phpbb"
 name = "Forums"
 version = "0.1.0"
 description = "Start topics, read discussions and reply to posts on shared boards."
+primary_genre = "social"
+genres = ["social", "collaboration"]
 
 [program]
 kind = "roc-world"

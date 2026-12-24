@@ -123,6 +123,19 @@ const fn bad(field: &'static str, problem: &'static str) -> LeaseSignError {
     LeaseSignError::Payload { field, problem }
 }
 
+fn validate_wire_lease(lease: &WireLease) -> Result<(), LeaseSignError> {
+    if lease.holder.trim().is_empty() {
+        return Err(bad("holder", "is empty"));
+    }
+    if lease.epoch == 0 {
+        return Err(bad("epoch", "must be greater than zero"));
+    }
+    if lease.granted_ttl_ms == 0 {
+        return Err(bad("granted_ttl_ms", "must be greater than zero"));
+    }
+    Ok(())
+}
+
 impl WireLease {
     /// The lease as a canonical CBOR map.
     #[must_use]
@@ -203,7 +216,7 @@ impl WireLease {
         let Value::Bool(renewable) = get("renewable")? else {
             return Err(bad("renewable", "is not a bool"));
         };
-        Ok(Self {
+        let lease = Self {
             id: LeaseId(uint("id")?),
             domain,
             holder: holder.clone(),
@@ -212,7 +225,9 @@ impl WireLease {
             granted_ttl_ms: uint("granted_ttl_ms")?,
             renewable: *renewable,
             max_renew_ttl_ms: uint("max_renew_ttl_ms")?,
-        })
+        };
+        validate_wire_lease(&lease)?;
+        Ok(lease)
     }
 }
 
@@ -237,6 +252,7 @@ impl SignedLease {
         key: &SigningKey,
         profile: HashProfile,
     ) -> Result<Self, LeaseSignError> {
+        validate_wire_lease(lease)?;
         let payload = lease.canonical_bytes()?;
         let body = Body {
             domain: LEASE_SIGNING_DOMAIN.to_owned(),
@@ -503,5 +519,43 @@ mod tests {
             }
         }
         assert_eq!(decode(entries), Err(bad("scope", "is not 32 bytes")));
+    }
+
+    #[test]
+    fn degenerate_holder_epoch_and_ttl_are_refused() {
+        let grantor = key(1);
+
+        let mut blank_holder = lease();
+        blank_holder.holder = "   ".to_owned();
+        assert_eq!(
+            SignedLease::sign(&blank_holder, "grantor-a", &grantor, PROFILE),
+            Err(bad("holder", "is empty"))
+        );
+        assert_eq!(
+            WireLease::from_canonical_bytes(&blank_holder.canonical_bytes().unwrap()),
+            Err(bad("holder", "is empty"))
+        );
+
+        let mut zero_epoch = lease();
+        zero_epoch.epoch = 0;
+        assert_eq!(
+            SignedLease::sign(&zero_epoch, "grantor-a", &grantor, PROFILE),
+            Err(bad("epoch", "must be greater than zero"))
+        );
+        assert_eq!(
+            WireLease::from_canonical_bytes(&zero_epoch.canonical_bytes().unwrap()),
+            Err(bad("epoch", "must be greater than zero"))
+        );
+
+        let mut zero_ttl = lease();
+        zero_ttl.granted_ttl_ms = 0;
+        assert_eq!(
+            SignedLease::sign(&zero_ttl, "grantor-a", &grantor, PROFILE),
+            Err(bad("granted_ttl_ms", "must be greater than zero"))
+        );
+        assert_eq!(
+            WireLease::from_canonical_bytes(&zero_ttl.canonical_bytes().unwrap()),
+            Err(bad("granted_ttl_ms", "must be greater than zero"))
+        );
     }
 }
