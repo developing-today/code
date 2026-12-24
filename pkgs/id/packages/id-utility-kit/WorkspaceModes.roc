@@ -64,7 +64,10 @@ WorkspaceModes := {}.{
     ## `preset save|load|del <name>`. `first` says what to do before saving,
     ## as in "Run a rent calculation", and `restore(model, workspace, message)`
     ## re-runs a loaded preset.
-    preset = |model, words, first, restore| {
+    preset = |model, words, first, restore| preset_with(model, words, first, restore, "Usage: preset save <name> | preset load <name> | preset del <name>")
+
+    ## `preset` with the app's own usage line for an unknown subcommand.
+    preset_with = |model, words, first, restore, usage| {
         name = Str.join_with(List.drop_first(words, 2), " ")
         match word(words, 1) {
             "save" =>
@@ -94,7 +97,7 @@ WorkspaceModes := {}.{
                         Ok(ws) => { ..model, workspace: ws, mode: Presets, ok: Bool.True, message: "Deleted preset '${Str.trim(name)}'." }
                     }
                 }
-            _ => { ..model, ok: Bool.False, message: "Usage: preset save <name> | preset load <name> | preset del <name>" }
+            _ => { ..model, ok: Bool.False, message: usage }
         }
     }
 
