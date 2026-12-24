@@ -28,6 +28,18 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run conformance/rng-context/tier-pin/source-check tests (#26124 #26099 #26112 #26108 lane-GA)
+        run: |
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_kit_catalog.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_private_rng_audit.py' -v
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_package_import_policy.py' -v
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_roc_wasm_provenance.py' -v
+          python3 pkgs/id/scripts/roc-kit.py packages --conformance > conformance-record.md
+          grep -q '^# Roc package conformance record' conformance-record.md
+          grep -q '^Packages: ' conformance-record.md
+          python3 scripts/private_rng_audit.py pkgs/id/apps > rng-audit.txt
+          grep '^count ' rng-audit.txt
+          python3 pkgs/id/scripts/roc_package_import_policy.py --require-tier id-sim-sdk=zero-dependency > /dev/null
       - name: Run sim-sdk/graph-pipeline/idcap-chain/offline-working-set tests (#21989 #21521 #21527 #21852 lane-GE)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_sim_sdk_core.py' -v
