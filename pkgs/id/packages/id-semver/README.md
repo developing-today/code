@@ -126,6 +126,15 @@ outside the candidate set.
   range alternative first, then enforce the caller's candidate budget before
   selecting the highest or lowest matching candidate (returning
   `Try(Selection, CandidateBudgetFailure)`).
+- Additional bounded `VersionRange` filter, count, and comparison helpers:
+  `matching_bounded(range, candidates, maximum)` (`Try(List(Str), CandidateBudgetFailure)`),
+  `excluding_bounded(range, candidates, maximum)` (`Try(List(Str), CandidateBudgetFailure)`),
+  `count_matching_bounded(range, candidates, maximum)` (`Try(U64, CandidateBudgetFailure)`),
+  `ranges_agree_bounded(before, after, candidates, maximum)` (`Try(Bool, CompareFailure)`,
+  true when `added == 0` and `removed == 0`), `is_narrowing_bounded(before, after, candidates, maximum)`
+  (`Try(Bool, CompareFailure)`, true when `added == 0`), and
+  `is_widening_bounded(before, after, candidates, maximum)` (`Try(Bool, CompareFailure)`,
+  true when `removed == 0`).
 - `VersionRange` nominal types: `Explanation` (`Matched`, `OutsideRange`,
   `PrereleaseExcluded`), `ExplainedCandidate` (`{ candidate, explanation }`),
   `ComparedCandidate` (`{ candidate, before_matches, after_matches }`),
