@@ -49,13 +49,13 @@ pub enum TransportKind {
 }
 
 impl TransportKind {
-    fn as_str(self) -> &'static str {
+    const fn as_str(self) -> &'static str {
         match self {
-            TransportKind::Udp => "udp",
-            TransportKind::RelayUdp => "relay-udp",
-            TransportKind::Tcp => "tcp",
-            TransportKind::HttpConnect => "http-connect",
-            TransportKind::Websocket => "websocket",
+            Self::Udp => "udp",
+            Self::RelayUdp => "relay-udp",
+            Self::Tcp => "tcp",
+            Self::HttpConnect => "http-connect",
+            Self::Websocket => "websocket",
         }
     }
 }
@@ -120,11 +120,11 @@ pub enum AdError {
 impl std::fmt::Display for AdError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let msg = match self {
-            AdError::SubjectMismatch => "advertisement subject does not match the pinned identity",
-            AdError::BadSubjectKey => "advertisement subject is not a hex Ed25519 public key",
-            AdError::BadSignatureEncoding => "advertisement signature is not hex Ed25519",
-            AdError::SignatureInvalid => "advertisement signature does not verify",
-            AdError::TtlInvalid => "advertisement TTL is empty or exceeds 24h",
+            Self::SubjectMismatch => "advertisement subject does not match the pinned identity",
+            Self::BadSubjectKey => "advertisement subject is not a hex Ed25519 public key",
+            Self::BadSignatureEncoding => "advertisement signature is not hex Ed25519",
+            Self::SignatureInvalid => "advertisement signature does not verify",
+            Self::TtlInvalid => "advertisement TTL is empty or exceeds 24h",
         };
         f.write_str(msg)
     }
@@ -232,7 +232,7 @@ impl TransportAdvertisement {
         entries
     }
 
-    fn is_fresh(&self, now: u64) -> bool {
+    const fn is_fresh(&self, now: u64) -> bool {
         self.expires_at > now && self.issued_at <= now.saturating_add(CLOCK_SKEW_SECONDS)
     }
 }

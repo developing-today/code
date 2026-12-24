@@ -46,25 +46,23 @@ check runs the claim's conditional-UPDATE core (queued branch) directly
 against the restored file. The broker form is step 4 of the production
 drill below.
 
-## Production wiring (remaining — operator session)
+## Production wiring (superseded by `infra/fleet-queue-backup/`)
 
-Account scope is already decided (the user, 2026-11-16, recorded on
-#8584): the fleet's existing Cloudflare account for D1, the existing
-Turso org, mirrors under developing-today. In order:
+Production D1 backup wiring landed under `infra/fleet-queue-backup/`
+(see `infra/fleet-queue-backup/README.md` and
+`infra/fleet-queue-backup/docs/RUNBOOK.md`) and is registered in
+`doc/fleet-schedule-registry.md`:
 
-1. Create the D1 database in the existing Cloudflare account with the
-   sanctioned `cf` tool; record its name here.
-2. Wire the scheduled export on the broker host: copy the queue's local
-   replica file, run `export_d1.py`, load the dump into D1. Add the
-   timer beside `infra/github-backup`'s systemd units and register it
-   in `doc/fleet-schedule-registry.md` in the same change.
-3. Production restore drill: create a scratch database in the existing
-   Turso org, load the D1 copy's dump into it, start a broker with
-   `QUEUE_BROKER_TURSO_URL` pointed at the scratch database, and run
-   `fleet queue claim` — the claim must return a task from the restored
-   store. Delete the scratch database afterwards.
-4. Only after the drill passes: the D1 copy joins the five-copy
-   freshness readout (#8584 leg 5) with its lag target.
+1. The backup D1 database (`fleet-queue-backup`) is provisioned.
+2. The former Turso-source timer (`fleet-queue-backup-export.timer`)
+   was disabled on 2026-11-27 and superseded by
+   `fleet-queue-backup-export-d1.timer` (#14943, D1 `fleet-queue` ->
+   backup D1 `fleet-queue-backup`), the weekly class-D reverse leg
+   `fleet-queue-backup-d1-home.timer` (#13458), and the daily cloud
+   workflow `.github/workflows/fleet-queue-backup-d1.yml` (`15 2 * * *`).
+3. Refer to `infra/fleet-queue-backup/docs/RUNBOOK.md` and
+   `doc/fleet-schedule-registry.md` for active restore-drill commands
+   and CF-2 (#14942) live-source authority status.
 
 No step here reads or prints a credential value; tokens move through
 the fleet's existing named-secret paths only.

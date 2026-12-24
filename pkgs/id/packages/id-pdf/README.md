@@ -2,7 +2,7 @@
 
 Render structured content to a PDF 1.4 document in memory. File writing and download belong to the caller.
 
-- `Pdf`: compose documents from blocks such as paragraphs and explicit page breaks, then render the result. The consumer checks page count and independently compares the cross-reference table with actual byte positions.
+- `Pdf`: compose documents (`doc`, `doc_with_size`, `letter`, `a4`, `default_margin`) from blocks (`heading`, `paragraph`, `bullet_list`, `numbered_list`, `table`, `rule`, `spacer`, `page_break`), then render (`render_str`, `render_bytes`, `render_with_budget`, `render_with_page_limit`) or inspect budgets (`source_usage`, `page_count_with_budget`). The consumer checks page count and independently compares the cross-reference table with actual byte positions.
 
 The [manifest](package.roc) declares no package dependencies; this code performs no host effects.
 
@@ -82,3 +82,39 @@ margin in points without laying out content. Each page dimension is at
 least 72 points, and the margin is limited to one third of the shorter
 effective dimension, rounding down. Use this to make a paper preview
 match the renderer before requesting the page count or PDF.
+
+`Pdf.render_pages(document, source_limit, indices)` exports 1–64
+distinct zero-based page indices in strictly increasing order. For
+example, `[0, 2]` exports the first and third pages. It uses the same
+full-document admission and pagination as `render_page_window`.
+Empty lists, duplicates, and reordering are refused. An index beyond
+the source returns its actual page count, and the output gets its own
+page tree and cross references.
+
+### Export from a page picker
+
+Use a contiguous window for a choice such as pages 2 through 4:
+pass `[1, 4)` to `render_page_window`. For a choice such as pages
+1, 3, and 5, pass `[0, 2, 4]` to `render_pages`.
+
+If the picker is a set of checkboxes, build the index list in document
+order, not click order. Do not subtract one from a user-entered page
+number until you have checked that it is at least 1. On a stale
+selection, use the returned actual page count to refresh the picker
+rather than silently exporting a different set of pages. If a user
+must export more than 64 individually selected pages, explain the
+limit rather than truncating the selection.
+
+`Pdf.indices_from_ranges(page_count, ranges)` translates ordered
+one-based inclusive ranges to `render_pages` indices. With five pages,
+ranges `2–3` and `5–5` produce `[1, 2, 4]`. It rejects overlaps,
+reversed or zero-based ranges, and selections over 64 pages. Ranges
+outside the source report the source page count.
+
+## Exported page-selection and limit types
+
+- `Pdf.PageRange := { first : U64, last : U64 }` — one-based inclusive page range passed to `Pdf.indices_from_ranges`.
+- `Pdf.RenderLimitFailure := [SourceBudgetExceeded(BudgetError), PageLimitExceeded(U64)]` — error type returned by `Pdf.render_with_page_limit`.
+- `Pdf.PageWindowFailure := [SourceBudgetExceeded(BudgetError), InvalidWindow, Outside(U64)]` — error type returned by `Pdf.render_page_window`.
+- `Pdf.PageRangesFailure := [InvalidRange, TooManyPages, Outside(U64)]` — error type returned by `Pdf.indices_from_ranges`.
+- `Pdf.PageSelectionFailure := [SourceBudgetExceeded(BudgetError), InvalidSelection, Outside(U64)]` — error type returned by `Pdf.render_pages`.

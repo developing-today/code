@@ -271,8 +271,8 @@ expect {
     }
 }
 
-minute_walk_span : List(WeekWindow.Window) -> (U64, U64)
-minute_walk_span = |windows| {
+minute_walk_span : List(WeekWindow.Window), Bool -> (U64, U64)
+minute_walk_span = |windows, want_open| {
     slots = List.repeat(Bool.True, 20_160)
     result = List.fold_with_index(slots, { run_start: 0.U64, run_length: 0.U64, best_start: 0.U64, best_length: 0.U64 },
         |state, _, index| {
@@ -282,7 +282,7 @@ minute_walk_span = |windows| {
                 if minute >= from { minute - from < candidate_window.length }
                 else { (10_080 - from) + minute < candidate_window.length }
             })
-            if !covered { { ..state, run_length: 0 } }
+            if covered != want_open { { ..state, run_length: 0 } }
             else {
                 run_start = if state.run_length == 0 { minute } else { state.run_start }
                 next_length = state.run_length + 1
@@ -309,7 +309,42 @@ expect {
         [when(2, 43, 10), when(0, 11, 10), when(2, 43, 10)],
     ]
     List.all(minute_walk_cases, |windows| match WeekWindow.longest_span(windows) {
-        Ok(span) => (span.start, span.length) == minute_walk_span(windows)
+        Ok(span) => (span.start, span.length) == minute_walk_span(windows, Bool.True)
         _ => Bool.False
+    })
+}
+
+expect match (
+    WeekWindow.longest_gap([when(1, 0, 60)]),
+    WeekWindow.longest_gap([when(0, 0, 60), when(3, 720, 60)]),
+    WeekWindow.longest_gap([when(0, 0, 5040), when(3, 720, 5040)]),
+    WeekWindow.longest_gap([]),
+) {
+    (Ok(WeekWindow.Gap.ClosedSpan(wrapped_gap)), Ok(WeekWindow.Gap.ClosedSpan(tied_gap)),
+        Ok(WeekWindow.Gap.NoGap), Err(WeekWindow.ManyFailure.InvalidCount)) =>
+            wrapped_gap.start == 1500 and wrapped_gap.length == 10020
+                and tied_gap.start == 60 and tied_gap.length == 4980
+    _ => Bool.False
+}
+
+expect {
+    gap_cases = [
+        [when(0, 0, 1)],
+        [when(0, 1, 1)],
+        [when(6, 1439, 2), when(2, 0, 2)],
+        [when(1, 0, 60)],
+        [when(0, 0, 60), when(3, 720, 60)],
+        [when(0, 0, 5040), when(3, 720, 5040)],
+        [when(0, 0, 5039), when(3, 720, 5039)],
+        [when(6, 1430, 20), when(0, 30, 10), when(0, 40, 10), when(0, 40, 10)],
+    ]
+    List.all(gap_cases, |open_windows| {
+        (expected_start, expected_length) = minute_walk_span(open_windows, Bool.False)
+        match WeekWindow.longest_gap(open_windows) {
+            Ok(WeekWindow.Gap.NoGap) => expected_length == 0
+            Ok(WeekWindow.Gap.ClosedSpan(found_gap)) =>
+                expected_length > 0 and found_gap.start == expected_start and found_gap.length == expected_length
+            _ => Bool.False
+        }
     })
 }

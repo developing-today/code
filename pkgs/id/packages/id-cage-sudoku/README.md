@@ -13,3 +13,10 @@ one blank cell, in ascending order. It validates the input board first,
 then checks at most nine individual substitutions. It does not mutate
 the board, look ahead, or guarantee that any candidate leads to a
 solution. Use it for pencil marks or input hints.
+
+## Exported types
+
+- `Cage`: `{ target : U64, cells : List(U64) }`
+- `Progress`: `Incomplete` | `Complete`
+- `Failure` (from `Grid.check`): `UnsupportedSize`, `BadBoard`, `BadCage(U64)`, `BadPartition`, `Duplicate(U64)`, `CageConflict(U64)`
+- `CandidateFailure` (from `Grid.candidates`): `InvalidInput(Failure)`, `Outside`, `Occupied`

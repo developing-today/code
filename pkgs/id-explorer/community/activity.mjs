@@ -40,7 +40,7 @@ function row(item, origin, showRoom, showSubject, profiles) {
   // A bridged Explorer feed has no Launchpad viewer. Do not turn a
   // public feed into a lookup against a different account or host.
   const person = profiles && /^u-[0-9a-f]{64}$/.test(actor)
-    ? profiles.personBadge(actor, undefined) : el("bdi", by, {title:actor});
+    ? profiles.personBadge(actor, undefined) : el("bdi", /^u-[0-9a-f]{64}$/.test(actor)?"Member":by);
   meta.append(filter, person, el("time", dates.format(date), {datetime:date.toISOString()}));
   const tags = [item.category, item.replyTo && "Reply", item.image && "Image", item.quote && "Quote"].filter(Boolean);
   if (tags.length) meta.append(el("span", tags.join(" · ")));

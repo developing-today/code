@@ -10,7 +10,7 @@ use id_core::hash_profile::ProfileDispatch;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 
-fn env_id(byte: u8) -> EnvelopeId {
+const fn env_id(byte: u8) -> EnvelopeId {
     EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [byte; 32]))
 }
 

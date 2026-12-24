@@ -371,7 +371,7 @@ struct Model {
 }
 
 impl Model {
-    fn new() -> Self {
+    const fn new() -> Self {
         Self {
             state: StreamState::Open,
             seq: 0,

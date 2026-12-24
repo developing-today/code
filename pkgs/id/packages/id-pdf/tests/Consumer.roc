@@ -447,3 +447,128 @@ expect {
         meets_width and meets_height and meets_margin and Str.contains(Pdf.render_str(geom_doc), media_box)
     })))
 }
+
+expect {
+    chosen_doc = Pdf.doc("", [
+        Pdf.paragraph("Kept first"), Pdf.page_break,
+        Pdf.paragraph("Omitted middle"), Pdf.page_break,
+        Pdf.paragraph("Kept third"),
+    ])
+    chosen_budget = { nodes: 5, source_bytes: 64 }
+    match (
+        Pdf.render_pages(chosen_doc, chosen_budget, [0, 2]),
+        Pdf.render_pages(chosen_doc, chosen_budget, [2, 0]),
+        Pdf.render_pages(chosen_doc, chosen_budget, [0, 0]),
+        Pdf.render_pages(chosen_doc, chosen_budget, []),
+        Pdf.render_pages(chosen_doc, chosen_budget, [0, 3]),
+        Pdf.render_pages(chosen_doc, { ..chosen_budget, nodes: 4 }, [0]),
+    ) {
+        (Ok(excerpt), Err(Pdf.PageSelectionFailure.InvalidSelection), Err(Pdf.PageSelectionFailure.InvalidSelection),
+            Err(Pdf.PageSelectionFailure.InvalidSelection), Err(Pdf.PageSelectionFailure.Outside(3)),
+            Err(Pdf.PageSelectionFailure.SourceBudgetExceeded(NodeBudgetExceeded))) =>
+                Str.contains(object_body_for_test(excerpt, 7), "(Kept first) Tj")
+                    and Str.contains(object_body_for_test(excerpt, 9), "(Kept third) Tj")
+                    and !Str.contains(excerpt, "Omitted middle")
+                    and Str.contains(object_body_for_test(excerpt, 2), "/Count 2 >>")
+                    and xref_consistent(excerpt)
+        _ => Bool.False
+    }
+}
+
+expect {
+    sample = Pdf.doc("", [
+        Pdf.paragraph("Selection marker alpha"), Pdf.page_break,
+        Pdf.paragraph("Selection marker beta"), Pdf.page_break,
+        Pdf.paragraph("Selection marker gamma"), Pdf.page_break,
+        Pdf.paragraph("Selection marker delta"),
+    ])
+    sample_budget = { nodes: 7, source_bytes: 100 }
+    originals = Pdf.render_str(sample)
+    selections = [
+        [0.U64], [1], [2], [3], [0, 1], [0, 2], [0, 3], [1, 2],
+        [1, 3], [2, 3], [0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3], [0, 1, 2, 3],
+    ]
+    List.all(selections, |chosen| match Pdf.render_pages(sample, sample_budget, chosen) {
+        Ok(excerpt) => xref_consistent(excerpt)
+            and Str.contains(object_body_for_test(excerpt, 2), "/Count ${U64.to_str(List.len(chosen))} >>")
+            and List.all(List.map_with_index(chosen, |original_index, output_index|
+                object_body_for_test(originals, 7 + original_index * 2) ==
+                    object_body_for_test(excerpt, 7 + output_index * 2)), |valid| valid)
+        _ => Bool.False
+    })
+}
+
+expect {
+    many_indices = List.map_with_index(List.repeat(Bool.True, 65), |_, i| i)
+    per_page = List.map(many_indices, |index| {
+        label = "Page ${U64.to_str(index)}"
+        if index == 0 { [Pdf.paragraph(label)] }
+        else { [Pdf.page_break, Pdf.paragraph(label)] }
+    })
+    many_pages = Pdf.doc("", List.fold(per_page, [], List.concat))
+    many_budget = { nodes: 129, source_bytes: 1024 }
+    match (
+        Pdf.render_pages(many_pages, many_budget, List.take_first(many_indices, 64)),
+        Pdf.render_pages(many_pages, many_budget, many_indices),
+        Pdf.render_pages(many_pages, many_budget, [18446744073709551615]),
+    ) {
+        (Ok(excerpt), Err(Pdf.PageSelectionFailure.InvalidSelection), Err(Pdf.PageSelectionFailure.Outside(65))) =>
+            Str.contains(object_body_for_test(excerpt, 2), "/Count 64 >>")
+                and Str.contains(object_body_for_test(excerpt, 133), "(Page 63) Tj")
+                and !Str.contains(excerpt, "(Page 64) Tj")
+                and xref_consistent(excerpt)
+        _ => Bool.False
+    }
+}
+
+expect match (
+    Pdf.indices_from_ranges(5, [{ first: 2, last: 3 }, { first: 5, last: 5 }]),
+    Pdf.indices_from_ranges(5, [{ first: 1, last: 2 }, { first: 3, last: 5 }]),
+    Pdf.indices_from_ranges(5, [{ first: 1, last: 2 }, { first: 2, last: 3 }]),
+    Pdf.indices_from_ranges(5, [{ first: 0, last: 1 }]),
+    Pdf.indices_from_ranges(5, [{ first: 4, last: 3 }]),
+    Pdf.indices_from_ranges(5, [{ first: 4, last: 6 }]),
+    Pdf.indices_from_ranges(80, [{ first: 1, last: 64 }]),
+    Pdf.indices_from_ranges(80, [{ first: 1, last: 64 }, { first: 66, last: 66 }]),
+) {
+    (Ok([1, 2, 4]), Ok([0, 1, 2, 3, 4]), Err(Pdf.PageRangesFailure.InvalidRange),
+        Err(Pdf.PageRangesFailure.InvalidRange), Err(Pdf.PageRangesFailure.InvalidRange),
+        Err(Pdf.PageRangesFailure.Outside(5)), Ok(at_max), Err(Pdf.PageRangesFailure.TooManyPages)) =>
+            List.len(at_max) == 64 and List.get(at_max, 63) == Ok(63)
+    _ => Bool.False
+}
+
+expect {
+    page_ordinals = [1.U64, 2, 3, 4, 5, 6]
+    List.all(page_ordinals, |lo_a| List.all(page_ordinals, |hi_a|
+        List.all(page_ordinals, |lo_b| List.all(page_ordinals, |hi_b| {
+            actual = Pdf.indices_from_ranges(6, [{ first: lo_a, last: hi_a }, { first: lo_b, last: hi_b }])
+            ordered = lo_a <= hi_a and hi_a < lo_b and lo_b <= hi_b
+            match actual {
+                Ok(indices) => ordered and indices == List.map(List.keep_if(page_ordinals, |ordinal|
+                    (ordinal >= lo_a and ordinal <= hi_a) or (ordinal >= lo_b and ordinal <= hi_b)), |ordinal| ordinal - 1)
+                Err(Pdf.PageRangesFailure.InvalidRange) => !ordered
+                _ => Bool.False
+            }
+        }))))
+}
+
+expect {
+    full_list = List.map_with_index(List.repeat(Bool.True, 64), |_, i| {
+        ordinal = i * 2 + 1
+        { first: ordinal, last: ordinal }
+    })
+    max_ordinal = 18446744073709551615.U64
+    match (
+        Pdf.indices_from_ranges(128, full_list),
+        Pdf.indices_from_ranges(129, List.append(full_list, { first: 129, last: 129 })),
+        Pdf.indices_from_ranges(max_ordinal, [{ first: max_ordinal, last: max_ordinal }]),
+        Pdf.indices_from_ranges(max_ordinal, [{ first: 1, last: max_ordinal }]),
+        Pdf.indices_from_ranges(6, []),
+    ) {
+        (Ok(full_indices), Err(Pdf.PageRangesFailure.TooManyPages), Ok([18446744073709551614]),
+            Err(Pdf.PageRangesFailure.TooManyPages), Err(Pdf.PageRangesFailure.InvalidRange)) =>
+                List.len(full_indices) == 64 and List.get(full_indices, 63) == Ok(126)
+        _ => Bool.False
+    }
+}

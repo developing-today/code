@@ -155,6 +155,24 @@ impl ReceiveHeadroomMetrics {
             .saturating_add(self.policy_view_behind_required)
             .saturating_add(self.policy_view_diverged)
     }
+
+    /// Total pauses plus freshness refusals recorded across all dimensions.
+    #[must_use]
+    pub const fn total_events(&self) -> u64 {
+        self.total_pauses()
+            .saturating_add(self.total_freshness_refusals())
+    }
+
+    /// Whether at least one pause or freshness refusal has been recorded.
+    #[must_use]
+    pub const fn has_recorded_events(&self) -> bool {
+        self.total_events() > 0
+    }
+
+    /// Reset all counters back to zero.
+    pub fn reset(&mut self) {
+        *self = Self::new();
+    }
 }
 
 /// The locally chosen remaining allowance for one transfer.
@@ -190,6 +208,28 @@ impl ReceiveBudget {
     #[must_use]
     pub const fn is_exhausted(&self) -> bool {
         self.remaining_objects == 0 || self.remaining_bytes == 0
+    }
+
+    /// Non-mutating check of whether a unit of `(objects, bytes)` fits within
+    /// the remaining allowance.
+    #[must_use]
+    pub const fn can_accept(&self, objects: u64, bytes: u64) -> bool {
+        objects <= self.remaining_objects && bytes <= self.remaining_bytes
+    }
+
+    /// Non-mutating preflight check returning the same [`ReceivePause`]
+    /// precedence as [`Self::accept`] (object count before bytes).
+    ///
+    /// # Errors
+    /// Returns the first exhausted dimension without modifying the budget.
+    pub const fn check(&self, objects: u64, bytes: u64) -> Result<(), ReceivePause> {
+        if objects > self.remaining_objects {
+            return Err(ReceivePause::ObjectLimit);
+        }
+        if bytes > self.remaining_bytes {
+            return Err(ReceivePause::ByteLimit);
+        }
+        Ok(())
     }
 
     /// Charges the complete unit or leaves the budget unchanged.
@@ -345,5 +385,24 @@ mod tests {
         assert_eq!(snap.freshness_refusal_count(&behind), 1);
         assert_eq!(snap.freshness_refusal_count(&diverged), 1);
         assert_eq!(snap.total_freshness_refusals(), 6);
+        assert_eq!(snap.total_events(), 9);
+        assert!(snap.has_recorded_events());
+
+        metrics.reset();
+        assert_eq!(metrics.total_events(), 0);
+        assert!(!metrics.has_recorded_events());
+    }
+
+    #[test]
+    fn preflight_check_and_can_accept_do_not_mutate_budget() {
+        let budget = ReceiveBudget::new(2, 64);
+        assert!(budget.can_accept(2, 64));
+        assert_eq!(budget.check(2, 64), Ok(()));
+        assert!(!budget.can_accept(3, 10));
+        assert_eq!(budget.check(3, 10), Err(ReceivePause::ObjectLimit));
+        assert!(!budget.can_accept(1, 65));
+        assert_eq!(budget.check(1, 65), Err(ReceivePause::ByteLimit));
+        assert_eq!(budget.remaining_objects(), 2);
+        assert_eq!(budget.remaining_bytes(), 64);
     }
 }
