@@ -219,6 +219,16 @@ jobs:
           python3 scripts/quota_producer_recovery_guard.py
           python3 scripts/pm_dispatch_upstream_health_guard.py
           echo LANE-LU-VERIFY-PASS
+      - name: Run deploy-rollback/shard-coverage/release-channel/queue-age tests (#30740 #29822 #28813 #28781 lane-NQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_id_explorer_deploy_rollback_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_id_shard_coverage_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_voice_worker_release_channel_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_agents_dispatch_queue_age_guard.py' -v
+          python3 scripts/id_explorer_deploy_rollback_guard.py
+          python3 scripts/id_shard_coverage_guard.py
+          python3 scripts/voice_worker_release_channel_guard.py
+          python3 scripts/agents_dispatch_queue_age_guard.py
       - name: Run keyless-recovery/idp-token-lifetime/edge-write/aggregator-latency tests (#13710 #13658 #12518 #14060 lane-NE)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_keyless_custody_recovery_guard.py' -v
