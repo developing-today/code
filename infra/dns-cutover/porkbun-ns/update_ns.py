@@ -9,12 +9,18 @@ Credentials come from the environment only (PORKBUN_API_KEY,
 PORKBUN_SECRET_KEY); they are never printed and never taken from argv.
 
 Modes:
-  apply  POST /domain/updateNs/<domain> with the --ns list (in order),
+  apply  POST /domain/updateNs/<domain> with the --ns list,
          sending an Idempotency-Key, then poll /domain/getNs/<domain>
-         until the read-back equals the requested list or --timeout
-         expires. Exit 0 on verified match, 1 otherwise.
+         until the read-back set equals the requested set or
+         --timeout expires. Exit 0 on verified match, 1 otherwise.
   check  POST /domain/getNs/<domain> and compare against --ns.
          Exit 0 on match, 1 on mismatch. No writes.
+
+Nameserver lists are compared as SETS: an NS RRset is unordered
+(RFC 2181) and Porkbun's getNs read-back order is not the order the
+nameservers were submitted in (observed live 2026-12-24: the
+four Porkbun servers read back rotated on both cutover domains).
+An ordered comparison would report a successful flip as a timeout.
 
 The API key used MUST be allow-listed for the domain at
 porkbun.com/account/api; the fleet's staged key was scoped to
@@ -103,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         if got is None:
             return 1
         print(f"{args.domain} nameservers: {got}")
-        return 0 if got == want else 1
+        return 0 if sorted(got) == sorted(want) else 1
 
     res = api(f"/domain/updateNs/{args.domain}", key, secret, {"ns": want})
     if res.get("status") != "SUCCESS":
@@ -113,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     deadline = time.time() + args.timeout
     while time.time() < deadline:
         got = get_ns(args.domain, key, secret)
-        if got == want:
+        if got is not None and sorted(got) == sorted(want):
             print(f"verified: {args.domain} nameservers = {got}")
             return 0
         time.sleep(20)
