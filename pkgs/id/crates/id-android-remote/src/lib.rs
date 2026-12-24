@@ -20,6 +20,9 @@ pub mod text_input;
 /// Screen surface colors and bold for the Android shell (#29663).
 pub mod styled;
 
+/// Answering presented forms from the Android shell (#29878).
+pub mod form;
+
 pub use resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
 };
@@ -182,6 +185,8 @@ pub enum RemoteSessionUpdate {
     View(RemoteView),
     /// One input was refused; the session remains usable.
     InputRefused(RemoteInputRefusal),
+    /// The host's reply to a `form_result` the session sent (#29878).
+    FormStatus(form::FormStatus),
 }
 
 /// Parse a server frame into a displayable session update.
@@ -206,6 +211,11 @@ pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>
                     .context("host refusal has no reason")?
                     .to_owned(),
             },
+        )));
+    }
+    if kind == "form_result_status" {
+        return Ok(Some(RemoteSessionUpdate::FormStatus(
+            form::FormStatus::from_frame(frame)?,
         )));
     }
     Ok(parse_view_frame_with_kind(frame, kind)?.map(RemoteSessionUpdate::View))
@@ -282,6 +292,30 @@ impl RemoteWorldSession {
             .context(SessionDropped::Send)?;
         self.record("client", frame);
         Ok(())
+    }
+
+    /// Send one frame the Android app queued: a typed-text, key or grid
+    /// frame (as [`Self::send_text_input_frame`]) or a form answer built
+    /// by [`form::form_result_frame`] (#29878), checked against the
+    /// embedded shell contract again here. Returns the frame's kind.
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error for any other or unaccepted frame, or a
+    /// [`SessionDropped::Send`] transport error when the stream is closed.
+    pub async fn send_queued_frame(&mut self, frame: &Value) -> Result<String> {
+        let kind = check_client_frame(frame)?;
+        if !matches!(kind.as_str(), "paste" | "input" | "resize" | "form_result") {
+            bail!(
+                "only paste, input, resize and form_result frames are relayed here, got a {kind} frame"
+            );
+        }
+        self.client
+            .send_json(frame)
+            .await
+            .context(SessionDropped::Send)?;
+        self.record("client", frame);
+        Ok(kind)
     }
 
     /// Ask the host which module is active (`info`, answered by
@@ -586,6 +620,26 @@ mod tests {
         ActiveModule, RemoteView, TAP_CLICK_THRESHOLD_MS, check_client_frame, parse_endpoint_addr,
         parse_view_frame, tap_pointer_frames,
     };
+
+    #[test]
+    fn a_form_result_status_is_a_form_status_update() {
+        // Oracle: shell-contract.v1.json form_result_status (#29878).
+        let status = json!({
+            "type": "form_result_status", "form_id": "rsvp", "ok": false,
+            "reason": "stale", "presentation_token": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        });
+        assert_eq!(
+            super::parse_session_update(&status).expect("contract-valid update"),
+            Some(super::RemoteSessionUpdate::FormStatus(
+                super::form::FormStatus {
+                    form_id: "rsvp".to_owned(),
+                    ok: false,
+                    reason: Some("stale".to_owned()),
+                    presentation_token: Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_owned()),
+                }
+            ))
+        );
+    }
 
     #[test]
     fn host_input_refusal_is_a_nonfatal_update_before_the_next_view() {
