@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run graph-app-kind/passkey-binding/fair-guest-scheduler/restore-verification tests (#21458 #13973 #15577 #13463 lane-KV)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_graph_app_kind_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_passkey_binding_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fair_guest_scheduler_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_restore_verification_rotation.py' -v
+          python3 scripts/graph_app_kind_policy.py
+          python3 scripts/passkey_binding_policy.py
+          python3 scripts/fair_guest_scheduler_policy.py
+          python3 scripts/restore_verification_rotation.py
       - name: Run cargo-fetch/cargo-add/cargo-remove/csi-capacity guard tests (#25870 #25879 #25888 #25894 lane-KH)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_cargo_fetch_layer_guard.py' -v
