@@ -1,0 +1,23 @@
+[app]
+id = "chord-scale-finder"
+name = "Guitar Chord & Scale Finder"
+version = "0.1.0"
+description = "Spell any chord or scale by letter, with guitar fingerings and fret diagrams in standard tuning, offline across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
+primary_genre = "music"
+genres = ["music", "utility"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/chord-scale-finder"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/chord-scale-finder-web.wasm"
+purity = "pure"
+permissions = []

@@ -14,6 +14,12 @@ python3 -B scripts/roc_package_conformance.py record --format json \
 python3 -B scripts/roc_package_conformance.py render "$record"
 ```
 
+`record` requires either one or more `--package PACKAGE` flags or
+`--all-dedicated` (mutually exclusive) to run every discovered dedicated
+fixture; before a full `--all-dedicated` capture, prepare the ignored sprite
+gallery with `packages/id-sprites/ensure-gallery.sh` in the pinned build
+environment. `record --format` defaults to `markdown` (or pass `--format json`).
+
 `render` checks freshness before printing the table and does not rerun the
 consumer suites. Use `check` for freshness alone, or `record --format markdown`
 for a one-step run and table. Rendering (like checking) is not a test verdict;
@@ -27,8 +33,9 @@ test total. The count is **aggregate**, including dependencies; it does
 not independently show which assertions ran in the dedicated fixture. The recorder
 prefers a package's own `tests/package.roc`. A known dedicated external fixture,
 like the Portions suite, also qualifies if the inventory observes its import.
-A package with only shared fixtures remains `no-dedicated-fixture`. Other packages remain
-`not-run`. A selected unavailable fixture, timeout, or failed suite
+A package with only shared fixtures remains `no-dedicated-fixture`, a failing
+or timed-out selected fixture is recorded as `failed`, and unselected packages
+remain `not-run`. A selected unavailable fixture, timeout, or failed suite
 causes a nonzero exit.
 
 Keep this evidence with the CI run rather than committing a supposedly

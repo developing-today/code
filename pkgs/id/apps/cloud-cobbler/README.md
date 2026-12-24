@@ -12,3 +12,14 @@ Reach the red flag in twelve skies. Each crossing awards one star, with an extra
 On the text board, @ marks your position, P is the flag, ~ is a gap, = is a bridge, * is a sunstone, # is a wall and ! is a storm. Browser graphics follow the same lane strings and game records. The command field and the Roc stdio host accept the same words. Ask the stdio host for `records` to see both lanes and the ledger.
 
 All three hosts use one pure Roc game. Version 2 snapshots keep a bounded move history for this sky, the stage and the banked star count. Restore replays the moves and rejects a noncanonical result. A version 1 copy remains playable on the introductory sky with its original bridge deadline. Undo becomes available after retrying or moving on, because the older file contains no move history.
+
+## Platforms & Capabilities
+
+Declared in `app.toml` and `game/Game.roc`:
+
+- **Route:** `/cloud-cobbler`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & input:** `default_surface = "screen"`, `line_mode = true`
+- **Web WASM bundle:** `web/cloud-cobbler-web.wasm`
+- **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`)
+- **Build scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh`

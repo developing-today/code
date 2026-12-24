@@ -24,8 +24,12 @@ Layout:
 - `docs/RUNBOOK.md` — the operating path, the local drill, and the
   production wiring steps.
 
-Status: the tooling and the local drill are landed and green. The
-production wiring (creating the D1 database in the fleet's existing
-Cloudflare account, the scheduled export, and the broker-mediated claim
-against a real scratch Turso database) is an operator session, itemized
-in the runbook — no live infrastructure is changed by anything here.
+Status: this directory holds the local SQLite-file export and restore
+drill tooling (`bin/export_d1.py`, `bin/restore_drill.py`). The active
+production D1 backup plane (`fleet-queue` D1 -> `fleet-queue-backup`
+D1), systemd units (`fleet-queue-backup-export-d1.timer`,
+`fleet-queue-backup-d1-home.timer`, and retired Turso-source
+`fleet-queue-backup-export.timer`), and daily cloud workflow
+(`.github/workflows/fleet-queue-backup-d1.yml`) now live in
+`infra/fleet-queue-backup/` and are tracked in
+`doc/fleet-schedule-registry.md` (#14943, #13458).

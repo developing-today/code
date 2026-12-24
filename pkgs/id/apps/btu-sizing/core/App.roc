@@ -82,14 +82,7 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "The load is a rule-of-thumb heating estimate. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 160, "The load is a rule-of-thumb heating estimate. ${help}", { reset: init, example, apply })
 
 init : U64 -> Model
 init = |_seed| { length: 0, width: 0, height: 0, insulation: "standard", delta: 20, windows: 0, message: start_message, ok: Bool.True }

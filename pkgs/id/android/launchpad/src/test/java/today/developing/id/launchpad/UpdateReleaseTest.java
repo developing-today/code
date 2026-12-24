@@ -117,4 +117,36 @@ public final class UpdateReleaseTest {
         assertTrue(UpdateRelease.due(true, start + hour, start, start - 1));
         assertTrue(UpdateRelease.due(true, start - 1, start, start));
     }
+
+    @Test public void exposesVerifiedCommitAndRejectsEncodedSeparatorsOrNullStreams() throws Exception {
+        UpdateRelease release = UpdateRelease.parse(fixture().toString());
+        assertEquals("4c9a581113be6f0e411f089311bd353cc3147508", release.commit);
+        assertThrows(JSONException.class, () -> UpdateRelease.parse(null));
+        assertThrows(JSONException.class, () -> UpdateRelease.parse(""));
+        assertThrows(IOException.class, () -> release.verify(null, null, null));
+        for (String unsafe : new String[]{
+                "https://release-assets.githubusercontent.com",
+                "https://github.com/developing-today/code/releases/download/id-launchpad-v0.7.0/%2Fevil.apk",
+                "https://github.com/developing-today/code/releases/download/id-launchpad-v0.7.0/%5cevil.apk",
+                "https://objects.githubusercontent.com/path/%2fother"
+        }) {
+            assertFalse(unsafe, UpdateRelease.trusted(new URL(unsafe)));
+        }
+    }
+
+    @Test public void exposesReleaseMetadataAndCheckScheduleHelpers() throws Exception {
+        UpdateRelease release = UpdateRelease.parse(fixture().toString());
+        assertEquals("id-launchpad-v0.7.0", release.tag());
+        assertEquals("ID-Launchpad-0.7.0.apk", release.apkFileName());
+        assertEquals("4c9a581", release.shortCommit());
+        assertTrue(release.isNewerThan(6));
+        assertFalse(release.isNewerThan(7));
+        assertFalse(release.isNewerThan(0));
+
+        long hour = 3_600_000L;
+        long start = 123_456_789L;
+        assertEquals(0L, UpdateRelease.nextCheckAt(0L, 0L));
+        assertEquals(start + 24 * hour, UpdateRelease.nextCheckAt(start, start));
+        assertEquals(start + hour, UpdateRelease.nextCheckAt(start, start - 1));
+    }
 }

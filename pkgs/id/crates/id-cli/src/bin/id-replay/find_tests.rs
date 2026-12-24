@@ -46,7 +46,7 @@ fn test_replay_find_arguments() {
 }
 
 async fn endpoint() -> Endpoint {
-    builder(None)
+    builder(None, false)
         .unwrap()
         .clear_ip_transports()
         .bind_addr("127.0.0.1:0")

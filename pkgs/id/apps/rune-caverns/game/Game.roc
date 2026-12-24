@@ -1,3 +1,10 @@
+import roguelike.RunHistory
+import roguelike.Progression
+import graph.Graph
+import lib.RocText
+import json.JsonText
+import kit.Tape
+
 # Two-floor dungeon. A deterministic seed chooses gates, wells, key rooms
 # and orientation. All commands consume one lantern turn except invalid
 # moves, setup and reset. No real-time clock or host randomness is needed.
@@ -7,6 +14,11 @@ Model : {
     hp : U64, gold : U64, bounty : U64, key : Bool, foes : List(Foe),
     tonics : U64, runes : U64, freeze : U64, turns : U64,
     phase : Str, notice : Str, path : Str,
+    ledger : RunHistory.Ledger,
+    profile : Progression.Profile,
+    heat : U64,
+    inspect : Str,
+    last_cause : Str,
 }
 
 Game := {}.{
@@ -83,6 +95,26 @@ init = |seed| {
         hp: vitality(2), gold: 0, bounty: 0, key: Bool.False, foes: residents(1),
         tonics: 1, runes: 1, freeze: 0, turns: 0,
         phase: "in_progress", notice: "Find k to open >. Water costs 1 HP.", path: "",
+        ledger: RunHistory.empty,
+        profile: Progression.empty_profile,
+        heat: 0,
+        inspect: "",
+        last_cause: "",
+    }
+}
+
+reset_run : Model -> Model
+reset_run = |m| {
+    {
+        seed: m.seed, difficulty: 2, depth: 1, tiles: generate(m.seed, 1), pos: entry,
+        hp: vitality(2), gold: 0, bounty: 0, key: Bool.False, foes: residents(1),
+        tonics: 1, runes: 1, freeze: 0, turns: 0,
+        phase: "in_progress", notice: "Find k to open >. Water costs 1 HP.", path: "",
+        ledger: m.ledger,
+        profile: m.profile,
+        heat: m.heat,
+        inspect: "",
+        last_cause: "",
     }
 }
 
@@ -136,15 +168,17 @@ enemies = |m|
     else if m.difficulty == 1 and m.turns % 2 == 1 { m }
     else {
         vision = if m.difficulty == 3 { 6 } else { m.difficulty + 1 }
-        batch = List.fold(m.foes, { moved: [], harm: 0 }, |acc, f| {
+        batch = List.fold(m.foes, { moved: [], harm: 0, ogre_hit: Bool.False }, |acc, f| {
             d = distance(f.pos, m.pos)
             harm = if d != 1 { 0 } else if f.ogre { 2 } else { 1 }
+            ogre_hit = acc.ogre_hit or (d == 1 and f.ogre)
             pos = if d > vision or d <= 1 { f.pos } else { pursue(m, acc.moved, f) }
-            { moved: List.append(acc.moved, { ..f, pos: pos }), harm: acc.harm + harm }
+            { moved: List.append(acc.moved, { ..f, pos: pos }), harm: acc.harm + harm, ogre_hit: ogre_hit }
         })
         hp = if batch.harm >= m.hp { 0 } else { m.hp - batch.harm }
+        last_cause = if batch.harm == 0 { m.last_cause } else if batch.ogre_hit { "ogre" } else { "gremlin" }
         notice = if batch.harm == 0 { m.notice } else { "${m.notice} -${batch.harm.to_str()} HP" }
-        { ..m, foes: batch.moved, hp: hp, notice: notice }
+        { ..m, foes: batch.moved, hp: hp, notice: notice, last_cause: last_cause }
     }
 
 strike : Model, U64 -> Model
@@ -184,7 +218,7 @@ explore = |m, pos| {
         else if cell == "k" { { ..landed, key: Bool.True, notice: "Key found. Go to >." } }
         else if cell == "!" { { ..landed, tonics: m.tonics + 1, notice: "Tonic +1. Z restores 6 HP." } }
         else if cell == "*" { { ..landed, runes: m.runes + 1, notice: "Frost +1. F stops foes." } }
-        else if cell == "~" { { ..m, pos: pos, hp: m.hp - 1, notice: "Cold water! -1 HP" } }
+        else if cell == "~" { { ..m, pos: pos, hp: m.hp - 1, last_cause: "water", notice: "Cold water! -1 HP" } }
         else { { ..landed, notice: "Bump g or O to strike." } }
     }
 }
@@ -202,26 +236,118 @@ act = |m, key|
         { ..m, tonics: m.tonics - 1, hp: hp, notice: "Tonic! +${(hp - m.hp).to_str()} HP" }
     } else { m }
 
+loadout_tags : Model -> List(Str)
+loadout_tags = |m| {
+    base = if m.key { ["key"] } else { [] }
+    with_items = List.concat(base, ["tonic:${m.tonics.to_str()}", "frost:${m.runes.to_str()}"])
+    List.concat(with_items, m.profile.unlocked_relics)
+}
+
+finalize_run : Model, Str -> Model
+finalize_run = |m, cause| {
+    outcome : RunHistory.Outcome
+    outcome = if m.phase == "won" { Cleared } else { Failed }
+    recorded = RunHistory.record(m.ledger, {
+        player_id: "p1",
+        seed: m.seed,
+        depth_reached: m.depth,
+        score: score(m),
+        duration_ticks: m.turns,
+        death_cause: cause,
+        death_position: { floor: m.depth, x: U64.to_i64_wrap(m.pos % 13), y: U64.to_i64_wrap(m.pos / 13) },
+        loadout: loadout_tags(m),
+        outcome: outcome,
+    })
+    reward = match Progression.compute_meta_reward(m.depth, m.heat, m.phase == "won") {
+        Ok(r) => r
+        Err(_) => 0
+    }
+    earned = Progression.earn_currency(m.profile, reward)
+    profile = if m.phase == "won" { Progression.advance_ascension(earned, m.heat) } else { earned }
+    { ..m, ledger: recorded.ledger, profile: profile, last_cause: cause }
+}
+
+catalog_unlock : Str, Str -> Try(Progression.UnlockDef, [UnknownUnlock])
+catalog_unlock = |kind_text, id| {
+    if kind_text == "relic" and id == "iron-tonic" { Ok({ id: id, kind: Relic, cost: 20 }) }
+    else if kind_text == "relic" and id == "gold-compass" { Ok({ id: id, kind: Relic, cost: 35 }) }
+    else if kind_text == "perk" and id == "frost-sigil" { Ok({ id: id, kind: Perk, cost: 30 }) }
+    else if kind_text == "perk" and id == "lantern-oil" { Ok({ id: id, kind: Perk, cost: 25 }) }
+    else if kind_text == "class" and id == "spelunker" { Ok({ id: id, kind: Class, cost: 40 }) }
+    else if kind_text == "class" and id == "warden" { Ok({ id: id, kind: Class, cost: 60 }) }
+    else { Err(UnknownUnlock) }
+}
+
+try_meta_cmd : Model, Str -> Try(Model, [NotMeta])
+try_meta_cmd = |m, key| {
+    if key == "retry" {
+        Ok(reset_run(m))
+    } else if key == "history" {
+        Ok({ ..m, inspect: if m.inspect == "history" { "" } else { "history" } })
+    } else if key == "graph" {
+        Ok({ ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } })
+    } else {
+        parts = List.keep_if(Str.split_on(Str.trim(key), " "), |p| p != "")
+        cmd = List.get(parts, 0) ?? ""
+        if cmd == "heat" and List.len(parts) == 2 and (m.phase != "in_progress" or m.turns == 0) {
+            match U64.from_str(List.get(parts, 1) ?? "") {
+                Ok(lvl) =>
+                    if lvl <= m.profile.max_ascension and lvl <= Progression.max_ascension_level {
+                        Ok({ ..m, heat: lvl, notice: "Heat set to ${lvl.to_str()}." })
+                    } else {
+                        Ok(m)
+                    }
+                Err(_) => Ok(m)
+            }
+        } else if cmd == "unlock" and List.len(parts) == 3 {
+            kind_text = List.get(parts, 1) ?? ""
+            id = List.get(parts, 2) ?? ""
+            match catalog_unlock(kind_text, id) {
+                Ok(def) => match Progression.purchase_unlock(m.profile, def) {
+                    Ok(next_profile) => Ok({ ..m, profile: next_profile, notice: "Unlocked ${kind_text} ${id}." })
+                    Err(AlreadyUnlocked) => Ok({ ..m, notice: "Already unlocked ${id}." })
+                    Err(InsufficientCurrency) => Ok({ ..m, notice: "Need ${def.cost.to_str()} shards for ${id}." })
+                    Err(EmptyUnlockId) => Ok(m)
+                }
+                Err(_) => Ok(m)
+            }
+        } else {
+            Err(NotMeta)
+        }
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
-    else if m.phase != "in_progress" { m }
-    else if key == "v" and m.turns == 0 {
-        level = m.difficulty % 3 + 1
-        { ..m, difficulty: level, hp: vitality(level) }
-    }
     else {
-        step = act(m, key)
-        if key != "x" and step == m { m }
-        else {
-            advanced = { ..step, turns: m.turns + 1, path: "${m.path}${key}" }
-            next =
-                if advanced.phase == "won" or advanced.depth != m.depth or advanced.hp == 0 { advanced }
-                else { enemies(advanced) }
-            if next.phase == "won" { next }
-            else if next.hp == 0 { { ..next, phase: "lost", notice: "You fell in the caves." } }
-            else if next.turns == 120 { { ..next, phase: "lost", notice: "Your lantern went dark." } }
-            else { next }
+        match try_meta_cmd(m, key) {
+            Ok(meta_next) => meta_next
+            Err(NotMeta) =>
+                if m.phase != "in_progress" { m }
+                else if key == "v" and m.turns == 0 {
+                    level = m.difficulty % 3 + 1
+                    { ..m, difficulty: level, hp: vitality(level), inspect: "" }
+                }
+                else {
+                    step = act(m, key)
+                    if key != "x" and step == m { m }
+                    else {
+                        advanced = { ..step, turns: m.turns + 1, path: "${m.path}${key}", inspect: "" }
+                        next =
+                            if advanced.phase == "won" or advanced.depth != m.depth or advanced.hp == 0 { advanced }
+                            else { enemies(advanced) }
+                        if next.phase == "won" { finalize_run(next, "") }
+                        else if next.hp == 0 {
+                            cause = if next.last_cause == "" { "foe" } else { next.last_cause }
+                            finalize_run({ ..next, phase: "lost", notice: "You fell in the caves." }, cause)
+                        }
+                        else if next.turns == 120 {
+                            finalize_run({ ..next, phase: "lost", notice: "Your lantern went dark." }, "lantern_out")
+                        }
+                        else { next }
+                    }
+                }
         }
     }
 
@@ -247,19 +373,107 @@ row = |m, y| {
     Str.join_with(cells, "")
 }
 
+history_view : Model -> Str
+history_view = |m| {
+    stats = RunHistory.compute_stats(m.ledger)
+    ghosts = RunHistory.ghosts_on_floor(m.ledger, m.depth)
+    ghost_lines =
+        if List.is_empty(ghosts) {
+            ["Ghosts on floor ${m.depth.to_str()}: none"]
+        } else {
+            List.map(ghosts, |g| "  ghost #${g.attempt.to_str()} at (${I64.to_str(g.x)},${I64.to_str(g.y)}) cause=${g.death_cause}")
+        }
+    classes = if List.is_empty(m.profile.unlocked_classes) { "none" } else { Str.join_with(m.profile.unlocked_classes, ",") }
+    relics = if List.is_empty(m.profile.unlocked_relics) { "none" } else { Str.join_with(m.profile.unlocked_relics, ",") }
+    perks = if List.is_empty(m.profile.unlocked_perks) { "none" } else { Str.join_with(m.profile.unlocked_perks, ",") }
+    nemesis = if stats.top_nemesis == "" { "none" } else { "${stats.top_nemesis} (${stats.top_nemesis_count.to_str()})" }
+    header = [
+        "RUNE CAVERNS HISTORY  runs=${stats.total_runs.to_str()} W=${stats.wins.to_str()} L=${stats.losses.to_str()} streak=${stats.current_streak.to_str()}/${stats.best_streak.to_str()}",
+        "Best=${stats.best_score.to_str()}  Deepest=${stats.deepest_floor.to_str()}/2  WinRate=${stats.win_rate_bps.to_str()}bps  Nemesis=${nemesis}",
+        "Shards=${m.profile.currency.to_str()} (earned ${m.profile.total_earned.to_str()})  Heat=${m.heat.to_str()}/${m.profile.max_ascension.to_str()}",
+        "Unlocks  classes=[${classes}]  relics=[${relics}]  perks=[${perks}]",
+        "Catalog: unlock relic iron-tonic (20) | perk frost-sigil (30) | class spelunker (40)",
+    ]
+    Str.join_with(List.concat(header, List.concat(ghost_lines, ["Commands: history | graph | retry | heat <0-20> | unlock <kind> <id>"])), "\n")
+}
+
+graph_ops : Model -> List(Graph.Operation)
+graph_ops = |m| {
+    profile_doc = Document("rune-caverns:profile:p1", Progression.encode_profile_json(m.profile))
+    base_ops = [
+        profile_doc,
+        TextProperty("$0", "schema", "id.roguelike.profile/v1"),
+        TextProperty("$0", "app_id", "rune-caverns"),
+        IntProperty("$0", "currency", U64.to_i64_wrap(m.profile.currency)),
+        IntProperty("$0", "max_ascension", U64.to_i64_wrap(m.profile.max_ascension)),
+    ]
+    attempt_ops = List.fold(m.ledger.attempts, base_ops, |acc, run| {
+        idx = List.len(acc)
+        ref = "$${idx.to_str()}"
+        label = "id.roguelike.attempt/v1:rune-caverns:${run.attempt.to_str()}"
+        outcome_op = TextProperty(ref, "outcome", RunHistory.outcome_label(run.outcome))
+        link_op = Link(ref, "recorded_by", "$0", "run", Bool.False)
+        List.concat(acc, [
+            Document(label, RunHistory.encode_attempt_json(run)),
+            outcome_op,
+            link_op,
+        ])
+    })
+    ghosts = RunHistory.ghosts_on_floor(m.ledger, m.depth)
+    List.fold(ghosts, attempt_ops, |acc, marker| {
+        idx = List.len(acc)
+        ref = "$${idx.to_str()}"
+        label = "id.roguelike.ghost/v1:rune-caverns:${marker.floor.to_str()}:${marker.attempt.to_str()}"
+        List.concat(acc, [
+            Document(label, RunHistory.encode_ghost_json(marker)),
+            Link(ref, "ghost_on_floor", "$0", marker.death_cause, Bool.False),
+        ])
+    })
+}
+
+graph_plan_json : Model -> Str
+graph_plan_json = |m| match Graph.plan(graph_ops(m)) {
+    Ok(json) => json
+    Err(_) => "{\"operations\":[]}"
+}
+
+graph_jsonl : Model -> Str
+graph_jsonl = |m| {
+    attempt_lines = RunHistory.encode_ledger_graph_lines("rune-caverns", m.ledger)
+    ghost_lines = List.map(RunHistory.ghosts_on_floor(m.ledger, m.depth), |g| RunHistory.encode_ghost_graph_line("rune-caverns", g))
+    all_lines = if attempt_lines == "" {
+        ghost_lines
+    } else {
+        List.concat([attempt_lines], ghost_lines)
+    }
+    if List.is_empty(all_lines) {
+        graph_plan_json(m)
+    } else {
+        Str.join_with(all_lines, "\n")
+    }
+}
+
 view : Model -> Str
 view = |m| {
-    level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
-    title = "RUNE CAVERNS  ${m.depth.to_str()}/2  ${level}"
-    stats = "HP ${m.hp.to_str()}/${vitality(m.difficulty).to_str()}  Light ${(120 - m.turns).to_str()}  Pts ${score(m).to_str()}"
-    key = if m.key { "yes" } else { "no" }
-    bag = "k ${key}  ! ${m.tonics.to_str()}  * ${m.runes.to_str()}  Ice ${m.freeze.to_str()}  $ ${m.gold.to_str()}"
-    board = Str.join_with(List.map([0, 1, 2, 3, 4, 5, 6, 7, 8], |y| row(m, y)), "\n")
-    hint =
-        if m.phase != "in_progress" { "${m.phase}  /  reset to retry" }
-        else if m.turns == 0 { "V level   WASD step or hit\nX wait   Z heal   F freeze" }
-        else { "WASD step/hit   X wait\nZ heal   F freeze   k opens >" }
-    "${title}\n${stats}\n${bag}\n${board}\n${m.notice}\n${hint}"
+    if m.inspect == "history" {
+        history_view(m)
+    } else if m.inspect == "graph" {
+        graph_jsonl(m)
+    } else {
+        level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+        title = "RUNE CAVERNS  ${m.depth.to_str()}/2  ${level}"
+        stats = "HP ${m.hp.to_str()}/${vitality(m.difficulty).to_str()}  Light ${(120 - m.turns).to_str()}  Pts ${score(m).to_str()}"
+        key = if m.key { "yes" } else { "no" }
+        bag = "k ${key}  ! ${m.tonics.to_str()}  * ${m.runes.to_str()}  Ice ${m.freeze.to_str()}  $ ${m.gold.to_str()}"
+        board = Str.join_with(List.map([0, 1, 2, 3, 4, 5, 6, 7, 8], |y| row(m, y)), "\n")
+        ghosts = RunHistory.ghosts_on_floor(m.ledger, m.depth)
+        ghost_note = if List.is_empty(ghosts) { "" } else { "\nGhosts on floor: ${List.len(ghosts).to_str()} (history to inspect)" }
+        hint =
+            if m.phase != "in_progress" { "${m.phase}  /  retry or reset  /  history  /  graph" }
+            else if m.turns == 0 { "V level   WASD step or hit\nX wait   Z heal   F freeze   history   graph" }
+            else { "WASD step/hit   X wait\nZ heal   F freeze   k opens >   history   graph" }
+        "${title}\n${stats}\n${bag}\n${board}\n${m.notice}${ghost_note}\n${hint}"
+    }
 }
 
 layout : Model, U64, U64 -> Str
@@ -272,25 +486,24 @@ records : Model -> Str
 records = |m| {
     points = score(m).to_str()
     summary = "Rune Caverns ${m.phase}, floor ${m.depth.to_str()}, ${points} points"
-    result = "{\"app_id\":\"rune-caverns\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":\"${m.phase}\",\"summary\":\"${summary}\"}"
+    result = "{\"app_id\":\"rune-caverns\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
     table = "\"humans\":1,\"seat\":1,\"cpu\":false,\"difficulty\":${m.difficulty.to_str()},\"p1\":${points}"
-    "{${table},\"score\":${points},\"depth\":${m.depth.to_str()},\"turns\":${m.turns.to_str()},\"hp\":${m.hp.to_str()},\"gold\":${m.gold.to_str()},\"app_result\":${result}}"
-}
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
+    ghosts_json = Str.join_with(List.map(RunHistory.ghosts_on_floor(m.ledger, m.depth), RunHistory.encode_ghost_json), ",")
+    heat_json = match Progression.heat_modifiers(m.heat) {
+        Ok(mods) => Progression.encode_heat_json(mods)
+        Err(_) => "{}"
+    }
+    "{${table},\"score\":${points},\"depth\":${m.depth.to_str()},\"turns\":${m.turns.to_str()},\"hp\":${m.hp.to_str()},\"gold\":${m.gold.to_str()},\"run_history\":${RunHistory.encode_ledger_json(m.ledger)},\"run_stats\":${RunHistory.encode_stats_json(RunHistory.compute_stats(m.ledger))},\"ghosts\":[${ghosts_json}],\"progression\":${Progression.encode_profile_json(m.profile)},\"heat\":${heat_json},\"graph_records\":${graph_plan_json(m)},\"app_result\":${result}}"
 }
 
 number : List(U8), U64, U64 -> U64
-number = |bytes, start, len| match U64.from_str(as_text(List.sublist(bytes, { start: start, len: len }))) {
+number = |bytes, start, len| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
     Ok(n) => n
     Err(_) => 0
 }
 
 play : Model, Str -> Model
-play = |start, tape| List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, as_text([c])))
+play = |start, tape| Tape.play(start, tape, |m, c| update(m, 1, c))
 
 # Two-byte version, seven seed digits and one level digit. Invalid inputs
 # and events past the finish cannot become part of the canonical replay.
@@ -308,7 +521,7 @@ restore = |s| {
         if level < 1 or level > 3 { init(0) }
         else {
             start = { ..init(seed), difficulty: level, hp: vitality(level) }
-            replay = play(start, as_text(List.drop_first(bytes, 10)))
+            replay = play(start, RocText.text_of(List.drop_first(bytes, 10)))
             if snapshot(replay) == s { replay } else { init(0) }
         }
     }
@@ -392,3 +605,39 @@ expect {
     dark.phase == "lost" and dark.hp == 12 and List.len(Str.to_utf8(snapshot(dark))) == 130 and
         restore(snapshot(dark)) == dark and play(dark, "x") == dark
 }
+
+# Roguelike run history, death ghosts, meta-progression unlocks, and ID-graph export.
+expect {
+    win1 = escaped
+    after_retry = update(win1, 1, "retry")
+    unlocked = update(after_retry, 1, "unlock relic iron-tonic")
+    heat_up = update(unlocked, 1, "heat 1")
+    stats = RunHistory.compute_stats(win1.ledger)
+    stats.total_runs == 1 and stats.wins == 1 and stats.best_score == 474 and
+        win1.profile.max_ascension == 1 and win1.profile.currency == 70 and
+        after_retry.phase == "in_progress" and after_retry.turns == 0 and
+        List.len(after_retry.ledger.attempts) == 1 and
+        Progression.is_unlocked(unlocked.profile, Relic, "iron-tonic") and
+        unlocked.profile.currency == 50 and
+        heat_up.heat == 1 and
+        Str.contains(view(update(unlocked, 1, "history")), "iron-tonic")
+}
+expect {
+    water = { ..init(0), tiles: List.repeat("~", 117), hp: 1 }
+    drowned = play(water, "d")
+    retried = update(drowned, 1, "retry")
+    ghosts = RunHistory.ghosts_on_floor(retried.ledger, 1)
+    gview = view(update(drowned, 1, "graph"))
+    rec = records(drowned)
+    List.len(ghosts) == 1 and
+        (List.first(ghosts) ?? { attempt: 0, player_id: "", seed: 0, floor: 0, x: 0, y: 0, death_cause: "", outcome: Failed }).death_cause == "water" and
+        Str.contains(view(retried), "Ghosts on floor: 1") and
+        Str.contains(gview, "id.roguelike.attempt/v1:rune-caverns:1") and
+        Str.contains(gview, "id.roguelike.ghost/v1:rune-caverns:1:1") and
+        Str.contains(rec, "\"run_history\":") and
+        Str.contains(rec, "\"graph_records\":") and
+        Str.contains(rec, "\"progression\":") and
+        Str.contains(rec, "\"ghosts\":[")
+}
+expect JsonText.quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
+

@@ -3,6 +3,8 @@ id = "roof-pitch-calc"
 name = "Roof Pitch & Rafter Length Calculator"
 version = "0.1.0"
 description = "Pitch as ratio, degrees and percent grade, rafter length with overhang, and roofing material area with waste."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

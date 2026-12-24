@@ -28,7 +28,7 @@ describe("occurrence-scoped card DOM ids", () => {
     // Oracle: semantic identity follows the object, not its sorted index.
     const beforeIds = before.sessions.match(/id="card-[^"]+"/g)!;
     const afterIds = after.sessions.match(/id="card-[^"]+"/g)!;
-    expect(afterIds).toEqual([...beforeIds].reverse());
+    expect([...afterIds]).toEqual([...beforeIds].reverse());
     for (const [index, ref] of ["session:A", "session:B"].entries()) {
       const id = `id="${cardDomId(ref, ["attention", "sessions", "session"])}"`;
       expect(beforeIds[index]).toBe(id);

@@ -15,6 +15,7 @@ import org.json.JSONObject;
  */
 final class AudioBridge {
     static final String PROTOCOL = "id.audio/v1";
+    static final int MAX_MESSAGE_CHARS = 4096;
 
     private final Activity activity;
     private final LaunchpadAudio audio;
@@ -32,6 +33,7 @@ final class AudioBridge {
         if (targetOrigin == null) return;
         try {
             WebMessagePort[] pair = view.createWebMessageChannel();
+            if (pair == null || pair.length < 2 || pair[0] == null || pair[1] == null) return;
             port = pair[0];
             boundOrigin = targetOrigin;
             port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
@@ -49,10 +51,27 @@ final class AudioBridge {
         }
     }
 
-    private static String resolveOrigin(String url) {
+    static String resolveOrigin(String url) {
+        if (url == null) return null;
         if (url.startsWith(OfflineAssets.ROOT)) return "https://appassets.androidplatform.net";
         if (HostedLinks.page(url) && !HostedLinks.handoff(url)) return Catalog.ORIGIN;
         return null;
+    }
+
+    static double finiteOrDefault(double value, double fallback) {
+        return Double.isFinite(value) ? value : fallback;
+    }
+
+    static boolean isAcceptablePayload(String raw) {
+        return raw != null && !raw.isEmpty() && raw.length() <= MAX_MESSAGE_CHARS;
+    }
+
+    boolean isAttached() {
+        return port != null;
+    }
+
+    String boundOrigin() {
+        return boundOrigin;
     }
 
     void detach() {
@@ -92,21 +111,25 @@ final class AudioBridge {
     }
 
     private void handleMessage(String raw) {
-        if (raw == null || raw.length() > 4096) return;
+        if (!isAcceptablePayload(raw)) return;
         try {
             JSONObject msg = new JSONObject(raw);
             String type = msg.optString("type", "");
             switch (type) {
-                case "cue" -> audio.playCue(msg.optString("name", "click"), msg.optDouble("gain", 1.0));
+                case "cue" -> audio.playCue(
+                        msg.optString("name", "click"),
+                        finiteOrDefault(msg.optDouble("gain", 1.0), 1.0));
                 case "tone" -> audio.playTone(
-                        msg.optDouble("freq", 440.0),
-                        msg.optDouble("duration", 0.12),
+                        finiteOrDefault(msg.optDouble("freq", 440.0), 440.0),
+                        finiteOrDefault(msg.optDouble("duration", 0.12), 0.12),
                         msg.optString("wave", "triangle"),
-                        msg.optDouble("gain", 1.0));
+                        finiteOrDefault(msg.optDouble("gain", 1.0), 1.0));
                 case "music" -> {
                     String state = msg.optString("state", "");
                     if ("start".equals(state) || "stage".equals(state)) {
-                        audio.startMusic(msg.optString("theme", "harbor"), msg.optDouble("intensity", 0.55));
+                        audio.startMusic(
+                                msg.optString("theme", "harbor"),
+                                finiteOrDefault(msg.optDouble("intensity", 0.55), 0.55));
                     } else if ("stop".equals(state)) {
                         audio.stopMusic();
                     }
@@ -117,7 +140,8 @@ final class AudioBridge {
                         JSONObject p = msg.optJSONObject("prefs");
                         if (p != null) {
                             AudioPreferences updated = AudioPreferences.decode(p.toString());
-                            if (updated != null) {
+                            if (updated != null && activity != null
+                                    && !activity.isFinishing() && !activity.isDestroyed()) {
                                 activity.runOnUiThread(() -> audio.updatePreferences(updated));
                             }
                         }

@@ -3,6 +3,8 @@ id = "print-fit"
 name = "Print Fit"
 version = "0.1.0"
 description = "Compare full-image and full-paper print layouts, crop percentages and pixel density."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

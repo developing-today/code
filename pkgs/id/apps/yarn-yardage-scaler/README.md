@@ -1,0 +1,22 @@
+# Yarn Yardage & Substitution Scaler
+
+Calculate whole skeins, purchased yardage, and total project weight for a yarn substitution. A yarn-weight mismatch is called out as a gauge risk; swatch before relying on the substitution.
+
+```text
+scale 1000 worsted dk 150 50
+```
+
+The command reads required metres, pattern yarn weight, substitute yarn weight, metres per skein, and grams per skein. The worked example needs 7 skeins, buys 1,050 m, and weighs 350 g; it flags DK in place of worsted as a gauge risk. Use `help`, `example`, or `reset` in the Roc host. Weight tokens are `lace`, `fingering`, `sport`, `dk`, `worsted`, `aran`, `bulky`, and `super-bulky`.
+
+Amounts use exact thousandths; the calculator uses integer ceiling division and never rounds a floating-point estimate. Invalid or empty input is reported as an error without replacing the last accepted calculation. Commands are single-line and capped at 160 UTF-8 bytes (`core/App.roc`).
+
+## Hosts and checks
+
+Per `app.toml`, this pure, permission-free app (`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`, `line_mode = true`, web adapter route `/yarn-yardage-scaler`) targets `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` from the shared `core/App.roc` package. Run the in-source calculation, validation, and save/restore oracles or build any target from this app directory:
+
+```sh
+roc test core/main.roc        # 7 in-source expect checks in core/App.roc
+bash program/build.sh         # builds program/yarn-yardage-scaler.wasm (roc-world)
+bash web/build.sh             # builds web/yarn-yardage-scaler-web.wasm (roc-web-wasm)
+bash stdio/build.sh           # builds stdio/yarn-yardage-scaler-stdio (roc-stdio)
+```

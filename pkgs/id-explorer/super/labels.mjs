@@ -24,12 +24,18 @@ export function wrapBubble(message,measure,width,limit=4){
 export function placeLabel(x,bottom,w,h,view,placed){
   x=Math.max(view.left+w/2,Math.min(view.right-w/2,x))
   const left=x-w/2,right=left+w
+  // Only bubbles that share a column with this one can push it, so find
+  // those once. A crowd of 960 then costs one pass over the placed list plus
+  // the rises inside this column, not a full rescan on every rise.
+  const column=[]
+  for(const box of placed)if(right+4>box.left&&left<box.right+4)column.push(box)
   // Rise above touching neighbours. Never put a bubble underneath a name.
-  for(let attempt=0;attempt<=placed.length;attempt++){
+  // Each rise clears at least one box for good, so this ends within
+  // column.length + 1 passes.
+  for(;;){
     if(bottom-h<view.top||bottom>view.bottom)return null
     let next=bottom
-    for(const box of placed)if(right+4>box.left&&left<box.right+4&&bottom+3>box.top&&bottom-h<box.bottom+3)
-      next=Math.min(next,box.top-4)
+    for(const box of column)if(bottom+3>box.top&&bottom-h<box.bottom+3)next=Math.min(next,box.top-4)
     if(next===bottom){
       const box={x,left,right,top:bottom-h,bottom}
       placed.push(box)
@@ -37,5 +43,4 @@ export function placeLabel(x,bottom,w,h,view,placed){
     }
     bottom=next
   }
-  return null
 }

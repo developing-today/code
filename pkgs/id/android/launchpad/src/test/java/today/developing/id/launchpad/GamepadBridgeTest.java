@@ -229,4 +229,48 @@ public class GamepadBridgeTest {
                 new int[]{2, 4, 6, 8},
                 ViewerControls.safePadding(2, 4, 6, 8, -5, -1, -3, -2, false));
     }
+
+    @Test
+    public void radialDeadzoneScalesSmoothlyAndClampsUnitCircle() {
+        assertArrayEquals(new float[]{0f, 0f}, GamepadBridge.applyRadialDeadzone(0f, 0f, 0.2f), EPS);
+        assertArrayEquals(new float[]{0f, 0f}, GamepadBridge.applyRadialDeadzone(0.14f, 0.14f, 0.2f), EPS);
+        assertArrayEquals(new float[]{0.5f, 0f}, GamepadBridge.applyRadialDeadzone(0.6f, 0f, 0.2f), EPS);
+        assertArrayEquals(new float[]{0f, -1f}, GamepadBridge.applyRadialDeadzone(0f, -1f, 0.2f), EPS);
+        float[] diag = GamepadBridge.applyRadialDeadzone(1f, 1f, 0.2f);
+        assertEquals(1.0, Math.hypot(diag[0], diag[1]), 1e-3);
+        assertEquals(diag[0], diag[1], EPS);
+        assertArrayEquals(new float[]{0f, 0f}, GamepadBridge.applyRadialDeadzone(Float.NaN, 0.5f, 0.2f), EPS);
+        assertArrayEquals(new float[]{0f, 0f}, GamepadBridge.applyRadialDeadzone(0.5f, Float.POSITIVE_INFINITY, 0.2f), EPS);
+    }
+
+    @Test
+    public void clearDeviceMotionCacheHandlesUnknownAndKnownDevicesSafely() {
+        GamepadBridge bridge = new GamepadBridge();
+        bridge.clearDeviceMotionCache(42);
+        bridge.resetMotionCache();
+        assertEquals(GamepadBridge.DEFAULT_DEADZONE, bridge.getDeadzone(), EPS);
+    }
+
+    @Test
+    public void introspectionHelpersTrackStateMappingsAndDeadzone() {
+        GamepadBridge bridge = new GamepadBridge();
+        assertEquals(false, bridge.hasWebView());
+        assertEquals(0, bridge.cachedMotionDeviceCount());
+        assertEquals(0, bridge.buttonMappingCount());
+        assertEquals(false, bridge.hasButtonMapping(96));
+
+        bridge.setButtonMapping(96, "jump");
+        assertEquals(true, bridge.hasButtonMapping(96));
+        assertEquals(1, bridge.buttonMappingCount());
+        bridge.clearButtonMapping(96);
+        assertEquals(false, bridge.hasButtonMapping(96));
+        assertEquals(0, bridge.buttonMappingCount());
+
+        bridge.setDeadzone(0.25f);
+        assertEquals(true, bridge.isInDeadzone(0.0f));
+        assertEquals(true, bridge.isInDeadzone(-0.25f));
+        assertEquals(false, bridge.isInDeadzone(0.26f));
+        assertEquals(true, bridge.isInDeadzone(Float.NaN));
+        assertEquals(true, bridge.isInDeadzone(Float.POSITIVE_INFINITY));
+    }
 }

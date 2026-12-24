@@ -15,19 +15,6 @@ Rect : {
     height : U32,
 }
 
-EmbedMode := [Embed, Integrate].{
-    is_eq : EmbedMode, EmbedMode -> Bool
-    is_eq = |a, b| to_str(a) == to_str(b)
-
-    to_str : EmbedMode -> Str
-    to_str = |m| match m {
-        Embed => "embed"
-        Integrate => "integrate"
-    }
-
-    from_str : Str -> EmbedMode
-    from_str = |s| if s == "integrate" { Integrate } else { Embed }
-}
 
 SplitDir := [Vertical, Horizontal].{
     is_eq : SplitDir, SplitDir -> Bool
@@ -99,7 +86,7 @@ LeafData : {
     title : Str,
     min_w : U32,
     min_h : U32,
-    mode : EmbedMode,
+    mode : Layout.EmbedMode,
 }
 
 LayoutNode := [
@@ -154,7 +141,7 @@ ResolvedSlot : {
     app_id : Str,
     session_id : Str,
     title : Str,
-    mode : EmbedMode,
+    mode : Layout.EmbedMode,
     rect : Rect,
     active : Bool,
 }
@@ -175,6 +162,20 @@ JsonVal := [
 ]
 
 Layout := {}.{
+    EmbedMode := [Embed, Integrate].{
+        is_eq : EmbedMode, EmbedMode -> Bool
+        is_eq = |a, b| to_str(a) == to_str(b)
+
+        to_str : EmbedMode -> Str
+        to_str = |m| match m {
+            Embed => "embed"
+            Integrate => "integrate"
+        }
+
+        from_str : Str -> EmbedMode
+        from_str = |s| if s == "integrate" { Integrate } else { Embed }
+    }
+
     max_depth : U64
     max_depth = 64
 
@@ -673,6 +674,211 @@ Layout := {}.{
             }
         }
     }
+
+    ## Look up the first resolved slot matching `slot_id`.
+    find_slot : List(ResolvedSlot), Str -> Try(ResolvedSlot, [NotFound])
+    find_slot = |slots, slot_id| find_slot_loop(slots, slot_id, 0, List.len(slots))
+
+    ## Look up the first resolved slot matching `session_id`.
+    find_slot_by_session : List(ResolvedSlot), Str -> Try(ResolvedSlot, [NotFound])
+    find_slot_by_session = |slots, session_id| find_slot_by_session_loop(slots, session_id, 0, List.len(slots))
+
+    find_slot_by_session_loop : List(ResolvedSlot), Str, U64, U64 -> Try(ResolvedSlot, [NotFound])
+    find_slot_by_session_loop = |slots, session_id, idx, len| {
+        if idx >= len {
+            Err(NotFound)
+        } else {
+            match List.get(slots, idx) {
+                Ok(slot) =>
+                    if slot.session_id == session_id {
+                        Ok(slot)
+                    } else {
+                        find_slot_by_session_loop(slots, session_id, idx + 1, len)
+                    }
+                Err(_) => Err(NotFound)
+            }
+        }
+    }
+
+    ## Exact integer area of `rect` in `U64` (never overflows `U64`).
+    rect_area : Rect -> U64
+    rect_area = |rect| rect.width.to_u64() * rect.height.to_u64()
+
+    ## Half-open point-in-rectangle check without `U32` addition overflow.
+    rect_contains_point : Rect, U32, U32 -> Bool
+    rect_contains_point = |rect, x, y|
+        rect.width > 0.U32
+            and rect.height > 0.U32
+            and x >= rect.x
+            and x - rect.x < rect.width
+            and y >= rect.y
+            and y - rect.y < rect.height
+
+    ## True when `rect` has zero width or zero height.
+    rect_is_empty : Rect -> Bool
+    rect_is_empty = |rect| rect.width == 0.U32 or rect.height == 0.U32
+
+    ## True when `inner` lies completely inside `outer` (both non-empty) without `U32` overflow.
+    rect_contains_rect : Rect, Rect -> Bool
+    rect_contains_rect = |outer, inner| {
+        if rect_is_empty(outer) or rect_is_empty(inner) {
+            Bool.False
+        } else {
+            outer_right = outer.x.to_u64() + clip_extent(outer.x, outer.width).to_u64()
+            outer_bottom = outer.y.to_u64() + clip_extent(outer.y, outer.height).to_u64()
+            inner_right = inner.x.to_u64() + clip_extent(inner.x, inner.width).to_u64()
+            inner_bottom = inner.y.to_u64() + clip_extent(inner.y, inner.height).to_u64()
+            inner.x >= outer.x
+                and inner.y >= outer.y
+                and inner_right <= outer_right
+                and inner_bottom <= outer_bottom
+        }
+    }
+
+    ## Shrink `rect` inward on all four sides by `pad`, clamping width/height to zero on collapse.
+    rect_inset : Rect, U32 -> Rect
+    rect_inset = |rect, pad| {
+        two_pad = pad.to_u64() * 2.U64
+        w = if rect.width.to_u64() > two_pad { (rect.width.to_u64() - two_pad).to_u32_wrap() } else { 0.U32 }
+        h = if rect.height.to_u64() > two_pad { (rect.height.to_u64() - two_pad).to_u32_wrap() } else { 0.U32 }
+        dx = if w == 0.U32 { rect.width / 2.U32 } else { pad }
+        dy = if h == 0.U32 { rect.height / 2.U32 } else { pad }
+        { x: coord_add(rect.x, dx), y: coord_add(rect.y, dy), width: w, height: h }
+    }
+
+    ## Smallest bounding rectangle enclosing `first` and `second`, ignoring an empty input.
+    rect_union : Rect, Rect -> Rect
+    rect_union = |first, second| {
+        if rect_is_empty(first) {
+            second
+        } else if rect_is_empty(second) {
+            first
+        } else {
+            x = if first.x < second.x { first.x } else { second.x }
+            y = if first.y < second.y { first.y } else { second.y }
+            first_right = first.x.to_u64() + clip_extent(first.x, first.width).to_u64()
+            second_right = second.x.to_u64() + clip_extent(second.x, second.width).to_u64()
+            first_bottom = first.y.to_u64() + clip_extent(first.y, first.height).to_u64()
+            second_bottom = second.y.to_u64() + clip_extent(second.y, second.height).to_u64()
+            right = if first_right > second_right { first_right } else { second_right }
+            bottom = if first_bottom > second_bottom { first_bottom } else { second_bottom }
+            { x, y, width: (right - x.to_u64()).to_u32_wrap(), height: (bottom - y.to_u64()).to_u32_wrap() }
+        }
+    }
+
+    find_slot_loop : List(ResolvedSlot), Str, U64, U64 -> Try(ResolvedSlot, [NotFound])
+    find_slot_loop = |slots, slot_id, idx, len| {
+        if idx >= len {
+            Err(NotFound)
+        } else {
+            match List.get(slots, idx) {
+                Ok(slot) =>
+                    if slot.slot_id == slot_id {
+                        Ok(slot)
+                    } else {
+                        find_slot_loop(slots, slot_id, idx + 1, len)
+                    }
+                Err(_) => Err(NotFound)
+            }
+        }
+    }
+
+    ## Nonempty half-open intersection within the coordinate ceiling.
+    intersect_rect : Rect, Rect -> Try(Rect, [Empty])
+    intersect_rect = |first, second| {
+        x = if first.x > second.x { first.x } else { second.x }
+        y = if first.y > second.y { first.y } else { second.y }
+        first_right = first.x.to_u64() + clip_extent(first.x, first.width).to_u64()
+        second_right = second.x.to_u64() + clip_extent(second.x, second.width).to_u64()
+        first_bottom = first.y.to_u64() + clip_extent(first.y, first.height).to_u64()
+        second_bottom = second.y.to_u64() + clip_extent(second.y, second.height).to_u64()
+        right = if first_right < second_right { first_right } else { second_right }
+        bottom = if first_bottom < second_bottom { first_bottom } else { second_bottom }
+        if right <= x.to_u64() or bottom <= y.to_u64() { Err(Empty) }
+        else { Ok({ x, y, width: (right - x.to_u64()).to_u32_wrap(), height: (bottom - y.to_u64()).to_u32_wrap() }) }
+    }
+
+    ## Clip active slots without changing IDs, metadata, or display order.
+    ## Off-viewport, empty, and inactive slots are omitted.
+    clip_active_slots : List(ResolvedSlot), Rect -> List(ResolvedSlot)
+    clip_active_slots = |slots, viewport| List.fold(slots, [], |clipped, slot| {
+        if !slot.active { clipped }
+        else { match intersect_rect(slot.rect, viewport) {
+            Ok(rect) => List.append(clipped, { ..slot, rect })
+            Err(_) => clipped
+        } }
+    })
+
+    FocusDirection := [Forward, Backward].{}
+
+    focus_eligible : ResolvedSlot -> Bool
+    focus_eligible = |slot| slot.active and slot.rect.width > 0 and slot.rect.height > 0
+
+    ## First or last eligible slot for host Home/End-style navigation.
+    FocusEndpoint := [First, Last].{}
+
+    focus_endpoint : List(ResolvedSlot), FocusEndpoint -> Try(ResolvedSlot, [NotFound])
+    focus_endpoint = |slots, endpoint| match endpoint {
+        FocusEndpoint.First => List.fold_until(slots, Err(NotFound), |prior, slot|
+            if focus_eligible(slot) { Break(Ok(slot)) } else { Continue(prior) })
+        FocusEndpoint.Last => List.fold(slots, Err(NotFound), |prior, slot|
+            if focus_eligible(slot) { Ok(slot) } else { prior })
+    }
+
+    ## Navigate in resolved slot order, skipping inactive or empty slots.
+    ## Missing focus starts at the first eligible slot in either direction.
+    focus_step : List(ResolvedSlot), Str, FocusDirection -> Try(ResolvedSlot, [NotFound])
+    focus_step = |slots, current_id, direction| {
+        eligible = List.keep_if(slots, focus_eligible)
+        size = List.len(eligible)
+        if size == 0 { Err(NotFound) }
+        else {
+            indexed = List.map_with_index(eligible, |slot, at| { slot, at })
+            selected = List.fold_until(indexed, size, |_, item|
+                if item.slot.slot_id == current_id { Break(item.at) } else { Continue(size) })
+            next = if selected == size { 0 }
+                else { match direction {
+                    FocusDirection.Forward => if selected + 1 == size { 0 } else { selected + 1 }
+                    FocusDirection.Backward => if selected == 0 { size - 1 } else { selected - 1 }
+                } }
+            match List.get(eligible, next) {
+                Ok(slot) => Ok(slot)
+                Err(_) => Err(NotFound)
+            }
+        }
+    }
+
+    ## Return only the active (visible) slots from a solved layout.
+    active_slots : List(ResolvedSlot) -> List(ResolvedSlot)
+    active_slots = |slots| List.keep_if(slots, |s| s.active)
+
+    ## Return the `slot_id` of every active (visible) slot in resolved order.
+    active_slot_ids : List(ResolvedSlot) -> List(Str)
+    active_slot_ids = |slots| List.map(active_slots(slots), |s| s.slot_id)
+
+    ## Return all `slot_id` strings in deterministic pre-order traversal.
+    slot_ids : LayoutNode -> List(Str)
+    slot_ids = |node| List.map(collect_slots(node), |s| s.slot_id)
+
+    ## Sum active slot areas, saturating if combined layouts exceed U64.
+    total_active_area : List(ResolvedSlot) -> U64
+    total_active_area = |slots| match total_active_area_checked(slots) {
+        Ok(total) => total
+        Err(Overflow) => 18446744073709551615
+    }
+
+    ## Return an explicit error when the exact area sum does not fit U64.
+    ## This is a sum of slots, not a geometric union.
+    total_active_area_checked : List(ResolvedSlot) -> Try(U64, [Overflow])
+    total_active_area_checked = |slots| List.fold_until(slots, Ok(0.U64), |prior, slot| match prior {
+        Err(reason) => Break(Err(reason))
+        Ok(sum) => if !slot.active { Continue(Ok(sum)) }
+            else {
+                area = slot.rect.width.to_u64() * slot.rect.height.to_u64()
+                if area > 18446744073709551615 - sum { Break(Err(Overflow)) }
+                else { Continue(Ok(sum + area)) }
+            }
+    })
 
     ## Collect every `LeafData` in deterministic pre-order traversal (including
     ## inactive tabs) so `SessionPool` can preserve all live sessions.
@@ -1742,4 +1948,73 @@ expect match Layout.decode("{\"kind\":\"leaf\",\"slot_id\":\"\\uD83D\\u0041\"}")
 expect match Layout.decode("{\"kind\":\"leaf\",\"slot_id\":\"\\uD83D\\uDE80\"}") {
     Ok(Leaf(l)) => l.slot_id == "🚀"
     _ => Bool.False
+}
+
+# Slot query helpers: find_slot, active_slots, and total_active_area
+expect {
+    slots = Layout.solve(Layout.preset_tabbed, { x: 0.U32, y: 0.U32, width: 80.U32, height: 24.U32 })
+    active = Layout.active_slots(slots)
+    found = match Layout.find_slot(slots, "tab_2") {
+        Ok(s) => !s.active and s.rect.width == 0.U32
+        Err(_) => Bool.False
+    }
+    missing = match Layout.find_slot(slots, "no_such_slot") {
+        Err(NotFound) => Bool.True
+        Ok(_) => Bool.False
+    }
+    List.len(active) == 1 and Layout.total_active_area(slots) == 1840.U64 and found and missing
+}
+
+# Rect & slot query helpers: rect_area, rect_contains_point, slot_ids, active_slot_ids, find_slot_by_session
+expect {
+    r = { x: 10.U32, y: 20.U32, width: 30.U32, height: 40.U32 }
+    empty = { x: 10.U32, y: 20.U32, width: 0.U32, height: 40.U32 }
+    edge = { x: 4294967290.U32, y: 0.U32, width: 5.U32, height: 2.U32 }
+    Layout.rect_area(r) == 1200.U64
+        and Layout.rect_area(empty) == 0.U64
+        and Layout.rect_contains_point(r, 10.U32, 20.U32)
+        and Layout.rect_contains_point(r, 39.U32, 59.U32)
+        and !Layout.rect_contains_point(r, 40.U32, 20.U32)
+        and !Layout.rect_contains_point(r, 10.U32, 60.U32)
+        and !Layout.rect_contains_point(empty, 10.U32, 20.U32)
+        and Layout.rect_contains_point(edge, 4294967294.U32, 1.U32)
+        and !Layout.rect_contains_point(edge, 4294967295.U32, 1.U32)
+}
+
+expect {
+    slots = Layout.solve(Layout.preset_tabbed, { x: 0.U32, y: 0.U32, width: 80.U32, height: 24.U32 })
+    by_sess = match Layout.find_slot_by_session(slots, "sess_tab_2") {
+        Ok(s) => s.slot_id == "tab_2" and !s.active
+        Err(_) => Bool.False
+    }
+    missing = match Layout.find_slot_by_session(slots, "sess_none") {
+        Err(NotFound) => Bool.True
+        Ok(_) => Bool.False
+    }
+    Layout.slot_ids(Layout.preset_tabbed) == ["tab_1", "tab_2", "tab_3"]
+        and Layout.active_slot_ids(slots) == ["tab_1"]
+        and by_sess
+        and missing
+}
+
+# Rect geometry helpers: rect_is_empty, rect_contains_rect, rect_inset, rect_union
+expect {
+    outer = { x: 10.U32, y: 20.U32, width: 100.U32, height: 80.U32 }
+    inner = { x: 20.U32, y: 30.U32, width: 40.U32, height: 30.U32 }
+    empty = { x: 0.U32, y: 0.U32, width: 0.U32, height: 10.U32 }
+    inset = Layout.rect_inset(outer, 5.U32)
+    collapsed = Layout.rect_inset({ x: 10.U32, y: 10.U32, width: 6.U32, height: 4.U32 }, 5.U32)
+    unioned = Layout.rect_union(
+        { x: 0.U32, y: 5.U32, width: 10.U32, height: 10.U32 },
+        { x: 15.U32, y: 0.U32, width: 10.U32, height: 20.U32 },
+    )
+    Layout.rect_is_empty(empty)
+        and !Layout.rect_is_empty(outer)
+        and Layout.rect_contains_rect(outer, inner)
+        and !Layout.rect_contains_rect(inner, outer)
+        and !Layout.rect_contains_rect(outer, empty)
+        and inset == { x: 15.U32, y: 25.U32, width: 90.U32, height: 70.U32 }
+        and Layout.rect_is_empty(collapsed)
+        and unioned == { x: 0.U32, y: 0.U32, width: 25.U32, height: 20.U32 }
+        and Layout.rect_union(empty, inner) == inner
 }

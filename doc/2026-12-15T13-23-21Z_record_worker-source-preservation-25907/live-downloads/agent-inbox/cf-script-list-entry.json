@@ -1,0 +1,24 @@
+{
+  "created_on": "2026-10-23T22:58:24.933719Z",
+  "modified_on": "2026-10-23T22:58:25.771388Z",
+  "id": "agent-inbox",
+  "tag": "bafbcc78dd9c43c69b431985b2e9205b",
+  "tags": null,
+  "deployment_id": "",
+  "tail_consumers": null,
+  "logpush": false,
+  "has_assets": false,
+  "has_modules": true,
+  "etag": "24da1b983d11ad259771273308267d7f4a0d136c08d49d1dde33fec41b78e914",
+  "handlers": ["email", "fetch"],
+  "named_handlers": [
+    {
+      "name": "ingest",
+      "handlers": ["class"]
+    }
+  ],
+  "last_deployed_from": "wrangler",
+  "compatibility_date": "2026-10-01",
+  "usage_model": "standard",
+  "routes": null
+}

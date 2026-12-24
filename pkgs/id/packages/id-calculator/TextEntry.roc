@@ -6,25 +6,41 @@ import Presentation
 ## and LF. No quoting or expression language; operands are single tokens.
 TextEntry := {}.{
     Failure := [TooLong, WrongArity(U64)].{}
+    Parsed := { operation : Str, left : Str, right : Str }.{}
 
-    submit : Str -> Try(Presentation.Response, Failure)
-    submit = |command| {
-        if Str.count_utf8_bytes(command) > 128 {
+    ## Maximum accepted UTF-8 byte length for a single command line.
+    max_command_bytes : U64
+    max_command_bytes = 128
+
+    ## Required whitespace-delimited token count: operation, left, right.
+    expected_arity : U64
+    expected_arity = 3
+
+    ## Tokenize and validate command length and arity without running evaluation.
+    parse : Str -> Try(Parsed, Failure)
+    parse = |command| {
+        if Str.count_utf8_bytes(command) > max_command_bytes {
             Err(Failure.TooLong)
         } else {
             bytes = List.map(Str.to_utf8(command), |byte|
                 if byte == 9 or byte == 10 or byte == 13 { 32 } else { byte })
             pieces = List.keep_if(Str.split_on(Str.from_utf8_lossy(bytes), " "), |piece| piece != "")
             count = List.len(pieces)
-            if count != 3 {
+            if count != expected_arity {
                 Err(Failure.WrongArity(count))
             } else {
                 operation = List.get(pieces, 0) ?? ""
                 left = List.get(pieces, 1) ?? ""
                 right = List.get(pieces, 2) ?? ""
-                Ok(Presentation.submit(operation, left, right))
+                Ok({ operation, left, right })
             }
         }
+    }
+
+    submit : Str -> Try(Presentation.Response, Failure)
+    submit = |command| match parse(command) {
+        Err(failure) => Err(failure)
+        Ok(parsed) => Ok(Presentation.submit(parsed.operation, parsed.left, parsed.right))
     }
 }
 
@@ -102,5 +118,22 @@ expect match TextEntry.submit("add 2 3 4") {
 
 expect match TextEntry.submit(Str.join_with(List.repeat("x", 129), "")) {
     Err(TextEntry.Failure.TooLong) => Bool.True
+    _ => Bool.False
+}
+
+expect match TextEntry.parse(" \tadd\r\n2  3\t") {
+    Ok(parsed) => TextEntry.max_command_bytes == 128
+        and TextEntry.expected_arity == 3
+        and parsed.operation == "add"
+        and parsed.left == "2"
+        and parsed.right == "3"
+    Err(_) => Bool.False
+}
+
+expect match (
+    TextEntry.parse("   \t\r\n "),
+    TextEntry.parse(Str.join_with(List.repeat("x", 128), "")),
+) {
+    (Err(TextEntry.Failure.WrongArity(0)), Err(TextEntry.Failure.WrongArity(1))) => Bool.True
     _ => Bool.False
 }

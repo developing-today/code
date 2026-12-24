@@ -1,4 +1,10 @@
 import lib.RocCap
+import replay.Overlay
+import graph.Graph
+import lib.RocText
+import json.JsonText
+import midway.Record
+import midway.Tape
 
 # Three ghost racers run the same six sectors. Every intermediate
 # cell counts even at boost speed. Cars can pass through each other.
@@ -7,6 +13,7 @@ Pilot : { lane : U64, row : U64, gates : U64, hits : U64, power : U64 }
 Model : {
     seed : U64, difficulty : U64, driver : Pilot, amber : Pilot, blue : Pilot,
     turns : U64, phase : Str, path : Str,
+    attempts : List(Overlay.Attempt), inspect : Str,
 }
 
 
@@ -36,33 +43,173 @@ wants = |m| {
 }
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
     if key == "reset" { init(m.seed) }
+    else if key == "retry" { retry_run(m) }
+    else if key == "trace" { { ..m, inspect: if m.inspect == "trace" { "" } else { "trace" } } }
+    else if key == "graph" { { ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } } }
     else if m.phase != "in_progress" { m }
-    else if m.turns > 0 and RocCap.is_beat(key) { step(m, "w") }
+    else if m.turns > 0 and RocCap.is_beat(key) { { ..step(m, "w"), inspect: "" } }
     else if key == "v" and m.path == "" {
-        { ..m, difficulty: 1 + m.difficulty % 3 }
+        { ..m, difficulty: 1 + m.difficulty % 3, inspect: "" }
     }
-    else { step(m, key) }
+    else { { ..step(m, key), inspect: "" } }
+
+pilot_frame : U64, Pilot, Str -> Overlay.Frame
+pilot_frame = |turn, p, state| {
+    tick: turn,
+    x: U64.to_i64_wrap(p.lane),
+    y: U64.to_i64_wrap(p.row),
+    state: state,
+}
+
+trace_race : U64, U64, Str, U64 -> { driver : Overlay.Attempt, amber : Overlay.Attempt, blue : Overlay.Attempt }
+trace_race = |seed, difficulty, path, attempt_num| {
+    s0 = { ..init(seed), difficulty: difficulty }
+    acc0 = {
+        sim: s0,
+        d_frames: [pilot_frame(0, s0.driver, "launch")],
+        a_frames: [pilot_frame(0, s0.amber, "launch")],
+        b_frames: [pilot_frame(0, s0.blue, "launch")],
+    }
+    done = List.fold(Str.to_utf8(path), acc0, |acc, b| {
+        if acc.sim.phase != "in_progress" {
+            acc
+        } else {
+            key = RocText.text_of([b])
+            next = step(acc.sim, key)
+            if next.turns == acc.sim.turns {
+                acc
+            } else {
+                d_state = if next.driver.hits > acc.sim.driver.hits { "hit" }
+                    else if next.phase == "won" { "cleared" }
+                    else if key == "x" { "boost" }
+                    else if key == "s" { "brake" }
+                    else { "cruise" }
+                a_state = if next.amber.row >= 48 { "cleared" } else { "rival" }
+                b_state = if next.blue.row >= 48 { "cleared" } else { "rival" }
+                {
+                    sim: next,
+                    d_frames: List.append(acc.d_frames, pilot_frame(next.turns, next.driver, d_state)),
+                    a_frames: List.append(acc.a_frames, pilot_frame(next.turns, next.amber, a_state)),
+                    b_frames: List.append(acc.b_frames, pilot_frame(next.turns, next.blue, b_state)),
+                }
+            }
+        }
+    })
+    end = done.sim
+    d_outcome : Overlay.Outcome
+    d_outcome =
+        if end.phase == "won" {
+            Cleared
+        } else {
+            cause = if end.driver.hits == 3 { "hull_cracked" }
+                else if end.phase == "lost" { "outpaced" }
+                else { "in_progress" }
+            Failed({
+                tick: end.turns,
+                x: U64.to_i64_wrap(end.driver.lane),
+                y: U64.to_i64_wrap(end.driver.row),
+                cause: cause,
+            })
+        }
+    rival_outcome : Pilot -> Overlay.Outcome
+    rival_outcome = |p|
+        if p.row >= 48 {
+            Cleared
+        } else {
+            Failed({
+                tick: end.turns,
+                x: U64.to_i64_wrap(p.lane),
+                y: U64.to_i64_wrap(p.row),
+                cause: if end.phase == "in_progress" { "in_progress" } else { "outpaced" },
+            })
+        }
+    {
+        driver: {
+            attempt_id: "comet-rally-s${(seed % 2).to_str()}-p1-a${attempt_num.to_str()}",
+            player_id: "p1",
+            label: "Driver #${attempt_num.to_str()}",
+            seed: seed % 2,
+            frames: done.d_frames,
+            outcome: d_outcome,
+        },
+        amber: {
+            attempt_id: "comet-rally-s${(seed % 2).to_str()}-amber-a${attempt_num.to_str()}",
+            player_id: "amber",
+            label: "Amber",
+            seed: seed % 2,
+            frames: done.a_frames,
+            outcome: rival_outcome(end.amber),
+        },
+        blue: {
+            attempt_id: "comet-rally-s${(seed % 2).to_str()}-blue-a${attempt_num.to_str()}",
+            player_id: "blue",
+            label: "Blue",
+            seed: seed % 2,
+            frames: done.b_frames,
+            outcome: rival_outcome(end.blue),
+        },
+    }
+}
+
+build_timeline : Model -> Overlay.Timeline
+build_timeline = |m| {
+    base = List.fold(m.attempts, Overlay.empty, |tl, att| Overlay.add_attempt(tl, att))
+    race = trace_race(m.seed, m.difficulty, m.path, List.len(m.attempts) + 1)
+    Overlay.add_attempt(Overlay.add_attempt(Overlay.add_attempt(base, race.amber), race.blue), race.driver)
+}
+
+replay_trace_json : Model -> Str
+replay_trace_json = |m| Overlay.encode_json(build_timeline(m))
+
+graph_records_json : Model -> Str
+graph_records_json = |m| {
+    trace = replay_trace_json(m)
+    ops : List(Graph.Operation)
+    ops = [
+        Document("comet-rally:replay:seed${m.seed.to_str()}", trace),
+        TextProperty("$0", "schema", "id.replay-overlay/v1"),
+        TextProperty("$0", "app_id", "comet-rally"),
+        TextProperty("$0", "phase", m.phase),
+        IntProperty("$0", "seed", U64.to_i64_wrap(m.seed)),
+        IntProperty("$0", "difficulty", U64.to_i64_wrap(m.difficulty)),
+        IntProperty("$0", "turns", U64.to_i64_wrap(m.turns)),
+        Link("$0", "produced_by", "comet-rally", "race-trace", Bool.False),
+    ]
+    match Graph.plan(ops) {
+        Ok(json) => json
+        Err(_) => "{\"operations\":[]}"
+    }
+}
+
+retry_run : Model -> Model
+retry_run = |m| {
+    next_attempts =
+        if m.path == "" {
+            m.attempts
+        } else {
+            tl = List.fold(m.attempts, Overlay.empty, |acc, att| Overlay.add_attempt(acc, att))
+            race = trace_race(m.seed, m.difficulty, m.path, List.len(m.attempts) + 1)
+            Overlay.add_attempt(tl, race.driver).attempts
+        }
+    fresh = init(m.seed)
+    { ..fresh, difficulty: m.difficulty, attempts: next_attempts, inspect: "" }
+}
 
 records : Model -> Str
 records = |m| {
     points = score(m).to_str()
-    result = "{\"app_id\":\"comet-rally\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":\"${m.phase}\",\"summary\":\"Comet Rally ${m.phase} on ${level(m)}, ${points} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"turns\":${m.turns.to_str()},\"app_result\":${result}}"
-}
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
+    summary = "Comet Rally ${m.phase} on ${level(m)}, ${points} points"
+    result = "{\"app_id\":\"comet-rally\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":${JsonText.quote(m.phase)},\"summary\":${JsonText.quote(summary)}}"
+    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"turns\":${m.turns.to_str()},\"replay_trace\":${replay_trace_json(m)},\"graph_records\":${graph_records_json(m)},\"app_result\":${result}}"
 }
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, key| update(state, 1, as_text([key])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # Only accepted turns enter the replay. A fixed header stores the seed
 # and initial difficulty independently of how often V was pressed.
@@ -70,7 +217,7 @@ snapshot : Model -> Str
 snapshot = |m| "CR1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}"
 
 digit : List(U8), U64 -> U64
-digit = |bytes, offset| match U64.from_str(as_text(List.sublist(bytes, { start: offset, len: 1 }))) {
+digit = |bytes, offset| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: offset, len: 1 }))) {
     Ok(n) => n
     Err(_) => 0
 }
@@ -86,7 +233,7 @@ restore = |text| {
         if difficulty < 1 or difficulty > 3 {
             init(0)
         } else {
-            replay = play({ ..start, difficulty: difficulty }, as_text(List.drop_first(bytes, 5)))
+            replay = play({ ..start, difficulty: difficulty }, RocText.text_of(List.drop_first(bytes, 5)))
             if snapshot(replay) == text { replay } else { init(0) }
         }
     }
@@ -100,6 +247,7 @@ init : U64 -> Model
 init = |seed| {
     seed: seed % 2, difficulty: 2, driver: car(2), amber: car(1), blue: car(3),
     turns: 0, phase: "in_progress", path: "",
+    attempts: [], inspect: "",
 }
 
 gate : U64, U64 -> U64
@@ -198,19 +346,25 @@ tile = |m, row, lane| {
 
 view : Model -> Str
 view = |m| {
-    rows = List.map_with_index(List.repeat("", 9), |_v, i| {
-        row = m.driver.row + 8 - i
-        cells = List.map_with_index(List.repeat("", 5), |_z, lane| tile(m, row, lane))
-        road = Str.join_with(cells, " ")
-        "|${road}|"
-    })
-    board = Str.join_with(rows, "\n")
-    hint =
-        if m.phase == "won" { "WIN! First over the line." }
-        else if m.driver.hits == 3 { "Hull cracked. Reset to retry." }
-        else if m.phase == "lost" { "Outpaced. Reset to retry." }
-        else { "* gate  + charge  # impact" }
-    "COMET RALLY  ${level(m)}  ${score(m).to_str()} pts\n${board}\nYou ${m.driver.row.to_str()}/48  A ${m.amber.row.to_str()}  B ${m.blue.row.to_str()}\nPower ${m.driver.power.to_str()}  Hull ${(3 - m.driver.hits).to_str()}  Gates ${m.driver.gates.to_str()}/6\n${hint}\nA/D steer  W go  S brake  X boost\nV skill before play"
+    if m.inspect == "trace" {
+        replay_trace_json(m)
+    } else if m.inspect == "graph" {
+        graph_records_json(m)
+    } else {
+        rows = List.map_with_index(List.repeat("", 9), |_v, i| {
+            row = m.driver.row + 8 - i
+            cells = List.map_with_index(List.repeat("", 5), |_z, lane| tile(m, row, lane))
+            road = Str.join_with(cells, " ")
+            "|${road}|"
+        })
+        board = Str.join_with(rows, "\n")
+        hint =
+            if m.phase == "won" { "WIN! First over the line." }
+            else if m.driver.hits == 3 { "Hull cracked. Reset to retry." }
+            else if m.phase == "lost" { "Outpaced. Reset to retry." }
+            else { "* gate  + charge  # impact" }
+        "COMET RALLY  ${level(m)}  ${score(m).to_str()} pts\n${board}\nYou ${m.driver.row.to_str()}/48  A ${m.amber.row.to_str()}  B ${m.blue.row.to_str()}\nPower ${m.driver.power.to_str()}  Hull ${(3 - m.driver.hits).to_str()}  Gates ${m.driver.gates.to_str()}/6\n${hint}\nA/D steer  W go  S brake  X boost\nV skill before play  retry  trace  graph"
+    }
 }
 
 # Oracle: one steering change per eight-row sector, then throttle
@@ -254,3 +408,25 @@ expect layout(finish, 40, 20) == view(finish) and Str.contains(view(finish), "WI
 expect Str.contains(wants(init(0)), "\"subscribe\":[]")
 expect Str.contains(records(finish), "\"outcome\":\"won\"") and Str.contains(records(finish), "\"p1\":${score(finish).to_str()}")
 expect Str.contains(records(play(init(0), "v")), "\"difficulty\":3")
+
+## Replay overlay trace schema, rival ghosts, failure markers, and ID-graph export.
+expect {
+    wreck = play(init(0), "aaaaaaaaaaaaaaaa")
+    after_retry = update(wreck, 1, "retry")
+    won = play(after_retry, "awxdwxdwxawxawxdwx")
+    trace = replay_trace_json(won)
+    gview = view(update(won, 1, "graph"))
+    rec = records(won)
+    List.len(won.attempts) == 1 and
+        Str.contains(trace, "\"schema\":\"id.replay-overlay/v1\"") and
+        Str.contains(trace, "\"playerId\":\"amber\"") and
+        Str.contains(trace, "\"playerId\":\"blue\"") and
+        Str.contains(trace, "\"cause\":\"hull_cracked\"") and
+        Str.contains(trace, "\"outcome\":{\"kind\":\"cleared\"}") and
+        Str.contains(view(update(won, 1, "trace")), "\"attempts\":[") and
+        Str.contains(gview, "comet-rally:replay:seed0") and
+        Str.contains(rec, "\"replay_trace\":{\"schema\":\"id.replay-overlay/v1\"") and
+        Str.contains(rec, "\"graph_records\":{\"operations\":[")
+}
+expect JsonText.quote("a\"b\\c\nd") == "\"a\\\"b\\\\c\\nd\""
+

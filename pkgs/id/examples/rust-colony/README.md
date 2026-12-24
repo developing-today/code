@@ -1,17 +1,22 @@
 # Colony
 
-Colony is a Plaza world for `colony/two-deliveries` (#13605). A worker `@` hauls ore from a 4×2 board to the stockpile `S` at (0,1). The worker starts at (1,1), with ore `*` at (1,0) and (2,1). The pack holds one ore. Deliver two ore to the stockpile to meet the supply goal.
+Colony is a [Plaza ABI v1](../roc-world/ABI.md) world (`plaza_guest!(ColonyWorld)`)
+for `colony/two-deliveries` (#13605). A worker `@` hauls ore from a 4×2 board to
+the stockpile `S` at (0,1). The worker starts at (1,1), with ore `*` at (1,0)
+and (2,1). The pack holds one ore. Deliver two ore to the stockpile to meet the
+supply goal.
 
-Each input names an action and carries an `event` id:
+Each input names an action and carries an `event` id (1–16 bytes of ASCII
+alphanumerics, `-`, or `_`):
 
 - `{"kind":"Mine","direction":"E","event":"m1"}` takes the ore in the adjacent square and leaves the worker in place (`extracted`). A full pack refuses (`pack-full`); no ore there is `empty`.
 - `{"kind":"Walk","direction":"W","event":"w1"}` moves one square (`moved`). The board edge and ore squares are `blocked`.
 - `{"kind":"Deposit","event":"d1"}` moves the carried ore to the stockpile (`stored`), only on the stockpile (`not-at-stockpile`) and only with ore in the pack (`empty`). The second delivery is `supply-goal-met` and the phase becomes `supplied`; after that every action is `already-supplied`.
-- Directions are `N`, `E`, `S` and `W`. An input with a missing or invalid `event`, an unknown kind or a bad direction is `refused` and changes nothing.
+- Directions are `N`, `E`, `S` and `W`. Non-UTF-8/invalid JSON or an input with a missing or invalid `event`, an unknown kind, or a bad direction is `refused` and changes nothing.
 
-The two ore are conserved across the board, the pack and the stockpile. Delivering the same `event` id again is `already-folded` and changes nothing, so a replayed delivery applies once.
+The two ore are conserved across the board, the pack and the stockpile. Delivering an `event` id already present in the bounded 32-entry FIFO replay window (`FOLDED_LIMIT = 32`) is `already-folded` and changes nothing, so a replayed delivery applies once (once full, the oldest recorded id is evicted on the next accepted event).
 
-The colony asks the host for no timer or other capability, and host events (participant 0) never drive it. `records` publishes the domain state in the vector's own keys plus the last `outcome`. `snapshot` adds a version and the bounded list of folded event ids, which is replay memory rather than domain state. Restoring a snapshot into a fresh instance gives byte-identical records, view and snapshot. A snapshot that describes an unreachable colony (ore under the worker, ore not conserved, a phase that does not match the stockpile) restores the starting layout. The view is presentation only: the grid, the pack and stockpile counts, a legend, then the phase and last outcome.
+The colony asks the host for no timer or other capability, and host events (participant 0) never drive it. `records` publishes the domain state as JSON with keys `worker`, `ore_cells`, `pack_ore`, `stored_ore`, `phase` (`"working"` or `"supplied"`), and `outcome`. `snapshot` adds `"v":1` and `"folded":[...]` (at most 32 valid event ids), which is replay memory rather than domain state. Restoring a snapshot into a fresh instance gives byte-identical records, view and snapshot. A snapshot that fails validation (wrong version, out-of-bounds or duplicate `ore_cells`, ore under the worker, `pack_ore` outside `0..=1`, `stored_ore` outside `0..=2`, ore not conserved, a phase that does not match the stockpile, or more than 32 / invalid `folded` ids) restores the starting layout; `outcome` strings are truncated to 64 characters on restore. `view` is presentation only: a 32×6 `plaza_sdk::screen::Screen` JSON document showing the `"Colony"` header, the 4×2 grid, `pack=P/1 stored=S/2`, the `@ worker * ore S stockpile` legend, and `<phase> <outcome>` (`-` when empty).
 
 The pure domain (`Colony::step`) is kept apart from the Plaza entry points, so the oracle tests check it directly as well as through the guest.
 

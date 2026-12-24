@@ -345,7 +345,9 @@ describe("createShellWorker", () => {
   });
 
   it("shows the offline page when navigation cannot open or read the cache", async () => {
-    const { caches, worker } = setup(async () => { throw new TypeError("offline"); });
+    const { caches, worker } = setup(async () => {
+      throw new TypeError("offline");
+    });
     const pages = await caches.open(pagesCacheName(MANIFEST));
     const unavailable = new DOMException("cache unavailable", "SecurityError");
     vi.spyOn(caches, "open").mockRejectedValueOnce(unavailable);
@@ -481,7 +483,9 @@ describe("createShellWorker", () => {
   });
 
   it("returns an offline miss for a blob if both cache and network are unavailable", async () => {
-    const { caches, worker } = setup(async () => { throw new TypeError("offline"); });
+    const { caches, worker } = setup(async () => {
+      throw new TypeError("offline");
+    });
     vi.spyOn(caches, "open").mockRejectedValueOnce(new DOMException("cache unavailable", "SecurityError"));
     const response = await worker.respond(new Request(`${ORIGIN}/blob/abc123`));
     expect(response?.status).toBe(503);
@@ -530,6 +534,16 @@ describe("createShellWorker", () => {
     expect(worker.respond(navigate("/"))).toBeNull();
     expect(worker.respond(new Request(`${ORIGIN}/assets/main.ab12cd34.js`))).toBeNull();
     expect(worker.respond(new Request(`${ORIGIN}/blob/abc123`))).toBeNull();
+  });
+
+  it("returns the live no-store page even when CacheStorage eviction throws", async () => {
+    const { caches, worker } = setup(async () =>
+      html("private live page", { headers: { "cache-control": "no-store" } }),
+    );
+    vi.spyOn(caches, "open").mockRejectedValueOnce(new DOMException("cache denied", "SecurityError"));
+    const live = await worker.respond(navigate("/settings"));
+    expect(live?.status).toBe(200);
+    expect(await live?.text()).toBe("private live page");
   });
 
   it("leaves passthrough requests to the browser", () => {

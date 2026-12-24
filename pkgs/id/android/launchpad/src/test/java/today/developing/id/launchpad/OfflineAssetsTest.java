@@ -38,6 +38,18 @@ public class OfflineAssetsTest {
         assertEquals("text/javascript", OfflineAssets.mime("club/openings.mjs"));
     }
 
+    @Test public void onlyThePinnedPeerImportResolvesAsABundledScript() {
+        // Oracle: the exact cache pin from pair.mjs resolves only as a local subresource.
+        String versioned = ROOT + "club/peers.mjs?v=public1";
+        assertEquals("try/player/club/peers.mjs", OfflineAssets.resolve(versioned, false, IDS));
+        assertNull(OfflineAssets.resolve(versioned, true, IDS));
+        for (String url : Arrays.asList(versioned + "&extra=1", versioned + "#x",
+                ROOT + "club/peers.mjs?v=public2", ROOT + "club/gallery.mjs?v=public1",
+                ROOT + "club/%70eers.mjs?v=public1", "https://example.org/try/player/club/peers.mjs?v=public1")) {
+            assertNull(OfflineAssets.resolve(url, false, IDS));
+        }
+    }
+
     @Test public void unrelatedDocumentsAndUnknownAppsStayOutsideThePlayer() {
         // Oracle: no other origin, app, extra parameter or document is an APK route.
         for (String url : Arrays.asList("https://example.org/try/player/?app=chess",
@@ -62,5 +74,33 @@ public class OfflineAssetsTest {
         assertNull(OfflineAssets.resolve(ROOT + "apps/chess-web.wasm", false, null));
         assertEquals("try/player/player.css", OfflineAssets.resolve(ROOT + "player.css", false, null));
         assertEquals("application/octet-stream", OfflineAssets.mime(null));
+    }
+
+    @Test public void mimeFailsClosedForUnknownExtensionsAndValidatesIds() {
+        assertEquals("text/html", OfflineAssets.mime("try/player/index.html"));
+        assertEquals("text/css", OfflineAssets.mime("try/player/player.css"));
+        assertEquals("application/json", OfflineAssets.mime("try/player/catalog.json"));
+        assertEquals("application/octet-stream", OfflineAssets.mime("try/player/unknown.txt"));
+        assertEquals("application/octet-stream", OfflineAssets.mime("try/player/icon.svg"));
+        assertEquals("application/octet-stream", OfflineAssets.mime(""));
+
+        assertTrue(OfflineAssets.isValidId("chess"));
+        assertTrue(OfflineAssets.isValidId("bill-split"));
+        assertTrue(OfflineAssets.isValidId("a".repeat(80)));
+        assertFalse(OfflineAssets.isValidId(null));
+        assertFalse(OfflineAssets.isValidId(""));
+        assertFalse(OfflineAssets.isValidId("-leading-dash"));
+        assertFalse(OfflineAssets.isValidId("Upper"));
+        assertFalse(OfflineAssets.isValidId("chess&room=1"));
+        assertFalse(OfflineAssets.isValidId("../chess"));
+        assertFalse(OfflineAssets.isValidId("a".repeat(81)));
+    }
+
+    @Test public void localOriginHelperMatchesOnlyAppAssetsOrigin() {
+        assertTrue(OfflineAssets.isLocalOrigin(OfflineAssets.page("chess")));
+        assertTrue(OfflineAssets.isLocalOrigin("https://appassets.androidplatform.net/try/community/target.mjs"));
+        assertFalse(OfflineAssets.isLocalOrigin("https://example.org/try/player/"));
+        assertFalse(OfflineAssets.isLocalOrigin(""));
+        assertFalse(OfflineAssets.isLocalOrigin(null));
     }
 }

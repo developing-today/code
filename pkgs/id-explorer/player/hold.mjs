@@ -170,10 +170,54 @@ export function installHold(pad, id, send, active, options = {}) {
   return cancel;
 }
 
+// A momentary engine button is edge-triggered, never auto-repeated.
+export function installThrust(button, send, active, options = {}) {
+  if (!button?.setPointerCapture) return;
+  const doc = button.ownerDocument;
+  const win = doc.defaultView;
+  const unsubscribe = new AbortController();
+  const listenerOptions = {signal:unsubscribe.signal};
+  const modeOption = options?.mode ?? "hold";
+  let pointer = null, handled = false;
+  function cancel() {
+    if (pointer === null) return;
+    pointer = null;
+    delete button.dataset.held;
+    send("thrust-off");
+  }
+  button.dataset.hold = "";
+  button.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    if (pointer !== null) { event.preventDefault(); return; }
+    handled = false;
+    if (resolveMode(modeOption) !== "hold") return;
+    if (doc.hidden || !active()) return;
+    try { button.setPointerCapture(event.pointerId); }
+    catch { return; } // Keep click/keyboard toggle as the fallback.
+    handled = true;
+    pointer = event.pointerId;
+    button.dataset.held = "";
+    event.preventDefault();
+    send("thrust-on");
+  }, listenerOptions);
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    button.addEventListener(type, event => {
+      if (event.pointerId === pointer) cancel();
+    }, listenerOptions);
+  }
+  button.addEventListener("click", event => {
+    if (handled && event.detail > 0) event.stopImmediatePropagation();
+  }, {...listenerOptions,capture:true});
+  for (const type of ["blur", "pagehide"]) win.addEventListener(type, cancel, {...listenerOptions,capture:true});
+  doc.addEventListener("visibilitychange", () => { if (doc.hidden) cancel(); }, {...listenerOptions,capture:true});
+  return {cancel,destroy() { cancel(); unsubscribe.abort(); }};
+}
+
 // The Roc arena is 3000 × 2000. A full throw advances 36 world units per
 // sample and partial throws allow fine adjustments. Combining keys happens
 // before normalization, so a diagonal cannot cut through a gatepost.
-export function steerVector(x,y) {
+export function steerVector(x,y,vertical=false) {
+  if (vertical) [x,y]=[-y,x];
   const k=36/Math.max(1,Math.hypot(x,y));
   const dx=Math.trunc(k*x), dy=Math.trunc(k*y);
   return dx || dy ? {cap:"steer",dx,dy} : null;
@@ -214,7 +258,7 @@ function makeStick(pad,keys) {
   return {stick,knob};
 }
 
-export function installArcade({id,pad,surface,encode,send,begin,active,response}) {
+export function installArcade({id,pad,surface,encode,send,begin,active,response,vertical=()=>false}) {
   const repeat=arcade.get(id);
   if (!repeat) return;
   const doc=pad.ownerDocument, win=doc.defaultView;
@@ -246,7 +290,7 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response}
   }
   function sample(repeated) {
     const vector=steerVector(x+Number(held.has("d"))-Number(held.has("a")),
-      y+Number(held.has("s"))-Number(held.has("w")));
+      y+Number(held.has("s"))-Number(held.has("w")),vertical());
     if (vector) send(JSON.stringify(vector),repeated);
   }
   function pulse() {
@@ -303,6 +347,12 @@ export function installArcade({id,pad,surface,encode,send,begin,active,response}
     button.addEventListener("click",e=>{
       // Keyboard activation and a failed pointer capture still click.
       if (captured && e.detail>0) e.stopImmediatePropagation();
+      else if (analog && vertical()) {
+        // Screen-reader activation and capture fallback must fly in the
+        // same on-screen direction as a pointer press.
+        e.stopImmediatePropagation();
+        if (press("click",key)) release("click");
+      }
     },true);
   }
   if (stick) {
