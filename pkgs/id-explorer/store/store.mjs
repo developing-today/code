@@ -53,9 +53,20 @@ function button(label, action, id, cls) {
 }
 function link(label, url) {
   const a = el("a",label);
-  a.href = url.startsWith("?") ? withTarget(community ? url+"&community=1" : url) : url;
-  a.target = "_blank";
-  a.rel = "noopener noreferrer";
+  const resolved = url.startsWith("?") ? withTarget(community ? url+"&community=1" : url) : url;
+  a.href = resolved;
+  if (resolved && !resolved.startsWith("#")) {
+    try {
+      const parsed = new URL(resolved, location.href);
+      if (parsed.origin !== location.origin) {
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+      }
+    } catch {
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+    }
+  }
   return a;
 }
 const MAX_NATIVE_B64_BYTES = 8 * 1024 * 1024;
