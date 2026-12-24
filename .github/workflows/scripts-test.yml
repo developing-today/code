@@ -25,6 +25,16 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run lane-LJ priority/high guard tests (#14866 #14945 #9163 #14134)
+        run: |
+          python3 scripts/cloudflare_first_program_guard.py
+          python3 scripts/pm_hosted_read_surface_guard.py
+          python3 scripts/fleet_ca_root_bundle_guard.py
+          python3 scripts/standing_auto_update_guard.py
+          python3 -m unittest discover -s scripts/tests -p 'test_cloudflare_first_program_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pm_hosted_read_surface_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_fleet_ca_root_bundle_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_standing_auto_update_guard.py' -v
       - name: Run keyring-restart-recovery/credits-balance-probe/reserve-attribution/conductor-cycle-ledger guard tests (#10724 #16913 #8925 #16840 lane-KS)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_keyring_restart_recovery_guard.py' -v
