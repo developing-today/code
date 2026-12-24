@@ -66,6 +66,21 @@ const parsesOrEmpty = (raw) => {
   }
 };
 
+// Panel records carry a top-level "message": the status line from the last
+// command, which a snapshot need not keep. Everything else must survive.
+function lasting(raw) {
+  try {
+    const value = JSON.parse(raw);
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const { message: _message, ...rest } = value;
+      return JSON.stringify(rest);
+    }
+  } catch {
+    // Not JSON: compare the text as it is.
+  }
+  return raw;
+}
+
 async function check(appId) {
   const wasmPath = join(appsDir, appId, "web", `${appId}-web.wasm`);
   if (!existsSync(wasmPath)) return { status: "missing" };
@@ -118,9 +133,12 @@ async function check(appId) {
         problems.push(
           "restore(snapshot()) does not give back the same snapshot",
         );
-      else if (fresh.recordsRaw() !== kept.recordsRaw())
+      else if (lasting(fresh.recordsRaw()) !== lasting(kept.recordsRaw()))
         problems.push("restore(snapshot()) gives different records");
-      else if (fresh.view() !== kept.view())
+      else if (
+        fresh.view() !== kept.view() ||
+        fresh.recordsRaw() !== kept.recordsRaw()
+      )
         notes.push("view differs after restore");
     }
   } catch (error) {
