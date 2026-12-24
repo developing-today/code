@@ -130,4 +130,4 @@ samples for inspection and do not gate correctness.
   - Functions: `field`, `resolve`, `has_conflict`, `resolve_local`, `resolve_remote`, `fields`.
 - `Register`
   - Types: `Entry := { stamp : LogicalClock.Stamp, content : [Present(Str), Deleted] }`.
-  - Functions: `present`, `deleted`, `is_deleted`, `value`, `text_bytes`, `merge`, `merge_all`, `merge_checked` (caps batch size up to 256), `merge_checked_with_limits` (adds UTF-8 `text_bytes` budget check).
+  - Functions: `present`, `deleted`, `is_deleted`, `is_present`, `value`, `value_or` (returns present text or fallback on tombstone), `text_bytes`, `dominates` (`Bool.True` when `a.stamp` strictly succeeds `b.stamp`), `same_stamp`, `merge`, `merge_all`, `merge_checked` (caps batch size up to 256), `merge_checked_with_limits` (adds UTF-8 `text_bytes` budget check).
