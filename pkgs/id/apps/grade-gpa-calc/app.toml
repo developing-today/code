@@ -3,6 +3,8 @@ id = "grade-gpa-calc"
 name = "Grade & GPA Calculator"
 version = "0.1.0"
 description = "Solve the final-exam score needed for a target grade and compute GPA from letter grades and credits."
+primary_genre = "calculator"
+genres = ["calculator", "everyday-tool"]
 
 [program]
 kind = "roc-world"

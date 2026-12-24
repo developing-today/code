@@ -3,14 +3,46 @@ import Bytes
 ## SHA-1 (FIPS 180-4). Broken for collisions since 2017 (SHAttered), so it
 ## should not protect anything new.
 Sha1 := {}.{
+    ## Output digest length in bytes (160 bits).
+    digest_bytes : U64
+    digest_bytes = 20
+
+    ## Compression block size in bytes (512 bits).
+    block_bytes : U64
+    block_bytes = 64
+
     hash_bytes : List(U8) -> Str
     hash_bytes = |bytes| {
-        padded = Bytes.pad(bytes, Big)
-        start = { a: 1732584193, b: 4023233417, c: 2562383102, d: 271733878, e: 3285377520 }
-        h = blocks(padded, 0, List.len(padded) / 64, start)
+        h = digest_state(bytes)
         Bytes.hex_be([h.a, h.b, h.c, h.d, h.e])
     }
+
+    ## Convenience helper returning the lowercase hex SHA-1 digest of UTF-8 text.
+    hash_str : Str -> Str
+    hash_str = |text| hash_bytes(Str.to_utf8(text))
+
+    ## Return the raw 20-byte SHA-1 digest in big-endian word order.
+    digest_raw : List(U8) -> List(U8)
+    digest_raw = |bytes| {
+        h = digest_state(bytes)
+        List.join_map([h.a, h.b, h.c, h.d, h.e], word_to_be_bytes)
+    }
 }
+
+digest_state : List(U8) -> State
+digest_state = |bytes| {
+    padded = Bytes.pad(bytes, Big)
+    start = { a: 1732584193, b: 4023233417, c: 2562383102, d: 271733878, e: 3285377520 }
+    blocks(padded, 0, List.len(padded) / 64, start)
+}
+
+word_to_be_bytes : U32 -> List(U8)
+word_to_be_bytes = |w| [
+    U32.to_u8_wrap(U32.shr_zf_wrap(w, 24)),
+    U32.to_u8_wrap(U32.shr_zf_wrap(w, 16)),
+    U32.to_u8_wrap(U32.shr_zf_wrap(w, 8)),
+    U32.to_u8_wrap(w),
+]
 
 State : { a : U32, b : U32, c : U32, d : U32, e : U32 }
 
@@ -73,3 +105,11 @@ expect Sha1.hash_bytes([]) == "da39a3ee5e6b4b0d3255bfef95601890afd80709"
 expect Sha1.hash_bytes(Str.to_utf8("abc")) == "a9993e364706816aba3e25717850c26c9cd0d89d"
 expect Sha1.hash_bytes(Str.to_utf8("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")) == "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
 expect Sha1.hash_bytes(Str.to_utf8("The quick brown fox jumps over the lazy dog")) == "2fd4e1c67a2d28fced849ee1bb76e7391b93eb12"
+
+# Unit expectations for digest_bytes, block_bytes, hash_str, and digest_raw.
+expect Sha1.digest_bytes == 20 and Sha1.block_bytes == 64
+expect Sha1.hash_str("") == "da39a3ee5e6b4b0d3255bfef95601890afd80709"
+expect Sha1.hash_str("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d"
+expect List.len(Sha1.digest_raw([])) == 20
+expect List.take_first(Sha1.digest_raw([]), 4) == [218, 57, 163, 238]
+expect List.take_first(Sha1.digest_raw(Str.to_utf8("abc")), 4) == [169, 153, 62, 54]

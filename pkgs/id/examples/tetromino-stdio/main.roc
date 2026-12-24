@@ -9,6 +9,10 @@ import tetromino.Well
 import tetromino.Replay
 import tetromino.Score
 
+# ABI reference: targets `../roc-stdio/platform.roc` (3-callback native `x64musl`
+# host ABI in `../roc-stdio/host/src/stdio_host.zig`: `init`, `update`, `view`),
+# distinct from the 16-export `plaza_*` Wasm ABI in `../roc-world/ABI.md`.
+
 Model : { game : Game.State, seed : U64, moves : List(Replay.Move), ghost : List(U64), reply : Str }
 
 program = { init, update, view }

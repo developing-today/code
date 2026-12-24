@@ -48,4 +48,26 @@ public final class AccountBadgeTest {
                 AccountBadge.contentDescription(null));
         assertEquals(false, AccountBadge.offerReturning(null, ""));
     }
+
+    @Test public void cookieSessionMappingAndLifecycleNullGuardsAreSafe() {
+        assertEquals(AppSession.UNVERIFIED, AccountBadge.initialSessionForCookie(null));
+        assertEquals(AppSession.GUEST, AccountBadge.initialSessionForCookie(""));
+        assertEquals(AppSession.CHECKING, AccountBadge.initialSessionForCookie("token-123"));
+
+        assertEquals(false, AccountBadge.isSettled(null));
+        assertEquals(false, AccountBadge.isSettled(AppSession.CHECKING));
+        assertEquals(true, AccountBadge.isSettled(AppSession.GUEST));
+        assertEquals(true, AccountBadge.isSettled(AppSession.UNVERIFIED));
+
+        assertEquals(AppSession.GUEST.label, AccountBadge.label(AppSession.GUEST));
+        assertEquals(AppSession.UNVERIFIED.label, AccountBadge.label(null));
+
+        AccountBadge detached = new AccountBadge(null, null);
+        detached.resume();
+        detached.refresh();
+        detached.openAccount();
+        detached.pause();
+        detached.close();
+        assertEquals(AppSession.CHECKING.description, detached.description());
+    }
 }

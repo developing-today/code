@@ -1,3 +1,4 @@
+import { competitionKey } from "../player/club/competition.mjs";
 // Public leaderboards (`id.leaderboard/v1`) and legacy Midway / Pacifism / Wake Rush boards.
 // Strict trust provenance: client score claims are ALWAYS `self_reported` (or `offline`).
 // Only receipts signed by this host for a registered build can rank.
@@ -14,7 +15,72 @@ import { POOL_EXCLUDED_IDS, isPoolExcluded, normalizePoolToken } from "./pool-id
 export { POOL_EXCLUDED_IDS, isPoolExcluded };
 
 const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
+const jsonHeaders = { ...headers, "content-type": "application/json" };
 const ready = new WeakSet();
+const BOARD_CACHE_TTL_MS = 5000;
+const BOARD_CACHE_MAX_ENTRIES = 128;
+const boardCacheByStorage = new WeakMap();
+
+export function invalidateLeagueCache(storage) {
+  if (storage && typeof storage === "object") boardCacheByStorage.delete(storage);
+}
+
+function getBoardCacheBucket(storage, db, create = false) {
+  let slot = boardCacheByStorage.get(storage);
+  if (!slot) {
+    if (!create) return null;
+    slot = { byDb: new WeakMap(), noDb: null };
+    boardCacheByStorage.set(storage, slot);
+  }
+  if (db && typeof db === "object") {
+    let bucket = slot.byDb.get(db);
+    if (!bucket && create) slot.byDb.set(db, bucket = new Map());
+    return bucket ?? null;
+  }
+  if (!slot.noDb && create) slot.noDb = new Map();
+  return slot.noDb;
+}
+
+function boardCacheKey(opts, env, release) {
+  return [
+    keyPart(opts.scope),
+    keyPart(opts.cohort),
+    keyPart(opts.trustFilter),
+    keyPart(opts.includeOffline),
+    keyPart(opts.mode),
+    keyPart(opts.windowed),
+    keyPart(opts.build),
+    keyPart(opts.revision),
+    keyPart(opts.since),
+    keyPart(opts.until),
+    keyPart(env?.RUN_ISSUER ?? null),
+    keyPart(release?.buildSha256 ?? null),
+    keyPart(release?.validatorSha256 ?? null),
+    keyPart(Boolean(env?.verifyRunReceipt)),
+  ].join("|");
+}
+
+function readBoardCache(storage, db, key, now) {
+  const bucket = getBoardCacheBucket(storage, db, false);
+  if (!bucket) return null;
+  const entry = bucket.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= now) {
+    bucket.delete(key);
+    return null;
+  }
+  return entry.body;
+}
+
+function writeBoardCache(storage, db, key, body, now) {
+  const bucket = getBoardCacheBucket(storage, db, true);
+  if (!bucket) return;
+  if (bucket.has(key)) bucket.delete(key);
+  while (bucket.size >= BOARD_CACHE_MAX_ENTRIES) {
+    bucket.delete(bucket.keys().next().value);
+  }
+  bucket.set(key, { expiresAt: now + BOARD_CACHE_TTL_MS, body });
+}
 const publisher = id => personID(id);
 const LEGACY_AVATARS = new Set(["fox", "owl", "cat", "frog"]);
 const INVALID_TEXT_RE = /[\p{Cc}\p{Cs}\p{Cf}\p{Bidi_Control}\p{Zl}\p{Zp}\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0]/u;
@@ -126,10 +192,15 @@ function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
   return rows;
 }
 
-// Receipt mode (live/replay) describes evidence. Game mode and build
-// describe the competition. Keep the winning row and its proof together.
+// Keep each winning row and its proof together.
+// A cached receipt object is reused across board reads, so remember its key.
+const replayKeys = new WeakMap();
 function replayKey(playerId, receipt, cohort, scope = "") {
-  return JSON.stringify([scope, playerId, receipt.buildSha256, receipt.gameMode, cohort]);
+  const memo = receipt && typeof receipt === "object" ? replayKeys.get(receipt) : undefined;
+  if (memo && memo.playerId === playerId && memo.cohort === cohort && memo.scope === scope) return memo.key;
+  const key = JSON.stringify([scope, playerId, competitionKey(receipt, cohort)]);
+  if (receipt && typeof receipt === "object") replayKeys.set(receipt, { playerId, cohort, scope, key });
+  return key;
 }
 
 function betterReplay(candidate, previous) {
@@ -639,20 +710,27 @@ async function historicalBuild(env, claims) {
 const PROOF_CACHE_MAX = 4096;
 const verifiedProofs = new WeakMap();
 const keyPart = v => (v === null ? "N" : v === undefined ? "U" : typeof v === "number" ? (Object.is(v, -0) ? "D-0" : `D${v}`) : `S${String(v).length}:${v}`);
-function proofCacheKey(issuer, row, release) {
-  return `${keyPart(issuer)}|${keyPart(row.run_id)}|${keyPart(row.owner)}|${keyPart(row.app_id)}|${keyPart(row.trust)}|${keyPart(row.score)}|${keyPart(row.settings_hash)}|${keyPart(row.build_sha256)}|${keyPart(row.final_state_hash)}|${release ? `R${keyPart(release.buildSha256)},${keyPart(release.validatorSha256)}` : "X"}|${keyPart(row.proof_json)}`;
+// One entry per run, compared field by field. A cold board read checks every
+// row, so building and hashing a key with the whole receipt cost more than the
+// rest of the read (#27997).
+const PROOF_FIELDS = ["owner", "app_id", "trust", "settings_hash", "build_sha256", "final_state_hash", "proof_json"];
+function sameProof(entry, issuer, row, release) {
+  if (entry.issuer !== issuer || !Object.is(entry.score, row.score) ||
+      entry.releaseBuild !== release?.buildSha256 || entry.releaseValidator !== release?.validatorSha256 ||
+      entry.hasRelease !== Boolean(release)) return false;
+  for (const field of PROOF_FIELDS) if (entry[field] !== row[field]) return false;
+  return true;
 }
 async function officialProof(row, env) {
   if (!row.proof_json || !env?.verifyRunReceipt || !env.RUN_ISSUER ||
       !["verified", "audited"].includes(row.trust)) return null;
   const release = env.RUN_VALIDATORS?.[row.app_id];
-  const cacheKey = proofCacheKey(env.RUN_ISSUER, row, release);
   let cache = verifiedProofs.get(env);
-  if (cache?.has(cacheKey)) {
-    const hit = cache.get(cacheKey);
-    cache.delete(cacheKey);
-    cache.set(cacheKey, hit);
-    return hit;
+  const hit = cache?.get(row.run_id);
+  if (hit && sameProof(hit, env.RUN_ISSUER, row, release)) {
+    cache.delete(row.run_id);
+    cache.set(row.run_id, hit);
+    return hit.value;
   }
   try {
     const { receipt, receiptObjectId } = JSON.parse(row.proof_json);
@@ -670,8 +748,12 @@ async function officialProof(row, env) {
     if (!installed && !await historicalBuild(env, claims)) return null;
     const value = { receipt, ...(receiptObjectId ? { receiptObjectId } : {}) };
     if (!cache) verifiedProofs.set(env, cache = new Map());
+    cache.delete(row.run_id);
     if (cache.size >= PROOF_CACHE_MAX) cache.delete(cache.keys().next().value);
-    cache.set(cacheKey, value);
+    const entry = { issuer: env.RUN_ISSUER, score: row.score, hasRelease: Boolean(release),
+      releaseBuild: release?.buildSha256, releaseValidator: release?.validatorSha256, value };
+    for (const field of PROOF_FIELDS) entry[field] = row[field];
+    cache.set(row.run_id, entry);
     return value;
   } catch {
     return null;
@@ -1314,6 +1396,13 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
       if (opts.filter === "friends" || opts.filter === "mine") {
         check(viewer, "Sign in to see this leaderboard.", 401);
       }
+      const canUseBoardCache = !write && opts.filter === "global" && viewer === null && !PAGE_SCOPE_RE.test(opts.scope);
+      const db = env?.GRAPH ?? null;
+      const cacheKey = canUseBoardCache ? boardCacheKey(opts, env, env?.RUN_VALIDATORS?.[opts.scope]) : null;
+      if (canUseBoardCache) {
+        const cached = readBoardCache(storage, db, cacheKey, Date.now());
+        if (cached !== null) return new Response(cached, { status: 200, headers: jsonHeaders });
+      }
       const query = database(storage);
       let committed = false;
       if (write) {
@@ -1323,6 +1412,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         checkPageAccess(query, opts.scope, viewer, true);
         const message = await command(request, GENERALIZED_BODY_LIMIT);
         await applyGeneralizedPost(storage, query, env, viewer, opts, message);
+        invalidateLeagueCache(storage);
         committed = true;
       } else {
         checkPageAccess(query, opts.scope, viewer, false);
@@ -1356,7 +1446,13 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
           );
         }
       }
-      return Response.json(await generalizedStandings(query, env, viewer, opts), { headers });
+      const standingsBody = await generalizedStandings(query, env, viewer, opts);
+      if (canUseBoardCache && (!db || standingsBody.sources.runsPublic)) {
+        const serialized = JSON.stringify(standingsBody);
+        writeBoardCache(storage, db, cacheKey, serialized, Date.now());
+        return new Response(serialized, { status: 200, headers: jsonHeaders });
+      }
+      return Response.json(standingsBody, { headers });
     }
 
     // Strict legacy mode (`?game=...` without `?scope=`).
@@ -1387,6 +1483,7 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         storage.transactionSync(() => wake && message.action === "result"
           ? submitWake(query, viewer, wake, message, check) : update(query, viewer, game, difficulty, message));
       }
+      invalidateLeagueCache(storage);
     }
     if (wake) {
       const query = database(storage);

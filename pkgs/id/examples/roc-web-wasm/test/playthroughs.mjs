@@ -1,5 +1,7 @@
-// Seed-zero playthroughs shared by the host oracles and the store preview builder.
-// A dot sends a tick with the interval requested by the game.
+// Seed-zero playthroughs shared by the host oracles (`../ABI.md` `web_*` ABI v1
+// and `../../roc-world/ABI.md` `plaza_init(0)`, `plaza_update`, `plaza_records`,
+// `plaza_wants`) and the store preview builder. A dot sends a `time.tick` with
+// the interval requested by the game.
 const bends = Array.from({length:32}, (_, i) =>
   (i < 4 || i >= 28 ? "d" : i >= 12 && i < 20 ? "a" : i % 16 === 9 ? "x" : "") + "."
 ).join("");
@@ -28,6 +30,7 @@ export const routes = [
   ["fish-tank-sim","aaaagddddddddgp....................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa.........................fddfddfaaaa....................","ended",{p1:1196,fish:7,born:4,lost:3,dirt:4,ticks:240}],
   ["bridge-builder","llwrrdsllwhdsllwllddsrrdrrwhdsrrwhx...............","won",{p1:1200,progress:8,spent:25,ticks:16}],
   ["marble-roll","ds.x.dw.xd.s.xd.a..s.xs.d.a.d..w.xd....w..xd.xw..x.d.x.d.x................d.w.xd.a.d....w.....a.","won",{p1:1170,falls:0,par:92,ticks:58}],
+  ["mirror-market","dxdddxaaxdxaxx","won",{p1:575,trades:3,par:3,stalls:5}],
   ["window-tax","ddxdddxsaaaaxdddxsaaaaxsddddxssaaaaxddx","won",{p1:700,marks:8,shutters:8,tenants:5}],
   ["lantern-logic","ddxdddxssaaaaaxsddddxssaaaaxddx","won",{p1:650,marks:6,switches:6,windows:8}],
   ["maze-race","d.s.a.s.d.d.d.d.d.d.w.d.s.d.w.w.a.a.a.s.a.w.a.s.w.d.s.d.w.d.d.d.s.s.s.a.s.s.a.s.a.w.w.d.w.a.a.s.a.s.d.s.a.a.w.a.s.a.w.w.d.w.d.a.s.a.s.s.d.w.d.s.d.d.w.a.w.d.w.d.d.s.a.s.s.d.d.d","won",{p1:1450,keys:2,beats:87}],

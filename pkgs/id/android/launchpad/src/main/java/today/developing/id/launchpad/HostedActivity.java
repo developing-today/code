@@ -44,6 +44,7 @@ import java.util.List;
 
 /** Online first-party pages share WebView cookies and DOM storage. Browser credentials stay in the browser. */
 public final class HostedActivity extends Activity {
+    private static final String FULLSCREEN = "fullscreen";
     private static final String PAGE = "hostedPage";
     private static final String PENDING_HANDOFF = "pendingHandoffUrl";
     private static final int PICK = 81;
@@ -61,6 +62,7 @@ public final class HostedActivity extends Activity {
     private GoogleSignIn signIn;
     private LaunchpadAudio audio;
     private AudioBridge audioBridge;
+    private IrohRemoteBridge irohBridge;
     private GamepadBridge gamepad;
     private Object backCallback;
     static final String ACCOUNT = Catalog.STORE + "?account=1";
@@ -159,6 +161,7 @@ public final class HostedActivity extends Activity {
         viewer = new ViewerControls(this, root, bar, web);
         audio = new LaunchpadAudio(this);
         audioBridge = new AudioBridge(this, audio);
+        irohBridge = new IrohRemoteBridge(this);
         gamepad = new GamepadBridge(web);
         WebSettings settings = web.getSettings();
         settings.setAllowContentAccess(false);
@@ -169,7 +172,8 @@ public final class HostedActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setUserAgentString(settings.getUserAgentString() + " IDLaunchpadAndroid/1.0 IDMultiPick/1 IDGoogle/1");
+        settings.setUserAgentString(settings.getUserAgentString() + " IDLaunchpadAndroid/1.0 IDMultiPick/1 IDGoogle/1 IDBuild/"
+                + BuildConfig.VERSION_CODE);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setWebViewClient(new LocalPages());
         web.setWebChromeClient(new Chrome());
@@ -193,8 +197,9 @@ public final class HostedActivity extends Activity {
                 }
             }
         }
+        viewer.restoreInitial(state != null && state.containsKey(FULLSCREEN)
+                ? state.getBoolean(FULLSCREEN) : null);
         web.loadUrl(current);
-        if (HostedLinks.player(current)) viewer.openPlayer();
         if (state == null && !handledHandoffError && ACCOUNT.equals(current)
                 && getIntent().getBooleanExtra("returning", false)) {
             signIn.offerReturning();
@@ -227,10 +232,6 @@ public final class HostedActivity extends Activity {
                         case 8: leavePage(this::finish); break;
                     }
                 }).setNegativeButton("Cancel", null).create();
-        menu.setOnDismissListener(dialog -> {
-            if (viewer != null) viewer.menuClosed();
-        });
-        if (viewer != null) viewer.menuOpened();
         menu.show();
     }
 
@@ -394,7 +395,7 @@ public final class HostedActivity extends Activity {
         return super.dispatchGenericMotionEvent(event);
     }
 
-    // Fallback for API 26-32 (and API 33-35 when manifest predictive-back opt-in is absent).
+    // Fallback for API 26-32 (API 33+ dispatches via OnBackInvokedCallback with manifest opt-in).
     // androidx.activity is not a dependency, so API 33+ uses OnBackInvokedCallback directly.
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { back(); }
@@ -492,6 +493,7 @@ public final class HostedActivity extends Activity {
                 NativeAppearance.read(web);
                 badge.refresh();
                 if (audioBridge != null) audioBridge.attach(web, url);
+                if (irohBridge != null) irohBridge.attach(web, url);
             }
         }
 
@@ -499,9 +501,10 @@ public final class HostedActivity extends Activity {
             cancelExit();
             completePick(null);
             if (audioBridge != null) audioBridge.detach();
+            if (irohBridge != null) irohBridge.detach();
             if (gamepad != null) gamepad.resetMotionCache();
-            if (viewer != null && !HostedLinks.player(url)) viewer.exit();
             if (HostedLinks.page(url) && !HostedLinks.handoff(url)) {
+                if (viewer != null) viewer.navigated(current, url);
                 current = url;
                 if (!url.equals(lastHandledHandoffReturn)) {
                     handleHandoffReturn(url);
@@ -558,7 +561,7 @@ public final class HostedActivity extends Activity {
 
         @Override public void onProgressChanged(WebView view, int progress) {
             loading.setProgress(progress);
-            loading.setVisibility(progress >= 100 ? View.GONE : View.VISIBLE);
+            loading.setVisibility(progress >= 100 || (viewer != null && viewer.isFull()) ? View.GONE : View.VISIBLE);
         }
 
         @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
@@ -641,6 +644,7 @@ public final class HostedActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString(PAGE, current);
+        if (viewer != null) state.putBoolean(FULLSCREEN, viewer.isFull());
         String safeRetry = HostedLinks.safeHandoffRetryUrl(pendingHandoffUrl);
         if (safeRetry != null) state.putString(PENDING_HANDOFF, safeRetry);
         super.onSaveInstanceState(state);
@@ -659,6 +663,11 @@ public final class HostedActivity extends Activity {
         super.onPause();
     }
 
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (viewer != null) viewer.focusChanged(focused);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         if (audio != null) audio.resume();
@@ -675,6 +684,7 @@ public final class HostedActivity extends Activity {
         dismissHandoffDialog();
         completePick(null);
         if (audioBridge != null) audioBridge.detach();
+        if (irohBridge != null) irohBridge.detach();
         if (gamepad != null) gamepad.setWebView(null);
         if (web == null) return;
         if (viewer != null) viewer.exit();

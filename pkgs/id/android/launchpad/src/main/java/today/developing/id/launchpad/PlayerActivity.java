@@ -443,6 +443,8 @@ public final class PlayerActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
+        settings.setUserAgentString(settings.getUserAgentString() + " IDLaunchpadAndroid/1.0 IDOffline/1 IDBuild/"
+                + BuildConfig.VERSION_CODE);
         settings.setMediaPlaybackRequiresUserGesture(false);
         player.setWebChromeClient(new WebChromeClient() {
             @Override public void onShowCustomView(View view, CustomViewCallback callback) {
@@ -478,7 +480,7 @@ public final class PlayerActivity extends Activity {
         return super.dispatchGenericMotionEvent(event);
     }
 
-    // Fallback for API 26-32 (and API 33-35 when manifest predictive-back opt-in is absent).
+    // Fallback for API 26-32 (API 33+ dispatches via OnBackInvokedCallback with manifest opt-in).
     // androidx.activity is not a dependency, so API 33+ uses OnBackInvokedCallback directly.
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { back(); }
@@ -579,10 +581,6 @@ public final class PlayerActivity extends Activity {
                             else if (which == 0 || which == 1) handoff(path, which == 0);
                         })
                 .setNegativeButton("Cancel", null).create();
-        menu.setOnDismissListener(dialog -> {
-            if (viewer != null) viewer.menuClosed();
-        });
-        if (viewer != null) viewer.menuOpened();
         menu.show();
     }
 
@@ -703,6 +701,11 @@ public final class PlayerActivity extends Activity {
         if (gamepad != null) gamepad.resetMotionCache();
         if (player != null) player.onPause();
         super.onPause();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (viewer != null) viewer.focusChanged(focused);
     }
 
     @Override protected void onResume() {

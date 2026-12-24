@@ -19,7 +19,11 @@
 //! The pure program (`init`/`update`/`view`/`layout`/`records`/
 //! `wants`/`snapshot`/`restore`) is host-testable; the `plaza_*`
 //! exports below are the byte-level glue, mirroring the Rust SDK's
-//! `plaza_guest!` plumbing: a leaked model pointer the host hands
+//! `plaza_guest!` plumbing: linear `memory` plus the 14 core `plaza_*`
+//! exports (`plaza_abi_version() -> 1` through `plaza_error_len`,
+//! omitting the two optional Roc-only profile getters
+//! `plaza_compiler_dialect_version` and `plaza_state_codec_version`
+//! per `../roc-world/ABI.md`), a leaked model pointer the host hands
 //! back, one shared output slot released by the next output call,
 //! and `plaza_alloc`/`plaza_free` over the guest allocator.
 

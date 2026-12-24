@@ -3,6 +3,8 @@ id = "kakuro"
 name = "Kakuro"
 version = "0.1.0"
 description = "Cross-sum puzzles: fill the white cells with digits 1 to 9 so every across and down run adds up to its clue with no digit repeated, with pencil marks, run checks, counted hints and seeded puzzles that never reveal their own digits."
+primary_genre = "puzzle"
+genres = ["puzzle", "logic"]
 
 [program]
 kind = "roc-world"

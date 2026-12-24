@@ -14,6 +14,11 @@
 // Usage: node verify.mjs            (after `bash verify.sh` built the artifacts)
 // Env:   ID_BIN=/path/to/id         (default: pkgs/id/target/debug/id)
 // Exit code 0 only if every assertion passed; any missing artifact fails.
+//
+// ABI references verified by this script:
+// - `../../roc-stdio/platform.roc` (native 3-callback `roc_init`/`roc_update`/`roc_view` stdio ABI)
+// - `../../roc-web-wasm/ABI.md` (`web_*` ABI v1 exercised via `../../roc-web-wasm/web/runtime.mjs`)
+// - `../../roc-world/ABI.md` (`plaza_*` ABI v1 for the compiled `program/notes-wall.wasm` target)
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, copyFileSync, rmSync, readFileSync } from "node:fs";
