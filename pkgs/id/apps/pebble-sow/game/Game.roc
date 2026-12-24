@@ -1,5 +1,7 @@
 # Pebble Sow. Pools 0..2 run right along the bottom, 4..6 left
 # along the top. Banks 3 and 7 belong to A and B respectively.
+# Solo arcade: you are A, the CPU plays B and replies immediately
+# (including its bonus turns), so a quarter buys a full match.
 import lib.RocText
 
 Landing : { pools : List(U64), last : U64 }
@@ -116,6 +118,39 @@ commit = |m, col|
         }
     }
 
+# CPU (side B) evaluation: banked pebbles dominate, then pebbles
+# still on its row, then keeping the turn by banking last.
+cpu_score : Model -> U64
+cpu_score = |m| {
+    bonus = if m.side == "B" and m.outcome == "in_progress" { 5 } else { 0 }
+    at(m.pools, 7) * 20 + total(m.pools, 4) + bonus
+}
+
+cpu_col : Model -> U64
+cpu_col = |m|
+    List.fold([0, 1, 2], { col: 0, score: 0 }, |best, col|
+        if at(m.pools, 6 - col) == 0 {
+            best
+        } else {
+            score = cpu_score(commit(m, col))
+            if score > best.score { { col: col, score: score } } else { best }
+        }).col
+
+# Reply until the turn comes back to A (bonus turns included).
+# Fuel bounds the recursion; 8 replies is far past any real chain.
+cpu_turn : Model, U64 -> Model
+cpu_turn = |m, fuel|
+    if fuel == 0 or m.outcome != "in_progress" or m.side != "B" {
+        m
+    } else {
+        cpu_turn(commit(m, cpu_col(m)), fuel - 1)
+    }
+
+# One player sow plus the CPU reply. `commit` stays pure so
+# snapshot replay (which records both sides' moves) is unchanged.
+solo : Model, U64 -> Model
+solo = |m, col| { ..cpu_turn(commit(m, col), 8), cursor: col }
+
 update : Model, U64, Str -> Model
 update = |m, pid, key|
     if pid == 0 { m }
@@ -123,7 +158,7 @@ update = |m, pid, key|
     else if m.outcome != "in_progress" { m }
     else if key == "a" and m.cursor > 0 { { ..m, cursor: m.cursor - 1 } }
     else if key == "d" and m.cursor < 2 { { ..m, cursor: m.cursor + 1 } }
-    else if key == "x" { commit(m, m.cursor) }
+    else if key == "x" { solo(m, m.cursor) }
     else { m }
 
 status : Model -> Str
@@ -153,7 +188,7 @@ view = |m| {
     i = if m.side == "A" { m.cursor } else { 6 - m.cursor }
     hint = if m.outcome != "in_progress" { "Most pebbles wins" }
         else if at(m.pools, i) == 0 { "Empty pool / a d to move" }
-        else { "a d select   x sow" }
+        else { "a d select   x sow (CPU replies)" }
     "PEBBLE SOW   ${status(m)}\n${banks}\n${grid}\n${m.note}\n${hint}"
 }
 
@@ -167,7 +202,7 @@ records : Model -> Str
 records = |m| {
     a = at(m.pools, 3)
     b = at(m.pools, 7)
-    "{\"turns\":${List.len(m.moves).to_str()},\"a_score\":${a.to_str()},\"b_score\":${b.to_str()},\"app_result\":{\"app_id\":\"pebble-sow\",\"result_kind\":\"match\",\"players\":[\"A\",\"B\"],\"outcome\":\"${m.outcome}\",\"summary\":\"${status(m)}\"}}"
+    "{\"turns\":${List.len(m.moves).to_str()},\"a_score\":${a.to_str()},\"b_score\":${b.to_str()},\"app_result\":{\"app_id\":\"pebble-sow\",\"result_kind\":\"match\",\"players\":[\"A\",\"CPU\"],\"outcome\":\"${m.outcome}\",\"summary\":\"${status(m)}\"}}"
 }
 
 # Two decimal digits per code. Replaying a canonical transcript also
@@ -207,22 +242,25 @@ restore = |text| {
 play : Str -> Model
 play = |keys| List.fold(Str.to_utf8(keys), init(0), |m, byte| update(m, 1, RocText.text_of([byte])))
 
-finish = play("xaxdxdxaxxdx")
+# Greedy line against the CPU: bank, then sow 2, 0, 1, 2. The CPU
+# captures its way to a 7-5 win; the match always terminates.
+finish = play("xdxaaxdxdx")
 
-expect finish.outcome == "A" and Str.contains(records(finish), "\"outcome\":\"A\"")
+expect finish.outcome == "B" and Str.contains(records(finish), "\"outcome\":\"B\"")
 expect update(finish, 1, "x") == finish and update(finish, 1, "reset") == init(0)
 expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}00") == init(0)
 expect restore("junk") == init(0) and restore("P19999") == init(0)
 expect update(init(0), 0, "x") == init(0) and update(init(0), 1, "tick") == init(0)
 
-# A sows five from the right pool, captures six plus the landing
-# pebble, and empties the row. The remaining two sweep to B.
-expect finish.pools == [0, 0, 0, 9, 0, 0, 0, 3] and List.len(finish.moves) == 7
+expect finish.pools == [0, 0, 0, 5, 0, 0, 0, 7] and List.len(finish.moves) == 7
 expect play("x").side == "A" and play("xx") == play("x")
-expect play("xax").pools == [0, 1, 4, 1, 2, 2, 2, 0]
+# After A sows the left pool the CPU banks last, earns a bonus
+# turn, and captures: both replies land before A moves again.
+expect play("xax").pools == [1, 2, 4, 1, 2, 0, 0, 2] and play("xax").side == "A"
+expect List.len(play("xdx").moves) == 3 and play("xdx").side == "A"
 expect {
-    before = play("xaxdxdxaxx")
-    before.pools == [0, 0, 5, 1, 0, 0, 5, 1] and restore(snapshot(before)) == before
+    before = play("xdx")
+    restore(snapshot(before)) == before
 }
 expect sow([0, 0, 0, 0, 0, 0, 0, 0], 6, 8, 7).pools == [2, 1, 1, 1, 1, 1, 1, 0]
 expect restore("P1010101") == init(0)
