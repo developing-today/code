@@ -23,110 +23,113 @@ use crate::unicode::is_format_char;
 /// the two-character sequence "dz") are returned whole.
 const fn prototype(c: char) -> Option<&'static str> {
     Some(match c {
-        // Cyrillic look-alikes of Latin letters (confusables.txt: each of
-        // these has a single-character Latin prototype).
-        '\u{0430}' => "a", // а CYRILLIC SMALL LETTER A
-        '\u{0410}' => "A", // А
-        '\u{0435}' => "e", // е
-        '\u{0415}' => "E", // Е
-        '\u{043E}' => "o", // о
-        '\u{041E}' => "O", // О
-        '\u{0440}' => "p", // р
-        '\u{0420}' => "P", // Р
-        '\u{0441}' => "c", // с
-        '\u{0421}' => "C", // С
-        '\u{0445}' => "x", // х
-        '\u{0425}' => "X", // Х
-        '\u{0443}' => "y", // у
-        '\u{0423}' => "Y", // У
-        '\u{0456}' => "i", // і CYRILLIC SMALL LETTER BYELORUSSIAN-UKRAINIAN I
-        '\u{0406}' => "I", // І
-        '\u{0458}' => "j", // ј CYRILLIC SMALL LETTER JE
-        '\u{0408}' => "J", // Ј
-        '\u{0455}' => "s", // ѕ CYRILLIC SMALL LETTER DZE
-        '\u{0405}' => "S", // Ѕ
-        '\u{04BB}' => "h", // һ CYRILLIC SMALL LETTER SHHA
-        '\u{0412}' => "B", // В CYRILLIC CAPITAL LETTER VE (looks like B)
-        '\u{041D}' => "H", // Н CYRILLIC CAPITAL LETTER EN (looks like H)
-        '\u{041C}' => "M", // М CYRILLIC CAPITAL LETTER EM (looks like M)
-        '\u{041A}' => "K", // К CYRILLIC CAPITAL LETTER KA (looks like K)
-        '\u{0422}' => "T", // Т CYRILLIC CAPITAL LETTER TE (looks like T)
-        // Greek look-alikes of Latin letters.
-        '\u{03BF}' => "o", // ο GREEK SMALL LETTER OMICRON
-        '\u{039F}' => "O", // Ο
-        '\u{03B1}' => "a", // α GREEK SMALL LETTER ALPHA (prototype in
+        // One arm per prototype: every look-alike of the same Latin
+        // letter is merged into a single arm. Sources, in the order the
+        // alternatives are listed: Cyrillic look-alikes
+        // (confusables.txt: each of these has a single-character Latin
+        // prototype), Greek look-alikes of Latin letters, then fullwidth
+        // forms, which fold to their ASCII prototypes.
+        '\u{0430}' // а CYRILLIC SMALL LETTER A
+        | '\u{03B1}' // α GREEK SMALL LETTER ALPHA (prototype in
         // confusables.txt is the mathematical alphanumeric; the petname
         // skeleton folds it to the plain Latin letter, which is the
         // comparison a name registry actually needs)
-        '\u{0391}' => "A", // Α
-        '\u{03B5}' => "e", // ε in its lunate form is a c/e look-alike;
+        | '\u{FF41}' => "a",
+        '\u{0410}' // А
+        | '\u{0391}' // Α
+        | '\u{FF21}' => "A",
+        '\u{0435}' // е
+        | '\u{03B5}' // ε in its lunate form is a c/e look-alike;
         // confusables.txt maps U+03F5 (lunate) to e; U+03B5 itself is
         // retained by the table, so it is not mapped here.
-        '\u{03F5}' => "e", // ϵ GREEK LUNATE EPSILON SYMBOL
-        '\u{03BD}' => "v", // ν GREEK SMALL LETTER NU
-        '\u{03C1}' => "p", // ρ GREEK SMALL LETTER RHO
-        '\u{03A1}' => "P", // Ρ
-        '\u{03C4}' => "t", // τ GREEK SMALL LETTER TAU (a Latin t
+        | '\u{03F5}' // ϵ GREEK LUNATE EPSILON SYMBOL
+        | '\u{FF45}' => "e",
+        '\u{0415}' // Е
+        | '\u{FF25}' => "E",
+        '\u{043E}' // о
+        | '\u{03BF}' // ο GREEK SMALL LETTER OMICRON
+        | '\u{FF4F}' => "o",
+        '\u{041E}' // О
+        | '\u{039F}' // Ο
+        | '\u{FF2F}' => "O",
+        '\u{0440}' // р
+        | '\u{03C1}' // ρ GREEK SMALL LETTER RHO
+        | '\u{FF50}' => "p",
+        '\u{0420}' // Р
+        | '\u{03A1}' // Ρ
+        | '\u{FF30}' => "P",
+        '\u{0441}' // с
+        | '\u{FF43}' => "c",
+        '\u{0421}' // С
+        | '\u{FF23}' => "C",
+        '\u{0445}' // х
+        | '\u{03C7}' // χ GREEK SMALL LETTER CHI
+        | '\u{FF58}' => "x",
+        '\u{0425}' // Х
+        | '\u{03A7}' // Χ
+        | '\u{FF38}' => "X",
+        '\u{0443}' // у
+        | '\u{FF59}' => "y",
+        '\u{0423}' // У
+        | '\u{FF39}' => "Y",
+        '\u{0456}' // і CYRILLIC SMALL LETTER BYELORUSSIAN-UKRAINIAN I
+        | '\u{03B9}' // ι GREEK SMALL LETTER IOTA
+        | '\u{FF49}' => "i",
+        '\u{0406}' // І
+        | '\u{0399}' // Ι
+        | '\u{FF29}' => "I",
+        '\u{0458}' // ј CYRILLIC SMALL LETTER JE
+        | '\u{FF4A}' => "j",
+        '\u{0408}' // Ј
+        | '\u{FF2A}' => "J",
+        '\u{0455}' // ѕ CYRILLIC SMALL LETTER DZE
+        | '\u{FF53}' => "s",
+        '\u{0405}' // Ѕ
+        | '\u{FF33}' => "S",
+        '\u{04BB}' // һ CYRILLIC SMALL LETTER SHHA
+        | '\u{FF48}' => "h",
+        '\u{0412}' // В CYRILLIC CAPITAL LETTER VE (looks like B)
+        | '\u{FF22}' => "B",
+        '\u{041D}' // Н CYRILLIC CAPITAL LETTER EN (looks like H)
+        | '\u{FF28}' => "H",
+        '\u{041C}' // М CYRILLIC CAPITAL LETTER EM (looks like M)
+        | '\u{FF2D}' => "M",
+        '\u{041A}' // К CYRILLIC CAPITAL LETTER KA (looks like K)
+        | '\u{039A}' // Κ
+        | '\u{FF2B}' => "K",
+        '\u{0422}' // Т CYRILLIC CAPITAL LETTER TE (looks like T)
+        | '\u{FF34}' => "T",
+        '\u{03BD}' // ν GREEK SMALL LETTER NU
+        | '\u{FF56}' => "v",
+        '\u{03C4}' // τ GREEK SMALL LETTER TAU (a Latin t
         // look-alike in confusables.txt)
-        '\u{03BA}' => "k", // κ GREEK SMALL LETTER KAPPA (mapped via its
+        | '\u{FF54}' => "t",
+        '\u{03BA}' // κ GREEK SMALL LETTER KAPPA (mapped via its
         // confusable relation to k in confusables.txt)
-        '\u{039A}' => "K", // Κ
-        '\u{03C7}' => "x", // χ GREEK SMALL LETTER CHI
-        '\u{03A7}' => "X", // Χ
-        '\u{03B9}' => "i", // ι GREEK SMALL LETTER IOTA
-        '\u{0399}' => "I", // Ι
-        // Fullwidth forms fold to their ASCII prototypes.
-        '\u{FF41}' => "a",
+        | '\u{FF4B}' => "k",
+        // Fullwidth forms with no Cyrillic or Greek twin above.
         '\u{FF42}' => "b",
-        '\u{FF43}' => "c",
         '\u{FF44}' => "d",
-        '\u{FF45}' => "e",
         '\u{FF46}' => "f",
         '\u{FF47}' => "g",
-        '\u{FF48}' => "h",
-        '\u{FF49}' => "i",
-        '\u{FF4A}' => "j",
-        '\u{FF4B}' => "k",
         '\u{FF4C}' => "l",
         '\u{FF4D}' => "m",
         '\u{FF4E}' => "n",
-        '\u{FF4F}' => "o",
-        '\u{FF50}' => "p",
         '\u{FF51}' => "q",
         '\u{FF52}' => "r",
-        '\u{FF53}' => "s",
-        '\u{FF54}' => "t",
         '\u{FF55}' => "u",
-        '\u{FF56}' => "v",
         '\u{FF57}' => "w",
-        '\u{FF58}' => "x",
-        '\u{FF59}' => "y",
         '\u{FF5A}' => "z",
-        '\u{FF21}' => "A",
-        '\u{FF22}' => "B",
-        '\u{FF23}' => "C",
         '\u{FF24}' => "D",
-        '\u{FF25}' => "E",
         '\u{FF26}' => "F",
         '\u{FF27}' => "G",
-        '\u{FF28}' => "H",
-        '\u{FF29}' => "I",
-        '\u{FF2A}' => "J",
-        '\u{FF2B}' => "K",
         '\u{FF2C}' => "L",
-        '\u{FF2D}' => "M",
         '\u{FF2E}' => "N",
-        '\u{FF2F}' => "O",
-        '\u{FF30}' => "P",
         '\u{FF31}' => "Q",
         '\u{FF32}' => "R",
-        '\u{FF33}' => "S",
-        '\u{FF34}' => "T",
         '\u{FF35}' => "U",
         '\u{FF36}' => "V",
         '\u{FF37}' => "W",
-        '\u{FF38}' => "X",
-        '\u{FF39}' => "Y",
         '\u{FF3A}' => "Z",
         '\u{FF10}' => "0",
         '\u{FF11}' => "1",
@@ -139,10 +142,10 @@ const fn prototype(c: char) -> Option<&'static str> {
         '\u{FF18}' => "8",
         '\u{FF19}' => "9",
         // Digit / letter look-alikes named by UTS #39's own examples.
-        '\u{01C5}' => "dz", // ǅ (multi-character prototype)
+        '\u{01C5}' // ǅ (multi-character prototype)
+        | '\u{01F2}' => "dz", // ǲ
         '\u{01C8}' => "lj", // ǈ
         '\u{01CB}' => "nj", // ǋ
-        '\u{01F2}' => "dz", // ǲ
         _ => return None,
     })
 }

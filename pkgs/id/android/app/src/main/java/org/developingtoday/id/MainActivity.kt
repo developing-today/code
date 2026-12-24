@@ -82,6 +82,9 @@ class MainActivity : Activity() {
     private var formInputs: List<FormInput> = emptyList()
     private var formBranches: List<FormBranch> = emptyList()
     private var formButtons: List<Button> = emptyList()
+    // The world's chat (#30232): the lines now shown, as their JSON text.
+    private var chatView: TextView? = null
+    private var shownChat: String? = null
     private var ndefStatusView: TextView? = null
     private var ndefPreviewView: TextView? = null
     private var ndefDetailsButton: Button? = null
@@ -110,6 +113,12 @@ class MainActivity : Activity() {
         }
         statusView = status
         surfaceView = surface
+        chatView = TextView(this).apply {
+            text = NO_CHAT
+            maxLines = CHAT_LINES_SHOWN
+            setPadding(12, 8, 12, 8)
+            contentDescription = "Chat in the live app"
+        }
         formPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -274,6 +283,24 @@ class MainActivity : Activity() {
             contentDescription = "Send text to the live app"
             setOnClickListener { sendTyped(typed, status) }
         }
+        // #30232: say something in the world's chat, beside the app.
+        val chatInput = EditText(this).apply {
+            hint = "Chat with the world"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setSingleLine(true)
+            contentDescription = "Chat message"
+        }
+        val chatSend = Button(this).apply {
+            text = "Chat"
+            isAllCaps = false
+            contentDescription = "Send the chat message"
+            setOnClickListener { sendChat(chatInput, status) }
+        }
+        val chatRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(chatInput, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(chatSend, LinearLayout.LayoutParams(-2, -2))
+        }
         surface.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ -> sendGrid(view as TextView) }
         // #29615 follow-up: the keys a terminal app reads that a phone
         // keyboard lacks, plus a paste of the clipboard's text.
@@ -325,6 +352,8 @@ class MainActivity : Activity() {
             addView(typed, LinearLayout.LayoutParams(-1, -2))
             addView(send, LinearLayout.LayoutParams(-1, -2))
             addView(keys, LinearLayout.LayoutParams(-1, -2))
+            addView(chatView, LinearLayout.LayoutParams(-1, -2))
+            addView(chatRow, LinearLayout.LayoutParams(-1, -2))
         }
         content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         // Fill the viewport: inside a ScrollView a weighted child is
@@ -513,6 +542,7 @@ class MainActivity : Activity() {
         surface.text = "Remote app surface\n\nWaiting for a contract-valid host view."
         shownStyled = null
         showForm(null)
+        showChat(null)
         poll(sessionId, status, surface)
     }
 
@@ -552,6 +582,7 @@ class MainActivity : Activity() {
                             }
                             sendGrid(surface)
                             showForm(snapshot.optJSONObject("form"))
+                            showChat(snapshot.optJSONArray("chat"))
                         }
                         "connecting" -> status.text = "Connecting to world host…"
                         // #26044: the native session lost its relay and is
@@ -589,6 +620,27 @@ class MainActivity : Activity() {
         surface.text = "Remote app surface\n\nConnect to a live app to view its screen."
         shownStyled = null
         showForm(null)
+        showChat(null)
+    }
+
+    /** Show the world's last chat lines, `who: text`, newest last. */
+    private fun showChat(lines: JSONArray?) {
+        val view = chatView ?: return
+        val key = lines?.toString()
+        if (key == shownChat) return
+        shownChat = key
+        view.text = formatChatLines(lines)
+    }
+
+    private fun sendChat(field: EditText, status: TextView) {
+        val native = bridge
+        val sessionId = activeSession
+        if (native == null || sessionId == null) {
+            status.text = "Connect to a live app before chatting."
+            return
+        }
+        // A refused line keeps its text; the next poll shows why.
+        if (native.nativeChat(sessionId, field.text.toString())) field.text.clear()
     }
 
     /**
@@ -894,6 +946,7 @@ class MainActivity : Activity() {
         surfaceView?.text = "Remote app surface\n\nConnect to a live app to view its screen."
         shownStyled = null
         showForm(null)
+        showChat(null)
         super.onStop()
     }
 
@@ -916,6 +969,17 @@ class MainActivity : Activity() {
         )
         // Alpha for a host 0xRRGGBB color.
         private const val OPAQUE: Int = -0x1000000
+        private const val NO_CHAT = "No chat yet."
+        private const val CHAT_LINES_SHOWN = 6
+
+        /** The last [CHAT_LINES_SHOWN] chat lines as `who: text`, or a placeholder. */
+        internal fun formatChatLines(lines: JSONArray?): String {
+            if (lines == null || lines.length() == 0) return NO_CHAT
+            val from = (lines.length() - CHAT_LINES_SHOWN).coerceAtLeast(0)
+            return (from until lines.length()).mapNotNull { i ->
+                lines.optJSONObject(i)?.let { "${it.optString("who")}: ${it.optString("text")}" }
+            }.joinToString("\n")
+        }
         private const val STATE_ADDRESS = "remoteDraftAddress"
         private const val STATE_WORLD = "remoteDraftWorld"
         private const val STATE_CAPABILITY_REQUIRED = "remoteDraftCapabilityRequired"

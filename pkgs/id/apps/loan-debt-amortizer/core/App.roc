@@ -85,8 +85,8 @@ init = |_seed| { loan: NoLoan, debts: [], budget: 0, start: Unset, showing: Sche
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| match Commands.read(raw, limit) {
-    TooLong => fail(model, "Use at most 512 bytes. Enter help for an example.")
-    Multiline => fail(model, "Enter one command at a time.")
+    TooLong => Commands.fail(model, "Use at most 512 bytes. Enter help for an example.")
+    Multiline => Commands.fail(model, "Enter one command at a time.")
     Help => { ..model, ok: Bool.True, message: help }
     Reset => init(0)
     Example => List.fold(
@@ -97,71 +97,65 @@ update = |model, _pid, raw| match Commands.read(raw, limit) {
     Submit(words) => apply(model, words)
 }
 
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
-
-done : Model, Str -> Model
-done = |model, message| { ..model, ok: Bool.True, message }
-
 apply : Model, List(Str) -> Model
 apply = |model, words| match words {
     ["loan", amount, rate_text, count] => match (money_of(amount), rate_of(rate_text), months_of(count)) {
-        (Err(e), _, _) => fail(model, e)
-        (_, Err(e), _) => fail(model, e)
-        (_, _, Err(e)) => fail(model, e)
+        (Err(e), _, _) => Commands.fail(model, e)
+        (_, Err(e), _) => Commands.fail(model, e)
+        (_, _, Err(e)) => Commands.fail(model, e)
         (Ok(principal), Ok(rate), Ok(months)) => {
             if principal == 0 {
-                fail(model, "Give the loan an amount above $0.")
+                Commands.fail(model, "Give the loan an amount above $0.")
             } else {
                 payment = payment_for({ principal, rate, months })
-                done({ ..model, loan: Loan({ principal, rate, months }), showing: Schedule }, "${money(principal)} at ${percent(rate)} APR over ${plural(months, "month")} costs ${money(payment)} a month.")
+                Commands.succeed({ ..model, loan: Loan({ principal, rate, months }), showing: Schedule }, "${money(principal)} at ${percent(rate)} APR over ${plural(months, "month")} costs ${money(payment)} a month.")
             }
         }
     }
     ["debt", name, amount, rate_text, low] => match (money_of(amount), rate_of(rate_text), money_of(low)) {
-        (Err(e), _, _) => fail(model, e)
-        (_, Err(e), _) => fail(model, e)
-        (_, _, Err(e)) => fail(model, e)
+        (Err(e), _, _) => Commands.fail(model, e)
+        (_, Err(e), _) => Commands.fail(model, e)
+        (_, _, Err(e)) => Commands.fail(model, e)
         (Ok(balance), Ok(rate), Ok(minimum)) => {
             replacing = List.any(model.debts, |d| d.name == name)
             if !valid_name(name) {
-                fail(model, "Name a debt with up to 24 letters, digits, - or _, like card.")
+                Commands.fail(model, "Name a debt with up to 24 letters, digits, - or _, like card.")
             } else if balance == 0 {
-                fail(model, "Give ${name} a balance above $0; drop ${name} removes a paid debt.")
+                Commands.fail(model, "Give ${name} a balance above $0; drop ${name} removes a paid debt.")
             } else if minimum == 0 {
-                fail(model, "Give ${name} a minimum payment above $0.")
+                Commands.fail(model, "Give ${name} a minimum payment above $0.")
             } else if !replacing and List.len(model.debts) >= max_debts {
-                fail(model, "This planner compares at most 12 debts.")
+                Commands.fail(model, "This planner compares at most 12 debts.")
             } else {
                 entry = { name, balance, rate, minimum }
                 debts = if replacing { List.map(model.debts, |d| if d.name == name { entry } else { d }) } else { List.append(model.debts, entry) }
                 verb = if replacing { "Updated" } else { "Added" }
-                done({ ..model, debts, showing: Payoff }, "${verb} ${name}: ${money(balance)} at ${percent(rate)} APR, minimum ${money(minimum)}.")
+                Commands.succeed({ ..model, debts, showing: Payoff }, "${verb} ${name}: ${money(balance)} at ${percent(rate)} APR, minimum ${money(minimum)}.")
             }
         }
     }
     ["drop", name] => {
         if List.any(model.debts, |d| d.name == name) {
-            done({ ..model, debts: List.keep_if(model.debts, |d| d.name != name), showing: Payoff }, "Dropped ${name}.")
+            Commands.succeed({ ..model, debts: List.keep_if(model.debts, |d| d.name != name), showing: Payoff }, "Dropped ${name}.")
         } else {
-            fail(model, no_debt(model, name))
+            Commands.fail(model, no_debt(model, name))
         }
     }
     ["budget", amount] => match money_of(amount) {
-        Err(e) => fail(model, e)
-        Ok(budget) => done({ ..model, budget, showing: Payoff }, "Budget ${money(budget)} a month for all debts together.")
+        Err(e) => Commands.fail(model, e)
+        Ok(budget) => Commands.succeed({ ..model, budget, showing: Payoff }, "Budget ${money(budget)} a month for all debts together.")
     }
-    ["start", "none"] => done({ ..model, start: Unset }, "Schedules count months without dates.")
+    ["start", "none"] => Commands.succeed({ ..model, start: Unset }, "Schedules count months without dates.")
     ["start", text] => match month_of(text) {
-        Ok(month) => done({ ..model, start: From(month) }, "The first payment is in ${month_label(month)}.")
-        Err(_) => fail(model, "Give start a month as YYYY-MM, like start 2027-01, or start none.")
+        Ok(month) => Commands.succeed({ ..model, start: From(month) }, "The first payment is in ${month_label(month)}.")
+        Err(_) => Commands.fail(model, "Give start a month as YYYY-MM, like start 2027-01, or start none.")
     }
     ["schedule"] => match model.loan {
-        NoLoan => fail(model, "There is no loan yet. Enter one like loan 1000 12% 12.")
-        Loan(_) => done({ ..model, showing: Schedule }, "Showing the loan schedule.")
+        NoLoan => Commands.fail(model, "There is no loan yet. Enter one like loan 1000 12% 12.")
+        Loan(_) => Commands.succeed({ ..model, showing: Schedule }, "Showing the loan schedule.")
     }
-    ["debts"] => done({ ..model, showing: Payoff }, "Showing the debt payoff comparison.")
-    _ => fail(model, help)
+    ["debts"] => Commands.succeed({ ..model, showing: Payoff }, "Showing the debt payoff comparison.")
+    _ => Commands.fail(model, help)
 }
 
 # --- Parsing ---

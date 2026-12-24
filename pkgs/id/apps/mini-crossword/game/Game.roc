@@ -731,7 +731,7 @@ records = |m| {
         RocJson.Object([
             { key: "app_id", value: RocJson.String(p.app_id) },
             { key: "title", value: RocJson.String(p.title) },
-            { key: "lines", value: RocJson.Array(List.map(p.lines, |ln| RocJson.String(ln))) },
+            { key: "lines", value: RocJson.from_strings(p.lines) },
             { key: "message", value: RocJson.String(p.message) },
             { key: "ok", value: RocJson.Bool(p.ok) },
             { key: "run_schema", value: RocJson.String("id.run/v1") },

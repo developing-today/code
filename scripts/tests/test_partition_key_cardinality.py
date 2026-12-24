@@ -4,7 +4,10 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from partition_key_cardinality import (  # noqa: E402
-    analyze_keys, TokenBucket, check_bucket)
+    analyze_keys,
+    TokenBucket,
+    check_bucket,
+)
 
 
 def codes(r):
@@ -26,8 +29,7 @@ class TestCardinality(unittest.TestCase):
 
     def test_low_cardinality_warns(self):
         keys = [f"k{i % 20}" for i in range(1000)]
-        self.assertIn("low-cardinality",
-                      codes(analyze_keys(keys, partitions=16)))
+        self.assertIn("low-cardinality", codes(analyze_keys(keys, partitions=16)))
 
     def test_empty_samples_error(self):
         self.assertIn("no-samples", codes(analyze_keys([], partitions=4)))
@@ -45,8 +47,9 @@ class TestCardinality(unittest.TestCase):
         self.assertEqual(admitted, 20)
 
     def test_bucket_over_budget_flagged(self):
-        f = check_bucket(refill_per_second=500, burst_seconds=5,
-                         partition_budget_per_second=200)
+        f = check_bucket(
+            refill_per_second=500, burst_seconds=5, partition_budget_per_second=200
+        )
         self.assertEqual(f[0]["code"], "bucket-exceeds-partition-budget")
 
     def test_bucket_invalid_params(self):

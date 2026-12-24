@@ -6,6 +6,7 @@ manifest, restore admission (generation + digest chain must verify before
 any payload byte is written), stale lock/FD hygiene decisions, and a
 compaction trigger. Host I/O wiring stays on the umbrella.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -36,9 +37,14 @@ def build_manifest(name: str, chunks: list[bytes], generation: int) -> dict:
         raise ValueError("unsafe payload name")
     if generation < 1:
         raise ValueError("generation must be >= 1")
-    return {"format": FORMAT, "name": name, "generation": generation,
-            "size": sum(len(c) for c in chunks), "chunks": len(chunks),
-            "chain": digest_chain(chunks)}
+    return {
+        "format": FORMAT,
+        "name": name,
+        "generation": generation,
+        "size": sum(len(c) for c in chunks),
+        "chunks": len(chunks),
+        "chain": digest_chain(chunks),
+    }
 
 
 def admit_restore(manifest: dict, chunks: list[bytes], current_generation: int) -> dict:
@@ -56,13 +62,20 @@ def admit_restore(manifest: dict, chunks: list[bytes], current_generation: int) 
             reasons.append("digest-chain")
     except ValueError:
         reasons.append("chunk-bound")
-    if not isinstance(manifest.get("generation"), int) or manifest["generation"] <= current_generation:
+    if (
+        not isinstance(manifest.get("generation"), int)
+        or manifest["generation"] <= current_generation
+    ):
         reasons.append("generation-not-newer")
     return {"admit": not reasons, "refusals": reasons}
 
 
-def stale_lock_decision(lock_age_s: float, pid_alive: bool, heartbeat_age_s: float,
-                        stale_after_s: float = 300.0) -> str:
+def stale_lock_decision(
+    lock_age_s: float,
+    pid_alive: bool,
+    heartbeat_age_s: float,
+    stale_after_s: float = 300.0,
+) -> str:
     """A lock is reclaimable only when its owner is dead AND heartbeat is
     stale; a live owner is never preempted however old the lock file is."""
     if pid_alive:
@@ -72,8 +85,12 @@ def stale_lock_decision(lock_age_s: float, pid_alive: bool, heartbeat_age_s: flo
     return "wait-owner-maybe-restarting"
 
 
-def compaction_due(live_bytes: int, dead_bytes: int, min_dead_ratio: float = 0.5,
-                   min_total: int = 1 << 20) -> bool:
+def compaction_due(
+    live_bytes: int,
+    dead_bytes: int,
+    min_dead_ratio: float = 0.5,
+    min_total: int = 1 << 20,
+) -> bool:
     total = live_bytes + dead_bytes
     return total >= min_total and total > 0 and dead_bytes / total >= min_dead_ratio
 

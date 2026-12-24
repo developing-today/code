@@ -12,7 +12,8 @@ body {
 main {
   max-width: 46rem;
   margin: auto;
-  padding: clamp(1rem, 4vw, 2rem);
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
   overflow-wrap: anywhere;
 }
 h1 {
@@ -26,6 +27,22 @@ p {
 a,
 summary {
   color: #83edd4;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+.replay-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+.replay-nav a {
+  padding-inline: 0.6rem;
+  border: 1px solid #354b5f;
+  border-radius: 0.55rem;
+  text-decoration: none;
+  font-weight: 600;
 }
 button,
 summary,

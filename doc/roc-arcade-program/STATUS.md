@@ -1,7 +1,7 @@
 # ROC Arcade, Utilities & Launchpad Program — Status Ledger
 
-**Branch:** `feat/roc-arcade-wave12-shallow-upgrades-and-closure` (Waves 0–11 merged to `main`)  
-**Last updated:** 2026-12-23 (All Waves 0–12 complete; Epic `#28315` and child issues `#28316`–`#28324` closed)
+**Branch:** `main` (reconciled at `f0e7197f4`; Waves 0–12 originally closed on `feat/roc-arcade-wave12-shallow-upgrades-and-closure`)  
+**Last updated:** 2026-12-24 (Metrics refreshed at `f0e7197f4`; Epic `#28315` and child issues `#28316`–`#28324` closed)
 
 ## Wave Checklist
 
@@ -20,20 +20,24 @@
 | **Wave 9**  | 4 new BBS/indie games, 148-app 8-host parity sweep, `id-sprites` zero-dep classification (`#28317`, `#28318`, `#28319`, `#28322`)               | `done` | PR [#29332](https://github.com/developing-today/code/pull/29332) merged (`86bfe57859`); `ember-engine-idle`, `brass-lantern-if`, `archivists-conspiracy`, `lexicon-ledger` (**4/4** census OK); **148** pure apps upgraded to 8 hosts; **77/77** policy OK          |
 | **Wave 10** | 8 new mobile casual & classic arcade/abstract 8-platform games (`#28316`, `#28320`)                                                             | `done` | PR [#29344](https://github.com/developing-today/code/pull/29344) merged (`436291236f`); `orb-merge`, `prism-match`, `daily-lexicon`, `arc-sling`, `cage-sudoku`, `riichi-mahjong`, `chain-blobs`, `stix-slice` (**8/8** census OK)                                  |
 | **Wave 11** | 5 new ID-Graph-native & async multiplayer 8-platform games + manifest genre sync (`#28321`)                                                     | `done` | PR [#29355](https://github.com/developing-today/code/pull/29355) merged (`1611d1072a`); `heirloom-bazaar`, `vaultbreak`, `bloodline-ascent`, `ghost-armada`, `diplomacy-at-dawn` (**5/5** census OK); **371/371** manifests verified                                |
-| **Wave 12** | Upgrade all **22** remaining `<260 LOC` playable Roc apps (4 games + 18 utilities/tools/shells) & close `#28323` and Epic `#28315`              | `done` | **22/22** census OK (**715–1,352 LOC** each; **0** playable Roc apps `<260 LOC`); all 5 `--check` scripts, `roc_package_import_policy.py` (**77** pkgs), `test_app_roster.py` (**25/25**), `test_roc_kit_catalog.py` (**23/23**), Node tests (**86/86**) pass       |
+| **Wave 12** | Upgrade all **22** remaining `<260 LOC` playable Roc apps (4 games + 18 utilities/tools/shells) & close `#28323` and Epic `#28315`              | `done` | **22/22** census OK (**715–1,352 LOC** each; **0** apps `<250` raw lines at `roc_app_census.py` threshold); historical Wave 12 ledger — see live `2026-12-24` metrics below for `orbit-sweep` and `rain-diver` (258 raw lines)                                       |
 
-## Final Verified Metrics
+## Final Verified Metrics (Refreshed `2026-12-24` at `f0e7197f4`)
 
-| Metric                                                                  |  Baseline |                                               Final |
-| ----------------------------------------------------------------------- | --------: | --------------------------------------------------: |
-| `pkgs/id/apps/` manifests (`app-roster.md`)                             |       285 |                         **370** (at `80994018a997`) |
-| Packaged Store entries (`packaged.json`, incl. `notes-wall`)            |       286 |                           **369** (367 Roc modules) |
-| `pkgs/id/packages/` `id-*` Roc libraries                                |        37 |         **77** (71/71 zero-dep classified, 0 fails) |
-| Full 8-platform apps (`world/web/stdio/html/gopher/gemini/telnet/ssh`)  | ~12 games |                                             **312** |
-| Playable Roc apps `<260 LOC` (excl. 2 non-Roc services & `quiet-march`) |        47 |                                               **0** |
-| Apps declaring `graph` / `graph.read`                                   |         2 |                                              **32** |
-| Apps declaring `players`                                                |         8 |                                              **10** |
-| Pinned Super cabinets (`cabinet-registry.mjs`)                          |       296 |             **379** (0 moved, strictly append-only) |
-| Bespoke mini arcade cabinet SVG icons                                   |         0 | **384** app SVGs (15 built-ins) + **64** genre SVGs |
-| Enriched apps in `app-metadata.json` (`featured`: 48)                   |         0 |                    **371** (371 manifests verified) |
-| Verified headless Chrome screenshots                                    |         0 | **5** (`doc/roc-arcade-program/media/screenshots/`) |
+| Metric                                                                  |  Baseline |                                             Verified (`2026-12-24`) |
+| ----------------------------------------------------------------------- | --------: | ------------------------------------------------------------------: |
+| `pkgs/id/apps/` manifests (`app-roster.md`)                             |       285 |                       **375** (`app_roster.py --check` `2a6922bc7632`) |
+| Packaged Store entries (`packaged.json`, incl. `notes-wall`)            |       286 |                     **376** (374 Roc modules + 2 non-Roc services) |
+| `pkgs/id/packages/` `id-*` Roc libraries                                |        37 |          **78** (`71` zero-dependency, `7` external, `0` violations) |
+| Full 8-platform apps (`world/web/stdio/html/gopher/gemini/telnet/ssh`)  | ~12 games |                **318** (`55` 3-platform, `2` services w/ empty list) |
+| Playable Roc apps `<260` raw lines (`<250` census `thin_apps`: **0**)   |        47 | **2** (`orbit-sweep`: 258 raw / 213 code; `rain-diver`: 258 raw / 221 code) |
+| Apps declaring `graph` / `graph.read`                                   |         2 |                                                               **32** |
+| Apps declaring `players`                                                |         8 |                                                               **10** |
+| Pinned Super cabinets (`cabinet-registry.mjs`)                          |       296 |        **386** (`sync_cabinet_registry.py --check`, append-only) |
+| Bespoke mini arcade cabinet SVG icons                                   |         0 | **389** app SVGs (15 built-ins) + **64** genre SVGs (`393` files on disk) |
+| Enriched apps in `app-metadata.json` (`qualityTier: "featured"`: 48)    |         0 |        **376** (`enrich_app_metadata.py --check`, 376 manifests) |
+| Verified headless Chrome screenshots                                    |         0 |                **5** (`doc/roc-arcade-program/media/screenshots/`) |
+
+> **LOC threshold & census snapshot note (`2026-12-24`):**
+> - `pkgs/id/scripts/roc_app_census.py` counts raw `splitlines()` across `*.roc` files and flags `thin_apps` at **`<250` raw lines** (currently **0** apps). At **`<260` raw lines**, **2** apps match (`orbit-sweep` and `rain-diver`, both `258` raw lines). At **`<260` non-blank, non-comment code lines**, **34** apps fall below the threshold (`quiet-march` is `364` raw / `281` code lines).
+> - `doc/roc-arcade-program/CENSUS.json` and `CENSUS.md` remain a **historical Wave 4 snapshot** (`293` apps / `43` packages, `0` failed) and have **not** been regenerated at `f0e7197f4`. Regenerate when running full Roc builds with `python3 pkgs/id/scripts/roc_app_census.py --write`.

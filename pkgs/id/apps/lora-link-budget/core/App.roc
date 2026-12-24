@@ -80,84 +80,78 @@ stdio_view = |model| Panel.text(panel(model))
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
-arg : List(Str), U64 -> Str
-arg = |args, index| Commands.arg(args, index)
-
 init : U64 -> Model
 init = |_seed| { set: Bool.False, tx: 0, gain_tx: 0, gain_rx: 0, sens: 0, freq: 0, dist: 0, loss: 0, fade: 0, message: help, ok: Bool.True }
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| Commands.dispatch(model, raw, 200, "Free space ignores terrain, the Earth's curve and obstacles, so real ranges are far shorter; keep the Fresnel zone clear and add a fade margin. ${help}", { reset: init, example: |_m| apply(apply(init(0), ["link", "14", "2", "2", "-137", "915"]), ["distance", "10"]), apply })
 
-fail : Model, Str -> Model
-fail = |model, message| { ..model, ok: Bool.False, message }
-
 apply : Model, List(Str) -> Model
 apply = |model, words| {
-    command = arg(words, 0)
+    command = Commands.arg(words, 0)
     count = List.len(words)
     if command == "link" and count == 6 {
         link(model, words)
     } else if !model.set and (command == "distance" or command == "loss" or command == "fade") {
-        fail(model, "Enter the radio first, such as link 14 2 2 -137 915.")
+        Commands.fail(model, "Enter the radio first, such as link 14 2 2 -137 915.")
     } else if command == "distance" and count == 2 {
-        match decimal(arg(words, 1), 3) {
+        match decimal(Commands.arg(words, 1), 3) {
             Ok(m) => if m < 1 or m > 10000000 {
-                fail(model, "Use a distance from 0.001 to 10000 km.")
+                Commands.fail(model, "Use a distance from 0.001 to 10000 km.")
             } else {
                 { ..model, dist: I64.to_u64_wrap(m), ok: Bool.True, message: "Path length set to ${km(I64.to_u64_wrap(m))}." }
             }
-            Err(_) => fail(model, "Write the distance in km with up to three decimals, such as distance 2.5.")
+            Err(_) => Commands.fail(model, "Write the distance in km with up to three decimals, such as distance 2.5.")
         }
     } else if command == "loss" and count == 2 {
-        match decimal(arg(words, 1), 1) {
+        match decimal(Commands.arg(words, 1), 1) {
             Ok(t) => if t < 0 or t > 500 {
-                fail(model, "Use a cable and connector loss from 0 to 50 dB.")
+                Commands.fail(model, "Use a cable and connector loss from 0 to 50 dB.")
             } else {
                 { ..model, loss: t, ok: Bool.True, message: "Losses set to ${tenth_text(t)} dB." }
             }
-            Err(_) => fail(model, "Write the loss in dB with up to one decimal, such as loss 1.5.")
+            Err(_) => Commands.fail(model, "Write the loss in dB with up to one decimal, such as loss 1.5.")
         }
     } else if command == "fade" and count == 2 {
-        match decimal(arg(words, 1), 1) {
+        match decimal(Commands.arg(words, 1), 1) {
             Ok(t) => if t < 0 or t > 500 {
-                fail(model, "Use a fade margin from 0 to 50 dB.")
+                Commands.fail(model, "Use a fade margin from 0 to 50 dB.")
             } else {
                 { ..model, fade: t, ok: Bool.True, message: "Fade margin set to ${tenth_text(t)} dB." }
             }
-            Err(_) => fail(model, "Write the fade margin in dB with up to one decimal, such as fade 10.")
+            Err(_) => Commands.fail(model, "Write the fade margin in dB with up to one decimal, such as fade 10.")
         }
     } else {
-        fail(model, help)
+        Commands.fail(model, help)
     }
 }
 
 link : Model, List(Str) -> Model
 link = |model, words| {
-    values = List.map([1, 2, 3, 4], |i| decimal(arg(words, i), 1))
+    values = List.map([1, 2, 3, 4], |i| decimal(Commands.arg(words, i), 1))
     tx = List.get(values, 0) ?? Err(Bad)
     gain_tx = List.get(values, 1) ?? Err(Bad)
     gain_rx = List.get(values, 2) ?? Err(Bad)
     sens = List.get(values, 3) ?? Err(Bad)
-    freq = decimal(arg(words, 5), 3)
+    freq = decimal(Commands.arg(words, 5), 3)
     match tx {
-        Err(_) => fail(model, "Write the transmit power in dBm with up to one decimal, such as 14 or 20.5.")
+        Err(_) => Commands.fail(model, "Write the transmit power in dBm with up to one decimal, such as 14 or 20.5.")
         Ok(t) => match gain_tx {
-            Err(_) => fail(model, "Write the transmit antenna gain in dBi with up to one decimal, such as 2.")
+            Err(_) => Commands.fail(model, "Write the transmit antenna gain in dBi with up to one decimal, such as 2.")
             Ok(g1) => match gain_rx {
-                Err(_) => fail(model, "Write the receive antenna gain in dBi with up to one decimal, such as 2.")
+                Err(_) => Commands.fail(model, "Write the receive antenna gain in dBi with up to one decimal, such as 2.")
                 Ok(g2) => match sens {
-                    Err(_) => fail(model, "Write the receiver sensitivity in dBm with up to one decimal, such as -137.")
+                    Err(_) => Commands.fail(model, "Write the receiver sensitivity in dBm with up to one decimal, such as -137.")
                     Ok(s) => match freq {
-                        Err(_) => fail(model, "Write the frequency in MHz with up to three decimals, such as 915 or 868.1.")
+                        Err(_) => Commands.fail(model, "Write the frequency in MHz with up to three decimals, such as 915 or 868.1.")
                         Ok(f) => if t < -300 or t > 400 {
-                            fail(model, "Use a transmit power from -30 to 40 dBm.")
+                            Commands.fail(model, "Use a transmit power from -30 to 40 dBm.")
                         } else if g1 < -100 or g1 > 400 or g2 < -100 or g2 > 400 {
-                            fail(model, "Use antenna gains from -10 to 40 dBi.")
+                            Commands.fail(model, "Use antenna gains from -10 to 40 dBi.")
                         } else if s < -1500 or s > 0 {
-                            fail(model, "Use a receiver sensitivity from -150 to 0 dBm.")
+                            Commands.fail(model, "Use a receiver sensitivity from -150 to 0 dBm.")
                         } else if f < 1000 or f > 100000000 {
-                            fail(model, "Use a frequency from 1 MHz to 100000 MHz.")
+                            Commands.fail(model, "Use a frequency from 1 MHz to 100000 MHz.")
                         } else {
                             { ..model, set: Bool.True, tx: t, gain_tx: g1, gain_rx: g2, sens: s, freq: I64.to_u64_wrap(f), ok: Bool.True, message: "Radio set. Add distance, loss or fade to see more." }
                         }

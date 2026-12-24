@@ -38,11 +38,25 @@ The module exposes two polymorphic row/slot types:
 
 ## Commitments
 
-`HiddenView.commit(salt, payload, hash)` publishes a digest of a secret
-payload (a deck order, a placement) before play; `verify_commitment`
-checks the reveal. The caller supplies the hash — id-hash
-`Sha256.digest_bytes` fits the `List(U8) -> List(U8)` shape — so this
-package stays zero-dependency. Salt and payload are length-prefixed
-before hashing, so shifting bytes across the salt/payload boundary
-cannot forge a reveal. Keep the salt unpredictable and secret until
-reveal; an empty salt commits to a guessable payload.
+`HiddenView.commit(salt, payload, hash)` publishes a `Commitment`
+(`{ digest : List(U8), salt : List(U8) }`) for a secret payload (a deck
+order, a placement) before play; `HiddenView.verify_commitment` checks
+the reveal. The caller supplies the hash — id-hash `Sha256.digest_bytes`
+fits the `List(U8) -> List(U8)` shape — so this package stays
+zero-dependency. Salt and payload are length-prefixed (8-byte
+little-endian each via `HiddenView.length_prefix` and
+`HiddenView.frame_commitment`) before hashing, so shifting bytes across
+the salt/payload boundary cannot forge a reveal. Keep the salt
+unpredictable and secret until reveal; an empty salt commits to a
+guessable payload.
+
+New callers should prefer `HiddenView.commit_checked(salt, payload, hash)`,
+which refuses salts shorter than 16 bytes (`Err(SaltTooShort)`), and
+`HiddenView.reveal(commitment, payload, hash)`, which returns
+`Ok(payload)` only when `verify_commitment` succeeds and
+`Err(RevealMismatch)` otherwise. For whole-table rounds,
+`HiddenView.commit_checked_all(entries, hash)` commits every seat
+atomically (returning `Err(SaltTooShort)` if any seat's salt falls
+below 16 bytes), and `HiddenView.reveal_all(commitments, payloads, hash)`
+verifies every seat in order (returning `Err(RevealMismatch)` on a
+count mismatch or any failing seat without partial reveals).
