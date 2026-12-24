@@ -37,7 +37,7 @@ export function summarizeWipLanes(
   projectPool: ProjectPoolItem[] = [],
   config: WipCapConfig = WIP_CAPS,
 ): WipLaneSummary[] {
-  const visible = applyBoardDonePolicy(board).filter((item) => item.status !== "done");
+  const visible = applyBoardDonePolicy(board);
   const poolByRef = new Map(projectPool.map((item) => [item.ref, item]));
   const lanes = new Map<string, { items: BoardItem[]; projects: Map<string, number>; epics: Map<string, number> }>();
   for (const lane of Object.keys(config.laneCaps)) {
@@ -45,6 +45,8 @@ export function summarizeWipLanes(
   }
 
   for (const item of visible) {
+    // Done items remain visible history on the board, but do not count as WIP.
+    if (item.status === "done") continue;
     const lane = item.status === "to-do" ? "to-do" : item.status;
     const summary = lanes.get(lane) ?? {
       items: [] as BoardItem[],
