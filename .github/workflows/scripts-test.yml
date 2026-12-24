@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run pg-bootstrap/basic-auth/job-disruption/pprof tests (#27267 #27220 #27214 #27197 lane-FQ)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_cluster_bootstrap_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_basic_auth_strict.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_job_disruption_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_pprof_extension_guard.py' -v
+          python3 scripts/pg_cluster_bootstrap_audit.py
+          python3 scripts/http_basic_auth_strict.py
+          python3 scripts/k8s_job_disruption_policy.py
+          python3 scripts/otel_pprof_extension_guard.py
       - name: Run fs-scoped/keyset-cursor/journal-pure/media-manifest tests (#21498 #21519 #22001 #22032 lane-FM)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_fs_scoped_policy.py' -v
