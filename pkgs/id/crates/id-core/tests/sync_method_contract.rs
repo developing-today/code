@@ -9,7 +9,7 @@ use id_core::sync_method::{
     Answer, CROSSOVER_PER_THOUSAND, Estimate, LogAndRange, LogSyncOnly, Request, SyncMethod,
     SyncSupport, choose,
 };
-use iroh_blobs::Hash;
+use p2panda_core::Hash;
 
 #[test]
 fn sync_method_choose_respects_crossover_and_first_sync() {
@@ -26,14 +26,15 @@ fn sync_method_choose_respects_crossover_and_first_sync() {
         last_completed_sync_ms: Some(1_000),
     };
     assert_ne!(choose(&small_diff), choose(&large_diff));
-    assert!(LogAndRange.supports_range());
-    assert!(!LogSyncOnly.supports_range());
+    assert!(LogAndRange.supports(SyncMethod::Range));
+    assert!(!LogSyncOnly.supports(SyncMethod::Range));
+    assert!(LogSyncOnly.supports(SyncMethod::Log));
 }
 
 #[test]
 fn sync_method_request_and_answer_json_round_trip() {
     let req = Request {
-        topic: Hash::new(b"world-topic"),
+        topic: Hash::digest(b"world-topic"),
         method: SyncMethod::Range,
     };
     let req_json = serde_json::to_string(&req).expect("serialize request");

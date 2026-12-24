@@ -6,7 +6,7 @@ use p2panda_core::Hash;
 #[test]
 fn auth_id_display_distinguishes_key_and_group_variants() {
     let key_id = AuthId::Key([0xabu8; 32]);
-    let group_hash = Hash::new(b"group-alpha");
+    let group_hash = Hash::digest(b"group-alpha");
     let group_id = AuthId::Group(group_hash);
 
     assert_ne!(key_id, group_id);
@@ -17,8 +17,8 @@ fn auth_id_display_distinguishes_key_and_group_variants() {
 #[test]
 fn membership_tracks_non_auth_causal_events_and_dependencies() {
     let mut m = Membership::new();
-    let e1 = Hash::new(b"event-1");
-    let e2 = Hash::new(b"event-2");
+    let e1 = Hash::digest(b"event-1");
+    let e2 = Hash::digest(b"event-2");
 
     let r1 = m
         .receive(CausalEvent {
@@ -39,5 +39,11 @@ fn membership_tracks_non_auth_causal_events_and_dependencies() {
         })
         .unwrap();
     assert_eq!(r2.len(), 1);
-    assert_eq!(m.dependencies(&e2), Some(&[e1][..]));
+    // Current contract (membership/layer.rs, `dependencies` doc + the
+    // non-auth branch of `decide`): `dependencies` returns the auth frontier
+    // derived for a decided *membership operation* only; the stored `after`
+    // of an event is never used as a dependency, and non-auth (Role::Other)
+    // events are indexed without recording auth dependencies. Production's
+    // own layer tests pin the same None for non-auth/undecided events.
+    assert_eq!(m.dependencies(&e2), None);
 }

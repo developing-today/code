@@ -36,15 +36,21 @@ fn residency_evaluate_unscoped_allows_without_evidence() {
         valid: true,
         revoked: false,
     };
-    assert_eq!(evaluate(&Scope::Unscoped, &[hop], &verifier, 100), Decision::Allow);
+    assert_eq!(evaluate(&Scope::Unscoped, &[hop], 100, &verifier), Decision::Allow);
     assert_eq!(Plane::ALL.len(), 4);
 }
 
 #[test]
 fn residency_evaluate_scoped_enforces_evidence_and_expiry() {
-    let policy = Policy::new(["ca-1".to_owned()])
+    // Current contract (residency.rs Policy::new doc): a default policy
+    // requires evidence for EVERY plane, so a single-plane scenario must
+    // narrow `required` to the plane it exercises — the same pattern
+    // production's own residency tests use (`p.required =
+    // [Plane::Storage].into()`).
+    let mut policy = Policy::new(["ca-1".to_owned()])
         .allow(Plane::Storage, &["EU"], &["store-eu"])
         .trust_evidence_source(Plane::Storage, "attestor-v1");
+    policy.required = [Plane::Storage].into();
     let scope = Scope::Scoped(policy);
     let verifier = StaticVerifier {
         valid: true,
@@ -57,7 +63,7 @@ fn residency_evaluate_scoped_enforces_evidence_and_expiry() {
         evidence: None,
     };
     assert_eq!(
-        evaluate(&scope, &[missing_hop], &verifier, 500),
+        evaluate(&scope, &[missing_hop], 500, &verifier),
         Decision::Deny(vec![DenyReason::NoEvidence(Plane::Storage)])
     );
 
@@ -76,9 +82,9 @@ fn residency_evaluate_scoped_enforces_evidence_and_expiry() {
         resource: ResourceId("store-eu".to_owned()),
         evidence: Some(&evidence),
     };
-    assert_eq!(evaluate(&scope, &[valid_hop.clone()], &verifier, 500), Decision::Allow);
+    assert_eq!(evaluate(&scope, &[valid_hop.clone()], 500, &verifier), Decision::Allow);
     assert_eq!(
-        evaluate(&scope, &[valid_hop], &verifier, 1_001),
+        evaluate(&scope, &[valid_hop], 1_001, &verifier),
         Decision::Deny(vec![DenyReason::Expired(Plane::Storage)])
     );
 }

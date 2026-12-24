@@ -8,7 +8,7 @@
 use id_core::location_ref::{
     DriveLocator, LaptopLocator, LocationError, LocationRef, LocatorKind, R2Locator, TypedLocator,
 };
-use id_core::stream_record::NamespaceId;
+use id_core::namespace_definition::NamespaceId;
 
 #[test]
 fn typed_locators_validate_and_round_trip_tagged_strings() {
@@ -43,7 +43,9 @@ fn typed_locators_validate_and_round_trip_tagged_strings() {
 #[test]
 fn location_ref_requires_non_empty_tenant_scope() {
     let r2 = TypedLocator::from(R2Locator::new("acct", "bkt", "obj").expect("r2"));
-    let ns = NamespaceId::from_bytes([0x55u8; 32]);
+    // LocationRef takes the namespace_definition::NamespaceId (a validated
+    // name, NamespaceId::new), not the stream_record::NamespaceId ([u8; 32]).
+    let ns = NamespaceId::new("main").expect("valid namespace");
 
     let loc_ref = LocationRef::new(r2.clone(), ns, "tenant-alpha").expect("valid location ref");
     assert_eq!(loc_ref.kind(), LocatorKind::R2);
