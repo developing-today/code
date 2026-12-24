@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run override-ledger/origin-socket/close-authority/seat-recycle guard tests (#18342 #17145 #10136 #27581 lane-HM)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_override_ledger_gate.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_origin_socket_watchdog.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_close_authority_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_seat_recycle_guard.py' -v
+          python3 scripts/override_ledger_gate.py
+          python3 scripts/origin_socket_watchdog.py
+          python3 scripts/close_authority_guard.py
+          python3 scripts/seat_recycle_guard.py
       - name: Run typed-handoff/wearable-tile/gui-presenter/notebook-supervisor tests (#22595 #22596 #22770 #22798 lane-HO)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_typed_handoff_policy.py' -v
