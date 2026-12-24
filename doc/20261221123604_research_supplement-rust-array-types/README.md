@@ -2,8 +2,8 @@
 
 - **Track / Cells**: Track D (`D652-D654`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *Array types -- The Rust Reference*, <https://doc.rust-lang.org/reference/types/array.html>
-- **Related Reference Chapters**: *Types* (<https://doc.rust-lang.org/reference/types.html>), *Slice types* (<https://doc.rust-lang.org/reference/types/slice.html>)
+- **Primary Source**: _Array types -- The Rust Reference_, <https://doc.rust-lang.org/reference/types/array.html>
+- **Related Reference Chapters**: _Types_ (<https://doc.rust-lang.org/reference/types.html>), _Slice types_ (<https://doc.rust-lang.org/reference/types/slice.html>)
 
 ## 1. Syntax & Static Length Semantics (`[type.array]`)
 

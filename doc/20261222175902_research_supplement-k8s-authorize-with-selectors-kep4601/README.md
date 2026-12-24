@@ -9,7 +9,7 @@
 
 ## 1. Motivation, Lifecycle, and Non-Goals (F724)
 
-Kubernetes SIG-Auth `KEP-4601` (*Authorize with Selectors*) extends the Kubernetes authorization pipeline so authorizers can inspect **field selectors** and **label selectors** attached to API requests (primarily `list`, `watch`, and `deletecollection`) rather than making all-or-nothing decisions across an entire resource collection.
+Kubernetes SIG-Auth `KEP-4601` (_Authorize with Selectors_) extends the Kubernetes authorization pipeline so authorizers can inspect **field selectors** and **label selectors** attached to API requests (primarily `list`, `watch`, and `deletecollection`) rather than making all-or-nothing decisions across an entire resource collection.
 
 - **Graduation Timeline**: Introduced as Alpha in Kubernetes `v1.31`, promoted to Beta in `v1.32` under the `AuthorizeWithSelectors` and `AuthorizeNodeWithSelectors` feature gates, and graduated to Stable in `v1.34`.
 - **Explicit Non-Goals**:
@@ -44,6 +44,7 @@ Kubernetes SIG-Auth `KEP-4601` (*Authorize with Selectors*) extends the Kubernet
   - Operators diagnosing latency regressions can isolate whether webhook latency or CEL `matchConditions` using selector functions accounts for added authorization overhead.
 
 ## 4. Engineering Takeaways for Authorization Specs
+
 - **Always Fail Closed on Unknown Scopes**: When adding narrowing predicates (selectors, tenant filters, field masks) to an authorization contract, older evaluators must interpret the request as requesting full-collection access.
 - **Validate Verb-Predicate Coupling Early**: Strip or ignore query predicates on verbs where the API contract forbids them before constructing authorization attributes.
 - **Memoize Expensive Parsing Lazily**: Cache parsed selector ASTs and errors thread-safely on the request attribute object so multi-authorizer chains parse at most once.

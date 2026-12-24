@@ -80,7 +80,7 @@ Decimal := {}.{
 scaled : Str, Str, U64 -> Try(U64, [InvalidScale, InvalidNumber, Precision, Overflow])
 scaled = |whole, fraction, places| {
     n = Str.count_utf8_bytes(fraction)
-    if whole == "" {
+    if whole == "" or !all_ascii_digits(whole) or !all_ascii_digits(fraction) {
         Err(InvalidNumber)
     } else if n > places {
         Err(Precision)
@@ -92,6 +92,9 @@ scaled = |whole, fraction, places| {
         else { Ok(parsed.value) }
     }
 }
+
+all_ascii_digits : Str -> Bool
+all_ascii_digits = |text| List.all(Str.to_utf8(text), |byte| byte >= 48 and byte <= 57)
 
 zeros : U64 -> Str
 zeros = |count| Str.join_with(List.repeat("0", count), "")
@@ -122,6 +125,8 @@ expect Decimal.parse("12.34", 2) == Ok(1234)
 expect Decimal.parse("12", 2) == Ok(1200)
 expect Decimal.parse("0.05", 2) == Ok(5)
 expect Decimal.parse("12.345", 2) == Err(Precision)
+expect Decimal.parse("12.abc", 2) == Err(InvalidNumber)
+expect Decimal.parse("ab.123", 2) == Err(InvalidNumber)
 expect Decimal.parse("12.", 2) == Err(InvalidNumber)
 expect Decimal.parse("1", 20) == Err(InvalidScale)
 expect Decimal.format(1234, 2) == Ok("12.34")

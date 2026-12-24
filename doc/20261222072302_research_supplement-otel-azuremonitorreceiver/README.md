@@ -38,15 +38,15 @@ receivers:
 
 ### 2.1 Key Configuration Parameters
 
-| Field | Default | Semantics |
-| :--- | :--- | :--- |
-| `authentication` | `service_principal` | Auth mode: `service_principal` (`tenant_id`/`client_id`/`client_secret`), `workload_identity`, or `default` (`DefaultAzureCredential` / Managed Identity). |
-| `subscription_ids` | Required | One or more Azure subscription UUIDs to discover and scrape. |
-| `cloud` | `AzureCloud` | Target Azure cloud environment (`AzureCloud`, `AzureUSGovernment`, `AzureChinaCloud`). |
-| `resource_groups` / `services` | All | Allowlists restricting ARM discovery to specific resource groups and Azure resource provider types. |
-| `cache_resources` | `86400` (24h) | Seconds to cache discovered ARM resource inventories, reducing ARM read-API quota burn. |
-| `maximum_number_of_metrics_in_a_call` | `20` | Azure Monitor API hard limit on comma-separated metric names per single `metrics` REST request (max 20). |
-| `append_tags_as_attributes` | `[]` | Specific Azure resource tag keys (or `["*"]`) promoted to OpenTelemetry resource attributes. |
+| Field                                 | Default             | Semantics                                                                                                                                                  |
+| :------------------------------------ | :------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `authentication`                      | `service_principal` | Auth mode: `service_principal` (`tenant_id`/`client_id`/`client_secret`), `workload_identity`, or `default` (`DefaultAzureCredential` / Managed Identity). |
+| `subscription_ids`                    | Required            | One or more Azure subscription UUIDs to discover and scrape.                                                                                               |
+| `cloud`                               | `AzureCloud`        | Target Azure cloud environment (`AzureCloud`, `AzureUSGovernment`, `AzureChinaCloud`).                                                                     |
+| `resource_groups` / `services`        | All                 | Allowlists restricting ARM discovery to specific resource groups and Azure resource provider types.                                                        |
+| `cache_resources`                     | `86400` (24h)       | Seconds to cache discovered ARM resource inventories, reducing ARM read-API quota burn.                                                                    |
+| `maximum_number_of_metrics_in_a_call` | `20`                | Azure Monitor API hard limit on comma-separated metric names per single `metrics` REST request (max 20).                                                   |
+| `append_tags_as_attributes`           | `[]`                | Specific Azure resource tag keys (or `["*"]`) promoted to OpenTelemetry resource attributes.                                                               |
 
 ## 3. Metric Naming, Aggregations, and Resource Attributes
 

@@ -16,11 +16,11 @@ In Rust, subtyping is implicit and may occur at any point during type checking o
 
 Variance describes how subtyping of a generic parameter `T` (or lifetime `'a`) propagates through a type constructor `F<T>`:
 
-| Variance | Rule (given `T <: U`) | Typical Rust Examples |
-| --- | --- | --- |
-| **Covariant** | `F<T> <: F<U>` (subtyping passes through) | `&'a T` (over `'a` and `T`), `*const T`, `Box<T>`, `Vec<T>`, `fn() -> T` |
-| **Contravariant** | `F<U> <: F<T>` (subtyping reverses) | `fn(T) -> ()` (argument positions) |
-| **Invariant** | No subtyping relation derived | `&'a mut T` (over `T`), `*mut T`, `UnsafeCell<T>`, `Cell<T>` |
+| Variance          | Rule (given `T <: U`)                     | Typical Rust Examples                                                    |
+| ----------------- | ----------------------------------------- | ------------------------------------------------------------------------ |
+| **Covariant**     | `F<T> <: F<U>` (subtyping passes through) | `&'a T` (over `'a` and `T`), `*const T`, `Box<T>`, `Vec<T>`, `fn() -> T` |
+| **Contravariant** | `F<U> <: F<T>` (subtyping reverses)       | `fn(T) -> ()` (argument positions)                                       |
+| **Invariant**     | No subtyping relation derived             | `&'a mut T` (over `T`), `*mut T`, `UnsafeCell<T>`, `Cell<T>`             |
 
 For `fn(&'middle ()) -> &'middle ()`, argument and return positions are evaluated independently: the argument position is contravariant (can extend `'middle` to `'static`) while the return position is covariant (can shrink `'middle` to `'short`), so `fn(&'middle ()) -> &'middle ()` is a subtype of `fn(&'static ()) -> &'short ()`.
 

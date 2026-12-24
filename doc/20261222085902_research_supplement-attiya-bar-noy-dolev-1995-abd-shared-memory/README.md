@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b531` (`offset-producer-seat`, Track A, cells `A706-A708`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Hagit Attiya, Amotz Bar-Noy, and Danny Dolev, "Sharing Memory Robustly in Message-Passing Systems", *Journal of the ACM (JACM)*, Vol. 42, No. 1, January 1995, pp. 124-142 (`https://dl.acm.org/doi/10.1145/200836.200869`)
+- **Primary Source**: Hagit Attiya, Amotz Bar-Noy, and Danny Dolev, "Sharing Memory Robustly in Message-Passing Systems", _Journal of the ACM (JACM)_, Vol. 42, No. 1, January 1995, pp. 124-142 (`https://dl.acm.org/doi/10.1145/200836.200869`)
 
 ## 1. Core Thesis and Significance
 
@@ -30,14 +30,14 @@ Suppose a writer crashes partway through its Write Phase after updating only 1 o
 
 ## 3. Resilience Bound and Cost Profile
 
-| Property | ABD Guarantee |
-| --- | --- |
-| Fault Model | Asynchronous message-passing, crash-stop failures |
-| Resilience Threshold | Optimal $f < n/2$ ($n \ge 2f + 1$) |
-| Consistency | Linearizable (atomic) read/write registers |
-| Liveness | Wait-free (every non-faulty client completes regardless of other clients crashing) |
-| SWMR Round Trips | Write: 1 RTT; Read: 2 RTTs (Read + Write-Back) |
-| MWMR Round Trips | Write: 2 RTTs (Query + Write); Read: 2 RTTs (Read + Write-Back) |
+| Property             | ABD Guarantee                                                                      |
+| -------------------- | ---------------------------------------------------------------------------------- |
+| Fault Model          | Asynchronous message-passing, crash-stop failures                                  |
+| Resilience Threshold | Optimal $f < n/2$ ($n \ge 2f + 1$)                                                 |
+| Consistency          | Linearizable (atomic) read/write registers                                         |
+| Liveness             | Wait-free (every non-faulty client completes regardless of other clients crashing) |
+| SWMR Round Trips     | Write: 1 RTT; Read: 2 RTTs (Read + Write-Back)                                     |
+| MWMR Round Trips     | Write: 2 RTTs (Query + Write); Read: 2 RTTs (Read + Write-Back)                    |
 
 ## 4. Modern Systems Relevance
 

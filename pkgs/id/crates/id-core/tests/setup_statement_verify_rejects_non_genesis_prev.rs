@@ -11,7 +11,8 @@ use id_core::setup_statement::{
 fn verify_setup_rejects_non_null_prev() {
     let key = SigningKey::from_bytes(&[41u8; 32]);
     let id = key.verifying_key().to_bytes();
-    let codes = GeneratedRecoveryCodes::from_entropy(&id, |slot| [slot.index() + 40; RECOVERY_SEED_LEN]);
+    let codes =
+        GeneratedRecoveryCodes::from_entropy(&id, |slot| [slot.index() + 40; RECOVERY_SEED_LEN]);
     let day = AdvisoryDay::from_published(SECONDS_PER_DAY * 20_004).unwrap();
 
     let set = RecoverySet::genesis(id, &codes, day);

@@ -16,14 +16,14 @@
 
 ## 2. Polling Configuration and SNMP Protocol Support
 
-| Parameter | Default | Description |
-| --- | --- | --- |
-| `collection_interval` | `10s` | Interval between SNMP scrape cycles |
-| `timeout` | `5s` | Per-request SNMP timeout |
-| `initial_delay` | `0s` | Delay before the first scrape cycle |
-| `version` | `v2c` | SNMP protocol version (`v1`, `v2c`, or `v3`) |
-| `community` | `public` | Community string for `v1` and `v2c` |
-| `max_repetitions` | `25` | `GETBULK` max-repetitions count for `v2c` and `v3` |
+| Parameter             | Default  | Description                                        |
+| --------------------- | -------- | -------------------------------------------------- |
+| `collection_interval` | `10s`    | Interval between SNMP scrape cycles                |
+| `timeout`             | `5s`     | Per-request SNMP timeout                           |
+| `initial_delay`       | `0s`     | Delay before the first scrape cycle                |
+| `version`             | `v2c`    | SNMP protocol version (`v1`, `v2c`, or `v3`)       |
+| `community`           | `public` | Community string for `v1` and `v2c`                |
+| `max_repetitions`     | `25`     | `GETBULK` max-repetitions count for `v2c` and `v3` |
 
 ### SNMPv3 User-Based Security Model (USM) Options
 

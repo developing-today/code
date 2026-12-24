@@ -7,7 +7,7 @@
 
 ## Overview
 
-Edsger W. Dijkstra's May 1968 paper in *Communications of the ACM* (Vol. 11,
+Edsger W. Dijkstra's May 1968 paper in _Communications of the ACM_ (Vol. 11,
 Issue 5) described the Technische Hogeschool Eindhoven ("THE")
 multiprogramming operating system. Rather than building a monolithic kernel
 with cyclic dependencies, Dijkstra structured the OS as a strict hierarchy of

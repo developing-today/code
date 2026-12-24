@@ -63,7 +63,7 @@ node realms/pack-hollow.mjs "$dest"
 cp realms/{vale-game.mjs,vale-walk.mjs,vale-land.mjs,vale-art.mjs,vale-rules.mjs,vale-peers.mjs,vale.css,vale-look.mjs,vale-look.css,vale-bonds.mjs,vale-plots.mjs,vale-social.mjs,vale-circuit.mjs} "$dest/realms/"
 cp realms/{expedition.html,trail.css,trail.mjs,cavern.mjs} ../id/apps/loomdeep/trail/trail.wasm "$dest/realms/"
 cp realms/{index.html,style.css,app.mjs,map-art.mjs,party.mjs,party-engine.mjs,party.css,journeys.mjs,journeys.css} ../id/apps/loomdeep/realm/realm.wasm "$dest/realms/"
-cp store/pairing-recovery.mjs "$dest/realms/"
+cp store/pairing-recovery.mjs store/device-id.mjs "$dest/realms/"
 sed 's|fetch("./auth"|fetch("/try/store/auth"|; s/Sign in to publish/Sign in to play/' store/account.mjs >"$dest/realms/account.mjs"
 wall=../id/examples/tutorials/notes-wall/web
 bash "$wall/build.sh"
@@ -120,6 +120,8 @@ cp reach/wake-worker.mjs "$dest/reach/"
 node_modules/.bin/esbuild "$dest/reach/wake-worker.mjs" --bundle --format=esm --outfile="$stage/wake-validator.mjs"
 mv "$stage/wake-validator.mjs" "$dest/reach/wake-worker.mjs"
 node test/catalog-runtime.mjs "$dest"
+# Play each app: none may crash, lose its save, or be too heavy to compile.
+node test/play-catalog.mjs "$dest"
 # Publish only the allowlisted files, and only after all builds succeed.
 rm -rf -- built/try
 mkdir -p built

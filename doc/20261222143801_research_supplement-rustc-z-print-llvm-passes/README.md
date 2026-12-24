@@ -4,7 +4,7 @@
 - **Track / Cells**: Track I (`I715-I717`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - The Rust Unstable Book, *`print-llvm-passes`*: <https://doc.rust-lang.org/beta/unstable-book/compiler-flags/print-llvm-passes.html>
+  - The Rust Unstable Book, _`print-llvm-passes`_: <https://doc.rust-lang.org/beta/unstable-book/compiler-flags/print-llvm-passes.html>
   - `rustc_session::options` reference: <https://doc.rust-lang.org/beta/nightly-rustc/src/rustc_session/options.rs.html>
 
 ## 1. Purpose and Behavior
@@ -40,5 +40,5 @@ cargo +nightly rustc --release -- -C codegen-units=1 -Z print-llvm-passes
 
 ## 5. Primary References
 
-- The Rust Unstable Book, *`print-llvm-passes`*: <https://doc.rust-lang.org/beta/unstable-book/compiler-flags/print-llvm-passes.html>
+- The Rust Unstable Book, _`print-llvm-passes`_: <https://doc.rust-lang.org/beta/unstable-book/compiler-flags/print-llvm-passes.html>
 - `rustc_session` compiler options source: <https://doc.rust-lang.org/beta/nightly-rustc/src/rustc_session/options.rs.html>

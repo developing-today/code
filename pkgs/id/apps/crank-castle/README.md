@@ -3,19 +3,19 @@
 Rescue the chimes across the clocktower. Two local players guide Amber and Blue on a shared sliding floor. Catch both rings on every floor before the beat limit runs out.
 
 | Clocksmith | Wind left | Brake | Wind right | Hook | Coil grapple |
-| --- | --- | --- | --- | --- | --- |
-| Amber | A | S | D | X | W |
-| Blue | J | K | L | M | I |
+| ---------- | --------- | ----- | ---------- | ---- | ------------ |
+| Amber      | A         | S     | D          | X    | W            |
+| Blue       | J         | K     | L          | M    | I            |
 
 The first command starts the clock. Each beat lasts 1.2 seconds. On line hosts, send `tick` (or `time.tick`) to resolve one beat. Each player has one order slot; their latest command before the beat replaces their previous one. Single-letter orders accept uppercase or lowercase.
 
 ## Modes
 
-| Mode | Command | Floors | Beat Limit | Par | Starting Coils | Modifiers |
-| --- | --- | --- | --- | --- | --- | --- |
-| Classic | `classic` / `mode 0` | 5 | 45 | 24 | 3 | Steady gear (original puzzle) |
-| Clockwork | `clockwork` / `mode 1` | 6 | 52 | 30 | 2 | Escapement Drift (`->` / `<-`) |
-| Master | `master` / `mode 2` | 7 | 56 | 36 | 1 | Drift + Heavy gears |
+| Mode      | Command                | Floors | Beat Limit | Par | Starting Coils | Modifiers                      |
+| --------- | ---------------------- | ------ | ---------- | --- | -------------- | ------------------------------ |
+| Classic   | `classic` / `mode 0`   | 5      | 45         | 24  | 3              | Steady gear (original puzzle)  |
+| Clockwork | `clockwork` / `mode 1` | 6      | 52         | 30  | 2              | Escapement Drift (`->` / `<-`) |
+| Master    | `master` / `mode 2`    | 7      | 56         | 36  | 1              | Drift + Heavy gears            |
 
 Use `mode` to cycle to the next tower.
 
@@ -48,6 +48,13 @@ Use `mode` to cycle to the next tower.
 ## Saves & Compatibility
 
 Canonical saves use `CC2<mode>:<undos>:<retries>:<tape><a><b>` (strictly validated; malformed saves fall back to `init(0)`). Legacy `CC1` Classic saves are also accepted by `restore`.
+
+## Platforms & Manifest
+
+Declared in `app.toml` (`id = "crank-castle"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/crank-castle`):
+
+- **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/crank-castle-web.wasm`), and `roc-stdio` (`stdio/main.roc`).
+- **Surface & capabilities:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick:1200` while active and returns `{}` when idle or over).
 
 ## Verified Playthrough Routes
 

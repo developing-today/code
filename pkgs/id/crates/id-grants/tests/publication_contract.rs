@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use id_grants::publication::{
-    ClassLevel, DiscoveryMode, PublishError, PublishRequest, Publications, ShareId,
-    UNLISTED_LABEL, UNPUBLISH_NOTICE,
+    ClassLevel, DiscoveryMode, Publications, PublishError, PublishRequest, ShareId, UNLISTED_LABEL,
+    UNPUBLISH_NOTICE,
 };
 use id_grants::{Duration, GrantSet, Scope};
 

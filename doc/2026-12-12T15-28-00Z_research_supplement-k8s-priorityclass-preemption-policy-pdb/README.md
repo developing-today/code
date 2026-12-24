@@ -18,12 +18,12 @@ stateful or latency-sensitive workloads.
 
 ## 2. `PriorityClass` Fields & `preemptionPolicy: Never` (`F85`)
 
-| Field / Policy | Behavior | Typical Use Case |
-| --- | --- | --- |
-| **`value`** | 32-bit integer (`<= 1,000,000,000` for user-defined classes; higher values reserved for system-critical classes) | Separate control-plane/critical services, standard production workloads, and batch/best-effort jobs |
-| **`preemptionPolicy: PreemptLowerPriority`** (default) | Scheduler may evict lower-priority Pods on a node so this Pod can schedule | Latency-sensitive APIs, ingress controllers, cluster telemetry/security agents |
-| **`preemptionPolicy: Never`** | Pod jumps ahead of lower-priority pending Pods in the scheduling queue, but **never** evicts running Pods | Batch/ML/data-science jobs that should claim freed capacity first without discarding in-progress work |
-| **`globalDefault: true`** | Applied automatically to Pods that omit `priorityClassName` (at most one per cluster) | Baseline tier for unannotated workloads |
+| Field / Policy                                         | Behavior                                                                                                         | Typical Use Case                                                                                      |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **`value`**                                            | 32-bit integer (`<= 1,000,000,000` for user-defined classes; higher values reserved for system-critical classes) | Separate control-plane/critical services, standard production workloads, and batch/best-effort jobs   |
+| **`preemptionPolicy: PreemptLowerPriority`** (default) | Scheduler may evict lower-priority Pods on a node so this Pod can schedule                                       | Latency-sensitive APIs, ingress controllers, cluster telemetry/security agents                        |
+| **`preemptionPolicy: Never`**                          | Pod jumps ahead of lower-priority pending Pods in the scheduling queue, but **never** evicts running Pods        | Batch/ML/data-science jobs that should claim freed capacity first without discarding in-progress work |
+| **`globalDefault: true`**                              | Applied automatically to Pods that omit `priorityClassName` (at most one per cluster)                            | Baseline tier for unannotated workloads                                                               |
 
 ## 3. Preemption Interaction with `PodDisruptionBudget` (`F86`)
 

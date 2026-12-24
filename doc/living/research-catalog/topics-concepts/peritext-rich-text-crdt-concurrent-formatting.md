@@ -29,23 +29,23 @@ Per the [Ink & Switch Peritext paper](https://www.inkandswitch.com/peritext/):
    - Orthogonal marks (Alice bolds `"fox"`, Bob italicizes `"fox"`) both remain active in the character's active op-set → `"fox"` becomes **bold italic**.
    - Conflicting marks on the same attribute (e.g., two different highlight colors, or Alice unbolds `"fox jumped"` while Bob concurrently bolds `"jumped"`) are resolved deterministically by Lamport timestamp / causal ordering over the active op-set at each character.
 3. **Boundary Expansion Rules**: Typing at the edge of a span behaves differently by mark type:
-   - **Bold / Italic**: Expanding at the *end* boundary (typing right after a bold word continues in bold) but not before the *start* boundary—matching Microsoft Word, Google Docs, and Apple Pages behavior.
+   - **Bold / Italic**: Expanding at the _end_ boundary (typing right after a bold word continues in bold) but not before the _start_ boundary—matching Microsoft Word, Google Docs, and Apple Pages behavior.
    - **Links / Comments**: Non-expanding on both boundaries so typing after a hyperlink does not accidentally extend the URL ([Peritext](https://www.inkandswitch.com/peritext/), [Collaborative Rich Text Analysis, Sep 2026](https://holtwick.de/blog/collaborative-rich-text)).
 4. **Avoiding Inline-Control-Character Anomalies**: Embedding start/end formatting tokens directly into the text CRDT (as earlier Markdown-like or inline-marker approaches did) produces broken interleaving when two users concurrently bold overlapping ranges (`"The fox"` and `"fox jumped"`). Peritext's active op-set sweep eliminates these unmatched-tag anomalies and makes version diffs straightforward.
 
 ## 3. Peritext (Automerge / Loro) vs. Yjs `Y.XmlFragment` vs. ProseMirror Central OT
 
-| Dimension | Peritext (Automerge / Loro) | Yjs (`y-prosemirror`) | Central OT (`prosemirror-collab`) |
-|---|---|---|---|
-| **Offline / P2P Merge** | First-class, deterministic convergence | First-class, fast in-memory | Requires central authority to rebase |
-| **Overlapping Concurrent Marks** | Clean active op-set sweep; no unmatched tags | Known edge-case anomalies on overlapping bold/unbold | Serialized by server step order |
-| **Boundary Expansion Config** | Per-mark-type (`before`/`after`/`both`/`none`) | Implicit in `Y.Text` attributes | Handled locally by editor before rebase |
-| **ProseMirror Binding Maturity** | `@automerge/prosemirror` is beta; schema subset | `y-prosemirror` is widely deployed | First-party ProseMirror reference |
+| Dimension                        | Peritext (Automerge / Loro)                     | Yjs (`y-prosemirror`)                                | Central OT (`prosemirror-collab`)       |
+| -------------------------------- | ----------------------------------------------- | ---------------------------------------------------- | --------------------------------------- |
+| **Offline / P2P Merge**          | First-class, deterministic convergence          | First-class, fast in-memory                          | Requires central authority to rebase    |
+| **Overlapping Concurrent Marks** | Clean active op-set sweep; no unmatched tags    | Known edge-case anomalies on overlapping bold/unbold | Serialized by server step order         |
+| **Boundary Expansion Config**    | Per-mark-type (`before`/`after`/`both`/`none`)  | Implicit in `Y.Text` attributes                      | Handled locally by editor before rebase |
+| **ProseMirror Binding Maturity** | `@automerge/prosemirror` is beta; schema subset | `y-prosemirror` is widely deployed                   | First-party ProseMirror reference       |
 
 ## 4. Failure Modes & Integration Gotchas
 
 1. **Tombstone-Boundary Ambiguity**: As noted in the [Peritext paper](https://www.inkandswitch.com/peritext/), if a mark boundary is anchored to a deleted character (tombstone) and another user concurrently inserts text at that exact position, the new text can land on either side of the tombstone, occasionally producing unexpected formatting that requires manual touch-up.
-2. **ProseMirror Schema Subset Constraint**: `@automerge/prosemirror` ([GitHub](https://github.com/automerge/automerge-prosemirror)) requires using a specific ProseMirror schema subset mapped to Automerge's rich-text schema and initializing ProseMirror *from* an already-loaded `DocHandle` via `init(handle, ["text"])`; arbitrary nested custom ProseMirror block nodes (tables, complex callouts) need explicit block-marker encoding.
+2. **ProseMirror Schema Subset Constraint**: `@automerge/prosemirror` ([GitHub](https://github.com/automerge/automerge-prosemirror)) requires using a specific ProseMirror schema subset mapped to Automerge's rich-text schema and initializing ProseMirror _from_ an already-loaded `DocHandle` via `init(handle, ["text"])`; arbitrary nested custom ProseMirror block nodes (tables, complex callouts) need explicit block-marker encoding.
 3. **Undo/Redo Scope**: Standard ProseMirror `history()` undoes remote edits if wired naively; collaborative rich-text requires CRDT-aware local-only undo managers.
 
 ## 5. Cross-Platform, Wasm & Android Implications

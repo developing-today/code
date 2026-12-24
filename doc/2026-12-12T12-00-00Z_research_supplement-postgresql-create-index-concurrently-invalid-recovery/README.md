@@ -17,15 +17,16 @@ indexes) that migration pipelines must handle explicitly.
 
 ## 2. Execution Phases & Behavioral Differences (`H76`)
 
-| Aspect | Standard `CREATE INDEX` | `CREATE INDEX CONCURRENTLY` |
-| --- | --- | --- |
-| **Write Locking** | Acquires `SHARE` lock (blocks all writes) | Allows concurrent `INSERT`/`UPDATE`/`DELETE` throughout the build |
-| **Transaction Blocks** | Allowed inside `BEGIN ... COMMIT` | **Forbidden** inside a transaction block (must run outside `BEGIN`/`COMMIT`) |
-| **Table Scans & Waits** | Single table scan | Two table scans plus waits for transactions holding snapshots predating each scan to terminate |
-| **Failure Mode** | Clean rollback; no leftover index | Leaves an **`INVALID`** index behind (ignored by queries, but still incurs write-update overhead) |
-| **Unique Index Caveat** | Enforced atomically at commit | Uniqueness constraint starts enforcing at the **second scan** -- and an `INVALID` unique index left by a second-scan failure continues enforcing uniqueness |
+| Aspect                  | Standard `CREATE INDEX`                   | `CREATE INDEX CONCURRENTLY`                                                                                                                                 |
+| ----------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Write Locking**       | Acquires `SHARE` lock (blocks all writes) | Allows concurrent `INSERT`/`UPDATE`/`DELETE` throughout the build                                                                                           |
+| **Transaction Blocks**  | Allowed inside `BEGIN ... COMMIT`         | **Forbidden** inside a transaction block (must run outside `BEGIN`/`COMMIT`)                                                                                |
+| **Table Scans & Waits** | Single table scan                         | Two table scans plus waits for transactions holding snapshots predating each scan to terminate                                                              |
+| **Failure Mode**        | Clean rollback; no leftover index         | Leaves an **`INVALID`** index behind (ignored by queries, but still incurs write-update overhead)                                                           |
+| **Unique Index Caveat** | Enforced atomically at commit             | Uniqueness constraint starts enforcing at the **second scan** -- and an `INVALID` unique index left by a second-scan failure continues enforcing uniqueness |
 
 Primary references:
+
 - PostgreSQL Official Documentation -- `CREATE INDEX` (`CONCURRENTLY`, Two-Scan Waits, `INVALID` Indexes): https://www.postgresql.org/docs/current/sql-createindex.html
 
 ## 3. Production Migration Pitfalls (`H77`)
@@ -50,7 +51,7 @@ Primary references:
    outside transaction blocks.
 2. **Verify `pg_index.indisvalid = true` After Every Concurrent Index
    Migration**: Fail deployment pipelines and clean up via `DROP INDEX
-   CONCURRENTLY` or `REINDEX INDEX CONCURRENTLY` whenever an `INVALID` index
+CONCURRENTLY` or `REINDEX INDEX CONCURRENTLY` whenever an `INVALID` index
    appears.
 3. **Never Run Concurrent Index Builds While Long Snapshots Are Active**: Check
    `pg_stat_activity` for long-running queries or `idle in transaction`

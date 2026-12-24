@@ -17,9 +17,11 @@ impl GopherAppDriver for EchoGopherApp {
 
 #[test]
 fn gopher_dot_stuffing_dispatch_and_rendering() {
-    let stuffed = dot_stuff_gopher_text("hello
+    let stuffed = dot_stuff_gopher_text(
+        "hello
 .leading
-world");
+world",
+    );
     assert!(stuffed.contains("..leading"));
 
     let reg = GopherRegistry::new();

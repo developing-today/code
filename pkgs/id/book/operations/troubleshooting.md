@@ -24,11 +24,11 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Manual removal** is the fallback when automatic reclaim cannot run: a non-Unix platform, a lock that is not valid `ServeInfo` JSON, or a copied lock whose recorded `pid` names an unrelated live process. Stop or prevent concurrent serve starts, confirm that no process owns this data directory (the recorded `pid` is not the owner), then delete only `.iroh-serve.lock` and leave `.iroh-serve.lock.guard` in place. Do not delete the lock while a serve owns the directory: the owner still holds the store, and a second serve would then fail on the store's single-opener lock instead.
 
-## The gossip topic is not the one in `--help` (CLI-6)
+## The gossip topic is not the one in `--help` (CLI-6, resolved)
 
-**Symptom.** A node does not discover the peers it was expected to discover, or two nodes started with no topic flags do not meet, and the operator's reading of `--help` says both used the default topic `id-peer-discovery-v1`.
+**Symptom.** A node does not discover the peers it was expected to discover, or two nodes started with no topic flags do not meet, even though both builds list the same fallback topic `id-peer-discovery-v1` in `--help`.
 
-**Cause.** `--help` presents the hardcoded constants as the defaults: topic `id-peer-discovery-v1`, secret `id-public-discovery-v1`. The operative default normally comes first from the embedded `defaults.json` (keys `topic`, `topic_secret`, `bootstrap`, `web_bindings`, and a `mode` of `append` or `replace`). The constants are the fallback, used when the file supplies nothing or when `--no-default-topic` is passed. Two builds with different embedded defaults files therefore start on different topics while both `--help` outputs read the same.
+**Cause.** Current `--help` describes the hardcoded constants (`id-peer-discovery-v1` and `id-public-discovery-v1`) as the fallback (disagreement CLI-6, resolved in `crates/id-cli/src/cli/mod.rs`), though older builds presented them as the default. The operative default comes first from the embedded `defaults.json` (7 keys: `bootstrap`, `topic`, `topic_secret`, `web_bindings`, `relay`, `gossip`, and `mode` of `append` or `replace`). The constants are used only when the file supplies neither or when `--no-default-topic` is passed. Two builds with different embedded defaults files therefore start on different topics while both `--help` outputs read the same.
 
 **Fix.** Compare the defaults source, not the help text: `id --version` prints the provenance line naming the defaults file hash and mode in force. Pass `--topic <TOPIC>` (and `--topic-secret <SECRET>` where a secret is in use) explicitly on every node that must meet, or pass `--no-default-topic` on all of them to force the hardcoded constants on all of them. The same file-first rule applies to bootstrap peers (`--no-default-bootstrap` ignores the file's list) and to web bindings. Full precedence is in [Configuration and environment](../reference/configuration.md).
 
@@ -76,7 +76,7 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 **Symptom.** Run locally, the hosted Worker returns 503 with the error `jurisdiction_unavailable` for a request that is fully valid in every other respect.
 
-**Cause.** By design. Local workerd does not implement jurisdiction restrictions, and the Worker fails closed rather than serve a request whose jurisdiction it cannot enforce. The package is a local-only scaffold: its config authorises `wrangler dev` and tests, and no production deployment. Every other `UserDO` route also runs a common guard — routing context present, runtime jurisdiction matching, and the persisted binding and jurisdiction matching the first routed request that bound them — and fails closed when any leg fails.
+**Cause.** By design. Local `workerd` does not implement jurisdiction restrictions, and the Worker fails closed rather than serve a request whose jurisdiction it cannot enforce. The local `wrangler.toml` remains fail-closed for `wrangler dev` and tests; declarative production deployment uses `wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml` (#27686). Every other `UserDO` route also runs a common guard — routing context present, runtime jurisdiction matching, and the persisted binding and jurisdiction matching the first routed request that bound them — and fails closed when any leg fails.
 
 **Fix.** None locally, and none needed: 503 `jurisdiction_unavailable` from a local run is the correct answer, not an outage to clear. There is no flag in the package that turns jurisdiction enforcement off. What the hosted edition is and is not today is stated in [Running a node: serve, worlds and the hosted edition](services.md) and [The hosted Worker API](../reference/hosted-worker.md).
 
@@ -90,10 +90,10 @@ The `id` binary's exit contract, because half of scripting against it goes wrong
 
 ## Quick checks before filing anything
 
-| Check                                       | What it settles                                                                               |
-| ------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `id --version` prints two lines             | The binary is a current-source build, and the second line names the defaults source in force. |
-| `id walk --help` exists                     | The binary is not one of the old store builds (CLI-4).                                        |
+| Check                                       | What it settles                                                                                                          |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `id --version` prints two lines             | The binary is a current-source build, and the second line names the defaults source in force.                            |
+| `id walk --help` exists                     | The binary is not one of the old store builds (CLI-4).                                                                   |
 | The data directory holds `.iroh-serve.lock` | A serve owns that directory now, or a stale lock outlived its process (automatic Unix reclaim / manual fallback, above). |
-| `id world journal check <DIR>` exits `0`    | That world's journal is valid and readable by this binary.                                    |
-| Exit code is `2`                            | The command line itself was rejected; fix the flags before investigating the node.            |
+| `id world journal check <DIR>` exits `0`    | That world's journal is valid and readable by this binary.                                                               |
+| Exit code is `2`                            | The command line itself was rejected; fix the flags before investigating the node.                                       |

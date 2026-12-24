@@ -11,7 +11,7 @@ This supplement synthesizes [RFC 9110: HTTP Semantics](https://datatracker.ietf.
 
 ## 2. `Content-Language`: Intended Audience Metadata (`E217`)
 
-- **Audience, not exhaustive content inventory (Section 8.5)**: RFC 9110 defines `Content-Language` as describing the natural language(s) of the *intended audience* for the representation. A technical document intended for English-speaking readers that quotes French phrases still targets an English audience (`Content-Language: en`), whereas a bilingual manual intended for both English and French readers can list multiple BCP 47 language tags.
+- **Audience, not exhaustive content inventory (Section 8.5)**: RFC 9110 defines `Content-Language` as describing the natural language(s) of the _intended audience_ for the representation. A technical document intended for English-speaking readers that quotes French phrases still targets an English audience (`Content-Language: en`), whereas a bilingual manual intended for both English and French readers can list multiple BCP 47 language tags.
 - **Strict tag syntax**: Unlike `Accept-Language`, `Content-Language` carries concrete BCP 47 language tags (per RFC 5646) rather than wildcard language ranges.
 
 ## 3. `Accept-Language`: Language Ranges & Quality Weights (`E218`)

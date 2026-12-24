@@ -13,13 +13,13 @@ In PostgreSQL (Section 53.13 in PostgreSQL 19 documentation), the system view `p
 
 Per `Table 53.13. pg_indexes Columns`, `pg_indexes` exposes five columns:
 
-| Column | Type | Catalog Reference | Description |
-| --- | --- | --- | --- |
-| `schemaname` | `name` | `pg_namespace.nspname` | Name of schema containing the table and index. |
-| `tablename` | `name` | `pg_class.relname` | Name of the table the index belongs to. |
-| `indexname` | `name` | `pg_class.relname` | Name of the index. |
+| Column       | Type   | Catalog Reference       | Description                                                                     |
+| ------------ | ------ | ----------------------- | ------------------------------------------------------------------------------- |
+| `schemaname` | `name` | `pg_namespace.nspname`  | Name of schema containing the table and index.                                  |
+| `tablename`  | `name` | `pg_class.relname`      | Name of the table the index belongs to.                                         |
+| `indexname`  | `name` | `pg_class.relname`      | Name of the index.                                                              |
 | `tablespace` | `name` | `pg_tablespace.spcname` | Name of tablespace containing the index (`NULL` if using the database default). |
-| `indexdef` | `text` | Reconstructed DDL | Reconstructed `CREATE INDEX` command (via `pg_get_indexdef`). |
+| `indexdef`   | `text` | Reconstructed DDL       | Reconstructed `CREATE INDEX` command (via `pg_get_indexdef`).                   |
 
 ## 3. Operational and Engineering Notes
 

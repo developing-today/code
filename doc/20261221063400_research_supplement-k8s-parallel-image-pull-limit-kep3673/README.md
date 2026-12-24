@@ -3,7 +3,7 @@
 - **Track / Slice**: Track F (`F634-F636`)
 - **Batch**: `21513-b478` (`code-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Kubernetes SIG Node, *KEP-3673: Kubelet limit of Parallel Image Pulls*, `https://github.com/kubernetes/enhancements/blob/master/keps/sig-node/3673-kubelet-parallel-image-pull-limit/README.md`
+- **Primary Source**: Kubernetes SIG Node, _KEP-3673: Kubelet limit of Parallel Image Pulls_, `https://github.com/kubernetes/enhancements/blob/master/keps/sig-node/3673-kubelet-parallel-image-pull-limit/README.md`
 
 ## 1. Problem Statement
 
@@ -23,14 +23,14 @@ KEP-3673 adds an optional positive integer field `maxParallelImagePulls` to `Kub
 
 KEP-3673 defines strict interaction rules between `serializeImagePulls` and `maxParallelImagePulls` to prevent contradictory configurations:
 
-| `serializeImagePulls` | `maxParallelImagePulls` | Resulting Behavior / Validation |
-| --- | --- | --- |
-| Unset | Unset | `serializeImagePulls` defaults to `true` (effective concurrency limit = 1). |
-| Unset | `1` | `serializeImagePulls` defaults to `true` (serialized pulls). |
-| Unset | `> 1` | `serializeImagePulls` defaults to `false` (parallel pulls bounded to `maxParallelImagePulls`). |
-| `true` | `> 1` | **Invalid** -- fails `KubeletConfiguration` validation. |
-| `false` | `< 1` (e.g., `0` or negative) | **Invalid** -- fails `KubeletConfiguration` validation. |
-| `false` | Unset | Unbounded parallel image pulls (preserves legacy `serializeImagePulls: false` behavior). |
+| `serializeImagePulls` | `maxParallelImagePulls`       | Resulting Behavior / Validation                                                                |
+| --------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------- |
+| Unset                 | Unset                         | `serializeImagePulls` defaults to `true` (effective concurrency limit = 1).                    |
+| Unset                 | `1`                           | `serializeImagePulls` defaults to `true` (serialized pulls).                                   |
+| Unset                 | `> 1`                         | `serializeImagePulls` defaults to `false` (parallel pulls bounded to `maxParallelImagePulls`). |
+| `true`                | `> 1`                         | **Invalid** -- fails `KubeletConfiguration` validation.                                        |
+| `false`               | `< 1` (e.g., `0` or negative) | **Invalid** -- fails `KubeletConfiguration` validation.                                        |
+| `false`               | Unset                         | Unbounded parallel image pulls (preserves legacy `serializeImagePulls: false` behavior).       |
 
 ## 4. Specification-Generation Relevance
 

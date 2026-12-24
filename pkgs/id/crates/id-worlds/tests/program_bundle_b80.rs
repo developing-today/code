@@ -23,7 +23,8 @@ fn spec(name: &'static str, version: u64) -> ProgramSpec<'static> {
 #[test]
 fn export_decode_and_fork_preserve_identity_and_lineage() {
     let author = SigningKey::from_bytes(&[21_u8; 32]);
-    let b1 = export_with_changelog(PAYLOAD.to_vec(), spec("demo", 1), Some("initial"), &author).unwrap();
+    let b1 =
+        export_with_changelog(PAYLOAD.to_vec(), spec("demo", 1), Some("initial"), &author).unwrap();
     let bytes = b1.to_bytes();
     assert!(bytes.starts_with(BUNDLE_MAGIC));
 
@@ -35,7 +36,13 @@ fn export_decode_and_fork_preserve_identity_and_lineage() {
     assert!(is_portable_category("utility"));
 
     let forker = SigningKey::from_bytes(&[22_u8; 32]);
-    let b2 = fork(&decoded, b"\0asm\x01\0\0\0 forked".to_vec(), spec("demo-fork", 1), &forker).unwrap();
+    let b2 = fork(
+        &decoded,
+        b"\0asm\x01\0\0\0 forked".to_vec(),
+        spec("demo-fork", 1),
+        &forker,
+    )
+    .unwrap();
     assert_eq!(b2.manifest().parent(), Some(&b1.identity()));
     assert!(!b2.identity().same_channel(&b1.identity()));
 }

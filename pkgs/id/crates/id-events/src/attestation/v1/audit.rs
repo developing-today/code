@@ -571,7 +571,10 @@ mod tests {
                 interval: interval(5, 12),
             },
         );
-        assert_eq!(straddling.validate(), Err(AuditReportError::IntervalsDiffer));
+        assert_eq!(
+            straddling.validate(),
+            Err(AuditReportError::IntervalsDiffer)
+        );
     }
 
     #[test]

@@ -4,7 +4,7 @@
 - **Batch**: `21513-b482` (`code-producer-seat`)
 - **Base Commit**: `716d6602fc3ade8bf8dd78af058a68f823f85df3`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: M. Crispin, *Internet Message Access Protocol (IMAP) - MULTIAPPEND Extension*, IETF RFC 3502, Standards Track, March 2003, DOI `10.17487/RFC3502` ([RFC Editor](https://www.rfc-editor.org/info/rfc3502/)); related interactions in RFC 7888 ([hjp RFC 7888](https://www.hjp.at/doc/rfc/rfc7888.html)) and RFC 9738 ([RFC Editor RFC 9738](https://www.rfc-editor.org/info/rfc9738/))
+- **Primary Source**: M. Crispin, _Internet Message Access Protocol (IMAP) - MULTIAPPEND Extension_, IETF RFC 3502, Standards Track, March 2003, DOI `10.17487/RFC3502` ([RFC Editor](https://www.rfc-editor.org/info/rfc3502/)); related interactions in RFC 7888 ([hjp RFC 7888](https://www.hjp.at/doc/rfc/rfc7888.html)) and RFC 9738 ([RFC Editor RFC 9738](https://www.rfc-editor.org/info/rfc9738/))
 
 ## 1. Capability and Extended `APPEND` Syntax
 
@@ -23,11 +23,11 @@ The central protocol guarantee of RFC 3502 is **all-or-nothing atomicity**:
 
 ## 3. Interactions with Companion IMAP Extensions
 
-| Companion Extension | RFC | Interaction with `MULTIAPPEND` (RFC 3502) |
-| --- | --- | --- |
+| Companion Extension         | RFC                 | Interaction with `MULTIAPPEND` (RFC 3502)                                                                                                                                                                                          |
+| --------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`LITERAL+` / `LITERAL-`** | RFC 2088 / RFC 7888 | Allows non-synchronizing literals (`{n+}`) inside `MULTIAPPEND` so the client can stream multiple messages without waiting for a `+` continuation response before each literal (subject to the 4096-octet limit under `LITERAL-`). |
-| **`UIDPLUS`** | RFC 4315 | Enables returning `APPENDUID` with a UID sequence set covering all messages appended by the single atomic `MULTIAPPEND` command. |
-| **`MESSAGELIMIT`** | RFC 9738 | Reaffirms that `MULTIAPPEND` `APPEND` remains atomic under per-command message limits: exceeding the limit rejects the batch with zero messages appended. |
+| **`UIDPLUS`**               | RFC 4315            | Enables returning `APPENDUID` with a UID sequence set covering all messages appended by the single atomic `MULTIAPPEND` command.                                                                                                   |
+| **`MESSAGELIMIT`**          | RFC 9738            | Reaffirms that `MULTIAPPEND` `APPEND` remains atomic under per-command message limits: exceeding the limit rejects the batch with zero messages appended.                                                                          |
 
 ## 4. Protocol Engineering Takeaways
 

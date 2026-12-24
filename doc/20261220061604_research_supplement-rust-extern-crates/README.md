@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b446` / Track D (`D592-D594`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *The Rust Reference -- Items: Extern crates*, `https://doc.rust-lang.org/reference/items/extern-crates.html`
+- **Primary Source**: _The Rust Reference -- Items: Extern crates_, `https://doc.rust-lang.org/reference/items/extern-crates.html`
 
 ## 1. Syntax and Namespace Binding
 
@@ -17,7 +17,7 @@ AsClause    -> as ( IDENTIFIER | _ )
 - **Default Crate Name**: When no `as` clause or crate-name override is supplied, the identifier names both the external crate and the local binding (for example, `extern crate std;` is equivalent to `extern crate std as std;`).
 - **Aliasing**: `extern crate std as ruststd;` links against `std` while binding it locally under `ruststd`.
 - **Self Import**: `extern crate self as my_alias;` binds the current crate under an explicit alias; the `as` clause is required when `CrateRef` is `self`.
-- **Extern Prelude**: When an `extern crate` declaration appears at the crate root, the bound name is also added to the *extern prelude*, making it automatically in scope across all modules of the crate.
+- **Extern Prelude**: When an `extern crate` declaration appears at the crate root, the bound name is also added to the _extern prelude_, making it automatically in scope across all modules of the crate.
 
 ## 2. Crate Naming, Underscore Imports, and Edition Notes
 

@@ -4,26 +4,26 @@ A five-stage tectonic grid puzzle-strategy game on a 13 × 9 mine map. Reach all
 
 ## Controls
 
-| Input | Effect |
-| --- | --- |
-| `w` `a` `s` `d` | Move or dig north, west, south, east |
-| `x` | Wait one turn (advances faults and aftershock countdown) |
-| `b` | Place a brace/strut (`B`) at your current tile (costs 1 brace, 0 air, does not advance turn) |
-| `u` | Undo the last brace placed (refunds 1 brace until locked in by an aftershock) |
-| `n` / `next` | Advance to the next stage after rescuing all three miners |
-| `1` – `5` | Jump directly to a campaign stage (keeps seed shift and cleared mask) |
-| `reset` | Restart the current stage (keeps seed shift and cleared mask) |
-| `records` | (`roc-stdio` wrapper only) Render the `Game.program.records` JSON instead of the board view |
+| Input           | Effect                                                                                       |
+| --------------- | -------------------------------------------------------------------------------------------- |
+| `w` `a` `s` `d` | Move or dig north, west, south, east                                                         |
+| `x`             | Wait one turn (advances faults and aftershock countdown)                                     |
+| `b`             | Place a brace/strut (`B`) at your current tile (costs 1 brace, 0 air, does not advance turn) |
+| `u`             | Undo the last brace placed (refunds 1 brace until locked in by an aftershock)                |
+| `n` / `next`    | Advance to the next stage after rescuing all three miners                                    |
+| `1` – `5`       | Jump directly to a campaign stage (keeps seed shift and cleared mask)                        |
+| `reset`         | Restart the current stage (keeps seed shift and cleared mask)                                |
+| `records`       | (`roc-stdio` wrapper only) Render the `Game.program.records` JSON instead of the board view  |
 
 ## Campaign Stages
 
-| Stage | Name | Air | Braces (Par) | Quake Period | Fault Lanes | Base Mag |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | Shallow Drift | 74 | 3 (1) | 6 turns | 2 (speed 1) | 2 |
-| 2 | Twin Shear | 82 | 4 (1) | 5 turns | 3 (speed 1) | 2 |
-| 3 | Shatter Basin | 88 | 5 (2) | 4 turns | 3 (up to speed 2) | 3 |
-| 4 | Basalt Chasm | 94 | 5 (2) | 4 turns | 4 (up to speed 2) | 3 |
-| 5 | Core Rupture | 98 | 6 (3) | 3 turns | 4 (up to speed 2) | 3 |
+| Stage | Name          | Air | Braces (Par) | Quake Period | Fault Lanes       | Base Mag |
+| ----- | ------------- | --- | ------------ | ------------ | ----------------- | -------- |
+| 1     | Shallow Drift | 74  | 3 (1)        | 6 turns      | 2 (speed 1)       | 2        |
+| 2     | Twin Shear    | 82  | 4 (1)        | 5 turns      | 3 (speed 1)       | 2        |
+| 3     | Shatter Basin | 88  | 5 (2)        | 4 turns      | 3 (up to speed 2) | 3        |
+| 4     | Basalt Chasm  | 94  | 5 (2)        | 4 turns      | 4 (up to speed 2) | 3        |
+| 5     | Core Rupture  | 98  | 6 (3)        | 3 turns      | 4 (up to speed 2) | 3        |
 
 Each seed shifts fault starting positions and quake schedules deterministically (`shift = seed % 13`). Stage 1 preserves the classic perimeter layout and 40-turn evacuation path.
 
@@ -41,20 +41,20 @@ Each seed shifts fault starting positions and quake schedules deterministically 
 
 ## Symbol Legend
 
-| Symbol | Meaning |
-| --- | --- |
-| `@` / `!` | Player / player crushed |
-| `H` | Lift (start and extraction point) |
-| `O` / `+` | Active fault boulder / next boulder position |
-| `*` | Imminent aftershock epicenter (`Q:1`) |
-| `~` / `=` | Imminent unbraced quake path / braced intercept |
-| `#` | Solid basalt seam (impassable) |
-| `B` | Placed structural brace / strut |
-| `R` | Collapsed rubble (3 air to clear) |
-| `%` | Fractured stress vein (propagates chain collapses) |
-| `M` | Trapped miner |
-| `T` | Air tank (+12 air once) |
-| `.` / `:` | Open tunnel (1 air) / solid ground (2 air) |
+| Symbol    | Meaning                                            |
+| --------- | -------------------------------------------------- |
+| `@` / `!` | Player / player crushed                            |
+| `H`       | Lift (start and extraction point)                  |
+| `O` / `+` | Active fault boulder / next boulder position       |
+| `*`       | Imminent aftershock epicenter (`Q:1`)              |
+| `~` / `=` | Imminent unbraced quake path / braced intercept    |
+| `#`       | Solid basalt seam (impassable)                     |
+| `B`       | Placed structural brace / strut                    |
+| `R`       | Collapsed rubble (3 air to clear)                  |
+| `%`       | Fractured stress vein (propagates chain collapses) |
+| `M`       | Trapped miner                                      |
+| `T`       | Air tank (+12 air once)                            |
+| `.` / `:` | Open tunnel (1 air) / solid ground (2 air)         |
 
 ## Records, Wants, and Snapshots
 
@@ -71,7 +71,7 @@ Unknown commands, invalid digits, out-of-range stage/shift/cleared values, and p
 Declared in `app.toml`:
 
 - **App ID / Route**: `faultline` (`version = "0.1.0"`, web adapter route `/faultline`, `wasm_bundle = "web/faultline-web.wasm"`).
-- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]` (`default_surface = "text"`, `line_mode = true`, `layout` switches from stacked `view` to a side-by-side status panel at `width >= 76`).
+- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`, `layout` switches from stacked `view` to a side-by-side status panel at `width >= 76`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 
 Build and test commands (from `pkgs/id/`):

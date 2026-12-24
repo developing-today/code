@@ -7,16 +7,16 @@
 
 ## 1. What SLP Vectorization Does
 
-LLVM's **Superword-Level Parallelism (SLP) vectorizer** combines independent, isomorphic scalar operations *within straight-line basic blocks* (not loops) into SIMD vector instructions -- for example, packing four consecutive `f32` additions on struct fields (`a.x + b.x`, `a.y + b.y`, `a.z + b.z`, `a.w + b.w`) or unrolled scalar expressions into a single 128-bit `addps` / `fadd.4s` instruction.
+LLVM's **Superword-Level Parallelism (SLP) vectorizer** combines independent, isomorphic scalar operations _within straight-line basic blocks_ (not loops) into SIMD vector instructions -- for example, packing four consecutive `f32` additions on struct fields (`a.x + b.x`, `a.y + b.y`, `a.z + b.z`, `a.w + b.w`) or unrolled scalar expressions into a single 128-bit `addps` / `fadd.4s` instruction.
 
 Passing `-C no-vectorize-slp` disables LLVM's SLP vectorization pass while leaving **loop vectorization** (controlled independently by `-C no-vectorize-loops`) and explicit portable/arch SIMD intrinsics (`core::arch::*`) untouched.
 
 ## 2. Contrast with `-C no-vectorize-loops`
 
-| Codegen Flag | Disabled LLVM Pass | Scope of Effect |
-| --- | --- | --- |
-| `-C no-vectorize-slp` | `SLPVectorizerPass` | Straight-line scalar bundles (unrolled arithmetic, struct/array element ops, reductions inside basic blocks). |
-| `-C no-vectorize-loops` | `LoopVectorizePass` | Counted loops operating across consecutive iterations. |
+| Codegen Flag            | Disabled LLVM Pass  | Scope of Effect                                                                                               |
+| ----------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `-C no-vectorize-slp`   | `SLPVectorizerPass` | Straight-line scalar bundles (unrolled arithmetic, struct/array element ops, reductions inside basic blocks). |
+| `-C no-vectorize-loops` | `LoopVectorizePass` | Counted loops operating across consecutive iterations.                                                        |
 
 Neither flag disables explicit `std::arch` / `core::arch` intrinsics or target-ABI vector register usage for passing/returning SIMD types.
 

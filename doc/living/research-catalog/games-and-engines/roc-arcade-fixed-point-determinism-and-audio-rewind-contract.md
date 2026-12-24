@@ -13,11 +13,14 @@ related_items:
 # Fixed-Point Determinism & Audio/Particle Decoupling Contract for `#28437` ROC Arcade Rollback
 
 ## Starter Summary
+
 Specifies the day-1 determinism and presentation-event contract derived from [`GGPO` rollback architecture](ggpo-rollback-netcode-determinism-snapshot-and-audio-costs-2026.md) for `#28437` ROC Arcade cartridges.
 
 ## Key Questions for `r2` Promotion
+
 1. **Fixed-Point Math vs. Deterministic Float**: Verify whether `Roc`'s `Dec` / integer fixed-point types eliminate cross-CPU/Wasm drift at negligible CPU cost.
 2. **Confirmed-Frame Audio**: Suppress or deduplicate audio/particle events emitted during speculative rollback ticks.
 
 ## Primary Citations
+
 - [Edgegap — Rollback Netcode: How It Works and What It Costs (Sep 25, 2026)](https://edgegap.com/glossary/rollback-netcode)

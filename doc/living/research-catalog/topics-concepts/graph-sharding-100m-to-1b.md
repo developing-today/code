@@ -14,24 +14,28 @@
 ## 2. Architecture, Mechanics & Trade-Offs
 
 ### 2.1 Partitioning Strategies: Edge-Cut vs. Vertex-Cut
+
 - **Edge-Cut (Vertex Partitioning)**: Assigns each vertex (and its outgoing adjacency list) to one shard via hash (`hash(subject_id) % N`) or range partitioning.
-  - *Strength*: 1-hop local lookups (`subject → edges`) stay single-shard with zero network fan-out.
-  - *Weakness*: **Supernodes** (celebrity users, global tags, popular rooms with millions of incident edges) create severe shard hot-spotting and skew.
+  - _Strength_: 1-hop local lookups (`subject → edges`) stay single-shard with zero network fan-out.
+  - _Weakness_: **Supernodes** (celebrity users, global tags, popular rooms with millions of incident edges) create severe shard hot-spotting and skew.
 - **Vertex-Cut (Edge Partitioning)**: Splits a high-degree vertex's edges across multiple shards (replicating vertex metadata).
-  - *Strength*: Balances storage and write throughput for power-law graphs.
-  - *Weakness*: Every multi-hop traversal or global degree query requires cross-shard fan-out and replica synchronization.
+  - _Strength_: Balances storage and write throughput for power-law graphs.
+  - _Weakness_: Every multi-hop traversal or global degree query requires cross-shard fan-out and replica synchronization.
 - **Hybrid / Epoch-Fenced Sharding**: Hash-partition normal subjects by vertex ID while isolating or sub-sharding supernodes (e.g., `(subject_id, bucket)` composite keys) and fencing shard topology changes with monotonic epoch numbers.
 
 ### 2.2 Storage Engine Mechanics: B+-Tree vs. LSM-Tree at 100M–1B Edges
+
 - **B+-Trees (SQLite, PostgreSQL)**: Excellent point-lookup and ordered-range read latency (`sub-ms` when upper index levels sit in page cache), simple single-file operational model, but random-key inserts at 100M+ rows suffer write amplification and page splits when working sets exceed RAM.
 - **LSM-Trees (RocksDB, Pebble in CockroachDB, Scylla/Cassandra)**: Sequential WAL + sorted-string-table (SST) compaction sustains high random-write ingestion at 1B+ edges, at the cost of read amplification (mitigated by per-SST Bloom filters) and compaction tail-latency spikes.
 
 ### 2.3 Cross-Shard Global Feeds & K-Way Merge Tail Latency
+
 - Global time-ordered queries ("latest 50 events across all shards") cannot avoid fan-out unless a dedicated global index exists.
 - Naive scatter-gather across $N$ shards suffers **tail-latency amplification**: the p99 of waiting for all $N$ shards approaches $1 - (1 - 0.01)^N$ (e.g., ~9.6% probability of hitting a p99 straggler across 10 shards).
 - **Mitigation**: Maintain a narrow **preordered feed head** per shard, fetch bounded lookahead pages (`k`-way min-heap merge with opaque per-shard cursor watermarks), and apply request hedging or stale-while-revalidate caches where strict real-time ordering is unnecessary.
 
 ### 2.4 Measured Benchmarks & Verified Baselines
+
 - **Verified repo M2c SQLite/D1 fixtures (`doc/super/recovery-scale.md`, `doc/2026-12-18T12-50-00Z_design_m2c_graph_scaling/`)**:
   - Single SQLite file (`100,050,000` rows): `18.42 GB` (exceeds `10 GB` per-file D1/DO budget); recent feed p50/p95/p99 = `0.389 / 7.880 / 125.247 ms`.
   - Ten shards (`10M` rows each): `17.70 GB` total (`1.648 GiB` avg/shard, fits comfortably under `10 GB` cap); recent feed p50/p95/p99 = `1.619 / 3.792 / 128.848 ms`.
@@ -40,11 +44,13 @@
 ## 3. State of the Art, Prior Art & Failure Modes
 
 ### Comparable Architectures
+
 - **Native Distributed Graph DBs (Neo4j Fabric, Memgraph, Kuzu embedded, JanusGraph)**: First-class Cypher/GQL query planners; however, distributed native graph engines frequently struggle with cross-shard multi-hop latency unless the graph fits in RAM or partitions cleanly by tenant.
 - **Multi-Model Distributed SQL (Google Spanner Graph, CockroachDB)**: Combines automatic range sharding, Paxos/Raft ACID transactions, and (in Spanner Graph) native Cypher traversals over relational tables with zero ETL — eliminating dual-write sync bugs at the cost of higher infrastructure complexity and cloud/licensing lock-in.
 - **Sharded SQLite (Cloudflare D1 / Durable Objects, Turso/libSQL, Vitess/Citus pattern)**: Maximal single-shard simplicity and low cost per tenant/shard, trading automatic cross-shard ACID transactions for explicit application-level routing and bounded merge cursors.
 
 ### Verified Failure Modes
+
 1. **Supernode / Skew Collapse**: Unbounded edges on a single hub node blow past single-shard storage/latency budgets even when average shard size is tiny.
 2. **Bloom Filter Saturation**: Fixed-size per-subject Bloom filters (`SubjectBloom`) lose selectivity as edge cardinality climbs from 10M to 1B, silently degrading negative lookups into full index scans.
 3. **Unbounded Scatter-Gather**: Querying all $N$ shards without strict per-shard limits, preordered heads, or cursor watermarks produces `> 100 ms` p99 tail latency even when p50 is `< 2 ms`.

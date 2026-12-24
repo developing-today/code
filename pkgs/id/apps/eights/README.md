@@ -48,10 +48,10 @@ Build with `bash program/build.sh`; test with
 
 Declared in `app.toml`:
 
-- **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "text"`, `line_mode = true`
 - **Web Interface:** `route = "/eights"`, `wasm_bundle = "web/eights-web.wasm"`
-- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `game/Game.roc`)
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 57 inline `expect` tests in `game/Game.roc`)
 
 Build and check from `pkgs/id/apps/eights/` (note: `stdio/main.roc` exists, while `stdio/build.sh` is currently absent):
 

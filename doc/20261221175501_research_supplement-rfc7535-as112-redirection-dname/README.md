@@ -1,7 +1,7 @@
 # Research Supplement: RFC 7535 -- AS112 Redirection Using DNAME
 
 - **Batch**: `21513-b501` (`offset-producer-seat`, Track E `E664-E666`)
-- **Primary Source**: J. Abley, B. Dickson, W. Kumari, G. Michaelson, *AS112 Redirection Using DNAME*, IETF RFC 7535, Informational, May 2015 ([RFC Editor](https://www.rfc-editor.org/info/rfc7535/)).
+- **Primary Source**: J. Abley, B. Dickson, W. Kumari, G. Michaelson, _AS112 Redirection Using DNAME_, IETF RFC 7535, Informational, May 2015 ([RFC Editor](https://www.rfc-editor.org/info/rfc7535/)).
 - **Related Standards**: RFC 7534 (AS112 Nameserver Operations), RFC 6672 (DNAME Redirection in the DNS), RFC 6890 (Special-Purpose IP Address Registries), RFC 1035 (Domain Names).
 
 ## 1. Motivation: Eliminating Manual Volunteer Reconfiguration
@@ -29,6 +29,6 @@ Before standardizing DNAME redirection for AS112, the authors (notably G. Michae
 
 ## 5. References
 
-1. J. Abley, B. Dickson, W. Kumari, G. Michaelson, *RFC 7535: AS112 Redirection Using DNAME*, May 2015: https://www.rfc-editor.org/info/rfc7535/
-2. J. Abley, W. Sotomayor, *RFC 7534: AS112 Nameserver Operations*, May 2015: https://www.rfc-editor.org/info/rfc7534/
-3. S. Rose, W. Wijngaards, *RFC 6672: DNAME Redirection in the DNS*, June 2012: https://www.rfc-editor.org/info/rfc6672/
+1. J. Abley, B. Dickson, W. Kumari, G. Michaelson, _RFC 7535: AS112 Redirection Using DNAME_, May 2015: https://www.rfc-editor.org/info/rfc7535/
+2. J. Abley, W. Sotomayor, _RFC 7534: AS112 Nameserver Operations_, May 2015: https://www.rfc-editor.org/info/rfc7534/
+3. S. Rose, W. Wijngaards, _RFC 6672: DNAME Redirection in the DNS_, June 2012: https://www.rfc-editor.org/info/rfc6672/

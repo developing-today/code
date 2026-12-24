@@ -48,10 +48,13 @@ string `""` until won, then the picture's name), and `app_result` (`app_id`,
 
 ## Manifest and capabilities
 
-In `app.toml`, `nonogram-picross` declares `route = "/nonogram-picross"`,
-`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface =
-"text"`, `line_mode = true`, `wasm_bundle = "web/nonogram-picross-web.wasm"`,
-`purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
+In `app.toml`, `nonogram-picross` (`version = "0.1.0"`, `[program] kind =
+"roc-world"`, `source = "program/"`) declares `[interfaces.web]` `mode =
+"adapter"`, `route = "/nonogram-picross"`, `supported = ["roc-world",
+"roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini",
+"roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`,
+`wasm_bundle = "web/nonogram-picross-web.wasm"`, `purity = "pure"`, and
+`permissions = []`. `wants` returns `"{}"`.
 
 ## Build and test
 

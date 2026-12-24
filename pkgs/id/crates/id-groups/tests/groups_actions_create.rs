@@ -50,15 +50,16 @@ fn create_friendship_rejects_self_and_uses_deterministic_pair_id() {
     let alice = [4u8; 32];
     let bob = [5u8; 32];
 
-    assert!(log
-        .create(
+    assert!(
+        log.create(
             alice,
             NewGroup::Friendship {
                 with: alice,
                 admins_on_create: false,
             },
         )
-        .is_err());
+        .is_err()
+    );
 
     let act = log
         .create(

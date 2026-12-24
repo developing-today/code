@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use id_core::residency::{Evidence, EvidenceVerifier, Jurisdiction, Plane, Policy, ResourceId, Scope};
+use id_core::residency::{
+    Evidence, EvidenceVerifier, Jurisdiction, Plane, Policy, ResourceId, Scope,
+};
 use id_events::residency_routes::{
     FederationGate, RelayGate, RouteDecision, RouteDeny, TransportRequirement,
 };
@@ -41,7 +43,10 @@ fn relay_gate_selects_approved_relay_and_enforces_direct_requirement() {
 
     let gate = RelayGate {
         scope: Scope::Scoped(policy),
-        candidates: vec![ResourceId("relay-us".to_owned()), ResourceId("relay-eu".to_owned())],
+        candidates: vec![
+            ResourceId("relay-us".to_owned()),
+            ResourceId("relay-eu".to_owned()),
+        ],
         evidence: vec![eu_evidence("relay-eu", Plane::Transport)],
         requirement: TransportRequirement::ManagedRouteProven,
         verifier: Arc::new(AllowAllVerifier),
@@ -66,7 +71,10 @@ fn relay_gate_handles_empty_candidates_and_unscoped_direct_route() {
         requirement: TransportRequirement::RelayOrDirect,
         verifier: Arc::new(AllowAllVerifier),
     };
-    assert_eq!(gate.select_relay(1_000_000), Err(RouteDeny::NoRelayAvailable));
+    assert_eq!(
+        gate.select_relay(1_000_000),
+        Err(RouteDeny::NoRelayAvailable)
+    );
     assert!(gate.admit_direct().is_allow());
 }
 

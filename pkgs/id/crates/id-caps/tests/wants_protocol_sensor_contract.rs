@@ -258,10 +258,7 @@ fn parse_loc_watch_interval_enforces_floor_and_syntax() -> Result<(), String> {
         parse_loc_watch_interval_ms("loc.watch:5000"),
         Ok(MIN_LOC_WATCH_INTERVAL_MS)
     );
-    assert_eq!(
-        parse_loc_watch_interval_ms("loc.watch:60000"),
-        Ok(60_000)
-    );
+    assert_eq!(parse_loc_watch_interval_ms("loc.watch:60000"), Ok(60_000));
 
     for bad_spec in [
         "loc.position",

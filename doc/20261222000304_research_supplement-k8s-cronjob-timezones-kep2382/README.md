@@ -30,6 +30,7 @@ spec:
 ## 3. Daylight Saving Time (DST) Edge Cases
 
 Because `spec.timeZone` uses full IANA zone rules, schedules landing inside DST transitions behave according to standard local-clock semantics:
+
 - **Spring-forward gap (non-existent local time)**: A job scheduled for `02:30` in `America/Chicago` on the spring-forward date will **not run** on that day because `02:30` does not exist.
 - **Fall-back overlap (repeated local time)**: A job scheduled during the repeated hour (`01:30`) can trigger only once or behave differently depending on the cron library's evaluation window; Kubernetes documentation recommends avoiding schedules between `01:00` and `03:00` local time for DST-observing zones if exact once-per-day firing is critical.
 

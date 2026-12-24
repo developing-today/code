@@ -26,7 +26,10 @@ fn sample_platform_and_facts(key: &SigningKey) -> (PlatformDeclaration, WorldFac
         expires_at: Some(5_000),
         components: vec!["core".to_owned()],
         offered_capabilities: vec![cap.clone()],
-        reserved_extensions: RESERVED_EXTENSIONS.iter().map(|s| (*s).to_owned()).collect(),
+        reserved_extensions: RESERVED_EXTENSIONS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
     };
     let facts = WorldFacts {
         format_version: WORLD_FACTS_FORMAT_VERSION,

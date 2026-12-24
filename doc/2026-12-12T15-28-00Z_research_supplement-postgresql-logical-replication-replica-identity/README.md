@@ -17,11 +17,11 @@ replication-slot lifecycle hygiene.
 
 ## 2. `wal_level` & Dynamic Logical Decoding Overhead (`H85`)
 
-| `wal_level` | Capabilities | Operational Trade-Offs |
-| --- | --- | --- |
-| **`minimal`** | Crash recovery only; skips row-level WAL for bulk ops (`CREATE TABLE`, `CLUSTER`, `REINDEX`, `TRUNCATE`, non-concurrent `REFRESH MATERIALIZED VIEW`) | Cannot support PITR, continuous archiving, or streaming standbys (`max_wal_senders` must be 0) |
-| **`replica`** (default) | WAL archiving, PITR, and physical read-only standbys | In PostgreSQL 19+, creating the first logical replication slot can automatically raise the effective WAL level to `logical` (and revert to `replica` when the last slot is dropped/invalidated) |
-| **`logical`** | Adds logical decoding metadata on top of `replica` WAL | Increases WAL volume -- especially on tables configured with `REPLICA IDENTITY FULL` under heavy `UPDATE`/`DELETE` workloads |
+| `wal_level`             | Capabilities                                                                                                                                         | Operational Trade-Offs                                                                                                                                                                          |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`minimal`**           | Crash recovery only; skips row-level WAL for bulk ops (`CREATE TABLE`, `CLUSTER`, `REINDEX`, `TRUNCATE`, non-concurrent `REFRESH MATERIALIZED VIEW`) | Cannot support PITR, continuous archiving, or streaming standbys (`max_wal_senders` must be 0)                                                                                                  |
+| **`replica`** (default) | WAL archiving, PITR, and physical read-only standbys                                                                                                 | In PostgreSQL 19+, creating the first logical replication slot can automatically raise the effective WAL level to `logical` (and revert to `replica` when the last slot is dropped/invalidated) |
+| **`logical`**           | Adds logical decoding metadata on top of `replica` WAL                                                                                               | Increases WAL volume -- especially on tables configured with `REPLICA IDENTITY FULL` under heavy `UPDATE`/`DELETE` workloads                                                                    |
 
 ## 3. `REPLICA IDENTITY` & Row-Matching Requirements (`H86`)
 
@@ -47,7 +47,7 @@ To apply an `UPDATE` or `DELETE` on a subscriber, PostgreSQL must log enough
   slot lag in `pg_replication_slots`.
 - **Coordinate Schema (DDL) Changes**: Native logical replication does not
   automatically replicate DDL (`ALTER TABLE`); apply backward-compatible schema
-  changes on subscribers *before* publishers so incoming row streams do not
+  changes on subscribers _before_ publishers so incoming row streams do not
   halt the apply worker.
 - **Avoid `REPLICA IDENTITY FULL` on Hot Wide Tables**: Add a surrogate primary
   key instead of enabling `REPLICA IDENTITY FULL` on write-heavy tables with

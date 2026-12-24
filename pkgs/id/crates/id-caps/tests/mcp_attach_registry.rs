@@ -52,5 +52,8 @@ fn attach_registry_stages_commits_on_tick_and_enforces_removability() {
             origin: AttachOrigin::FleetBoot,
         }
     );
-    assert_eq!(reg.detach("never-attached"), Err(McpDetachRefusal::NotAttached));
+    assert_eq!(
+        reg.detach("never-attached"),
+        Err(McpDetachRefusal::NotAttached)
+    );
 }

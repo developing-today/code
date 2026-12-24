@@ -12,6 +12,7 @@ This supplement synthesizes declarative in-process admission validation using th
 ## 2. Primary Specification & Grounded Mechanics
 
 ### 2.1 Policy + Binding Separation & `validationActions`
+
 - **In-Process Evaluation**: `ValidatingAdmissionPolicy` (`admissionregistration.k8s.io/v1`) evaluates CEL expressions directly inside `kube-apiserver` without external webhook network hops, reducing admission latency and eliminating webhook-availability blast radius. Each `(policy, binding, param)` evaluation receives an independent CEL cost budget.
 - **Binding & Enforcement Modes**: A policy does nothing until linked by a `ValidatingAdmissionPolicyBinding`, which scopes matched resources/namespaces and sets one or more `validationActions` (a deduplicated set):
   - `Deny`: rejects the API request on validation failure.
@@ -20,6 +21,7 @@ This supplement synthesizes declarative in-process admission validation using th
 - **Self-Lockout Guardrail**: To prevent unrecoverable cluster lockouts, `ValidatingAdmissionPolicy` `matchConstraints` cannot match `ValidatingAdmissionPolicy` or `ValidatingAdmissionPolicyBinding` objects themselves.
 
 ### 2.2 `matchConditions`, Parameterization & `failurePolicy`
+
 - **Match Conditions Logic**: Up to 64 CEL `matchConditions` gate policy execution:
   1. If **any** `matchCondition` evaluates to `false`, the policy is skipped regardless of other errors.
   2. If **all** `matchConditions` evaluate to `true`, the policy validations run.
@@ -29,11 +31,11 @@ This supplement synthesizes declarative in-process admission validation using th
 
 ## 3. Architecture & Operational Guardrails
 
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
+| Hazard                                                            | Root Cause                                                                                 | Guardrail                                                                                                          |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
 | Cluster-wide admission outage on policy typo or missing CRD param | Deploying new policies directly with `validationActions: [Deny]` and `failurePolicy: Fail` | Roll out new bindings with `[Warn, Audit]` first and inspect `status.typeChecking` warnings before enabling `Deny` |
-| Unbounded expression latency in `kube-apiserver` | Writing expensive nested comprehensions across large object lists | Rely on Kubernetes static CEL cost-budget checks and narrow `matchConstraints` / `matchConditions` early |
-| Silent bypass when parameter CRs are accidentally deleted | Setting `parameterNotFoundAction: Allow` on security-critical policies | Use `parameterNotFoundAction: Deny` with `failurePolicy: Fail` for mandatory guardrails |
+| Unbounded expression latency in `kube-apiserver`                  | Writing expensive nested comprehensions across large object lists                          | Rely on Kubernetes static CEL cost-budget checks and narrow `matchConstraints` / `matchConditions` early           |
+| Silent bypass when parameter CRs are accidentally deleted         | Setting `parameterNotFoundAction: Allow` on security-critical policies                     | Use `parameterNotFoundAction: Deny` with `failurePolicy: Fail` for mandatory guardrails                            |
 
 ## 4. Verification Guidance (For Integrator / Landing Side)
 

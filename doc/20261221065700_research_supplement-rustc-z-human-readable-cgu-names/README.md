@@ -3,7 +3,7 @@
 - **Track / Slice**: Track I (`I634-I636`)
 - **Batch**: `21513-b479` (`offset-producer-seat`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *`human_readable_cgu_names` -- The Rust Unstable Book*, `https://dev-doc.rust-lang.org/stable/unstable-book/compiler-flags/human-readable-cgu-names.html` (CLI flag signature also documented via `rustc -Z help` / `rust-lang/rust#142646` `https://github.com/rust-lang/rust/issues/142646`)
+- **Primary Source**: _`human_readable_cgu_names` -- The Rust Unstable Book_, `https://dev-doc.rust-lang.org/stable/unstable-book/compiler-flags/human-readable-cgu-names.html` (CLI flag signature also documented via `rustc -Z help` / `rust-lang/rust#142646` `https://github.com/rust-lang/rust/issues/142646`)
 
 ## 1. Flag Definition and Default Behavior
 

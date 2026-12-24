@@ -2,9 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::preflight::{
-    DeclaredSide, DisagreementKind, OfferedSide, ScannedSide, preflight,
-};
+use id_caps::preflight::{DeclaredSide, DisagreementKind, OfferedSide, ScannedSide, preflight};
 
 #[test]
 fn aligned_certified_three_sides_pass_preflight() {
@@ -42,12 +40,16 @@ fn uncertified_scan_and_scanned_exceeds_declared_are_blocking() {
 
     let report = preflight(&declared, &scanned, &offered);
     assert!(!report.passes());
-    assert!(report
-        .blocking()
-        .any(|d| d.kind == DisagreementKind::ScanUncertified));
-    assert!(report
-        .blocking()
-        .any(|d| d.kind == DisagreementKind::ScannedExceedsDeclared));
+    assert!(
+        report
+            .blocking()
+            .any(|d| d.kind == DisagreementKind::ScanUncertified)
+    );
+    assert!(
+        report
+            .blocking()
+            .any(|d| d.kind == DisagreementKind::ScannedExceedsDeclared)
+    );
 }
 
 #[test]
@@ -64,7 +66,9 @@ fn missing_offered_component_blocks_preflight() {
 
     let report = preflight(&declared, &scanned, &offered);
     assert!(!report.passes());
-    assert!(report
-        .blocking()
-        .any(|d| d.kind == DisagreementKind::ComponentNotOffered && d.is_component));
+    assert!(
+        report
+            .blocking()
+            .any(|d| d.kind == DisagreementKind::ComponentNotOffered && d.is_component)
+    );
 }

@@ -2,7 +2,7 @@
 
 - **Batch / Track**: `21513-b446` / Track C (`C592-C594`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: A. Gulbrandsen, N. Freed (Ed.), *Internet Message Access Protocol (IMAP) - MOVE Extension*, RFC 6851 (IETF APP Area / IMAPMOVE WG, Standards Track, January 2013), DOI `10.17487/RFC6851`, `https://www.rfc-editor.org/info/rfc6851/`
+- **Primary Source**: A. Gulbrandsen, N. Freed (Ed.), _Internet Message Access Protocol (IMAP) - MOVE Extension_, RFC 6851 (IETF APP Area / IMAPMOVE WG, Standards Track, January 2013), DOI `10.17487/RFC6851`, `https://www.rfc-editor.org/info/rfc6851/`
 
 ## 1. Purpose and Capability
 
@@ -21,7 +21,7 @@ Prior to RFC 6851, moving messages between IMAP mailboxes required a three-step 
 ## 3. Extension Interactions
 
 - **QUOTA (RFC 2087)**: Because `MOVE` removes the message from the source mailbox as part of the same operation, a `MOVE` may succeed in situations where a standalone `COPY` would exceed the user's storage quota.
-- **UIDPLUS (RFC 4315)**: When `UIDPLUS` is also supported, the server SHOULD send an untagged `OK` response containing the `COPYUID` response code *before* the corresponding `EXPUNGE` / `VANISHED` responses, enabling the client to map old source UIDs to new destination UIDs reliably.
+- **UIDPLUS (RFC 4315)**: When `UIDPLUS` is also supported, the server SHOULD send an untagged `OK` response containing the `COPYUID` response code _before_ the corresponding `EXPUNGE` / `VANISHED` responses, enabling the client to map old source UIDs to new destination UIDs reliably.
 - **CONDSTORE / QRESYNC (RFC 4551 / RFC 5162)**: When at least one message is moved and `CONDSTORE` or `QRESYNC` is enabled, the server MUST emit updated `HIGHESTMODSEQ` information so synchronizing clients maintain an accurate modification-sequence watermark.
 
 ## 4. Specification and Implementation Relevance

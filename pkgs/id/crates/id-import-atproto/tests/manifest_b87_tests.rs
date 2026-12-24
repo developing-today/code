@@ -62,9 +62,18 @@ fn manifest_diff_detects_added_updated_and_deleted_records() {
     let next = sample_manifest("3k02", vec![r1_v2.clone(), r3.clone()]);
 
     let diff = prev.diff(&next);
-    assert!(diff.iter().any(|r| r.rkey == "r1" && !r.deleted && r.cid == r1_v2.cid));
-    assert!(diff.iter().any(|r| r.rkey == "r3" && !r.deleted && r.cid == r3.cid));
-    assert!(diff.iter().any(|r| r.rkey == "r2" && r.deleted && r.cid == r2.cid));
+    assert!(
+        diff.iter()
+            .any(|r| r.rkey == "r1" && !r.deleted && r.cid == r1_v2.cid)
+    );
+    assert!(
+        diff.iter()
+            .any(|r| r.rkey == "r3" && !r.deleted && r.cid == r3.cid)
+    );
+    assert!(
+        diff.iter()
+            .any(|r| r.rkey == "r2" && r.deleted && r.cid == r2.cid)
+    );
 }
 
 #[test]

@@ -3,8 +3,8 @@
 //! Refs #10192
 
 use id_core::residency::{
-    Decision, DenyReason, Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy,
-    ResourceId, Scope, evaluate,
+    Decision, DenyReason, Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy, ResourceId,
+    Scope, evaluate,
 };
 
 struct FixedVerifier {
@@ -58,7 +58,10 @@ fn evidence_allows_before_expiry_and_denies_at_expires_at() {
         evidence: Some(&ev),
     };
     let scope = Scope::Scoped(policy);
-    assert_eq!(evaluate(&scope, &[hop.clone()], 1_999, &verifier), Decision::Allow);
+    assert_eq!(
+        evaluate(&scope, &[hop.clone()], 1_999, &verifier),
+        Decision::Allow
+    );
     assert_eq!(
         evaluate(&scope, &[hop], 2_000, &verifier),
         Decision::Deny(vec![DenyReason::Expired(Plane::Storage)])

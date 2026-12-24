@@ -4,7 +4,7 @@
 - **Batch**: `21513-b488` (`code-producer-seat`)
 - **Base Commit**: `7e2bab0bca66e0c573155eb82582f36f86a46d5c`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *Chapter 27.2: The Cumulative Statistics System (`pg_statio_all_tables`, `pg_statio_sys_tables`, `pg_statio_user_tables`)* ([postgresql.org/docs/current/monitoring-stats.html](https://www.postgresql.org/docs/current/monitoring-stats.html))
+- **Primary Source**: PostgreSQL Documentation, _Chapter 27.2: The Cumulative Statistics System (`pg_statio_all_tables`, `pg_statio_sys_tables`, `pg_statio_user_tables`)_ ([postgresql.org/docs/current/monitoring-stats.html](https://www.postgresql.org/docs/current/monitoring-stats.html))
 
 ## 1. View Family and Granularity
 
@@ -17,12 +17,12 @@ While `pg_stat_all_tables` tracks logical scan and tuple activity, the **`pg_sta
 
 ## 2. Counter Pairs Tracked Per Table
 
-| Storage Fork | Disk Reads (`bigint`) | Shared-Buffer Hits (`bigint`) | Diagnostic Meaning |
-| --- | --- | --- | --- |
-| **Table heap** | `heap_blks_read` | `heap_blks_hit` | Base table page fetches missing vs. hitting `shared_buffers`. |
-| **Table indexes (aggregate)** | `idx_blks_read` | `idx_blks_hit` | Sum of block reads/hits across all indexes on the table. |
-| **TOAST table** | `toast_blks_read` | `toast_blks_hit` | Out-of-line oversized column storage (`jsonb`, `text`, `bytea`) I/O. |
-| **TOAST index** | `tidx_blks_read` | `tidx_blks_hit` | Lookup index I/O when dereferencing TOASTed chunks. |
+| Storage Fork                  | Disk Reads (`bigint`) | Shared-Buffer Hits (`bigint`) | Diagnostic Meaning                                                   |
+| ----------------------------- | --------------------- | ----------------------------- | -------------------------------------------------------------------- |
+| **Table heap**                | `heap_blks_read`      | `heap_blks_hit`               | Base table page fetches missing vs. hitting `shared_buffers`.        |
+| **Table indexes (aggregate)** | `idx_blks_read`       | `idx_blks_hit`                | Sum of block reads/hits across all indexes on the table.             |
+| **TOAST table**               | `toast_blks_read`     | `toast_blks_hit`              | Out-of-line oversized column storage (`jsonb`, `text`, `bytea`) I/O. |
+| **TOAST index**               | `tidx_blks_read`      | `tidx_blks_hit`               | Lookup index I/O when dereferencing TOASTed chunks.                  |
 
 ## 3. Interpretation Caveats and Tuning Practices
 

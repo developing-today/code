@@ -54,11 +54,7 @@ function loadPartialBlockWords(bytes: Uint8Array, offset: number, len: number): 
   const fullWords = len >>> 2;
   let off = offset;
   for (let i = 0; i < fullWords; i++, off += 4) {
-    BLOCK_WORDS[i] =
-      bytes[off] |
-      (bytes[off + 1] << 8) |
-      (bytes[off + 2] << 16) |
-      (bytes[off + 3] << 24);
+    BLOCK_WORDS[i] = bytes[off] | (bytes[off + 1] << 8) | (bytes[off + 2] << 16) | (bytes[off + 3] << 24);
   }
   const rem = len & 3;
   if (rem > 0) {
@@ -83,14 +79,36 @@ function wordsToBytes32(words: Int32Array, out: Uint8Array): Uint8Array {
 }
 
 function compressBlock(
-  cv0: number, cv1: number, cv2: number, cv3: number,
-  cv4: number, cv5: number, cv6: number, cv7: number,
-  m0: number, m1: number, m2: number, m3: number,
-  m4: number, m5: number, m6: number, m7: number,
-  m8: number, m9: number, m10: number, m11: number,
-  m12: number, m13: number, m14: number, m15: number,
-  cntLo: number, cntHi: number, blockLen: number, flags: number,
-  out: Int32Array, outOff: number,
+  cv0: number,
+  cv1: number,
+  cv2: number,
+  cv3: number,
+  cv4: number,
+  cv5: number,
+  cv6: number,
+  cv7: number,
+  m0: number,
+  m1: number,
+  m2: number,
+  m3: number,
+  m4: number,
+  m5: number,
+  m6: number,
+  m7: number,
+  m8: number,
+  m9: number,
+  m10: number,
+  m11: number,
+  m12: number,
+  m13: number,
+  m14: number,
+  m15: number,
+  cntLo: number,
+  cntHi: number,
+  blockLen: number,
+  flags: number,
+  out: Int32Array,
+  outOff: number,
 ): void {
   let s0 = cv0 | 0;
   let s1 = cv1 | 0;
@@ -112,39 +130,143 @@ function compressBlock(
 
   for (let r = 0; r < 7; r++) {
     // Column 0
-    s0 = (s0 + s4 + m0) | 0; t = s12 ^ s0; s12 = (t >>> 16) | (t << 16); s8 = (s8 + s12) | 0; t = s4 ^ s8; s4 = (t >>> 12) | (t << 20);
-    s0 = (s0 + s4 + m1) | 0; t = s12 ^ s0; s12 = (t >>> 8) | (t << 24); s8 = (s8 + s12) | 0; t = s4 ^ s8; s4 = (t >>> 7) | (t << 25);
+    s0 = (s0 + s4 + m0) | 0;
+    t = s12 ^ s0;
+    s12 = (t >>> 16) | (t << 16);
+    s8 = (s8 + s12) | 0;
+    t = s4 ^ s8;
+    s4 = (t >>> 12) | (t << 20);
+    s0 = (s0 + s4 + m1) | 0;
+    t = s12 ^ s0;
+    s12 = (t >>> 8) | (t << 24);
+    s8 = (s8 + s12) | 0;
+    t = s4 ^ s8;
+    s4 = (t >>> 7) | (t << 25);
     // Column 1
-    s1 = (s1 + s5 + m2) | 0; t = s13 ^ s1; s13 = (t >>> 16) | (t << 16); s9 = (s9 + s13) | 0; t = s5 ^ s9; s5 = (t >>> 12) | (t << 20);
-    s1 = (s1 + s5 + m3) | 0; t = s13 ^ s1; s13 = (t >>> 8) | (t << 24); s9 = (s9 + s13) | 0; t = s5 ^ s9; s5 = (t >>> 7) | (t << 25);
+    s1 = (s1 + s5 + m2) | 0;
+    t = s13 ^ s1;
+    s13 = (t >>> 16) | (t << 16);
+    s9 = (s9 + s13) | 0;
+    t = s5 ^ s9;
+    s5 = (t >>> 12) | (t << 20);
+    s1 = (s1 + s5 + m3) | 0;
+    t = s13 ^ s1;
+    s13 = (t >>> 8) | (t << 24);
+    s9 = (s9 + s13) | 0;
+    t = s5 ^ s9;
+    s5 = (t >>> 7) | (t << 25);
     // Column 2
-    s2 = (s2 + s6 + m4) | 0; t = s14 ^ s2; s14 = (t >>> 16) | (t << 16); s10 = (s10 + s14) | 0; t = s6 ^ s10; s6 = (t >>> 12) | (t << 20);
-    s2 = (s2 + s6 + m5) | 0; t = s14 ^ s2; s14 = (t >>> 8) | (t << 24); s10 = (s10 + s14) | 0; t = s6 ^ s10; s6 = (t >>> 7) | (t << 25);
+    s2 = (s2 + s6 + m4) | 0;
+    t = s14 ^ s2;
+    s14 = (t >>> 16) | (t << 16);
+    s10 = (s10 + s14) | 0;
+    t = s6 ^ s10;
+    s6 = (t >>> 12) | (t << 20);
+    s2 = (s2 + s6 + m5) | 0;
+    t = s14 ^ s2;
+    s14 = (t >>> 8) | (t << 24);
+    s10 = (s10 + s14) | 0;
+    t = s6 ^ s10;
+    s6 = (t >>> 7) | (t << 25);
     // Column 3
-    s3 = (s3 + s7 + m6) | 0; t = s15 ^ s3; s15 = (t >>> 16) | (t << 16); s11 = (s11 + s15) | 0; t = s7 ^ s11; s7 = (t >>> 12) | (t << 20);
-    s3 = (s3 + s7 + m7) | 0; t = s15 ^ s3; s15 = (t >>> 8) | (t << 24); s11 = (s11 + s15) | 0; t = s7 ^ s11; s7 = (t >>> 7) | (t << 25);
+    s3 = (s3 + s7 + m6) | 0;
+    t = s15 ^ s3;
+    s15 = (t >>> 16) | (t << 16);
+    s11 = (s11 + s15) | 0;
+    t = s7 ^ s11;
+    s7 = (t >>> 12) | (t << 20);
+    s3 = (s3 + s7 + m7) | 0;
+    t = s15 ^ s3;
+    s15 = (t >>> 8) | (t << 24);
+    s11 = (s11 + s15) | 0;
+    t = s7 ^ s11;
+    s7 = (t >>> 7) | (t << 25);
     // Diagonal 0
-    s0 = (s0 + s5 + m8) | 0; t = s15 ^ s0; s15 = (t >>> 16) | (t << 16); s10 = (s10 + s15) | 0; t = s5 ^ s10; s5 = (t >>> 12) | (t << 20);
-    s0 = (s0 + s5 + m9) | 0; t = s15 ^ s0; s15 = (t >>> 8) | (t << 24); s10 = (s10 + s15) | 0; t = s5 ^ s10; s5 = (t >>> 7) | (t << 25);
+    s0 = (s0 + s5 + m8) | 0;
+    t = s15 ^ s0;
+    s15 = (t >>> 16) | (t << 16);
+    s10 = (s10 + s15) | 0;
+    t = s5 ^ s10;
+    s5 = (t >>> 12) | (t << 20);
+    s0 = (s0 + s5 + m9) | 0;
+    t = s15 ^ s0;
+    s15 = (t >>> 8) | (t << 24);
+    s10 = (s10 + s15) | 0;
+    t = s5 ^ s10;
+    s5 = (t >>> 7) | (t << 25);
     // Diagonal 1
-    s1 = (s1 + s6 + m10) | 0; t = s12 ^ s1; s12 = (t >>> 16) | (t << 16); s11 = (s11 + s12) | 0; t = s6 ^ s11; s6 = (t >>> 12) | (t << 20);
-    s1 = (s1 + s6 + m11) | 0; t = s12 ^ s1; s12 = (t >>> 8) | (t << 24); s11 = (s11 + s12) | 0; t = s6 ^ s11; s6 = (t >>> 7) | (t << 25);
+    s1 = (s1 + s6 + m10) | 0;
+    t = s12 ^ s1;
+    s12 = (t >>> 16) | (t << 16);
+    s11 = (s11 + s12) | 0;
+    t = s6 ^ s11;
+    s6 = (t >>> 12) | (t << 20);
+    s1 = (s1 + s6 + m11) | 0;
+    t = s12 ^ s1;
+    s12 = (t >>> 8) | (t << 24);
+    s11 = (s11 + s12) | 0;
+    t = s6 ^ s11;
+    s6 = (t >>> 7) | (t << 25);
     // Diagonal 2
-    s2 = (s2 + s7 + m12) | 0; t = s13 ^ s2; s13 = (t >>> 16) | (t << 16); s8 = (s8 + s13) | 0; t = s7 ^ s8; s7 = (t >>> 12) | (t << 20);
-    s2 = (s2 + s7 + m13) | 0; t = s13 ^ s2; s13 = (t >>> 8) | (t << 24); s8 = (s8 + s13) | 0; t = s7 ^ s8; s7 = (t >>> 7) | (t << 25);
+    s2 = (s2 + s7 + m12) | 0;
+    t = s13 ^ s2;
+    s13 = (t >>> 16) | (t << 16);
+    s8 = (s8 + s13) | 0;
+    t = s7 ^ s8;
+    s7 = (t >>> 12) | (t << 20);
+    s2 = (s2 + s7 + m13) | 0;
+    t = s13 ^ s2;
+    s13 = (t >>> 8) | (t << 24);
+    s8 = (s8 + s13) | 0;
+    t = s7 ^ s8;
+    s7 = (t >>> 7) | (t << 25);
     // Diagonal 3
-    s3 = (s3 + s4 + m14) | 0; t = s14 ^ s3; s14 = (t >>> 16) | (t << 16); s9 = (s9 + s14) | 0; t = s4 ^ s9; s4 = (t >>> 12) | (t << 20);
-    s3 = (s3 + s4 + m15) | 0; t = s14 ^ s3; s14 = (t >>> 8) | (t << 24); s9 = (s9 + s14) | 0; t = s4 ^ s9; s4 = (t >>> 7) | (t << 25);
+    s3 = (s3 + s4 + m14) | 0;
+    t = s14 ^ s3;
+    s14 = (t >>> 16) | (t << 16);
+    s9 = (s9 + s14) | 0;
+    t = s4 ^ s9;
+    s4 = (t >>> 12) | (t << 20);
+    s3 = (s3 + s4 + m15) | 0;
+    t = s14 ^ s3;
+    s14 = (t >>> 8) | (t << 24);
+    s9 = (s9 + s14) | 0;
+    t = s4 ^ s9;
+    s4 = (t >>> 7) | (t << 25);
 
     if (r < 6) {
-      const n0 = m2, n1 = m6, n2 = m3, n3 = m10;
-      const n4 = m7, n5 = m0, n6 = m4, n7 = m13;
-      const n8 = m1, n9 = m11, n10 = m12, n11 = m5;
-      const n12 = m9, n13 = m14, n14 = m15, n15 = m8;
-      m0 = n0; m1 = n1; m2 = n2; m3 = n3;
-      m4 = n4; m5 = n5; m6 = n6; m7 = n7;
-      m8 = n8; m9 = n9; m10 = n10; m11 = n11;
-      m12 = n12; m13 = n13; m14 = n14; m15 = n15;
+      const n0 = m2,
+        n1 = m6,
+        n2 = m3,
+        n3 = m10;
+      const n4 = m7,
+        n5 = m0,
+        n6 = m4,
+        n7 = m13;
+      const n8 = m1,
+        n9 = m11,
+        n10 = m12,
+        n11 = m5;
+      const n12 = m9,
+        n13 = m14,
+        n14 = m15,
+        n15 = m8;
+      m0 = n0;
+      m1 = n1;
+      m2 = n2;
+      m3 = n3;
+      m4 = n4;
+      m5 = n5;
+      m6 = n6;
+      m7 = n7;
+      m8 = n8;
+      m9 = n9;
+      m10 = n10;
+      m11 = n11;
+      m12 = n12;
+      m13 = n13;
+      m14 = n14;
+      m15 = n15;
     }
   }
 
@@ -159,8 +281,13 @@ function compressBlock(
 }
 
 function compressChunk(
-  bytes: Uint8Array, offset: number, len: number, counter: number, extraFlags: number,
-  out: Int32Array, outOff: number,
+  bytes: Uint8Array,
+  offset: number,
+  len: number,
+  counter: number,
+  extraFlags: number,
+  out: Int32Array,
+  outOff: number,
 ): void {
   let cv0 = IV0;
   let cv1 = IV1;
@@ -175,20 +302,43 @@ function compressChunk(
 
   if (len === 0) {
     compressBlock(
-      cv0, cv1, cv2, cv3, cv4, cv5, cv6, cv7,
-      0, 0, 0, 0, 0, 0, 0, 0,
-      0, 0, 0, 0, 0, 0, 0, 0,
-      cntLo, cntHi, 0, CHUNK_START | CHUNK_END | extraFlags,
-      out, outOff,
+      cv0,
+      cv1,
+      cv2,
+      cv3,
+      cv4,
+      cv5,
+      cv6,
+      cv7,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      cntLo,
+      cntHi,
+      0,
+      CHUNK_START | CHUNK_END | extraFlags,
+      out,
+      outOff,
     );
     return;
   }
 
   const end = offset + len;
   const canDirect = IS_LE && ((bytes.byteOffset + offset) & 3) === 0;
-  const words = canDirect
-    ? new Int32Array(bytes.buffer, bytes.byteOffset + offset, len >>> 2)
-    : null;
+  const words = canDirect ? new Int32Array(bytes.buffer, bytes.byteOffset + offset, len >>> 2) : null;
   let pos = offset;
   let wOff = 0;
   let blockFlags = CHUNK_START;
@@ -197,29 +347,77 @@ function compressChunk(
     const remaining = end - pos;
     const isLast = remaining <= BLOCK_LEN;
     const blockLen = isLast ? remaining : BLOCK_LEN;
-    const flags = isLast ? (blockFlags | CHUNK_END | extraFlags) : blockFlags;
+    const flags = isLast ? blockFlags | CHUNK_END | extraFlags : blockFlags;
     const dst = isLast ? out : DIGEST_WORDS;
     const dstOff = isLast ? outOff : 0;
 
     if (words !== null && blockLen === BLOCK_LEN) {
       compressBlock(
-        cv0, cv1, cv2, cv3, cv4, cv5, cv6, cv7,
-        words[wOff], words[wOff + 1], words[wOff + 2], words[wOff + 3],
-        words[wOff + 4], words[wOff + 5], words[wOff + 6], words[wOff + 7],
-        words[wOff + 8], words[wOff + 9], words[wOff + 10], words[wOff + 11],
-        words[wOff + 12], words[wOff + 13], words[wOff + 14], words[wOff + 15],
-        cntLo, cntHi, BLOCK_LEN, flags,
-        dst, dstOff,
+        cv0,
+        cv1,
+        cv2,
+        cv3,
+        cv4,
+        cv5,
+        cv6,
+        cv7,
+        words[wOff],
+        words[wOff + 1],
+        words[wOff + 2],
+        words[wOff + 3],
+        words[wOff + 4],
+        words[wOff + 5],
+        words[wOff + 6],
+        words[wOff + 7],
+        words[wOff + 8],
+        words[wOff + 9],
+        words[wOff + 10],
+        words[wOff + 11],
+        words[wOff + 12],
+        words[wOff + 13],
+        words[wOff + 14],
+        words[wOff + 15],
+        cntLo,
+        cntHi,
+        BLOCK_LEN,
+        flags,
+        dst,
+        dstOff,
       );
       wOff += 16;
     } else {
       const m = loadPartialBlockWords(bytes, pos, blockLen);
       compressBlock(
-        cv0, cv1, cv2, cv3, cv4, cv5, cv6, cv7,
-        m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7],
-        m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15],
-        cntLo, cntHi, blockLen, flags,
-        dst, dstOff,
+        cv0,
+        cv1,
+        cv2,
+        cv3,
+        cv4,
+        cv5,
+        cv6,
+        cv7,
+        m[0],
+        m[1],
+        m[2],
+        m[3],
+        m[4],
+        m[5],
+        m[6],
+        m[7],
+        m[8],
+        m[9],
+        m[10],
+        m[11],
+        m[12],
+        m[13],
+        m[14],
+        m[15],
+        cntLo,
+        cntHi,
+        blockLen,
+        flags,
+        dst,
+        dstOff,
       );
     }
 
@@ -238,17 +436,45 @@ function compressChunk(
 }
 
 function compressParent(
-  left: Int32Array, leftOff: number, right: Int32Array, rightOff: number, flags: number,
-  out: Int32Array, outOff: number,
+  left: Int32Array,
+  leftOff: number,
+  right: Int32Array,
+  rightOff: number,
+  flags: number,
+  out: Int32Array,
+  outOff: number,
 ): void {
   compressBlock(
-    IV0, IV1, IV2, IV3, IV4, IV5, IV6, IV7,
-    left[leftOff], left[leftOff + 1], left[leftOff + 2], left[leftOff + 3],
-    left[leftOff + 4], left[leftOff + 5], left[leftOff + 6], left[leftOff + 7],
-    right[rightOff], right[rightOff + 1], right[rightOff + 2], right[rightOff + 3],
-    right[rightOff + 4], right[rightOff + 5], right[rightOff + 6], right[rightOff + 7],
-    0, 0, BLOCK_LEN, PARENT | flags,
-    out, outOff,
+    IV0,
+    IV1,
+    IV2,
+    IV3,
+    IV4,
+    IV5,
+    IV6,
+    IV7,
+    left[leftOff],
+    left[leftOff + 1],
+    left[leftOff + 2],
+    left[leftOff + 3],
+    left[leftOff + 4],
+    left[leftOff + 5],
+    left[leftOff + 6],
+    left[leftOff + 7],
+    right[rightOff],
+    right[rightOff + 1],
+    right[rightOff + 2],
+    right[rightOff + 3],
+    right[rightOff + 4],
+    right[rightOff + 5],
+    right[rightOff + 6],
+    right[rightOff + 7],
+    0,
+    0,
+    BLOCK_LEN,
+    PARENT | flags,
+    out,
+    outOff,
   );
 }
 

@@ -16,12 +16,14 @@ Because Google never open-sourced Zanzibar, an ecosystem of Zanzibar-derived eng
 ## 2. Architecture, Mechanics & Specification
 
 ### 2.1 Core Zanzibar Data Model & APIs
+
 - **Relation Tuples**: Fine-grained authorization facts stored as `(object, relation, user/userset)` tuples — e.g., `doc:readme#owner@user:10`, `group:eng#member@user:11`, or indirect usersets (`doc:readme#viewer@group:eng#member`).
 - **Userset Rewrites**: Namespace schemas compose permissions via set algebra: union (`+`), intersection (`&`), exclusion (`-`), and tuple-to-userset traversal (e.g., inheriting document permissions from a parent folder).
 - **Primary APIs**: `Check` (boolean reachability), `Expand` (tree of authorized subjects), `Read` (tuple lookup), `Write` (atomic tuple mutations), and `Watch` (change-data-capture stream so external search indexes and caches stay synchronized).
 
 ### 2.2 Consistency Tokens ("Zookies" / `ZedToken`) & the New Enemy Problem
-- **The New Enemy Problem**: A classic revocation race in distributed authorization. Alice revokes Bob's access to a document, then adds sensitive new content. If Bob's subsequent read hits a stale permission cache/replica from before the revocation while reading the fresh content, Bob sees content written *after* he was removed.
+
+- **The New Enemy Problem**: A classic revocation race in distributed authorization. Alice revokes Bob's access to a document, then adds sensitive new content. If Bob's subsequent read hits a stale permission cache/replica from before the revocation while reading the fresh content, Bob sees content written _after_ he was removed.
 - **Zookies (Zanzibar) / ZedTokens (SpiceDB)**: An opaque token encoding a globally meaningful datastore snapshot timestamp returned on `WriteRelationships`, `DeleteRelationships`, or `CheckPermission`.
 - **Client Lifecycle**: On content mutation, the application checks permission (or writes relationships), receives a `ZedToken`, and **persists that token atomically in the same database transaction as the content write**. Subsequent reads pass `at_least_as_fresh(token)` so authorization is guaranteed to evaluate at a snapshot at least as recent as the content/revocation event.
 - **SpiceDB Consistency Modes**:
@@ -31,30 +33,35 @@ Because Google never open-sourced Zanzibar, an ecosystem of Zanzibar-derived eng
   4. `fully_consistent` (bypasses quantization cache, reads latest committed snapshot).
 
 ### 2.3 Scale, Indexing & Distributed Caching
+
 - **Consistent-Hash Sub-Problem Dispatch**: Check evaluation recursively decomposes userset expressions into sub-problems routed across SpiceDB/Zanzibar nodes via consistent hashing so hot intermediate checks are cached once cluster-wide (request hedging mitigates stragglers).
 - **Leopard Index (Zanzibar) / AuthZed Materialize**: Deeply nested group hierarchies trigger expensive recursive pointer chasing. Zanzibar precomputes group-to-group and member-to-group reachability sets in a specialized index (**Leopard**, reporting median `< 150 µs` per query in the 2019 USENIX paper); AuthZed Materialize provides an analogous precomputed index for SpiceDB.
 - **Backing Datastores**: Zanzibar relies on **Google Spanner** for external consistency. SpiceDB supports **Google Cloud Spanner**, **CockroachDB**, **PostgreSQL**, and **MySQL** (engineering MVCC revision tracking on datastores that lack TrueTime).
 - **Beyond the Paper (SpiceDB Extensions)**: Human-readable schema DSL, **Caveats** (CEL-like runtime conditional predicates bridging ReBAC and ABAC), relationship expiration TTLs, and reverse lookups (`LookupResources`, `LookupSubjects`).
 
 ### 2.4 Performance & Benchmarks (Verified vs. Vendor Claims)
+
 - **Verified academic benchmark (Zanzibar, USENIX ATC 2019, Dec 2018 production snapshot)**: Served trillions of tuples and >10M requests/sec globally with 95th-percentile check latency `< 10 ms` and Leopard median `< 150 µs`.
 - **Vendor benchmark claim (AuthZed / SpiceDB)**: Published load tests report **1,000,000 permission checks/sec** over **100 billion relationships** at **5.76 ms p95 latency** (treat as a vendor-run benchmark; real-world latency depends heavily on datastore choice, quantization window, and graph fan-out).
 
 ### 2.5 Cross-Platform, Edge/Wasm & Local-First Implications
+
 - Zanzibar/SpiceDB assumes a **centralized, strongly consistent datastore** (Spanner, CockroachDB, or primary PostgreSQL). It does **not** run natively inside disconnected mobile/Wasm clients or Cloudflare Workers without an RPC hop to a regional cluster.
 - For offline-first or edge-local systems, Zanzibar-style evaluation must either: (a) run at the authoritative origin/hub and mint short-lived scoped capability tokens (UCAN/OCAP leases) for edge/offline nodes, or (b) materialize bounded per-tenant authorization snapshots with explicit staleness markers.
 
 ## 3. State of the Art, Trade-Offs & Failure Modes
 
 ### Contender Comparison (Verified Late 2026)
-| Engine | License / Governance | Consistency Tokens (New Enemy) | Watch Stream | Datastores |
-| --- | --- | --- | --- | --- |
-| **SpiceDB (AuthZed)** | Apache-2.0 (commercial Enterprise/Cloud) | Yes (`ZedToken`, 4 modes) | Yes | Spanner, CockroachDB, PostgreSQL, MySQL |
-| **OpenFGA** | Apache-2.0 (CNCF Incubating, Okta) | No (dropped by design per Sep 2026 docs) | Polling only | PostgreSQL, MySQL, SQLite |
-| **Permify** | AGPL-3.0 (FusionAuth, acquired 2025) | Yes (snapshot tokens) | Yes | PostgreSQL |
-| **Ory Keto** | Apache-2.0 | Designed, not shipped | Limited | PostgreSQL, MySQL, CockroachDB, SQLite |
+
+| Engine                | License / Governance                     | Consistency Tokens (New Enemy)           | Watch Stream | Datastores                              |
+| --------------------- | ---------------------------------------- | ---------------------------------------- | ------------ | --------------------------------------- |
+| **SpiceDB (AuthZed)** | Apache-2.0 (commercial Enterprise/Cloud) | Yes (`ZedToken`, 4 modes)                | Yes          | Spanner, CockroachDB, PostgreSQL, MySQL |
+| **OpenFGA**           | Apache-2.0 (CNCF Incubating, Okta)       | No (dropped by design per Sep 2026 docs) | Polling only | PostgreSQL, MySQL, SQLite               |
+| **Permify**           | AGPL-3.0 (FusionAuth, acquired 2025)     | Yes (snapshot tokens)                    | Yes          | PostgreSQL                              |
+| **Ory Keto**          | Apache-2.0                               | Designed, not shipped                    | Limited      | PostgreSQL, MySQL, CockroachDB, SQLite  |
 
 ### Key Trade-Offs & Verified Failure Modes
+
 1. **Stale Default Checks (`minimize_latency`)**: Passing no `ZedToken` defaults to the quantization window (e.g., 5 s in SpiceDB), re-introducing the New Enemy window for recently revoked users unless applications diligently persist and pass per-resource tokens.
 2. **Global Token Anti-Pattern**: Storing a single global `ZedToken` across all resources destroys cache hit rates (forcing near-`fully_consistent` reads); tokens must be scoped per resource/aggregate.
 3. **Dual-Write Divergence**: Because SpiceDB lives outside the primary application database, failing to write authorization tuples and application rows atomically (or lacking an outbox/reconciliation worker) leaves orphaned permissions or inaccessible resources.

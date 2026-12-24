@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track I (`I649-I651`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *`use_ctors_section` -- The Rust Unstable Book*, <https://doc.rust-lang.org/beta/unstable-book/compiler-flags/use-ctors-section.html>
+- **Primary Source**: _`use_ctors_section` -- The Rust Unstable Book_, <https://doc.rust-lang.org/beta/unstable-book/compiler-flags/use-ctors-section.html>
 
 ## 1. Purpose & Mechanism
 

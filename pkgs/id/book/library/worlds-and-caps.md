@@ -6,7 +6,7 @@ Two crates carry the world system as a library: `id-worlds` owns the runtime —
 
 ## id-worlds
 
-Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 299 `.rs` files it is the second-largest crate in the workspace by file count, after `id-core` (816). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
+Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 412 `.rs` files it is the second-largest crate in the workspace by file count, after `id-core` (1,376). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
 
 ### Public modules
 
@@ -14,7 +14,7 @@ Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtim
 
 About 20 further names are alias re-exports, so code moved during the split keeps its historical `crate::` paths inside this crate: `world_caps` and `world_limits` from `id-caps`; `abuse`, `connectivity`, `frames`, `petname`, and `world_presentation` from `id-core`; `directory`, `directory_auth`, `directory_mail`, and `directory_view` from `id-directory`; `event_store` from `id-events`; `chain`, `store`, and `tags` from `id-store`; `artifact` and `envelope_outbox` from `id-sync`; plus `pub use id_core::port`.
 
-Two disagreements attach to this crate's documentation. First, the `id-worlds` `lib.rs` Contents section used to list the directory cluster — `directory`, `directory_auth`, `directory_view`, `directory_mail` — as this crate's own contents and state that step 6's extraction must still invert or re-home `WorldCore`'s hold on the directory. Step 6b (#4409) has landed and the header has caught up: it now states the cluster is owned by `id-directory`, and those four names are re-exports from `id-directory` (`pub use id_directory::directory;` and its siblings at `crates/id-worlds/src/lib.rs:178-181`), and `crates/id-directory/src/lib.rs` records the move. The code behaviour is that the directory lives in `id-directory` and `id-worlds` re-exports it (disagreement LIB-8, resolved). Second, the `id-groups` `lib.rs` states that the `FoldedWorlds` implementation of the blob-gate trait stays in the facade until step 5 extracts `id-worlds`. Step 5 has landed: `FoldedWorlds` is defined at `crates/id-worlds/src/blob_gate.rs:36`, and no `FoldedWorlds` definition exists in the facade's `src/` (disagreement LIB-9). The `id-cli` bridge module re-exports both halves of the gate for command code: `id_groups::blob_gate::{BlobPolicy, Request, decide}` and `id_worlds::blob_gate::{FoldedWorlds, RefreshingWorlds}`.
+Two disagreements attach to this crate's documentation. First, the `id-worlds` `lib.rs` Contents section used to list the directory cluster — `directory`, `directory_auth`, `directory_view`, `directory_mail` — as this crate's own contents and state that step 6's extraction must still invert or re-home `WorldCore`'s hold on the directory. Step 6b (#4409) has landed and the header has caught up: it now states the cluster is owned by `id-directory`, and those four names are re-exports from `id-directory` (`pub use id_directory::directory;` and its siblings at `crates/id-worlds/src/lib.rs:191-194`), and `crates/id-directory/src/lib.rs` records the move. The code behaviour is that the directory lives in `id-directory` and `id-worlds` re-exports it (disagreement LIB-8, resolved). Second, `crates/id-groups/src/lib.rs` previously stated that `FoldedWorlds` stayed in the facade until step 5 extracted `id-worlds`; that header has since been updated to state that `FoldedWorlds` lives in `id-worlds` (`id_worlds::blob_gate`, defined at `crates/id-worlds/src/blob_gate.rs:36`) and is re-exported at the facade path (disagreement LIB-9, resolved). The `id-cli` bridge module re-exports both halves of the gate for command code: `id_groups::blob_gate::{BlobPolicy, Request, decide}` and `id_worlds::blob_gate::{FoldedWorlds, RefreshingWorlds}`.
 
 ### Key types and functions
 
@@ -31,11 +31,11 @@ Two disagreements attach to this crate's documentation. First, the `id-worlds` `
 
 ### Features and dependents
 
-Features: `default = []`; `world-state = ["id-core/world-state"]`; `sandbox-exec = ["world-state", "dep:wasmtime", "id-caps/sandbox", "id-core/sandbox-exec"]`; `sandbox = ["sandbox-exec"]` is the compatibility alias; `ssh = ["world-state", "dep:russh"]`; `test-utils = []`, never in production builds. Production dependents: the facade, `id-cli`, and `id-web`. Both shells dev-depend on `id-worlds` with `sandbox` (the compatibility alias) for their in-process host harnesses.
+Features: `default = []`; `world-state = ["id-core/world-state"]`; `sandbox-exec = ["world-state", "dep:wasmtime", "id-caps/sandbox", "id-core/sandbox-exec"]`; `sandbox = ["sandbox-exec"]` is the compatibility alias; `ssh = ["world-state", "dep:russh"]`; `test-utils = []`, never in production builds. Production dependents: the facade, `id-android-remote`, `id-cli`, `id-tui-shell` (optional, behind its default `world-mux` feature with `sandbox`), and `id-web`. All three shells (`id-native-shell`, `id-hw-shell`, and `id-tui-shell`), plus `id-android-remote`, `id-cli`, and `id-web`, dev-depend on `id-worlds` with `sandbox` (the compatibility alias) for their in-process host harnesses.
 
 ### Embedding example
 
-The facade's game-post path is a real call site. `pkgs/id/src/boards.rs:1607-1610` compiles a guest package through the facade's `id::sandbox` re-export of this crate's `sandbox` module:
+The facade's game-post path is a real call site. `pkgs/id/src/boards.rs:1624-1627` compiles a guest package through the facade's `id::sandbox` re-export of this crate's `sandbox` module:
 
 ```rust
 let sandbox = crate::sandbox::Sandbox::compile(
@@ -46,9 +46,9 @@ let sandbox = crate::sandbox::Sandbox::compile(
 
 ## id-caps
 
-Purpose (from its `Cargo.toml`): "Capability catalog, execution limits and world manifest of the id crate (pkgs/id crate split step 1, #4403)". Its `lib.rs` describes the crate as the capability data model of `id`: the capability catalog, execution limits, and the declarative world manifest. It depends on `id-core` for `id_core::json_unique` only.
+Purpose (from its `Cargo.toml`): "Capability catalog, execution limits and world manifest of the id crate (pkgs/id crate split step 1, #4403)". Its `lib.rs` describes the crate as the capability and policy layer of `id`: capability catalog, execution limits, declarative world manifest, library gates, and MCP bridge and policy modules. Across `crates/id-caps/src/`, it depends on nine `id-core` modules: `abuse`, `canonical_cbor`, `freshness`, `graph`, `id_shape`, `jini_lease`, `json_unique`, `presentation_policy`, and `signed_envelope`.
 
-The `lib.rs` doc header is stale in the same pattern as the facade's: it describes only the original three moved modules — `world_caps` and `world_limits` from `id-core`, `world_manifest` from the facade package. The crate publishes 75 public modules, not three (disagreement LIB-14).
+Survey disagreement LIB-14 is mostly resolved in `crates/id-caps/src/lib.rs`: its top-level doc header now names library gates and the MCP bridge/policy modules and notes that the crate has grown beyond the original three moved modules (`world_caps`, `world_limits`, `world_manifest`) to 75 public modules, though line 11 of `crates/id-caps/src/lib.rs` still carries the narrower `id_core::json_unique` only dependency note.
 
 ### Public modules
 
@@ -73,12 +73,12 @@ The modules fall into families:
 
 `world_limits` holds `RuntimeLimits` and the `SandboxLimits` / `NativeLimits` vocabulary. Serve-side defaults that reach these types are literal: `--world-fuel` defaults to 10000000 units, `--world-memory-mib` to 16, and `--world-message-kib` to 1024 (see [serve and publications](../reference/cli-serve.md)).
 
-On the guest side, the Roc client library for the same catalog is `RocCap`, one of the nine modules the shared platform package exposes (`Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`). `RocCap` keeps a session with request ids `r0`, `r1`, and so on, and provides `issue`, `attach`, `requests`, and `route`, plus request builders: `chat_request` (`chat.say`), `now_request` (`time.now`), `players_request` (`players.list`), `world_request` (`world.info`), `history_request` (`chat.history`), `records_request` (`records.read`), `schedule_at_request`, and `schedule_cancel_request`. The wire form is defined in [Guest apps and shells as consumers](guests-and-shells.md).
+On the guest side, the Roc client library for the same catalog is `RocCap`, one of the nine modules exposed by `pkgs/id/examples/roc-world/platform.roc` (`Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`); the platform-agnostic pure package `pkgs/id/examples/roc-world/package.roc` exposes 12 modules, adding `RocApart`, `RocList` and `Viewer`. `RocCap` keeps a session with request ids `r0`, `r1`, and so on, and provides `issue`, `attach`, `requests`, and `route`, plus request builders: `chat_request` (`chat.say`), `now_request` (`time.now`), `players_request` (`players.list`), `world_request` (`world.info`), `history_request` (`chat.history`), `records_request` (`records.read`), `schedule_at_request`, and `schedule_cancel_request`. The wire form is defined in [Guest apps and shells as consumers](guests-and-shells.md).
 
 ### Features and dependents
 
-Features: `default = ["world-state", "sandbox-exec"]`; `world-state` owns the world presentation modules and optional serialization/compression dependencies; `sandbox-exec = ["world-state"]` is the execution marker. `world = ["world-state"]` and `sandbox = ["sandbox-exec"]` remain compatibility aliases. `test-provider` is a test-only provider for the #1061 registry exit proof, never in production builds. Production dependents: the facade, `id-cli`, `id-directory`, `id-web`, and `id-worlds`.
+Features: `default = ["sandbox"]`; `sandbox = []` is the sandbox capability marker; `test-provider = []` registers a test-only provider for the #1061 registry exit proof, never in production builds; `test-support = []` exposes analyzer-sealed test-support constructors (#25003) for downstream dev-dependencies only, never in production builds. Production dependents: the facade, `id-bevy-presenter`, `id-bridge-irc`, `id-cli`, `id-client`, `id-directory`, `id-firmware`, `id-platform-gemini`, `id-sync`, `id-tui-shell` (optional, behind its default `world-mux` feature), `id-web`, and `id-worlds`.
 
 ### Embedding example
 
-The import gate's real call site is a test that runs production code: `crates/id-caps/tests/roc_import_policy.rs` runs the full manifest, resolution, and gate pipeline from this crate against `pkgs/id/examples/roc-import-policy/fixtures.json`; the fixture directory's README names that test as its executor. Inside the facade's own source, `id_caps::` is named 5 times, and the facade's dev-dependency enables `id-caps/test-provider` for `pkgs/id/tests/provider_registry_exit_proof.rs`.
+The import gate's real call site is a test that runs production code: `crates/id-caps/tests/roc_import_policy.rs` runs the full manifest, resolution, and gate pipeline from this crate against `pkgs/id/examples/roc-import-policy/fixtures.json`; the fixture directory's README names that test as its executor. Inside the facade's own source, `id_caps::` is named 7 times, and the facade's dev-dependency enables `id-caps/test-provider` for `pkgs/id/tests/provider_registry_exit_proof.rs`.

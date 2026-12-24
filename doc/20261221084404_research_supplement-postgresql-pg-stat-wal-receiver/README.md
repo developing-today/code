@@ -4,7 +4,7 @@
 - **Batch**: `21513-b483` (`offset-producer-seat`)
 - **Base Commit**: `402ea62c4c2bc38c68dc1f11df9ec82a1bdf89ec`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: PostgreSQL Documentation, *Chapter 27.2: The Cumulative Statistics System -- Dynamic Statistics Views (`pg_stat_wal_receiver`)* ([postgresql.org/docs/current/monitoring-stats.html](https://www.postgresql.org/docs/current/monitoring-stats.html)); pgPedia reference ([pgpedia.info/p/pg_stat_wal_receiver.html](https://pgpedia.info/p/pg_stat_wal_receiver.html))
+- **Primary Source**: PostgreSQL Documentation, _Chapter 27.2: The Cumulative Statistics System -- Dynamic Statistics Views (`pg_stat_wal_receiver`)_ ([postgresql.org/docs/current/monitoring-stats.html](https://www.postgresql.org/docs/current/monitoring-stats.html)); pgPedia reference ([pgpedia.info/p/pg_stat_wal_receiver.html](https://pgpedia.info/p/pg_stat_wal_receiver.html))
 
 ## 1. Role and Scope
 
@@ -17,14 +17,14 @@ Introduced in PostgreSQL 9.6, `pg_stat_wal_receiver` is a **dynamic statistics v
 
 The `status` column reflects the internal `WalRcvState` of the WAL receiver process:
 
-| `status` Value | Internal Enum | Meaning |
-| --- | --- | --- |
-| `stopped` | `WALRCV_STOPPED` | WAL receiver is not running. |
-| `starting` | `WALRCV_STARTING` | WAL receiver is starting up and establishing the upstream connection. |
-| `streaming` | `WALRCV_STREAMING` | Actively streaming WAL records from the upstream sender. |
-| `waiting` | `WALRCV_WAITING` | Connected and waiting for new startup/timeline instructions after reaching end-of-timeline or pause conditions. |
-| `restarting` | `WALRCV_RESTARTING` | Restarting the stream (for example, following configuration reload or timeline switch). |
-| `stopping` | `WALRCV_STOPPING` | Shutting down cleanly. |
+| `status` Value | Internal Enum       | Meaning                                                                                                         |
+| -------------- | ------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `stopped`      | `WALRCV_STOPPED`    | WAL receiver is not running.                                                                                    |
+| `starting`     | `WALRCV_STARTING`   | WAL receiver is starting up and establishing the upstream connection.                                           |
+| `streaming`    | `WALRCV_STREAMING`  | Actively streaming WAL records from the upstream sender.                                                        |
+| `waiting`      | `WALRCV_WAITING`    | Connected and waiting for new startup/timeline instructions after reaching end-of-timeline or pause conditions. |
+| `restarting`   | `WALRCV_RESTARTING` | Restarting the stream (for example, following configuration reload or timeline switch).                         |
+| `stopping`     | `WALRCV_STOPPING`   | Shutting down cleanly.                                                                                          |
 
 ## 3. Key Diagnostic Columns
 

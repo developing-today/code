@@ -1539,6 +1539,7 @@ if (HAS_DOM) {
       Math.round(player.x),Math.round(player.y),Math.round(player.jump||0),player.emote,player.game,
       Math.round((player.drunk||0)*100),
       player.color??'',player.hue??'',player.palette??'',
+      player.avatar??'',player.scaleClass??'',player.face??'',
       atmo?.night?.()?1:0,
       atmo?.stage?.()?.style??'',
       skySig,

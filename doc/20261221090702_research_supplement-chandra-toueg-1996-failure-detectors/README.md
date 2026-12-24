@@ -4,7 +4,7 @@
 - **Batch**: `21513-b484` (`code-producer-seat`)
 - **Base Commit**: `8526ff8eaa0512d7a334aac0209e6070480c1c89`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: Tushar Deepak Chandra and Sam Toueg, *Unreliable Failure Detectors for Reliable Distributed Systems*, Journal of the ACM, Vol. 43, No. 2, pp. 225-267, March 1996 ([UT Austin PDF](https://www.cs.utexas.edu/~lorenzo/corsi/cs380d/papers/p225-chandra.pdf); [Cornell Failure Detectors bibliography](https://www.cs.cornell.edu/info/people/sam/FDpapers.html))
+- **Primary Source**: Tushar Deepak Chandra and Sam Toueg, _Unreliable Failure Detectors for Reliable Distributed Systems_, Journal of the ACM, Vol. 43, No. 2, pp. 225-267, March 1996 ([UT Austin PDF](https://www.cs.utexas.edu/~lorenzo/corsi/cs380d/papers/p225-chandra.pdf); [Cornell Failure Detectors bibliography](https://www.cs.cornell.edu/info/people/sam/FDpapers.html))
 
 ## 1. Core Insight: Encapsulating Partial Synchrony
 
@@ -17,23 +17,23 @@ Each failure detector module outputs a set of processes it currently suspects to
 Failure detectors are specified via two orthogonal abstract properties:
 
 - **Completeness** (liveness of detection): requires that every process that actually crashes is eventually suspected.
-  - *Strong completeness*: Eventually, every crashed process is permanently suspected by **every** correct process.
-  - *Weak completeness*: Eventually, every crashed process is permanently suspected by **some** correct process.
+  - _Strong completeness_: Eventually, every crashed process is permanently suspected by **every** correct process.
+  - _Weak completeness_: Eventually, every crashed process is permanently suspected by **some** correct process.
 - **Accuracy** (restriction on false suspicions): constrains mistakes made against correct processes.
-  - *Strong accuracy*: No process is suspected before it crashes.
-  - *Weak accuracy*: Some correct process is never suspected.
-  - *Eventual strong accuracy*: After some time, no correct process is ever suspected.
-  - *Eventual weak accuracy*: After some time, at least one correct process is never suspected.
+  - _Strong accuracy_: No process is suspected before it crashes.
+  - _Weak accuracy_: Some correct process is never suspected.
+  - _Eventual strong accuracy_: After some time, no correct process is ever suspected.
+  - _Eventual weak accuracy_: After some time, at least one correct process is never suspected.
 
 Combining 2 completeness properties with 4 accuracy properties yields **8 failure detector classes**. Chandra and Toueg define **reducibility** between failure detectors and prove that weak completeness can be transformed into strong completeness via distributed gossip, collapsing the 8 classes down to 4 equivalence classes.
 
 ## 3. Key Theorems: `<>W` and Consensus / Atomic Broadcast Equivalence
 
-| Result | Summary |
-| --- | --- |
-| **Solving Consensus with `<>W` / `<>S`** | `<>W` (weak completeness + eventual weak accuracy) is sufficient to solve Consensus in asynchronous systems with a majority of correct processes (`n > 2f`). In the companion paper (Chandra, Hadzilacos, and Toueg, JACM 43:4, July 1996), `<>W` is proved to be the **weakest** failure detector for solving Consensus under a majority of correct processes. |
-| **Safety despite continuous detector errors** | Safety (Agreement and Validity) of the rotating-coordinator Consensus algorithm holds even if the failure detector continuously malfunctions; detector properties are needed only for **termination** (liveness). |
-| **Consensus <-> Atomic Broadcast** | Chandra and Toueg prove Consensus and Atomic Broadcast are equivalent in asynchronous systems with crash failures, so every failure-detector Consensus result (including `<>W` minimality) transfers directly to Atomic Broadcast. |
+| Result                                        | Summary                                                                                                                                                                                                                                                                                                                                                         |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Solving Consensus with `<>W` / `<>S`**      | `<>W` (weak completeness + eventual weak accuracy) is sufficient to solve Consensus in asynchronous systems with a majority of correct processes (`n > 2f`). In the companion paper (Chandra, Hadzilacos, and Toueg, JACM 43:4, July 1996), `<>W` is proved to be the **weakest** failure detector for solving Consensus under a majority of correct processes. |
+| **Safety despite continuous detector errors** | Safety (Agreement and Validity) of the rotating-coordinator Consensus algorithm holds even if the failure detector continuously malfunctions; detector properties are needed only for **termination** (liveness).                                                                                                                                               |
+| **Consensus <-> Atomic Broadcast**            | Chandra and Toueg prove Consensus and Atomic Broadcast are equivalent in asynchronous systems with crash failures, so every failure-detector Consensus result (including `<>W` minimality) transfers directly to Atomic Broadcast.                                                                                                                              |
 
 ## 4. Engineering Takeaways for Distributed Coordination
 

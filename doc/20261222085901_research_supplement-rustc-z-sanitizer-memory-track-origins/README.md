@@ -6,7 +6,7 @@
 
 ## 1. Overview and Purpose
 
-`-Z sanitizer-memory-track-origins` is an unstable nightly `rustc` compiler flag that controls origin tracking when compiling with LLVM MemorySanitizer (`-Z sanitizer=memory`). MemorySanitizer detects reads of uninitialized memory (common across `unsafe` Rust, `MaybeUninit`, and C/C++ FFI boundaries), while origin tracking records *where* the uninitialized value was originally allocated and optionally how it propagated through stores before triggering a diagnostic.
+`-Z sanitizer-memory-track-origins` is an unstable nightly `rustc` compiler flag that controls origin tracking when compiling with LLVM MemorySanitizer (`-Z sanitizer=memory`). MemorySanitizer detects reads of uninitialized memory (common across `unsafe` Rust, `MaybeUninit`, and C/C++ FFI boundaries), while origin tracking records _where_ the uninitialized value was originally allocated and optionally how it propagated through stores before triggering a diagnostic.
 
 Without origin tracking, MSan reports only the sink site where uninitialized memory is branched on or passed to a syscall; with origin tracking enabled, MSan attaches allocation stack traces (and store chains at level 2), substantially reducing root-cause triage time.
 
@@ -14,11 +14,11 @@ Without origin tracking, MSan reports only the sink site where uninitialized mem
 
 The flag accepts an optional integer level (`=0`, `=1`, or `=2`), or may be passed bare (`-Z sanitizer-memory-track-origins`, equivalent to `=2` in LLVM/rustc defaults; consult target toolchain version when pinning CI):
 
-| Value | Behavior | Typical Overhead (vs. Uninstrumented) | Best Use Case |
-| --- | --- | --- | --- |
-| `0` | Origin tracking disabled; only shadow bits are maintained. | ~2x-3x CPU, ~2x RAM | High-throughput fuzzing where crash repros are re-run with origins enabled. |
-| `1` | Tracks the original allocation site (stack or heap) of each uninitialized value. | ~3x-4x CPU, ~3x RAM | Balanced CI sanitizer runs needing allocation site diagnostics. |
-| `2` | Tracks original allocation site plus intermediate store chain (up to LLVM's chain limit). | ~4x-5x+ CPU, ~3x RAM | Deep debugging of FFI structs, ring buffers, and multi-hop `MaybeUninit` flows. |
+| Value | Behavior                                                                                  | Typical Overhead (vs. Uninstrumented) | Best Use Case                                                                   |
+| ----- | ----------------------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------- |
+| `0`   | Origin tracking disabled; only shadow bits are maintained.                                | ~2x-3x CPU, ~2x RAM                   | High-throughput fuzzing where crash repros are re-run with origins enabled.     |
+| `1`   | Tracks the original allocation site (stack or heap) of each uninitialized value.          | ~3x-4x CPU, ~3x RAM                   | Balanced CI sanitizer runs needing allocation site diagnostics.                 |
+| `2`   | Tracks original allocation site plus intermediate store chain (up to LLVM's chain limit). | ~4x-5x+ CPU, ~3x RAM                  | Deep debugging of FFI structs, ring buffers, and multi-hop `MaybeUninit` flows. |
 
 ## 3. Required Companion Flags and Build Hygiene
 

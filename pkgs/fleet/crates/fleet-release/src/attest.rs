@@ -678,7 +678,9 @@ impl Evidence {
                 let set: EvidenceSet = serde_json::from_value(val)
                     .map_err(|e| format!("invalid {EVIDENCE_SET_SCHEMA}: {e}"))?;
                 if set.units.is_empty() {
-                    return Err(format!("{EVIDENCE_SET_SCHEMA} must contain at least one unit"));
+                    return Err(format!(
+                        "{EVIDENCE_SET_SCHEMA} must contain at least one unit"
+                    ));
                 }
                 let mut seen_units = BTreeSet::new();
                 for ev in &set.units {
@@ -847,10 +849,8 @@ mod tests {
     }
 
     fn sample_digest() -> Digest {
-        Digest::parse(
-            "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-        )
-        .unwrap()
+        Digest::parse("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+            .unwrap()
     }
 
     fn sample_evidence(sha: &Sha, digest: &Digest) -> Evidence {
@@ -907,9 +907,11 @@ mod tests {
         let refusals = ev
             .validate(&unit, &sha, &digest)
             .expect_err("ok: true with observed != expect must fail closed");
-        assert!(refusals
-            .iter()
-            .any(|r| matches!(r, Refusal::LiveVerifyFailed { .. })));
+        assert!(
+            refusals
+                .iter()
+                .any(|r| matches!(r, Refusal::LiveVerifyFailed { .. }))
+        );
     }
 
     #[test]

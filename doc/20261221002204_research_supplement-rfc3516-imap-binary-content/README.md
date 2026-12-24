@@ -2,7 +2,7 @@
 
 - **Batch / Track / Cells**: `21513-b466` / Track C (Mail, IMAP & Messaging Protocols) / `C619-C621`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: L. Nerenberg, *IMAP4 Binary Content Extension*, RFC 3516, Standards Track, April 2003 (later incorporated into IMAP4rev2 / RFC 9051).
+- **Primary Source**: L. Nerenberg, _IMAP4 Binary Content Extension_, RFC 3516, Standards Track, April 2003 (later incorporated into IMAP4rev2 / RFC 9051).
   - RFC Editor: <https://www.rfc-editor.org/info/rfc3516/>
   - Full text mirror: <https://www.hjp.at/doc/rfc/rfc3516.html>
   - IMAP4rev2 reference (RFC 9051): <https://datatracker.ietf.org/doc/html/rfc9051>
@@ -22,6 +22,7 @@ RFC 3516 adds three `FETCH` request data items:
 3. **`BINARY.SIZE<section-binary>`**: Returns the exact decoded octet length that `FETCH BINARY` will emit. RFC 3516 cautions clients not to issue `BINARY.SIZE` needlessly because servers may have to decode the section on demand to compute it.
 
 `FETCH` response items:
+
 - `BINARY<section-binary>[<<number>>]`: Returns an `<nstring>` or `<literal8>` containing the decoded bytes (with `<literal8>` required when decoded bytes contain NUL octets). If `<number>` is present, it denotes the byte offset within the **decoded** section.
 - `BINARY.SIZE<section-binary>`: Returns the decoded byte count, which **MUST** match the exact length returned by `FETCH BINARY`.
 

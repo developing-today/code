@@ -21,7 +21,11 @@ fn friendship_becomes_active_only_after_other_side_joins() {
         )
         .expect("create friendship");
     assert_eq!(created.outcome, Outcome::Applied);
-    assert!(!log.view(created.group).expect("view before join").is_active());
+    assert!(
+        !log.view(created.group)
+            .expect("view before join")
+            .is_active()
+    );
 
     let joined = log
         .record(bob, Some(created.group), Body::Join)
@@ -49,7 +53,8 @@ fn friendship_with_admins_on_create_grants_admin_to_both_sides() {
             },
         )
         .expect("create admin friendship");
-    log.record(bob, Some(created.group), Body::Join).expect("join");
+    log.record(bob, Some(created.group), Body::Join)
+        .expect("join");
 
     let view = log.view(created.group).expect("view");
     assert!(view.is_active());

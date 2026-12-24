@@ -12,10 +12,10 @@ Base SCTP (RFC 4960 / RFC 9260) provides fully reliable, message-oriented delive
 
 ## 2. Handshake Capability and Wire Framing
 
-| Element | Code | Role |
-| --- | --- | --- |
+| Element                           | Code     | Role                                                                                                                             |
+| --------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `Forward-TSN-Supported` Parameter | `0xC000` | Advertised inside `INIT` and `INIT-ACK` (zero-length parameter value). PR-SCTP is enabled only if **both** endpoints include it. |
-| `FORWARD-TSN` Chunk | `0xC0` | Sent by the data sender to instruct the receiver to advance its Cumulative TSN Ack Point to `New Cumulative TSN`. |
+| `FORWARD-TSN` Chunk               | `0xC0`   | Sent by the data sender to instruct the receiver to advance its Cumulative TSN Ack Point to `New Cumulative TSN`.                |
 
 ### `FORWARD-TSN` Chunk Payload
 

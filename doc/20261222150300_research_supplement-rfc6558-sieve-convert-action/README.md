@@ -4,8 +4,8 @@
 - **Track / Cells**: Track C (`C718-C720`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - IETF RFC 6558, *Sieve Extension for Converting Messages before Delivery* (A. Melnikov, B. Leiba, K. Li, March 2012): <https://www.rfc-editor.org/info/rfc6558/>
-  - IETF RFC 9122, *IANA Registry for Sieve Actions*: <https://www.rfc-editor.org/info/rfc9122/>
+  - IETF RFC 6558, _Sieve Extension for Converting Messages before Delivery_ (A. Melnikov, B. Leiba, K. Li, March 2012): <https://www.rfc-editor.org/info/rfc6558/>
+  - IETF RFC 9122, _IANA Registry for Sieve Actions_: <https://www.rfc-editor.org/info/rfc9122/>
 
 ## 1. Purpose and Capability String
 
@@ -44,5 +44,5 @@ convert "image/tiff" "image/jpeg" ["pix-x=320", "pix-y=240"];
 
 ## 5. Primary References
 
-- A. Melnikov, B. Leiba, K. Li, *Sieve Extension for Converting Messages before Delivery*, RFC 6558, March 2012: <https://www.rfc-editor.org/info/rfc6558/>
-- A. Melnikov, *IANA Registry for Sieve Actions*, RFC 9122, June 2023: <https://www.rfc-editor.org/info/rfc9122/>
+- A. Melnikov, B. Leiba, K. Li, _Sieve Extension for Converting Messages before Delivery_, RFC 6558, March 2012: <https://www.rfc-editor.org/info/rfc6558/>
+- A. Melnikov, _IANA Registry for Sieve Actions_, RFC 9122, June 2023: <https://www.rfc-editor.org/info/rfc9122/>
