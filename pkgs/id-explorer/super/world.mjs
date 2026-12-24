@@ -1952,7 +1952,7 @@ export class SuperWorld {
           if(m.op==='list')return this.friends.list(a.user,{cursor:m.cursor,limit:m.limit})
           if(m.op==='set_petname')return this.friends.setPetname(a.user,m.peer,m.pet,now)
           if(m.op==='list_petnames')return this.friends.listPetnames(a.user,{cursor:m.cursor,limit:m.limit})
-          if(m.op==='export_petnames')return this.friends.exportPetnamesJsonl(a.user)
+          if(m.op==='export_petnames')return this.friends.exportPetnamesJsonl(a.user,{cursor:m.cursor,limit:m.limit})
           if(m.op==='import_petnames')return this.friends.importPetnamesJsonl(a.user,m.jsonl,now)
           return {error:'Invalid friend request.'}
         })

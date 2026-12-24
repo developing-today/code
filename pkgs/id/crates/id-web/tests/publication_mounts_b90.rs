@@ -7,10 +7,24 @@ use id_web::{
 #[test]
 fn canonicalize_mount_path_accepts_clean_and_rejects_ambiguous() {
     assert_eq!(canonicalize_mount_path("/").unwrap(), "/");
-    assert_eq!(canonicalize_mount_path("/apps/chess").unwrap(), "/apps/chess");
+    assert_eq!(
+        canonicalize_mount_path("/apps/chess").unwrap(),
+        "/apps/chess"
+    );
 
-    for bad in ["", "apps", "/apps/", "/apps//chess", "/apps/../x", "/a?b=1", "/a#f"] {
-        assert!(canonicalize_mount_path(bad).is_err(), "expected error for {bad:?}");
+    for bad in [
+        "",
+        "apps",
+        "/apps/",
+        "/apps//chess",
+        "/apps/../x",
+        "/a?b=1",
+        "/a#f",
+    ] {
+        assert!(
+            canonicalize_mount_path(bad).is_err(),
+            "expected error for {bad:?}"
+        );
     }
 }
 

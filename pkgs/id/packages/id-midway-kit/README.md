@@ -1,0 +1,121 @@
+# id-midway-kit
+
+The save, replay and result plumbing that seeded one-seat Midway games share.
+It is pure Roc: it reads no clock, file or host, and depends only on
+[id-json](../id-json/README.md) for string escaping.
+
+```roc
+import kit.Tape
+import kit.Record
+
+snapshot = |m| Tape.write("WT1", m.seed, m.difficulty, m.path)
+restore = |text| Tape.replay(text, "WT1", { seeds: 90, levels: 3, budget: 900 }, start, |m, key| update(m, 1, key), snapshot) ?? init(0)
+records = |m| Record.completion({ app_id: "window-tax", title: "Window Tax", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m), fields: [{ name: "marks", value: m.marks }] })
+```
+
+## Tape
+
+A save is a tag, the seed plus 10 as two digits, the level as one digit, then
+every key the game accepted. Seeds therefore run from 0 to 89 and levels from 1
+to 9.
+
+- `Tape.write(tag, seed, difficulty, keys)` builds that text.
+- `Tape.read(text, tag, limits)` reads it back. It returns `Err(BadLength)` for
+  a text shorter than the header or longer than the header plus
+  `limits.budget` keys, `Err(WrongTag)` for another tag, `Err(BadSeed)` for a
+  seed at or past `limits.seeds`, and `Err(BadLevel)` for a level outside 1 to
+  `limits.levels`.
+- `Tape.play(state, keys, step)` feeds each byte of `keys` to `step` as a
+  one-character key.
+- `Tape.replay(text, tag, limits, start, step, snapshot)` reads the header,
+  starts that game, replays the keys, and returns the state only when it saves
+  back to exactly the same text. Any other text, including a tape with a key
+  the game would ignore, returns `Err(Refused)`, so a game falls back to its
+  fresh start with `?? init(0)`.
+
+## Record
+
+`Record.completion(c)` renders the JSON object a one-seat Midway playthrough
+reads:
+
+```json
+{
+  "seat": 1,
+  "humans": 1,
+  "difficulty": 1,
+  "cpu": false,
+  "score": 42,
+  "p1": 42,
+  "<field>": 0,
+  "app_result": {
+    "app_id": "window-tax",
+    "result_kind": "completion",
+    "players": ["p1"],
+    "score": 42,
+    "outcome": "won",
+    "summary": "Window Tax won on Easy, 42 points"
+  }
+}
+```
+
+Each extra entry in `fields` is a `Record.Field` (`{ name : Str, value : U64 }`)
+emitted in the order given after `p1` (games with signed or non-`U64` record
+fields keep their own record renderer). Every text field is escaped as a JSON
+string via `id-json`.
+
+## Consumers
+
+24 Midway games under `pkgs/id/apps/` import `id-midway-kit` (#29525, #29552):
+
+- **`Tape` and `Record` (15):** `binairo`, `bomber-arena`, `bridge-builder`,
+  `elevator-dispatch`, `fish-tank-sim`, `lantern-logic`, `marble-roll`,
+  `maze-race`, `mirror-market`, `particle-playground`, `shikaku`,
+  `tents-and-trees`, `tower-defense-grid`, `wildfire-spread`, and `window-tax`.
+- **`Tape` only (9, keeping custom record renderers such as `minesweeper`'s
+  signed count):** `artillery-wind`, `berzerk-rooms`, `cave-copter`,
+  `centipede-trail`, `domino-topple`, `lemming-rescue`, `minesweeper`,
+  `orbit-arcade`, and `river-crossing`.
+
+The consumer tests are in [tests/Consumer.roc](tests/Consumer.roc); run them
+with `roc test packages/id-midway-kit/tests/package.roc`.
+
+## Inspect
+
+`Inspect.stdio(game)` turns a game program `{ init, update, view, records }`
+into the stdio platform's `{ init, update, view }`. Each line goes to
+`game.update` as player 1's key, and the line `records` shows
+`game.records` once in place of the board. A game's `stdio/main.roc` is then:
+
+```roc
+app [program] {
+    pf: platform "../../../examples/roc-stdio/platform.roc",
+    game: "../game/main.roc",
+    midway: "../../../packages/id-midway-kit/package.roc",
+}
+
+import game.Game
+import midway.Inspect
+
+Model : { state : Game.State, inspect : Bool }
+
+program = Inspect.stdio(Game.program)
+```
+
+`Inspect.stdio_resettable(game)` does the same, and also shows the records on
+`state` and starts over from seed 0 on `reset`.
+
+## Small rules
+
+- `Record.level_name(difficulty)` is the word a game shows for its level:
+  Easy for 1, Normal for 2 and Hard for anything else.
+- `Tape.capped(model, max_path)` turns a game still `in_progress` into
+  `lost` once its key path reaches `max_path` keys.
+
+## CommandLog
+
+Some games save every command they accepted rather than every key:
+`CommandLog.write(tag, seed, log)` gives `AS1:42:2:fire;wait`, and
+`CommandLog.restore(text, tag, max_count, start, step, snapshot)` replays it
+from the seed. A seed of 1,000,000 or more, a count over `max_count` or not
+matching the commands, an empty command, or a replay that saves back
+differently all give `start(0)`.

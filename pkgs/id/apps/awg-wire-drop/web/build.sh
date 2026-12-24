@@ -16,3 +16,5 @@ mv awg-wire-drop-web.wasm.opt awg-wire-drop-web.wasm
 $WASM_TOOLS strip awg-wire-drop-web.wasm -o awg-wire-drop-web.wasm.stripped
 mv awg-wire-drop-web.wasm.stripped awg-wire-drop-web.wasm
 $WASM_TOOLS validate awg-wire-drop-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget awg-wire-drop awg-wire-drop-web.wasm

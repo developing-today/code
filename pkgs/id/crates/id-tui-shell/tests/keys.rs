@@ -75,7 +75,8 @@ fn chat_paste_flattens_unicode_line_boundaries() {
 fn a_chat_paste_preserves_words_without_controls() {
     let mut keys = Keys::new(CAPABILITY);
     assert_eq!(
-        keys.handle(Key::Paste("\ncan\r\nwe\tmeet\n\nmañana\u{1b}".into())).unwrap(),
+        keys.handle(Key::Paste("\ncan\r\nwe\tmeet\n\nmañana\u{1b}".into()))
+            .unwrap(),
         Action::Redraw
     );
     assert_eq!(keys.prompt.text, "can we meet mañana");

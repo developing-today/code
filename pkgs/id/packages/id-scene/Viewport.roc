@@ -159,6 +159,47 @@ Viewport := {}.{
         Err(Overflow) => Bool.False
         Ok(rect) => view.left > 0 or view.top > 0 or rect.width < surface.width or rect.height < surface.height
     }
+
+    ## Map a logical cell inside a contained canvas to its top-left physical pixel.
+    project_contained : Contain, Point -> Try(Point, [Outside])
+    project_contained = |view, cell| {
+        if !bounded(view.canvas) or !bounded(view.pixels) or view.canvas.width == 0 or view.canvas.height == 0 or
+            cell.x >= view.canvas.width or cell.y >= view.canvas.height {
+            Err(Outside)
+        } else {
+            dx = cell.x * view.pixels.width / view.canvas.width
+            dy = cell.y * view.pixels.height / view.canvas.height
+            if dx > 18446744073709551615 - view.left or dy > 18446744073709551615 - view.top {
+                Err(Outside)
+            } else {
+                Ok({ x: view.left + dx, y: view.top + dy })
+            }
+        }
+    }
+
+    ## Clamp an arbitrary surface pixel into the fitted canvas's inclusive pixel bounds.
+    clamp_pixel : Fit, Point -> Try(Point, [EmptyCanvas])
+    clamp_pixel = |view, pixel| match bounds(view) {
+        Err(Overflow) => Err(EmptyCanvas)
+        Ok(rect) => {
+            if rect.width == 0 or rect.height == 0 {
+                Err(EmptyCanvas)
+            } else {
+                max_x = rect.left + rect.width - 1
+                max_y = rect.top + rect.height - 1
+                x = if pixel.x < rect.left { rect.left } else if pixel.x > max_x { max_x } else { pixel.x }
+                y = if pixel.y < rect.top { rect.top } else if pixel.y > max_y { max_y } else { pixel.y }
+                Ok({ x, y })
+            }
+        }
+    }
+
+    ## True when a contained canvas leaves horizontal or vertical letterbox margin on the surface.
+    has_contain_letterbox : Contain, Size -> Bool
+    has_contain_letterbox = |view, surface| match contain_bounds(view) {
+        Err(Overflow) => Bool.False
+        Ok(rect) => view.left > 0 or view.top > 0 or rect.width < surface.width or rect.height < surface.height
+    }
 }
 
 bounded : Viewport.Size -> Bool
@@ -194,4 +235,21 @@ expect match (Viewport.fit({ width: 4, height: 3 }, { width: 8, height: 6 }),
             and Viewport.contains_pixel(exact, { x: 7, y: 5 }) == Bool.True
             and Viewport.contains_pixel(exact, { x: 8, y: 5 }) == Bool.False
     _ => Bool.False
+}
+
+expect match Viewport.contain({ width: 4, height: 2 }, { width: 8, height: 6 }) {
+    Ok(view) =>
+        (match Viewport.project_contained(view, { x: 2, y: 1 }) { Ok(p__) => p__.x == 4 and p__.y == 3, _ => Bool.False })
+            and (match Viewport.project_contained(view, { x: 4, y: 0 }) { Err(Outside) => Bool.True, _ => Bool.False })
+            and Viewport.has_contain_letterbox(view, { width: 8, height: 6 }) == Bool.True
+            and Viewport.has_contain_letterbox(view, { width: 8, height: 4 }) == Bool.True
+    Err(_) => Bool.False
+}
+
+expect match Viewport.fit({ width: 4, height: 3 }, { width: 10, height: 8 }) {
+    Ok(view) =>
+        (match Viewport.clamp_pixel(view, { x: 0, y: 0 }) { Ok(p__) => p__.x == 1 and p__.y == 1, _ => Bool.False })
+            and (match Viewport.clamp_pixel(view, { x: 99, y: 99 }) { Ok(p__) => p__.x == 8 and p__.y == 6, _ => Bool.False })
+            and (match Viewport.clamp_pixel(view, { x: 4, y: 3 }) { Ok(p__) => p__.x == 4 and p__.y == 3, _ => Bool.False })
+    Err(_) => Bool.False
 }

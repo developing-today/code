@@ -199,12 +199,15 @@ A host with an active module admits only joins that name it. Over iroh the comma
 
 ```
 id world join <NODE> --capability <CAP> [OPTIONS]
+id world join --invitation <TEXT> [--receipt <PATH>] [OPTIONS]
 ```
 
 | Flag                 | Argument                                             | Default                              | Meaning                                                                                                                                                                 |
 | -------------------- | ---------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<NODE>`             | 64 hex characters, or an SSH target with `--via ssh` | required                             | With `iroh`, the host's node ID. With `ssh`, `[user@]host[:port]` of the host's world SSH server.                                                                       |
-| `--capability`       | capability string                                    | required (env `ID_WORLD_CAPABILITY`) | A guest capability for the world. With `--via ssh` it is presented over the SSH channel.                                                                                |
+| `<NODE>`             | 64 hex characters, or an SSH target with `--via ssh` | required unless `--invitation` is given                              | With `iroh`, the host's node ID. With `ssh`, `[user@]host[:port]` of the host's world SSH server.                                                                       |
+| `--capability`       | capability string                                    | required unless `--invitation` is given (env `ID_WORLD_CAPABILITY`)  | A guest capability for the world. With `--via ssh` it is presented over the SSH channel.                                                                                |
+| `--invitation`       | invitation text                                      | — (none)                                                             | One complete text invitation from `id world invite --share`; supplies target and capability without `<NODE>` / `--capability`.                                          |
+| `--receipt`          | file path                                            | — (none)                                                             | Write a private, create-only JSON receipt after the invitation joins and receives the world's first snapshot. Requires `--invitation`; conflicts with `--after`.        |
 | `--after`            | integer (sequence)                                   | — (none)                             | Replay events after this sequence instead of receiving a full snapshot.                                                                                                 |
 | `--command-mode`     | switch                                               | off                                  | Parse stdin lines as commands (`/chat`, `/records`, `/stats`, `/caps`, `/quit`, and the rest of the in-session command set) instead of sending every line as chat.      |
 | `--json`             | switch                                               | off                                  | Emit local command responses as JSONL records on stdout. Requires `--command-mode`; giving it alone is a clap error, exit `2`.                                          |
@@ -227,7 +230,7 @@ $ id world join 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     --capability toy-cap-0001 --after 40
 ```
 
-Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`. Over iroh, a world whose module has no verifiable signed release fails before the join, exit `1`; pass `--module-hash` to join a module you trust. `--release-identity` without `--module-hash` is a clap error, exit `2`.
+Failures: `--json` without `--command-mode` is a clap error, exit `2`. An unknown `--via` value is a clap error, exit `2`. An invalid capability is refused by the host, exit `1`. With `--via ssh`, a host key that matches neither `--ssh-host-key` nor `~/.ssh/known_hosts` fails the connection, exit `1`. Over iroh, a world whose module has no verifiable signed release fails before the join, exit `1`; pass `--module-hash` to join a module you trust. `--release-identity` without `--module-hash`, `--receipt` without `--invitation`, or `--receipt` together with `--after` is a clap error, exit `2`.
 
 ## `id share`
 

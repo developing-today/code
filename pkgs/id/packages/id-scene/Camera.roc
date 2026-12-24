@@ -99,6 +99,47 @@ Camera := {}.{
             Ok(view.start + offset)
         }
     }
+
+    ## Expand a half-open span symmetrically by `margin` within `[0, extent]` without underflow or overflow.
+    pad : Span, U64, U64 -> Span
+    pad = |span, margin, extent| {
+        base_start = if span.start > extent { extent } else { span.start }
+        base_end = if span.end > extent { extent } else { span.end }
+        start = if base_start > margin { base_start - margin } else { 0 }
+        end = if extent - base_end > margin { base_end + margin } else { extent }
+        { start, end }
+    }
+
+    ## Pan a span by a signed delta clamped within `[0, extent]` while preserving its width.
+    shift : Span, I64, U64 -> Span
+    shift = |span, delta, extent| {
+        w = width(span)
+        clamped_w = if w > extent { extent } else { w }
+        max_start = extent - clamped_w
+        base_start = if span.start > max_start { max_start } else { span.start }
+        start = if delta >= 0 {
+            step = I64.to_u64_wrap(delta)
+            if max_start - base_start > step { base_start + step } else { max_start }
+        } else {
+            step = I64.to_u64_wrap(-(delta + 1)) + 1
+            if base_start > step { base_start - step } else { 0 }
+        }
+        { start, end: start + clamped_w }
+    }
+
+    ## Smallest bounding half-open span covering both inputs; ignores empty or inverted spans.
+    union : Span, Span -> Span
+    union = |a, b| {
+        if is_empty(a) {
+            b
+        } else if is_empty(b) {
+            a
+        } else {
+            start = if a.start < b.start { a.start } else { b.start }
+            end = if a.end > b.end { a.end } else { b.end }
+            { start, end }
+        }
+    }
 }
 
 expect Camera.width({ start: 10, end: 25 }) == 15 and
@@ -136,3 +177,14 @@ expect Camera.from_local({ start: 71, end: 101 }, 0) == Ok(71) and
     Camera.from_local({ start: 71, end: 101 }, 29) == Ok(100) and
     Camera.from_local({ start: 71, end: 101 }, 30) == Err(Invisible) and
     Camera.from_local({ start: 10, end: 10 }, 0) == Err(Invisible)
+
+expect (match Camera.pad({ start: 10, end: 20 }, 4, 100) { s__ => s__.start == 6 and s__.end == 24 }) and
+    (match Camera.pad({ start: 2, end: 98 }, 10, 100) { s__ => s__.start == 0 and s__.end == 100 })
+
+expect (match Camera.shift({ start: 10, end: 20 }, 5, 100) { s__ => s__.start == 15 and s__.end == 25 }) and
+    (match Camera.shift({ start: 10, end: 20 }, -15, 100) { s__ => s__.start == 0 and s__.end == 10 }) and
+    (match Camera.shift({ start: 85, end: 95 }, 20, 100) { s__ => s__.start == 90 and s__.end == 100 })
+
+expect (match Camera.union({ start: 10, end: 20 }, { start: 15, end: 30 }) { s__ => s__.start == 10 and s__.end == 30 }) and
+    (match Camera.union({ start: 5, end: 5 }, { start: 12, end: 18 }) { s__ => s__.start == 12 and s__.end == 18 }) and
+    (match Camera.union({ start: 12, end: 18 }, { start: 20, end: 10 }) { s__ => s__.start == 12 and s__.end == 18 })

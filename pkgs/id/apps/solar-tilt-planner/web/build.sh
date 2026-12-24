@@ -16,3 +16,5 @@ mv solar-tilt-planner-web.wasm.opt solar-tilt-planner-web.wasm
 $WASM_TOOLS strip solar-tilt-planner-web.wasm -o solar-tilt-planner-web.wasm.stripped
 mv solar-tilt-planner-web.wasm.stripped solar-tilt-planner-web.wasm
 $WASM_TOOLS validate solar-tilt-planner-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget solar-tilt-planner solar-tilt-planner-web.wasm

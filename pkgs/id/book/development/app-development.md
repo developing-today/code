@@ -187,11 +187,11 @@ For the implemented guest-to-host `wants` JSON schema, duplicate-key rejection, 
 
 ### Top-level `app.toml` sections accepted by `AppManifest`
 
-`pkgs/id/crates/id-cli/src/app_manifest.rs` enforces `#[serde(deny_unknown_fields)]` on every manifest struct, so unknown or misspelled keys fail `parse_app_manifest` immediately. The table below lists every top-level section currently parsed by `AppManifest` (with adoption counts across the 338 checked-in `pkgs/id/apps/*/app.toml` manifests as of `5d12ea6f`):
+`pkgs/id/crates/id-cli/src/app_manifest.rs` enforces `#[serde(deny_unknown_fields)]` on every manifest struct, so unknown or misspelled keys fail `parse_app_manifest` immediately. The table below lists every top-level section currently parsed by `AppManifest` (with adoption counts across the 371 checked-in `pkgs/id/apps/*/app.toml` manifests as of `ccd8e2b8de`):
 
 | Section | Key fields | Purpose & current packaged adoption |
 | --- | --- | --- |
-| `[app]` (required) | `id`, `name`, `version`, optional `description`, `purity`, `default_composition_mode` | Identity (`id` must be kebab-case and match the folder name). Required in all 338 apps. |
+| `[app]` (required) | `id`, `name`, `version`, optional `description`, `purity`, `default_composition_mode` | Identity (`id` must be kebab-case and match the folder name). Required in all 371 apps. |
 | `[program]` | `kind`, and exactly one of `source` or `module_hash` | Guest program binding (`source` relative path or 1–64 hex `module_hash`). |
 | `[interfaces]` | `[interfaces.cli]` (`commands`), `[interfaces.web]` (`mode`, `route`, optional `socket`, `context_menu`, `assets`, `pages`), `[interfaces.input]` (`native`, `web`, `tui`, `android` event allowlists) | Surface entry points; at least one of `cli`/`web` is required unless the app declares only `roc-world` with no web bundle. `[interfaces.input]` currently has 0 packaged adopters. |
 | `[capabilities]` | `request`, optional `expr` (alias `requirements`) | Capability requests and bounded requirement expressions (`IDEA-0446` / `IDEA-0536`). Currently 0 packaged apps declare `[capabilities]`. |
@@ -241,6 +241,36 @@ running a browser or posting a score:
 ```sh
 roc test packages/id-pong/tests/package.roc
 roc test packages/id-brick-breaker/tests/package.roc
+```
+
+### Save, deal and report a seeded game with the shared kits
+
+A one-seat seeded game, such as the Midway puzzles, needs four things that
+other games have already built. Reuse them instead of writing them again.
+`apps/window-tax/game/Game.roc` uses all of them.
+
+| Need | Reach for | Package alias in `game/main.roc` |
+| --- | --- | --- |
+| Deal from a seed so every index is equally likely | `Rng.park_miller_draw(state, count)` | `rng: "../../../packages/id-rng/package.roc"` |
+| Save as a seed, a level and the accepted keys | `Tape.write(tag, seed, level, keys)` | `kit: "../../../packages/id-midway-kit/package.roc"` |
+| Restore a save by replaying it, refusing any edit | `Tape.replay(text, tag, limits, start, step, snapshot)` | `kit` |
+| Report the result a Midway playthrough reads | `Record.completion({ app_id, title, phase, level, difficulty, score, fields })` | `kit` |
+| Read a saved JSON value with a fallback | `RocJson.get_string_or`, `get_bool_or`, `get_u64_or`, `get_array_or`, `encode_or` | `lib` |
+| Turn bytes into text, or trim ASCII space | `RocText.text_of`, `RocText.trim` | `lib` |
+
+`Tape.replay` returns the restored state only when its replay saves back to
+exactly the same text. A tape with a key the game would ignore, a foreign
+tag, or a seed or level out of range is refused, so end the call with
+`?? init(0)`. A live game that tapes a manual tick as a dot passes a step
+that turns `.` into `tick`, as `apps/maze-race/game/Game.roc` does.
+
+From `pkgs/id`, dispatch the kits' consumer suites and your game's tests to a
+remote runner, never a laptop:
+
+```sh
+roc test packages/id-midway-kit/tests/package.roc
+roc test packages/id-rng/tests/package.roc
+roc test apps/window-tax/game/main.roc
 ```
 
 ## First exercise: a plain-text counter
@@ -407,7 +437,7 @@ Why a sidecar file: `AppManifest` (`id-cli::app_manifest`) now accepts optional 
 
 ### What clients on other platforms see
 
-The validator then prints the pre-flight card each platform's client would be shown. In `notes-wall`'s `verify_specializations.py`, these cards remain **simulated** against the tutorial sidecar, while the live wire endpoints are now shipped in Pass 4 (`#18437`): HTTP `GET /.well-known/id/world/{world_id}/preflight` + `POST /api/caps/{preflight,agreement-diff,purity-regression,parity-drift}` (`id-web`), Gemini `/.id-preflight` & `/.id-preflight.json` (`id-platform-gemini`), and `/id-world/1` query-phase `PreflightQuery` / `PreflightManifest` + `Join` agreement pinning (`id-worlds`, `id-cli::commands::world::join`); standalone `id world preflight` CLI subcommand and browser UI rendering remain follow-up work (`IDEA-0668`). For a web client the card reads:
+The validator then prints the pre-flight card each platform's client would be shown. In `notes-wall`'s `verify_specializations.py`, these cards remain **simulated** against the tutorial sidecar, while the live wire endpoints are now shipped in Pass 4 (`#18437`): HTTP `GET /.well-known/id/world/{world_id}/preflight` + `POST /api/caps/{preflight,agreement-diff,purity-regression,parity-drift}` (`id-web`), Gemini `/.id-preflight` & `/.id-preflight.json` (`id-platform-gemini`), and `/id-world/1` query-phase `PreflightQuery` / `PreflightManifest` + `Join` agreement pinning (`id-worlds`, `id-cli::commands::world::join`); the standalone `id world preflight` CLI subcommand (`id world preflight --manifest <FILE> [--expect-manifest-digest <HEX>] [--json]`, `#27773`/`#27836`/`#27842`) is now shipped in `crates/id-cli/src/cli/world.rs`, while browser UI rendering remains follow-up work (`IDEA-0668`). For a web client the card reads:
 
 ```text
 [roc-web-wasm] world notes-wall — feature-extended
@@ -422,7 +452,7 @@ What is real today, and what is not:
 | --- | --- |
 | The app's identical behaviour on stdio, web Wasm, HTTP, Gemini and telnet | **Shipped and verified**: `verify.mjs` checks 20 assertions against real binaries |
 | `export` recording the request in the model on every platform | **Shipped**: a pure `update` branch, covered by expects and the stdio check |
-| Declaration format, validation, and pre-flight card text | **Shipped in Rust + live wire endpoints**: validated and rendered by both `verify_specializations.py` and `id-caps::{specialization,session_synth}`, with live HTTP `/.well-known/id/world/{world_id}/preflight` + `POST /api/caps/*`, Gemini `/.id-preflight[.json]`, and `/id-world/1` `PreflightQuery`/`PreflightManifest` shipped in Pass 4; browser UI rendering and standalone `id world preflight` remain follow-up (`IDEA-0668`) |
+| Declaration format, validation, and pre-flight card text | **Shipped in Rust + live wire endpoints**: validated and rendered by both `verify_specializations.py` and `id-caps::{specialization,session_synth}`, with live HTTP `/.well-known/id/world/{world_id}/preflight` + `POST /api/caps/*`, Gemini `/.id-preflight[.json]`, and `/id-world/1` `PreflightQuery`/`PreflightManifest` shipped in Pass 4; standalone `id world preflight` is shipped (`#27773`/`#27836`/`#27842`); browser UI rendering remains follow-up (`IDEA-0668`) |
 | A host actually writing files for `export` on `roc-world` | **Not implemented**. The app issues no `fs.sandbox.write` request; wiring it needs the capability path plus runtime host enforcement (`IDEA-0447` / `IDEA-0533`) |
 | Hosts refusing undeclared specializations; signed specialization manifest | **Library contract & `app.toml` promotion landed; runtime host refusal follow-up** (`IDEA-0447` / `IDEA-0533`): `id-caps::{specialization,session_synth}` signs and verifies canonical `WorldPreflightManifest` digests, `id-cli::app_manifest` accepts optional `[capabilities.expr]`/`[specializations]`/`[purity]` sections with `to_preflight_manifest()`, and `platform_declaration.rs` reserves the `specializations` extension name; `notes-wall` sidecar cutover and runtime host refusal of undeclared specializations remain follow-up |
 
@@ -498,7 +528,7 @@ New Roc apps built from `roc-kit.py new` start with a complete `app.toml` valida
 
 ## What changes as the app matures?
 
-After three months, make the launch and replay receipts a routine contributor check (`id app verify <dir>` plus CI running `verify.sh` on every change to `examples/roc-*`). After one year, keep fixtures for both the baseline and any extension, including refusal when the extension is unavailable, completing the `notes-wall` sidecar cutover to inline `app.toml` `[specializations]` (parser support and HTTP/Gemini/`/id-world/1` pre-flight endpoints landed in Pass 4 `#18437`) alongside browser Parity Card rendering and standalone `id world preflight` (IDEA-0447, IDEA-0668). After two years, make upgrades explicitly describe what happens to saved state and input fixtures, backed by a conformance kit that diffs lowered output across shells. After five years, make the guest portable to new shells and self-hosted peers without assuming the original provider or a central server still exists, with `semantic/1` and snapshot formats staying restorable across versions.
+After three months, make the launch and replay receipts a routine contributor check (`id app verify <dir>` plus CI running `verify.sh` on every change to `examples/roc-*`). After one year, keep fixtures for both the baseline and any extension, including refusal when the extension is unavailable, completing the `notes-wall` sidecar cutover to inline `app.toml` `[specializations]` (parser support and HTTP/Gemini/`/id-world/1` pre-flight endpoints landed in Pass 4 `#18437`) alongside browser Parity Card rendering (standalone `id world preflight` is now shipped per `#27773`/`#27836`/`#27842`; IDEA-0447, IDEA-0668). After two years, make upgrades explicitly describe what happens to saved state and input fixtures, backed by a conformance kit that diffs lowered output across shells. After five years, make the guest portable to new shells and self-hosted peers without assuming the original provider or a central server still exists, with `semantic/1` and snapshot formats staying restorable across versions.
 
 ## Keep it current
 

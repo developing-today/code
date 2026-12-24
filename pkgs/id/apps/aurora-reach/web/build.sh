@@ -16,3 +16,5 @@ mv aurora-reach-web.wasm.opt aurora-reach-web.wasm
 $WASM_TOOLS strip aurora-reach-web.wasm -o aurora-reach-web.wasm.stripped
 mv aurora-reach-web.wasm.stripped aurora-reach-web.wasm
 $WASM_TOOLS validate aurora-reach-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget aurora-reach aurora-reach-web.wasm

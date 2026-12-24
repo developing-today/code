@@ -6,6 +6,9 @@ import rpg.Npc
 import social.Identity
 import social.Chat
 import social.Group
+import json.JsonText
+import lib.RocText
+import midway.CommandLog
 
 ## Cross-game shared auction house and heirloom gear provenance graph.
 ## Integrates id-economy (Currency.Bank conservation, Auction.House with escrow
@@ -361,7 +364,7 @@ slot_label = |slot| match slot {
 }
 
 parse_slot : Str -> Try(Inventory.Slot, [InvalidSlot])
-parse_slot = |raw| match ascii_lower(raw) {
+parse_slot = |raw| match RocText.lowercase(raw) {
     "weapon" | "wpn" | "blade" | "sword" => Ok(Weapon)
     "armor" | "arm" | "mail" | "plate" => Ok(Armor)
     "helm" | "hat" | "crown" => Ok(Helm)
@@ -612,17 +615,17 @@ appraise_relic = |r, curve| {
 
 find_relic : List(Heirloom), Str -> Try(Heirloom, [NotFound])
 find_relic = |relics, id| {
-    key = ascii_lower(Str.trim(id))
+    key = RocText.lowercase(Str.trim(id))
     List.fold(relics, Err(NotFound), |acc, r| match acc {
         Ok(_) => acc
-        Err(_) => if ascii_lower(r.id) == key { Ok(r) } else { acc }
+        Err(_) => if RocText.lowercase(r.id) == key { Ok(r) } else { acc }
     })
 }
 
 update_relic : List(Heirloom), Str, (Heirloom -> Heirloom) -> List(Heirloom)
 update_relic = |relics, id, f| {
-    key = ascii_lower(Str.trim(id))
-    List.map(relics, |r| if ascii_lower(r.id) == key { f(r) } else { r })
+    key = RocText.lowercase(Str.trim(id))
+    List.map(relics, |r| if RocText.lowercase(r.id) == key { f(r) } else { r })
 }
 
 total_provenance_links : List(Heirloom) -> U64
@@ -781,15 +784,6 @@ sanitize_cmd = |raw| {
     }
 }
 
-ascii_lower : Str -> Str
-ascii_lower = |s| {
-    lowered = List.map(Str.to_utf8(s), |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-    match Str.from_utf8(lowered) {
-        Ok(out) => out
-        Err(_) => s
-    }
-}
-
 list_relic_internal : Model, Str, Str, U64, U64 -> Model
 list_relic_internal = |m, seller, relic_id, ask, buyout| {
     match find_relic(m.relics, relic_id) {
@@ -881,7 +875,7 @@ is_merchant : Str -> Bool
 is_merchant = |acct| List.any(merchant_accounts, |a| a == acct)
 
 normalize_merchant : Str -> Try(Str, [InvalidMerchant])
-normalize_merchant = |raw| match ascii_lower(Str.trim(raw)) {
+normalize_merchant = |raw| match RocText.lowercase(Str.trim(raw)) {
     "merchant_a" | "veyra" | "a" => Ok("merchant_a")
     "merchant_b" | "kaelen" | "b" => Ok("merchant_b")
     "merchant_c" | "sable" | "c" => Ok("merchant_c")
@@ -898,9 +892,9 @@ update = |m, _tick, raw_cmd| {
     if clean == "" {
         m
     } else {
-        lower = ascii_lower(clean)
+        lower = RocText.lowercase(clean)
         parts = List.keep_if(Str.split_on(clean, " "), |p| p != "")
-        head = ascii_lower(List.first(parts) ?? "")
+        head = RocText.lowercase(List.first(parts) ?? "")
         if head == "reset" {
             init(m.seed)
         } else if head == "seed" {
@@ -1321,7 +1315,7 @@ cmd_settle = |m, lot_str| {
 
 cmd_trade : Model, Str, Str, Str, Str -> Model
 cmd_trade = |m, a1, a2, a3, a4| {
-    sub = ascii_lower(a1)
+    sub = RocText.lowercase(a1)
     if sub == "" {
         match m.trade {
             NoTrade => { ..m, notice: "Usage: trade <merch> <give> <want> | trade buy|sell ... | accept" }
@@ -1575,7 +1569,7 @@ cmd_deed = |m, raw_id, raw_deed| {
                 if r.owner != player_acct {
                     { ..m, notice: "You can only inscribe deeds on relics you own." }
                 } else {
-                    clean_deed = ascii_lower(raw_deed)
+                    clean_deed = RocText.lowercase(raw_deed)
                     if List.any(r.deeds, |d| d == clean_deed) {
                         { ..m, notice: "Deed '${clean_deed}' is already inscribed on ${r.id}." }
                     } else {
@@ -2050,28 +2044,6 @@ graph_triples = |m| {
     List.concat(List.concat(player_t, relic_t), List.concat(lot_t, guild_t))
 }
 
-json_quote : Str -> Str
-json_quote = |text| {
-    escaped = List.fold(Str.to_utf8(text), [34], |out, b| {
-        if b == 34 { List.concat(out, [92, 34]) }
-        else if b == 92 { List.concat(out, [92, 92]) }
-        else if b == 10 { List.concat(out, [92, 110]) }
-        else if b == 13 { List.concat(out, [92, 114]) }
-        else if b == 9 { List.concat(out, [92, 116]) }
-        else if b < 32 {
-            hi = b / 16
-            lo = b % 16
-            List.concat(out, [92, 117, 48, 48, if hi < 10 { 48 + hi } else { 87 + hi }, if lo < 10 { 48 + lo } else { 87 + lo }])
-        } else {
-            List.append(out, b)
-        }
-    })
-    match Str.from_utf8(List.append(escaped, 34)) {
-        Ok(s) => s
-        Err(_) => "\"\""
-    }
-}
-
 score_of : Model -> U64
 score_of = |m| player_net_worth(m) + m.lots_settled * 50 + m.trades_executed * 40 + total_provenance_links(m.relics) * 10
 
@@ -2088,11 +2060,11 @@ records = |m| {
         "\"result_kind\":\"score\"",
         "\"players\":[\"p1\"]",
         "\"score\":${pts.to_str()}",
-        "\"outcome\":${json_quote(m.phase)}",
-        "\"summary\":${json_quote(summary)}}",
+        "\"outcome\":${JsonText.quote(m.phase)}",
+        "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
     triples_json = Str.join_with(
-        List.map(graph_triples(m), |t| "{\"subject\":${json_quote(t.s)},\"predicate\":${json_quote(t.p)},\"object\":${json_quote(t.o)}}"),
+        List.map(graph_triples(m), |t| "{\"subject\":${JsonText.quote(t.s)},\"predicate\":${JsonText.quote(t.p)},\"object\":${JsonText.quote(t.o)}}"),
         ",",
     )
     Str.join_with([
@@ -2119,52 +2091,11 @@ records = |m| {
 # Canonical Versioned Snapshot / Restore (HB1:<seed>:<count>:<tape>)
 # ---------------------------------------------------------------------------
 
-parse_canonical_u64 : Str -> Try(U64, [Invalid])
-parse_canonical_u64 = |raw| {
-    bytes = Str.to_utf8(raw)
-    if List.len(bytes) == 0 or !List.all(bytes, |b| b >= 48 and b <= 57) {
-        Err(Invalid)
-    } else {
-        match U64.from_str(raw) {
-            Ok(n) => if U64.to_str(n) == raw { Ok(n) } else { Err(Invalid) }
-            Err(_) => Err(Invalid)
-        }
-    }
-}
-
 snapshot : Model -> Str
-snapshot = |m| {
-    count = List.len(m.command_log)
-    tape = Str.join_with(m.command_log, ";")
-    "HB1:${m.seed.to_str()}:${count.to_str()}:${tape}"
-}
+snapshot = |m| CommandLog.write("HB1", m.seed, m.command_log)
 
 restore : Str -> Model
-restore = |raw| {
-    match Str.split_on(raw, ":") {
-        ["HB1", seed_str, count_str, tape] => {
-            match (parse_canonical_u64(seed_str), parse_canonical_u64(count_str)) {
-                (Ok(seed), Ok(count)) => {
-                    if seed >= 1000000 or count > max_command_log {
-                        init(0)
-                    } else if count == 0 {
-                        if tape == "" { init(seed) } else { init(0) }
-                    } else {
-                        cmds = Str.split_on(tape, ";")
-                        if List.len(cmds) != count or List.any(cmds, |c| c == "") {
-                            init(0)
-                        } else {
-                            replayed = List.fold(cmds, init(seed), |acc, cmd| update(acc, 1, cmd))
-                            if snapshot(replayed) == raw { replayed } else { init(0) }
-                        }
-                    }
-                }
-                _ => init(0)
-            }
-        }
-        _ => init(0)
-    }
-}
+restore = |raw| CommandLog.restore(raw, "HB1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
 
 play : Model, List(Str) -> Model
 play = |start, cmds| List.fold(cmds, start, |acc, c| update(acc, 1, c))

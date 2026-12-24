@@ -31,9 +31,11 @@ and checks that `snapshot(state) == text`; otherwise it falls back to
 
 ## Manifest and capabilities
 
-In `app.toml`, `metronome-tap-tempo` declares `route =
-"/metronome-tap-tempo"`, `supported = ["roc-world", "roc-web-wasm",
-"roc-stdio"]`, `default_surface = "semantic"`, `line_mode = true`,
+In `app.toml`, `metronome-tap-tempo` declares `primary_genre = "calculator"`,
+`genres = ["calculator", "everyday-tool"]`, `route = "/metronome-tap-tempo"`
+(`mode = "adapter"`), `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
+"roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
+`default_surface = "semantic"`, `line_mode = true`,
 `wasm_bundle = "web/metronome-tap-tempo-web.wasm"`, `purity = "pure"`, and
 `permissions = []`. `wants` returns `"{}"`.
 

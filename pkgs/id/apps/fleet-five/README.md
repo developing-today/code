@@ -40,12 +40,12 @@ All three ships arrive for 15 cargo and the outcome `delivered`. A final total b
 Declared in `app.toml`:
 
 - **App ID / Route**: `fleet-five` (`version = "0.1.0"`, web adapter route `/fleet-five`, `wasm_bundle = "web/fleet-five-web.wasm"`).
-- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]` (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
+- **Platforms (8)**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 
 Build and test commands (from `pkgs/id/`):
 
-- `roc test apps/fleet-five/game/main.roc` — runs the 9 inline `expect` tests in `game/Game.roc` covering initial rolls, hold locking, banking, `delivered`/`short` outcomes, `records`, `reset`, and `F1` snapshot round-trips/rejection.
+- `roc test apps/fleet-five/game/main.roc` — runs the 34 inline `expect` tests in `game/Game.roc` covering initial rolls, hold locking, banking, `delivered`/`short` outcomes, `records`, `reset`, and `F1` snapshot round-trips/rejection.
 - `apps/fleet-five/program/build.sh` — builds the `roc-world` target.
 - `apps/fleet-five/web/build.sh` — builds `web/fleet-five-web.wasm`.
 - `apps/fleet-five/stdio/build.sh` — builds the `roc-stdio` binary.

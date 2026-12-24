@@ -16,3 +16,5 @@ mv mancala-web.wasm.opt mancala-web.wasm
 $WASM_TOOLS strip mancala-web.wasm -o mancala-web.wasm.stripped
 mv mancala-web.wasm.stripped mancala-web.wasm
 $WASM_TOOLS validate mancala-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget mancala mancala-web.wasm

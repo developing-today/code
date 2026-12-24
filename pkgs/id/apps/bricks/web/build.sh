@@ -16,3 +16,5 @@ mv bricks-web.wasm.opt bricks-web.wasm
 $WASM_TOOLS strip bricks-web.wasm -o bricks-web.wasm.stripped
 mv bricks-web.wasm.stripped bricks-web.wasm
 $WASM_TOOLS validate bricks-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget bricks bricks-web.wasm

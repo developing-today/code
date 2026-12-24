@@ -17,3 +17,5 @@ $WASM_TOOLS strip killer-sudoku-web.wasm -o killer-sudoku-web.wasm.stripped
 mv killer-sudoku-web.wasm.stripped killer-sudoku-web.wasm
 $WASM_TOOLS validate killer-sudoku-web.wasm
 echo "Built killer-sudoku-web.wasm"
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget killer-sudoku killer-sudoku-web.wasm

@@ -206,7 +206,7 @@ const PACKAGED_BY_ID = new Map(packagedApps.map(app => [app.id, app]));
 const WEB_APP_IDS = new Set([...courses.map(([id])=>id), "super", "garden", "flight", "crew-calls", "signal-loom", "table-workshop", "peers", "graph"]);
 const SERVICE_IDS = new Set(["atlas-notes", "meeting-planner"]);
 const LINE_MODE_FALSE_IDS = new Set([
-  "ant-colony-sim", "atlas-notes", "bricks", "defender-scroll", "harbor-hex", "light-trails",
+  "ant-colony-sim", "atlas-notes", "bricks", "defender-scroll", "light-trails",
   "meeting-planner", "pacifism", "paddle-ball", "rhythm-lanes", "space-invaders", "trio-drop",
   "twinstick-arena",
 ]);
@@ -233,7 +233,7 @@ const RESULT_KIND_BY_ID = new Map([
     "gauntlet-crawl", "gilded-draw", "glimmer-otter", "hex-minesweeper", "hitori", "honey-run",
     "horde-survival", "horde-vanguard", "joust-flap", "killer-sudoku", "knight-tour",
     "lantern-logic", "lemming-rescue", "lexicon-ledger", "lights-out", "mahjong-solitaire",
-    "marble-roll", "maze-race", "minesweeper", "mini-crossword", "moon-wheel", "night-ferryman",
+    "marble-roll", "maze-race", "minesweeper", "mini-crossword", "mirror-market", "moon-wheel", "night-ferryman",
     "nonogram-picross", "orbit-arcade", "orbit-sweep", "pair-paths", "paper-comet",
     "particle-playground", "peg-solitaire", "pinwheel-pier", "pipe-puzzle", "prism-quay",
     "pyramid-sun", "rain-diver", "reef-rush", "ribbon-rush", "riichi-mahjong", "river-crossing",
@@ -295,7 +295,7 @@ const HAS_SEED_IDS = new Set([
   "chomper-maze", "cistern-keep", "citadel-race", "codenames", "colony", "comet-rally",
   "compass-flip", "connect-four", "coral-casino", "core-arena", "craps", "crest-tricks",
   "cribbage", "cryptogram", "cube-drills", "daily-lexicon", "deck-delver", "default-view",
-  "defender-scroll", "delta-works", "diplomacy-at-dawn", "domino-docks", "domino-topple",
+  "defender-scroll", "delta-works", "dice-notation-lab", "diplomacy-at-dawn", "domino-docks", "domino-topple",
   "dragon-inn-door", "drift-salvage", "echo-spire", "eights", "elevator-dispatch",
   "ember-engine-idle", "emberhold", "epidemic-grid", "euchre-table", "falling-sand-lab",
   "farkle", "faultline", "fifteen-puzzle", "fillomino", "fish-tank-sim", "fleet-five",
@@ -307,7 +307,7 @@ const HAS_SEED_IDS = new Set([
   "lantern-lanes", "lantern-logic", "lemming-rescue", "letter-lattice", "lexicon-ledger",
   "liars-dice", "light-trails", "lights-out", "loomdeep", "lunar-lander", "mahjong-solitaire",
   "marble-roll", "mastermind", "masyu", "maze-race", "mexican-train", "minesweeper",
-  "mini-crossword", "mirror-lasers", "moon-wheel", "night-ferryman", "nonogram-picross",
+  "mini-crossword", "mirror-lasers", "mirror-market", "moon-wheel", "night-ferryman", "nonogram-picross",
   "nurikabe", "oh-hell", "orb-merge", "orbit-arcade", "orbit-sweep", "orchard-eights",
   "pacifism", "paddle-ball", "pair-paths", "pairs-parlor", "paper-comet", "particle-playground",
   "password-entropy", "patience", "peg-solitaire", "pentomino-tiling", "pig-picnic",
@@ -332,7 +332,7 @@ const HAS_PAUSE_NEXT_TICK_IDS = new Set([
 
 // Exact purity declarations extracted from checked-in pkgs/id/**/app.toml [platforms].purity.
 const IMPURE_IDS = new Set([
-  "ant-colony-sim", "asteroids", "bellhop-peak", "berzerk-rooms", "bomber-arena", "bricks",
+  "ant-colony-sim", "asteroids", "atc-sequencing", "bellhop-peak", "berzerk-rooms", "boids-flock", "bomber-arena", "bricks",
   "bridge-builder", "burrow-bell", "cal-personal", "cave-copter", "centipede-trail", "checkers",
   "chess", "comet-rally", "core-graph", "crank-castle", "defender-scroll", "dockyard-dash",
   "domino-topple", "drift-salvage", "falling-sand-lab", "file-explorer", "fish-tank-sim",
@@ -343,7 +343,7 @@ const IMPURE_IDS = new Set([
   "orbit-sweep", "pacifism", "paddle-ball", "paper-comet", "particle-playground", "phpbb",
   "pinball-table", "pinwheel-pier", "pipe-puzzle", "rain-diver", "rhythm-lanes", "ribbon-rush",
   "river-crossing", "sheets", "sonar-hunt", "space-invaders", "sprite-studio", "ssh-viewer",
-  "sticky-didit", "switchback", "telnet-viewer", "territory", "tide-lines", "timers",
+  "sticky-didit", "stunt-bike-trials", "switchback", "telnet-viewer", "territory", "tide-lines", "timers",
   "tower-defense-grid", "traffic-flow-sim", "trio-drop", "tunnel-digger", "twinstick-arena",
   "twitter", "vector-tank", "volt-vault",
 ]);

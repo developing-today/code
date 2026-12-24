@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_store::thread_text::{
-    ThreadCommand, ThreadTextError, USAGE, format_command, parse_command,
-};
+use id_store::thread_text::{ThreadCommand, ThreadTextError, USAGE, format_command, parse_command};
 use p2panda_core::Hash;
 
 #[test]
@@ -25,10 +23,7 @@ fn thread_text_parse_and_format_roundtrips() {
 
 #[test]
 fn thread_text_rejects_unknown_or_malformed_commands() {
-    assert!(matches!(
-        parse_command(""),
-        Err(ThreadTextError::Syntax(_))
-    ));
+    assert!(matches!(parse_command(""), Err(ThreadTextError::Syntax(_))));
     assert!(matches!(
         parse_command("resolve"),
         Err(ThreadTextError::Syntax(_))

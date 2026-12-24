@@ -13,7 +13,7 @@ Both players use the same controls. There are no reserved seats or clock. Send `
 At seed 0 play `xsxwdxssdxwxsaaxwddxwx` one letter at a time. **A** slides the right-hand stone up to complete the top row on turn seven.
 ## Hosts and checks
 
-Supports the three platforms declared in `app.toml`: `roc-world`, `roc-web-wasm`, and `roc-stdio`, using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/morris-mill-web.wasm"`, `purity = "pure"`, and `permissions = []`.
+Supports the eight platforms declared in `app.toml`: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/morris-mill-web.wasm"`, `purity = "pure"`, and `permissions = []`.
 
 From `pkgs/id/apps/morris-mill` inside the pinned ID build environment on a Fleet runner:
 

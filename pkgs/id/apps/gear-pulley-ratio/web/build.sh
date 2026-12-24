@@ -16,3 +16,5 @@ mv gear-pulley-ratio-web.wasm.opt gear-pulley-ratio-web.wasm
 $WASM_TOOLS strip gear-pulley-ratio-web.wasm -o gear-pulley-ratio-web.wasm.stripped
 mv gear-pulley-ratio-web.wasm.stripped gear-pulley-ratio-web.wasm
 $WASM_TOOLS validate gear-pulley-ratio-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget gear-pulley-ratio gear-pulley-ratio-web.wasm

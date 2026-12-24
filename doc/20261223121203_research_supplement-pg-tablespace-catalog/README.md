@@ -2,7 +2,7 @@
 
 - **Track**: Track H (`H772-H774`)
 - **Batch**: `21513-b583` (`code-producer-seat`)
-- **Primary Source**: PostgreSQL Documentation, *52.56. `pg_tablespace`* (`https://www.postgresql.org/docs/current/catalog-pg-tablespace.html`).
+- **Primary Source**: PostgreSQL Documentation, _52.56. `pg_tablespace`_ (`https://www.postgresql.org/docs/current/catalog-pg-tablespace.html`).
 
 ## 1. Cluster-Wide Scope and Built-In Tablespaces
 
@@ -13,13 +13,13 @@
 
 ## 2. Column Schema
 
-| Column | Type | References | Description |
-| :--- | :--- | :--- | :--- |
-| `oid` | `oid` | -- | Row identifier for the tablespace. |
-| `spcname` | `name` | -- | Tablespace name. |
-| `spcowner` | `oid` | `pg_authid.oid` | Owner of the tablespace (typically the role that created it). |
-| `spcacl` | `aclitem[]` | -- | Access privileges governing `CREATE` rights in the tablespace. |
-| `spcoptions` | `text[]` | -- | Tablespace-level storage/planner options as `"keyword=value"` strings (e.g., `seq_page_cost`, `random_page_cost`, `effective_io_concurrency`). |
+| Column       | Type        | References      | Description                                                                                                                                    |
+| :----------- | :---------- | :-------------- | :--------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oid`        | `oid`       | --              | Row identifier for the tablespace.                                                                                                             |
+| `spcname`    | `name`      | --              | Tablespace name.                                                                                                                               |
+| `spcowner`   | `oid`       | `pg_authid.oid` | Owner of the tablespace (typically the role that created it).                                                                                  |
+| `spcacl`     | `aclitem[]` | --              | Access privileges governing `CREATE` rights in the tablespace.                                                                                 |
+| `spcoptions` | `text[]`    | --              | Tablespace-level storage/planner options as `"keyword=value"` strings (e.g., `seq_page_cost`, `random_page_cost`, `effective_io_concurrency`). |
 
 ## 3. Operational and Spec-Gen Invariants
 

@@ -14,3 +14,5 @@ mv gin-rummy-web.wasm.opt gin-rummy-web.wasm
 $WASM_TOOLS strip gin-rummy-web.wasm -o gin-rummy-web.wasm.stripped
 mv gin-rummy-web.wasm.stripped gin-rummy-web.wasm
 $WASM_TOOLS validate gin-rummy-web.wasm
+source ../../../examples/wasm-size-budget.sh
+wasm_size_budget gin-rummy gin-rummy-web.wasm

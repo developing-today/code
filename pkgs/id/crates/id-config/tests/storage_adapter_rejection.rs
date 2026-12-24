@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_config::{
-    ConfigDocument, ConfigError, ObjectStoreBinding, StoreBinding, SyncParticipation,
-};
+use id_config::{ConfigDocument, ConfigError, ObjectStoreBinding, StoreBinding, SyncParticipation};
 
 fn base_doc() -> ConfigDocument {
     ConfigDocument::parse(
@@ -27,7 +25,10 @@ fn unadvertised_adapters_durabilities_and_empty_retention_reject() {
     });
     assert!(matches!(
         doc.validate(),
-        Err(ConfigError::UnadvertisedStorageAdapter { store: "local_store", .. })
+        Err(ConfigError::UnadvertisedStorageAdapter {
+            store: "local_store",
+            ..
+        })
     ));
 
     let mut doc = base_doc();
@@ -37,7 +38,10 @@ fn unadvertised_adapters_durabilities_and_empty_retention_reject() {
     });
     assert!(matches!(
         doc.validate(),
-        Err(ConfigError::UnadvertisedDurability { store: "event_log", .. })
+        Err(ConfigError::UnadvertisedDurability {
+            store: "event_log",
+            ..
+        })
     ));
 
     let mut doc = base_doc();
@@ -45,7 +49,10 @@ fn unadvertised_adapters_durabilities_and_empty_retention_reject() {
         adapter: "s3".to_owned(),
         retention_class: Some("  ".to_owned()),
     });
-    assert!(matches!(doc.validate(), Err(ConfigError::EmptyRetentionClass)));
+    assert!(matches!(
+        doc.validate(),
+        Err(ConfigError::EmptyRetentionClass)
+    ));
 
     let mut doc = base_doc();
     doc.storage.object_store = Some(ObjectStoreBinding {
@@ -54,7 +61,10 @@ fn unadvertised_adapters_durabilities_and_empty_retention_reject() {
     });
     assert!(matches!(
         doc.validate(),
-        Err(ConfigError::UnadvertisedStorageAdapter { store: "object_store", .. })
+        Err(ConfigError::UnadvertisedStorageAdapter {
+            store: "object_store",
+            ..
+        })
     ));
 }
 
@@ -67,6 +77,9 @@ fn non_default_sync_participation_resolves_and_serializes() {
     });
     let resolved = doc.resolve().unwrap();
     assert!(!resolved.storage.is_default());
-    assert_eq!(resolved.storage.local_store.sync_participation, SyncParticipation::None);
+    assert_eq!(
+        resolved.storage.local_store.sync_participation,
+        SyncParticipation::None
+    );
     assert!(resolved.canonical_json().unwrap().contains("\"storage\""));
 }

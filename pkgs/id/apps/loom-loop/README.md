@@ -22,9 +22,11 @@ relying on color.
 
 ## Platform contract, state, and records
 
-`app.toml` registers `loom-loop` on `/loom-loop` (`mode = "adapter"`) for
-`roc-world`, `roc-web-wasm` (`wasm_bundle = "web/loom-loop-web.wasm"`), and
-`roc-stdio` with `default_surface = "text"`, `line_mode = true`,
+`app.toml` registers `loom-loop` (`primary_genre = "indie"`,
+`genres = ["indie", "strategy"]`) on `/loom-loop` (`mode = "adapter"`) for
+`roc-world`, `roc-web-wasm` (`wasm_bundle = "web/loom-loop-web.wasm"`),
+`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
+`roc-ssh` with `default_surface = "text"`, `line_mode = true`,
 `purity = "pure"`, `permissions = []`, and `[accessibility]` declarations
 (`input_modalities = ["keypad", "pointer"]`, `timing_pressure = "none"`,
 `colour_dependence = "none"`, `text_alternatives = "full"`). `wants` returns
