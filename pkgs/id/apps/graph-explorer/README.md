@@ -1,6 +1,6 @@
 # Graph Explorer (D5 Polar Radial Layout)
 
-Pure, deterministic Obsidian-style D5 polar radial graph explorer in Roc.
+Pure, deterministic Obsidian-style D5 polar radial graph explorer in Roc (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`) declaring all eight platforms in `app.toml`: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, with `default_surface = "semantic"`, `line_mode = true`, web route `/graph-explorer`, and `wasm_bundle = "web/graph-explorer-web.wasm"`.
 
 ## Features
 

@@ -21,21 +21,26 @@ there are no suits and no tiebreaks within a hand.
 
 ## Controls
 
-The same keys work on the web, program and stdio surfaces. Stdio takes
-one key per line.
+The same lowercase keys work across all 8 platforms declared in `app.toml`
+(`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`,
+`roc-gemini`, `roc-telnet`, and `roc-ssh`; `default_surface = "text"`,
+`line_mode = true`, web route `/poker-dice`, bundle
+`web/poker-dice-web.wasm`). Stdio takes
+one command per line and also accepts `records` to print the JSON records
+projection.
 
-| Key   | Action                                             |
-| ----- | -------------------------------------------------- |
-| **X** | Roll all five dice, then re-roll the dice not held |
-| **A** | Move to the previous die                           |
-| **D** | Move to the next die                               |
-| **Z** | Hold or release the selected die                   |
-| **F** | Stand and score the hand                           |
-| **B** | Play one decision for the current human            |
-| **C** | Advance a computer seat                            |
-| **U** | Before the first roll, cycle 1 to 4 human seats    |
-| **V** | Before the first roll, cycle Easy, Normal and Hard |
-| reset | Restart with the same seed                         |
+| Key     | Action                                                                         |
+| ------- | ------------------------------------------------------------------------------ |
+| `x`     | Roll all five dice, then re-roll unheld dice (disabled if all 5 held)          |
+| `a`     | Move to the previous die                                                       |
+| `d`     | Move to the next die                                                           |
+| `z`     | Hold or release the selected die (before the third roll)                       |
+| `f`     | Stand and score the hand                                                       |
+| `b`     | Play one decision for the current human                                        |
+| `c`     | Advance a computer seat                                                        |
+| `u`     | Before the first roll, cycle 1 -> 2 -> 3 -> 4 -> 1 human seats (default 1)     |
+| `v`     | Before the first roll, cycle Normal -> Hard -> Easy -> Normal (default Normal) |
+| `reset` | Restart with the same seed (1 human, Normal)                                   |
 
 Seats after the humans are the computer table. Easy computers stand on
 their first roll. Normal computers keep every repeated face, or the
@@ -44,23 +49,25 @@ Hard computers also chase a straight when they hold four of its faces.
 
 ## Seeds and snapshots
 
-The game is pure. Dice come from a Park-Miller stream seeded by the host
-seed, and held dice never draw from it, so the same seed and keys give
-the same game everywhere.
+The game is pure (`purity = "pure"`, `permissions = []`). Seeds wrap
+modulo `2147483646`; dice come from a Park-Miller stream seeded by
+`seed % 2147483646 + 1`, and held dice never draw from it, so the same
+seed and keys give the same game everywhere.
 
-A snapshot is `P1`, the seed plus 10000000000 in eleven digits, the
+A snapshot is `P1`, the seed plus `10000000000` in eleven digits, the
 number of humans, the difficulty, two digits for the hold mask plus 10,
-the selected die, and then the tape. The tape keeps two digits per
-decision: 10 to 40 for a roll with that hold mask plus 10, and 42 to
-stand. Restore replays the tape from the seed, recomputing every die and
-score, and refuses anything that does not round-trip exactly.
+the selected die, and then the tape (18 to 274 bytes, even length). The
+tape keeps two digits per decision: `10` to `40` for a roll with that
+hold mask plus 10, and `42` to stand. `restore` replays the tape from the
+seed, recomputing every die and score, and falls back to `init(0)` if
+the snapshot is malformed or does not round-trip exactly.
 
 ## Build and test
 
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/poker-dice/program/main.roc
+roc test apps/poker-dice/game/main.roc
 bash apps/poker-dice/program/build.sh
 bash apps/poker-dice/stdio/build.sh
 bash apps/poker-dice/web/build.sh

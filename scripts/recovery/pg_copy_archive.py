@@ -195,7 +195,7 @@ def convert(src, dst, report):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument("input", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("report", type=Path)

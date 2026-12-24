@@ -262,7 +262,13 @@ export function postcards(api) {
     message.setAttribute('autocorrect','off')
     message.style.cssText='display:block;width:100%;font:inherit;color:inherit;background:#18132c;padding:12px;border-radius:12px;border:1px solid #8583ab;margin:8px 0'
     const counter=el(body,'small')
-    const send=action(body,'Send postcard',()=>request({op:'send',peer:contact.peer,body:message.value},'Delivered.'))
+    // A lost acknowledgment leaves this draft open. Reuse its receipt key
+    // on deliberate retry only, never across contacts or edited messages.
+    let attempt
+    const send=action(body,'Send postcard',()=>{
+      if(attempt?.body!==message.value)attempt={body:message.value,clientNonce:crypto.randomUUID()}
+      return request({op:'send',peer:contact.peer,...attempt},'Delivered.')
+    })
     message.oninput=()=>{
       counter.textContent=message.value.length+' / 320 · Closing or hiding this view discards your draft.'
       send.disabled=!postcardText(message.value)

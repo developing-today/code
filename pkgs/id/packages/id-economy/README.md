@@ -28,6 +28,12 @@ Use `econ: "../package.roc"` in a sibling consumer such as
   deterministic `search` / `search_open_at` ordered by
   `(effective_price ASC, ends_at ASC, id ASC)`.
 
+## Exported Module Surface
+
+- **`Currency`** (types: `CurrencySpec`, `Balance`, `SupplyTotal`, `EntryKind`, `LedgerEntry`, `Bank`; constants: `u64_max`, `max_decimals`): `empty`, `checked_add`, `checked_sub`, `checked_mul_bps`, `register_currency` (`InvalidCode`/`InvalidDecimals`/`DuplicateCurrency`), `has_currency`, `get_currency` (`UnknownCurrency`), `balance_of`, `has_balance`, `can_afford`, `mint`, `burn`, `transfer`, `total_supply` (`Overflow`), `total_minted`, `total_burned`, `supply_conserved`, `conserved`, `currency_count`, `currency_codes`, `ledger_len`, `ledger_entries`, `ledger_for_account`, `format_minor`, `format_amount`.
+- **`Trade`** (types: `Side`, `Phase`, `ItemStack`, `Offer`, `InventoryEntry`, `LedgerState`, `Session`, `Event`, `Error`): `empty_offer`, `open` (`InvalidParty`/`SameParty`), `validate_offer` (`DuplicateItem`/`ZeroItemQty`/`InvalidItemId`/`InvalidCurrency`), `offer_changed`, `lock`, `unlock`, `confirm`, `cancel`, `apply`, `item_balance`, `add_item`, `total_item_supply` (`Overflow`), `validate_escrow`, `execute`, `is_open`, `is_locked`, `is_confirmed`, `both_locked`, `both_confirmed`, `offer_for`, `is_empty_offer`, `total_offer_items` (`Overflow`).
+- **`Auction`** (types: `FeeConfig`, `Status`, `Listing`, `CreateParams`, `Refund`, `FeeSplit`, `BidOutcome`, `Settlement`, `Filter`, `House`, `Error`): `new_house` (`InvalidFeeBps`/`InvalidAccount`/`SameSystemAccount`), `calc_fee_split` (`InvalidFeeBps`), `minimum_next_bid` (`Overflow`), `calc_outbid_refund`, `effective_price`, `get_listing` (`ListingNotFound`), `create_listing`, `place_bid`, `buyout`, `settle_expired`, `cancel_listing`, `search`, `search_open_at`, `is_active`, `has_bids`, `has_buyout`, `is_open_at`, `time_remaining`, `active_count`, `seller_listings`.
+
 ## Tests
 
 ```sh

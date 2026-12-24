@@ -9,12 +9,10 @@ on:
 permissions:
   contents: read
 
-# Same concurrency contract as research-workflow.yml: push-to-main runs
-# are keyed by run_id so every merged tree gets its own completed run;
-# pull-request runs share a per-ref group so a new push supersedes the
-# stale one.
+# Runs only on nightly schedule and workflow_dispatch (no push/PR trigger),
+# so a per-ref concurrency group supersedes overlapping runs on the same ref.
 concurrency:
-  group: scripts-test-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: scripts-test-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -434,7 +432,7 @@ jobs:
           python3 -I -m unittest discover -s scripts/id -p 'test_affected_crates.py' -v
       - name: Run recovery import pipeline tests (#17718)
         run: |
-          for t in test_import_aa_missing.py test_import_config_sources.py test_import_mirror_history.py test_import_platform_missing.py test_import_runtime.py test_pg_copy_archive.py test_prepare_runtime.py test_read_pipeline.py; do
+          for t in test_exact_flags.py test_import_aa_missing.py test_import_config_sources.py test_import_mirror_history.py test_import_platform_missing.py test_import_runtime.py test_pg_copy_archive.py test_prepare_runtime.py test_read_pipeline.py; do
             test -f "scripts/recovery/$t"
             python3 -I -m unittest discover -s scripts/recovery -p "$t" -v
           done

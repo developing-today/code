@@ -607,6 +607,11 @@ fn research_inventory_tracks_the_browser_record_io_and_its_conformance_test() {
         assert!(
             entry.contains(source),
             "IDEA-0014 must cite concrete record IO evidence: {source}"
+        );
+    }
+}
+
+#[test]
 fn record_atomic_commit_and_stream_ordering_do_not_grant_delivery_guarantees() {
     use id_core::port::{
         CapabilityId, OperationRequest, PORT_CONTRACT_VERSION, PortError, PortKind,

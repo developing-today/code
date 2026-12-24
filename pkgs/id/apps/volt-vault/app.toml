@@ -3,6 +3,8 @@ id = "volt-vault"
 name = "Volt Vault"
 version = "0.1.0"
 description = "Leap over gaps, outwit patrolling sentries and escape the towers."
+primary_genre = "indie"
+genres = ["indie", "strategy"]
 
 [program]
 kind = "roc-world"

@@ -1,3 +1,5 @@
+// Pure-JS Node test oracle for `./engine.mjs`; invokes no Wasm guest ABI
+// exports (see `../../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {performance} from "node:perf_hooks";
@@ -280,4 +282,74 @@ test("scene oracle: dense coincident legacy stack becomes valid, empty state doe
   separated([f]);
   stepScene([f]);
   separated([f]);
+});
+
+test("encounter oracle: head-on and crossing birds bank before contact within and across flocks",()=>{
+  for(const together of [false,true])for(const crossing of [false,true]){
+    const one=count=>createFlock(config({count,pull:0,alignment:0,cohesion:0,separation:0}))
+    const birds=together?[one(2)]:[one(1),one(1)]
+    const a=birds[0].data.subarray(0,4), b=birds.at(-1).data.subarray(together?4:0)
+    a.set([565,375,150,0])
+    b.set(crossing?[600,340,0,150]:[635,375,-150,0])
+    let closest=Infinity
+    for(let tick=0;tick<36;tick++){
+      const before=[a[2],a[3],b[2],b[3]]
+      stepScene(birds)
+      if(!tick)assert.ok(Math.abs(a[3])>1,"bank on approach, not after impact")
+      assert.ok(Math.hypot(a[2]-before[0],a[3]-before[1])<19)
+      assert.ok(Math.hypot(b[2]-before[2],b[3]-before[3])<19)
+      closest=Math.min(closest,Math.hypot(a[0]-b[0],a[1]-b[1]))
+      separated(birds)
+    }
+    assert.ok(closest>bodyDiameter(2)*1.22,"preserve air gap: "+closest)
+    console.log({together,crossing,closest,ax:a[0],bx:b[0],by:b[1]})
+    assert.ok(a[0]>620 && (crossing?b[1]>395:b[0]<580),"pass without stopping or reversing")
+  }
+})
+
+test("default flight oracle: two crossing flocks stay separated and mobile through twelve seconds",()=>{
+  const defaults={pull:.76,alignment:1.12,cohesion:.84,separation:1.37,spread:145}
+  const birds=[createFlock(config({...defaults,seed:137,count:196,speed:130,radius:104,
+    start:{x:212,y:298},centers:[{x:696,y:136},{x:1031,y:337},{x:305,y:451}]})),
+    createFlock(config({...defaults,seed:870,count:92,speed:99,radius:140,mode:"orbit",
+      start:{x:938,y:232},centers:[{x:590,y:349}]}))]
+  settleScene(birds)
+  let stops=0, snaps=0
+  for(let tick=0;tick<720;tick++){
+    const prior=birds.map(f=>f.data.slice())
+    stepScene(birds)
+    if(tick%10===0)separated(birds)
+    birds.forEach(({data:a,config:c},index)=>{
+      for(let k=0;k<a.length;k+=4){
+        if(!a[k+2]&&!a[k+3])stops++
+        if(Math.hypot(a[k+2]-prior[index][k+2],a[k+3]-prior[index][k+3])>c.speed*.5)snaps++
+      }
+    })
+  }
+  console.log({stops,snaps,samples:720*288})
+  assert.ok(stops<720*288*.003 && snaps<720*288*.007)
+})
+
+test("formation oracle: leaders vacate their old positions without forcing followers to turn", () => {
+  // A five-bird line in free flight. Every bird except the leader would
+  // touch its predecessor's old position, even though the line is opening.
+  for (const order of [[0,1,2,3,4], [4,3,2,1,0], [1,4,2,0,3]]) {
+    const line = order.map(slot => {
+      const f = createFlock(config({count: 1, speed: 300, pull: 0, alignment: 0, cohesion: 0, separation: 0}));
+      f.data.set([500 + slot * 16, 330, 300, 0]);
+      return f;
+    });
+    const replay = structuredClone(line);
+    for (let frame = 0; frame < 12; frame++) {
+      stepScene(line);
+      stepScene(replay);
+      separated(line);
+      for (const {data} of line) {
+        assert.equal(data[1], 330);
+        assert.equal(data[3], 0);
+        assert.ok(data[2] > 250, "a moving leader should not make a follower brake");
+      }
+    }
+    assert.deepEqual(line, replay);
+  }
 });

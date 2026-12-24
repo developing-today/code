@@ -7,6 +7,7 @@
 
 import type { Schema } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
+import { fetchWorldGet } from "./world-http";
 
 // ============================================================================
 // Types
@@ -417,7 +418,7 @@ function parseImagePage(data: unknown): ImageListPage {
 
 async function fetchImagePage(after?: string): Promise<ImageListPage> {
   const query = after !== undefined ? `?after=${encodeURIComponent(after)}` : "";
-  const response = await fetch(`/api/images${query}`);
+  const response = await fetchWorldGet(fetch, `/api/images${query}`);
   if (!response.ok) {
     throw new Error(`Failed to fetch images: ${response.status}`);
   }

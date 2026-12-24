@@ -344,3 +344,47 @@ expect {
         _ => Bool.False
     }
 }
+
+expect {
+    selection_text = "aé🙂z"
+    match (
+        EditSpan.utf16_range_to_bytes(selection_text, 2, 4),
+        EditSpan.utf16_range_to_bytes(selection_text, 4, 4),
+        EditSpan.utf16_range_to_bytes(selection_text, 0, 5),
+        EditSpan.utf16_range_to_bytes(selection_text, 4, 2),
+        EditSpan.utf16_range_to_bytes(selection_text, 3, 4),
+        EditSpan.utf16_range_to_bytes(selection_text, 2, 3),
+        EditSpan.utf16_range_to_bytes(selection_text, 4, 6),
+    ) {
+        (Ok(emoji_range), Ok(cursor), Ok(full_range), Err(EditSpan.ReplaceFailure.InvalidRange),
+            Err(EditSpan.ReplaceFailure.SplitScalar), Err(EditSpan.ReplaceFailure.SplitScalar),
+            Err(EditSpan.ReplaceFailure.InvalidRange)) =>
+                emoji_range.start == 3 and emoji_range.stop == 7
+                    and cursor.start == 7 and cursor.stop == 7
+                    and full_range.start == 0 and full_range.stop == 8
+                    and match EditSpan.slice_exact(selection_text, emoji_range.start, emoji_range.stop) {
+                        Ok(piece) => piece == "🙂"
+                        _ => Bool.False
+                    }
+        _ => Bool.False
+    }
+}
+
+expect {
+    browser_fixture = "aé🙂€z"
+    conversion_table = [0.U64, 1, 3, 99, 7, 10, 11]
+    browser_points = [0.U64, 1, 2, 3, 4, 5, 6, 7]
+    List.all(browser_points, |lo| List.all(browser_points, |hi| {
+        expected_start = List.get(conversion_table, lo) ?? 100
+        expected_stop = List.get(conversion_table, hi) ?? 100
+        match EditSpan.utf16_range_to_bytes(browser_fixture, lo, hi) {
+            Ok(range) => lo <= hi and expected_start < 99 and expected_stop < 99
+                and range.start == expected_start and range.stop == expected_stop
+            Err(EditSpan.ReplaceFailure.InvalidRange) => lo > hi or expected_start == 100
+                or (expected_start < 99 and expected_stop == 100)
+            Err(EditSpan.ReplaceFailure.SplitScalar) => lo <= hi and expected_start < 100
+                and (expected_start == 99 or expected_stop == 99)
+            _ => Bool.False
+        }
+    }))
+}

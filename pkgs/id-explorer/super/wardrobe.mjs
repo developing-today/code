@@ -278,3 +278,24 @@ export function wardrobe(api) {
   }
   render()
 }
+
+export function knownThemes() {
+  return packs.map(p=>p.id)
+}
+
+export function knownRecipes() {
+  return recipes.map(r=>({id:r.id,name:r.name,needs:[...r.needs]}))
+}
+
+export function progress(api) {
+  const s=state(api)
+  return {
+    theme:s.theme,
+    stamps:[...s.stamps],
+    totalRooms:rooms.length,
+    sewnCount:s.sewn.length,
+    readyToSew:designs
+      .filter(d=>d.pack===s.theme && !s.sewn.includes(d.code) && d.needs.every(r=>s.stamps.includes(r)))
+      .map(d=>d.code)
+  }
+}

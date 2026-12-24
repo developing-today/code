@@ -18,8 +18,11 @@ Sunday, fleet-queue Monday, all 05:10 + `RandomizedDelaySec=30m`.
 
 The class-B daily composition is
 `systemd/turso-mesh-restic-class-b.service` plus
-`turso-mesh-restic-class-b.timer` (repo-shipped, not installed or
-activated by this slice). Its strict entrypoint is
+`turso-mesh-restic-class-b.timer` (shipped in-repo; see
+`doc/fleet-schedule-registry.md` for live activation status — class-A
+backup timers were installed/enabled 2026-12-03 under #14247/#14250,
+and `turso-mesh-restic-class-b.timer` was installed/enabled/active
+2026-12-05). Its strict entrypoint is
 `pkgs/cold-store-reaper/scripts/turso-mesh-restic-class-b-daily.sh`:
 the timer calls it with `--today`; a supervised/manual replay may pass
 `--date YYYY-MM-DD`. It captures the complete one-name-per-line output of
@@ -47,8 +50,10 @@ one retry night, and timer jitter. The file path can be overridden with
 `LAPTOP_BACKUPS_MESH_CLASS_B_LAST_SUCCESS_RECORD` for the watchdog.
 
 The service's export seam is
-`pkgs/cold-store-reaper/scripts/turso-mesh-export-one.sh --db NAME
---dump PATH --sqlite PATH`. It strictly accepts one class-A database,
+`pkgs/cold-store-reaper/scripts/turso-mesh-export-one.sh [--class a|b]
+--db NAME --dump PATH --sqlite PATH`. It defaults to class A (strictly
+accepting one class-A database) and accepts `--class b` for class-B
+cohort exports,
 then invokes `export-turso.sh` with the named Turso platform token. The
 existing repair, dedupe, vector-index and truncation checks run before
 the repaired SQL dump and verified SQLite file are handed back to the
@@ -93,8 +98,9 @@ environment file:
 ```sh
 python3 pkgs/cold-store-reaper/scripts/turso-mesh-restore-verify.py run \
   --store r2 \
-  --repo "$TURSO_MESH_R2_REPOSITORY" \
-  --record-dir "$HOME/backups/mesh/restore-verification"
+  --repo "$TURSO_MESH_RESTIC_REPOSITORY" \
+  --record-dir "$HOME/backups/mesh/restore-verification" \
+  --password-env "$TURSO_MESH_RESTIC_PASSWORD_ENV"
 ```
 
 The command reads the selected repository and writes only temporary
