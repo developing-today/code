@@ -1183,3 +1183,414 @@ test('R5-M3 i4 • player.mjs guards visibilitychange/pagehide on ended sessions
   }
 })
 
+test('R5-M3 i5 • persistLocalRun skips putRun when getRun rejects on ended runs', async () => {
+  const vm = await import('node:vm')
+  const playerSrc = read('../player/player.mjs')
+
+  const extractBlock = (src, startMarker, endMarker) => {
+    const start = src.indexOf(startMarker)
+    assert.notEqual(start, -1, 'missing marker: ' + startMarker)
+    const end = src.indexOf(endMarker, start)
+    assert.notEqual(end, -1, 'missing end marker: ' + endMarker)
+    return src.slice(start, end)
+  }
+
+  const persistSrc = extractBlock(
+    playerSrc,
+    'async function persistLocalRun(finalized = false) {',
+    '// A private backup key alone cannot authorize replay writes.',
+  )
+  const trackSrc = extractBlock(
+    playerSrc,
+    'function trackLocalWrite(runId, writeFn) {',
+    'async function awaitLocalWrite(runId) {',
+  )
+  const hydrateSrc = extractBlock(
+    playerSrc,
+    'function hydrateVerifyState(runId, record) {',
+    'function recordVerifyFailure(',
+  )
+
+  const makeHarness = ({initialRecord, lifecycle = 'ended', runId = 'run-i5-geterr'}) => {
+    let stored = initialRecord ? structuredClone(initialRecord) : null
+    let putCalls = 0
+    const runStore = {
+      getRun: async () => { throw new Error('IDB transient read error') },
+      putRun: async rec => {
+        putCalls++
+        stored = structuredClone(rec)
+      },
+    }
+    const ctx = {
+      runStore,
+      runSession: {
+        lifecycle,
+        exportBundle: () => ({
+          header: {runId, appId: 'asteroids', startedAt: 1000, consent: {privateArchive: true, publicGraph: true}},
+          frames: [{seq: 1}],
+          summary: {offline: false, lifecycle},
+        }),
+      },
+      pair: null,
+      replayPanel: null,
+      immersive: false,
+      syncedRunIds: new Set(),
+      verifiedRunIds: new Set(),
+      verifyDoneRunIds: new Set(),
+      verifyBackoff: new Map(),
+      pendingLocalWrites: new Map(),
+      window: {dispatchEvent() {}},
+      Event,
+      Promise,
+      Symbol,
+      Map,
+      Set,
+      Math,
+      Number,
+      Date,
+    }
+    vm.createContext(ctx)
+    vm.runInContext(trackSrc + '\n' + hydrateSrc + '\n' + persistSrc, ctx)
+    return {
+      ctx,
+      get stored() { return stored },
+      get putCalls() { return putCalls },
+    }
+  }
+
+  // Empty in-memory Sets + getRun rejection on ended run => must skip putRun and preserve IDB flags.
+  {
+    const initial = {
+      runId: 'run-i5-empty',
+      appId: 'asteroids',
+      synced: true,
+      verified: true,
+      verifyDone: true,
+      verifyAttempts: 2,
+    }
+    const h = makeHarness({initialRecord: initial, runId: 'run-i5-empty'})
+    await h.ctx.persistLocalRun(true)
+    assert.equal(h.putCalls, 0)
+    assert.deepEqual(h.stored, initial)
+  }
+
+  // Partial in-memory Sets + getRun rejection on ended run => must skip putRun and preserve IDB flags.
+  {
+    const initial = {
+      runId: 'run-i5-partial',
+      appId: 'asteroids',
+      synced: true,
+      verified: false,
+      verifyDone: true,
+      verifyAttempts: 3,
+    }
+    const h = makeHarness({initialRecord: initial, runId: 'run-i5-partial'})
+    h.ctx.syncedRunIds.add('run-i5-partial')
+    h.ctx.verifyBackoff.set('run-i5-partial', {attempts: 1, nextAt: Date.now() + 60_000})
+    await h.ctx.persistLocalRun(false)
+    assert.equal(h.putCalls, 0)
+    assert.deepEqual(h.stored, initial)
+  }
+
+  // Non-ended active run + getRun rejection => still persists fresh playing state.
+  {
+    const h = makeHarness({initialRecord: null, lifecycle: 'playing', runId: 'run-i5-active'})
+    await h.ctx.persistLocalRun(false)
+    assert.equal(h.putCalls, 1)
+    assert.equal(h.stored.synced, false)
+    assert.equal(h.stored.verified, false)
+  }
+})
+
+test('R5-M3 i5 • archiveDetachedSession preserves synced/verified/verifyDone/verifyAttempts and guards getRun rejection', async () => {
+  const vm = await import('node:vm')
+  const playerSrc = read('../player/player.mjs')
+
+  const extractBlock = (src, startMarker, endMarker) => {
+    const start = src.indexOf(startMarker)
+    assert.notEqual(start, -1, 'missing marker: ' + startMarker)
+    const end = src.indexOf(endMarker, start)
+    assert.notEqual(end, -1, 'missing end marker: ' + endMarker)
+    return src.slice(start, end)
+  }
+
+  const trackSrc = extractBlock(playerSrc, 'function trackLocalWrite(runId, writeFn) {', 'async function awaitLocalWrite(runId) {')
+  const awaitSrc = extractBlock(playerSrc, 'async function awaitLocalWrite(runId) {', 'function cloneBundleRecord(')
+  const cloneSrc = extractBlock(playerSrc, 'function cloneBundleRecord(runId, bundle) {', 'function hydrateVerifyState(')
+  const hydrateSrc = extractBlock(playerSrc, 'function hydrateVerifyState(runId, record) {', 'function recordVerifyFailure(')
+  const recordFailSrc = extractBlock(playerSrc, 'function recordVerifyFailure(runId, prevAttempts = 0) {', 'function canRetryVerify(')
+  const canRetrySrc = extractBlock(playerSrc, 'function canRetryVerify(runId, storedAttempts = 0, record = null) {', 'function flushRunToServer(')
+  const archiveSrc = extractBlock(playerSrc, 'function archiveDetachedSession(prevSession, reason) {', 'async function finishAndArchiveRun(')
+
+  const makeHarness = ({
+    runId = 'run-arch-1',
+    initialRecord = null,
+    frames = [{seq: 1}],
+    runAckedSeq = 1,
+    runStartedRemote = true,
+    throwOnGetRun = false,
+    verifyResult = {ok: false},
+    populatedSets = false,
+  } = {}) => {
+    let stored = initialRecord ? structuredClone(initialRecord) : null
+    const putHistory = []
+    let flushCalls = 0
+    let verifyCalls = 0
+    let startCalls = 0
+    const runStore = {
+      getRun: async id => {
+        if (throwOnGetRun) throw new Error('IDB read failed')
+        return stored && stored.runId === id ? structuredClone(stored) : null
+      },
+      putRun: async rec => {
+        putHistory.push({synced: rec.synced, verified: rec.verified, verifyDone: rec.verifyDone, verifyAttempts: rec.verifyAttempts})
+        stored = structuredClone(rec)
+      },
+      stats: async () => ({unsyncedCount: stored?.synced ? 0 : 1, unsyncedBytes: 0}),
+    }
+    const runSync = {
+      startRun: async () => { startCalls++; return {ok: true} },
+      flushFrames: async () => { flushCalls++; return {ok: true} },
+      verifyRun: async () => { verifyCalls++; return verifyResult },
+    }
+    const syncedRunIds = new Set()
+    const verifiedRunIds = new Set()
+    const verifyDoneRunIds = new Set()
+    const verifyBackoff = new Map()
+    if (populatedSets) {
+      syncedRunIds.add(runId)
+      verifiedRunIds.add(runId)
+      verifyDoneRunIds.add(runId)
+      verifyBackoff.set(runId, {attempts: 2, nextAt: Date.now() + 60_000})
+    }
+    const ctx = {
+      runStore,
+      runSync,
+      runSyncPromise: Promise.resolve(),
+      activeSyncRunId: null,
+      runAckedSeq,
+      runStartedRemote,
+      pair: null,
+      player: 'p1',
+      replayPanel: null,
+      syncedRunIds,
+      verifiedRunIds,
+      verifyDoneRunIds,
+      verifyBackoff,
+      pendingLocalWrites: new Map(),
+      MAX_VERIFY_ATTEMPTS: 3,
+      navigator: {onLine: true},
+      isPoolApp: () => false,
+      isRunHosted: () => true,
+      verifiedRunSyncOwner: () => 'u-' + 'a'.repeat(64),
+      emitSyncState() {},
+      Promise,
+      Symbol,
+      Map,
+      Set,
+      Math,
+      Number,
+      Date,
+      Array,
+    }
+    vm.createContext(ctx)
+    vm.runInContext(
+      [trackSrc, awaitSrc, cloneSrc, hydrateSrc, recordFailSrc, canRetrySrc, archiveSrc].join('\n'),
+      ctx,
+    )
+    const prevSession = {
+      lifecycle: 'ended',
+      end() {},
+      exportBundle: () => ({
+        header: {runId, appId: 'comet-rally', startedAt: 1, consent: {privateArchive: true, publicGraph: true}},
+        frames,
+        summary: {lifecycle: 'ended', offline: false},
+      }),
+    }
+    return {
+      ctx,
+      prevSession,
+      putHistory,
+      get stored() { return stored },
+      get startCalls() { return startCalls },
+      get flushCalls() { return flushCalls },
+      get verifyCalls() { return verifyCalls },
+      async wait() {
+        await ctx.awaitLocalWrite(runId)
+        await ctx.runSyncPromise
+        await new Promise(r => setTimeout(r, 10))
+      },
+    }
+  }
+
+  // Case A: empty in-memory Sets + !pending.length early return preserves all 4 IDB flags.
+  {
+    const h = makeHarness({
+      runId: 'run-arch-a',
+      initialRecord: {runId: 'run-arch-a', appId: 'comet-rally', synced: true, verified: true, verifyDone: true, verifyAttempts: 2},
+      frames: [{seq: 1}],
+      runAckedSeq: 1,
+      populatedSets: false,
+    })
+    h.ctx.archiveDetachedSession(h.prevSession, 'checkpoint_load')
+    await h.wait()
+    assert.equal(h.flushCalls, 0)
+    assert.equal(h.verifyCalls, 0)
+    assert.equal(h.stored.synced, true)
+    assert.equal(h.stored.verified, true)
+    assert.equal(h.stored.verifyDone, true)
+    assert.equal(h.stored.verifyAttempts, 2)
+    assert.equal(h.putHistory[0].synced, true)
+    assert.equal(h.putHistory[0].verified, true)
+    assert.equal(h.putHistory[0].verifyDone, true)
+    assert.equal(h.putHistory[0].verifyAttempts, 2)
+  }
+
+  // Case B: populated in-memory Sets + !pending.length preserves all flags even if initialRecord is null.
+  {
+    const h = makeHarness({
+      runId: 'run-arch-b',
+      initialRecord: null,
+      frames: [{seq: 1}],
+      runAckedSeq: 1,
+      populatedSets: true,
+    })
+    h.ctx.archiveDetachedSession(h.prevSession, 'save_import')
+    await h.wait()
+    assert.equal(h.verifyCalls, 0)
+    assert.equal(h.stored.synced, true)
+    assert.equal(h.stored.verified, true)
+    assert.equal(h.stored.verifyDone, true)
+    assert.equal(h.stored.verifyAttempts, 2)
+  }
+
+  // Case C: getRun rejection on ended detached run skips putRun and never clobbers flags.
+  {
+    const initial = {runId: 'run-arch-c', appId: 'comet-rally', synced: true, verified: true, verifyDone: true, verifyAttempts: 1}
+    const h = makeHarness({
+      runId: 'run-arch-c',
+      initialRecord: initial,
+      frames: [{seq: 1}],
+      runAckedSeq: 1,
+      throwOnGetRun: true,
+    })
+    h.ctx.archiveDetachedSession(h.prevSession, 'cloud_restore')
+    await h.wait()
+    assert.equal(h.putHistory.length, 0)
+    assert.deepEqual(h.stored, initial)
+  }
+
+  // Case D: pending.length > 0 on already-verified/done run does NOT re-verify and preserves flags.
+  {
+    const h = makeHarness({
+      runId: 'run-arch-d',
+      initialRecord: {runId: 'run-arch-d', appId: 'comet-rally', synced: true, verified: true, verifyDone: true, verifyAttempts: 1},
+      frames: [{seq: 1}, {seq: 2}],
+      runAckedSeq: 1,
+      populatedSets: false,
+    })
+    h.ctx.archiveDetachedSession(h.prevSession, 'progress_restore')
+    await h.wait()
+    assert.equal(h.flushCalls, 1)
+    assert.equal(h.verifyCalls, 0)
+    assert.equal(h.stored.synced, true)
+    assert.equal(h.stored.verified, true)
+    assert.equal(h.stored.verifyDone, true)
+    assert.equal(h.stored.verifyAttempts, 1)
+  }
+
+  // Case E: pending.length > 0 on unverified run preserves prior verifyAttempts when verify fails.
+  {
+    const h = makeHarness({
+      runId: 'run-arch-e',
+      initialRecord: {runId: 'run-arch-e', appId: 'comet-rally', synced: false, verified: false, verifyAttempts: 1},
+      frames: [{seq: 1}, {seq: 2}],
+      runAckedSeq: 1,
+      verifyResult: {ok: false},
+    })
+    h.ctx.archiveDetachedSession(h.prevSession, 'notebook_replace')
+    await h.wait()
+    assert.equal(h.flushCalls, 1)
+    assert.equal(h.verifyCalls, 1)
+    assert.equal(h.stored.synced, true)
+    assert.equal(h.stored.verified, false)
+    assert.equal(h.stored.verifyAttempts, 2)
+  }
+})
+
+test('R5-M3 i5 • super/hotel.css overrides community/appearance.css light themes with WCAG AA+ contrast', async () => {
+  const {themes} = await import('../community/appearance.mjs')
+  const hotelCss = read('./hotel.css')
+  const appearanceCss = read('../community/appearance.css')
+
+  const relLum = hex => {
+    const clean = hex.replace('#', '').slice(0, 6)
+    const ch = [0, 2, 4].map(i => parseInt(clean.slice(i, i + 2), 16) / 255)
+      .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+  }
+  const contrast = (fg, bg) => {
+    const [hi, lo] = [relLum(fg), relLum(bg)].sort((a, b) => b - a)
+    return (hi + 0.05) / (lo + 0.05)
+  }
+
+  // Confirm all 4 light Launchpad themes genuinely collapse under appearance.css alone.
+  const lightThemes = themes.filter(t => t.light)
+  assert.deepEqual(lightThemes.map(t => t.id).sort(), ['ink', 'meadow', 'paper', 'sky'])
+  for (const t of lightThemes) {
+    assert.ok(contrast(t.colors.text, '#201933') < 4.5, `${t.id} text unexpectedly passed on #201933`)
+    assert.ok(contrast(t.colors.link, '#221c3b') < 4.5, `${t.id} link unexpectedly passed on #221c3b`)
+  }
+
+  // Confirm Super's pinned dark-surface inks clear WCAG AA (4.5:1) and AAA (7:1) on every dark surface.
+  for (const bg of ['#18132c', '#201933', '#221c3b']) {
+    assert.ok(contrast('#fff3d8', bg) >= 7, `#fff3d8 on ${bg} must be >= 7:1`)
+    assert.ok(contrast('#7bf6d1', bg) >= 7, `#7bf6d1 on ${bg} must be >= 7:1`)
+    assert.ok(contrast('#ffba68', bg) >= 7, `#ffba68 on ${bg} must be >= 7:1`)
+  }
+  assert.ok(contrast('#18132c', '#7bf6d1') >= 7, '#18132c on #7bf6d1 must be >= 7:1')
+
+  // Verify exact appearance.css selectors are strictly out-specified in hotel.css.
+  const spec = sel => {
+    let ids = 0, cls = 0, types = 0
+    const s = sel.replace(/:where\([^)]*\)/g, '')
+    ids += (s.match(/#[a-zA-Z0-9_-]+/g) || []).length
+    cls += (s.match(/\[[^\]]+\]/g) || []).length
+    cls += (s.match(/\.[a-zA-Z0-9_-]+/g) || []).length
+    cls += (s.match(/:(?!not\b|is\b|where\b|has\b)[a-zA-Z-]+/g) || []).length
+    const stripped = s
+      .replace(/#[a-zA-Z0-9_-]+/g, ' ')
+      .replace(/\[[^\]]+\]/g, ' ')
+      .replace(/\.[a-zA-Z0-9_-]+/g, ' ')
+      .replace(/:[a-zA-Z-]+\([^)]*\)/g, m => ' ' + m.slice(m.indexOf('(') + 1, -1) + ' ')
+      .replace(/:[a-zA-Z-]+/g, ' ')
+    for (const tok of stripped.match(/\b[a-z][a-z0-9-]*\b/gi) || []) {
+      if (tok) types++
+    }
+    return [ids, cls, types]
+  }
+  const beats = (a, b) => a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2]
+
+  assert.match(appearanceCss, /html\[data-id-theme\]\s+body\s*\{[^}]*color:\s*var\(--id-text\)/)
+  assert.match(appearanceCss, /html\[data-id-theme\]\s+a:not\(\.button,\s*\.logo,\s*\.brand,\s*\.primary,\s*\.home\)\s*\{[^}]*color:\s*var\(--id-link\)/)
+
+  assert.ok(beats(spec('html[data-id-theme][data-id-theme]'), spec('html[data-id-theme]')))
+  assert.ok(beats(spec('html[data-id-theme] body[data-shell-mode="super"]'), spec('html[data-id-theme] body')))
+  assert.ok(beats(spec('html[data-id-theme][data-id-theme] body'), spec('html[data-id-theme] body')))
+  assert.ok(beats(
+    spec('html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home)'),
+    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home)'),
+  ))
+  assert.ok(beats(
+    spec('html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home)'),
+    spec('html[data-id-theme] a:not(.button, .logo, .brand, .primary, .home)'),
+  ))
+
+  // Verify the rules actually exist in super/hotel.css with the expected pinned colors.
+  assert.match(hotelCss, /html\[data-id-theme\]\[data-id-theme\]\s*\{[^}]*color-scheme:\s*dark;[^}]*background-color:\s*#18132c;[^}]*color:\s*#fff3d8;/s)
+  assert.match(hotelCss, /html\[data-id-theme\] body\[data-shell-mode="super"\],\s*html\[data-id-theme\]\[data-id-theme\] body\s*\{[^}]*--ink:\s*#18132c;[^}]*background-color:\s*#18132c;[^}]*color:\s*#fff3d8;/s)
+  assert.match(hotelCss, /:where\(button, input, select, textarea, \.sign, #keys, #compose, #panel, #profile\)\s*\{[^}]*color:\s*#fff3d8;/s)
+  assert.match(hotelCss, /:where\(button:active, \.active, \.control-prefs > div button:last-child, \.cabinet-scores button\[aria-pressed="true"\]\)\s*\{[^}]*color:\s*#18132c;/s)
+  assert.match(hotelCss, /body a:not\(\.button, \.logo, \.brand, \.primary, \.home\)\s*\{[^}]*color:\s*var\(--mint\);/s)
+  assert.match(hotelCss, /:is\(a\.cabinet-watch-runs, a\.cabinet-drawer-runs\)\s*\{[^}]*color:\s*var\(--hot\);/s)
+})

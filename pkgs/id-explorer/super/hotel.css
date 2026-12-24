@@ -1176,3 +1176,36 @@ body:has(#compose:not([hidden])) .goto-banner {
   background: #0d1823;
 }
 
+/* Keep Super's dark-indigo chrome and links readable when community/appearance.css
+   is injected after hotel.css with a light Launchpad theme (paper, meadow, sky, ink). */
+html[data-id-theme][data-id-theme] {
+  color-scheme: dark;
+  background-color: #18132c;
+  color: #fff3d8;
+}
+html[data-id-theme] body[data-shell-mode="super"],
+html[data-id-theme][data-id-theme] body {
+  --ink: #18132c;
+  background-color: #18132c;
+  color: #fff3d8;
+}
+html[data-id-theme] body[data-shell-mode="super"] :where(button, input, select, textarea, .sign, #keys, #compose, #panel, #profile),
+html[data-id-theme][data-id-theme] body :where(button, input, select, textarea, .sign, #keys, #compose, #panel, #profile) {
+  color: #fff3d8;
+}
+html[data-id-theme] body[data-shell-mode="super"] :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]),
+html[data-id-theme][data-id-theme] body :where(button:active, .active, .control-prefs > div button:last-child, .cabinet-scores button[aria-pressed="true"]) {
+  color: #18132c;
+}
+html[data-id-theme] body[data-shell-mode="super"] a:not(.button, .logo, .brand, .primary, .home),
+html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home) {
+  color: var(--mint);
+}
+html[data-id-theme] body[data-shell-mode="super"] :is(a.cabinet-watch-runs, a.cabinet-drawer-runs),
+html[data-id-theme][data-id-theme] body :is(a.cabinet-watch-runs, a.cabinet-drawer-runs) {
+  color: var(--hot);
+}
+html[data-id-theme] body[data-shell-mode="super"] :is(button, input, select, textarea, a):focus-visible,
+html[data-id-theme][data-id-theme] body :is(button, input, select, textarea, a):focus-visible {
+  outline: 3px solid var(--hot);
+}
