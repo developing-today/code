@@ -445,3 +445,32 @@ test("rechecks bound candidate reads and honor concurrent holds on all doors", a
     }
   }
 });
+
+test("session lookup chooses the latest task, breaks ties by id and ignores later unrelated binds", async () => {
+  for (const open of [openLibSQL, openD1]) {
+    const t = open();
+    try {
+      const { store } = t;
+      const ids: number[] = [];
+      for (const issue of [1001, 1002, 1003]) {
+        const enq = await executeQueueVerb(store, "enqueue", { queue: "repo-health", packet: fixPacket(issue) }, hostedEnv());
+        const id = (enq["row"] as JsonObject)["id"] as number;
+        ids.push(id);
+        await store.updateTask(id, { progress: { session_id: "s" }, claimed_at: iso(issue === 1003 ? T0 - 1 : T0) });
+      }
+      const chosen = ids[1]!;
+      for (const [offset, session] of ["s", "s", "other"].entries()) {
+        await store.appendEvent(null, chosen, "session_bound", { session_id: session }, iso(T0 + offset));
+      }
+      store.allTasks = async () => { throw new Error("unexpected full scan"); };
+      store.eventsForTask = async () => { throw new Error("unexpected history read"); };
+      assert.deepEqual(await store.latestSessionTask("s"), {
+        id: chosen, claimedAt: iso(T0), notBefore: null, startedAt: iso(T0 + 1),
+      });
+      assert.equal(await store.latestSessionTask("missing"), null);
+    } finally {
+      t.db.close();
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  }
+});
