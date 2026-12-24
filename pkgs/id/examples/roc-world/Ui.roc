@@ -1,12 +1,16 @@
 import Line
 import RocJson
 
-## Pure semantic UI builder for the `#5849` vocabulary + 4 additive
-## multi-platform elements (`panel`, `split`, `status-bar`, `embed-slot`).
+## Pure semantic UI builder for the `#5849` vocabulary, 4 additive
+## multi-platform elements (`panel`, `split`, `status-bar`, `embed-slot`), and
+## 6 `semantic/2` elements (`meter`, `badge`, `toast`, `sparkline`, `tree`,
+## `tree-item`; `#21537`).
 ##
-## Emits the exact `semantic/1` JSON wire contract consumed by
-## `roc-web-wasm/web/renderer.mjs`, `WorldSurface::Semantic`, and `id-render`:
-## `{"kind":"semantic","version":1,"title":"...","root":{...},"actions":[...]}`
+## Emits the exact `semantic/1` or `semantic/2` JSON wire contract for
+## `plaza_view` (see `ABI.md`) consumed by `roc-web-wasm/web/renderer.mjs`,
+## `WorldSurface::Semantic`, and `id-render`:
+## `{"kind":"semantic","version":1|2,"title":"...","root":{...},"actions":[...]}`
+## (`render_json` emits `"version":2` iff any `semantic/2` element is present).
 ##
 ## Attributes are ALWAYS emitted inside `"attrs":{...}` so `#5849`'s `kind`
 ## attribute (`list`, `cell`, `alert`, `field`, `preference`, `embed-slot`)

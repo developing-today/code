@@ -40,6 +40,9 @@ fn draft_and_published_facts_roundtrip_in_records() {
     let published = ProgramPublishFact::published(id.clone(), bundle.record()).unwrap();
     published.validate().unwrap();
     record_fact(&mut records, &published).unwrap();
-    assert_eq!(state_in(&records, &id).unwrap(), ProgramPublishState::Published);
+    assert_eq!(
+        state_in(&records, &id).unwrap(),
+        ProgramPublishState::Published
+    );
     assert_eq!(fact_in(&records, &id).unwrap(), Some(published));
 }

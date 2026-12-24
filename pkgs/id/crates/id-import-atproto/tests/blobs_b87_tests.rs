@@ -20,7 +20,10 @@ fn blob_references_extracts_nested_blob_metadata() {
     let value = Value::Map(vec![
         (
             "embed".to_string(),
-            Value::Map(vec![("image".to_string(), blob_object(cid, "image/png", 1024))]),
+            Value::Map(vec![(
+                "image".to_string(),
+                blob_object(cid, "image/png", 1024),
+            )]),
         ),
         ("text".to_string(), Value::Text("with image".to_string())),
     ]);

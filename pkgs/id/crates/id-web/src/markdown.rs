@@ -111,7 +111,9 @@ fn commonmark_options() -> Options<'static> {
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```rust
+/// use id_web::markdown_to_prosemirror;
+///
 /// let markdown = "# Hello\n\nThis is **bold** text.";
 /// let doc = markdown_to_prosemirror(markdown);
 /// ```
@@ -1785,7 +1787,10 @@ mod tests {
             first, markdown,
             "linked-image outer destination was not preserved on save"
         );
-        assert_eq!(second, first, "linked-image destination has no save/reopen fixpoint");
+        assert_eq!(
+            second, first,
+            "linked-image destination has no save/reopen fixpoint"
+        );
         let reopened = markdown_to_prosemirror(&first);
         assert_eq!(
             reopened["content"][0]["content"][0]["attrs"]["linkHref"],

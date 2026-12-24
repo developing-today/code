@@ -18,3 +18,10 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+### Declared Manifest (`app.toml`)
+
+- **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
+- **Web Interface:** `route = "/solar-tilt-planner"`, `wasm_bundle = "web/solar-tilt-planner-web.wasm"`
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`)

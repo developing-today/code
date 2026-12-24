@@ -16,11 +16,11 @@ restrictions.
 
 ## 2. Formats & Core Semantics (`H103`)
 
-| Format | Characteristics | Best Fit |
-| --- | --- | --- |
-| **`TEXT` (default)** | Tab-delimited, backslash-escaped (`\N` for `NULL`) | General PostgreSQL-to-PostgreSQL text streaming and `pg_dump` |
-| **`CSV`** | RFC-style quoting, configurable `DELIMITER`, `HEADER`, and `NULL` string | Interchanging tabular extracts with spreadsheets, ETL pipelines, and external tools |
-| **`BINARY`** | Internal PostgreSQL binary representation (type- and endianness-sensitive) | Maximum-speed loads between identical PostgreSQL versions/architectures |
+| Format               | Characteristics                                                            | Best Fit                                                                            |
+| -------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| **`TEXT` (default)** | Tab-delimited, backslash-escaped (`\N` for `NULL`)                         | General PostgreSQL-to-PostgreSQL text streaming and `pg_dump`                       |
+| **`CSV`**            | RFC-style quoting, configurable `DELIMITER`, `HEADER`, and `NULL` string   | Interchanging tabular extracts with spreadsheets, ETL pipelines, and external tools |
+| **`BINARY`**         | Internal PostgreSQL binary representation (type- and endianness-sensitive) | Maximum-speed loads between identical PostgreSQL versions/architectures             |
 
 ## 3. `COPY FREEZE` Restrictions & MVCC Visibility Caveat (`H104`)
 

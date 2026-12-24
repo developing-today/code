@@ -1,4 +1,8 @@
 import lib.RocCap
+import kit.Record
+import kit.Tape
+import rng.Rng
+import lib.RocList
 
 # Particle Playground: steer a seeded particle stream into the cup.
 #
@@ -79,26 +83,11 @@ bumper = 2
 well : U64
 well = 3
 
-indices : U64 -> List(U64)
-indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 # Park-Miller states 1..2147483646. Reject the short last block so every
 # value is equally likely.
 Draw : { rng : U64, index : U64 }
 sample : U64, U64 -> Draw
-sample = |rng, span| {
-    next_rng = (rng * 48271) % 2147483647
-    raw = next_rng - 1
-    if raw >= 2147483646 - (2147483646 % span) {
-        sample(next_rng, span)
-    } else { { rng: next_rng, index: raw % span } }
-}
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## Division that drops the fraction toward zero for either sign.
 cut : I64, I64 -> I64
@@ -215,7 +204,7 @@ Flight : { motes : List(Mote), caught : U64 }
 
 fly : Model -> Model
 fly = |m| {
-    wells = List.keep_if(indices(List.len(m.field)), |c| field_at(m, c) == well)
+    wells = List.keep_if(RocList.indices(List.len(m.field)), |c| field_at(m, c) == well)
     flown = List.fold(m.motes, { motes: [], caught: 0 }, |acc, p| {
         pulled = pull(wells, p)
         vx0 = clamp(pulled.vx - cut(pulled.vx * m.drag, 16))
@@ -296,7 +285,7 @@ points = |m| 40 * m.caught + (if m.phase == "filled" { 1000 + 10 * m.supply } el
 ## ---- view ----------------------------------------------------------------------
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 mote_cell : I64, I64 -> U64
 mote_cell = |x, y| (y / unit).to_u64_wrap() * columns + (x / unit).to_u64_wrap()
@@ -320,7 +309,7 @@ glyph = |m, c| {
 }
 
 board : Model -> Str
-board = |m| Str.join_with(List.map(indices(rows), |y| "${Str.join_with(List.map(indices(columns), |x| glyph(m, y * columns + x)), "")} |"), "\n")
+board = |m| Str.join_with(List.map(RocList.indices(rows), |y| "${Str.join_with(List.map(RocList.indices(columns), |x| glyph(m, y * columns + x)), "")} |"), "\n")
 
 heading : U64 -> Str
 heading = |aim|
@@ -353,39 +342,28 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 records : Model -> Str
-records = |m| {
-    pts = points(m).to_str()
-    result = "{\"app_id\":\"particle-playground\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Particle Playground ${m.phase} on ${level(m)}, ${pts} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${pts},\"p1\":${pts},\"caught\":${m.caught.to_str()},\"supply\":${m.supply.to_str()},\"ticks\":${m.clock.to_str()},\"app_result\":${result}}"
-}
+records = |m| Record.completion({
+    app_id: "particle-playground", title: "Particle Playground", phase: m.phase, level: level(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "caught", value: m.caught }, { name: "supply", value: m.supply }, { name: "ticks", value: m.clock }],
+})
 
 ## ---- snapshot ------------------------------------------------------------------
 
 ## Replays keys, with a dot for each beat.
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, b| if b == 46 { update(state, 1, "tick") } else { update(state, 1, as_text([b])) })
+play = |m, keys| Tape.play(m, keys, tape_key)
+
+## A dot on the tape is a manual tick.
+tape_key : Model, Str -> Model
+tape_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed and the level; the tape holds every accepted
 # input, so restore rebuilds the course, the placements and the stream.
 snapshot : Model -> Str
-snapshot = |m| "PP1${(m.seed + 10).to_str()}${m.difficulty.to_str()}${m.path}"
+snapshot = |m| Tape.write("PP1", m.seed, m.difficulty, m.path)
 
 restore : Str -> Model
-restore = |text| {
-    bytes = Str.to_utf8(text)
-    if List.len(bytes) < 6 or List.len(bytes) > 6 + max_path or List.take_first(bytes, 3) != Str.to_utf8("PP1") {
-        init(0)
-    } else {
-        seed = U64.from_str(as_text(List.sublist(bytes, { start: 3, len: 2 }))) ?? 0
-        difficulty = U64.from_str(as_text(List.sublist(bytes, { start: 5, len: 1 }))) ?? 0
-        if seed < 10 or seed >= 10 + seed_count or difficulty < 1 or difficulty > 3 {
-            init(0)
-        } else {
-            replay = play(start(seed - 10, difficulty), as_text(List.drop_first(bytes, 6)))
-            if snapshot(replay) == text { replay } else { init(0) }
-        }
-    }
-}
+restore = |text| Tape.replay(text, "PP1", { seeds: seed_count, levels: 3, budget: max_path }, start, tape_key, snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 

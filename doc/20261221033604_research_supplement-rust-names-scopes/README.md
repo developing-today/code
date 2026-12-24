@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b473` (`offset-producer-seat`, Track D, cells `D628-D630`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Reference, *Scopes* (`https://doc.rust-lang.org/reference/names/scopes.html`)
+- **Primary Source**: The Rust Reference, _Scopes_ (`https://doc.rust-lang.org/reference/names/scopes.html`)
 
 ## 1. Definition and Item Scopes
 
@@ -17,6 +17,7 @@ In Rust, a **scope** is the region of source text where a named entity may be re
 ## 2. Pattern Binding Scopes and Shadowing Restrictions
 
 Local variable pattern bindings are scoped lexically by construct:
+
 - **`let` statements**: From immediately after the `let` statement to the end of the enclosing block.
 - **Function / closure parameters**: Within the function or closure body.
 - **`for` loop bindings**: Within the loop body.
@@ -24,6 +25,7 @@ Local variable pattern bindings are scoped lexically by construct:
 - **Item boundary**: Local variable scopes **do not** extend into nested item declarations (`fn`, `struct`, `const`, `static`, etc.) defined inside a block.
 
 Pattern bindings may shadow other names in scope **except** for the following, which are compile-time errors when shadowed by a pattern binding:
+
 1. Const generic parameters
 2. `static` items
 3. `const` items
@@ -40,5 +42,6 @@ Pattern bindings may shadow other names in scope **except** for the following, w
 ## 4. Relevance to Static Analysis and Spec Generation
 
 For Rust name-resolution and AST-analysis tooling (`developing-today/code`):
+
 - Model module/block item scopes as unordered across the enclosing scope while keeping `let` bindings strictly sequential.
 - Enforce the four pattern-shadowing prohibitions (const generics, `static`, `const`, and struct/enum constructors) and loop-label barriers across closures and `async` blocks.

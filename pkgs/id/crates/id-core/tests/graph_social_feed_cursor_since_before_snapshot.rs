@@ -4,7 +4,7 @@ use id_core::graph::social::{FeedError, FeedLedger, FeedScope, SourcePosition};
 use id_core::graph::term::ObjectRef;
 use id_core::id_shape::{ContentId, HashProfile};
 
-fn obj_ref(n: u8) -> ObjectRef {
+const fn obj_ref(n: u8) -> ObjectRef {
     ObjectRef::Content(ContentId::new(HashProfile::RawBlake3_256, [n; 32]))
 }
 
@@ -25,16 +25,24 @@ fn since_and_before_respect_pinned_cutoff_and_reject_mismatched_scope() {
         query_fingerprint: [0x33; 32],
     };
     let mut ledger = FeedLedger::new(scope);
-    ledger.append("e1".to_owned(), obj_ref(1), src("a", 1)).unwrap();
-    ledger.append("e2".to_owned(), obj_ref(2), src("a", 2)).unwrap();
-    ledger.append("e3".to_owned(), obj_ref(3), src("a", 3)).unwrap();
+    ledger
+        .append("e1".to_owned(), obj_ref(1), src("a", 1))
+        .unwrap();
+    ledger
+        .append("e2".to_owned(), obj_ref(2), src("a", 2))
+        .unwrap();
+    ledger
+        .append("e3".to_owned(), obj_ref(3), src("a", 3))
+        .unwrap();
 
     // Pin snapshot at e3 (cutoff a:(1,3)), then append e4 past cutoff.
     let mut mid_cursor = ledger.cursor();
     mid_cursor.last_projection_seq = 2;
     mid_cursor.last_entry_id = "e2".to_owned();
 
-    ledger.append("e4".to_owned(), obj_ref(4), src("a", 4)).unwrap();
+    ledger
+        .append("e4".to_owned(), obj_ref(4), src("a", 4))
+        .unwrap();
 
     let after = ledger.since(&mid_cursor).unwrap();
     assert_eq!(after.len(), 1);

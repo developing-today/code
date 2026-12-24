@@ -205,6 +205,20 @@ pub struct GemtextOutline {
     pub links: Vec<GemLink>,
 }
 
+impl GemtextOutline {
+    /// Number of links extracted from the Gemtext page.
+    #[must_use]
+    pub const fn link_count(&self) -> usize {
+        self.links.len()
+    }
+
+    /// Whether neither a title nor any links were found on the page.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.title.is_none() && self.links.is_empty()
+    }
+}
+
 fn clean(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
@@ -313,6 +327,24 @@ impl Filing {
             _ => None,
         }
     }
+
+    /// Whether every link seen on the page was filed without stopping early.
+    #[must_use]
+    pub const fn is_complete(&self) -> bool {
+        self.unfiled_links == 0 && self.stopped.is_none()
+    }
+
+    /// Number of links successfully filed from the page.
+    #[must_use]
+    pub const fn filed_link_count(&self) -> usize {
+        self.links.len()
+    }
+
+    /// Total number of links discovered on the page (filed plus unfiled).
+    #[must_use]
+    pub const fn total_links_seen(&self) -> usize {
+        self.links.len().saturating_add(self.unfiled_links)
+    }
 }
 
 /// Why a capture filed nothing.
@@ -353,10 +385,18 @@ impl fmt::Display for CurationError {
 impl std::error::Error for CurationError {}
 
 fn is_gemini_url(url: &str) -> bool {
-    url.get(..9)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("gemini://"))
-        && url.len() > 9
-        && !url.chars().any(char::is_control)
+    let Some(rest) = url
+        .get(..9)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("gemini://"))
+        .and_then(|_| url.get(9..))
+    else {
+        return false;
+    };
+    if rest.is_empty() || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !authority.is_empty()
 }
 
 fn kind(name: &str) -> Result<ObjectKind, CurationError> {
@@ -441,4 +481,26 @@ pub fn file_capture(
         links,
         stopped,
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gemtext_outline_helpers_reflect_extracted_structure() {
+        let empty = outline("plain body text without headings or links\n");
+        assert!(empty.is_empty());
+        assert_eq!(empty.link_count(), 0);
+
+        let populated = outline("# Capsule Home\n=> /log.gmi Log\n=> /about.gmi\n");
+        assert!(!populated.is_empty());
+        assert_eq!(populated.title.as_deref(), Some("Capsule Home"));
+        assert_eq!(populated.link_count(), 2);
+
+        let title_only = outline("# Only Title\n```\n=> /ignored.gmi\n```\n");
+        assert!(!title_only.is_empty());
+        assert_eq!(title_only.link_count(), 0);
+    }
 }

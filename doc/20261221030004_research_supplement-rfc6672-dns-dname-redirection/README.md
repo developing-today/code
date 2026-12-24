@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b471` (`offset-producer-seat`, Track E, cells `E625-E627`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: S. Rose and W. Wijngaards, *DNAME Redirection in the DNS*, RFC 6672, Standards Track (obsoletes RFC 2672), June 2012 (`https://www.rfc-editor.org/info/rfc6672/`, DOI `https://doi.org/10.17487/RFC6672`)
+- **Primary Source**: S. Rose and W. Wijngaards, _DNAME Redirection in the DNS_, RFC 6672, Standards Track (obsoletes RFC 2672), June 2012 (`https://www.rfc-editor.org/info/rfc6672/`, DOI `https://doi.org/10.17487/RFC6672`)
 - **Supporting References**: RFC 1035 (DNS), RFC 2136 (DNS Dynamic Update), RFC 3597 (Unknown DNS RR Types), RFC 4033--4035 (DNSSEC)
 
 ## 1. Purpose and Wire Format (Sections 1--2)
@@ -21,6 +21,7 @@ RFC 6672 standardizes the `DNAME` DNS Resource Record (obsoleting RFC 2672 and r
 ## 2. Substitution and CNAME Synthesis (Section 3)
 
 When an authoritative server processes a query whose `QNAME` is a strict subdomain of a `DNAME` owner name:
+
 1. The server replaces the `DNAME` owner-name suffix of `QNAME` with the `DNAME` `<target>` domain name to form the redirected name.
 2. **Answer section inclusion**: The server **always** includes the matching `DNAME` RR in the Answer section whenever `DNAME` is used as a substitution instruction (or when `QNAME` equals the owner name and `QTYPE` is `DNAME`). When `QNAME` equals the owner name and `QTYPE` matches another RR type at that owner name, `DNAME` is **not** included.
 3. **CNAME synthesis**: For backward compatibility with resolvers that do not understand `DNAME`, the server synthesizes a `CNAME` RR mapping `QNAME` to the substituted target name (with TTL equal to the `DNAME` TTL, or 0 if not cacheable) and places it immediately after the `DNAME` RR in the Answer section.
@@ -37,6 +38,7 @@ When an authoritative server processes a query whose `QNAME` is a strict subdoma
 ## 4. Relevance to Specification and Resolver Testing
 
 For DNS parser/resolver spec-generation (`developing-today/code`):
+
 - Enforce uncompressed wire encoding of `DNAME` RDATA `<target>` (type 39) and DNSSEC downcasing.
 - Test strict subdomain redirection vs. non-redirection of the `DNAME` owner name itself (`MX`/`NS`/`SOA` at owner name).
 - Test `YXDOMAIN` on >255-octet synthesized targets and DNSSEC rejection of forged synthesized `CNAME` targets that disagree with the signed `DNAME`.

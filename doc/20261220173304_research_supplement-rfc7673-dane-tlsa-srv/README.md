@@ -10,6 +10,7 @@
 Many application protocols (such as IMAP and XMPP) use DNS `SRV` records to map a user-facing **service domain name** (RFC 6125 source domain) to one or more **target server hostnames** and ports. Without DNSSEC, `SRV` indirection cannot securely authorize which target hostname's certificate should be trusted.
 
 RFC 7673 defines the DNSSEC-authenticated lookup chain from `SRV` to `TLSA`:
+
 1. **DNSSEC-Validated `SRV` Query**: Query `_service._proto.<service-domain>` and validate the `SRV` RRset with DNSSEC.
 2. **Address & `TLSA` Queries**: Resolve `A`/`AAAA` records for the target server hostname and query `_<port>._<proto>.<target-hostname>` `IN TLSA` using DNSSEC.
 3. **Mandatory TLS on Usable Secure `TLSA`**: If the `TLSA` response is DNSSEC `secure` and usable per RFC 6698 Section 4.1, the client MUST use TLS when connecting to the target server and authenticate against the `TLSA` record.

@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b471` (`offset-producer-seat`, Track C, cells `C625-C627`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: M. Crispin, *Internet Message Access Protocol (IMAP) - UIDPLUS extension*, RFC 4315, Standards Track (obsoletes RFC 2359), December 2005 (`https://www.rfc-editor.org/info/rfc4315/`, DOI `https://doi.org/10.17487/RFC4315`)
+- **Primary Source**: M. Crispin, _Internet Message Access Protocol (IMAP) - UIDPLUS extension_, RFC 4315, Standards Track (obsoletes RFC 2359), December 2005 (`https://www.rfc-editor.org/info/rfc4315/`, DOI `https://doi.org/10.17487/RFC4315`)
 - **Supporting References**: RFC 3501 (IMAP4rev1), RFC 3502 (MULTIAPPEND), RFC 4234 (ABNF), RFC 9051 (IMAP4rev2, which incorporates UIDPLUS semantics)
 
 ## 1. Purpose and Capability Advertisement
@@ -16,6 +16,7 @@ An IMAP server advertises support by including the `UIDPLUS` capability token in
 Base IMAP4rev1 `EXPUNGE` permanently removes **every** message in the selected mailbox carrying the `\Deleted` flag, which is hazardous for disconnected clients or multi-client sessions where another client has marked messages `\Deleted`.
 
 `UIDPLUS` adds `UID EXPUNGE <sequence-set>`:
+
 - Permanently removes only those messages that **both** have a UID in the specified `<sequence-set>` **and** have the `\Deleted` flag set.
 - Messages in the `<sequence-set>` without `\Deleted` are left untouched; messages with `\Deleted` outside the `<sequence-set>` are also left untouched.
 - As with `EXPUNGE`, the server sends untagged `EXPUNGE` responses (using message sequence numbers, not UIDs) for each removed message.
@@ -42,6 +43,7 @@ RFC 4315 defines three response codes returned in tagged `OK` or untagged `NO` r
 ## 5. Relevance to Specification and Protocol Conformance
 
 For spec-generation and IMAP state-machine verification (`developing-today/code`):
+
 - Assert `UID EXPUNGE` intersects `<sequence-set>` with `\Deleted` strictly and never expunges non-matching `\Deleted` messages.
 - Assert `COPYUID` source and destination UID sets have identical expanded cardinality and forbid `*`.
 - Assert `APPENDUID`/`COPYUID` suppression for `UIDNOTSTICKY` mailboxes and for mailboxes lacking `SELECT`/`EXAMINE` rights.

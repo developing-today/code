@@ -1,3 +1,5 @@
+import {hasArcadeControls} from './arcade-games.mjs'
+
 // A game URL stays on the current Launchpad origin. Keep app, room and variant
 // routing intact. Feedback retains the ordinary discussion UI.
 export function cabinetURL(game,origin){
@@ -236,7 +238,7 @@ export function cabinetPreviewMeta(game={}){
   let kind='cli'
   if(explicit==='gui'||explicit==='form'||explicit==='cli'){
     kind=explicit
-  }else if(surface==='screen'||surface==='html'||GUI_IDS.has(id)||GUI_LAUNCH.test(launch)){
+  }else if(GUI_IDS.has(id)||GUI_LAUNCH.test(launch)||(surface!=='semantic'&&hasArcadeControls(game))){
     kind='gui'
   }else if(surface==='semantic'||game?.service===true||FORM_HINTS.test(id)||FORM_HINTS.test(String(game?.title||''))){
     kind='form'
@@ -272,7 +274,7 @@ export function cabinetPreviewMeta(game={}){
 const nameOf=row=>{
   if(typeof row?.name==='string'&&row.name.trim())return row.name.slice(0,32)
   const owner=row?.playerId??row?.owner
-  return typeof owner==='string'?'Player · '+owner.slice(-8):'Player'
+  return 'Player'
 }
 
 export async function fetchCabinetScores(game,{fetchImpl=globalThis.fetch,local=null,limit=10,signal}={}){
@@ -387,7 +389,11 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   menu.setAttribute('aria-expanded','false')
   const expand=document.createElement('button')
   expand.type='button'
-  const watchURL=replayOverlayURL(activeGame)
+  // Super's inline games have their own turn ledger and recordings.
+  // A same-named web app in a frame uses a different ranking service.
+  const nativeScores=!frame && (activeGame?.id==='rally' ? dialog.querySelector('.rally [data-ranks]') :
+    activeGame?.id==='lanterns' ? dialog.querySelector('.lantern-game [data-board]') : null)
+  const watchURL=nativeScores ? null : replayOverlayURL(activeGame)
   let watchLink=null
   if(watchURL){
     watchLink=document.createElement('a')
@@ -401,8 +407,17 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   const scoresBtn=document.createElement('button')
   scoresBtn.type='button'
   scoresBtn.textContent='Scores'
-  scoresBtn.setAttribute('aria-expanded','false')
-  scoresBtn.setAttribute('aria-label','Toggle leaderboard and replays')
+  if(nativeScores){
+    scoresBtn.setAttribute('aria-label',activeGame.id==='rally'?'View Rally scores':'View Lanterns records')
+    const reflect=()=>{scoresBtn.disabled=nativeScores.hidden}
+    const observer=new MutationObserver(reflect)
+    observer.observe(nativeScores,{attributes:true,attributeFilter:['hidden']})
+    reflect()
+    api.onClose(()=>observer.disconnect())
+  }else{
+    scoresBtn.setAttribute('aria-expanded','false')
+    scoresBtn.setAttribute('aria-label','Toggle leaderboard and replays')
+  }
   let drawer=null,drawerTab='leaderboard',loaded=null
   const fullscreen=()=>document.fullscreenElement===document.documentElement
   const original=fullscreen()
@@ -505,6 +520,16 @@ export function cabinetView(api,dialog,frame,prefs,game=null){
   }
   globalThis.addEventListener?.('online',refresh)
   scoresBtn.onclick=()=>{
+    if(nativeScores){
+      if(nativeScores.hidden)return
+      if(activeGame.id==='lanterns')nativeScores.click()
+      else{
+        nativeScores.open=true
+        nativeScores.querySelector('summary').focus({preventScroll:true})
+        nativeScores.scrollIntoView({block:'nearest'})
+      }
+      return
+    }
     if(drawer){
       request?.abort()
       drawer.remove()

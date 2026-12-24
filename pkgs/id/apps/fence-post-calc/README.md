@@ -27,3 +27,10 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Manifest metadata (`app.toml`)
+
+- **App:** `fence-post-calc` (`Fence Post & Railing Spacing Calculator`, `0.1.0`), web adapter route `/fence-post-calc`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/fence-post-calc-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`; 28 `expect` tests in `core/App.roc`)

@@ -18,18 +18,18 @@ As replay requests each WAL record, the prefetcher decodes ahead in the WAL stre
 
 From `pg_stat_get_recovery_prefetch()` in `xlogprefetcher.c`:
 
-| Column | Type | Meaning |
-| --- | --- | --- |
-| `stats_reset` | `timestamptz` | Time at which these statistics were last reset |
-| `prefetch` | `bigint` | Blocks for which `posix_fadvise(WILLNEED)` read-ahead was issued |
-| `hit` | `bigint` | Blocks already resident in `shared_buffers` |
-| `skip_init` | `bigint` | Blocks skipped because the WAL record will zero-initialize them |
-| `skip_new` | `bigint` | Blocks skipped because the relation is not yet created, past current EOF, or pending truncation (guarded by `XLogPrefetcherFilter` to avoid reading reused relfilenumbers) |
-| `skip_fpw` | `bigint` | Blocks skipped because the WAL record carries a full-page image (FPW) |
-| `skip_rep` | `bigint` | Blocks skipped because they match one of the last four looked-up blocks |
-| `wal_distance` | `integer` | Current WAL lookahead distance in bytes |
-| `block_distance` | `integer` | Current lookahead distance in block references |
-| `io_depth` | `integer` | Estimated in-flight prefetch requests (capped by `maintenance_io_concurrency`) |
+| Column           | Type          | Meaning                                                                                                                                                                    |
+| ---------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stats_reset`    | `timestamptz` | Time at which these statistics were last reset                                                                                                                             |
+| `prefetch`       | `bigint`      | Blocks for which `posix_fadvise(WILLNEED)` read-ahead was issued                                                                                                           |
+| `hit`            | `bigint`      | Blocks already resident in `shared_buffers`                                                                                                                                |
+| `skip_init`      | `bigint`      | Blocks skipped because the WAL record will zero-initialize them                                                                                                            |
+| `skip_new`       | `bigint`      | Blocks skipped because the relation is not yet created, past current EOF, or pending truncation (guarded by `XLogPrefetcherFilter` to avoid reading reused relfilenumbers) |
+| `skip_fpw`       | `bigint`      | Blocks skipped because the WAL record carries a full-page image (FPW)                                                                                                      |
+| `skip_rep`       | `bigint`      | Blocks skipped because they match one of the last four looked-up blocks                                                                                                    |
+| `wal_distance`   | `integer`     | Current WAL lookahead distance in bytes                                                                                                                                    |
+| `block_distance` | `integer`     | Current lookahead distance in block references                                                                                                                             |
+| `io_depth`       | `integer`     | Estimated in-flight prefetch requests (capped by `maintenance_io_concurrency`)                                                                                             |
 
 ## 3. Tuning Interactions and Operational Notes
 

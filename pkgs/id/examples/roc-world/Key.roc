@@ -1,3 +1,11 @@
+## Terminal key-stream decoder for `plaza_update` / `web_update` UTF-8 input
+## bytes (see `ABI.md` and `../roc-web-wasm/ABI.md`).
+##
+## Exposes legacy `Key.parse : Str -> List(Key)`, rich `kitty-disambiguate-v1`
+## `Key.parse_events : Str -> List(KeyEvent)`, and lossy projection
+## `Key.to_legacy : KeyEvent -> Key`. Re-exported across `platform.roc`,
+## `platform-pure.roc`, `platform-no-caps.roc`, and `package.roc`.
+
 Modifier := [Shift, Alt, Control, Super, Hyper, Meta, CapsLock, NumLock].{
     is_eq : Modifier, Modifier -> Bool
     is_eq = |a, b| Str.inspect(a) == Str.inspect(b)

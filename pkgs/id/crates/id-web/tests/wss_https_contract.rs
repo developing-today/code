@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_web::wss_https::{
     CarrierFailure, CarrierMode, MAX_FRAMES_PER_POST, SessionResume, WSS_SUBPROTOCOL,

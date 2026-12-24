@@ -159,6 +159,10 @@ const send = command => app.update(1,command);
 // Draw common catalog symbols at both card and banner scale. These
 // paths are bundled UI assets. Publisher text never becomes SVG markup.
 const symbols = {
+  windward:"M24 6v21H9L24 6z M28 13l10 14H28z M6 31h36l-6 7H13z M6 41q4 3 9 0t9 0 9 0 9 0",
+  "summit-circuit":"M6 21 17 7l6 9 7-9 12 14 M10 30l5-9h18l5 9v8H10z M10 29h28 M15 34h3m12 0h3 M14 38v3m20-3v3",
+  "powder-gates":"M25 9a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M26 15l-10 8 12 4-9 7m7-19 6 8 8 1 M21 19l-12-1m0 0L5 29 M7 31l29 10q4 1 6-2",
+  "skyline-roll":"M17 15a8 8 0 1 0 16 0a8 8 0 1 0-16 0 M24 10q-4 2-3 6 M4 32l15-6h14l11 6H28L17 42H5l12-10z",
   irc:"M12 10h24q4 0 4 4v14q0 4-4 4H23l-10 7v-7h-1q-4 0-4-4V14q0-4 4-4Z M16 21h1m7 0h1m7 0h1",
   phpbb:"M8 10h26v18H19l-7 5v-5H8z M15 16h12m-12 6h7 M40 19v16h-4v5l-8-5h-5",
   obsidian:"M13 8h21q4 0 4 4v26H14q-4 0-4-4V12q0-4 3-4Z M11 34q0-4 4-4h23 M17 8v22 M23 15h9 M23 21h6",
@@ -440,6 +444,7 @@ const modeFilters = [...modeNames].map(([key,label])=>
 // Match the actual launch and download routes. A publisher can advertise
 // support for a platform without offering an in-browser session here.
 const availability = [
+  ["Touch games","@touch",touchGame],
   ["Browser apps","@browser",x=>x.namespace==="id" && x.launch && x.kind!=="platform"],
   ["Offline HTML","@offline",x=>!!offlineFile(x)],
   ["Platform previews","@example",x=>x.namespace==="id" && x.kind==="platform"],
@@ -470,6 +475,7 @@ function matches(x, query) {
   const offline = offlineFile(x);
   const game = x.namespace === "id" && (midway.get(x.id) || classics.get(x.id));
   const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
+    touchGame(x) ? "touch games" : "",
     racing(x) ? "racing race" : "", x.id==="windward" ? "sailing sailboat regatta" : "",
     x.category,x.primaryGenre,x.playStyle,x.era,x.qualityTier,
     ...(x.genres ?? []),...(x.tags ?? []),...(x.mechanics ?? []),
@@ -1023,10 +1029,10 @@ function filteredDirectoryRows() {
   const mode = $("#directory-mode").value;
   const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
   return entries().filter(x=>(!accepts || accepts(x)) &&
-    (group === "copies" ? hasCopy(x) : group==="Racing & sailing" ? racing(x) : !group || category(x) === group) &&
+    (group === "copies" ? hasCopy(x) : group==="Touch games" ? touchGame(x) : group==="Racing & sailing" ? racing(x) : !group || category(x) === group) &&
     matchesGenreFilter(x, genre) &&
     matches(x,query))
-    .sort(listingOrder($("#catalog-sort")?.value, recommendations(entries(),effectiveRecentIds()).items));
+    .sort(listingOrder($("#catalog-sort")?.value, discoveryPicks().items));
 }
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
@@ -1102,6 +1108,7 @@ function openDirectory(slug = "", query = "", state, mode = "", genre = undefine
     .filter(([, ,test])=>data.listings.some(test)).map(([label,value])=>new Option(label,value)));
   if ([...select.options].some(option=>option.value===before)) select.value = before;
   const options = [...new Set(entries().map(category))].sort();
+  if (entries().some(touchGame)) options.unshift("Touch games");
   if (entries().some(racing)) options.push("Racing & sailing");
   scanCopies();
   const count = entries().filter(hasCopy).length;
@@ -1126,7 +1133,9 @@ $("#all-apps").onclick = ()=>openDirectory();
 $("#games").onclick = ()=>openDirectory("games");
 if ($("#random-app")) {
   $("#random-app").onclick = () => {
-    const pick = pickRandomApp(visible, selected()?.id || "");
+    const games=visible.filter(touchGame);
+    const pick = pickRandomApp(games.length ? games : visible, selected()?.id || "");
+    if (pick && touchGame(pick)) return playPick(pick).catch(report);
     if (!pick) return;
     choose("select\t"+pick.id);
     const current = $("#cards").querySelector("[aria-current=true]");
@@ -1279,6 +1288,72 @@ function effectiveRecentIds() {
   }
   return out;
 }
+// Public conversations belong in their own document. A nested store
+// iframe cannot establish a device session or own Android navigation.
+function openConversation(item) {
+  if (!accounts || hasOverride(new URLSearchParams(location.search)) ||
+      item?.namespace!=="id" || !["irc","phpbb"].includes(item.id) || item.hidden || !item.launch) return false;
+  const room=rooms.get(item.id);
+  if (room!=null && !validRoom.test(room)) return false;
+  const url=new URL("/try/player/",location.origin);
+  url.searchParams.set("app",item.id);
+  if (room!=null) url.searchParams.set("room",room);
+  recordRecentPlay(item.id);
+  location.assign(url);
+  return true;
+}
+
+function setupHome() {
+  const bar=$("header .bar"), tools=$(".tools"), main=$("main");
+  if (!bar || !tools || !main || !accounts || hasOverride(new URLSearchParams(location.search))) return;
+  document.body.classList.add("public-store");
+  const dock=el("nav",null,"quick-links");
+  dock.setAttribute("aria-label","Destinations");
+  const social=$(".graph-links");
+  for (const dest of [bar.querySelector('a[href="/try/super/"]'),...Array.from(social?.querySelectorAll("a")||[]).filter(a=>["/try/player/?app=irc","/try/player/?app=phpbb"].includes(a.getAttribute("href")))]) {
+    if (!dest) continue;
+    const appId=new URL(dest.href).searchParams.get("app");
+    if (appId) dest.addEventListener("click",()=>recordRecentPlay(appId));
+    dock.append(dest);
+  }
+  const theme=$("#theme-prefs");
+  if (theme) theme.textContent="Themes";
+  if (theme) dock.append(theme);
+  bar.after(dock);
+  const tray=el("section",null,"store-settings");
+  tray.setAttribute("aria-label","Launchpad settings and tools");
+  const title=el("h2","Settings & tools");
+  tray.append(title);
+  for(const item of [$("#active-profile"),$("#id-save-status"),$("[data-activity-open]"),$("#audio-prefs"),
+                    $("#open-id"),$("#manage"),$("#publish"),social,...(data.actor.guest?[]:[$("#account")])]) {
+    if(item) tray.append(item);
+  }
+  const footer=$("main footer");
+  footer.before(tray);
+  const dialog=el("dialog",null,"store-sheet");
+  dialog.setAttribute("aria-label","Launchpad settings and tools");
+  const close=button("Done",()=>dialog.close());
+  dialog.append(close);
+  dialog.addEventListener("close",()=>footer.before(tray));
+  document.body.append(dialog);
+  const menu=button("☰",()=>{dialog.append(tray);dialog.showModal()},"store-menu");
+  menu.setAttribute("aria-label","Settings and tools");
+  menu.setAttribute("aria-haspopup","dialog");
+  bar.append(menu);
+  if (!data.actor.guest) $("#manage-ids").textContent="Account";
+  main.prepend(tools);
+  const sort=$("#catalog-sort");
+  $(".discover-controls").remove();
+  const filters=el("details",null,"store-filters");
+  const summary=el("summary","Filters");
+  filters.append(summary,sort,$("#platform"));
+  tools.append(filters);
+  filters.addEventListener("toggle",()=>summary.textContent=filters.open?"Done":"Filters"+($("#platform").value || activeMood || sort.value!=="recommended"?" •":""));
+  filters.addEventListener("keydown",e=>{
+    if(e.key==="Escape"){filters.open=false;summary.focus()}
+  });
+}
+
 function jumpToListing(id) {
   if (!id) return;
   publisher = "";
@@ -1311,7 +1386,8 @@ function ensureDiscoveryChrome() {
       strip.append(b);
     }
     installFilterArrowNav(strip, "button[data-mood]");
-    tools.after(strip);
+    const filters=$(".store-filters");
+    if(filters)filters.append(strip);else tools.after(strip);
   }
   const layout = $(".layout");
   if (layout && !$("#daily-challenge")) {
@@ -1331,15 +1407,33 @@ function fillShelf(section, heading, items, browseAll) {
   if (browseAll) head.append(button("See all",browseAll,"all-races"));
   const row = el("div",null,"because-row");
   for (const item of items) {
-    const card = button("",()=>jumpToListing(item.id),"","because-card");
+    const card = button("",()=>playPick(item),"","because-card");
     card.dataset.pick=item.id;
     const label = el("span");
-    const hint = item.id==="windward" ? "Sailing" : item.primaryGenre || category(item);
+    const hint = ({"windward":"Sailboat racing","summit-circuit":"Mountain racing","skyline-roll":"Sky roads","powder-gates":"Downhill skiing","super":"Social hotel"})[item.id] || item.primaryGenre || category(item);
     label.append(el("strong",item.title),el("small",resumable(item)?"Resume":hint));
     card.append(artwork(item,true),label);
     row.append(card);
   }
   section.append(head,row);
+}
+
+function touchGame(x) {
+  return x?.gameControls === true && recommendable(x) && (isGame(x) || x.id==="super");
+}
+function discoveryPicks() {
+  // Chat and Forums are destinations. Opening them shouldn't train
+  // the game shelf to promote utilities or unexplored terminal apps.
+  const games=entries().filter(touchGame);
+  return recommendations(games,effectiveRecentIds());
+}
+async function playPick(item) {
+  if (touchGame(item) && item.shards===1 && visible.some(x=>x.id===item.id)) {
+    send("select\t"+item.id);
+    show();
+    return launch(item,1);
+  }
+  if (!openConversation(item)) jumpToListing(item.id);
 }
 
 function renderDiscoveryChrome(picks) {
@@ -1351,7 +1445,7 @@ function renderDiscoveryChrome(picks) {
   const dailyEl = $("#daily-challenge");
   if (dailyEl) {
     const challenge = tab==="all" && !publisher && !activeMood && !activeGenre && !$("#platform").value && !$("#search").value.trim()
-      ? dailyFeaturedChallenge(data.listings.filter(x=>recommendable(x)&&(isGame(x)||racing(x)))) : null;
+      ? dailyFeaturedChallenge(data.listings.filter(touchGame)) : null;
     if (!challenge) {
       dailyEl.hidden = true;
       dailyEl.replaceChildren();
@@ -1360,7 +1454,7 @@ function renderDiscoveryChrome(picks) {
       const meta = el("div", null, "daily-challenge-meta");
       meta.append(el("small", challenge.label), el("strong", challenge.title));
       const links = el("div", null, "daily-challenge-actions");
-      links.append(button("Open challenge", () => jumpToListing(challenge.id), "daily-challenge-open", "primary"));
+      links.append(button("Play now", () => playPick(challenge.item), "daily-challenge-open", "primary"));
       const superUrl = superDeepLink(challenge.item);
       if (superUrl) {
         const sLink = link("Visit in Super", superUrl);
@@ -1380,7 +1474,7 @@ function renderDiscoveryChrome(picks) {
   const shelfEl=$("#because-shelf"), races=$("#racing-shelf");
   if (shelfEl) fillShelf(shelfEl,picks.source ? "For you · After "+picks.source.title : "Recommended for you",discover?picks.items:[]);
   if (races) {
-    const games=discover?entries().filter(racing):[];
+    const games=discover?entries().filter(x=>racing(x)&&touchGame(x)):[];
     games.sort((a,b)=>(RACE_TITLES.indexOf(a.id)+1||100)-(RACE_TITLES.indexOf(b.id)+1||100));
     fillShelf(races,"Racing & sailing",games,()=>openDirectory("racing-sailing"));
   }
@@ -1631,7 +1725,7 @@ function renderCollectionsChrome() {
 
 function browse(prefer = app.snapshot()) {
   scanCopies();
-  const picks = recommendations(entries(), effectiveRecentIds());
+  const picks = discoveryPicks();
   renderDiscoveryChrome(picks);
   const scope = $("#platform").value;
   const available = [...availability,...modeFilters].find(([,value])=>value===scope)?.[2] ??
@@ -1679,7 +1773,7 @@ function browse(prefer = app.snapshot()) {
   $("#count").hidden = visible.length === entries().length;
   $("#count").textContent = visible.length + (visible.length === 1 ? " release" : " releases");
   $("#cards").replaceChildren(...visible.map(x=>{
-    const b = button("",()=>choose("select\t"+x.id));
+    const b = button("",()=>openConversation(x)||choose("select\t"+x.id));
     b.dataset.id = x.id;
     const isFeatured = featuredListing(x);
     if (isFeatured) b.classList.add("featured-card");
@@ -2205,13 +2299,34 @@ async function download(x) {
 }
 const beginVisit = presenceClient(api);
 let playerActive = false;
+let gameFullscreen=null;
+function enterGameFullscreen() {
+  // Only a real Play gesture can request the browser surface. The modal
+  // fills the viewport independently when a host declines the request.
+  if (!document.fullscreenEnabled || document.fullscreenElement ||
+      !navigator.userActivation?.isActive || window!==window.top) return;
+  const root=document.documentElement;
+  const request=root.requestFullscreen({navigationUI:"hide"}).then(()=>true,()=>false);
+  gameFullscreen=request;
+}
+function releaseGameFullscreen() {
+  const request=gameFullscreen;
+  gameFullscreen=null;
+  request?.then(granted=>{
+    if (granted && !playerActive && document.fullscreenElement===document.documentElement)
+      document.exitFullscreen().catch(()=>{});
+  });
+}
 async function launch(x,shard) {
   if (!Number.isSafeInteger(shard) || shard < 1 || shard > x.shards) throw new Error("Choose a valid shard.");
   send("launch");
   if (app.records()?.launch !== x.id) throw new Error("Select a release first.");
+  if (!rooms.has(x.id) && openConversation(x)) return;
   const local = x.namespace === "id";
+  $("#player").classList.toggle("immersive", local && (isGame(x) || racing(x) || x.id==="super"));
   const external = $("#external"), frame = $("#session");
   $("#stop").textContent = local ? "Close" : "End session";
+  $("#stop").setAttribute("aria-label",local?"Close "+x.title:"End session");
   $("#playing").textContent = x.title + (x.shards > 1 ? " · Shard "+shard : "");
   frame.hidden = !local;
   external.hidden = local;
@@ -2230,11 +2345,13 @@ async function launch(x,shard) {
   session = data.actor.guest ? null : beginVisit({id:x.id,shard,owner:data.actor.id});
   playerActive = true;
   $("#player").showModal();
+  if ($("#player").classList.contains("immersive")) enterGameFullscreen();
   if (session) await ping(session);
 }
 function leave(hidden = false) {
   if (!playerActive) return;
   playerActive = false;
+  releaseGameFullscreen();
   $("#session").removeAttribute("src");
   $("#session").hidden = true;
   const previous = directoryState;
@@ -2323,11 +2440,11 @@ async function start() {
   if ((alias || id || params.has("namespace")) && !data.listings.some(x=>x.id === id)) {
     $("#notice").textContent = "Listing not found. Choose a release from the catalog.";
   }
-  $("#identity").textContent = "My ID · "+short(data.actor.id);
+  $("#identity").textContent = "My account";
   $("#copy").hidden = false;
   $("#copy").onclick = async ()=>{
     try { await navigator.clipboard.writeText(data.actor.id); $("#copy").textContent = "Copied"; }
-    catch { $("#identity").textContent = data.actor.id; }
+    catch { $("#copy").textContent = "Clipboard unavailable"; }
   };
   $("#manage").hidden = !data.actor.admin;
   $("#manage").onclick = groups;
@@ -2370,11 +2487,11 @@ async function start() {
       $("#identity").textContent = "Guest · Sign in to post or publish";
       if (!hasOverride(params)) {
         import("./device-id.mjs").then(provider=>provider.ensureDeviceID()).then(id=>{
-          $("#identity").textContent = "Device ID · "+id.slice(-8);
+          $("#identity").textContent = "Device account";
           $("#copy").hidden = false;
           $("#copy").onclick = async ()=>{
             try { await navigator.clipboard.writeText("u-"+id); $("#copy").textContent = "Copied"; }
-            catch { $("#identity").textContent = "u-"+id; }
+            catch { $("#copy").textContent = "Clipboard unavailable"; }
           };
         }).catch(()=>{ $("#identity").textContent = "Device ID unavailable · Sign in for your account"; });
       }
@@ -2387,6 +2504,7 @@ async function start() {
     swap.href = community ? "./" : "?community=1";
     scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
   }
+  setupHome();
   const showID = installIDLinks({
     listings:entries, actor:()=>data.actor,
     people:document.body.hasAttribute("data-people") && !hasOverride(params),
@@ -2455,7 +2573,7 @@ async function start() {
     if (e.key === "Enter") $("#launch")?.click();
   });
   platformOptions();
-  browse(id ?? (publisher || data.actor.guest ? undefined : "irc"));
+  browse(id ?? (accounts || publisher || data.actor.guest ? undefined : "irc"));
   if (accounts && /^[a-f0-9]{64}$/.test(params.get("android") || "")) {
     if (data.actor.guest) {
       // browse() canonicalizes the URL to a listing. Preserve only this
@@ -2467,6 +2585,14 @@ async function start() {
   } else if (accounts && params.get("profile")==="1" && document.body.hasAttribute("data-people")) {
     const owner=data.actor.guest ? null : data.actor.id;
     inspectPerson(owner,owner);
+  } else if (accounts && !data.actor.guest && params.get("connected")==="1" &&
+      (!params.has("account") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) && !params.has("pair")) {
+    // Native Credential Manager returns via ?account=1&connected=1.
+    // The fresh store API has confirmed the WebView session. Both success
+    // routes finish on the home screen, with linking available in Account.
+    const notice=$("#notice");
+    notice.textContent="Signed in to this app";
+    $(".tools").before(notice);
   } else if (accounts && params.get("account")==="1") {
     const app=/IDLaunchpadAndroid\//.test(navigator.userAgent);
     if (app && params.get("pair")==="1") accountDialog({browser:true,switchFrom:data.actor.guest ? undefined : data.actor.id});
@@ -2474,11 +2600,9 @@ async function start() {
       accountDialog();
       if (app && params.get("connected")==="1")
         $("#form-error").textContent="Launchpad couldn’t confirm your session. Try another sign-in option.";
-    } else manageIDs(data.actor.id,app && params.get("connected")==="1");
+    } else manageIDs(data.actor.id);
   } else if (accounts && data.actor.guest && params.get("signin")==="1") {
     accountDialog();
-  } else if (accounts && params.get("connected")==="1" && !data.actor.guest) {
-    $("#notice").textContent="Signed in to this app · "+short(data.actor.id)+". Return to your game or chat.";
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q") || (!id && Boolean(initialGenre))) {
     openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""),initialGenre);
   }

@@ -59,6 +59,10 @@ export interface RehomeReport {
   verifyDurationMs?: number;
   /** Wall time spent ingesting batches into the target D1 store in milliseconds. */
   ingestDurationMs?: number;
+  /** Wall time spent verifying the target canonical state and adopting log offsets in milliseconds. */
+  verifyTargetDurationMs?: number;
+  /** Number of commit-order log offset rows adopted into the target D1 store. */
+  adoptedOffsets?: number;
 }
 
 export interface RehomeOptions {
@@ -159,10 +163,12 @@ async function verified(
   return out;
 }
 
-function sameSortedStrings(a: readonly string[], b: readonly string[]): boolean {
+function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
+  const setA = new Set(a);
+  if (setA.size !== b.length) return false;
+  for (const item of b) {
+    if (!setA.has(item)) return false;
   }
   return true;
 }
@@ -223,15 +229,7 @@ export async function rehomeEventLog(
   verifyDurationMs += Math.max(0, Date.now() - snapVerifyStart);
 
   const snapIngestStart = Date.now();
-  batches += await replay(
-    target,
-    snapshot,
-    nowMs,
-    batchSize,
-    "snapshot_ingest",
-    options.signal,
-    options.onProgress,
-  );
+  batches += await replay(target, snapshot, nowMs, batchSize, "snapshot_ingest", options.signal, options.onProgress);
   ingestDurationMs += Math.max(0, Date.now() - snapIngestStart);
 
   throwIfAborted(options.signal);
@@ -250,19 +248,14 @@ export async function rehomeEventLog(
   verifyDurationMs += Math.max(0, Date.now() - deltaVerifyStart);
 
   const deltaIngestStart = Date.now();
-  batches += await replay(
-    target,
-    delta,
-    nowMs,
-    batchSize,
-    "delta_ingest",
-    options.signal,
-    options.onProgress,
-  );
+  batches += await replay(target, delta, nowMs, batchSize, "delta_ingest", options.signal, options.onProgress);
   ingestDurationMs += Math.max(0, Date.now() - deltaIngestStart);
 
   throwIfAborted(options.signal);
+  const verifyTargetStart = Date.now();
   const authors = await verifyRehomed(source, target);
+  const adoptedOffsets = await adoptLogOffsets(source, target, { signal: options.signal });
+  const verifyTargetDurationMs = Math.max(0, Date.now() - verifyTargetStart);
   options.onProgress?.({ phase: "verify_target", processed: authors, total: authors });
   return {
     snapshot: snapshot.length,
@@ -272,6 +265,8 @@ export async function rehomeEventLog(
     durationMs: Math.max(0, Date.now() - startedAt),
     verifyDurationMs,
     ingestDurationMs,
+    verifyTargetDurationMs,
+    adoptedOffsets,
   };
 }
 
@@ -298,12 +293,52 @@ export async function verifyRehomed(source: BridgeStore, target: D1BridgeStore):
   if (sourceSync.length !== targetSync.length) {
     throw new RehomeError("rehome_mismatch", "the D1 sync set does not match the source after replay");
   }
-  const sourceIds = sourceSync.map((e) => e.id).sort();
-  const targetIds = targetSync.map((e) => e.id).sort();
-  if (!sameSortedStrings(sourceIds, targetIds)) {
+  const sourceIds = sourceSync.map((e) => e.id);
+  const targetIds = targetSync.map((e) => e.id);
+  if (!sameStringSet(sourceIds, targetIds)) {
     throw new RehomeError("rehome_mismatch", "the D1 sync set does not match the source after replay");
   }
   return Object.keys(expected.chains).length;
+}
+
+/** Give the D1 store the source's commit order (#22870), so a fan-out
+ * reader's cursor means the same after the move. Replay numbered the
+ * D1 log in replay order; this replaces that numbering with the
+ * source's, after finishing the source's own backfill. Call it only
+ * once the logs are verified equal; it is safe to call again. */
+export interface AdoptLogOffsetsOptions {
+  /** Rows per backfill/read page (positive safe integer, default 4096). */
+  pageSize?: number;
+  /** Optional abort signal checked between backfill and paging steps. */
+  signal?: AbortSignal;
+}
+
+export async function adoptLogOffsets(
+  source: BridgeStore,
+  target: D1BridgeStore,
+  options: AdoptLogOffsetsOptions = {},
+): Promise<number> {
+  const pageSize = options.pageSize ?? 4096;
+  if (!Number.isSafeInteger(pageSize) || pageSize < 1) {
+    throw new RangeError(`adoptLogOffsets pageSize must be a positive safe integer, got ${pageSize}`);
+  }
+  while (!source.logOffsetsReady()) {
+    throwIfAborted(options.signal);
+    source.backfillLogOffsets(pageSize);
+  }
+  const rows: { offset: number; author: string; seq: number; kind: "event" | "fork" }[] = [];
+  for (let page = source.logOffsetsAfter(0, pageSize); page.length > 0; ) {
+    throwIfAborted(options.signal);
+    rows.push(...page);
+    page = source.logOffsetsAfter(page[page.length - 1]!.offset, pageSize);
+  }
+  throwIfAborted(options.signal);
+  await target.replaceLogOffsets(rows, source.logHead(), source.logReservedEnd());
+  await target.importConsumerGroups(source.consumerGroupCursors(), Date.now());
+  if (!(await target.logOffsetsReady()) || (await target.logHead()) !== source.logHead()) {
+    throw new RehomeError("rehome_mismatch", "the D1 commit order does not match the source after adoption");
+  }
+  return rows.length;
 }
 
 /** JSON with object keys sorted at every level: the comparison is

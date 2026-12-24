@@ -15,14 +15,15 @@ binary footprint and runtime linkage.
 
 ## 2. Cargo Release Profile & Linkage Controls (`H55`)
 
-| Setting / Flag | Effect | Key Behavior & Caveats |
-| --- | --- | --- |
-| **`strip = true`** (or `"symbols"` / `"debuginfo"`) | Strips symbol table / debug info from final binary | `strip = true` is equivalent to `strip = "symbols"`; `strip = false` (`"none"`) disables stripping |
-| **`lto`** (`"thin"`, `"fat"`, `"off"`) & **`codegen-units`** | Cross-crate Link-Time Optimization | Per Cargo Reference, no LTO is performed if `codegen-units = 1` is absent with `opt-level = 0`; `lto = "thin"` balances build speed and optimization |
-| **`panic = "abort"` vs. `"unwind"`** | Controls `-C panic` strategy | `"abort"` removes unwinding tables to shrink binaries, but disables `catch_unwind` recovery |
-| **`-C target-feature=+crt-static`** | Controls static vs. dynamic C runtime linkage | Static by default on `x86_64-unknown-linux-musl` and other `musl` targets; on MSVC pass `RUSTFLAGS='-C target-feature=+crt-static'`; targets that do not support switching ignore this flag |
+| Setting / Flag                                               | Effect                                             | Key Behavior & Caveats                                                                                                                                                                      |
+| ------------------------------------------------------------ | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`strip = true`** (or `"symbols"` / `"debuginfo"`)          | Strips symbol table / debug info from final binary | `strip = true` is equivalent to `strip = "symbols"`; `strip = false` (`"none"`) disables stripping                                                                                          |
+| **`lto`** (`"thin"`, `"fat"`, `"off"`) & **`codegen-units`** | Cross-crate Link-Time Optimization                 | Per Cargo Reference, no LTO is performed if `codegen-units = 1` is absent with `opt-level = 0`; `lto = "thin"` balances build speed and optimization                                        |
+| **`panic = "abort"` vs. `"unwind"`**                         | Controls `-C panic` strategy                       | `"abort"` removes unwinding tables to shrink binaries, but disables `catch_unwind` recovery                                                                                                 |
+| **`-C target-feature=+crt-static`**                          | Controls static vs. dynamic C runtime linkage      | Static by default on `x86_64-unknown-linux-musl` and other `musl` targets; on MSVC pass `RUSTFLAGS='-C target-feature=+crt-static'`; targets that do not support switching ignore this flag |
 
 Primary references:
+
 - The Cargo Book -- Profiles (`strip`, `lto`, `panic`, `debug-assertions`): https://doc.rust-lang.org/cargo/reference/profiles.html
 - The Rust Reference -- Linkage (`crt-static`, `musl` targets, `staticlib` vs. `rlib`): https://doc.rust-lang.org/reference/linkage.html
 

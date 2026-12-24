@@ -1,4 +1,7 @@
 import lib.RocCap
+import lib.RocText
+import kit.Record
+import kit.Tape
 
 # Three towers with distinct spans. Decisions advance time one frame.
 # The sentry occupies column nine and moves vertically through the sky.
@@ -35,7 +38,7 @@ wants = |m| {
 }
 
 level : Model -> Str
-level = |m| if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
+level = |m| Record.level_name(m.difficulty)
 
 update : Model, U64, Str -> Model
 update = |m, _pid, key|
@@ -48,20 +51,13 @@ update = |m, _pid, key|
     else { step(m, key) }
 
 records : Model -> Str
-records = |m| {
-    points = score(m).to_str()
-    result = "{\"app_id\":\"volt-vault\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${points},\"outcome\":\"${m.phase}\",\"summary\":\"Volt Vault ${m.phase} on ${level(m)}, ${points} points\"}"
-    "{\"seat\":1,\"humans\":1,\"difficulty\":${m.difficulty.to_str()},\"cpu\":false,\"score\":${points},\"p1\":${points},\"turns\":${m.turns.to_str()},\"app_result\":${result}}"
-}
-
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
+records = |m| Record.completion({
+    app_id: "volt-vault", title: "Volt Vault", phase: m.phase, level: level(m), difficulty: m.difficulty, score: score(m),
+    fields: [{ name: "turns", value: m.turns }],
+})
 
 play : Model, Str -> Model
-play = |m, keys| List.fold(Str.to_utf8(keys), m, |state, key| update(state, 1, as_text([key])))
+play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
 # Only accepted turns enter the replay. A fixed header stores the seed
 # and initial difficulty independently of how often V was pressed.
@@ -69,7 +65,7 @@ snapshot : Model -> Str
 snapshot = |m| "VV1${m.seed.to_str()}${m.difficulty.to_str()}${m.path}"
 
 digit : List(U8), U64 -> U64
-digit = |bytes, offset| match U64.from_str(as_text(List.sublist(bytes, { start: offset, len: 1 }))) {
+digit = |bytes, offset| match U64.from_str(RocText.text_of(List.sublist(bytes, { start: offset, len: 1 }))) {
     Ok(n) => n
     Err(_) => 0
 }
@@ -85,7 +81,7 @@ restore = |text| {
         if difficulty < 1 or difficulty > 3 {
             init(0)
         } else {
-            replay = play({ ..start, difficulty: difficulty }, as_text(List.drop_first(bytes, 5)))
+            replay = play({ ..start, difficulty: difficulty }, RocText.text_of(List.drop_first(bytes, 5)))
             if snapshot(replay) == text { replay } else { init(0) }
         }
     }

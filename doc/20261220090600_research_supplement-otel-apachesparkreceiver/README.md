@@ -22,12 +22,12 @@ The receiver collects memory utilization, CPU utilization, shuffle operations, g
 
 Per `Config` in `pkg.go.dev`:
 
-| Setting | Default | Purpose |
-| --- | --- | --- |
-| `endpoint` | `http://localhost:4040` | Apache Spark Web UI / REST endpoint (`[http][://]{host}[:{port}]`). |
-| `collection_interval` | `60s` | Scrape cadence parsed via Go `time.ParseDuration`. |
-| `initial_delay` | `1s` | Delay before the first scrape cycle after Collector startup. |
-| `application_names` | *(empty -- all apps)* | Optional allowlist of Spark application names to monitor; when omitted, all applications at the endpoint are scraped. |
+| Setting               | Default                 | Purpose                                                                                                               |
+| --------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `endpoint`            | `http://localhost:4040` | Apache Spark Web UI / REST endpoint (`[http][://]{host}[:{port}]`).                                                   |
+| `collection_interval` | `60s`                   | Scrape cadence parsed via Go `time.ParseDuration`.                                                                    |
+| `initial_delay`       | `1s`                    | Delay before the first scrape cycle after Collector startup.                                                          |
+| `application_names`   | _(empty -- all apps)_   | Optional allowlist of Spark application names to monitor; when omitted, all applications at the endpoint are scraped. |
 
 The configuration embeds `scraperhelper.ControllerConfig`, `metadata.MetricsBuilderConfig`, and `confighttp.ClientConfig` (enabling TLS, headers, and auth extensions).
 

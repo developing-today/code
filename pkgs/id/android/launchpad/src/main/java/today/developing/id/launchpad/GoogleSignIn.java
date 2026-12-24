@@ -43,12 +43,29 @@ final class GoogleSignIn {
         return GoogleExchange.session(CookieManager.getInstance().getCookie(Catalog.STORE));
     }
 
+    static final String DEFAULT_FAILURE_REASON = "Google sign-in failed.";
+
     static String normalizeFailureReason(String reason, String fallback) {
         if (reason != null) {
             String trimmed = reason.trim();
             if (!trimmed.isEmpty()) return trimmed;
         }
-        return fallback != null ? fallback : "Google sign-in failed.";
+        if (fallback != null) {
+            String trimmedFallback = fallback.trim();
+            if (!trimmedFallback.isEmpty()) return trimmedFallback;
+        }
+        return DEFAULT_FAILURE_REASON;
+    }
+
+    static boolean isSessionUnchanged(String before, String current) {
+        String safeBefore = before == null ? "" : before;
+        String safeCurrent = current == null ? "" : current;
+        return safeBefore.equals(safeCurrent);
+    }
+
+    static String formatFailureDialogMessage(String reason, String fallback) {
+        String safeReason = normalizeFailureReason(reason, fallback);
+        return safeReason + "\n\nYour device ID and saves are still here.";
     }
 
     boolean isPending() { return pending != null; }
@@ -67,7 +84,7 @@ final class GoogleSignIn {
         if (returning && !before.isEmpty()) return;
         CancellationSignal attempt = new CancellationSignal();
         pending = attempt;
-        progress = new AlertDialog.Builder(activity).setTitle("Sign in with Google")
+        if (!returning) progress = new AlertDialog.Builder(activity).setTitle("Sign in with Google")
                 .setMessage("Opening the Android account picker…")
                 .setNegativeButton("Cancel", (d, w) -> cancel())
                 .setOnCancelListener(d -> cancel()).show();
@@ -118,14 +135,14 @@ final class GoogleSignIn {
 
     private void choose(CancellationSignal signal, GoogleExchange.Challenge challenge, boolean returning) {
         if (!active(signal)) return;
-        if (!before.equals(session())) { cancel(); return; }
+        if (!isSessionUnchanged(before, session())) { cancel(); return; }
         try {
             GetCredentialRequest.Builder requestBuilder = new GetCredentialRequest.Builder();
             if (returning) {
                 requestBuilder.addCredentialOption(new GetGoogleIdOption.Builder()
                         .setServerClientId(GoogleExchange.WEB_CLIENT_ID)
                         .setFilterByAuthorizedAccounts(true)
-                        .setAutoSelectEnabled(false)
+                        .setAutoSelectEnabled(true)
                         .setNonce(challenge.nonce).build());
             } else {
                 requestBuilder.addCredentialOption(new GetSignInWithGoogleOption.Builder(GoogleExchange.WEB_CLIENT_ID)
@@ -168,17 +185,17 @@ final class GoogleSignIn {
                                 cancel();
                                 Toast.makeText(activity, "Google sign-in closed. You can still use a browser or device ID.", Toast.LENGTH_LONG).show();
                             }
-                            else failed(signal, "The Android account picker is unavailable. Use Google in your browser to sign in to this app.");
+                            else pairInstead(signal, false);
                         }
                     });
         } catch (RuntimeException unavailable) {
-            unavailable(signal, returning, "Google sign-in needs Google Play services. You can also approve this app in your browser.");
+            pairInstead(signal, returning);
         }
     }
 
     private void install(CancellationSignal signal, GoogleExchange.Login login) {
         if (!active(signal)) return;
-        if (!before.equals(session())) {
+        if (!isSessionUnchanged(before, session())) {
             cancel();
             Toast.makeText(activity, "Your account changed. Check the active ID before signing in again.", Toast.LENGTH_LONG).show();
             return;
@@ -204,12 +221,12 @@ final class GoogleSignIn {
 
     private void failed(CancellationSignal signal, String reason) {
         if (closed || activity == null) return;
-        String safeReason = normalizeFailureReason(reason, "Google sign-in couldn’t be completed.");
+        String dialogMessage = formatFailureDialogMessage(reason, "Google sign-in couldn’t be completed.");
         activity.runOnUiThread(() -> {
             if (!active(signal)) return;
             cancel();
             new AlertDialog.Builder(activity).setTitle("Google sign-in")
-                    .setMessage(safeReason + "\n\nYour device ID and saves are still here.")
+                    .setMessage(dialogMessage)
                     .setPositiveButton("Use browser", (d, w) -> {
                         if (browser != null) browser.run();
                     })

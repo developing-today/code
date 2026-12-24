@@ -16,11 +16,11 @@ Common Expression Language (CEL) expressions directly inside `kube-apiserver`.
 
 ## 2. Policy, Binding & Parameter Model (`F100`)
 
-| Resource / Field | Role | Semantics |
-| --- | --- | --- |
-| **`ValidatingAdmissionPolicy`** | Defines reusable CEL `validations`, `matchConstraints`, and optional `paramKind` | Evaluated in-process by `kube-apiserver`; each validation returns a boolean (`true` = allowed) and optional `messageExpression` for dynamic failure diagnostics |
-| **`ValidatingAdmissionPolicyBinding`** | Binds a policy to target namespaces/resources and sets `validationActions` | Supports `Deny`, `Warn`, and `Audit` actions (allowing safe shadow rollout via `Audit`/`Warn` before switching to `Deny`) |
-| **`spec.paramKind` + `paramRef`** | Parameterizes a single policy across environments via a ConfigMap or CRD | Exposes matched parameter resources to CEL as the `params` variable; when `paramRef` matches `N` parameter objects, the policy evaluates `N` times with an independent CEL cost budget per evaluation |
+| Resource / Field                       | Role                                                                             | Semantics                                                                                                                                                                                             |
+| -------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`ValidatingAdmissionPolicy`**        | Defines reusable CEL `validations`, `matchConstraints`, and optional `paramKind` | Evaluated in-process by `kube-apiserver`; each validation returns a boolean (`true` = allowed) and optional `messageExpression` for dynamic failure diagnostics                                       |
+| **`ValidatingAdmissionPolicyBinding`** | Binds a policy to target namespaces/resources and sets `validationActions`       | Supports `Deny`, `Warn`, and `Audit` actions (allowing safe shadow rollout via `Audit`/`Warn` before switching to `Deny`)                                                                             |
+| **`spec.paramKind` + `paramRef`**      | Parameterizes a single policy across environments via a ConfigMap or CRD         | Exposes matched parameter resources to CEL as the `params` variable; when `paramRef` matches `N` parameter objects, the policy evaluates `N` times with an independent CEL cost budget per evaluation |
 
 ## 3. Pre-Filtering, Failure Modes & Safety Guardrails (`F101`)
 

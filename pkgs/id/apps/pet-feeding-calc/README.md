@@ -6,7 +6,7 @@ Enter `dose 10 5` for a weight-based dose: 10 kg at 5.0 mg per kg is a 50.0 mg t
 
 ## Hosts and checks
 
-Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the snapshot string, which contains the original inputs in plain text.
+Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program (`purity = "pure"`, `permissions = []`, `wants = |_model| "{}"`) across all eight declared platforms in `app.toml`: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, with `default_surface = "semantic"`, `line_mode = true`, web route `/pet-feeding-calc`, and `wasm_bundle = "web/pet-feeding-calc-web.wasm"`. A host can save the snapshot string, which contains the original inputs in plain text.
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 
@@ -28,4 +28,3 @@ This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history
 - `export csv` / `export md` / `export json` / `export graph`
 
 Plain legacy snapshots (for example `feed 10 350 2` or `dose 10 5`) remain accepted by `restore`, and non-default workspace state serializes cleanly with a `ws1` header (falling back to the initial state on malformed snapshots). Terminal output via `stdio_view` is escape-free ASCII wrapped to at most 78 columns.
-

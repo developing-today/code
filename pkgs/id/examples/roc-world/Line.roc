@@ -7,6 +7,13 @@
 ## All byte operations avoid reusing a `Str` after `Str.to_utf8` and avoid
 ## positional `List.get` on `Str.split_on` results (pinned nightly wasm32 rules).
 
+##
+## ABI contract (`ABI.md`): `Line` is a pure Roc platform module (not a
+## runtime capability provider) formatting UTF-8 text returned across
+## `plaza_view` / `plaza_layout` and parsing UTF-8 command input.
+## Exposed by `platform.roc`, `platform-pure.roc`, and `package.roc`;
+## omitted from `platform-no-caps.roc` (reduced negative-test fixture).
+
 Param : { key : Str, value : Str }
 
 Command : {

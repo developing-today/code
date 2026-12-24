@@ -16,6 +16,7 @@ KEP-4381 replaces driver-side external resource controllers with a structured-pa
 ## 2. Claim State Machine & Failure Handling
 
 The entire lifecycle of a `ResourceClaim` is derived from `claim.status`:
+
 - **Allocated**: `claim.status.allocation` is non-nil (`AllocationResult` written by the scheduler alongside its in-memory availability update).
 - **In Use**: `claim.status.reservedFor` lists one or more consumers (typically Pods); deallocation is prohibited while `reservedFor` is non-empty, even if `claim.deletionTimestamp` is set.
 - **Persistent Claims**: User-created `ResourceClaim` objects can outlive individual pods and be reused across pods when device initialization is expensive.

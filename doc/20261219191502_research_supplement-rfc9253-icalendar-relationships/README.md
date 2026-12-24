@@ -10,7 +10,7 @@
 
 ## 1. Specification Summary
 
-**RFC 9253** (*Support for iCalendar Relationships*, Standards Track, August 2022) updates the **iCalendar (RFC 5545)** `RELATED-TO` property to express project-management dependencies and temporal links, and introduces three new properties -- **`LINK`**, **`CONCEPT`**, and **`REFID`** -- for associating calendar components (`VEVENT`, `VTODO`, etc.) with external resources, typed taxonomies, and shared grouping keys.
+**RFC 9253** (_Support for iCalendar Relationships_, Standards Track, August 2022) updates the **iCalendar (RFC 5545)** `RELATED-TO` property to express project-management dependencies and temporal links, and introduces three new properties -- **`LINK`**, **`CONCEPT`**, and **`REFID`** -- for associating calendar components (`VEVENT`, `VTODO`, etc.) with external resources, typed taxonomies, and shared grouping keys.
 
 ## 2. Extended Properties and Parameters
 

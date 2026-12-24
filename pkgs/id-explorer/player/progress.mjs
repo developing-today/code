@@ -1,3 +1,4 @@
+import {accountSuffix} from "./club/identity.mjs";
 // A versioned private working copy. Only the host can access the backup
 // API. The public host separately saves the user's named checkpoints.
 import { validProgress } from "./saves.mjs";
@@ -132,6 +133,15 @@ export async function progressOwner(refresh=false) {
     const owner=await privateSaves.saveOwner(refresh);
     return /^u-[a-f0-9]{64}$/.test(owner) ? owner : undefined;
   } catch { return undefined; }
+}
+
+export function gameBackupEnabled() {
+  try { return privateSaves?.backupsEnabled()===true; } catch { return false; }
+}
+
+export async function signedInDevice(owner) {
+  if (!/^u-[a-f0-9]{64}$/.test(owner)) return false;
+  try { return await account()===owner; } catch { return false; }
 }
 
 export async function deviceOwner(owner) {
@@ -450,7 +460,7 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     if (manualOpened && row.enabled) persist({enabled:false,preference:false});
     ready = true;
     $("description").textContent =
-      (owner ? "Private to "+(device ? "device" : "Launchpad")+" ID · "+owner.slice(-8)+". "
+      (owner ? "Private to "+(device ? "device" : "Launchpad")+" ID"+accountSuffix(owner)+". "
         : "Anyone using this browser profile can open device saves. ")+
       "Open checkpoint restores the last committed changes. "+
       (namespace==="unverified" ? "Account unavailable. These offline saves stay separate." : "");

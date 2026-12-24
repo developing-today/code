@@ -246,7 +246,7 @@ export function preview(source,conversationURL,contentURL,byline) {
   const pack = source.room === "connections";
   const href = pack ? contentURL({id:source.id,object:{kind:"pack"}}) : conversationURL(source.room,source.id,undefined,source.target);
   block.append(link("From #"+source.room+" ↗",href),
-    byline?.(source.actor) ?? el("bdi",source.actor.slice(-10),{title:source.actor}));
+    byline?.(source.actor) ?? el("bdi","Member"));
   if (source.text) block.append(el("div",Array.from(source.text).slice(0,360).join(""),{dir:"auto"}));
   else block.append(el("div",source.object?.label || "Open original for full content"));
   if (source.target) block.append(targetLink(source.target,"On "+source.target));

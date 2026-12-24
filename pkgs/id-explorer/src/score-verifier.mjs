@@ -206,7 +206,8 @@ export async function verifyScore(bundle, env, context = null) {
   const replay = await verifyRunTranscript(input, {
     expectedBuildSha256: release.buildSha256, requireEffects: true, parseTickIntervals,
     createGuest: seed => WebWasmApp.fromModule(release.module, seed, { buildSha256: release.buildSha256 }),
-    maxSteps: 4096, maxCpuMs: 100, yieldAsync: false,
+    // Steps only, never wall-clock time, so a score never depends on host load.
+    maxSteps: 4096, yieldAsync: false,
   });
   if (!replay.ok) return reject("divergent", 422, { reason: replay.status });
   if (!replay.verified || !replay.ended || replay.status !== "verified") return reject(replay.status);

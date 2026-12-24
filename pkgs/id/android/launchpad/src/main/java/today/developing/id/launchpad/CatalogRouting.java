@@ -51,10 +51,16 @@ final class CatalogRouting {
                 && (launch.equals("/try/player/?app=" + id) || launch.equals("/try/#" + id));
     }
 
+    static boolean isCourse(String id) {
+        return "summit-circuit".equals(id) || "windward".equals(id)
+                || "powder-gates".equals(id) || "skyline-roll".equals(id);
+    }
+
     /** Returns true iff launch is an allowlisted first-party flagship route for id. */
     static boolean isFlagshipLaunch(String id, String launch) {
         if (id == null || launch == null) return false;
-        return launch.equals("/try/live/") || launch.equals("/try/reach/")
+        return (isCourse(id) && launch.equals("/try/live/races/?game=" + id))
+                || launch.equals("/try/live/") || launch.equals("/try/reach/")
                 || launch.equals("/try/haven/") || launch.equals("/try/sprites/")
                 || launch.equals("/try/realms/") || launch.equals("/try/realms/hollow.html")
                 || launch.equals("/try/realms/expedition.html") || launch.equals("/try/tables/")
@@ -116,5 +122,40 @@ final class CatalogRouting {
             path += "&room=" + room;
         }
         return ORIGIN + path;
+    }
+
+    /** Extracts a validated listing ID from a hosted store URL, or null if unmatched or invalid. */
+    static String extractListingId(String url) {
+        if (url == null) return null;
+        String prefix = STORE + "?id=";
+        if (!url.startsWith(prefix)) return null;
+        String candidate = url.substring(prefix.length());
+        return validId(candidate) ? candidate : null;
+    }
+
+    /** True when the URL is a canonical hosted store listing URL with a valid listing ID. */
+    static boolean isStoreListingUrl(String url) {
+        return extractListingId(url) != null;
+    }
+
+    /** Extracts a validated app ID from a hosted player URL, or null if unmatched or invalid. */
+    static String extractPlayerAppId(String url) {
+        if (url == null) return null;
+        String prefix = ORIGIN + "/try/player/?app=";
+        if (!url.startsWith(prefix)) return null;
+        String rest = url.substring(prefix.length());
+        int amp = rest.indexOf('&');
+        String candidate = amp >= 0 ? rest.substring(0, amp) : rest;
+        return validId(candidate) ? candidate : null;
+    }
+
+    /** Extracts a validated room parameter from a hosted player URL when the app supports rooms. */
+    static String extractPlayerRoom(String url) {
+        String appId = extractPlayerAppId(url);
+        if (appId == null || !supportsRoom(appId)) return null;
+        String prefix = ORIGIN + "/try/player/?app=" + appId + "&room=";
+        if (!url.startsWith(prefix)) return null;
+        String candidate = url.substring(prefix.length());
+        return validRoom(candidate) ? candidate : null;
     }
 }

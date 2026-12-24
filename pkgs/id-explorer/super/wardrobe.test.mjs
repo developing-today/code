@@ -234,10 +234,10 @@ test('oracle: cabinet.mjs & curation.mjs • gui/form/cli preview classification
       guiGame,
     ],
     [
-      {actor:'a',game:'maze-text'},{actor:'a',game:'maze-text'},{actor:'a',game:'maze-text'},
+      {actor:'a',game:'maze-text'},{actor:'b',game:'unverified-gui'},
       {actor:'b',game:'unverified-gui'},{actor:'c',game:'unverified-gui'},{actor:'d',game:'unverified-gui'},
     ]
   )
-  assert.deepEqual(ranked.map(r=>r.id),['unverified-gui','rally','maze-text'])
-  assert.equal(ranked.find(r=>r.id==='maze-text').votes,1,'duplicate actor votes must be deduplicated')
+  assert.deepEqual(ranked.map(r=>r.id),['unverified-gui','rally'])
+  assert.equal(ranked.find(r=>r.id==='unverified-gui').votes,3,'duplicate actor votes must be deduplicated')
 })

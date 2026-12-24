@@ -14,8 +14,12 @@ use tempfile::tempdir;
 fn opaque_account_put_get_and_reopen_roundtrip() {
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("opaque.redb");
-    let account = AuthAccount::Opaque { account_id: String::from("bob-b78") };
-    let missing = AuthAccount::Opaque { account_id: String::from("charlie-b78") };
+    let account = AuthAccount::Opaque {
+        account_id: String::from("bob-b78"),
+    };
+    let missing = AuthAccount::Opaque {
+        account_id: String::from("charlie-b78"),
+    };
     let record = OpaqueAccountRecord {
         password_file: vec![1, 2, 3, 4],
         wrapped_id_key: vec![5, 6, 7, 8],
@@ -32,7 +36,10 @@ fn opaque_account_put_get_and_reopen_roundtrip() {
         assert!(store.record(&missing).unwrap().is_none());
 
         // Non-OPAQUE accounts must be rejected.
-        let oidc = AuthAccount::Oidc { issuer: String::from("https://issuer.example"), subject_hash: [0x11u8; 32] };
+        let oidc = AuthAccount::Oidc {
+            issuer: String::from("https://issuer.example"),
+            subject_hash: [0x11u8; 32],
+        };
         assert!(store.record(&oidc).is_err());
         assert!(store.put(&oidc, &record).is_err());
     }

@@ -17,15 +17,16 @@ initialization without paying zero-fill or `Option<T>` tag overhead.
 
 ## 2. Core Operations & Validity Rules (`D70`)
 
-| API / Concept | Semantics | Soundness Rule |
-| --- | --- | --- |
-| **`MaybeUninit::uninit()`** | Allocates storage that may hold uninitialized bytes | Safe to create for any `T` (including `&T`, `bool`, enums); compiler makes no validity assumptions on the payload |
-| **`MaybeUninit::zeroed()`** | Allocates all-zero bytes | Calling `assume_init()` is ONLY sound if the all-zero bit pattern is valid for `T` (valid for `(u8, bool)`, UB for `&T`, `NonNull<T>`, or enums without a `0` discriminant) |
-| **`x.write(val)`** | Writes `val` without dropping the prior contents and returns `&mut T` | Safe; prevents the classic `*ptr = val` bug that tries to `drop` uninitialized garbage |
-| **`x.assume_init()`** | Extracts `T` from `MaybeUninit<T>` | `unsafe`: caller MUST guarantee all non-padding bytes of `T` are initialized to a valid representation |
-| **Drop semantics** | Dropping a `MaybeUninit<T>` NEVER runs `T::drop` | Prevents dropping uninitialized memory, but means initialized slots leak unless `assume_init()` or `assume_init_drop()` is called |
+| API / Concept               | Semantics                                                             | Soundness Rule                                                                                                                                                              |
+| --------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`MaybeUninit::uninit()`** | Allocates storage that may hold uninitialized bytes                   | Safe to create for any `T` (including `&T`, `bool`, enums); compiler makes no validity assumptions on the payload                                                           |
+| **`MaybeUninit::zeroed()`** | Allocates all-zero bytes                                              | Calling `assume_init()` is ONLY sound if the all-zero bit pattern is valid for `T` (valid for `(u8, bool)`, UB for `&T`, `NonNull<T>`, or enums without a `0` discriminant) |
+| **`x.write(val)`**          | Writes `val` without dropping the prior contents and returns `&mut T` | Safe; prevents the classic `*ptr = val` bug that tries to `drop` uninitialized garbage                                                                                      |
+| **`x.assume_init()`**       | Extracts `T` from `MaybeUninit<T>`                                    | `unsafe`: caller MUST guarantee all non-padding bytes of `T` are initialized to a valid representation                                                                      |
+| **Drop semantics**          | Dropping a `MaybeUninit<T>` NEVER runs `T::drop`                      | Prevents dropping uninitialized memory, but means initialized slots leak unless `assume_init()` or `assume_init_drop()` is called                                           |
 
 Primary references:
+
 - Rust Standard Library -- `std::mem::MaybeUninit` Documentation: https://doc.rust-lang.org/std/mem/union.MaybeUninit.html
 
 ## 3. Common `MaybeUninit` Pitfalls (`D71`)

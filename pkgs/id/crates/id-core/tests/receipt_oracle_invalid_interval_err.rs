@@ -2,10 +2,10 @@
 //!
 //! Refs #10192
 
+#![expect(clippy::expect_used)]
+
 use ed25519_dalek::SigningKey;
-use id_core::existence_receipt::{
-    AckContext, AckError, Responder, verify,
-};
+use id_core::existence_receipt::{AckContext, AckError, Responder, verify};
 
 #[test]
 fn inverted_validity_interval_is_refused_at_issue_and_verify() {

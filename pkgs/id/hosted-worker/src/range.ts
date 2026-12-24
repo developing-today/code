@@ -46,7 +46,9 @@ export function checkParams(params: RangeParams): RangeParams {
     throw new Error(`K must be a safe integer of at least 2, or a split makes no progress (got ${params.k})`);
   }
   if (!Number.isSafeInteger(params.t) || params.t < 1) {
-    throw new Error(`T must be a safe integer of at least 1, or one mismatched key never ends the sync (got ${params.t})`);
+    throw new Error(
+      `T must be a safe integer of at least 1, or one mismatched key never ends the sync (got ${params.t})`,
+    );
   }
   if (
     !Number.isSafeInteger(params.frameBudget) ||
@@ -90,11 +92,16 @@ export function keyBytes(key: SyncKey): Uint8Array {
   }
   const out = new Uint8Array(KEY_LEN);
   out.set(hexToBytes(key.author), 0);
-  let seq = BigInt(key.seq);
-  for (let i = 7; i >= 0; i--) {
-    out[32 + i] = Number(seq & 0xffn);
-    seq >>= 8n;
-  }
+  const hi = Math.floor(key.seq / 0x100000000);
+  const lo = key.seq >>> 0;
+  out[32] = (hi >>> 24) & 0xff;
+  out[33] = (hi >>> 16) & 0xff;
+  out[34] = (hi >>> 8) & 0xff;
+  out[35] = hi & 0xff;
+  out[36] = (lo >>> 24) & 0xff;
+  out[37] = (lo >>> 16) & 0xff;
+  out[38] = (lo >>> 8) & 0xff;
+  out[39] = lo & 0xff;
   out.set(hexToBytes(key.id), 40);
   return out;
 }
@@ -103,11 +110,11 @@ export function keyFromBytes(bytes: Uint8Array): SyncKey {
   if (bytes.length !== KEY_LEN) {
     throw new Error(`a sync key must contain ${KEY_LEN} bytes (got ${bytes.length})`);
   }
-  let seq = 0n;
-  for (let i = 0; i < 8; i++) seq = (seq << 8n) | BigInt(bytes[32 + i]);
+  const hi = ((bytes[32] << 24) | (bytes[33] << 16) | (bytes[34] << 8) | bytes[35]) >>> 0;
+  const lo = ((bytes[36] << 24) | (bytes[37] << 16) | (bytes[38] << 8) | bytes[39]) >>> 0;
   return {
     author: bytesToHex(bytes.subarray(0, 32)),
-    seq: Number(seq),
+    seq: hi * 0x100000000 + lo,
     id: bytesToHex(bytes.subarray(40, 72)),
   };
 }
@@ -158,6 +165,24 @@ export function allSkip(entries: RangeEntry[]): boolean {
   return entries.every((e) => e.mode.t === "skip");
 }
 
+/** True when a non-empty flight contains only `skip` entries (reconciliation converged). */
+export function isFlightConverged(entries: readonly RangeEntry[]): boolean {
+  return entries.length > 0 && entries.every((e) => e.mode.t === "skip");
+}
+
+/** Estimates a single entry's session-budget charge (ENTRY_CHARGE + bound + mode payload bytes). */
+export function estimateEntryBudgetCharge(entry: RangeEntry): number {
+  const boundBytes = entry.upper === null ? 0 : entry.upper.length;
+  let modeBytes = 1;
+  if (entry.mode.t === "fp") {
+    modeBytes += entry.mode.fp.length + 8;
+  } else if (entry.mode.t === "ids") {
+    // Each hex ID represents 32 raw bytes on the wire.
+    modeBytes += 1 + entry.mode.ids.length * 32;
+  }
+  return ENTRY_CHARGE + boundBytes + modeBytes;
+}
+
 /** A whole flight's bounds: each finite bound is 1..=72 bytes and
  * strictly increases; only the last entry may be +infinity. */
 export function checkBounds(entries: RangeEntry[]): void {
@@ -181,15 +206,21 @@ export function checkBounds(entries: RangeEntry[]): void {
 
 // ----- the party -----------------------------------------------------
 
+/** What answers range flights: a `RangeParty`, or the store-backed
+ * `IndexedRangeParty` (range-index.ts, #29782). */
+export interface RangeResponder {
+  fullRange(): RangeEntry;
+  respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): RangeEntry[];
+}
+
 export class RangeParty {
   private keys: SyncKey[] = [];
   private keyRaw: Uint8Array[] = [];
   private ids: string[] = [];
-  private xor: Uint8Array[] = [];
+  private xorFlat: Uint8Array;
 
   constructor(entries: SyncKey[]) {
-    // Encode each key once: keyBytes parses hex and walks a BigInt, so
-    // calling it inside the comparator costs O(n log n) encodings.
+    // Encode each key once before sorting to avoid O(n log n) hex parses.
     const encoded = entries.map((key) => ({ key, raw: keyBytes(key) }));
     encoded.sort((a, b) => compareBytes(a.raw, b.raw));
     for (let i = 1; i < encoded.length; i++) {
@@ -201,13 +232,16 @@ export class RangeParty {
     this.keys = sorted;
     this.keyRaw = encoded.map((e) => e.raw);
     this.ids = sorted.map((k) => k.id);
-    const acc = new Uint8Array(16);
-    this.xor = [new Uint8Array(acc)];
-    // Reuse the id bytes already decoded at offset 40..56 of each 72-byte
-    // keyRaw entry instead of re-parsing hexToBytes(id) per key.
-    for (const raw of this.keyRaw) {
-      for (let i = 0; i < 16; i++) acc[i] ^= raw[40 + i];
-      this.xor.push(new Uint8Array(acc));
+    // Store all N+1 16-byte XOR prefixes in a single contiguous buffer
+    // instead of N+1 separate Uint8Array heap objects.
+    this.xorFlat = new Uint8Array((this.keyRaw.length + 1) * 16);
+    for (let k = 0; k < this.keyRaw.length; k++) {
+      const raw = this.keyRaw[k];
+      const prevOff = k * 16;
+      const nextOff = prevOff + 16;
+      for (let i = 0; i < 16; i++) {
+        this.xorFlat[nextOff + i] = this.xorFlat[prevOff + i] ^ raw[40 + i];
+      }
     }
   }
 
@@ -244,7 +278,9 @@ export class RangeParty {
 
   private fp(lo: number, hi: number): { fp: Uint8Array; count: number } {
     const out = new Uint8Array(16);
-    for (let i = 0; i < 16; i++) out[i] = this.xor[hi][i] ^ this.xor[lo][i];
+    const loOff = lo * 16;
+    const hiOff = hi * 16;
+    for (let i = 0; i < 16; i++) out[i] = this.xorFlat[hiOff + i] ^ this.xorFlat[loOff + i];
     return { fp: out, count: hi - lo };
   }
 
@@ -310,7 +346,8 @@ export class RangeParty {
           break;
         }
         case "ids": {
-          const mine = new Set(this.ids.slice(lo, hi));
+          const mine = new Set<string>();
+          for (let i = lo; i < hi; i++) mine.add(this.ids[i]);
           const theirs = new Set(entry.mode.ids);
           for (const id of mine) if (!theirs.has(id)) learned.add(id);
           for (const id of theirs) if (!mine.has(id)) learned.add(id);
@@ -555,13 +592,46 @@ export interface SimResult {
   maxFrame: number;
 }
 
+/** Bandwidth and convergence efficiency metrics derived from a {@link SimResult}. */
+export interface RangeSimSummary {
+  flights: number;
+  totalBytes: number;
+  bytesA: number;
+  bytesB: number;
+  totalLearned: number;
+  learnedA: number;
+  learnedB: number;
+  maxFrame: number;
+  /** Average wire bytes transferred per learned event (`0` when sets were already identical). */
+  bytesPerLearnedItem: number;
+}
+
+/** Summarizes total wire volume and bytes-per-learned-item for a simulated range exchange. */
+export function summarizeSimResult(result: SimResult): RangeSimSummary {
+  const totalBytes = result.bytesA + result.bytesB;
+  const learnedA = result.learnedA.size;
+  const learnedB = result.learnedB.size;
+  const totalLearned = learnedA + learnedB;
+  return {
+    flights: result.flights,
+    totalBytes,
+    bytesA: result.bytesA,
+    bytesB: result.bytesB,
+    totalLearned,
+    learnedA,
+    learnedB,
+    maxFrame: result.maxFrame,
+    bytesPerLearnedItem: totalLearned === 0 ? 0 : totalBytes / totalLearned,
+  };
+}
+
 /** range.rs `simulate`: runs the protocol between two in-memory
  * sets, through the same frames as the wire, each side with its own
  * params. `a` opens. */
 export function simulateExchange(
-  a: RangeParty,
+  a: RangeResponder,
   pa: RangeParams,
-  b: RangeParty,
+  b: RangeResponder,
   pb: RangeParams,
   maxFlights = 64,
 ): SimResult {

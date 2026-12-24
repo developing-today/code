@@ -18,8 +18,8 @@ This supplement synthesizes [RFC 9110: HTTP Semantics (STD 97)](https://datatrac
 
 - **Advertising accepted request encodings**: Following the RFC 7694 semantics folded into RFC 9110, servers rejecting a request due to an unsupported `Content-Encoding` can include an `Accept-Encoding` header field in the `415` response so clients can discover supported request codings without guesswork.
 - **Distinguishing `415` from `406` and `400`**:
-  - `415 Unsupported Media Type`: The *request* content's `Content-Type` or `Content-Encoding` is unsupported.
-  - `406 Not Acceptable`: The server cannot produce a *response* matching the client's `Accept*` proactive negotiation headers.
+  - `415 Unsupported Media Type`: The _request_ content's `Content-Type` or `Content-Encoding` is unsupported.
+  - `406 Not Acceptable`: The server cannot produce a _response_ matching the client's `Accept*` proactive negotiation headers.
   - `400 Bad Request` / `422 Unprocessable Content`: The media type is supported (for example, `application/json`), but the body syntax or schema semantics are invalid.
 
 ## 4. API & Gateway Enforcement Boundaries (`E246`)

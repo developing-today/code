@@ -41,5 +41,8 @@ async fn register_rate_limiter_isolates_sources_and_handles_zero_limit() {
     limiter.check("10.0.0.2").await.unwrap();
 
     let closed = RegisterRateLimiter::new(0, Duration::from_secs(10));
-    assert_eq!(closed.check("10.0.0.2").await.unwrap_err(), Duration::from_secs(10));
+    assert_eq!(
+        closed.check("10.0.0.2").await.unwrap_err(),
+        Duration::from_secs(10)
+    );
 }

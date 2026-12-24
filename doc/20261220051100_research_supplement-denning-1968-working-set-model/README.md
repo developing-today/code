@@ -4,9 +4,9 @@
 - **Track / Cells**: Track A (`A568-A570`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Denning, P. J. (May 1968), *The Working Set Model for Program Behavior*, Communications of the ACM, 11(5): 323-333 (DOI: `10.1145/363095.363141`): https://www.semanticscholar.org/paper/The-working-set-model-for-program-behavior-Denning/67f6db2bb61cf7e4c1b514194a092eba10117f8d
+  - Denning, P. J. (May 1968), _The Working Set Model for Program Behavior_, Communications of the ACM, 11(5): 323-333 (DOI: `10.1145/363095.363141`): https://www.semanticscholar.org/paper/The-working-set-model-for-program-behavior-Denning/67f6db2bb61cf7e4c1b514194a092eba10117f8d
   - Peter J. Denning -- Working Set Publications: http://denninginstitute.com/pjd/PUBS/Workingsets.html
-  - Denning & Schwartz (1972), *Properties of the Working-Set Model*: http://denninginstitute.com/pjd/PUBS/WSProp_1972.pdf
+  - Denning & Schwartz (1972), _Properties of the Working-Set Model_: http://denninginstitute.com/pjd/PUBS/WSProp_1972.pdf
 
 ## 1. Core Formulation
 

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b358` (`code-producer-seat`)
 - **Track / Cells**: Track I (`I472`-`I474`)
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: The Rust Unstable Book, *sanitizer* -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/sanitizer.html
+- **Primary Source**: The Rust Unstable Book, _sanitizer_ -- https://doc.rust-lang.org/beta/unstable-book/compiler-flags/sanitizer.html
 
 ## 1. Supported Sanitizer Modes and Fault Classes (I472)
 

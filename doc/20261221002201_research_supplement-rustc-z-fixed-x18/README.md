@@ -2,7 +2,7 @@
 
 - **Batch / Track / Cells**: `21513-b466` / Track I (Rust Compiler Unstable Flags) / `I616-I618`
 - **Issue References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: *The Rust Unstable Book*, Compiler Flags: `fixed-x18`.
+- **Primary Source**: _The Rust Unstable Book_, Compiler Flags: `fixed-x18`.
   - Unstable Book entry: <https://doc.rust-lang.org/beta/unstable-book/compiler-flags/fixed-x18.html>
 
 ## 1. Purpose and Target Scope

@@ -3,8 +3,8 @@
 - **Batch**: `21513-b472` (`code-producer-seat`, Track F, cells `F625-F627`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 - **Primary Sources**:
-  - Kubernetes Documentation, *Configure a Security Context for a Pod or Container* (`https://kubernetes.io/docs/tasks/configure-pod-container/security-context/`)
-  - Kubernetes v1.31 Release Blog, *Kubernetes v1.31: Elli* (`https://kubernetes.io/blog/2024/08/13/kubernetes-v1-31-release/`)
+  - Kubernetes Documentation, _Configure a Security Context for a Pod or Container_ (`https://kubernetes.io/docs/tasks/configure-pod-container/security-context/`)
+  - Kubernetes v1.31 Release Blog, _Kubernetes v1.31: Elli_ (`https://kubernetes.io/blog/2024/08/13/kubernetes-v1-31-release/`)
 - **Supporting Reference**: Kubernetes Well-Known Labels, Annotations and Taints (`https://v1-33.docs.kubernetes.io/docs/reference/labels-annotations-taints/`)
 
 ## 1. Overview and Lifecycle
@@ -36,6 +36,7 @@ Kubernetes distinguishes between an **explicit** `RuntimeDefault` and an **omitt
 ## 4. Relevance to Spec Generation and Policy Validation
 
 For Kubernetes manifest schema and policy-engine tests (`developing-today/code`):
+
 - Validate that `localhostProfile` is rejected whenever `type != Localhost` and required when `type == Localhost`.
 - Model the admission difference between explicit `type: RuntimeDefault` (hard requirement on node AppArmor) and omitted `appArmorProfile` (best-effort default).
 - Flag deprecated AppArmor annotations in favor of `securityContext.appArmorProfile` on clusters running Kubernetes v1.30+.

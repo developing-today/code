@@ -19,7 +19,7 @@ Gopher (RFC 1436), Gemini (gemtext over TLS), and Spartan (minimal plaintext + g
 ## 2. Architecture / Mechanics / Specification
 
 - **Gopher (TCP 70):** Request is a single CRLF-terminated selector line; responses return tab-delimited directory menus (single-char item types `0`/`1`/`7`/`9`/`i`/`h`) or raw payloads terminated by `.\r\n` for text. No TLS or headers in core RFC 1436.
-- **Gemini (TCP 1965, TLS 1.2+):** Single-line URL request (`<= 1024` bytes) followed by `<STATUS> <META>\r\n` (`1x` input, `2x` success, `3x` redirect, `4x`/`5x` temp/perm failure, `6x` client cert). `text/gemini` uses line-prefix markup (`#`, `=>`, `*`, `>`, `` ``` ``) with no inline styling or scripts.
+- **Gemini (TCP 1965, TLS 1.2+):** Single-line URL request (`<= 1024` bytes) followed by `<STATUS> <META>\r\n` (`1x` input, `2x` success, `3x` redirect, `4x`/`5x` temp/perm failure, `6x` client cert). `text/gemini` uses line-prefix markup (`#`, `=>`, `*`, `>`, ` ``` `) with no inline styling or scripts.
 - **Spartan (TCP 300, plaintext):** Single-line `host port path [length]\r\n` request with optional inline body for uploads/forms; single-line `<CODE> <META>\r\n` response (`2` OK, `3` redirect, `4`/`5` errors). Omits TLS to avoid TOFU cert management in LAN/tunneled deployments.
 
 ## 3. State of the Art & Prior Art
