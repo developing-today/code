@@ -6,6 +6,7 @@ privileged is allowed only for explicit system namespaces, and enforce
 must pin enforce-version (v1.xx) so a cluster upgrade cannot silently
 tighten or loosen admission.
 """
+
 import re
 import sys
 
@@ -34,29 +35,38 @@ def audit(namespaces, system_allowlist=()):
             continue
         if enforce == "privileged" and name not in allow:
             findings.append(
-                f"{name}: enforce=privileged outside system-namespace allowlist")
+                f"{name}: enforce=privileged outside system-namespace allowlist"
+            )
         version = labels.get(PREFIX + "enforce-version")
         if version is None:
             findings.append(f"{name}: enforce without pinned enforce-version")
         elif version == "latest":
-            findings.append(
-                f"{name}: enforce-version=latest is not a pin (use v1.xx)")
+            findings.append(f"{name}: enforce-version=latest is not a pin (use v1.xx)")
         elif not VERSION_RE.match(str(version)):
             findings.append(f"{name}: enforce-version={version!r} not of form v1.xx")
         for mode in ("audit", "warn"):
             level = labels.get(PREFIX + mode)
             if level is not None and level not in LEVELS:
                 findings.append(f"{name}: {mode}={level!r} not one of {LEVELS}")
-            if level is not None and labels.get(PREFIX + mode + "-version") is None \
-                    and version is not None:
+            if (
+                level is not None
+                and labels.get(PREFIX + mode + "-version") is None
+                and version is not None
+            ):
                 findings.append(f"{name}: {mode} set without {mode}-version pin")
     return findings
 
 
 def _self_check():
-    good = [{"name": "app", "labels": {
-        PREFIX + "enforce": "restricted",
-        PREFIX + "enforce-version": "v1.30"}}]
+    good = [
+        {
+            "name": "app",
+            "labels": {
+                PREFIX + "enforce": "restricted",
+                PREFIX + "enforce-version": "v1.30",
+            },
+        }
+    ]
     assert audit(good) == [], audit(good)
     bad = [{"name": "app", "labels": {PREFIX + "enforce": "privileged"}}]
     assert len(audit(bad)) == 2

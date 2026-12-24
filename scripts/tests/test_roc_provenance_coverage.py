@@ -15,8 +15,7 @@ def good(module, digest=DIGEST):
 
 class CoverageTests(unittest.TestCase):
     def test_full_schema2_coverage(self):
-        self.assertEqual(check_coverage(["a", "b"], [good("a"), good("b")]),
-                         ([], []))
+        self.assertEqual(check_coverage(["a", "b"], [good("a"), good("b")]), ([], []))
 
     def test_unstamped_is_violation(self):
         violations, _ = check_coverage(["a"], [])
@@ -34,13 +33,15 @@ class CoverageTests(unittest.TestCase):
     def test_missing_version_and_bad_digests(self):
         bad = Receipt("a", 2, "", "xyz", "short")
         violations, _ = check_coverage(["a"], [bad])
-        self.assertEqual(violations, ["bad-compiler-digest:a",
-                                      "bad-source-sha256:a",
-                                      "no-compiler-version:a"])
+        self.assertEqual(
+            violations,
+            ["bad-compiler-digest:a", "bad-source-sha256:a", "no-compiler-version:a"],
+        )
 
     def test_mixed_compiler_digests(self):
         violations, _ = check_coverage(
-            ["a", "b"], [good("a"), good("b", digest="c" * 64)])
+            ["a", "b"], [good("a"), good("b", digest="c" * 64)]
+        )
         self.assertEqual(violations, ["mixed-compiler-digests:2"])
 
     def test_orphan_receipt(self):

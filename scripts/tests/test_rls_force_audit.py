@@ -52,15 +52,13 @@ ALTER TABLE "fleet"."runs" FORCE ROW LEVEL SECURITY;
         self.assertIn("jobs", errors[0])
 
     def test_state_folds_across_files(self):
-        state = audit_sql(
-            "ALTER TABLE a.t ENABLE ROW LEVEL SECURITY;")
+        state = audit_sql("ALTER TABLE a.t ENABLE ROW LEVEL SECURITY;")
         audit_sql("ALTER TABLE a.t FORCE ROW LEVEL SECURITY;", state)
         errors, _ = findings(state)
         self.assertEqual(errors, [])
 
     def test_force_without_enable_is_note(self):
-        errors, notes = findings(audit_sql(
-            "ALTER TABLE a.t FORCE ROW LEVEL SECURITY;"))
+        errors, notes = findings(audit_sql("ALTER TABLE a.t FORCE ROW LEVEL SECURITY;"))
         self.assertEqual(errors, [])
         self.assertEqual(len(notes), 1, notes)
 

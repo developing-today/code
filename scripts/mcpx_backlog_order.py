@@ -61,14 +61,10 @@ def audit(issues: list[BacklogIssue], categories: set[str]) -> Audit:
                     f"#{issue.number}: blocker #{blocker} not in backlog"
                 )
         if issue.collides and not issue.collision_owner:
-            result.errors.append(
-                f"#{issue.number}: theme collision without an owner"
-            )
+            result.errors.append(f"#{issue.number}: theme collision without an owner")
     cycle = _find_cycle(issues)
     if cycle:
-        result.errors.append(
-            "blocker cycle: " + " -> ".join(f"#{n}" for n in cycle)
-        )
+        result.errors.append("blocker cycle: " + " -> ".join(f"#{n}" for n in cycle))
     return result
 
 
@@ -84,7 +80,7 @@ def _find_cycle(issues: list[BacklogIssue]) -> list[int]:
             if nxt not in graph:
                 continue
             if state.get(nxt, 0) == 1:
-                return stack[stack.index(nxt):] + [nxt]
+                return stack[stack.index(nxt) :] + [nxt]
             if state.get(nxt, 0) == 0:
                 found = visit(nxt)
                 if found:

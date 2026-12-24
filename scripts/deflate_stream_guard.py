@@ -9,6 +9,7 @@ materialising the whole output).  Overlapping LZ77 back-references
 are accounted by counting actual emitted bytes, which is exactly
 what the caps bound.
 """
+
 from __future__ import annotations
 
 import zlib
@@ -23,8 +24,8 @@ RATIO_MIN_INPUT = 1024
 class InflateCapExceeded(Exception):
     def __init__(self, kind, produced, consumed):
         super().__init__(
-            f"deflate {kind} cap exceeded: produced={produced} "
-            f"consumed={consumed}")
+            f"deflate {kind} cap exceeded: produced={produced} consumed={consumed}"
+        )
         self.kind = kind
         self.produced = produced
         self.consumed = consumed
@@ -33,8 +34,7 @@ class InflateCapExceeded(Exception):
 class InflateGuard:
     """Incremental byte accountant for a streaming inflater."""
 
-    def __init__(self, max_inflated=DEFAULT_MAX_INFLATED,
-                 max_ratio=DEFAULT_MAX_RATIO):
+    def __init__(self, max_inflated=DEFAULT_MAX_INFLATED, max_ratio=DEFAULT_MAX_RATIO):
         if max_inflated <= 0:
             raise ValueError("max_inflated must be positive")
         if max_ratio <= 1:
@@ -50,18 +50,22 @@ class InflateGuard:
         self.consumed += input_bytes
         self.produced += output_bytes
         if self.produced > self.max_inflated:
-            raise InflateCapExceeded("max-inflated", self.produced,
-                                     self.consumed)
-        if (self.consumed >= RATIO_MIN_INPUT
-                and self.produced > self.max_ratio * self.consumed):
-            raise InflateCapExceeded("expansion-ratio", self.produced,
-                                     self.consumed)
+            raise InflateCapExceeded("max-inflated", self.produced, self.consumed)
+        if (
+            self.consumed >= RATIO_MIN_INPUT
+            and self.produced > self.max_ratio * self.consumed
+        ):
+            raise InflateCapExceeded("expansion-ratio", self.produced, self.consumed)
         return self.produced
 
 
-def decompress_capped(data, max_inflated=DEFAULT_MAX_INFLATED,
-                      max_ratio=DEFAULT_MAX_RATIO, wbits=-zlib.MAX_WBITS,
-                      chunk=65536):
+def decompress_capped(
+    data,
+    max_inflated=DEFAULT_MAX_INFLATED,
+    max_ratio=DEFAULT_MAX_RATIO,
+    wbits=-zlib.MAX_WBITS,
+    chunk=65536,
+):
     """Inflate `data` under the caps; raise InflateCapExceeded early.
 
     Uses decompressobj with a bounded max_length so output is produced

@@ -92,12 +92,15 @@ class Decision:
     migration_ok: bool = True
 
 
-def discover(install: InstallRecord, candidate: Candidate,
-             owner_action: bool = True) -> Decision:
+def discover(
+    install: InstallRecord, candidate: Candidate, owner_action: bool = True
+) -> Decision:
     """Discovery verdict before any application decision."""
-    base = dict(from_identity=install.identity,
-                to_identity=candidate.identity,
-                changelog=candidate.changelog_display)
+    base = dict(
+        from_identity=install.identity,
+        to_identity=candidate.identity,
+        changelog=candidate.changelog_display,
+    )
     if install.policy not in POLICIES:
         return Decision("refuse", (f"unknown_policy:{install.policy}",), **base)
     if not owner_action:
@@ -113,8 +116,9 @@ def discover(install: InstallRecord, candidate: Candidate,
     return Decision("candidate", (), **base)
 
 
-def evaluate_update(install: InstallRecord, candidate: Candidate,
-                    owner_approval: bool = False) -> Decision:
+def evaluate_update(
+    install: InstallRecord, candidate: Candidate, owner_approval: bool = False
+) -> Decision:
     """Full envelope decision for applying ``candidate`` to ``install``."""
     found = discover(install, candidate, owner_action=True)
     if found.status != "candidate":
@@ -122,26 +126,30 @@ def evaluate_update(install: InstallRecord, candidate: Candidate,
 
     widened = tuple(sorted(candidate.capabilities - install.capabilities))
     abi_changed = candidate.abi != install.abi
-    base = dict(from_identity=install.identity,
-                to_identity=candidate.identity,
-                changelog=candidate.changelog_display,
-                capability_delta=widened,
-                abi_changed=abi_changed,
-                migration_ok=candidate.migration_ok)
+    base = dict(
+        from_identity=install.identity,
+        to_identity=candidate.identity,
+        changelog=candidate.changelog_display,
+        capability_delta=widened,
+        abi_changed=abi_changed,
+        migration_ok=candidate.migration_ok,
+    )
 
     verification = tuple(
-        name for name, ok in (
+        name
+        for name, ok in (
             ("hash", candidate.hash_ok),
             ("signature", candidate.signature_ok),
             ("abi_fit", candidate.abi_fit),
             ("provenance", candidate.provenance_ok),
-        ) if not ok
+        )
+        if not ok
     )
     if verification:
         # Import verification failure is never approval-overridable.
-        return Decision("refuse",
-                        tuple(f"verification_failed:{v}" for v in verification),
-                        **base)
+        return Decision(
+            "refuse", tuple(f"verification_failed:{v}" for v in verification), **base
+        )
 
     envelope = []
     if abi_changed:
@@ -150,8 +158,10 @@ def evaluate_update(install: InstallRecord, candidate: Candidate,
         envelope.append("capabilities_widened")
     if not candidate.migration_ok:
         envelope.append("migration_failed")
-    if install.quota_limit and \
-            install.quota_used + candidate.quota_cost > install.quota_limit:
+    if (
+        install.quota_limit
+        and install.quota_used + candidate.quota_cost > install.quota_limit
+    ):
         envelope.append("quota_exceeded")
 
     if envelope and not owner_approval:
@@ -159,8 +169,9 @@ def evaluate_update(install: InstallRecord, candidate: Candidate,
     return Decision("apply", tuple(envelope), **base)
 
 
-def apply_update(install: InstallRecord, candidate: Candidate,
-                 owner_approval: bool = False):
+def apply_update(
+    install: InstallRecord, candidate: Candidate, owner_approval: bool = False
+):
     """Return (record, decision). Refusal leaves the install untouched."""
     decision = evaluate_update(install, candidate, owner_approval)
     if decision.status != "apply":
@@ -185,10 +196,18 @@ def rollback(current: InstallRecord, previous: InstallRecord) -> InstallRecord:
 
 
 def _self_check() -> None:
-    install = InstallRecord("alice", "notes", "v1", TRACKING, "abi1",
-                            frozenset({"storage"}), 10, 100)
-    cand = Candidate("alice", "notes", "v2", "registry", abi="abi1",
-                     capabilities=frozenset({"storage"}), quota_cost=5)
+    install = InstallRecord(
+        "alice", "notes", "v1", TRACKING, "abi1", frozenset({"storage"}), 10, 100
+    )
+    cand = Candidate(
+        "alice",
+        "notes",
+        "v2",
+        "registry",
+        abi="abi1",
+        capabilities=frozenset({"storage"}),
+        quota_cost=5,
+    )
     updated, decision = apply_update(install, cand)
     assert decision.status == "apply" and updated.identity == "v2"
     assert updated.policy == TRACKING

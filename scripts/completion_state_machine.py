@@ -45,7 +45,8 @@ class Completion:
         outside = [r for r in resources if r not in self.allowlist]
         if outside:
             raise CompletionError(
-                f"resources outside the explicit allowlist: {outside}")
+                f"resources outside the explicit allowlist: {outside}"
+            )
         unknown = [e for e in effects if e not in EFFECTS]
         if unknown:
             raise CompletionError(f"effects outside the policy effect set: {unknown}")
@@ -57,7 +58,9 @@ class Completion:
         if "merge_pr" in effects and "verify_merge" not in effects:
             raise CompletionError("a merge without merge verification is refused")
         if "close_issues" in effects and "verify_closure" not in effects:
-            raise CompletionError("closing issues without closure verification is refused")
+            raise CompletionError(
+                "closing issues without closure verification is refused"
+            )
         self.effects = tuple(effects)
         self.state = "prepared"
 
@@ -88,7 +91,8 @@ class Completion:
     def abort(self) -> None:
         if self.landed:
             raise CompletionError(
-                "cannot abort after effects landed; recover forward instead")
+                "cannot abort after effects landed; recover forward instead"
+            )
         self.state = "aborted"
 
     def report(self) -> dict:
@@ -104,9 +108,16 @@ class Completion:
 
 def self_check() -> None:
     c = Completion("item-1", frozenset({"pr:1", "issue:2", "queue:3"}), ())
-    c.prepare(["pr:1", "issue:2", "queue:3"],
-              ["merge_pr", "verify_merge", "close_issues",
-               "verify_closure", "close_queue_item"])
+    c.prepare(
+        ["pr:1", "issue:2", "queue:3"],
+        [
+            "merge_pr",
+            "verify_merge",
+            "close_issues",
+            "verify_closure",
+            "close_queue_item",
+        ],
+    )
     calls: list[str] = []
 
     def flaky(effect: str) -> None:

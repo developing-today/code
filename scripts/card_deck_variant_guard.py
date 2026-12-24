@@ -50,9 +50,9 @@ def check_deck(variant, cards, ranks, suits):
 def check_burn_sort(deck, burned, remaining, sorted_deck):
     """Burn takes from the top in order; sort is a permutation."""
     findings = []
-    if list(deck[:len(burned)]) != list(burned):
+    if list(deck[: len(burned)]) != list(burned):
         findings.append("burn-not-from-top")
-    if list(deck[len(burned):]) != list(remaining):
+    if list(deck[len(burned) :]) != list(remaining):
         findings.append("remaining-not-deck-tail")
     if sorted(sorted_deck) != sorted(deck):
         findings.append("sort-not-a-permutation")

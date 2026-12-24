@@ -538,12 +538,13 @@ pub fn acknowledge(store: &Path, version: Option<u32>, at: Rfc3339) -> Result<Ac
         )
     })?;
     if let Some(v) = version
-        && v != staged.version {
-            return Err(CertError::usage(format!(
-                "acknowledge names version {v} but the staged version is {}",
-                staged.version
-            )));
-        }
+        && v != staged.version
+    {
+        return Err(CertError::usage(format!(
+            "acknowledge names version {v} but the staged version is {}",
+            staged.version
+        )));
+    }
     // The ack binds what is installed *now*, verified fresh.
     verify_installed(store, &staged)?;
     if let Some(existing) = state
@@ -576,12 +577,13 @@ pub fn activate(store: &Path, version: Option<u32>) -> Result<VersionRef> {
         )
     })?;
     if let Some(v) = version
-        && v != staged.version {
-            return Err(CertError::usage(format!(
-                "activate names version {v} but the staged version is {}",
-                staged.version
-            )));
-        }
+        && v != staged.version
+    {
+        return Err(CertError::usage(format!(
+            "activate names version {v} but the staged version is {}",
+            staged.version
+        )));
+    }
     let acked = state
         .acks
         .iter()

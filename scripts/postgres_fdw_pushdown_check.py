@@ -39,9 +39,9 @@ def parse_explain(plan_text):
             current = {"node": stripped, "remote_sql": None}
             scans.append(current)
         elif stripped.startswith("Remote SQL:") and current is not None:
-            current["remote_sql"] = stripped[len("Remote SQL:"):].strip()
+            current["remote_sql"] = stripped[len("Remote SQL:") :].strip()
         elif stripped.startswith("Filter:"):
-            local_filters.append(stripped[len("Filter:"):].strip())
+            local_filters.append(stripped[len("Filter:") :].strip())
             current = None
     return {"foreign_scans": scans, "local_filters": local_filters}
 
@@ -50,56 +50,67 @@ def pushdown_report(plan_text, expected_quals=()):
     parsed = parse_explain(plan_text)
     findings = []
     if not parsed["foreign_scans"]:
-        findings.append({"code": "no-foreign-scan",
-                         "detail": "plan has no Foreign Scan node"})
+        findings.append(
+            {"code": "no-foreign-scan", "detail": "plan has no Foreign Scan node"}
+        )
     for scan in parsed["foreign_scans"]:
         if not scan["remote_sql"]:
-            findings.append({"code": "missing-remote-sql",
-                             "detail": scan["node"]})
-    remote = " ".join(s["remote_sql"] or ""
-                      for s in parsed["foreign_scans"])
+            findings.append({"code": "missing-remote-sql", "detail": scan["node"]})
+    remote = " ".join(s["remote_sql"] or "" for s in parsed["foreign_scans"])
     for qual in expected_quals:
         if qual not in remote:
-            findings.append({"code": "qual-not-pushed",
-                             "detail": qual})
+            findings.append({"code": "qual-not-pushed", "detail": qual})
     for filt in parsed["local_filters"]:
-        findings.append({"code": "local-filter",
-                         "detail": f"Filter above scan did not push "
-                                   f"down: {filt}"})
-    return {"valid": not findings, "findings": findings,
-            "parsed": parsed}
+        findings.append(
+            {
+                "code": "local-filter",
+                "detail": f"Filter above scan did not push down: {filt}",
+            }
+        )
+    return {"valid": not findings, "findings": findings, "parsed": parsed}
 
 
-def validate_options(options, *, partitioned=False, children=1,
-                     has_returning=False, has_before_row_trigger=False):
+def validate_options(
+    options,
+    *,
+    partitioned=False,
+    children=1,
+    has_returning=False,
+    has_before_row_trigger=False,
+):
     findings = []
     fetch = options.get("fetch_size", 100)
     if not isinstance(fetch, int) or fetch < 1:
-        findings.append({"code": "bad-fetch-size",
-                         "detail": f"fetch_size={fetch!r}"})
+        findings.append({"code": "bad-fetch-size", "detail": f"fetch_size={fetch!r}"})
     batch = options.get("batch_size", 1)
     if not isinstance(batch, int) or batch < 1:
-        findings.append({"code": "bad-batch-size",
-                         "detail": f"batch_size={batch!r}"})
+        findings.append({"code": "bad-batch-size", "detail": f"batch_size={batch!r}"})
     elif batch > 1 and (has_returning or has_before_row_trigger):
-        findings.append({"code": "batch-size-ignored",
-                         "detail": "batch_size is ignored with "
-                                   "RETURNING or BEFORE ROW triggers"})
+        findings.append(
+            {
+                "code": "batch-size-ignored",
+                "detail": "batch_size is ignored with RETURNING or BEFORE ROW triggers",
+            }
+        )
     if options.get("async_capable"):
         if not partitioned or children < 2:
-            findings.append({"code": "async-without-partition",
-                             "detail": "async_capable needs a "
-                                       "partitioned foreign table "
-                                       "with >=2 children"})
+            findings.append(
+                {
+                    "code": "async-without-partition",
+                    "detail": "async_capable needs a "
+                    "partitioned foreign table "
+                    "with >=2 children",
+                }
+            )
     return {"valid": not findings, "findings": findings}
 
 
 def self_check():
-    plan = ("Foreign Scan on ft\n"
-            "  Remote SQL: SELECT id FROM t WHERE id > 10")
+    plan = "Foreign Scan on ft\n  Remote SQL: SELECT id FROM t WHERE id > 10"
     assert pushdown_report(plan, ["id > 10"])["valid"]
-    assert validate_options({"fetch_size": 500, "async_capable": True},
-                            partitioned=True, children=4)["valid"]
+    assert validate_options(
+        {"fetch_size": 500, "async_capable": True}, partitioned=True, children=4
+    )["valid"]
     print("postgres_fdw_pushdown_check self-check ok")
 
 

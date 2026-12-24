@@ -53,14 +53,15 @@ refresh_token="$(secret google.backup-0x111dev.refresh-token)"
 # the token is fixed for this process, so the mint happens every run).
 access_token="$(curl -s --max-time 30 -X POST \
   -d "client_id=$client_id&client_secret=$client_secret&refresh_token=$refresh_token&grant_type=refresh_token" \
-  https://oauth2.googleapis.com/token \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
+  https://oauth2.googleapis.com/token |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
 [[ -n $access_token ]] || {
   echo "github-backup-drive: Drive token exchange failed" >&2
   exit 1
 }
 expiry="$(date -u -d '+3500 seconds' +%Y-%m-%dT%H:%M:%SZ)"
-token_json="$(python3 - "$access_token" "$refresh_token" "$expiry" <<'PYEOF'
+token_json="$(
+  python3 - "$access_token" "$refresh_token" "$expiry" <<'PYEOF'
 import json, sys
 print(json.dumps({
     "access_token": sys.argv[1],

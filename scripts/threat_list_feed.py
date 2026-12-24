@@ -17,12 +17,21 @@ and can override locally. Pure policy core:
 Signature verification and transport remain host wiring on #22169;
 here `signed` is the caller's verified-signature attestation.
 """
+
 import sys
 
-REASON_CODES = frozenset({
-    "spam", "phishing", "malware", "impersonation", "harassment",
-    "scam", "compromised", "policy",
-})
+REASON_CODES = frozenset(
+    {
+        "spam",
+        "phishing",
+        "malware",
+        "impersonation",
+        "harassment",
+        "scam",
+        "compromised",
+        "policy",
+    }
+)
 
 
 def canonical_subject(subject):
@@ -67,7 +76,8 @@ class Feed:
         if base_version != self.version:
             raise ValueError(
                 "delta base %r != current %r (gap or replay)"
-                % (base_version, self.version))
+                % (base_version, self.version)
+            )
         if not isinstance(new_version, int) or new_version <= self.version:
             raise ValueError("delta version must advance monotonically")
         entries = dict(self.entries)

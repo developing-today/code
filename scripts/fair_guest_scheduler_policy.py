@@ -11,6 +11,7 @@ repetitions, median victim p99 at or under 1.10x the
 equivalent-work baseline.  Pure decision core; Tokio wiring
 stays with the umbrella.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -22,8 +23,8 @@ MIN_REPETITIONS = 5
 
 @dataclass
 class Scheduler:
-    quantum: int                       # fuel per world per round
-    attained: dict = field(default_factory=dict)   # world -> fuel served
+    quantum: int  # fuel per world per round
+    attained: dict = field(default_factory=dict)  # world -> fuel served
     runnable: set = field(default_factory=set)
 
     def admit(self, world: str) -> None:
@@ -79,14 +80,15 @@ def oracle_verdict(victim_p99_ratios) -> tuple:
 
 def _self_check() -> None:
     s = Scheduler(quantum=100)
-    s.admit("spinner"); s.admit("victim")
+    s.admit("spinner")
+    s.admit("victim")
     order = []
     for _ in range(4):
         w = s.next_world()
         order.append(w)
         assert s.serve(w, 10_000) == 100  # cut at quantum
     assert order.count("victim") == 2 and order.count("spinner") == 2
-    assert oracle_verdict([1.288])[0] is False       # one rep: no verdict
+    assert oracle_verdict([1.288])[0] is False  # one rep: no verdict
     assert oracle_verdict([1.02, 1.05, 1.01, 1.09, 1.03])[0] is True
     assert oracle_verdict([27.859] * 5)[0] is False  # respawn spinner profile
     print("fair_guest_scheduler_policy self-check ok")

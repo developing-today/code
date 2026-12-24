@@ -55,25 +55,45 @@ class OpenClawJobContractTest(unittest.TestCase):
         self.assertEqual(len(findings), 2)
 
     def test_failed_result_may_have_no_artifact_but_fields_present(self):
-        self.assertEqual(validate_result_packet(result(outcome="failed", artifacts=[])), [])
+        self.assertEqual(
+            validate_result_packet(result(outcome="failed", artifacts=[])), []
+        )
 
     def test_rollout_order_and_volume_gate(self):
-        self.assertFalse(rollout_decision("small_implementation", {"read_only_investigation"})["allowed"])
-        self.assertFalse(rollout_decision(
-            "design_review", {"read_only_investigation"}, grow_volume=True,
-            review_accepted_rate=0.5)["allowed"])
-        self.assertTrue(rollout_decision(
-            "design_review", {"read_only_investigation"}, grow_volume=True,
-            review_accepted_rate=0.9)["allowed"])
+        self.assertFalse(
+            rollout_decision("small_implementation", {"read_only_investigation"})[
+                "allowed"
+            ]
+        )
+        self.assertFalse(
+            rollout_decision(
+                "design_review",
+                {"read_only_investigation"},
+                grow_volume=True,
+                review_accepted_rate=0.5,
+            )["allowed"]
+        )
+        self.assertTrue(
+            rollout_decision(
+                "design_review",
+                {"read_only_investigation"},
+                grow_volume=True,
+                review_accepted_rate=0.9,
+            )["allowed"]
+        )
 
     def test_comparison_requires_five_complete_and_baseline(self):
         incomplete = result(tokens_used=None)
         report = compare_runs([result()] * 4 + [incomplete], [result()])
         self.assertFalse(report["recommendation_ready"])
         self.assertEqual(report["incomplete_openclaw_jobs"], 1)
-        report = compare_runs([result()] * 5, [result(tokens_used=200, wall_time_seconds=20)])
+        report = compare_runs(
+            [result()] * 5, [result(tokens_used=200, wall_time_seconds=20)]
+        )
         self.assertTrue(report["recommendation_ready"])
-        self.assertTrue(report["classes"]["read_only_investigation"]["recommend_openclaw_default"])
+        self.assertTrue(
+            report["classes"]["read_only_investigation"]["recommend_openclaw_default"]
+        )
 
 
 if __name__ == "__main__":

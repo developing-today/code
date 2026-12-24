@@ -7,6 +7,7 @@ is-default-class), a valid deletionPolicy, and Retain on
 backup/disaster-recovery classes so deleting a VolumeSnapshot cannot
 destroy the backup content.
 """
+
 from __future__ import annotations
 
 DEFAULT_ANNOTATION = "snapshot.storage.kubernetes.io/is-default-class"
@@ -40,7 +41,9 @@ def lint(classes) -> list[str]:
             driver = ""
         policy = cls.get("deletionPolicy")
         if policy not in ("Delete", "Retain"):
-            errors.append(f"{name}: deletionPolicy must be Delete or Retain, got {policy!r}")
+            errors.append(
+                f"{name}: deletionPolicy must be Delete or Retain, got {policy!r}"
+            )
         elif _is_backup_class(cls) and policy != "Retain":
             errors.append(f"{name}: backup/DR class must use deletionPolicy: Retain")
         annotations = meta.get("annotations") or {}
@@ -51,16 +54,24 @@ def lint(classes) -> list[str]:
             if driver in defaults:
                 errors.append(
                     f"driver {driver}: multiple default VolumeSnapshotClasses "
-                    f"({defaults[driver]}, {name})")
+                    f"({defaults[driver]}, {name})"
+                )
             else:
                 defaults[driver] = name
     return errors
 
 
 def _self_check() -> None:
-    good = [{"metadata": {"name": "backup-retain",
-                          "annotations": {DEFAULT_ANNOTATION: "true"}},
-             "driver": "ebs.csi.aws.com", "deletionPolicy": "Retain"}]
+    good = [
+        {
+            "metadata": {
+                "name": "backup-retain",
+                "annotations": {DEFAULT_ANNOTATION: "true"},
+            },
+            "driver": "ebs.csi.aws.com",
+            "deletionPolicy": "Retain",
+        }
+    ]
     assert lint(good) == []
     print("k8s_volumesnapshotclass_lint self-check ok")
 

@@ -454,7 +454,8 @@ dialog {
   border: 1px solid var(--border);
   border-radius: 18px;
   width: min(94%, 760px);
-  padding: max(clamp(16px, 3vw, 30px), env(safe-area-inset-top)) max(clamp(16px, 3vw, 30px), env(safe-area-inset-right)) max(clamp(16px, 3vw, 30px), env(safe-area-inset-bottom)) max(clamp(16px, 3vw, 30px), env(safe-area-inset-left));
+  padding: max(clamp(16px, 3vw, 30px), env(safe-area-inset-top)) max(clamp(16px, 3vw, 30px), env(safe-area-inset-right))
+    max(clamp(16px, 3vw, 30px), env(safe-area-inset-bottom)) max(clamp(16px, 3vw, 30px), env(safe-area-inset-left));
   overflow-wrap: anywhere;
 }
 .actions.account-choices {
@@ -1947,7 +1948,9 @@ header button,
 }
 .match-badge {
   display: inline-block;
-  font: 700 calc(1.5rem * var(--id-code-scale, 1)) var(--id-code-font, ui-monospace), monospace;
+  font:
+    700 calc(1.5rem * var(--id-code-scale, 1)) var(--id-code-font, ui-monospace),
+    monospace;
   letter-spacing: 0.16em;
   padding: 0.45rem 0.9rem;
   border-radius: 12px;

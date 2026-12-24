@@ -18,7 +18,7 @@ def evaluate(state):
     """Keys: priority, broker_accepted, claimed_after_lower_band,
     waiting_lower_band (int)."""
     priority = state.get("priority")
-    if (not isinstance(priority, int) or isinstance(priority, bool)):
+    if not isinstance(priority, int) or isinstance(priority, bool):
         return ["malformed-priority"]
     findings = []
     in_range = PRIORITY_MIN <= priority <= PRIORITY_MAX
@@ -28,18 +28,26 @@ def evaluate(state):
         findings.append("out-of-range-priority-accepted")
     if not in_range and not state.get("broker_accepted"):
         findings.append("priority-out-of-range")
-    if (priority <= EXPEDITE_MAX and state.get("claimed_after_lower_band")
-            and (state.get("waiting_lower_band") or 0) > 0):
+    if (
+        priority <= EXPEDITE_MAX
+        and state.get("claimed_after_lower_band")
+        and (state.get("waiting_lower_band") or 0) > 0
+    ):
         findings.append("expedite-claimed-after-lower-band")
     return findings
 
 
 def _self_check():
-    base = {"priority": 15, "broker_accepted": True,
-            "claimed_after_lower_band": False, "waiting_lower_band": 0}
+    base = {
+        "priority": 15,
+        "broker_accepted": True,
+        "claimed_after_lower_band": False,
+        "waiting_lower_band": 0,
+    }
     assert evaluate(base) == []
     assert evaluate({**base, "broker_accepted": False}) == [
-        "in-range-priority-rejected-scale-drift"]
+        "in-range-priority-rejected-scale-drift"
+    ]
     print("queue_priority_claim_guard self-check ok")
 
 

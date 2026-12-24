@@ -7,12 +7,13 @@ core estimates CPU/latency from measured throughput, bounds range
 verification to sub-chunk leaves, and refuses strategies that cannot
 fit the cap. Wasm/native wiring stays on #27756.
 """
+
 from __future__ import annotations
 import math
 from dataclasses import dataclass
 
 WORKER_CPU_CAP_S = 30.0
-MIB = 1024 ** 2
+MIB = 1024**2
 MAX_LEAF_BYTES = 64 * 1024
 MIN_LEAF_BYTES = 8 * 1024
 
@@ -30,17 +31,26 @@ def cpu_seconds(total_bytes: int, mib_per_second: float) -> float:
     return (total_bytes / MIB) / mib_per_second
 
 
-def assess_stream(total_bytes: int, mib_per_second: float, *,
-                  cap_s: float = WORKER_CPU_CAP_S,
-                  direct_to_r2: bool = False) -> Assessment:
+def assess_stream(
+    total_bytes: int,
+    mib_per_second: float,
+    *,
+    cap_s: float = WORKER_CPU_CAP_S,
+    direct_to_r2: bool = False,
+) -> Assessment:
     """Direct-to-R2 multipart consumes zero Worker CPU for the transfer."""
     if direct_to_r2:
         return Assessment(ok=True, cpu_seconds=0.0)
     secs = cpu_seconds(total_bytes, mib_per_second)
     if secs > cap_s:
-        return Assessment(False, secs, (
-            f"{secs:.1f}s exceeds Worker CPU cap {cap_s:.0f}s; use "
-            "Wasm-SIMD/native digest or direct-to-R2 upload",))
+        return Assessment(
+            False,
+            secs,
+            (
+                f"{secs:.1f}s exceeds Worker CPU cap {cap_s:.0f}s; use "
+                "Wasm-SIMD/native digest or direct-to-R2 upload",
+            ),
+        )
     return Assessment(True, secs)
 
 
@@ -54,10 +64,10 @@ def range_verify_bytes(range_len: int, leaf_bytes: int) -> int:
     return math.ceil(range_len / leaf_bytes) * leaf_bytes
 
 
-def range_latency_ms(range_len: int, leaf_bytes: int,
-                     mib_per_second: float) -> float:
-    return cpu_seconds(range_verify_bytes(range_len, leaf_bytes),
-                       mib_per_second) * 1000.0
+def range_latency_ms(range_len: int, leaf_bytes: int, mib_per_second: float) -> float:
+    return (
+        cpu_seconds(range_verify_bytes(range_len, leaf_bytes), mib_per_second) * 1000.0
+    )
 
 
 def choose_leaf(total_bytes: int, max_leaves: int = 1 << 20) -> int:

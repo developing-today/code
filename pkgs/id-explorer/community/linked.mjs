@@ -51,7 +51,7 @@ export function linkTools(app, forum) {
     if (!connected()) return;
     try {
       const href = discussionURL(input.value,forum);
-      status.replaceChildren(link("Go to discussion ↗",href));
+      status.replaceChildren(link("Go to discussion",href));
       location.assign(href);
     } catch (error) { status.textContent = error.message; }
   };
@@ -251,7 +251,7 @@ export function preview(source,conversationURL,contentURL,byline) {
   const block = el("blockquote",null,{class:"source"});
   const pack = source.room === "connections";
   const href = pack ? contentURL({id:source.id,object:{kind:"pack"}}) : conversationURL(source.room,source.id,undefined,source.target);
-  block.append(link("From #"+source.room+" ↗",href),
+  block.append(link("From #"+source.room+(isCrossOrigin(href)?" ↗":""),href),
     byline?.(source.actor) ?? el("bdi","Member"));
   if (source.text) block.append(el("div",Array.from(source.text).slice(0,360).join(""),{dir:"auto"}));
   else block.append(el("div",source.object?.label || "Open original for full content"));

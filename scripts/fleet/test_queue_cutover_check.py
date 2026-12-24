@@ -68,8 +68,13 @@ class TimerEvidence(unittest.TestCase):
     def test_oracle_malformed_detail_is_failed_tick_not_crash(self):
         # #30093: malformed/non-object detail JSON must fail the
         # series by name, not raise out of evidence().
-        for bad in ("not json", "[]", '"text"', '{"repos": []}',
-                    '{"repos": {"developing-today/code": "x"}}'):
+        for bad in (
+            "not json",
+            "[]",
+            '"text"',
+            '{"repos": []}',
+            '{"repos": {"developing-today/code": "x"}}',
+        ):
             self.db.execute("UPDATE events SET detail=? WHERE id=3", (bad,))
             self.assertFalse(self.series(), bad)
 
@@ -123,8 +128,6 @@ class FailureSummary(unittest.TestCase):
         self.assertIn("events=3", summary)
 
     def test_no_events_report(self):
-        summary = check.failure_summary(
-            {"recent_timer_series": False, "events": 0}
-        )
+        summary = check.failure_summary({"recent_timer_series": False, "events": 0})
         self.assertIn("cadence, systemd, writes, watermarks, heads", summary)
         self.assertIn("no refresh events", summary)

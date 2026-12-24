@@ -128,6 +128,14 @@ const courses = [
   ["windward","Windward","Sailboat racing through a buoy course. Trim your sail in shifting winds and beat your best time."],
   ["skyline-roll","Skyline Roll","Roll a ball along a twisting sky road, jump gaps and land cleanly on three elevated tracks."],
 ];
+// Runtime Store catalog seeds (zero duplicates, zero hidden by default):
+//   packaged.json (376: 375 pkgs/id/apps/*/app.toml + notes-wall)
+//     -> 14 everyday tools are added directly below; the other 362 enter via bundled.mjs
+//   + 13 web-native app seeds (10 direct below + garden, driftline, super in bundled.mjs)
+//   + 16 platform seeds (web-wasm below + 15 from platforms/listings.mjs in bundled.mjs)
+//   = 405 visible listings on /try/store/api (389 kind:"app" + 16 kind:"platform").
+// Store UI (#all-apps) displays entries().length (all visible listings, not packaged.json alone).
+// discoverCatalog() also appends POOL_FIXTURES (super-backroom-pool) when includeFixtures=true (= 406).
 const seeds = [
   ["flight", "Flight Simulator", "Steer live flocks of birds. Drag their starting points, route or orbit centers, and save your flight. Open Flight Recorder for playback.", "/try/flight/", "Simulation enthusiasts", ["Canvas"], "/try/flight.download"],
   ...courses.map(([id,title,description])=>[id,title,description,"/try/live/races/?game="+id,"Arcade racers",["Canvas"],null]),

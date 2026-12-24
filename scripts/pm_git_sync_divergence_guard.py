@@ -8,10 +8,15 @@ or reset; a dirty tree blocks fast-forward; another worktree holding the
 branch blocks checkout. Unknown counts fail closed.
 """
 
+
 def decide(ahead, behind, dirty=False, branch_held_elsewhere=False):
     """Return (action, findings)."""
-    if not isinstance(ahead, int) or not isinstance(behind, int) \
-            or ahead < 0 or behind < 0:
+    if (
+        not isinstance(ahead, int)
+        or not isinstance(behind, int)
+        or ahead < 0
+        or behind < 0
+    ):
         return "refuse", ["unknown-divergence-counts"]
     findings = []
     if ahead and behind:
@@ -31,10 +36,12 @@ def decide(ahead, behind, dirty=False, branch_held_elsewhere=False):
         return "noop", ["dirty-tree"]
     return "noop", []
 
+
 def _self_check():
     assert decide(0, 3) == ("fast-forward", [])
     assert decide(2, 2)[0] == "alert-diverged"
     print("pm_git_sync_divergence_guard self-check ok")
+
 
 if __name__ == "__main__":
     _self_check()

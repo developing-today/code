@@ -43,13 +43,19 @@ def _check_instance(name, definition, errors, warnings):
             f"{name}: both limit_mib and limit_percentage set; exactly one "
             "limit form is allowed (#25576)"
         )
-    if spike_mib is not None and limit_mib is not None \
-            and float(spike_mib) >= float(limit_mib):
+    if (
+        spike_mib is not None
+        and limit_mib is not None
+        and float(spike_mib) >= float(limit_mib)
+    ):
         errors.append(
             f"{name}: spike_limit_mib {spike_mib} must be < limit_mib {limit_mib}"
         )
-    if spike_pct is not None and limit_pct is not None \
-            and float(spike_pct) >= float(limit_pct):
+    if (
+        spike_pct is not None
+        and limit_pct is not None
+        and float(spike_pct) >= float(limit_pct)
+    ):
         errors.append(
             f"{name}: spike_limit_percentage {spike_pct} must be < "
             f"limit_percentage {limit_pct}"
@@ -132,8 +138,13 @@ def validate_config(config):
 
 def _self_check():
     config = {
-        "processors": {"memory_limiter": {
-            "check_interval": "1s", "limit_mib": 1500, "spike_limit_mib": 300}},
+        "processors": {
+            "memory_limiter": {
+                "check_interval": "1s",
+                "limit_mib": 1500,
+                "spike_limit_mib": 300,
+            }
+        },
         "service": {"pipelines": {"traces": {"processors": ["memory_limiter"]}}},
         "alert_rules": ["otelcol_processor_refused_spans > 0"],
     }

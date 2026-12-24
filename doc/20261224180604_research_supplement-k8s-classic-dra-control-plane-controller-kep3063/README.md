@@ -16,8 +16,8 @@ KEP-3063 originally introduced Dynamic Resource Allocation (DRA) in Kubernetes 1
 
 1. **Claim creation**: A user creates a `Pod` referencing a `ResourceClaim` or `ResourceClaimTemplate` (linked to a `ResourceClass`, optionally pre-filtering nodes via `ResourceClass.SuitableNodes`).
 2. **Immediate vs. Delayed allocation**:
-   - *Immediate*: The resource driver controller adds a finalizer to `ResourceClaim`, allocates the hardware, and populates `claim.status.allocation`.
-   - *Delayed*: The scheduler creates a `PodSchedulingContext` with `spec.potentialNodes` and `spec.selectedNode`; the driver either allocates and sets `claim.status.allocation` + `claim.status.reservedFor` or reports `unsuitableNodes` in `PodSchedulingContext.status`.
+   - _Immediate_: The resource driver controller adds a finalizer to `ResourceClaim`, allocates the hardware, and populates `claim.status.allocation`.
+   - _Delayed_: The scheduler creates a `PodSchedulingContext` with `spec.potentialNodes` and `spec.selectedNode`; the driver either allocates and sets `claim.status.allocation` + `claim.status.reservedFor` or reports `unsuitableNodes` in `PodSchedulingContext.status`.
 3. **Node preparation & CDI**: Once bound, the kubelet verifies the claim is reserved for the pod (refusing startup if not), invokes the node DRA driver to prepare the resource, and passes CDI device references into the container runtime.
 4. **Teardown**: On pod termination/deletion, the kubelet unprepares the resource; when `claim.deletionTimestamp` is set and `claim.status.reservedFor` is empty, the driver deallocates and clears its finalizer.
 

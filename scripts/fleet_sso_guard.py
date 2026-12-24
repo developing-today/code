@@ -6,6 +6,7 @@ now; the devtoday OIDC provider carries basic roles; account linking
 joins doors to one account only with proof of both sides — never by
 email match alone — and a linked door never widens the allowlist.
 """
+
 from __future__ import annotations
 
 PROVIDERS = ("github", "google", "microsoft")
@@ -45,11 +46,15 @@ def audit(record: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    good = {"external_login": {"providers": list(PROVIDERS),
-                               "allowlist": ["drew"]},
-            "devtoday_idp": {"oidc_provider": True, "roles": list(ROLES),
-                             "sso_button": True},
-            "account_linking": {"one_account": True, "proof_both_sides": True}}
+    good = {
+        "external_login": {"providers": list(PROVIDERS), "allowlist": ["drew"]},
+        "devtoday_idp": {
+            "oidc_provider": True,
+            "roles": list(ROLES),
+            "sso_button": True,
+        },
+        "account_linking": {"one_account": True, "proof_both_sides": True},
+    }
     assert audit(good) == [], audit(good)
     print("fleet_sso_guard self-check OK")
 

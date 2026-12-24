@@ -7,18 +7,26 @@ same key with a different payload is a conflict, never a second
 effect. In-progress claims carry a fencing token so a stale worker
 cannot finalise over a newer claim. Receipts expire explicitly.
 """
+
 from __future__ import annotations
 import hashlib, json
 from dataclasses import dataclass, field
+
 
 def digest(payload) -> str:
     canon = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canon.encode()).hexdigest()
 
+
 @dataclass
 class Receipt:
-    key: str; payload_digest: str; state: str  # in-progress|done
-    result: object = None; fence: int = 1; expires: float = 0.0
+    key: str
+    payload_digest: str
+    state: str  # in-progress|done
+    result: object = None
+    fence: int = 1
+    expires: float = 0.0
+
 
 @dataclass
 class Ledger:
@@ -32,7 +40,8 @@ class Ledger:
         d = digest(payload)
         r = self.receipts.get(key)
         if r is not None and r.expires and now >= r.expires:
-            del self.receipts[key]; r = None
+            del self.receipts[key]
+            r = None
         if r is None:
             r = Receipt(key, d, "in-progress", expires=now + self.ttl_s)
             self.receipts[key] = r
@@ -47,7 +56,7 @@ class Ledger:
         if r is None or r.fence != fence:
             return ("refused", r)
         if r.state == "done":
-            return ("replay", r)      # result is immutable once done
+            return ("replay", r)  # result is immutable once done
         r.state, r.result = "done", result
         return ("done", r)
 
@@ -57,14 +66,21 @@ class Ledger:
         if r is None or r.state == "done":
             return ("refused", r)
         if now < r.expires - self.ttl_s + stale_after_s:
-            return ("refused", r)     # not stale yet
+            return ("refused", r)  # not stale yet
         r.fence += 1
         return ("reclaimed", r)
 
+
 def receipt_view(r):
     """Stable wire shape: same receipt, same bytes, every replay."""
-    return {"key": r.key, "digest": r.payload_digest, "state": r.state,
-            "result": r.result, "fence": r.fence}
+    return {
+        "key": r.key,
+        "digest": r.payload_digest,
+        "state": r.state,
+        "result": r.result,
+        "fence": r.fence,
+    }
+
 
 if __name__ == "__main__":
     led = Ledger()

@@ -6,6 +6,7 @@ not a completed implementation epic; urgency and importance stay
 separate; boosts expire to re-triage; ordering is a stable total
 order with deterministic ties; the Project projection has one writer.
 """
+
 from __future__ import annotations
 
 TRACKS = ("track_a_priority_dispatch", "track_b_lifecycle")
@@ -17,8 +18,9 @@ def audit(record: dict) -> list[str]:
     for t in TRACKS:
         if not tracks.get(t, {}).get("preserved"):
             findings.append(f"{t}: not preserved in full")
-        if tracks.get(t, {}).get("design_complete") and \
-                not tracks.get(t, {}).get("implementation_children"):
+        if tracks.get(t, {}).get("design_complete") and not tracks.get(t, {}).get(
+            "implementation_children"
+        ):
             findings.append(f"{t}: design complete but no implementation children")
     if record.get("epic_closed_on_design_pass"):
         findings.append("epic closed on design pass — implementation gates still open")
@@ -42,20 +44,32 @@ def audit(record: dict) -> list[str]:
     for child in record.get("implementation_children") or []:
         if not child.get("linked") or not child.get("testable_gate"):
             findings.append(
-                f"child #{child.get('number', '?')}: not linked with a testable gate")
+                f"child #{child.get('number', '?')}: not linked with a testable gate"
+            )
     return findings
 
 
 def _self_check() -> None:
-    good = {"tracks": {t: {"preserved": True, "design_complete": True,
-                           "implementation_children": [1]} for t in TRACKS},
-            "boosts": [{"name": "deadline", "expiry": "2027-01-01"}],
-            "ordering": {"stable_total_order": True, "deterministic_ties": True,
-                         "band_hysteresis": True},
-            "projection": {"writers": 1,
-                           "authenticated_label_normalization": True},
-            "implementation_children": [{"number": 1, "linked": True,
-                                         "testable_gate": "tests pass"}]}
+    good = {
+        "tracks": {
+            t: {
+                "preserved": True,
+                "design_complete": True,
+                "implementation_children": [1],
+            }
+            for t in TRACKS
+        },
+        "boosts": [{"name": "deadline", "expiry": "2027-01-01"}],
+        "ordering": {
+            "stable_total_order": True,
+            "deterministic_ties": True,
+            "band_hysteresis": True,
+        },
+        "projection": {"writers": 1, "authenticated_label_normalization": True},
+        "implementation_children": [
+            {"number": 1, "linked": True, "testable_gate": "tests pass"}
+        ],
+    }
     assert audit(good) == [], audit(good)
     print("pm_orchestration_mill_guard self-check OK")
 

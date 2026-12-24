@@ -36,9 +36,13 @@ class WorldLifecyclePlanTest(unittest.TestCase):
         self.assertTrue(plan["idempotent"])
 
     def test_tombstone_preserves_referenced_blobs(self):
-        plan = plan_tombstone({
-            "world_id": "w1", "blob_ids": ["a", "b", "c"],
-            "referenced_blob_ids": ["b"]})
+        plan = plan_tombstone(
+            {
+                "world_id": "w1",
+                "blob_ids": ["a", "b", "c"],
+                "referenced_blob_ids": ["b"],
+            }
+        )
         self.assertEqual(plan["retain_blob_ids"], ["b"])
         self.assertEqual(plan["reclaimable_blob_ids"], ["a", "c"])
         self.assertIn("fence_writers", plan["actions"])
@@ -61,17 +65,26 @@ class WorldLifecyclePlanTest(unittest.TestCase):
         self.assertTrue(any("new world ID" in item for item in findings))
 
     def test_source_tombstone_requires_discovery_switch(self):
-        findings = validate_migration(state(
-            phase="source_tombstoned", import_verified=True,
-            source_authoritative=False, source_serving=False,
-            target_serving=True, discovery_switched=False))
+        findings = validate_migration(
+            state(
+                phase="source_tombstoned",
+                import_verified=True,
+                source_authoritative=False,
+                source_serving=False,
+                target_serving=True,
+                discovery_switched=False,
+            )
+        )
         self.assertTrue(any("discovery" in item for item in findings))
 
     def test_name_reuse_and_deletion_race(self):
         tombstone = {"world_id": "old", "tombstoned": True}
         self.assertTrue(name_reuse_decision(tombstone, {"world_id": "new"})["allowed"])
-        self.assertFalse(name_reuse_decision(
-            tombstone, {"world_id": "new", "memberships": ["u1"]})["allowed"])
+        self.assertFalse(
+            name_reuse_decision(tombstone, {"world_id": "new", "memberships": ["u1"]})[
+                "allowed"
+            ]
+        )
         race = deletion_race_decision(live_reference_count=1, import_in_progress=False)
         self.assertTrue(race["preserve_referenced_blobs"])
         self.assertFalse(race["reclaim_blobs_now"])

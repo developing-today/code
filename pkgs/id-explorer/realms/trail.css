@@ -10,8 +10,7 @@
   --line: var(--id-border, #2d4157);
   --surface: var(--id-panel, #142334);
   --mono: var(--id-code-font, ui-monospace, "Cascadia Code", monospace);
-  font:
-    16px / 1.45 var(--id-font, system-ui, sans-serif);
+  font: 16px / 1.45 var(--id-font, system-ui, sans-serif);
   background: var(--id-bg, #0a131e);
   color: var(--id-text, #f2f5fc);
 }
@@ -28,11 +27,8 @@ p {
 body {
   min-height: 100vh;
   min-height: 100dvh;
-  padding:
-    max(0px, env(safe-area-inset-top, 0px))
-    max(0px, env(safe-area-inset-right, 0px))
-    max(0px, env(safe-area-inset-bottom, 0px))
-    max(0px, env(safe-area-inset-left, 0px));
+  padding: max(0px, env(safe-area-inset-top, 0px)) max(0px, env(safe-area-inset-right, 0px))
+    max(0px, env(safe-area-inset-bottom, 0px)) max(0px, env(safe-area-inset-left, 0px));
   background: radial-gradient(ellipse 80% 52% at 30% 0%, #142f37, transparent);
 }
 header {

@@ -3,13 +3,21 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pg_vacuum_progress_guard import (DIAGNOSTIC_SQL, GuardError,
-                                      evaluate_row, evaluate_snapshot,
-                                      lint_runbook)
+from pg_vacuum_progress_guard import (
+    DIAGNOSTIC_SQL,
+    GuardError,
+    evaluate_row,
+    evaluate_snapshot,
+    lint_runbook,
+)
 
-HEALTHY = {"pid": 10, "phase": "vacuuming heap",
-           "index_vacuum_count": 1, "dead_tuple_bytes": 100,
-           "max_dead_tuple_bytes": 1000}
+HEALTHY = {
+    "pid": 10,
+    "phase": "vacuuming heap",
+    "index_vacuum_count": 1,
+    "dead_tuple_bytes": 100,
+    "max_dead_tuple_bytes": 1000,
+}
 
 
 class PgVacuumProgressTests(unittest.TestCase):
@@ -30,15 +38,22 @@ class PgVacuumProgressTests(unittest.TestCase):
         findings = evaluate_row(dict(HEALTHY, dead_tuple_bytes=950))
         self.assertEqual(len(findings), 1)
         self.assertIn("90%", findings[0])
-        self.assertEqual(
-            evaluate_row(dict(HEALTHY, dead_tuple_bytes=899)), [])
+        self.assertEqual(evaluate_row(dict(HEALTHY, dead_tuple_bytes=899)), [])
 
     def test_truncating_heap_lock_stall_flagged(self):
-        row = dict(HEALTHY, phase="truncating heap",
-                   wait_event_type="Lock", wait_event="relation")
+        row = dict(
+            HEALTHY,
+            phase="truncating heap",
+            wait_event_type="Lock",
+            wait_event="relation",
+        )
         self.assertEqual(len(evaluate_row(row)), 1)
-        row = dict(HEALTHY, phase="truncating heap",
-                   wait_event_type="IO", wait_event="DataFileRead")
+        row = dict(
+            HEALTHY,
+            phase="truncating heap",
+            wait_event_type="IO",
+            wait_event="DataFileRead",
+        )
         self.assertEqual(evaluate_row(row), [])
 
     def test_missing_activity_join_flagged(self):
@@ -47,10 +62,12 @@ class PgVacuumProgressTests(unittest.TestCase):
         self.assertIn("pg_stat_activity", findings[0])
 
     def test_malformed_rows_rejected(self):
-        for bad in (dict(HEALTHY, pid=0),
-                    dict(HEALTHY, index_vacuum_count=-1),
-                    dict(HEALTHY, index_vacuum_count=True),
-                    {k: v for k, v in HEALTHY.items() if k != "pid"}):
+        for bad in (
+            dict(HEALTHY, pid=0),
+            dict(HEALTHY, index_vacuum_count=-1),
+            dict(HEALTHY, index_vacuum_count=True),
+            {k: v for k, v in HEALTHY.items() if k != "pid"},
+        ):
             with self.assertRaises(GuardError, msg=str(bad)):
                 evaluate_row(bad)
 

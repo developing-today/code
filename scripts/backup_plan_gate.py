@@ -7,6 +7,7 @@ record is a real plan bug and must fail closed. Admission past the
 fork-size cap needs a recorded exception, never a silent default.
 Pure policy core over plan data.
 """
+
 from __future__ import annotations
 
 FLEET_REPOS = (

@@ -35,14 +35,15 @@ expect Duration.format(3661) == "1:01:01"
   `clamp` (`ZeroDenominator` / `InvertedBounds`), and `whole_and_remainder`
   (`{ whole, remainder }`). A zero denominator returns `ZeroDenominator`.
 - **Duration** uses whole seconds. `parts` decomposes elapsed seconds into
-  `{ hours, minutes, seconds }`, and `from_hms` validates minutes and seconds in
+  `Parts` (`{ hours, minutes, seconds }`), and `from_hms` validates minutes and seconds in
   0–59 with overflow checking (`InvalidDuration` / `Overflow`). `parse` requires
   unsigned hours and two digits each for minutes and seconds in 00–59, up to 26
   total bytes. Hours can exceed 23. Also exposes `is_zero`, `add_saturating`,
   `sub_saturating`, `scale_saturating`, `diff`, `clamp`, `from_minutes`
-  (`Overflow`), `from_hours` (`Overflow`), `from_days` (`Overflow`),
-  `to_minutes_floor`, `to_hours_floor`, `to_days_floor`, `to_minutes_ceil`,
-  `to_hours_ceil`, `to_days_ceil`, `remaining`, `progress_permille` (`0..1000`),
+  (`Overflow`), `from_hours` (`Overflow`), `from_days` (`Overflow`), `from_weeks` (`Overflow`),
+  `to_minutes_floor`, `to_hours_floor`, `to_days_floor`, `to_weeks_floor`,
+  `to_minutes_ceil`, `to_hours_ceil`, `to_days_ceil`, `to_weeks_ceil`,
+  `quantize_floor`, `quantize_ceil`, `remaining`, `progress_permille` (`0..1000`),
   `sum_saturating`, `div_ceil` (`DivideByZero`), `is_within` (inclusive range
   check), `split_days` (`{ days, remainder }`), `from_millis_floor`,
   `from_millis_ceil`, `to_millis` (`Overflow`), `format_human` (concise unit

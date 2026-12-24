@@ -1,20 +1,31 @@
 import sys, pathlib, unittest
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from task_continuity import *
 
+
 def state():
-    return TaskState(selected_entity="checklist:1", focus_id="draft-input",
-                     draft="milk", draft_cursor=4, scroll_anchor="item:3",
-                     pending_op={"key": "op-1", "kind": "save-edit"})
+    return TaskState(
+        selected_entity="checklist:1",
+        focus_id="draft-input",
+        draft="milk",
+        draft_cursor=4,
+        scroll_anchor="item:3",
+        pending_op={"key": "op-1", "kind": "save-edit"},
+    )
+
 
 class T(unittest.TestCase):
     def test_posture_replay_keeps_semantic_state(self):
-        trace = replay_postures(state(), [
-            {"width_px": 400, "posture": "flat"},
-            {"width_px": 1200, "posture": "flat"},
-            {"width_px": 1200, "posture": "half-opened", "hinge": (580, 620)},
-            {"width_px": 400, "posture": "flat"},
-        ])
+        trace = replay_postures(
+            state(),
+            [
+                {"width_px": 400, "posture": "flat"},
+                {"width_px": 1200, "posture": "flat"},
+                {"width_px": 1200, "posture": "half-opened", "hinge": (580, 620)},
+                {"width_px": 400, "posture": "flat"},
+            ],
+        )
         self.assertEqual([t["panes"] for t in trace], [1, 2, 2, 1])
         for t in trace:
             self.assertEqual(t["selected_entity"], "checklist:1")
@@ -64,6 +75,7 @@ class T(unittest.TestCase):
         ws.windows["w1"].pending_op["key"] = "op-2"
         self.assertEqual(ws.windows["w2"].draft, "milk")
         self.assertEqual(ws.windows["w2"].pending_op["key"], "op-1")
+
 
 if __name__ == "__main__":
     unittest.main()

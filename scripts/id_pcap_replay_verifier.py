@@ -8,14 +8,23 @@ receipts chain by previous-phase receipt id; credentials are stripped
 before capture, never captured-and-redacted; replay is zero-network
 and deterministic.
 """
+
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
-_CREDENTIAL_KEYS = {"token", "secret", "password", "authorization",
-                    "api_key", "private_key", "cookie", "session"}
+_CREDENTIAL_KEYS = {
+    "token",
+    "secret",
+    "password",
+    "authorization",
+    "api_key",
+    "private_key",
+    "cookie",
+    "session",
+}
 
 
 def _is_digest(value: object) -> bool:
@@ -40,19 +49,21 @@ class Receipt:
     receipt_cid: str
 
 
-def validate_capture(capture: PhaseCapture,
-                     expected_prev_cid: str | None) -> list[str]:
+def validate_capture(capture: PhaseCapture, expected_prev_cid: str | None) -> list[str]:
     findings: list[str] = []
     for name in ("input_commitment", "dep_commitment", "output_commitment"):
         if not _is_digest(getattr(capture, name)):
             findings.append(f"{name} is not a BLAKE3 digest")
     if capture.prev_receipt_cid != expected_prev_cid:
-        findings.append("prev_phase_receipt_cid does not chain to the "
-                        "previous phase receipt")
+        findings.append(
+            "prev_phase_receipt_cid does not chain to the previous phase receipt"
+        )
     for key, _ in capture.fields:
         if key.lower() in _CREDENTIAL_KEYS:
-            findings.append(f"credential field {key!r} present in capture; "
-                            "strip before capture, never redact after")
+            findings.append(
+                f"credential field {key!r} present in capture; "
+                "strip before capture, never redact after"
+            )
     return findings
 
 
@@ -82,9 +93,12 @@ class ReplayScope:
     network_allowed: bool = False
 
 
-def verify_replay(capture: PhaseCapture, scope: ReplayScope,
-                  recomputed_output: str,
-                  network_attempts: int) -> list[str]:
+def verify_replay(
+    capture: PhaseCapture,
+    scope: ReplayScope,
+    recomputed_output: str,
+    network_attempts: int,
+) -> list[str]:
     findings: list[str] = []
     if capture.phase_id not in scope.phases:
         findings.append("phase outside the scoped-replayable encryption scope")
@@ -102,8 +116,10 @@ def self_check() -> None:
     capture = PhaseCapture("p1", digest, digest, digest, None)
     assert validate_capture(capture, None) == []
     assert validate_capture(capture, "cid-prev")
-    receipts = [Receipt("p1", "gatherer_witness", "g", "c1"),
-                Receipt("p1", "compute_verifier", "v", "c2")]
+    receipts = [
+        Receipt("p1", "gatherer_witness", "g", "c1"),
+        Receipt("p1", "compute_verifier", "v", "c2"),
+    ]
     assert validate_receipts("p1", receipts) == []
     assert verify_replay(capture, ReplayScope(frozenset({"p1"})), digest, 0) == []
 

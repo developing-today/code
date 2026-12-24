@@ -6,6 +6,7 @@ phases are done; the corpus inventory expands in place, never as a parallel
 list; each research track yields a sourced document, inventory entries, and
 candidate issues.
 """
+
 from __future__ import annotations
 
 PHASES = (0, 1, 2, 3, 4)
@@ -24,12 +25,18 @@ def check_plan(plan: dict) -> list[str]:
         if missing:
             findings.append(f"phase {phase} done before phases {missing}")
     if plan.get("pr_closes_programme") and set(PHASES) - done:
-        findings.append("phase PR must use Refs, never Closes, until all five phases are done")
+        findings.append(
+            "phase PR must use Refs, never Closes, until all five phases are done"
+        )
     if plan.get("parallel_inventory_list"):
-        findings.append("expand the ID book research inventory in place, never start a parallel list")
+        findings.append(
+            "expand the ID book research inventory in place, never start a parallel list"
+        )
     sources = set(plan.get("corpus_sources_mined") or ())
     if 0 in done and sources != set(CORPUS_SOURCES):
-        findings.append(f"phase 0 must mine all corpus sources, missing {sorted(set(CORPUS_SOURCES) - sources)}")
+        findings.append(
+            f"phase 0 must mine all corpus sources, missing {sorted(set(CORPUS_SOURCES) - sources)}"
+        )
     tracks = plan.get("tracks") or {}
     if 1 in done:
         for track in TRACKS:
@@ -41,7 +48,9 @@ def check_plan(plan: dict) -> list[str]:
             if not entry.get("candidate_issues"):
                 findings.append(f"track {track} lacks candidate issues")
     if plan.get("rejected_ideas_reproposed"):
-        findings.append("rejected/deferred ideas from closed issues must not be re-proposed as new")
+        findings.append(
+            "rejected/deferred ideas from closed issues must not be re-proposed as new"
+        )
     return findings
 
 

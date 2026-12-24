@@ -22,6 +22,7 @@ For our `developing-today/code` monorepo, `Atlas`, and `Google Antigravity` / `C
 ## Architecture & Workflow
 
 ### 1. CI/CD Indexing & Incremental Sync (Source Stays Local)
+
 - **Data sovereignty**: Source files never leave the developer or CI/CD perimeter; parsing runs locally or in CI, pushing only structural graph metadata into the customer's private Spanner instance (supporting CMEK and regional residency) ([Google Cloud Blog](https://cloud.google.com/blog/products/databases/cut-ai-coding-agent-token-costs-with-code-graphs-on-spanner)).
 - **Two-tier accuracy (35 languages vs. SCIP)**:
   - **Out-of-the-box**: Indexes **35 languages** (TypeScript, JavaScript, Python, Go, Rust, Java, C#, PHP, Ruby, C/C++, Swift, Kotlin, Dart, Solidity, Terraform/OpenTofu, Vue, Svelte, Astro, etc.) into a unified multi-language graph using best-effort name resolution ([Tech Boss Analysis](https://www.techboss.app/en/academy/insights/ai-news-2026-12-21)).
@@ -29,22 +30,23 @@ For our `developing-today/code` monorepo, `Atlas`, and `Google Antigravity` / `C
 - **CLI & repo config**: Requires **Node.js `22.16+`**. Platform teams run `npm install -g @google-cloud/spannercg`, `gcloud auth application-default login`, `spannercg setup`, `spannercg census`, and `spannercg index --scip ...`, committing only a lightweight `spannercg.json` (repo ID + exclude rules, zero cloud coordinates), then running `spannercg sync --scip ...` on PR merges (or deploying via the bundled Terraform template).
 
 ### 2. Native Agent Plugins & Zero-Checkout Cross-Repo MCP
-| Coding Agent / Harness | Official Integration Path | Notes |
-| --- | --- | --- |
-| **Google Antigravity** | `agy plugin install https://github.com/cloudspannerecosystem/spannercg/plugin` | First-party plugin; connects to team Spanner instance via `"Set up SpannerCG"` |
-| **Claude Code** | `claude plugin marketplace add cloudspannerecosystem/spannercg` + `claude plugin install spannercg@spannercg` | Native marketplace plugin |
-| **OpenAI Codex** | `codex plugin marketplace add cloudspannerecosystem/spannercg` + `codex plugin add spannercg@spannercg` | Native marketplace plugin |
-| **Cursor / Gemini CLI / opencode / Kiro / Other MCP** | `npm install -g @google-cloud/spannercg` + `spannercg connect` | Standard MCP server exposing `spannercg_explore` and `spannercg_list_repos` |
+
+| Coding Agent / Harness                                | Official Integration Path                                                                                     | Notes                                                                          |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| **Google Antigravity**                                | `agy plugin install https://github.com/cloudspannerecosystem/spannercg/plugin`                                | First-party plugin; connects to team Spanner instance via `"Set up SpannerCG"` |
+| **Claude Code**                                       | `claude plugin marketplace add cloudspannerecosystem/spannercg` + `claude plugin install spannercg@spannercg` | Native marketplace plugin                                                      |
+| **OpenAI Codex**                                      | `codex plugin marketplace add cloudspannerecosystem/spannercg` + `codex plugin add spannercg@spannercg`       | Native marketplace plugin                                                      |
+| **Cursor / Gemini CLI / opencode / Kiro / Other MCP** | `npm install -g @google-cloud/spannercg` + `spannercg connect`                                                | Standard MCP server exposing `spannercg_explore` and `spannercg_list_repos`    |
 
 - **Zero-checkout cross-repo navigation**: Because multiple repositories share one Spanner Graph, an agent editing a frontend or gateway repo can traverse callers and test suites in downstream microservices that are not even checked out locally.
 
 ## Deployment Modes, Cost & Operational Trade-Offs
 
-| Dimension | Shared Team (Cloud Spanner Enterprise) | Local Solo Eval (Spanner Omni Developer) | Embedded Local Graph Alternative (e.g., LadybugDB / HelixDB / SQLite) |
-| --- | --- | --- | --- |
-| **Backend** | Google Cloud Spanner **Enterprise Edition** (autoscaling `1–3` nodes typical) | **Spanner Omni Developer Edition** in Docker (90-day trial) | In-process / local container (zero cloud node cost) |
-| **Hardware / Prereqs** | GCP project + Spanner Enterprise billing + CI sync runner | Docker with `4` CPUs / ~`16 GB` RAM recommended (`--cpus=2` min) + Node `22.16+` | Minimal local RAM/disk |
-| **Best Fit** | Large orgs (100s of devs, many microservices) where cached-token savings exceed Spanner Enterprise node spend | Solo/small-team evaluation or homelab testing before committing to Spanner Enterprise | Small/single-repo teams or custom languages (e.g., Roc) needing zero-cost local indexing |
+| Dimension              | Shared Team (Cloud Spanner Enterprise)                                                                        | Local Solo Eval (Spanner Omni Developer)                                              | Embedded Local Graph Alternative (e.g., LadybugDB / HelixDB / SQLite)                    |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| **Backend**            | Google Cloud Spanner **Enterprise Edition** (autoscaling `1–3` nodes typical)                                 | **Spanner Omni Developer Edition** in Docker (90-day trial)                           | In-process / local container (zero cloud node cost)                                      |
+| **Hardware / Prereqs** | GCP project + Spanner Enterprise billing + CI sync runner                                                     | Docker with `4` CPUs / ~`16 GB` RAM recommended (`--cpus=2` min) + Node `22.16+`      | Minimal local RAM/disk                                                                   |
+| **Best Fit**           | Large orgs (100s of devs, many microservices) where cached-token savings exceed Spanner Enterprise node spend | Solo/small-team evaluation or homelab testing before committing to Spanner Enterprise | Small/single-repo teams or custom languages (e.g., Roc) needing zero-cost local indexing |
 
 ## Failure Modes, Guardrails & Evidence Boundaries
 

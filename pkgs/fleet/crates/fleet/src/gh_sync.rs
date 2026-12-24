@@ -789,9 +789,18 @@ mod tests {
     #[test]
     fn strict_parsing_refuses_path_traversal_non_canonical_items_and_duplicate_flags() {
         // Relative repo segments must not pass into `gh api repos/{repo}/issues/{item}`.
-        for bad_repo in ["owner/..", "owner/.", "-owner/repo", "owner-/repo", "owner/-repo"] {
+        for bad_repo in [
+            "owner/..",
+            "owner/.",
+            "-owner/repo",
+            "owner-/repo",
+            "owner/-repo",
+        ] {
             let msg = refused(&["sync-issue-get", "--repo", bad_repo, "7"]);
-            assert!(msg.contains("is not an OWNER/REPO slug"), "{bad_repo}: {msg}");
+            assert!(
+                msg.contains("is not an OWNER/REPO slug"),
+                "{bad_repo}: {msg}"
+            );
         }
 
         // Zero, leading-zero, and overflowing item numbers break canonical replay keys.
