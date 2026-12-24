@@ -50,6 +50,12 @@ jobs:
           python3 scripts/midway_tape_audit.py pkgs/id/apps | grep '^count '
           python3 scripts/rocjson_helper_audit.py pkgs/id/apps | grep '^count '
           python3 scripts/workspace_handler_audit.py pkgs/id/apps | grep '^count '
+      - name: Run cargo-info/levenshtein/SSAR/431 tests (#25941 #25940 #25938 #25937 lane-CA)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_cargo_info_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_pg_levenshtein_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_ssar_preflight.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_431.py' -v
       - name: Run Rust safety audit tests (#26482 #26478 #25959 #25883)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_safety_audit.py' -v

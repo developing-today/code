@@ -47,6 +47,8 @@ marker1="$(head_of "$clone")"
 out="$(bash "$sync" 2>&1)" || fail "ahead-only exited non-zero: $out"
 [ "$(head_of "$clone")" = "$marker1" ] || fail "ahead-only marker was moved: $out"
 [ -z "$(git -C "$clone" tag -l)" ] || fail "ahead-only wrote a tag"
+printf '%s\n' "$out" | grep -q 'ALERT (#12520).*1 commit(s) ahead' || fail "ahead-only not named in journal: $out"
+printf '%s\n' "$out" | grep -q 'amd 569' || fail "ahead-only commit not listed: $out"
 
 # 2. Origin moves: the clone is ahead and behind at once. Two empty
 #    markers are kept under tags named for them and main follows origin.
