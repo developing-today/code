@@ -254,7 +254,6 @@ pub fn tail_journal(world: &mut World) {
     });
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

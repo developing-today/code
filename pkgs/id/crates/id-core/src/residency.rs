@@ -208,7 +208,7 @@ pub enum Decision {
 
 impl Decision {
     /// Whether the path is allowed.
-    pub fn is_allow(&self) -> bool {
+    pub const fn is_allow(&self) -> bool {
         matches!(self, Self::Allow)
     }
 }
@@ -640,7 +640,7 @@ pub enum AssuredDecision {
 
 impl AssuredDecision {
     /// Whether the path is allowed.
-    pub fn is_allow(&self) -> bool {
+    pub const fn is_allow(&self) -> bool {
         matches!(self, Self::Allow)
     }
 }

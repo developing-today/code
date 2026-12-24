@@ -7,8 +7,10 @@ identity or reading evidence files; unaccounted arguments exit with status 2.
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 
@@ -219,7 +221,16 @@ def reject_nonfinite_record_value(value):
 
 
 def read_record(path):
-    with path.open("rb") as stream:
+    not_regular = f"{str(path)!r}: conformance JSON evidence must be a regular file"
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError(not_regular)
+    # Nonblocking open plus a descriptor check prevents waiting on a special
+    # file substituted after stat on platforms that provide O_NONBLOCK.
+    def open_evidence(name, flags):
+        return os.open(name, flags | getattr(os, "O_NONBLOCK", 0))
+    with open(path, "rb", opener=open_evidence) as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError(not_regular)
         raw = stream.read(MAX_RECORD_BYTES + 1)
     try:
         if len(raw) > MAX_RECORD_BYTES:

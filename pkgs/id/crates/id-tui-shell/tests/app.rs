@@ -77,6 +77,8 @@ fn the_recorded_session_folds_and_keys_send_its_client_frames() {
     assert_eq!(app.session().resume_token(), Some("r4"));
 
     assert_eq!(key(&mut app, Key::BackTab), None);
+    assert_eq!(app.keys().prompt.focus, Focus::FormField(0));
+    assert_eq!(key(&mut app, Key::BackTab), None);
     assert_eq!(app.keys().prompt.focus, Focus::Document);
     assert_eq!(
         key(&mut app, Key::Char('l')),
@@ -84,6 +86,8 @@ fn the_recorded_session_folds_and_keys_send_its_client_frames() {
     );
     host(&mut app, &server[3]);
 
+    assert_eq!(key(&mut app, Key::Tab), None);
+    assert_eq!(app.keys().prompt.focus, Focus::FormField(0));
     assert_eq!(key(&mut app, Key::Tab), None);
     assert_eq!(app.keys().prompt.focus, Focus::Chat);
     for c in "hello".chars() {

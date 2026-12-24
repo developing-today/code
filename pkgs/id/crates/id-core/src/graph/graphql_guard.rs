@@ -149,7 +149,7 @@ pub enum GuardError {
 impl GuardError {
     /// A stable failure class name.
     #[must_use]
-    pub fn class(&self) -> &'static str {
+    pub const fn class(&self) -> &'static str {
         match self {
             Self::LimitExceeded(_) => "limit_exceeded",
             Self::BadFragment(_) => "bad_fragment",

@@ -270,7 +270,7 @@ pub fn peer_asserted_claim(
     claim
 }
 
-fn plane_name(plane: Plane) -> &'static str {
+const fn plane_name(plane: Plane) -> &'static str {
     match plane {
         Plane::Storage => "storage",
         Plane::Processing => "processing",
@@ -279,7 +279,7 @@ fn plane_name(plane: Plane) -> &'static str {
     }
 }
 
-fn deny_reason_class(reason: &DenyReason) -> &'static str {
+const fn deny_reason_class(reason: &DenyReason) -> &'static str {
     match reason {
         DenyReason::NoRequiredPlanes => "no_required_planes",
         DenyReason::PlaneUnknown(_) => "plane_unknown",
@@ -293,7 +293,7 @@ fn deny_reason_class(reason: &DenyReason) -> &'static str {
     }
 }
 
-fn assurance_reason_class(reason: &AssuranceDenyReason) -> &'static str {
+const fn assurance_reason_class(reason: &AssuranceDenyReason) -> &'static str {
     match reason {
         AssuranceDenyReason::BelowAssuranceBar { .. } => "below_assurance_bar",
         AssuranceDenyReason::NoSubjectEvidence(_) => "no_subject_evidence",

@@ -49,7 +49,7 @@ pub enum TransportKind {
 }
 
 impl TransportKind {
-    fn as_str(self) -> &'static str {
+    const fn as_str(self) -> &'static str {
         match self {
             Self::Udp => "udp",
             Self::RelayUdp => "relay-udp",
@@ -232,7 +232,7 @@ impl TransportAdvertisement {
         entries
     }
 
-    fn is_fresh(&self, now: u64) -> bool {
+    const fn is_fresh(&self, now: u64) -> bool {
         self.expires_at > now && self.issued_at <= now.saturating_add(CLOCK_SKEW_SECONDS)
     }
 }

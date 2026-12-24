@@ -843,8 +843,14 @@ mod proptests {
     fn policy_strategy() -> impl Strategy<Value = InstancePersistencePolicy> {
         prop_oneof![
             Just(InstancePersistencePolicy::default_ephemeral()),
-            (1u64..=10_000, 100u64..=3_600_000, 1u32..=32, any::<bool>(), any::<bool>()).prop_map(
-                |(every, interval_ms, keep, keep_replay, backup)| {
+            (
+                1u64..=10_000,
+                100u64..=3_600_000,
+                1u32..=32,
+                any::<bool>(),
+                any::<bool>()
+            )
+                .prop_map(|(every, interval_ms, keep, keep_replay, backup)| {
                     InstancePersistencePolicy::AutoSaved {
                         autosave_every_ticks: every,
                         autosave_interval_ms: interval_ms,
@@ -853,8 +859,7 @@ mod proptests {
                         backup_to_hosted: backup,
                         retention_grace_ms: 60_000,
                     }
-                },
-            ),
+                },),
             ("[a-z0-9_-]{1,32}", prop::array::uniform32(1u8..=255u8)).prop_map(
                 |(reason, actor)| InstancePersistencePolicy::PinnedPermanent {
                     pin_reason: reason,
