@@ -107,9 +107,9 @@ The first replay witness can use a pinned CSV attachment, a parsed cell, a summe
 
 ## Read the Roc package catalogue as evidence, not a test result
 
-From `pkgs/id`, `python3 scripts/roc-kit.py list lib.RocJson.get_strings_or` finds shared-world signatures, while `python3 scripts/roc-kit.py packages --package id-sim-sdk --json` reports the package's manifest, discovered consumer manifests, and whether `tests/Consumer.roc` is present. The lookup and package views are different: the shared `lib` signatures show up under `roc-world`, not as a new bundle package.
+From `pkgs/id`, `python3 scripts/roc-kit.py list --all --package id-sim-sdk Fixed --json` looks up the exported Fixed module and its signatures. `python3 scripts/roc-kit.py packages --package id-sim-sdk --json` instead reports the package's manifest, discovered consumer manifests, and whether `tests/Consumer.roc` is present. Neither an export nor a discovered consumer proves that the corresponding fixture passed.
 
-`test_gap` means neither a consumer manifest nor that package-local example was found. `--without-consumers` and `--require-consumers` apply a narrower manifest rule: an example file alone does not satisfy them. Neither flag compiles anything. Use the reported ID-relative manifest for a pinned exact-ref Fleet test and record its run beside the catalogue entry; where neither witness exists, record the gap rather than filling in a pass. [Catalogue work #26105](https://github.com/developing-today/code/issues/26105) · [Consumer discovery changes #30537](https://github.com/developing-today/code/pull/30537) · [Shared signature lookup #30587](https://github.com/developing-today/code/pull/30587)
+`test_gap` means neither a consumer manifest nor that package-local example was found. `--without-consumers` and `--require-consumers` apply a narrower manifest rule: an example file alone does not satisfy them. Neither flag compiles anything. Use the reported ID-relative manifest for a pinned exact-ref Fleet test and record its run beside the catalogue entry; where neither witness exists, record the gap rather than filling in a pass. [Catalogue work #26105](https://github.com/developing-today/code/issues/26105) · [Consumer discovery changes #30537](https://github.com/developing-today/code/pull/30537)
 
 ## Verification and next slices
 
