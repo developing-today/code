@@ -68,6 +68,7 @@ pub fn author_id(event: &Event) -> PlayerId {
 /// A genesis agreement: both players sign this identical body, each in
 /// its own `attestation.genesis` event, before the match.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GenesisAgreement {
     /// The game being played (for the PoC, the tic-tac-toe example id).
     pub game_id: String,
@@ -121,6 +122,7 @@ impl GenesisAgreement {
 
 /// One player's signed result claim at match end.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ResultClaim {
     /// The hash of the genesis agreement this claim answers.
     pub agreement: Hash,
@@ -485,5 +487,38 @@ mod tests {
         assert_eq!(ResultClaim::from_body(&body).unwrap(), claim);
         let error = ResultClaim::from_body(&repeated(br#"{"outcome":"win","#, &body)).unwrap_err();
         assert!(error.to_string().contains(r#""outcome""#), "{error}");
+    }
+
+    #[test]
+    fn bodies_with_unknown_fields_are_refused() {
+        let agreement = GenesisAgreement {
+            game_id: "ttt".to_owned(),
+            logic_hash: Hash::digest(b"logic"),
+            players: [[1; 32], [2; 32]],
+            witness: None,
+            objection_window_secs: 60,
+            witness_terms: None,
+        };
+        let mut ag_val: serde_json::Value = serde_json::to_value(&agreement).unwrap();
+        ag_val
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!(true));
+        let ag_bytes = serde_json::to_vec(&ag_val).unwrap();
+        assert!(GenesisAgreement::from_body(&ag_bytes).is_err());
+
+        let claim = ResultClaim {
+            agreement: Hash::digest(b"agreement"),
+            outcome: "draw".to_owned(),
+            final_state_hash: Hash::digest(b"state"),
+            frontiers: Vec::new(),
+        };
+        let mut cl_val: serde_json::Value = serde_json::to_value(&claim).unwrap();
+        cl_val
+            .as_object_mut()
+            .unwrap()
+            .insert("smuggled".to_owned(), serde_json::json!("bad"));
+        let cl_bytes = serde_json::to_vec(&cl_val).unwrap();
+        assert!(ResultClaim::from_body(&cl_bytes).is_err());
     }
 }
