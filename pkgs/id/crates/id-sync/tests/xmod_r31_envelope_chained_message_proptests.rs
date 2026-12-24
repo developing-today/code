@@ -81,12 +81,14 @@ proptest! {
 
         let msg_id = env.message_id().map_err(|err| TestCaseError::fail(format!("message_id: {err:?}")))?;
         let mut relayed = RelayedMessage::new(env.clone());
-        prop_assert_eq!(relayed.message_id().map_err(|err| TestCaseError::fail(format!("relayed message_id: {err:?}")))?, msg_id.clone());
+        let initial_id = relayed.message_id().map_err(|err| TestCaseError::fail(format!("relayed message_id: {err:?}")))?;
+        prop_assert_eq!(&initial_id, &msg_id);
 
         // Appending valid hops preserves message_id and passes check_hop_chain.
         relayed.append_hop(&relay1, at + 1).map_err(|err| TestCaseError::fail(format!("append hop 1: {err:?}")))?;
         relayed.append_hop(&relay2, at + 2).map_err(|err| TestCaseError::fail(format!("append hop 2: {err:?}")))?;
-        prop_assert_eq!(relayed.message_id().map_err(|err| TestCaseError::fail(format!("id unchanged: {err:?}")))?, msg_id.clone());
+        let after_hops = relayed.message_id().map_err(|err| TestCaseError::fail(format!("id unchanged: {err:?}")))?;
+        prop_assert_eq!(&after_hops, &msg_id);
         prop_assert!(relayed.check_hops().is_ok());
         prop_assert!(check_hop_chain(&msg_id, &relayed.hops, DEFAULT_MAX_HOPS).is_ok());
 
@@ -105,8 +107,10 @@ proptest! {
 
         // DedupeSet observes fresh once, then marks duplicate.
         let mut dedupe = DedupeSet::with_capacity(4);
-        prop_assert!(dedupe.observe(&env).map_err(|err| TestCaseError::fail(format!("first observe: {err:?}")))?);
-        prop_assert!(!dedupe.observe(&env).map_err(|err| TestCaseError::fail(format!("second observe is duplicate: {err:?}")))?);
+        let first = dedupe.observe(&env).map_err(|err| TestCaseError::fail(format!("first observe: {err:?}")))?;
+        prop_assert!(first);
+        let accepted_again = dedupe.observe(&env).map_err(|err| TestCaseError::fail(format!("second observe is duplicate: {err:?}")))?;
+        prop_assert!(!accepted_again);
         prop_assert!(dedupe.contains(&msg_id));
         prop_assert_eq!(dedupe.len(), 1);
 
