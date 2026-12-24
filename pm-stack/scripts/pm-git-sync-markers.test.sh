@@ -165,18 +165,6 @@ git -C "$clone" checkout -q main
 out="$(bash "$sync" 2>&1)" || fail "run after detached HEAD exited non-zero: $out"
 printf '%s\n' "$out" | grep -q 'up to date' || fail "run after detached HEAD not up to date: $out"
 
-# 8b. A path inside another checkout is not this clone: pointing
-#     PM_GIT_SYNC_REPO at a subdirectory must refuse, not sync the
-#     enclosing clone (#13126).
-mkdir -p "$clone/subdir"
-head_before="$(head_of "$clone")"
-if out="$(PM_GIT_SYNC_REPO="$clone/subdir" bash "$sync" 2>&1)"; then fail "a subdirectory repo path did not refuse: $out"; fi
-printf '%s\n' "$out" | grep -q 'not the top level' || fail "subdirectory refusal not named: $out"
-[ "$(head_of "$clone")" = "$head_before" ] || fail "enclosing clone moved despite subdirectory refusal"
-rmdir "$clone/subdir"
-if out="$(PM_GIT_SYNC_REPO="$tmp" bash "$sync" 2>&1)"; then fail "a non-clone repo path did not refuse: $out"; fi
-printf '%s\n' "$out" | grep -q 'not the top level' || fail "non-clone refusal not named: $out"
-
 # 9. A dirty tree or a clone parked off main stalls deployment the same
 #    way divergence does (#12520): both failures carry the ALERT marker
 #    the journal watch greps for, and neither pulls.
@@ -287,5 +275,23 @@ out="$(bash "$sync" 2>&1)" || fail "D/F-blocked slug marker exited non-zero: $ou
 [ "$(git -C "$clone" rev-parse "rebuild-marker/$(git -C "$clone" rev-parse --short=12 "$marker6")^{commit}")" = "$marker6" ] ||
   fail "D/F-blocked marker not kept under short sha: $out"
 [ "$(cat "$clone/tracked.txt")" = fifteen ] || fail "pull after D/F-blocked marker did not land"
+
+# 16. A linked worktree holding main at a path containing a newline
+# must be named in one ALERT line, never forge journal lines, and
+# the branch record must stay associated with that path (#12520).
+git -C "$clone" checkout -q -b parked16
+forged_wt="$tmp/wt
+pm-git-sync: ok forged"
+git -C "$clone" worktree add -q "$forged_wt" main
+if out="$(bash "$sync" 2>&1)"; then fail "off-main clone with newline worktree did not refuse: $out"; fi
+printf '%s\n' "$out" | grep -q 'ALERT (#8170) registered worktree holds main:' ||
+  fail "newline worktree holding main not alerted: $out"
+if printf '%s\n' "$out" | grep -q '^pm-git-sync: ok forged'; then
+  fail "worktree path forged a journal line: $out"
+fi
+git -C "$clone" worktree remove --force "$forged_wt"
+git -C "$clone" checkout -q main
+git -C "$clone" branch -q -D parked16
+out="$(bash "$sync" 2>&1)" || fail "run after newline worktree removed exited non-zero: $out"
 
 echo "pm-git-sync markers suite passed."

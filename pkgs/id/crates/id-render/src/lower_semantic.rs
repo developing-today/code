@@ -795,12 +795,12 @@ fn lower_html_v2(
             let label = attrs
                 .get("label")
                 .map(|l| l.trim())
-                .filter(|l| !l.is_empty())
+                .filter(|l| has_visible_text(l))
                 .unwrap_or("Meter");
             let unit = attrs
                 .get("unit")
                 .map(|u| u.trim())
-                .filter(|u| !u.is_empty())
+                .filter(|u| has_visible_text(u))
                 .map(|u| format!(" {u}"))
                 .unwrap_or_default();
             if let Some((min, value, max)) = v2::meter_values(attrs) {
@@ -860,12 +860,12 @@ fn lower_html_v2(
             let title = attrs
                 .get("title")
                 .map(|t| t.trim())
-                .filter(|t| !t.is_empty())
+                .filter(|t| has_visible_text(t))
                 .unwrap_or("Series");
             let unit = attrs
                 .get("unit")
                 .map(|u| u.trim())
-                .filter(|u| !u.is_empty())
+                .filter(|u| has_visible_text(u))
                 .map(|u| format!(" {u}"))
                 .unwrap_or_default();
             let points = attrs.get("points").and_then(|p| v2::parse_points(p));
@@ -1944,6 +1944,51 @@ mod tests {
             html.contains("<label for=\"id-field-email2\">email2: </label>"),
             "{html}"
         );
+        assert!(!html.contains("aria-label=\"\""), "{html}");
+    }
+
+    #[test]
+    fn native_html_meter_and_sparkline_invisible_labels_fall_back() {
+        // Control/BiDi-only label/title/unit render empty once
+        // escape_html strips them (#22028): the v2 kinds must fall
+        // back like nav/link/button names already do, not emit an
+        // empty aria-label.
+        let doc = SemanticDoc {
+            title: "T".into(),
+            root: SemanticDocNode::Element {
+                kind: "section".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    SemanticDocNode::Element {
+                        kind: "meter".into(),
+                        attrs: BTreeMap::from([
+                            ("label".into(), "\u{202e}\u{1}".into()),
+                            ("unit".into(), "\u{2066}".into()),
+                            ("min".into(), "0".into()),
+                            ("value".into(), "1".into()),
+                            ("max".into(), "2".into()),
+                        ]),
+                        text: None,
+                        children: vec![],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "sparkline".into(),
+                        attrs: BTreeMap::from([
+                            ("title".into(), "\u{202e}".into()),
+                            ("unit".into(), "\u{1}".into()),
+                            ("points".into(), "1,2".into()),
+                        ]),
+                        text: None,
+                        children: vec![],
+                    },
+                ],
+            },
+            actions: vec![],
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains("aria-label=\"Meter\""), "{html}");
+        assert!(html.contains("Series: min"), "{html}");
         assert!(!html.contains("aria-label=\"\""), "{html}");
     }
 
