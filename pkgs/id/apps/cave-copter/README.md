@@ -10,11 +10,11 @@ Each column flown earns 10 points, and getting out of the cave adds 500. The fir
 
 `app.toml` declares `["time.tick", "graph", "graph.read"]`.
 
-| Command | Action |
-| --- | --- |
-| `retry` | Archive the current flight into the overlay timeline and restart the same seed and difficulty |
+| Command | Action                                                                                                 |
+| ------- | ------------------------------------------------------------------------------------------------------ |
+| `retry` | Archive the current flight into the overlay timeline and restart the same seed and difficulty          |
 | `trace` | Toggle `id.replay-overlay/v1` JSON export compatible with `pkgs/id-explorer/player/replay-overlay.mjs` |
-| `graph` | Toggle ID-graph `{"operations":[...]}` export produced by `Graph.plan` |
+| `graph` | Toggle ID-graph `{"operations":[...]}` export produced by `Graph.plan`                                 |
 
 `reset` continues to perform a full clean reset to `init(seed)`.
 `records` preserves all existing fields (including `app_result`) and adds:
@@ -22,3 +22,9 @@ Each column flown earns 10 points, and getting out of the cave adds 500. The fir
 - `replay_trace`: `id.replay-overlay/v1` timeline with `(tick, x=dist, y=quarter_row, state)` frames and crash markers (`cause: "rock_collision" | "move_cap" | "in_progress"`).
 - `graph_records`: `{"operations":[...]}` proposal produced by `Graph.plan`.
 
+## Manifest & Platforms
+
+- **Manifest:** `pkgs/id/apps/cave-copter/app.toml` (`id = "cave-copter"`, `version = "0.1.0"`, `route = "/cave-copter"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cave-copter-web.wasm"`)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]` (`game/Game.roc` `wants` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 250)` for a 250 ms beat while active, and `records` emits `graph_records` produced by `Graph.plan`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (20 `expect` checks via `roc test pkgs/id/apps/cave-copter/game/main.roc`)

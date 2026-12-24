@@ -223,15 +223,7 @@ export async function rehomeEventLog(
   verifyDurationMs += Math.max(0, Date.now() - snapVerifyStart);
 
   const snapIngestStart = Date.now();
-  batches += await replay(
-    target,
-    snapshot,
-    nowMs,
-    batchSize,
-    "snapshot_ingest",
-    options.signal,
-    options.onProgress,
-  );
+  batches += await replay(target, snapshot, nowMs, batchSize, "snapshot_ingest", options.signal, options.onProgress);
   ingestDurationMs += Math.max(0, Date.now() - snapIngestStart);
 
   throwIfAborted(options.signal);
@@ -250,19 +242,12 @@ export async function rehomeEventLog(
   verifyDurationMs += Math.max(0, Date.now() - deltaVerifyStart);
 
   const deltaIngestStart = Date.now();
-  batches += await replay(
-    target,
-    delta,
-    nowMs,
-    batchSize,
-    "delta_ingest",
-    options.signal,
-    options.onProgress,
-  );
+  batches += await replay(target, delta, nowMs, batchSize, "delta_ingest", options.signal, options.onProgress);
   ingestDurationMs += Math.max(0, Date.now() - deltaIngestStart);
 
   throwIfAborted(options.signal);
   const authors = await verifyRehomed(source, target);
+  await adoptLogOffsets(source, target);
   options.onProgress?.({ phase: "verify_target", processed: authors, total: authors });
   return {
     snapshot: snapshot.length,
@@ -304,6 +289,26 @@ export async function verifyRehomed(source: BridgeStore, target: D1BridgeStore):
     throw new RehomeError("rehome_mismatch", "the D1 sync set does not match the source after replay");
   }
   return Object.keys(expected.chains).length;
+}
+
+/** Give the D1 store the source's commit order (#22870), so a fan-out
+ * reader's cursor means the same after the move. Replay numbered the
+ * D1 log in replay order; this replaces that numbering with the
+ * source's, after finishing the source's own backfill. Call it only
+ * once the logs are verified equal; it is safe to call again. */
+export async function adoptLogOffsets(source: BridgeStore, target: D1BridgeStore): Promise<number> {
+  while (!source.logOffsetsReady()) source.backfillLogOffsets(4096);
+  const rows: { offset: number; author: string; seq: number; kind: "event" | "fork" }[] = [];
+  for (let page = source.logOffsetsAfter(0, 4096); page.length > 0; ) {
+    rows.push(...page);
+    page = source.logOffsetsAfter(page[page.length - 1]!.offset, 4096);
+  }
+  await target.replaceLogOffsets(rows, source.logHead(), source.logReservedEnd());
+  await target.importConsumerGroups(source.consumerGroupCursors(), Date.now());
+  if (!(await target.logOffsetsReady()) || (await target.logHead()) !== source.logHead()) {
+    throw new RehomeError("rehome_mismatch", "the D1 commit order does not match the source after adoption");
+  }
+  return rows.length;
 }
 
 /** JSON with object keys sorted at every level: the comparison is

@@ -17,7 +17,6 @@ fn issue_returns_none_for_invalid_or_overflowing_durations() {
     );
     assert!(SignedAdmissionLease::issue("w", &writer, u64::MAX - 5, 10).is_none());
     assert!(
-        SignedAdmissionLease::issue("w", &writer, now, MAX_ADMISSION_LEASE_DURATION_MS)
-            .is_some()
+        SignedAdmissionLease::issue("w", &writer, now, MAX_ADMISSION_LEASE_DURATION_MS).is_some()
     );
 }

@@ -13,16 +13,16 @@ Because text search parsers operate directly on internal PostgreSQL memory struc
 
 ## 2. Catalog Schema
 
-| Column | Type | Reference / Meaning |
-| :--- | :--- | :--- |
-| `oid` | `oid` | Row identifier |
-| `prsname` | `name` | Text search parser name (unique within `prsnamespace`) |
-| `prsnamespace` | `oid` | Namespace (`pg_namespace.oid`) containing the parser |
-| `prsstart` | `regproc` | Startup function (`pg_proc.oid`) initializing parser state on an input string |
-| `prstoken` | `regproc` | Next-token extraction function (`pg_proc.oid`) returning `(token_type, token_ptr, token_len)` |
-| `prsend` | `regproc` | Teardown/cleanup function (`pg_proc.oid`) freeing parser state |
-| `prsheadline` | `regproc` | Headline generation function (`pg_proc.oid`) used by `ts_headline()`, or `0` if unsupported |
-| `prslextype` | `regproc` | Lexeme/token-type enumeration function (`pg_proc.oid`) returning supported token type descriptors |
+| Column         | Type      | Reference / Meaning                                                                               |
+| :------------- | :-------- | :------------------------------------------------------------------------------------------------ |
+| `oid`          | `oid`     | Row identifier                                                                                    |
+| `prsname`      | `name`    | Text search parser name (unique within `prsnamespace`)                                            |
+| `prsnamespace` | `oid`     | Namespace (`pg_namespace.oid`) containing the parser                                              |
+| `prsstart`     | `regproc` | Startup function (`pg_proc.oid`) initializing parser state on an input string                     |
+| `prstoken`     | `regproc` | Next-token extraction function (`pg_proc.oid`) returning `(token_type, token_ptr, token_len)`     |
+| `prsend`       | `regproc` | Teardown/cleanup function (`pg_proc.oid`) freeing parser state                                    |
+| `prsheadline`  | `regproc` | Headline generation function (`pg_proc.oid`) used by `ts_headline()`, or `0` if unsupported       |
+| `prslextype`   | `regproc` | Lexeme/token-type enumeration function (`pg_proc.oid`) returning supported token type descriptors |
 
 ## 3. Callback Lifecycle and Execution Contract
 

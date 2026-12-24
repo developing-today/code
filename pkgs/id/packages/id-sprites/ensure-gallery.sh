@@ -7,10 +7,10 @@ if [[ $# -ne 0 ]]; then
 fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 for source in generate.mjs web/art.mjs web/assets.mjs web/codec.mjs; do
-  if [[ ! -s Gallery.roc || ! -f "$source" || "$source" -nt Gallery.roc ]]; then
+  if [[ ! -s Gallery.roc || ! -f $source || $source -nt Gallery.roc ]]; then
     tmp="$(mktemp .Gallery.roc.XXXXXXXX)"
     trap 'rm -f -- "$tmp"' EXIT
-    node generate.mjs > "$tmp"
+    node generate.mjs >"$tmp"
     mv -f -- "$tmp" Gallery.roc
     break
   fi

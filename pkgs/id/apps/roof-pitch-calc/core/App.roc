@@ -80,14 +80,7 @@ app_id = "roof-pitch-calc"
 help = "Enter pitch 6 12 for a rise over run, rafter 6 12 2 to add a horizontal overhang, or area 15.65 10 10 for slope length, building length and waste percent."
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.read(raw, 400) {
-    TooLong => { ..model, ok: Bool.False, message: "Use at most 400 UTF-8 bytes. Enter help for an example." }
-    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
-    Help => { ..model, ok: Bool.True, message: "Use pitch, rafter or area. ${help}" }
-    Reset => init(0)
-    Example => example(model)
-    Submit(words) => apply(model, words)
-}
+update = |model, _pid, raw| Commands.dispatch(model, raw, 400, "Use pitch, rafter or area. ${help}", { reset: init, example, apply })
 
 example : Model -> Model
 example = |model| apply(model, ["pitch", "6", "12"])

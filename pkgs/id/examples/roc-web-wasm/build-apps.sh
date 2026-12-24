@@ -39,7 +39,10 @@ fi
 # The full Abyss Ledger release build has taken 33 minutes on hosted
 # runners (#28909). Allow slower runners and bound long attempts separately.
 deadline=${ID_WEB_BUILD_SECONDS:-3600}
-[[ $deadline =~ ^[1-9][0-9]*$ ]] || { echo "Invalid ID_WEB_BUILD_SECONDS" >&2; exit 2; }
+[[ $deadline =~ ^[1-9][0-9]*$ ]] || {
+  echo "Invalid ID_WEB_BUILD_SECONDS" >&2
+  exit 2
+}
 timer=$(command -v timeout || command -v gtimeout || true)
 if [[ -z $timer && -n ${CI:-} ]]; then
   echo "Install GNU coreutils for bounded CI builds" >&2
@@ -56,11 +59,11 @@ build_one() (
     "$timer" -k 5s "${deadline}s" bash ./build.sh && exit 0
     status=$?
     case "$status" in
-      124|137) echo "Build deadline or kill for $1 (attempt $attempt, limit ${deadline}s, exit $status)" >&2 ;;
-      *) exit "$status" ;;
+    124 | 137) echo "Build deadline or kill for $1 (attempt $attempt, limit ${deadline}s, exit $status)" >&2 ;;
+    *) exit "$status" ;;
     esac
     # Repeating a long compile would starve the rest of the catalog.
-    if (( SECONDS - started >= 300 )); then exit "$status"; fi
+    if ((SECONDS - started >= 300)); then exit "$status"; fi
   done
   exit "$status"
 )

@@ -74,10 +74,7 @@ export function createActiveLinePlugin(): Plugin {
           // decoration already highlights exactly the right node.
           if (
             (range === null && existing.length === 0) ||
-            (range !== null &&
-              existing.length === 1 &&
-              existing[0].from === range.from &&
-              existing[0].to === range.to)
+            (range !== null && existing.length === 1 && existing[0].from === range.from && existing[0].to === range.to)
           ) {
             // A selection-only transaction moves no positions, so the
             // previous set can be returned verbatim — the same instance,

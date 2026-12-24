@@ -21,11 +21,11 @@ Passing `-Z emit-thin-lto=no` suppresses ThinLTO summary generation in emitted L
 
 ## 3. Interaction with LTO and Codegen-Unit Pipelines
 
-| Flag Combination | Bitcode in `.rlib` | ThinLTO Summaries | Typical Use Case |
-| :--- | :--- | :--- | :--- |
-| Default (`embed-bitcode=yes`, `emit-thin-lto=yes`) | Present | Present | Standard distributable `.rlib` supporting both thin and fat LTO |
-| `embed-bitcode=yes`, `-Z emit-thin-lto=no` | Present | Omitted | Diagnostic isolation of ThinLTO summary bugs or fat-LTO-only experiments |
-| `-C embed-bitcode=no` | Omitted | Omitted | Fast dev/CI builds where downstream LTO is disabled |
+| Flag Combination                                   | Bitcode in `.rlib` | ThinLTO Summaries | Typical Use Case                                                         |
+| :------------------------------------------------- | :----------------- | :---------------- | :----------------------------------------------------------------------- |
+| Default (`embed-bitcode=yes`, `emit-thin-lto=yes`) | Present            | Present           | Standard distributable `.rlib` supporting both thin and fat LTO          |
+| `embed-bitcode=yes`, `-Z emit-thin-lto=no`         | Present            | Omitted           | Diagnostic isolation of ThinLTO summary bugs or fat-LTO-only experiments |
+| `-C embed-bitcode=no`                              | Omitted            | Omitted           | Fast dev/CI builds where downstream LTO is disabled                      |
 
 ## 4. Engineering Relevance for Rust Toolchains and CI
 

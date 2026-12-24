@@ -60,13 +60,13 @@ proptest! {
 
         // Schemes, paths, userinfo, wildcards, whitespace, empty, and overflow ports are rejected.
         prop_assert!(validate_http_fetch_entry("").is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("https://{domain}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{domain}{path}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("user@{domain}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("*.{domain}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!(" {domain}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{domain}:{bad_port}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{domain}:notaport")).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("https://{domain}")).is_err(), "entry with a scheme must be rejected");
+        prop_assert!(validate_http_fetch_entry(&format!("{domain}{path}")).is_err(), "entry with a path must be rejected");
+        prop_assert!(validate_http_fetch_entry(&format!("user@{domain}")).is_err(), "entry with userinfo must be rejected");
+        prop_assert!(validate_http_fetch_entry(&format!("*.{domain}")).is_err(), "wildcard entry must be rejected");
+        prop_assert!(validate_http_fetch_entry(&format!(" {domain}")).is_err(), "entry with leading whitespace must be rejected");
+        prop_assert!(validate_http_fetch_entry(&format!("{domain}:{bad_port}")).is_err(), "entry with an out-of-range port must be rejected");
+        prop_assert!(validate_http_fetch_entry(&format!("{domain}:notaport")).is_err(), "entry with a non-numeric port must be rejected");
 
         // Over-length entry is rejected.
         let oversized = "a".repeat(MAX_HTTP_FETCH_URL_BYTES + 1);
@@ -88,16 +88,18 @@ proptest! {
         prop_assert_eq!(host, domain.to_ascii_lowercase());
 
         // Non-http(s) schemes are refused.
-        prop_assert!(validate_http_fetch_url(&format!("ftp://{domain}{path}")).is_err());
-        prop_assert!(validate_http_fetch_url(&format!("wss://{domain}{path}")).is_err());
+        prop_assert!(validate_http_fetch_url(&format!("ftp://{domain}{path}")).is_err(), "ftp scheme must be refused");
+        prop_assert!(validate_http_fetch_url(&format!("wss://{domain}{path}")).is_err(), "wss scheme must be refused");
         prop_assert!(validate_http_fetch_url("file:///etc/hosts").is_err());
 
         // Embedded credentials are refused.
         prop_assert!(
-            validate_http_fetch_url(&format!("{scheme}://{user}:{pass}@{domain}{path}")).is_err()
+            validate_http_fetch_url(&format!("{scheme}://{user}:{pass}@{domain}{path}")).is_err(),
+            "url with embedded credentials must be refused"
         );
         prop_assert!(
-            validate_http_fetch_url(&format!("{scheme}://{user}@{domain}{path}")).is_err()
+            validate_http_fetch_url(&format!("{scheme}://{user}@{domain}{path}")).is_err(),
+            "url with embedded userinfo must be refused"
         );
 
         // Empty and over-length URLs are refused.

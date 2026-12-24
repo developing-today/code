@@ -18,3 +18,20 @@ This utility integrates `id-utility-kit` (`util.Workspace`) for presets, history
 
 Plain legacy snapshots (for example `screen 1920 1080 24.00 50`) remain accepted by `restore`, and non-default workspace state serializes cleanly with a `ws1` header (falling back to the initial state on malformed snapshots). Terminal output via `stdio_view` is escape-free ASCII wrapped to at most 78 columns.
 
+## Platforms and build
+
+Declared in `app.toml` (`id = "screen-dpi-aspect"`, `version = "0.1.0"`):
+
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Web route**: `/screen-dpi-aspect` (WASM bundle `web/screen-dpi-aspect-web.wasm`)
+- **Surface**: `semantic` (`line_mode = true`)
+- **Capabilities**: `purity = "pure"`, `permissions = []`
+
+Build and test commands:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```

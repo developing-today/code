@@ -139,6 +139,39 @@ test("at capacity only closed records past the admission window can be recycled"
   assert.equal(read(now+300001).users, 1);
 });
 
+test("#29589 at capacity, open records whose tab never left are recycled once the lease expires", t=>{
+  const {db, send, read} = fixture(t);
+  const fill = seen => db.transactionSync(()=>{
+    db.sql.exec(`WITH RECURSIVE rows(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM rows WHERE n<99999)
+      INSERT INTO visit_order(id,actor,session,started,revision)
+      SELECT 'tool',printf('u-%064x',n+10),'lost-tab',?,1 FROM rows`, now);
+    db.sql.exec(`INSERT INTO visits(id,actor,shard,seen) SELECT id,actor,1,? FROM visit_order`, seen);
+  });
+  // Every lease was last renewed at the start: by the admission window it has expired.
+  fill(now);
+  const at = now + 300001;
+  assert.equal(send(launch("new-lease",at)(),at).applied, true);
+  const [{n}] = db.sql.exec("SELECT count(*) AS n FROM visit_order").toArray();
+  assert.ok(n > 99900 && n <= 100000, String(n));
+  assert.equal(read(at).active, 1);
+  // A late ping or leave from a recycled session cannot apply.
+  const lost = actor(10);
+  assert.equal(send({...launch("lost-tab",now)(2),owner:lost.id},at,lost).applied, false);
+  assert.equal(send({...launch("lost-tab",now)(3,"leave"),owner:lost.id},at,lost).applied, false);
+});
+
+test("#29589 at capacity, open records with live leases still refuse a new visitor", t=>{
+  const {db, send} = fixture(t);
+  const at = now + 300001;
+  db.transactionSync(()=>{
+    db.sql.exec(`WITH RECURSIVE rows(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM rows WHERE n<99999)
+      INSERT INTO visit_order(id,actor,session,started,revision)
+      SELECT 'tool',printf('u-%064x',n+10),'long-tab',?,40 FROM rows`, now);
+    db.sql.exec(`INSERT INTO visits(id,actor,shard,seen) SELECT id,actor,1,? FROM visit_order`, at - 1000);
+  });
+  assert.throws(()=>send(launch("new-lease",at)(),at), {status:409});
+});
+
 test("2,048 ordered renewals and 2,048 delayed leaves need no occupancy scans", t=>{
   const db = catalogDb();
   t.after(db.close);

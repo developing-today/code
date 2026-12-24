@@ -14,9 +14,14 @@ Use `Err(Genesis)` for an empty journal and `Ok(object_id)` for an existing head
 - `entry_cbor`: exactly the bound encoder's output.
 
 `Journal.is_genesis(handle)` returns `Bool.True` when `latest_id` is
-`Err(Genesis)`. `Journal.receipt_id_bytes(receipt)` returns the total UTF-8
-byte length of the identifier fields carried by an `AppendReceipt`, matching
-the per-receipt accounting used by `reopen_with_limits`.
+`Err(Genesis)`, and `Journal.receipt_matches_handle(handle, receipt)` reports
+whether a receipt belongs to `handle`'s journal and continues directly from
+`handle.latest_id`. `Journal.request_size(request)` and
+`Journal.is_empty_request(request)` inspect an `AppendRequest`'s encoded CBOR
+byte length. `Journal.receipt_id_bytes(receipt)` and
+`Journal.batch_id_bytes(receipts)` return the UTF-8 byte length of the
+identifier fields carried by one `AppendReceipt` or a batch of receipts,
+matching the accounting used by `reopen_with_limits`.
 
 Append does not advance the handle. Concurrent requests from the same handle
 share an expected predecessor. The host must enforce chain membership,

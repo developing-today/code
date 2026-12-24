@@ -33,8 +33,10 @@ maximum, or a turn in progress after the last category) restores a new game.
 
 Per `app.toml`, this pure, permission-free app (`purity = "pure"`,
 `permissions = []`, `default_surface = "text"`, `line_mode = true`, web adapter
-route `/yacht`) targets `roc-world`, `roc-web-wasm`, and `roc-stdio` from the
-shared `game/Game.roc` package (which carries the 44 in-source `expect` tests):
+route `/yacht`, `wasm_bundle = "web/yacht-web.wasm"`) supports `roc-world`,
+`roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`,
+and `roc-ssh` from the shared `game/Game.roc` package (which carries the 44
+in-source `expect` tests):
 
 ```sh
 roc test game/main.roc        # 44 in-source expect tests in game/Game.roc

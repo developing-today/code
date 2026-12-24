@@ -6,7 +6,7 @@ A shared Roc graphics package and portable sprite editor. The original collectio
 
 1. Run `bash packages/id-sprites/ensure-gallery.sh` (takes no arguments; exits `2` on unexpected arguments) from `pkgs/id` in the pinned build environment. This generates the ignored `Gallery.roc` module (`Gallery`) from `generate.mjs`, `web/art.mjs`, `web/assets.mjs`, and `web/codec.mjs`. App build scripts do this automatically.
 2. Import `sprites: "../../../packages/id-sprites/package.roc"` (which exposes `Sprites` and `Gallery`) in an app's core package and `import sprites.Sprites` in its module.
-3. Load once with `Sprites.lookup("hero/scout")`. Select a compatible skin with `Sprites.skin(scout, "hero/ranger")`, then draw `Sprites.pose(actor, elapsed_ms)`. Use the [Roc guide](ROC.md) for a complete selection, timeline and layer example. [Pacifism](../../apps/pacifism/) is a working integration target.
+3. Load once with `Sprites.lookup("hero/scout")`. Select a compatible skin with `Sprites.skin(scout, "hero/ranger")`, then draw `Sprites.pose(actor, elapsed_ms)`. Use the [Roc guide](ROC.md) for a complete selection, timeline and layer example. [Pacifism](../../apps/pacifism/) is a working integration target. Additional `Sprites` helpers cover hash lookup (`by_hash`), geometry and frame inspection (`frame_count`, `pixel_count`, `is_animated`, `opaque_pixel_count`, `has_transparency`), timeline editing (`clip`, `hold`, `chain`, `shift`), composition and text rendering (`scene`, `once_layer`, `icon_rows`), and theme pack / manifest interop (`resolve_slot`, `label_for`, `encode_slot_manifest`).
 4. Open [Sprite Studio](../../apps/sprite-studio/) to edit a base. Native users can type `open hero/pilot`, `dot 0 0 17`, `dupe`, `delay 160` and `export`. Web users can paint directly, preview a swap, and export a patch, full sprite, PNG or graph proposal. The editor does not publish on export.
 
 ### Launchpad apps
@@ -23,11 +23,13 @@ import { coreGraph } from "./web/graph.mjs";
 const library = new Library({
   decodeImage,
   graph: coreGraph({ owner: "artist" }).read,
-  file: key => readApprovedFile(key)
+  file: (key) => readApprovedFile(key),
 });
 const base = library.get("hero/scout");
 const candidate = await library.resolve({
-  source: "file", key: "my-skin.idsp.json", name: "user/scout"
+  source: "file",
+  key: "my-skin.idsp.json",
+  name: "user/scout",
 });
 await library.add(candidate);
 library.swap(base.name, candidate.name, { exactTiming: true });

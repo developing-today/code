@@ -115,7 +115,7 @@ One Rust file in `examples/` is not a guest at all: `examples/session_checkpoint
 
 ## Shells as consumers of the facade
 
-Both shells are workspace members but not default members, and both production-depend on the facade with `default-features = false, features = ["world"]`. ARCHITECTURE.md lists them as workspace members with no dependents, which is true and incomplete: they are consumers of the public surface — two of the four production consumers of the facade outside the workspace's internal graph (the tui shell and the firmware production-depend on the facade the same way) (disagreement LIB-12). Each also dev-depends on `id-worlds` with the `sandbox` feature for tests.
+All three shells (`id-native-shell`, `id-hw-shell`, and `id-tui-shell`) are workspace members but not default members, and all three production-depend on the facade with `default-features = false, features = ["world"]`. ARCHITECTURE.md lists them as workspace members with no dependents, which is true and incomplete: they are consumers of the public surface — three of the four production consumers of the facade outside the workspace's internal graph (with `id-firmware` as the fourth) (disagreement LIB-12). Each also dev-depends on `id-worlds` with the `sandbox` feature for tests.
 
 ### id-native-shell
 
@@ -138,3 +138,9 @@ The crate consists of `src/lib.rs` (998 lines) and 1 public module `thin_profile
 The subset is the deliverable. The shell implements exactly three parts of the contract: presence (a wake-time read of the snapshot's participant list, with journal joined and left events folded on top), journal-head state in compressed form (the newest durable sequence folded, nothing else), and confirm/act (answering a presented form choice with a `form_result` frame: submit or cancel, choice selections, yes/no). Rich rendering, free text, and world hosting are excluded by name in `capability_statement()`, and the code enforces the exclusions: the only client frames the crate can build are `join` and `form_result`, and a form requiring free text is refused with `HwError::FreeTextExcluded`. Every built frame is checked against the embedded F13.1 contract before return, and every folded frame is checked on the way in.
 
 The crate is transport-free by design: the frame builders and the fold are pure, so the same code runs over a real iroh session on a device and over recorded frames in tests. Its power posture is that no live session is held open — the device wakes, joins, folds to the journal head, acts if a choice is presented, and disconnects. If a resume replay does not continue contiguously from the recorded head, continuity is unprovable and the shell discards its folded presence and waits for a fresh snapshot. It is a spike, complete at its stated subset, not a port in progress.
+
+### id-tui-shell
+
+Purpose (from its `Cargo.toml`): "Terminal (TUI) shell for id (more-shells v2 slice 2, #12818): the text-native world-session client on the F13.1 shell contract, capability statement recorded per decision D3". The design source is `doc/2026-11-23T03-17-14Z_design_more_shells_v2` §2.
+
+Public modules (11): `app`, `default_view`, `form`, `frames`, `keys`, `present`, `release`, `render`, `session`, `term`, `world_mux`. It uses `ratatui` 0.30.2 (`std`, `crossterm`) and pins its claimed contract subset in `capability-statement.json` (`CAPABILITY_STATEMENT_JSON`, verified by `tests/capability_statement.rs`). Features: `default = ["world-mux"]` (enables optional `anyhow`, `id-caps`, `id-core`, `id-worlds`, `iroh-blobs`, and `tokio` for multi-world multiplexing).

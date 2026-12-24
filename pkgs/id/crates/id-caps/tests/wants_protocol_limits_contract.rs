@@ -54,9 +54,7 @@ fn parse_section_2_limit_table(section: &str) -> Result<BTreeMap<&str, u64>, Str
         if cols.len() != 3 {
             continue;
         }
-        if cols[0] == "Constant"
-            || cols[0].chars().all(|c| c == '-' || c == ':' || c == ' ')
-        {
+        if cols[0] == "Constant" || cols[0].chars().all(|c| c == '-' || c == ':' || c == ' ') {
             continue;
         }
         let name = cols[0]
@@ -66,7 +64,12 @@ fn parse_section_2_limit_table(section: &str) -> Result<BTreeMap<&str, u64>, Str
         let raw_val = cols[1]
             .strip_prefix('`')
             .and_then(|s| s.strip_suffix('`'))
-            .ok_or_else(|| format!("expected backticked numeric value for {name}, got {:?}", cols[1]))?;
+            .ok_or_else(|| {
+                format!(
+                    "expected backticked numeric value for {name}, got {:?}",
+                    cols[1]
+                )
+            })?;
         let val = raw_val
             .parse::<u64>()
             .map_err(|err| format!("failed parsing numeric value {raw_val:?} for {name}: {err}"))?;
@@ -95,14 +98,32 @@ fn section_2_markdown_table_matches_live_world_caps_constants() {
 
     let expected: [(&str, u64); 10] = [
         ("WANTS_VERSION", WANTS_VERSION),
-        ("MAX_WANTS_BYTES", u64::try_from(MAX_WANTS_BYTES).unwrap_or(0)),
-        ("MAX_WANTS_ENTRIES", u64::try_from(MAX_WANTS_ENTRIES).unwrap_or(0)),
+        (
+            "MAX_WANTS_BYTES",
+            u64::try_from(MAX_WANTS_BYTES).unwrap_or(0),
+        ),
+        (
+            "MAX_WANTS_ENTRIES",
+            u64::try_from(MAX_WANTS_ENTRIES).unwrap_or(0),
+        ),
         ("MAX_NAME_BYTES", u64::try_from(MAX_NAME_BYTES).unwrap_or(0)),
         ("MAX_ARGS_BYTES", u64::try_from(MAX_ARGS_BYTES).unwrap_or(0)),
-        ("MAX_EVENT_BYTES", u64::try_from(MAX_EVENT_BYTES).unwrap_or(0)),
-        ("MAX_PENDING_FORMS", u64::try_from(MAX_PENDING_FORMS).unwrap_or(0)),
-        ("MAX_TICK_INTERVALS", u64::try_from(MAX_TICK_INTERVALS).unwrap_or(0)),
-        ("MAX_LOC_WATCHES", u64::try_from(MAX_LOC_WATCHES).unwrap_or(0)),
+        (
+            "MAX_EVENT_BYTES",
+            u64::try_from(MAX_EVENT_BYTES).unwrap_or(0),
+        ),
+        (
+            "MAX_PENDING_FORMS",
+            u64::try_from(MAX_PENDING_FORMS).unwrap_or(0),
+        ),
+        (
+            "MAX_TICK_INTERVALS",
+            u64::try_from(MAX_TICK_INTERVALS).unwrap_or(0),
+        ),
+        (
+            "MAX_LOC_WATCHES",
+            u64::try_from(MAX_LOC_WATCHES).unwrap_or(0),
+        ),
         ("MIN_LOC_WATCH_INTERVAL_MS", MIN_LOC_WATCH_INTERVAL_MS),
     ];
 
@@ -173,8 +194,11 @@ fn schedule_recurrence_and_id_validators_enforce_exact_boundaries() {
     // Exact interval & count bounds.
     assert!(validate_schedule_recurrence(Some(1), Some(2)).is_ok());
     assert!(
-        validate_schedule_recurrence(Some(MAX_SCHEDULE_HORIZON_MS), Some(MAX_SCHEDULE_RECURRENCES))
-            .is_ok()
+        validate_schedule_recurrence(
+            Some(MAX_SCHEDULE_HORIZON_MS),
+            Some(MAX_SCHEDULE_RECURRENCES)
+        )
+        .is_ok()
     );
     assert!(validate_schedule_recurrence(Some(0), Some(2)).is_err());
     assert!(validate_schedule_recurrence(Some(MAX_SCHEDULE_HORIZON_MS + 1), Some(2)).is_err());

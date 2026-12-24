@@ -6,6 +6,9 @@
 #   mode 0 = 9-tile       (tiles 1..9, max 45, 1-die after 7-9 shut)
 #   mode 1 = 12-tile      (tiles 1..12, max 78, 1-die after 7-12 shut)
 #   mode 2 = double-round (two 9-tile rounds, max 90 total)
+import lib.RocText
+import kit.Tape
+
 Model : {
     seed : U64,
     rng : U64,
@@ -574,8 +577,7 @@ update = |m, _pid, key|
     }
 
 play : Model, Str -> Model
-play = |start, tape|
-    List.fold(Str.to_utf8(tape), start, |m, c| update(m, 1, as_text([c])))
+play = |start, tape| Tape.play(start, tape, |m, key| update(m, 1, key))
 
 # --- Crisp Escape-Free ASCII UI (Strictly <= 78 cols) ---
 
@@ -590,7 +592,7 @@ pad_right : Str, U64 -> Str
 pad_right = |s, width| {
     len = List.len(Str.to_utf8(s))
     if len >= width {
-        as_text(List.sublist(Str.to_utf8(s), { start: 0, len: width }))
+        RocText.text_of(List.sublist(Str.to_utf8(s), { start: 0, len: width }))
     } else {
         "${s}${repeat_char(" ", width - len)}"
     }
@@ -755,15 +757,9 @@ records = |m| {
 
 # --- Text & Strict Parsing Helpers ---
 
-as_text : List(U8) -> Str
-as_text = |bytes| match Str.from_utf8(bytes) {
-    Ok(s) => s
-    Err(_) => ""
-}
-
 number : List(U8), U64, U64 -> U64
 number = |bytes, start, len|
-    match U64.from_str(as_text(List.sublist(bytes, { start: start, len: len }))) {
+    match U64.from_str(RocText.text_of(List.sublist(bytes, { start: start, len: len }))) {
         Ok(n) => n
         Err(_) => 0
     }
