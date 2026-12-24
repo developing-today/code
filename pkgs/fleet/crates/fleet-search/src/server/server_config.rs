@@ -103,6 +103,12 @@ pub struct ClientConfig {
     /// never logged, never serialized by this crate's responses.
     pub token: String,
     pub ceiling_cap: ProtoSensitivity,
+    /// Whether this client may state a Launchpad user on a
+    /// request (#30921). Default false: a request carrying
+    /// `launchpad_user` from a client without the grant is
+    /// refused, never silently unscoped. Only the Launchpad
+    /// door's client carries the grant.
+    pub launchpad: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -111,6 +117,7 @@ struct RawClientConfig {
     name: String,
     token: String,
     ceiling_cap: String,
+    launchpad: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -233,6 +240,7 @@ pub fn load_service_settings(
             name: c.name,
             token: c.token,
             ceiling_cap: cap,
+            launchpad: c.launchpad.unwrap_or(false),
         });
     }
     let listen_s = raw.listen.as_deref().unwrap_or("127.0.0.1:18760");

@@ -296,6 +296,16 @@ fn validate_request(req: &SearchRequest, surface: &Manifest) -> Result<(), Serve
             )));
         }
     }
+    // Launchpad scope (#30921): the stated user must be a valid
+    // identity shape. Whether the client may state one at all is
+    // the grant check at submit (validate_request has no client).
+    if let Some(user) = &req.launchpad_user
+        && atlas_core::launchpad::LaunchpadScope::new(user).is_none()
+    {
+        return Err(ServerError::bad_request(
+            "launchpad_user is not a valid identity (1-128 chars of [A-Za-z0-9._:-])",
+        ));
+    }
     Ok(())
 }
 
@@ -339,12 +349,16 @@ pub trait SearchEngine: Send + Sync {
     /// Ceiling-checked get-chunk: a chunk whose effective
     /// sensitivity exceeds `ceiling` — including one whose
     /// sensitivity is unknown — returns the same 404 shape as a
-    /// missing chunk.
+    /// missing chunk. Under a Launchpad scope (#30921) the chunk
+    /// must additionally satisfy the scope predicate; a scoped
+    /// miss reads exactly like a missing chunk, and neighbor
+    /// expansion is withheld.
     fn chunk(
         &self,
         chunk_id: i64,
         neighbors: usize,
         ceiling: ProtoSensitivity,
+        scope: Option<&atlas_core::launchpad::LaunchpadScope>,
     ) -> Result<Json, ServerError>;
 
     /// Hydrate one content item by its canonical SHA-256 hash, under
@@ -425,6 +439,10 @@ where
             vector_backend: core_vector_backend(request.vector_backend),
             parameters: request.parameters.clone(),
             context: request_context(request),
+            launchpad: request
+                .launchpad_user
+                .as_deref()
+                .and_then(atlas_core::launchpad::LaunchpadScope::new),
         };
         let executor = ConcurrentBranchExecutor {
             backend: self.backend.as_ref(),
@@ -458,6 +476,7 @@ where
         chunk_id: i64,
         neighbors: usize,
         ceiling: ProtoSensitivity,
+        scope: Option<&atlas_core::launchpad::LaunchpadScope>,
     ) -> Result<Json, ServerError> {
         let not_found = || {
             ServerError::new(
@@ -488,6 +507,22 @@ where
         if !allowed || excluded {
             return Err(not_found());
         }
+        if let Some(scope) = scope {
+            // Launchpad scope (#30921): the by-id path applies
+            // the same classification predicate as the search
+            // boundary, and a scoped miss reads exactly like a
+            // missing chunk. The scoped core entry re-derives
+            // the facts and re-checks the predicate itself, and
+            // withholds neighbor expansion; the caller's ceiling
+            // still bounds the derived payloads.
+            return atlas_core::search::run_get_chunk_scoped(
+                self.backend.as_ref(),
+                chunk_id,
+                scope,
+                core_sensitivity(ceiling),
+            )
+            .map_err(|e| ServerError::from_core(&e));
+        }
         // The explicit-id gate keeps its documented form (a
         // by-id lookup with no caller ceiling; the LocalOwner
         // context applies, exactly like the Python), while the
@@ -517,7 +552,7 @@ where
             .chunk_ids_by_hash(canonical_hash)
             .map_err(|e| ServerError::from_core(&e))?;
         for chunk_id in ids {
-            match self.chunk(chunk_id, 0, ceiling) {
+            match self.chunk(chunk_id, 0, ceiling, None) {
                 Ok(payload)
                     if payload
                         .get("text")
@@ -815,6 +850,12 @@ struct CacheKey {
     /// is part of the effective request exactly like the
     /// ceiling.
     context: DisclosureContext,
+    /// The Launchpad user (#30921): a scoped computation's
+    /// results are filtered to one user's classes, so the user
+    /// is part of the effective request exactly like the
+    /// ceiling — one user's scoped page never coalesces with
+    /// another's, or with an unscoped request.
+    launchpad_user: Option<String>,
 }
 
 impl CacheKey {
@@ -831,6 +872,7 @@ impl CacheKey {
                 snapshot,
                 effective_ceiling.name(),
                 &req.corpora,
+                req.launchpad_user.as_deref(),
                 req.expand,
                 req.group_by_session,
                 req.with_message,
@@ -872,6 +914,7 @@ impl CacheKey {
             effective_ceiling,
             corpora: normalize_corpora(&req.corpora),
             context: request_context(req),
+            launchpad_user: req.launchpad_user.clone(),
         }
     }
 }
@@ -992,6 +1035,7 @@ impl JobRecord {
             branch_states,
             effective_ceiling: comp.effective_ceiling,
             effective_corpora: normalize_corpora(&comp.request.corpora),
+            effective_launchpad_user: comp.request.launchpad_user.clone(),
             pool: comp.request.pool,
             queue_depth,
             queue_position,
@@ -1338,6 +1382,16 @@ impl JobManager {
     ) -> Result<JobCreated, ServerError> {
         let surface = self.engine.surface_manifest();
         validate_request(&request, &surface)?;
+        // Launchpad grant (#30921): only a client whose config
+        // carries the grant may state a Launchpad user. Any
+        // other client is refused outright — never silently
+        // unscoped, since an unscoped answer to a scoped ask
+        // would serve exactly the content the scope excludes.
+        if request.launchpad_user.is_some() && !client.launchpad {
+            return Err(ServerError::forbidden(
+                "client is not granted the Launchpad surface",
+            ));
+        }
         let effective = request.ceiling.clamped_to(client.ceiling_cap);
         // Bind this submit to the corpus snapshot it would serve
         // from (#9943): the key — dedupe and result cache alike —
@@ -1422,6 +1476,7 @@ impl JobManager {
             status: handle.status(&self.limits),
             effective_ceiling: effective,
             effective_corpora: normalize_corpora(&handle.computation.request.corpora),
+            effective_launchpad_user: handle.computation.request.launchpad_user.clone(),
             queue_depth,
             queue_position,
             submitted_at_ms,
@@ -1757,6 +1812,7 @@ impl JobManager {
             status: JobStatus::Done,
             effective_ceiling: comp.effective_ceiling,
             effective_corpora: normalize_corpora(&comp.request.corpora),
+            effective_launchpad_user: comp.request.launchpad_user.clone(),
             envelope: page_envelope,
             results,
             next_cursor,
@@ -1801,8 +1857,18 @@ impl JobManager {
             }
             _ => {}
         }
-        self.engine
-            .chunk(chunk_id, neighbors, job.computation.effective_ceiling)
+        let scope = job
+            .computation
+            .request
+            .launchpad_user
+            .as_deref()
+            .and_then(atlas_core::launchpad::LaunchpadScope::new);
+        self.engine.chunk(
+            chunk_id,
+            neighbors,
+            job.computation.effective_ceiling,
+            scope.as_ref(),
+        )
     }
 
     pub fn content_by_hash(
@@ -2418,6 +2484,7 @@ mod tests {
 
     const PERSONAL_TOKEN: &str = "test-personal-token";
     const SECRET_TOKEN: &str = "test-secret-token";
+    const LAUNCHPAD_TOKEN: &str = "test-launchpad-token";
 
     fn settings(limits: RuntimeLimits) -> ServeSettings {
         ServeSettings {
@@ -2427,11 +2494,19 @@ mod tests {
                     name: "personal-cli".to_string(),
                     token: PERSONAL_TOKEN.to_string(),
                     ceiling_cap: ProtoSensitivity::Internal,
+                    launchpad: false,
                 },
                 ClientConfig {
                     name: "drew-cli".to_string(),
                     token: SECRET_TOKEN.to_string(),
                     ceiling_cap: ProtoSensitivity::Sensitive,
+                    launchpad: false,
+                },
+                ClientConfig {
+                    name: "launchpad-door".to_string(),
+                    token: LAUNCHPAD_TOKEN.to_string(),
+                    ceiling_cap: ProtoSensitivity::Sensitive,
+                    launchpad: true,
                 },
             ],
             vec_table: atlas_core::DEFAULT_VEC_TABLE.to_string(),
@@ -2459,7 +2534,7 @@ mod tests {
             Arc::new(|| "ready".to_string()),
         ));
         let expected = engine
-            .chunk(1, 0, ProtoSensitivity::Internal)
+            .chunk(1, 0, ProtoSensitivity::Internal, None)
             .expect("authorized existing chunk hydration");
         let handle = start_server(settings(RuntimeLimits::default()), engine).unwrap();
         let hash = "447ddb49ae0e88206741f4e0d10b13711675bb523d438de9c21de83c81a3fff4";
@@ -3356,6 +3431,106 @@ mod tests {
         );
         assert_eq!(chunk.status, 200, "{}", chunk.body);
         assert_eq!(chunk.body["chunk_id"], 3);
+    }
+
+    #[test]
+    fn launchpad_scope_is_granted_echoed_and_enforced() {
+        // Oracle (#30921): only the granted client may state a
+        // Launchpad user; the scope echoes on the created job,
+        // its status, and its pages; the boundary withholds
+        // everything the stub corpus cannot classify into the
+        // scope's classes (the stub's chunks carry an unknown
+        // source and no owner stamp, so all of them fail closed);
+        // and a scoped by-id read of an otherwise-readable chunk
+        // is indistinguishable from a missing chunk.
+        let (handle, _calls) = start(RuntimeLimits::default(), None);
+        let addr = handle.addr;
+
+        // Ungranted clients are refused, never silently unscoped.
+        for token in [PERSONAL_TOKEN, SECRET_TOKEN] {
+            let refused = submit(
+                addr,
+                token,
+                json!({"query": "alpha", "launchpad_user": "alice-graph-id"}),
+            );
+            assert_eq!(refused.status, 403, "{}", refused.body);
+        }
+
+        // A malformed identity is a bad request even from the
+        // granted client.
+        let bad = submit(
+            addr,
+            LAUNCHPAD_TOKEN,
+            json!({"query": "alpha", "launchpad_user": "a/b"}),
+        );
+        assert_eq!(bad.status, 400, "{}", bad.body);
+
+        // The granted client's scoped job echoes the scope at
+        // every step, and the fail-closed boundary serves none
+        // of the stub's unclassifiable chunks.
+        let created = submit(
+            addr,
+            LAUNCHPAD_TOKEN,
+            json!({
+                "query": "alpha",
+                "ceiling": "secret-bearing",
+                "launchpad_user": "alice-graph-id"
+            }),
+        );
+        assert_eq!(created.status, 202, "{}", created.body);
+        assert_eq!(
+            created.body["effective_launchpad_user"],
+            "alice-graph-id"
+        );
+        let job_id = created.body["job_id"].as_str().unwrap().to_string();
+        let job_token = created.body["job_token"].as_str().unwrap().to_string();
+        let status = wait_done(addr, &job_id, &job_token);
+        assert_eq!(status["effective_launchpad_user"], "alice-graph-id");
+        let page = http(
+            addr,
+            "GET",
+            &format!("/v1/search/jobs/{job_id}/results"),
+            Some(&job_token),
+            None,
+        );
+        assert_eq!(page.status, 200);
+        assert_eq!(page.body["effective_launchpad_user"], "alice-graph-id");
+        assert!(
+            result_ids(&page.body).is_empty(),
+            "unclassifiable content fails closed under a scope: {}",
+            page.body
+        );
+        assert_eq!(
+            page.body["envelope"]["launchpad"]["user"],
+            "alice-graph-id"
+        );
+
+        // The scoped by-id read withholds chunk 1 (readable
+        // unscoped at this ceiling) exactly like a missing chunk.
+        let chunk = http(
+            addr,
+            "GET",
+            &format!("/v1/search/jobs/{job_id}/chunk/1"),
+            Some(&job_token),
+            None,
+        );
+        assert_eq!(chunk.status, 404);
+        assert_eq!(chunk.body["error"]["code"], "chunk_not_found");
+
+        // A second user's scoped search never coalesces with the
+        // first: it creates its own job and echoes its own user.
+        let bob = submit(
+            addr,
+            LAUNCHPAD_TOKEN,
+            json!({
+                "query": "alpha",
+                "ceiling": "secret-bearing",
+                "launchpad_user": "bob-graph-id"
+            }),
+        );
+        assert_eq!(bob.status, 202, "{}", bob.body);
+        assert_eq!(bob.body["effective_launchpad_user"], "bob-graph-id");
+        assert_ne!(bob.body["job_id"], created.body["job_id"]);
     }
 
     #[test]
