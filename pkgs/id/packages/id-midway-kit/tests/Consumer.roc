@@ -140,3 +140,21 @@ expect {
     saved == "{\"version\":1,\"seed\":7,\"history\":[\"bulb A2\",\"bulb B3\"],\"hash\":\"219\"}"
         and back == m and tampered.seed == 0 and idle.seed == 0 and v2.seed == 0
 }
+
+toy_snapshot : Toy -> Str
+toy_snapshot = |st| "save ${st.seed.to_str()} ${st.keys}"
+
+toy_restore : Str -> Toy
+toy_restore = |text| { seed: 5, keys: text }
+
+## The full adapter also shows and loads saves, and says bye.
+expect {
+    io = Inspect.stdio_full({ init: toy_init, update: toy_update, view: toy_view, records: toy_records, snapshot: toy_snapshot, restore: toy_restore }, "toy")
+    a = (io.update)((io.init)(7), "x")
+    saved = (io.update)(a, "snapshot")
+    back = (io.update)(saved, "view")
+    loaded = (io.update)(a, "restore 1y")
+    bye = (io.update)(a, "exit")
+    (io.view)(saved) == "save 7 1x" and (io.view)(back) == "board 1x" and (io.view)(loaded) == "board 1y"
+        and (io.view)(bye) == "BYE toy" and (io.view)((io.update)(a, "state")) == "records 7"
+}

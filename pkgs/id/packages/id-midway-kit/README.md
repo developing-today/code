@@ -104,6 +104,11 @@ program = Inspect.stdio(Game.program)
 `Inspect.stdio_resettable(game)` does the same, and also shows the records on
 `state` and starts over from seed 0 on `reset`.
 
+`Inspect.stdio_full(game, app_id)` is for games with a save: `state` and
+`records` show the records, `snapshot` shows the save text,
+`restore <text>` loads one, `view` returns to the board, and `quit` or `exit`
+prints `BYE <app_id>`. Its model is `{ state, inspect : U64 }`.
+
 ## Small rules
 
 - `Record.level_name(difficulty)` is the word a game shows for its level:
