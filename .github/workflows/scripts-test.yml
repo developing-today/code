@@ -25,6 +25,17 @@ jobs:
         python-version: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: lane-OO priority/normal tranche 36 guards (#10393 #10070 #9521 #18847)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_mcp_fleet_namespace_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_currency_registry_gateway_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_nix_content_store_benchmark_guard.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_six_cliff_curve_record_guard.py' -v
+          python3 scripts/mcp_fleet_namespace_guard.py
+          python3 scripts/currency_registry_gateway_guard.py
+          python3 scripts/nix_content_store_benchmark_guard.py
+          python3 scripts/six_cliff_curve_record_guard.py
+          echo LANE-OO-VERIFY-PASS
       - name: Run steward-ledger/orchestration-freshness/catalogue-regen/turso-mode tests (#4921 #5715 #22117 #6827 lane-OC)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_steward_ledger_two_read_guard.py' -v
