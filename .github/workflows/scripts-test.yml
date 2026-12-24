@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run edns-opt/bcp47/dns-ede/cbor-magic tests (#27228 #27221 #27131 #26899 lane-GD)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_edns_opt_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_bcp47_tag.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_dns_ede.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_cbor_magic.py' -v
+          python3 scripts/edns_opt_policy.py
+          python3 scripts/bcp47_tag.py
+          python3 scripts/dns_ede.py
+          python3 scripts/cbor_magic.py
       - name: Run audio-primitives/plaza-viewer/roc-cap-gen/ws-connect tests (#22031 #21985 #21984 #21547 lane-GB)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_audio_primitives.py' -v
