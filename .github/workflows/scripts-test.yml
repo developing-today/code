@@ -28,16 +28,44 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run lane BT helper tests (#5065 #4921 #5715 #22117)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_lane_bt_helpers.py' -v
       - name: Run Rust safety audit tests (#26482 #26478 #25959 #25883)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rust_safety_audit.py' -v
           python3 scripts/rust_safety_audit.py .
+      - name: Run RPIT/TLS/metadata/namespace audit tests (#26583 #26563 #27480 #27465 lane-BR)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_rpit_capture_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc9525_tls_identity.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_metadata_pairing.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_namespace_spec.py' -v
+          python3 scripts/rust_rpit_capture_audit.py pkgs
+          python3 scripts/rfc9525_tls_identity.py pkgs
+      - name: Run build-profile/linker/TLS/PRW guardrail tests (#27449 #27431 #26581 #27478 lane-BX)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_build_profile_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_linker_guardrail.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_tls13_floor_audit.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_prw_exporter_lint.py' -v
+          python3 scripts/rustc_build_profile_audit.py .
+          python3 scripts/rustc_linker_guardrail.py .
+          python3 scripts/tls13_floor_audit.py .
       - name: Run RFC conformance helper tests (#27486 #26529 #26507 #26483)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc1982_serial.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9485_iregexp.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8785_jcs.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9457_problem.py' -v
+      - name: Run rustc release-flag audit (#27647)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rustc_release_flag_audit.py' -v
+          python3 scripts/rustc_release_flag_audit.py .
+      - name: Run flake input audit (#8926)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_flake_input_audit.py' -v
+          python3 scripts/flake_input_audit.py flake.nix
       - name: Run RFC/PKCS conformance helper tests (#27482 #27429 #27464 #27484)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_rfc4493_cmac.py' -v
@@ -74,6 +102,18 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_rfc9083_rdap.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_rfc8619_hkdf_oids.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_cargo_registry_api.py' -v
+      - name: Run ABNF/link/EKU/Lease conformance helper tests (#27189 #27149 #27087 #27151)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_abnf_case.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rust_link_attr.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_x509_eku_document.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_lease.py' -v
+      - name: Run key-wrap/DNS/parameter conformance helper tests (#27451 #27466 #27445 #27430)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc3394_aes_key_wrap.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc2136_dns_update.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc1995_ixfr.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_rfc2231_8187_params.py' -v
       - name: Run update-nixpkgs-inputs contract tests (#603)
         run: python3 -m unittest discover -s scripts/tests -p 'test_update_nixpkgs_inputs.py' -v
       - name: Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)

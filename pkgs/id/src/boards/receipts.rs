@@ -518,9 +518,9 @@ mod tests {
             )
             .unwrap();
 
-        let get_err = store
-            .get(&hash_a)
-            .expect_err("get must reject a row whose signed body hash differs from its primary key");
+        let get_err = store.get(&hash_a).expect_err(
+            "get must reject a row whose signed body hash differs from its primary key",
+        );
         assert!(
             get_err.to_string().contains("does not match row key"),
             "unexpected get error: {get_err}"

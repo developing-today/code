@@ -46,6 +46,7 @@ One `core/App.roc` drives every surface declared in `app.toml`
 `snapshot` writes the book as JSON; `restore` re-checks every contact the
 way `add` does, so a damaged snapshot cannot bring in a duplicate key or
 petname.
+
 ## Manifest contract (`app.toml`) and build
 
 - **Identity:** `id = "contacts"`, `name = "Contacts"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`

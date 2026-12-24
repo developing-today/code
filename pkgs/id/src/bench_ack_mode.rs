@@ -92,12 +92,18 @@ mod tests {
     #[test]
     fn strict_parse_distinguishes_valid_tokens_from_unknown_values() {
         assert_eq!(JOURNAL_ACK_MODE_ENV, "ID_BENCH_MW_JOURNAL_ACK_MODE");
-        assert_eq!(try_parse_journal_ack_mode(" sync "), Some(JournalAckMode::Sync));
+        assert_eq!(
+            try_parse_journal_ack_mode(" sync "),
+            Some(JournalAckMode::Sync)
+        );
         assert_eq!(
             try_parse_journal_ack_mode("BATCHED"),
             Some(JournalAckMode::Batched)
         );
-        assert_eq!(try_parse_journal_ack_mode("async"), Some(JournalAckMode::Async));
+        assert_eq!(
+            try_parse_journal_ack_mode("async"),
+            Some(JournalAckMode::Async)
+        );
         assert_eq!(try_parse_journal_ack_mode(""), None);
         assert_eq!(try_parse_journal_ack_mode("fsync-everything"), None);
     }

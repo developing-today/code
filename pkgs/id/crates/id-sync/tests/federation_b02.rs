@@ -960,3 +960,358 @@ fn a_wider_revocation_escalates_a_flagged_record_to_quarantine() {
         RecordStatus::Quarantined { .. }
     ));
 }
+
+mod b02_proptests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn mk_key(seed: [u8; 32]) -> (SigningKey, [u8; 32]) {
+        let sk = SigningKey::from_bytes(&seed);
+        let vk = sk.verifying_key().to_bytes();
+        (sk, vk)
+    }
+
+    fn mk_rev(
+        id: &str,
+        subject: RevocationSubject,
+        from: u64,
+        until: Option<u64>,
+        recorded_at: u64,
+        reason: RevocationReason,
+    ) -> RevocationRecord {
+        RevocationRecord {
+            record_id: id.to_string(),
+            subject,
+            effective_from: from,
+            effective_until: until,
+            reason,
+            recorded_at,
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// Interval validity and half-open coverage [effective_from, effective_until)
+        /// hold across arbitrary timestamps including u64::MAX.
+        #[test]
+        fn prop_interval_valid_and_covers_boundaries(
+            from in any::<u64>(),
+            until in prop::option::of(any::<u64>()),
+            at in any::<u64>(),
+        ) {
+            let rec = mk_rev(
+                "rev-1",
+                RevocationSubject::Peer("p1".to_string()),
+                from,
+                until,
+                0,
+                RevocationReason::AdministrativeDisable,
+            );
+            let expected_valid = match until {
+                Some(u) => from < u,
+                None => true,
+            };
+            prop_assert_eq!(rec.interval_valid(), expected_valid);
+
+            let expected_covers = at >= from && until.is_none_or(|u| at < u);
+            prop_assert_eq!(rec.covers(at), expected_covers);
+
+            if !expected_valid {
+                let mut reg = RevocationRegistry::new();
+                let err = reg.apply_revocation(rec).unwrap_err();
+                prop_assert_eq!(
+                    err,
+                    RevocationError::InvertedInterval {
+                        from,
+                        until: until.unwrap_or(from),
+                    }
+                );
+            }
+        }
+
+        /// Admission and relay decisions are strictly identical; RevokedKey takes
+        /// precedence over DisabledPeer whenever both are blocked at `at`.
+        #[test]
+        fn prop_admission_relay_parity_and_key_precedence(
+            seed_a in any::<[u8; 32]>(),
+            seed_b in any::<[u8; 32]>(),
+            k_from in 10u64..10_000,
+            k_len in 1u64..5_000,
+            p_from in 10u64..10_000,
+            p_len in 1u64..5_000,
+            at in 0u64..20_000,
+        ) {
+            let (_sk_a, vk_a) = mk_key(seed_a);
+            let (_sk_b, vk_b) = mk_key(seed_b);
+            prop_assume!(vk_a != vk_b);
+
+            let mut reg = RevocationRegistry::new();
+            reg.apply_revocation(mk_rev(
+                "rev-k",
+                RevocationSubject::Key(vk_a),
+                k_from,
+                Some(k_from.saturating_add(k_len)),
+                k_from,
+                RevocationReason::KeyCompromise,
+            ))
+            .unwrap();
+            reg.apply_revocation(mk_rev(
+                "rev-p",
+                RevocationSubject::Peer("peer-a".to_string()),
+                p_from,
+                Some(p_from.saturating_add(p_len)),
+                p_from,
+                RevocationReason::PeerCompromise,
+            ))
+            .unwrap();
+
+            let d_admit = reg.admission_decision(&vk_a, "peer-a", at);
+            let d_relay = reg.relay_decision(&vk_a, "peer-a", at);
+            prop_assert_eq!(d_admit, d_relay);
+
+            let key_blocked = at >= k_from && at < k_from.saturating_add(k_len);
+            let peer_blocked = at >= p_from && at < p_from.saturating_add(p_len);
+            let expected = if key_blocked {
+                Decision::Deny(DenyReason::RevokedKey)
+            } else if peer_blocked {
+                Decision::Deny(DenyReason::DisabledPeer)
+            } else {
+                Decision::Allow
+            };
+            prop_assert_eq!(d_admit, expected);
+
+            // Unrelated key + unrelated peer always allowed.
+            prop_assert_eq!(reg.admission_decision(&vk_b, "peer-other", at), Decision::Allow);
+            prop_assert_eq!(reg.relay_decision(&vk_b, "peer-other", at), Decision::Allow);
+        }
+
+        /// Sweeps preserve signed_bytes and admission_evidence, ignore issuer_claimed_at,
+        /// leave unrelated subjects untouched, and enforce one-way Flagged -> Quarantined escalation.
+        #[test]
+        fn prop_revocation_sweep_immutability_and_one_way_escalation(
+            seed_a in any::<[u8; 32]>(),
+            seed_b in any::<[u8; 32]>(),
+            admitted_at in 100u64..10_000,
+            issuer_claimed in prop::option::of(any::<u64>()),
+            policy_ver in any::<u64>(),
+            payload in prop::collection::vec(any::<u8>(), 0..64),
+            flag_offset in 1u64..500,
+            quarantine_back in 0u64..100,
+        ) {
+            let (_sk_a, vk_a) = mk_key(seed_a);
+            let (_sk_b, vk_b) = mk_key(seed_b);
+            prop_assume!(vk_a != vk_b);
+
+            let mut reg = RevocationRegistry::new();
+            reg.admit(
+                "rec-a".to_string(),
+                vk_a,
+                "peer-a".to_string(),
+                admitted_at,
+                policy_ver,
+                issuer_claimed,
+                payload.clone(),
+            )
+            .unwrap();
+            reg.admit(
+                "rec-b".to_string(),
+                vk_b,
+                "peer-b".to_string(),
+                admitted_at,
+                policy_ver,
+                issuer_claimed,
+                payload.clone(),
+            )
+            .unwrap();
+
+            let orig_ev = reg.find_record("rec-a").unwrap().admission_evidence.clone();
+
+            // Revocation starting strictly after admitted_at -> Flagged (releasable, Indeterminate).
+            let r1_from = admitted_at.saturating_add(flag_offset);
+            let affected1 = reg
+                .apply_revocation(mk_rev(
+                    "rev-1",
+                    RevocationSubject::Key(vk_a),
+                    r1_from,
+                    None,
+                    r1_from,
+                    RevocationReason::KeyCompromise,
+                ))
+                .unwrap();
+            prop_assert_eq!(affected1, vec!["rec-a".to_string()]);
+            let rec_a = reg.find_record("rec-a").unwrap();
+            prop_assert_eq!(
+                rec_a.status,
+                RecordStatus::Flagged {
+                    flagged_at: r1_from,
+                    cause: AffectCause::AdmittedBeforeRevocation,
+                }
+            );
+            prop_assert!(rec_a.status.is_releasable());
+            prop_assert_eq!(rec_a.status.historical_validity(), HistoricalValidity::Indeterminate);
+            prop_assert_eq!(&rec_a.signed_bytes, &payload);
+            prop_assert_eq!(&rec_a.admission_evidence, &orig_ev);
+            prop_assert_eq!(reg.find_record("rec-b").unwrap().status, RecordStatus::Accepted);
+
+            // Wider revocation covering admitted_at -> escalates Flagged to Quarantined.
+            let r2_from = admitted_at.saturating_sub(quarantine_back);
+            let affected2 = reg
+                .apply_revocation(mk_rev(
+                    "rev-2",
+                    RevocationSubject::Key(vk_a),
+                    r2_from,
+                    None,
+                    r1_from.saturating_add(1),
+                    RevocationReason::KeyCompromise,
+                ))
+                .unwrap();
+            prop_assert_eq!(affected2, vec!["rec-a".to_string()]);
+            let rec_a2 = reg.find_record("rec-a").unwrap();
+            prop_assert_eq!(
+                rec_a2.status,
+                RecordStatus::Quarantined {
+                    quarantined_at: r1_from.saturating_add(1),
+                    cause: AffectCause::AdmittedUnderRevocation,
+                }
+            );
+            prop_assert!(!rec_a2.status.is_releasable());
+            prop_assert_eq!(rec_a2.status.historical_validity(), HistoricalValidity::Indeterminate);
+            prop_assert_eq!(&rec_a2.signed_bytes, &payload);
+            prop_assert_eq!(&rec_a2.admission_evidence, &orig_ev);
+
+            // A later narrower revocation never de-escalates Quarantined back to Flagged.
+            let affected3 = reg
+                .apply_revocation(mk_rev(
+                    "rev-3",
+                    RevocationSubject::Key(vk_a),
+                    r1_from.saturating_add(10),
+                    None,
+                    r1_from.saturating_add(10),
+                    RevocationReason::AdministrativeDisable,
+                ))
+                .unwrap();
+            prop_assert!(affected3.is_empty());
+            prop_assert!(!reg.find_record("rec-a").unwrap().status.is_releasable());
+        }
+
+        /// Revalidation clears Quarantined/Flagged records iff witness covers admission
+        /// or Ed25519 re-attestation verifies under an unrevoked key; Accepted/Revalidated
+        /// records are rejected with NotEligibleForRevalidation.
+        #[test]
+        fn prop_revalidation_witness_and_reattestation(
+            seed_a in any::<[u8; 32]>(),
+            seed_attest in any::<[u8; 32]>(),
+            admitted_at in 50u64..10_000,
+            through in 0u64..20_000,
+            payload in prop::collection::vec(any::<u8>(), 1..64),
+        ) {
+            let (_sk_a, vk_a) = mk_key(seed_a);
+            let (sk_attest, vk_attest) = mk_key(seed_attest);
+            prop_assume!(vk_a != vk_attest);
+
+            let mut reg = RevocationRegistry::new();
+            reg.admit(
+                "rec-1".to_string(),
+                vk_a,
+                "peer-1".to_string(),
+                admitted_at,
+                1,
+                None,
+                payload.clone(),
+            )
+            .unwrap();
+
+            // Accepted record is not eligible for revalidation.
+            prop_assert_eq!(
+                reg.revalidate(
+                    "rec-1",
+                    &RevalidationEvidence::WitnessedGoodThrough { through: admitted_at },
+                    admitted_at,
+                ),
+                Err(RevocationError::NotEligibleForRevalidation("rec-1".to_string()))
+            );
+            // Unknown record returns UnknownRecord.
+            prop_assert_eq!(
+                reg.revalidate(
+                    "missing",
+                    &RevalidationEvidence::WitnessedGoodThrough { through: admitted_at },
+                    admitted_at,
+                ),
+                Err(RevocationError::UnknownRecord("missing".to_string()))
+            );
+
+            // Quarantine rec-1.
+            reg.apply_revocation(mk_rev(
+                "rev-1",
+                RevocationSubject::Key(vk_a),
+                admitted_at,
+                None,
+                admitted_at,
+                RevocationReason::KeyCompromise,
+            ))
+            .unwrap();
+
+            // Witness check: succeeds iff through >= admitted_at.
+            let mut reg_w = reg.clone();
+            let res_w = reg_w.revalidate(
+                "rec-1",
+                &RevalidationEvidence::WitnessedGoodThrough { through },
+                admitted_at.saturating_add(5),
+            );
+            if through < admitted_at {
+                prop_assert_eq!(
+                    res_w,
+                    Err(RevocationError::InsufficientWitness {
+                        through,
+                        admitted_at,
+                    })
+                );
+                prop_assert!(!reg_w.find_record("rec-1").unwrap().status.is_releasable());
+            } else {
+                prop_assert_eq!(res_w, Ok(RevalidationMethod::IndependentWitness));
+                let rec = reg_w.find_record("rec-1").unwrap();
+                prop_assert!(rec.status.is_releasable());
+                prop_assert_eq!(rec.status.historical_validity(), HistoricalValidity::Valid);
+                prop_assert_eq!(&rec.signed_bytes, &payload);
+                // Revalidating an already-Revalidated record fails.
+                prop_assert_eq!(
+                    reg_w.revalidate(
+                        "rec-1",
+                        &RevalidationEvidence::WitnessedGoodThrough { through },
+                        admitted_at.saturating_add(6),
+                    ),
+                    Err(RevocationError::NotEligibleForRevalidation("rec-1".to_string()))
+                );
+            }
+
+            // Re-attestation under an unrevoked key succeeds; under a revoked key fails.
+            let sig = sk_attest.sign(&payload).to_bytes();
+            let ev_ok = RevalidationEvidence::Reattested {
+                key: vk_attest,
+                signature: sig,
+            };
+            let mut reg_r = reg.clone();
+            prop_assert_eq!(
+                reg_r.revalidate("rec-1", &ev_ok, admitted_at.saturating_add(1)),
+                Ok(RevalidationMethod::Reattestation)
+            );
+
+            let mut reg_revoked = reg;
+            reg_revoked
+                .apply_revocation(mk_rev(
+                    "rev-attest",
+                    RevocationSubject::Key(vk_attest),
+                    admitted_at,
+                    None,
+                    admitted_at,
+                    RevocationReason::KeyCompromise,
+                ))
+                .unwrap();
+            prop_assert_eq!(
+                reg_revoked.revalidate("rec-1", &ev_ok, admitted_at.saturating_add(1)),
+                Err(RevocationError::AttestingKeyRevoked)
+            );
+        }
+    }
+}
