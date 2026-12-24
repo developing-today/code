@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run equipment-loan/field-form/reading-shelf/paperwork tests (#22588 #22589 #22590 #22591 lane-GP)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_equipment_loan_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_field_form_reconcile.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_reading_shelf_policy.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_paperwork_inbox_policy.py' -v
+          python3 scripts/equipment_loan_policy.py
+          python3 scripts/field_form_reconcile.py
+          python3 scripts/reading_shelf_policy.py
+          python3 scripts/paperwork_inbox_policy.py
       - name: Run area-inherit/intake-triage/pages-domain/tigerbeetle-gate tests (#1262 #1480 #1943 #2292 lane-GS)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_project_area_inherit.py' -v
