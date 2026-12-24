@@ -28,6 +28,16 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Run udp-transport/volume-attributes/span-links/structured-fields tests (#25307 #25270 #25154 #24591 lane-FF)
+        run: |
+          python3 -m unittest discover -s scripts/tests -p 'test_udp_transport_checklist.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_k8s_volume_attributes_class.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_otel_batch_span_links.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_http_structured_fields_rfc9651.py' -v
+          python3 scripts/udp_transport_checklist.py
+          python3 scripts/k8s_volume_attributes_class.py
+          python3 scripts/otel_batch_span_links.py
+          python3 scripts/http_structured_fields_rfc9651.py
       - name: Run idbundle/voice-transport/id-ui-dsl/graph-query tests (#22035 #22034 #21988 #21986 lane-FT)
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_idbundle_backup.py' -v
