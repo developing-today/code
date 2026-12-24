@@ -303,3 +303,61 @@ test("parity: checkpoint predecessors accept, refuse a skip or a foreign session
   });
   assert.equal((await stores.ingest([foreign], NOW + 4))[0].kind, "refused");
 });
+
+test("a D1 ingest reads an accepted event's decision in one round trip (#29749)", async () => {
+  const inner = fakeD1Binding();
+  let trips = 0;
+  let batching = false;
+  const counting: D1Binding = {
+    prepare(query: string) {
+      const statement = inner.prepare(query);
+      const wrap: D1BoundStatement = {
+        bind(...bound) {
+          statement.bind(...bound);
+          return wrap;
+        },
+        async run() {
+          if (!batching) trips += 1;
+          return statement.run();
+        },
+        async all<T extends Record<string, unknown>>() {
+          trips += 1;
+          return statement.all<T>();
+        },
+        async first<T extends Record<string, unknown>>() {
+          trips += 1;
+          return statement.first<T>();
+        },
+      };
+      return wrap;
+    },
+    async batch<T>(statements: D1BoundStatement[]) {
+      trips += 1;
+      batching = true;
+      try {
+        return await inner.batch<T>(statements);
+      } finally {
+        batching = false;
+      }
+    },
+  };
+  const key = await importIdKey(new Uint8Array(32).fill(47));
+  const chain: SignedEvent[] = [];
+  for (let seq = 0; seq < 10; seq++) {
+    chain.push(
+      await signEvent(key, { seq, backlink: seq === 0 ? undefined : chain[seq - 1].idBytes, kind: "message" }),
+    );
+  }
+  const d1 = new D1BridgeStore(counting);
+  await d1.ingestBatch([chain[0]], 1_000);
+  trips = 0;
+  const outcomes = await d1.ingestBatch(chain.slice(1), 1_000);
+  assert.deepEqual(
+    outcomes.map((o) => o.kind),
+    Array(9).fill("accepted"),
+  );
+  // Per event: the decision probe, the append's proof and head reads
+  // and its write batch, and the release check, plus one for the
+  // batch. Before the probe this was 91 (#29749).
+  assert.ok(trips <= 9 * 5 + 1, `${trips} round trips for 9 accepted events`);
+});
