@@ -13,9 +13,9 @@
 // Memory per flight is the bucket list and the keys of the ranges
 // it loads, not the sync set.
 
-import { type RangeBucket, RANGE_BUCKET_SHIFT } from "./bridge-store.ts";
+import { RANGE_BUCKET_SHIFT, type RangeBucket } from "./bridge-store.ts";
 import { hexToBytes } from "./ed25519.ts";
-import { KEY_LEN, keyBytes, RangeParty, type RangeEntry, type RangeParams, type SyncKey } from "./range.ts";
+import { KEY_LEN, keyBytes, type RangeEntry, type RangeParams, RangeParty, type SyncKey } from "./range.ts";
 
 /** What the index reads of a store. */
 export interface RangeIndexSource {
@@ -23,6 +23,45 @@ export interface RangeIndexSource {
   rangeBuckets(): RangeBucket[];
   /** The sync-set keys of one bucket. */
   bucketKeys(author: string, bucket: number): SyncKey[];
+  /** The buckets with entries whose author is within `from`..`to`
+   * (both inclusive, null for no bound), in key order (#30222). When a
+   * source has it, a flight reads only the buckets its compared
+   * ranges reach, not every bucket. */
+  rangeBucketsWithin?(from: string | null, to: string | null): RangeBucket[];
+}
+
+/** The author a range bound names, padded with zero bytes: every key
+ * at or past the bound has an author at or past it, and every key
+ * below it an author at or below it. */
+function boundAuthor(bound: Uint8Array): string {
+  const author = new Uint8Array(32);
+  author.set(bound.subarray(0, 32));
+  let hex = "";
+  for (const b of author) hex += b.toString(16).padStart(2, "0");
+  return hex;
+}
+
+/** The author spans a flight's compared (non-skip) ranges reach,
+ * merged and in order: a bucket outside them touches only skipped
+ * ranges. */
+export function flightAuthorSpans(msg: readonly RangeEntry[]): { from: string | null; to: string | null }[] {
+  const spans: { from: string | null; to: string | null }[] = [];
+  let lower: Uint8Array | null = null;
+  for (const entry of msg) {
+    if (entry.mode.t !== "skip") {
+      const from = lower === null ? null : boundAuthor(lower);
+      const to = entry.upper === null ? null : boundAuthor(entry.upper);
+      const last = spans[spans.length - 1];
+      // Bounds increase, so a span only ever joins the one before it.
+      if (last !== undefined && (last.to === null || from === null || from <= last.to)) {
+        if (last.to !== null && (to === null || to > last.to)) last.to = to;
+      } else {
+        spans.push({ from, to });
+      }
+    }
+    lower = entry.upper;
+  }
+  return spans;
 }
 
 /** A range of at most this many keys is loaded and answered whole. */
@@ -30,9 +69,9 @@ export const LOAD_LIMIT = 4096;
 
 const SPAN = 2 ** RANGE_BUCKET_SHIFT;
 
-function prefix(author: string, seq: number, fill: number): Uint8Array {
+function prefixFromBytes(authorBytes: Uint8Array, seq: number, fill: number): Uint8Array {
   const out = new Uint8Array(KEY_LEN).fill(fill);
-  out.set(hexToBytes(author), 0);
+  out.set(authorBytes, 0);
   const hi = Math.floor(seq / 0x100000000);
   const lo = seq >>> 0;
   for (let i = 0; i < 4; i++) {
@@ -40,6 +79,15 @@ function prefix(author: string, seq: number, fill: number): Uint8Array {
     out[36 + i] = (lo >>> (24 - 8 * i)) & 0xff;
   }
   return out;
+}
+
+/** Per-flight observability snapshot for {@link AsyncIndexedRangeParty.respond}. */
+export interface RangeFlightStats {
+  readonly passes: number;
+  readonly bucketsTotal: number;
+  readonly bucketsFetched: number;
+  readonly cacheHits: number;
+  readonly cacheMisses: number;
 }
 
 /** Whether a 72-byte key sorts below a bound, as `RangeParty.idx`
@@ -86,7 +134,11 @@ export class IndexedRangeParty {
   constructor(
     private readonly source: RangeIndexSource,
     private readonly loadLimit = LOAD_LIMIT,
-  ) {}
+  ) {
+    if (!Number.isSafeInteger(loadLimit) || loadLimit < 1) {
+      throw new RangeError(`invalid loadLimit: ${String(loadLimit)}`);
+    }
+  }
 
   /** The whole key space as one fingerprint range. */
   fullRange(): RangeEntry {
@@ -102,7 +154,11 @@ export class IndexedRangeParty {
   /** Answers a flight as `RangeParty.respond` does, from the index.
    * The flight's bounds must already be checked. */
   respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): RangeEntry[] {
-    const buckets = this.source.rangeBuckets();
+    const within = this.source.rangeBucketsWithin?.bind(this.source);
+    const buckets =
+      within === undefined
+        ? this.source.rangeBuckets()
+        : flightAuthorSpans(msg).flatMap((span) => within(span.from, span.to));
     const out: RangeEntry[] = [];
     const pushSkip = (upper: Uint8Array | null) => {
       const last = out[out.length - 1];
@@ -118,20 +174,56 @@ export class IndexedRangeParty {
         else out.push(e);
       }
     };
+    const authorCache = new Map<string, Uint8Array>();
+    const authorBytes = (author: string): Uint8Array => {
+      let bytes = authorCache.get(author);
+      if (bytes === undefined) {
+        bytes = hexToBytes(author);
+        authorCache.set(author, bytes);
+      }
+      return bytes;
+    };
+    const minKeys = new Array<Uint8Array | undefined>(buckets.length);
+    const maxKeys = new Array<Uint8Array | undefined>(buckets.length);
+    const minKeyAt = (idx: number): Uint8Array => {
+      let k = minKeys[idx];
+      if (k === undefined) {
+        const b = buckets[idx];
+        k = prefixFromBytes(authorBytes(b.author), b.bucket * SPAN, 0);
+        minKeys[idx] = k;
+      }
+      return k;
+    };
+    const maxKeyAt = (idx: number): Uint8Array => {
+      let k = maxKeys[idx];
+      if (k === undefined) {
+        const b = buckets[idx];
+        k = prefixFromBytes(authorBytes(b.author), b.bucket * SPAN + SPAN - 1, 0);
+        k.fill(0xff, 40);
+        maxKeys[idx] = k;
+      }
+      return k;
+    };
     let lower: Uint8Array | null = null;
     let next = 0;
     for (const entry of msg) {
       const upper = entry.upper;
+      if (entry.mode.t === "skip") {
+        // A skipped range is answered with a skip: no bucket is read.
+        pushSkip(upper);
+        lower = upper;
+        continue;
+      }
       // The buckets this range touches, in key order. Bounds increase,
       // so a bucket wholly below this range is below every later one.
       const units: Unit[] = [];
-      while (next < buckets.length && lower !== null && below(this.maxKey(buckets[next]), lower)) next += 1;
+      while (next < buckets.length && lower !== null && below(maxKeyAt(next), lower)) next += 1;
       let j = next;
       for (; j < buckets.length; j++) {
         const b = buckets[j];
-        const min = prefix(b.author, b.bucket * SPAN, 0);
+        const min = minKeyAt(j);
         if (upper !== null && !below(min, upper)) break;
-        const whole = (lower === null || !below(min, lower)) && (upper === null || below(this.maxKey(b), upper));
+        const whole = (lower === null || !below(min, lower)) && (upper === null || below(maxKeyAt(j), upper));
         if (whole) {
           units.push({
             start: min.slice(0, 40),
@@ -171,9 +263,7 @@ export class IndexedRangeParty {
         // lower bound, so the entry alone is its whole flight.
         pushAll(new RangeParty(keys).respond([entry], params, learned));
       };
-      if (entry.mode.t === "skip") {
-        pushSkip(upper);
-      } else if (entry.mode.t === "ids") {
+      if (entry.mode.t === "ids") {
         loadWhole();
       } else {
         const theirs = entry.mode;
@@ -209,12 +299,6 @@ export class IndexedRangeParty {
     }
     return out;
   }
-
-  private maxKey(b: RangeBucket): Uint8Array {
-    const key = prefix(b.author, b.bucket * SPAN + SPAN - 1, 0);
-    key.fill(0xff, 40);
-    return key;
-  }
 }
 
 /** A store whose reads are asynchronous (the D1 store, #29782 slice 3). */
@@ -232,10 +316,21 @@ export interface AsyncRangeIndexSource {
  * the bounds cut, the second those of ranges small enough to load, so
  * a flight costs a few queries however many entries it has. */
 export class AsyncIndexedRangeParty {
+  #lastStats: RangeFlightStats | null = null;
+
   constructor(
     private readonly source: AsyncRangeIndexSource,
     private readonly loadLimit = LOAD_LIMIT,
-  ) {}
+  ) {
+    if (!Number.isSafeInteger(loadLimit) || loadLimit < 1) {
+      throw new RangeError(`invalid loadLimit: ${String(loadLimit)}`);
+    }
+  }
+
+  /** Telemetry snapshot from the most recent completed {@link respond} call. */
+  lastFlightStats(): RangeFlightStats | null {
+    return this.#lastStats;
+  }
 
   async fullRange(): Promise<RangeEntry> {
     const buckets = await this.source.rangeBuckets();
@@ -245,16 +340,22 @@ export class AsyncIndexedRangeParty {
   async respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): Promise<RangeEntry[]> {
     const buckets = await this.source.rangeBuckets();
     const cache = new Map<string, SyncKey[]>();
+    let bucketsFetched = 0;
+    let cacheHits = 0;
+    let cacheMisses = 0;
     for (let pass = 0; pass < 8; pass++) {
       const missing = new Map<string, { author: string; bucket: number }>();
       const source: RangeIndexSource = {
         rangeBuckets: () => buckets,
         bucketKeys: (author, bucket) => {
-          const keys = cache.get(`${author}/${bucket}`);
+          const cacheKey = `${author}/${bucket}`;
+          const keys = cache.get(cacheKey);
           if (keys === undefined) {
-            missing.set(`${author}/${bucket}`, { author, bucket });
+            cacheMisses += 1;
+            missing.set(cacheKey, { author, bucket });
             return [];
           }
+          cacheHits += 1;
           return keys;
         },
       };
@@ -262,8 +363,16 @@ export class AsyncIndexedRangeParty {
       const out = new IndexedRangeParty(source, this.loadLimit).respond(msg, params, scratch);
       if (missing.size === 0) {
         for (const id of scratch) learned.add(id);
+        this.#lastStats = {
+          passes: pass + 1,
+          bucketsTotal: buckets.length,
+          bucketsFetched,
+          cacheHits,
+          cacheMisses,
+        };
         return out;
       }
+      bucketsFetched += missing.size;
       const read = await this.source.bucketKeysMany([...missing.values()]);
       for (const k of missing.keys()) cache.set(k, read.get(k) ?? []);
     }

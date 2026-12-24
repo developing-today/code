@@ -1,4 +1,5 @@
 import lib.RocJson
+import lib.Pointer
 import lib.RocText
 import lib.RocList
 
@@ -509,10 +510,11 @@ commit = |model, m| {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        button = string_field(event, "button")
-        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and (button == "primary" or button == "secondary")
-        x = number_field(event, "x")
-        y = number_field(event, "y")
+        tap = Pointer.read(event)
+        button = tap.button
+        valid = tap.release and tap.is_click and (button == "primary" or button == "secondary")
+        x = tap.x
+        y = tap.y
         s = model.pos.turn
         if !valid {
             model
@@ -646,8 +648,12 @@ outcome = |model| {
     }
 }
 
+legal_names : Model -> List(Str)
+legal_names = |model| List.map(legal_moves(model.pos), usi)
+
 ## Shogi has no hidden information: both hands are public, so every viewer
-## gets the same record.
+## gets the same record. The touch board and the computer opponent choose from
+## `legal_moves`.
 records : Model -> Str
 records = |model| {
     pos = model.pos
@@ -658,7 +664,7 @@ records = |model| {
             { key: "sfen", value: RocJson.String(sfen(pos, List.len(model.history))) },
             { key: "turn", value: RocJson.String(if pos.turn == 1 { "sente" } else { "gote" }) },
             { key: "check", value: RocJson.Bool(in_check(pos, pos.turn)) },
-            { key: "legal_moves", value: RocJson.Number(List.len(legal_moves(pos)).to_str()) },
+            { key: "legal_moves", value: RocJson.from_strings(legal_names(model)) },
             { key: "moves", value: RocJson.from_strings(model.history) },
             { key: "status", value: RocJson.String(model.status) },
             { key: "selected", value: RocJson.String(if model.selected == no_selection { "" } else if model.selected >= 100 { "${letter(model.selected - 100)}*" } else { square_name(model.selected) }) },
@@ -718,7 +724,6 @@ encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
 field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
 string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
 string_field = |json, key| string_value(field(json, key))
-bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
 has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
     Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
     Err(_) => Bool.False
@@ -743,9 +748,6 @@ at_position = |rows, sente_hand| {
     { ..init(0), pos, keys: [position_key(pos)] }
 }
 
-legal_names : Model -> List(Str)
-legal_names = |model| List.map(legal_moves(model.pos), usi)
-
 listed : List(Str), Str -> Bool
 listed = |names, name| !List.all(names, |n| n != name)
 
@@ -760,6 +762,7 @@ mate_line = ["7g7f", "6c6d", "8h3c+", "5a5b", "3c4c", "5b5a", "4c6a", "5a4b", "G
 ## The standard setup has 30 legal moves and 900 two-ply sequences, the
 ## published perft counts.
 expect List.len(legal_moves(start_pos)) == 30
+expect Str.contains(records(init(0)), "\"legal_moves\":[\"") and Str.contains(records(init(0)), "\"7g7f\"")
 expect perft(start_pos, 2) == 900
 expect sfen(start_pos, 0) == "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1"
 expect init(4) == init(4) and init(4).pos == init(9).pos

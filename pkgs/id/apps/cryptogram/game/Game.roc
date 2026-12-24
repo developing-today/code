@@ -9,7 +9,7 @@ import rng.Rng
 
 Quote : { text : Str, author : Str }
 
-Command : [Reset, Hint, Map(U8, U8), Clear(U8), Invalid]
+Command : [Reset, New, Hint, Map(U8, U8), Clear(U8), Invalid]
 
 Model : {
     seed : U64,
@@ -60,7 +60,7 @@ quotes = [
 ]
 
 help_line : Str
-help_line = "Type X=Y to read cipher X as Y, X=. to clear it, hint, or reset"
+help_line = "Type X=Y to read cipher X as Y, X=. to clear it, hint, reset, or new"
 
 init : U64 -> Model
 init = |seed| deal(seed)
@@ -82,13 +82,14 @@ deal = |seed| {
 update : Model, U64, Str -> Model
 update = |model, _player, raw| match parse_command(raw) {
     Reset => deal(model.seed)
+    New => deal(if model.seed == 18446744073709551615 { 0 } else { model.seed + 1 })
     Hint => hint(model)
     Map(c, p) => map_letter(model, c, p)
     Clear(c) => clear_letter(model, c)
     Invalid => model
 }
 
-## `X=Y`, `X=.`, `map X Y`, `clear X`, `hint` and `reset`, in either case.
+## `X=Y`, `X=.`, `map X Y`, `clear X`, `hint`, `reset` and `new`, in either case.
 parse_command : Str -> Command
 parse_command = |raw| {
     if Str.count_utf8_bytes(raw) > 64 {
@@ -100,6 +101,8 @@ parse_command = |raw| {
         head = List.get(args, 0) ?? ""
         if text == "RESET" {
             Reset
+        } else if text == "NEW" {
+            New
         } else if text == "HINT" {
             Hint
         } else if List.len(bytes) == 3 and byte_at(bytes, 1) == 61 {
@@ -534,6 +537,9 @@ expect {
     walk.ok and walk.model.won and restore(snapshot(walk.model)) == walk.model
 }
 expect restore("not json") == init(0)
+
+# `new` deals the next puzzle, even after a win or from the largest seed.
+expect update(fixture, 0, "new") == init(fixture.seed + 1) and update(solve_by_map(fixture), 0, "NEW") == init(fixture.seed + 1) and update(init(18446744073709551615), 0, "new") == init(0)
 expect restore("{\"version\":1,\"seed\":5,\"history\":[],\"guesses\":\"..........................\",\"hints\":0,\"won\":false}") == fixture
 expect restore("{\"version\":1,\"seed\":5,\"history\":[],\"guesses\":\"..........................\",\"hints\":0,\"won\":true}") == init(0)
 expect restore("{\"version\":1,\"seed\":5,\"history\":[\"hint\"],\"guesses\":\"..........................\",\"hints\":1,\"won\":false}") == init(0)

@@ -82,6 +82,60 @@ Ratio := {}.{
         Ok(Less) => Ok(right)
         Ok(_) => Ok(left)
     }
+
+    ## True when the fraction has a nonzero denominator and is strictly less than one.
+    is_proper : Fraction -> Try(Bool, [ZeroDenominator])
+    is_proper = |fraction| {
+        if fraction.denominator == 0 { Err(ZeroDenominator) }
+        else { Ok(fraction.numerator < fraction.denominator) }
+    }
+
+    ## True when `low <= value <= high` without overflowing cross products.
+    is_between : Fraction, Fraction, Fraction -> Try(Bool, [ZeroDenominator, InvertedBounds])
+    is_between = |value, low, high| match compare(low.numerator, low.denominator, high.numerator, high.denominator) {
+        Err(ZeroDenominator) => Err(ZeroDenominator)
+        Ok(Greater) => Err(InvertedBounds)
+        Ok(_) => match compare(value.numerator, value.denominator, low.numerator, low.denominator) {
+            Err(ZeroDenominator) => Err(ZeroDenominator)
+            Ok(Less) => Ok(Bool.False)
+            Ok(_) => match compare(value.numerator, value.denominator, high.numerator, high.denominator) {
+                Err(ZeroDenominator) => Err(ZeroDenominator)
+                Ok(Greater) => Ok(Bool.False)
+                Ok(_) => Ok(Bool.True)
+            }
+        }
+    }
+
+    ## Clamp `value` to the closed interval `[low, high]` without overflowing cross products.
+    clamp : Fraction, Fraction, Fraction -> Try(Fraction, [ZeroDenominator, InvertedBounds])
+    clamp = |value, low, high| match compare(low.numerator, low.denominator, high.numerator, high.denominator) {
+        Err(ZeroDenominator) => Err(ZeroDenominator)
+        Ok(Greater) => Err(InvertedBounds)
+        Ok(_) => match compare(value.numerator, value.denominator, low.numerator, low.denominator) {
+            Err(ZeroDenominator) => Err(ZeroDenominator)
+            Ok(Less) => Ok(low)
+            Ok(_) => match compare(value.numerator, value.denominator, high.numerator, high.denominator) {
+                Err(ZeroDenominator) => Err(ZeroDenominator)
+                Ok(Greater) => Ok(high)
+                Ok(_) => Ok(value)
+            }
+        }
+    }
+
+    ## Split a fraction into its integer floor `whole` and reduced proper `remainder`.
+    whole_and_remainder : Fraction -> Try({ whole : U64, remainder : Fraction }, [ZeroDenominator])
+    whole_and_remainder = |fraction| {
+        if fraction.denominator == 0 {
+            Err(ZeroDenominator)
+        } else {
+            whole = fraction.numerator / fraction.denominator
+            rem_num = fraction.numerator % fraction.denominator
+            match reduce(rem_num, fraction.denominator) {
+                Err(ZeroDenominator) => Err(ZeroDenominator)
+                Ok(remainder) => Ok({ whole, remainder })
+            }
+        }
+    }
 }
 
 gcd : U64, U64 -> U64
@@ -139,6 +193,43 @@ expect match Ratio.max({ numerator: 2, denominator: 3 }, { numerator: 3, denomin
     Err(_) => Bool.False
 }
 expect match Ratio.min({ numerator: 1, denominator: 0 }, { numerator: 1, denominator: 2 }) {
+    Err(ZeroDenominator) => Bool.True
+    Ok(_) => Bool.False
+}
+
+expect Ratio.is_proper({ numerator: 2, denominator: 3 }) == Ok(Bool.True)
+expect Ratio.is_proper({ numerator: 3, denominator: 3 }) == Ok(Bool.False)
+expect Ratio.is_proper({ numerator: 4, denominator: 3 }) == Ok(Bool.False)
+expect Ratio.is_proper({ numerator: 0, denominator: 0 }) == Err(ZeroDenominator)
+expect Ratio.is_between({ numerator: 1, denominator: 2 }, { numerator: 1, denominator: 3 }, { numerator: 2, denominator: 3 }) == Ok(Bool.True)
+expect Ratio.is_between({ numerator: 1, denominator: 4 }, { numerator: 1, denominator: 3 }, { numerator: 2, denominator: 3 }) == Ok(Bool.False)
+expect Ratio.is_between({ numerator: 1, denominator: 2 }, { numerator: 2, denominator: 3 }, { numerator: 1, denominator: 3 }) == Err(InvertedBounds)
+expect Ratio.is_between({ numerator: 1, denominator: 0 }, { numerator: 1, denominator: 3 }, { numerator: 2, denominator: 3 }) == Err(ZeroDenominator)
+expect match Ratio.clamp({ numerator: 1, denominator: 4 }, { numerator: 1, denominator: 3 }, { numerator: 2, denominator: 3 }) {
+    Ok(fraction) => fraction.numerator == 1 and fraction.denominator == 3
+    Err(_) => Bool.False
+}
+expect match Ratio.clamp({ numerator: 5, denominator: 6 }, { numerator: 1, denominator: 3 }, { numerator: 2, denominator: 3 }) {
+    Ok(fraction) => fraction.numerator == 2 and fraction.denominator == 3
+    Err(_) => Bool.False
+}
+expect match Ratio.clamp({ numerator: 1, denominator: 2 }, { numerator: 1, denominator: 3 }, { numerator: 2, denominator: 3 }) {
+    Ok(fraction) => fraction.numerator == 1 and fraction.denominator == 2
+    Err(_) => Bool.False
+}
+expect match Ratio.clamp({ numerator: 1, denominator: 2 }, { numerator: 2, denominator: 3 }, { numerator: 1, denominator: 3 }) {
+    Err(InvertedBounds) => Bool.True
+    _ => Bool.False
+}
+expect match Ratio.whole_and_remainder({ numerator: 14, denominator: 6 }) {
+    Ok(parts) => parts.whole == 2 and parts.remainder.numerator == 1 and parts.remainder.denominator == 3
+    Err(_) => Bool.False
+}
+expect match Ratio.whole_and_remainder({ numerator: 6, denominator: 3 }) {
+    Ok(parts) => parts.whole == 2 and parts.remainder.numerator == 0 and parts.remainder.denominator == 1
+    Err(_) => Bool.False
+}
+expect match Ratio.whole_and_remainder({ numerator: 1, denominator: 0 }) {
     Err(ZeroDenominator) => Bool.True
     Ok(_) => Bool.False
 }

@@ -43,23 +43,23 @@ The 2026 open-source graph database landscape split cleanly into two high-veloci
 
 ## Design Trade-Offs & Failure Modes
 
-| Dimension | LadybugDB (`v0.24.0`) | FalkorDB (`v6.4.0`) |
-| --- | --- | --- |
-| **Deployment Model** | In-process embedded library (~20 MB), CLI, Wasm, Bolt/ADBC server | Valkey 9.2+ / Redis loadable server module (`libfalkordb`) |
-| **Core Representation** | Columnar disk + CSR adjacency lists, vectorized/factorized engine | In-memory GraphBLAS sparse adjacency matrices |
-| **Language & License** | C++ core (`MIT`) with Rust (`lbug`), Python, Node, Go, Swift, Lean4 bindings | Rust module (`AGPLv3` or `SSPLv1`) on BSD Valkey |
-| **Concurrency & Durability** | Serializable ACID on local disk / object storage (Parquet/S3) | In-memory + Valkey persistence/replication; MVCC range index (`6.4`) enables concurrent read/write |
-| **Multi-Tenancy** | File-per-DB or `CREATE GRAPH` subgraphs in process | High-density multi-tenant isolated graphs inside one Valkey process |
+| Dimension                    | LadybugDB (`v0.24.0`)                                                        | FalkorDB (`v6.4.0`)                                                                                |
+| ---------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| **Deployment Model**         | In-process embedded library (~20 MB), CLI, Wasm, Bolt/ADBC server            | Valkey 9.2+ / Redis loadable server module (`libfalkordb`)                                         |
+| **Core Representation**      | Columnar disk + CSR adjacency lists, vectorized/factorized engine            | In-memory GraphBLAS sparse adjacency matrices                                                      |
+| **Language & License**       | C++ core (`MIT`) with Rust (`lbug`), Python, Node, Go, Swift, Lean4 bindings | Rust module (`AGPLv3` or `SSPLv1`) on BSD Valkey                                                   |
+| **Concurrency & Durability** | Serializable ACID on local disk / object storage (Parquet/S3)                | In-memory + Valkey persistence/replication; MVCC range index (`6.4`) enables concurrent read/write |
+| **Multi-Tenancy**            | File-per-DB or `CREATE GRAPH` subgraphs in process                           | High-density multi-tenant isolated graphs inside one Valkey process                                |
 
 - **Failure Modes & Risks**:
-  1. *LadybugDB C++ Attack Surface & Regression Honesty*: LadybugDB's maintainers candidly note Kuzu inherited ~100k LOC plus ~3x third-party C++ code (memory-safety risk if exposed to untrusted Cypher) and acknowledge some Kuzu benchmarks still beat Ladybug on specific queries due to indexing trade-offs and feature churn ([Ladybug Flying Solo](https://blog.ladybugdb.com/post/ladybug-flying-solo/)).
-  2. *FalkorDB RAM Ceiling & Durability Path*: Because graphs live in RAM inside Valkey, oversized graphs hit OOM walls fast. The Valkey/FalkorDB teams also explicitly noted at ValkeyConf 2026 that guaranteeing durable agent-memory semantics still requires validating the full path through module, replication, persistence, and failover. Furthermore, migrating existing Redis-based `./data` directories to Valkey-based FalkorDB images requires following the Redis-to-Valkey migration guide.
+  1. _LadybugDB C++ Attack Surface & Regression Honesty_: LadybugDB's maintainers candidly note Kuzu inherited ~100k LOC plus ~3x third-party C++ code (memory-safety risk if exposed to untrusted Cypher) and acknowledge some Kuzu benchmarks still beat Ladybug on specific queries due to indexing trade-offs and feature churn ([Ladybug Flying Solo](https://blog.ladybugdb.com/post/ladybug-flying-solo/)).
+  2. _FalkorDB RAM Ceiling & Durability Path_: Because graphs live in RAM inside Valkey, oversized graphs hit OOM walls fast. The Valkey/FalkorDB teams also explicitly noted at ValkeyConf 2026 that guaranteeing durable agent-memory semantics still requires validating the full path through module, replication, persistence, and failover. Furthermore, migrating existing Redis-based `./data` directories to Valkey-based FalkorDB images requires following the Redis-to-Valkey migration guide.
 
 ## Benchmarks, Standards & Cross-Platform / Wasm / Android Implications
 
 - **Benchmarks**:
-  - *FalkorDB `6.4.0` (Vendor Benchmark)*: Numeric Range index over 1M nodes consumes **20 MB** vs. **123 MB** in `6.2` and **149 MB** in C `4.x` (up to 6x memory reduction) ([FalkorDB 6.4 Blog](https://www.falkordb.com/blog/announcing-falkordb-6-4/)).
-  - *LadybugDB (Third-Party Observation)*: `gdotv` reports 30-hop path queries completing in milliseconds on real datasets via factorized CSR execution, while LadybugDB's own July 2026 post notes mixed regression spots vs. upstream Kuzu that are actively being profiled.
+  - _FalkorDB `6.4.0` (Vendor Benchmark)_: Numeric Range index over 1M nodes consumes **20 MB** vs. **123 MB** in `6.2` and **149 MB** in C `4.x` (up to 6x memory reduction) ([FalkorDB 6.4 Blog](https://www.falkordb.com/blog/announcing-falkordb-6-4/)).
+  - _LadybugDB (Third-Party Observation)_: `gdotv` reports 30-hop path queries completing in milliseconds on real datasets via factorized CSR execution, while LadybugDB's own July 2026 post notes mixed regression spots vs. upstream Kuzu that are actively being profiled.
 - **Standards**: Both use **OpenCypher / Cypher** (neither implements full ISO GQL yet, unlike Spanner Graph or Neo4j's Cypher 25/GQL bridge). LadybugDB additionally speaks **Apache Arrow / ADBC** and **Bolt**.
 - **Cross-Platform / Wasm / Android**:
   - **LadybugDB** is a standout for client-side and local-first software: official **WebAssembly** bindings for browsers, native **iOS and Android** builds, **Rust (`cargo add lbug`)**, and **Lean4 (`Reservoir`)**.

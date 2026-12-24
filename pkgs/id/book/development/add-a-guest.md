@@ -80,6 +80,14 @@ Most packaged apps under `apps/` are no longer a single `program/main.roc`. They
 
 The protocol shells lower the same `Ui` document through `id-render` (`lower_semantic_html`, `lower_semantic_terminal`, `lower_semantic_gopher`, `lower_semantic_gemini`); the matching Roc reference platforms are `examples/roc-{html,gopher,gemini,telnet,ssh}/`. Run `roc test core/main.roc` (the package, not `core/App.roc` alone) to execute an app's expects. The walk-through, with a runnable verifier, is [App development: start with a portable guest](app-development.md).
 
+## Make a game playable by touch
+
+In the store's player, a guest that returns a semantic view (`Ui.button`, `Ui.form`) is tappable as it is. A guest that returns text can only be typed at, which on a phone means not played. Give such a game a touch screen in `pkgs/id-explorer/player/touch/`:
+
+- Add an entry under the app's id to `puzzles.mjs`, `arcade.mjs` or `tables.mjs`. It is a pure function from the guest's records and text to a screen: a status line, a board, and groups of buttons whose `do` is a command the guest already reads. `view.mjs` lists the fields and does the drawing.
+- Read boards and state from `records` rather than from the text, so that rewording a message never breaks the buttons. Publish what the screen needs there: Shogi lists its `legal_moves`, Cage Sudoku its `cells` and `cages`.
+- `node test/play-catalog.mjs built/try <app-id>` plays the staged game with nothing but its touch screen. It fails when a state has nothing to press, or when a button sends something the game does not understand. The store's build runs it for every game.
+
 ## The Plaza ABI v1 contract
 
 The compiled module is import-free WebAssembly: no WASI, no filesystem, network, clock or randomness imports. The module exports `memory` plus the `plaza_*` exports defined in `ABI.md`. The required exports are `memory`, `plaza_alloc`, `plaza_free`, `plaza_init`, `plaza_update`, `plaza_view` and `plaza_out_len`. Optional exports are `plaza_abi_version` (returns `1`), the paired profile getters `plaza_compiler_dialect_version` and `plaza_state_codec_version`, `plaza_layout`, `plaza_records`, `plaza_wants`, `plaza_snapshot` and `plaza_restore` (the last two are a pair, both present or both absent), and `plaza_error_ptr` / `plaza_error_len` for diagnostics, at most 4096 bytes.

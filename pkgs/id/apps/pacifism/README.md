@@ -6,7 +6,7 @@ No weapons: fly through the center of explosive gates to detonate pursuing chase
 - Deterministic fixed-point simulation logic: `game/Game.roc` (`app.toml` declares `purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "screen"`, `line_mode = false`)
 - `roc-world` target: `program/main.roc`
 - `roc-web-wasm` target: `web/main.roc` (`web/pacifism-web.wasm`)
-- `roc-stdio` target: `stdio/main.roc` (note: `stdio/build.sh` is not yet present; see series `EXPOSITION.md`)
+- `roc-stdio` target: `stdio/main.roc` (note: standalone `stdio/build.sh` is not checked in yet)
 - Additional declared gateway targets in `app.toml`: `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
 ## Run settings

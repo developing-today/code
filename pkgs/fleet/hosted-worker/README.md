@@ -437,6 +437,7 @@ The same workflow remains available for manual rollbacks by version id.
 Production D1 wiring is separate from enabling authenticated doors; see the
 [#16096 live verification gate](doc/metadata-durability-16096.md) before
 enabling authenticated create traffic.
+
 ## Schedule Registry
 
 Recurring schedules for `fleet-hosted` are inventoried in

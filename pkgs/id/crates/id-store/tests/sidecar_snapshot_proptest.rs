@@ -10,8 +10,8 @@ use id_core::canonical_cbor::Value;
 use id_core::hash_profile::ProfileDispatch;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_store::sidecar_snapshot::{
-    HEAD_FILE_NAME, MAX_LABEL_BYTES, SidecarBodyV1, SidecarEnvelopeV1, SidecarError,
-    SidecarHeadV1, decode_view, encode_view, snapshot_file_name,
+    HEAD_FILE_NAME, MAX_LABEL_BYTES, SidecarBodyV1, SidecarEnvelopeV1, SidecarError, SidecarHeadV1,
+    decode_view, encode_view, snapshot_file_name,
 };
 use proptest::prelude::*;
 
@@ -199,7 +199,7 @@ proptest! {
         bad_len.raw_payload_bytes.push(0x00);
         let len_err = bad_len.verify(&dispatch).unwrap_err();
         prop_assert_eq!(len_err.class(), "payload_length");
-        prop_assert!(matches!(len_err, SidecarError::PayloadLength { .. }));
+        prop_assert!(matches!(len_err, SidecarError::PayloadLength { .. }), "expected PayloadLength");
 
         // Genesis head round-trips and verifies.
         let head = SidecarHeadV1::genesis(&env, &key).unwrap();

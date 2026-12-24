@@ -17,7 +17,7 @@
 
 Late 2026 delivered two foundational toolchain milestones for `developing-today/code`:
 
-1. **`Roc 0.1.0` Officially Shipped (November 30, 2026)** ([Roc 0.1.0 Release Tag](https://github.com/roc-lang/roc/releases/tag/0.1.0), [Independent EPYC Benchmark](https://dev.to/frankchu/772ms-roc-010-runs-as-fast-as-rust-on-my-loop-47jf)): Eight years after Richard Feldman started designing Roc in 2018, the first official numbered release (`0.1.0`) landed — validating its *"fast, friendly, functional"* claim on independent AMD EPYC benchmarks (running in the same performance class as Rust and Go `1.27` on tight compute loops) while pre-release ecosystem testing (`roc-signals`) crystallized crucial PIE/PIC host and version-pinning lessons.
+1. **`Roc 0.1.0` Officially Shipped (November 30, 2026)** ([Roc 0.1.0 Release Tag](https://github.com/roc-lang/roc/releases/tag/0.1.0), [Independent EPYC Benchmark](https://dev.to/frankchu/772ms-roc-010-runs-as-fast-as-rust-on-my-loop-47jf)): Eight years after Richard Feldman started designing Roc in 2018, the first official numbered release (`0.1.0`) landed — validating its _"fast, friendly, functional"_ claim on independent AMD EPYC benchmarks (running in the same performance class as Rust and Go `1.27` on tight compute loops) while pre-release ecosystem testing (`roc-signals`) crystallized crucial PIE/PIC host and version-pinning lessons.
 2. **`LLVM 23.1` (`lld 23`) & `rustc` PGO/BOLT + Polonius Alpha (Aug–Nov 2026)** ([MaskRay lld 23](https://maskray.me/blog/tags/llvm/), [Nicholas Nethercote Sept 2026](https://nnethercote.github.io/2026/09/30/how-to-speed-up-the-rust-compiler-in-september-2026.html), [Rust Release Notes](https://doc.rust-lang.org/beta/releases.html)): `lld 23` doubled ELF commit activity (`141` commits vs. `72` in LLVM 22) to ship parallelized link phases; Rust's upgrade to **LLVM 23** (`#158734`) yielded a **1.2% mean wall-time speedup** across all rustc benchmarks, **PGO for Clippy** (`#159642`) hit up to **18% faster**, `rustc` ported its **PGO/LTO/BOLT** build pipeline to Rust, and **Polonius Alpha** + the new trait solver enabled on Nightly.
 
 ## Architecture & Evolution
@@ -27,8 +27,8 @@ Late 2026 delivered two foundational toolchain milestones for `developing-today/
 - **Why the Zig Rewrite Paid Off**: Moving Roc's compiler from Rust (300k LOC, 20+ s rebuilds with pervasive `Bumpalo` `'a` lifetimes) to Zig (per-file compilation, ~1.3 s rebuilds on 100k LOC, arena allocators matching compiler lifetimes, built-in musl/static-linking tooling) enabled the rapid stabilization culminating in **`Roc 0.1.0` (Nov 30, 2026)** ([Rust-to-Zig Rewrite Summary](https://www.reddit.com/r/rust/comments/1ow5580/moving_from_rust_to_zig_richard_feldman_on/)).
 - **Performance Validation (Third-Party, Dec 1, 2026)**: On an AMD EPYC 9D64 VM (4 vCPUs), Frank Chu benchmarked `Roc 0.1.0` against Rust and Go `1.27` (`772 ms` compute loop) and concluded Roc sits genuinely in the same runtime performance tier as Rust and Go ([dev.to Benchmark](https://dev.to/frankchu/772ms-roc-010-runs-as-fast-as-rust-on-my-loop-47jf)).
 - **Operational & Host-ABI Gotchas from `roc-signals` (Nov 2026, Verified)**:
-  - *PIE/PIC & ASLR Host Requirement (`roc-lang/roc#12949`)*: Hosts must be PIE/PIC-compatible to enable native executable ASLR; non-PIC Linux libc builds fail link/fuzz steps ([roc-signals#222](https://github.com/lukewilliamboswell/roc-signals/issues/222)).
-  - *Optimizer Edge Cases & Strict Pinning*: `roc-lang/roc#12976` fixed a `spec_constr` segfault under `--opt size/speed` when a function returned a parameter captured by a returned closure. Because mismatched `roc:` headers only warn (`exit 2` from `roc check`) and `roc fmt` rewrites them, real-world suites (`roc-signals`) learned to **pin one exact Roc compiler version** in CI and run a non-gating candidate job for upgrades.
+  - _PIE/PIC & ASLR Host Requirement (`roc-lang/roc#12949`)_: Hosts must be PIE/PIC-compatible to enable native executable ASLR; non-PIC Linux libc builds fail link/fuzz steps ([roc-signals#222](https://github.com/lukewilliamboswell/roc-signals/issues/222)).
+  - _Optimizer Edge Cases & Strict Pinning_: `roc-lang/roc#12976` fixed a `spec_constr` segfault under `--opt size/speed` when a function returned a parameter captured by a returned closure. Because mismatched `roc:` headers only warn (`exit 2` from `roc check`) and `roc fmt` rewrites them, real-world suites (`roc-signals`) learned to **pin one exact Roc compiler version** in CI and run a non-gating candidate job for upgrades.
 
 ### LLVM 23 / `lld 23` / `rustc` Performance Engineering (Verified)
 
@@ -42,9 +42,9 @@ Late 2026 delivered two foundational toolchain milestones for `developing-today/
 ## Design Trade-Offs & Failure Modes
 
 - **Failure Modes to Watch**:
-  1. *Floating Roc Nightlies Break Host/Fuzz ABIs*: Floating `releases/latest` in CI breaks `Encoding`/host arities silently or mid-week; with **`Roc 0.1.0`** shipped, pin `0.1.0` (and future tagged point releases) in Nix flakes rather than floating nightlies.
-  2. *Polonius Alpha Compile-Time Tax*: While Polonius Alpha accepts more valid Rust borrow patterns on Nightly, it measurably increases compile time on macro-heavy crates like `serde` — keep it opt-in until optimizations land.
-  3. *BOLT Relocations & Nix Determinism*: Applying LLVM BOLT post-link requires `--emit-relocs` during linking and representative training workloads; keep BOLT restricted to release binaries (like `rustc`, Clippy, or high-QPS Fleet daemons), not dev builds.
+  1. _Floating Roc Nightlies Break Host/Fuzz ABIs_: Floating `releases/latest` in CI breaks `Encoding`/host arities silently or mid-week; with **`Roc 0.1.0`** shipped, pin `0.1.0` (and future tagged point releases) in Nix flakes rather than floating nightlies.
+  2. _Polonius Alpha Compile-Time Tax_: While Polonius Alpha accepts more valid Rust borrow patterns on Nightly, it measurably increases compile time on macro-heavy crates like `serde` — keep it opt-in until optimizations land.
+  3. _BOLT Relocations & Nix Determinism_: Applying LLVM BOLT post-link requires `--emit-relocs` during linking and representative training workloads; keep BOLT restricted to release binaries (like `rustc`, Clippy, or high-QPS Fleet daemons), not dev builds.
 
 ## Relevance to `developing-today/code` (Roc, ROC Arcade, Nix, Rust)
 
