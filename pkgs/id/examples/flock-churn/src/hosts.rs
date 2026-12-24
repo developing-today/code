@@ -1,4 +1,8 @@
 //! Table, sparse tag, sparse set and relationship adapters.
+//!
+//! Pure native Rust ECS storage adapters (`bevy_ecs` Table/Sparse, `shipyard`,
+//! `flecs`); invokes no Wasm guest ABI exports (see `../../roc-web-wasm/ABI.md`
+//! for `roc-web-wasm` ABI v1).
 use bevy_ecs::prelude::*;
 
 use super::{Action, Body, QueryPlan, Row, Store, finish_dense_export, write_dense_row};
